@@ -138,7 +138,7 @@ The setting is the server's `KEYFRAME_RETENTION_DAYS` (`.env.example`, `server/k
   Anything that is not a real session folder directly under the sessions folder. Anything at all when the sessions folder
   is not inside `SCANS_DIR`.
 - **Side effect.** A purge removes the whole session folder, including what a job wrote there (poses, a LingBot-Map or
-  COLMAP point cloud, the reference model the photo method of `place-register` keeps in `sfm-reference/`). A job that needs the frames afterwards fails with the message it already gives for a session with
+  COLMAP point cloud, the refined poses and cloud of `pose-refine`, the reference model the photo method of `place-register` keeps in `sfm-reference/`). A job that needs the frames afterwards fails with the message it already gives for a session with
   no frames ("requires RGB keyframe observations"). Files a job wrote beside the scan (`<scan>.lingbot.glb`, a splat) are
   not in the session folder and stay until the scan is deleted. A copy of a frame is different: a PhysAg3D case folder that
   copied one of the session's frames (section 7) is removed, whole, before the session is, and a session whose frames a

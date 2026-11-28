@@ -33,6 +33,7 @@ import {
   writeRunnerManifest,
 } from '../run_with_deadline.ts'
 import { buildDatasetWithAutoPoses } from './auto_poses.ts'
+import { loadRefinedPoses, refinedPoseUse } from '../colmap/pose_refine.ts'
 // The manifest type lives in src/world/manifests.ts, not here — see that
 // file's header (it's the canonical, Node-API-free home so the browser
 // viewer can type-import it without dragging this file's `node:*` imports into
@@ -144,6 +145,11 @@ export interface SplatTrainRunOptions {
   ) => Promise<{ code: number; stderr: string; timeoutReason?: string | null }>
   /** Provenance forwarded into the manifest. */
   provenance?: { sessionId: string; scanId?: string }
+  /**
+   * Train on the session's accepted `pose-refine` poses where it has them (server/colmap/pose_refine.ts). Off by
+   * default. When there are none to use, the run trains on the recorded poses and the manifest says why.
+   */
+  useRefinedPoses?: boolean
   /**
    * Stops the run when it fires: the job pump passes its job's signal, so a job
    * it has given up on does not leave its child running (F-27).
@@ -268,13 +274,19 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   // 2. Convert the session → Nerfstudio dataset. A pose-less session is solved
   //    with COLMAP first unless SPLAT_TRAIN_AUTO_POSES=0 (auto_poses.ts, shared
   //    with spirula_train.ts, says why).
-  const built = await buildDatasetWithAutoPoses({ sessionDir }, opts.autoSolvePoses, { signal: opts.signal })
+  const refined = opts.useRefinedPoses ? await loadRefinedPoses(sessionDir) : null
+  const built = await buildDatasetWithAutoPoses(
+    { sessionDir, ...(refined?.ok ? { refinedPoses: refined.set } : {}) },
+    opts.autoSolvePoses,
+    { signal: opts.signal },
+  )
   if (!built.ok) {
     return _finish(manifestPath, { ...baseManifest, ...built.failure.manifest }, built.failure.exitCode, built.failure.log)
   }
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
+  if (refined) baseManifest.refinedPoses = refinedPoseUse(refined, dataset.refinedFrames)
 
   // 3. Spawn Brush headless with the GPU pin.
   //

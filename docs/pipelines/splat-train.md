@@ -152,6 +152,10 @@ Both write the same format, so `buildBrushDataset` reads either through one
 path (ADR 0001); COLMAP is tried first because it is the one that can run
 anywhere. See [`colmap-poses.md`](colmap-poses.md).
 
+A session that has capture poses trains on them. To train on poses a `pose-refine`
+job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
+It is off by default. See [`pose-refine.md`](pose-refine.md).
+
 **A live scanner session needs no solver at all.** All 17 keyframes of
 `sess-a7e2f642` carry a capture-time `pose`, so `buildBrushDataset` never
 raises "no camera poses" and COLMAP is never spawned. A missing COLMAP is
@@ -238,6 +242,14 @@ uploaded as photos (`POST /ingest-photos` with `stations`), whose `source` reads
 The session's own files are never
 changed: only `transforms.json` and the dataset's `images/` differ. The COLMAP
 or LingBot-Map solve and the seed cloud still use every frame.
+
+With `payload.useRefinedPoses` too ([`pose-refine.md`](pose-refine.md)), the
+filter chooses first, from the poses before refinement, so the same frames are
+kept with or without it. A frame left out as blurred stays out; a kept frame that
+has a refined pose trains on it. The manifest then has `blurFilter` and
+`refinedPoses`, and `refinedPoses.frames` counts dataset frames only
+(`splat_blur_filter.test.ts`, "refined poses move the kept frames";
+`pose_refine.test.ts`, "both on").
 
 When the switch is on, the `splat-train` manifest has a `blurFilter` block
 (`SplatBlurFilterRecord`, `src/world/manifests.ts`), and `frameCount` counts the

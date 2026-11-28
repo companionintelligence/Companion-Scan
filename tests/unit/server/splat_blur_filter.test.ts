@@ -385,6 +385,29 @@ test('a session carrying what video ingest writes is left whole whatever its sou
   await fs.rm(tmp, { recursive: true })
 })
 
+// ─── With refined poses ──────────────────────────────────────────────────────
+
+test('refined poses move the kept frames and never change which frames are kept', async () => {
+  // Both switches on. The two blurred frames' refined poses would put them in views of their own, which
+  // would hold them back for coverage if the filter grouped by the refined poses.
+  const { tmp, sessionDir } = await makeSession([SHARP, SOFT, SHARP, SOFT])
+  const at = (x: number) => poseToMatrix(pose(0, 0, x))
+  const refinedPoses = { poses: new Map([[name(0), at(0.6)], [name(1), at(10.5)], [name(3), at(20.5)]]), camera: null, seedCloudPath: null }
+  const options = { sessionDir, minSharpness: 60, minFrames: 1 }
+  const blurOnly = await buildBrushDataset({ ...options, datasetDir: `${tmp}/blur` })
+  const both = await buildBrushDataset({ ...options, datasetDir: `${tmp}/both`, refinedPoses })
+
+  assertEquals(await datasetFiles(both.datasetDir), [name(0), name(2)])
+  assertEquals(both.blurFilter, blurOnly.blurFilter)
+  assertEquals(both.blurFilter!.droppedFrames.map((d) => d.file), [name(1), name(3)])
+  assertEquals((await fs.readdir(both.imagesDir)).sort(), [name(0), name(2)])
+  const { frames } = JSON.parse(await fs.readFile(both.transformsPath, 'utf8')) as { frames: Array<{ transform_matrix: number[][] }> }
+  assertEquals(frames.map((f) => f.transform_matrix), [at(0.6), poseToMatrix(pose())])
+  // Counted over the dataset: the dropped frames' refined poses are not in it.
+  assertEquals([both.refinedFrames, both.frameCount, both.posedFrames], [1, 2, { fromCapture: 2, fromSolver: 0 }])
+  await fs.rm(tmp, { recursive: true })
+})
+
 // ─── Trainer manifests ───────────────────────────────────────────────────────
 
 interface Manifest {

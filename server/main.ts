@@ -53,7 +53,8 @@
  *   GET  /scan-locations, /project-locations  → map pins for the scans and the Places
  *   GET  /sessions                       → the capture sessions on this server
  *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG
- *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json  → a session's reconstruction files
+ *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json,
+ *        pose-refine.manifest.json, pose-refine.poses.json  → a session's reconstruction files
  *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files)
  *   GET  /projects/:id/world             → a Place's world
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
@@ -197,6 +198,7 @@ import {
 } from './world/job_request.ts'
 import { runLingBotMapReconstruction } from './lingbot-map/lingbot_map.ts'
 import { runColmapPoses } from './colmap/colmap_poses.ts'
+import { acceptedSummary, POSE_REFINE_MANIFEST_FILE, POSE_REFINE_POSES_FILE, runPoseRefine } from './colmap/pose_refine.ts'
 import {
   applyStationLabels,
   assessStationCoverage,
@@ -1441,6 +1443,9 @@ const LINGBOT_MAP_ARTIFACTS: Record<string, string> = {
 const COLMAP_SESSION_ARTIFACTS: Record<string, string> = {
   'colmap-poses.manifest.json': 'application/json',
   'colmap.poses.json': 'application/json',
+  // What a pose-refine job writes (server/colmap/pose_refine.ts): the run's verdict, and the refined poses it accepted.
+  [POSE_REFINE_MANIFEST_FILE]: 'application/json',
+  [POSE_REFINE_POSES_FILE]: 'application/json',
 }
 
 /** The files a session serves beside its keyframes, clip and pose track, by name. */
@@ -1569,7 +1574,7 @@ app.get('/sessions/:id/clip/:file', async (c) => {
   })
 })
 
-app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.json|colmap\\.poses\\.json)}', async (c) => {
+app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.json|colmap\\.poses\\.json|pose-refine\\.manifest\\.json|pose-refine\\.poses\\.json)}', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   const artifact = c.req.param('artifact')
   const mime = dir ? SESSION_ARTIFACTS[artifact] : undefined
@@ -4085,6 +4090,11 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
+    if (job.type === 'pose-refine') {
+      await _runPoseRefineJob(slug, jobId, signal)
+      return
+    }
+
     if (job.type === 'splat-train') {
       await _runSplatTrainJob(slug, jobId, signal)
       return
@@ -4737,6 +4747,72 @@ async function _runColmapPosesJob(slug: string, jobId: string, signal?: AbortSig
   }
 }
 
+/**
+ * `pose-refine` runner (server/colmap/pose_refine.ts): tightens a session's recorded poses with COLMAP and writes them
+ * beside the recorded ones. A refused refinement completes the job: it is a measured answer, and the recorded poses
+ * stay in use. Nothing about the scan changes, and no job is chained: a trainer uses the result only when asked.
+ */
+async function _runPoseRefineJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  try {
+    const start = await claimSessionJob(slug, jobId)
+    if (!start) return
+    const { scan, sessionId, sessionPath } = start
+
+    const result = await runPoseRefine({ sessionDir: sessionPath, signal })
+    const { manifest } = result
+    const sessionUrl = `/sessions/${encodeURIComponent(sessionId)}`
+    const manifestUrl = `${sessionUrl}/${POSE_REFINE_MANIFEST_FILE}`
+
+    await commitWorldJob(slug, jobId, (currentJob) => {
+      currentJob.progress = 1
+      if (result.status === 'ok' && manifest.decision === 'accepted') {
+        const metrics = manifest.metrics!
+        currentJob.status = 'completed'
+        currentJob.result = acceptedSummary(manifest)
+        currentJob.artifacts = [{
+          type: 'pose-refine',
+          label: `${scan.name} refined camera poses`,
+          url: `${sessionUrl}/${POSE_REFINE_POSES_FILE}`,
+          metadata: {
+            sessionId,
+            manifestUrl,
+            inliers: metrics.inliers,
+            offered: metrics.offered,
+            medianMove: metrics.medianMove,
+            units: manifest.units ?? null,
+          },
+        }]
+      } else if (result.status === 'ok') {
+        currentJob.status = 'completed'
+        currentJob.result = `Pose refinement refused, the recorded poses are kept: ${manifest.refusal?.message ?? 'unknown reason'}`
+        currentJob.artifacts = [{
+          type: 'pose-refine-refused',
+          label: `${scan.name} pose refinement refused`,
+          url: manifestUrl,
+          metadata: { sessionId, reason: manifest.refusal?.reason ?? null, inliers: manifest.metrics?.inliers ?? null },
+        }]
+      } else if (result.status === 'skipped') {
+        currentJob.status = 'completed'
+        currentJob.result = `Pose refinement skipped: ${manifest.skippedReason ?? 'unknown reason'}`
+        currentJob.artifacts = [{
+          type: 'pose-refine-skip',
+          label: 'Pose refinement skipped',
+          url: manifestUrl,
+          metadata: { sessionId, skippedReason: manifest.skippedReason ?? null, remediation: manifest.remediation ?? null },
+        }]
+      } else {
+        currentJob.status = 'failed'
+        currentJob.error = manifest.error ?? `colmap exit ${result.exitCode}`
+        currentJob.result = currentJob.error
+      }
+      currentJob.updatedAt = new Date().toISOString()
+    })
+  } catch (err) {
+    console.error('[pose-refine job error]', err)
+    await failWorldJob(slug, jobId, errorMessage(err))
+  }
+}
+
 async function _runLingBotMapJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
     const start = await claimSessionJob(slug, jobId)
@@ -5373,7 +5449,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
   try {
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
-    const { scan, sessionId, sessionPath } = start
+    const { scan, sessionId, sessionPath, payload } = start
 
     const base = scan.filename.replace(/\.glb$/, '')
     const outputPlyPath = `${SCANS_DIR}/${base}.splat.ply`
@@ -5385,6 +5461,8 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
     // backend-agnostic.
     const trainOpts = {
       sessionDir: sessionPath,
+      // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
+      useRefinedPoses: payload?.['useRefinedPoses'] === true,
       outputPlyPath,
       outputCompressedPlyPath,
       manifestPath,
@@ -5400,7 +5478,12 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       currentJob.progress = 1
       if (result.status === 'ok') {
         currentJob.status = 'completed'
-        currentJob.result = splatTrainResult(result.manifest.tool)
+        const refined = result.manifest.refinedPoses
+        currentJob.result = splatTrainResult(result.manifest.tool) + (!refined
+          ? ''
+          : refined.used
+          ? ` Trained on refined poses for ${refined.frames} frame(s).`
+          : ` Refined poses were asked for and not used: ${refined.reason}.`)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []
@@ -6032,7 +6115,7 @@ function scanForJob(job: WorldJob, world: WorldProject): ScanManifest | null {
 }
 
 /** The job types that cannot run without RGB keyframe observations. */
-const KEYFRAME_JOB_TYPES = ['depth-reconstruct', 'lingbot-map-reconstruct', 'colmap-poses', 'splat-train', 'splat-align']
+const KEYFRAME_JOB_TYPES = ['depth-reconstruct', 'lingbot-map-reconstruct', 'colmap-poses', 'pose-refine', 'splat-train', 'splat-align']
 
 /**
  * Filesystem facts `jobFailureReason` needs but must not look up itself.
@@ -6204,6 +6287,10 @@ function jobResultFor(job: WorldJob): string {
       return 'LingBot-Map streaming reconstruction complete. Point cloud + per-frame poses written to the session.'
     case 'colmap-poses':
       return 'COLMAP structure-from-motion solved per-frame camera poses. colmap.poses.json + sparse seed cloud written to the session.'
+    case 'pose-refine':
+      // Dead branch at runtime: _runPoseRefineJob sets the result from the run's own verdict. Present only so this
+      // switch stays exhaustive under `npm run typecheck:server`.
+      return 'The recorded camera poses were refined with COLMAP and written beside the originals.'
     case 'splat-align':
       return 'Splat aligned to the Place metric frame. The stored similarity transform gives the splat real-world scale and position.'
     case 'splat-train':
@@ -6363,6 +6450,7 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
       }]
     }
     case 'place-register':
+    case 'pose-refine':
       // Dead branch at runtime, like optimize-scan's: the runner writes its own artifact.
       return []
     case 'ingest':

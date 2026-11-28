@@ -157,6 +157,21 @@ export interface BuildDatasetOptions {
   minSharpness?: number
   /** The sharpness filter's frame floor. Falls back to env SPLAT_TRAIN_MIN_FRAMES, then 30. */
   minFrames?: number
+  /**
+   * Refined poses to use in place of the recorded ones, for the frames they cover (`loadRefinedPoses`,
+   * server/colmap/pose_refine.ts). Absent, the default, trains on the recorded poses.
+   */
+  refinedPoses?: RefinedDatasetPoses
+}
+
+/** Poses refined with COLMAP and brought back into the capture's own frame, so they mix with recorded ones. */
+export interface RefinedDatasetPoses {
+  /** Row-major 4×4 camera-to-world (OpenGL), by keyframe file. */
+  poses: ReadonlyMap<string, number[][]>
+  /** The lens they were solved with, when it is not the recorded one. Used for frames of its size. */
+  camera: { fx: number; fy: number; cx: number; cy: number; width: number; height: number } | null
+  /** The cloud triangulated with them, in the same frame, or null. */
+  seedCloudPath: string | null
 }
 
 export interface BuildDatasetResult {
@@ -185,6 +200,8 @@ export interface BuildDatasetResult {
    * `fromSolver === 0` makes the whole frame metric.
    */
   posedFrames: { fromCapture: number; fromSolver: number }
+  /** Of the `fromCapture` frames, those given a refined pose ({@link BuildDatasetOptions.refinedPoses}). They are in the capture's frame. */
+  refinedFrames: number
 }
 
 const KEYFRAME_FILE_RE = /^kf-\d{5}\.jpg$/
@@ -244,7 +261,10 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // it applies whether a given frame's pose came from capture or from the
   // solver. Null on any session solved before colmap-poses emitted it.
   const solvedCamera = await readSolvedCamera(sessionDir)
-  let posed: Array<{ file: string; fromSolver: boolean; frame: NerfstudioFrame }> = []
+  // Refined poses bring their own lens (or hold the recorded one), so the `colmap-poses` lens is not mixed in with them.
+  const refined = opts.refinedPoses
+  // `viewPose` is the pose before refinement, which is what the sharpness filter groups views by.
+  let posed: Array<{ file: string; fromSolver: boolean; refined: boolean; viewPose: number[][]; frame: NerfstudioFrame }> = []
   let dropped = 0
   let droppedNoPose = 0
   for (const rec of records) {
@@ -256,7 +276,9 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
 
     let transform: number[][]
     let poseFromSolver = false
+    let better: number[][] | undefined
     if (recordHasPose(rec)) {
+      better = refined?.poses.get(file)
       transform = poseToMatrix(rec.pose ?? {})
     } else {
       if (solvedPoses === undefined) solvedPoses = await readSolvedPoses(sessionDir)
@@ -295,8 +317,11 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     // no producer until colmap-poses started emitting a `camera` block. Spread
     // second so the solved values win, and keep the record's own width/height
     // out of the way by taking the solver's, which is what its cx/cy are in.
+    const lens = refined
+      ? (refined.camera && refined.camera.width === w && refined.camera.height === h ? refined.camera : null)
+      : solvedCamera
     const intr = deriveIntrinsics(
-      solvedCamera ? { ...(rec.intrinsics ?? {}), ...solvedCamera } : (rec.intrinsics ?? {}),
+      lens ? { ...(rec.intrinsics ?? {}), ...lens } : (rec.intrinsics ?? {}),
       w,
       h,
     )
@@ -304,9 +329,11 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     posed.push({
       file,
       fromSolver: poseFromSolver,
+      refined: better !== undefined,
+      viewPose: transform,
       frame: {
         file_path: `images/${file}`,
-        transform_matrix: transform,
+        transform_matrix: better ?? transform,
         fl_x: intr.flX,
         fl_y: intr.flY,
         cx: intr.cx,
@@ -331,12 +358,15 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
 
   // Opt-in sharpness filter, over the frames that are otherwise usable. It
   // never empties the dataset, so the checks above still hold after it.
+  // It runs on the poses before refinement, so asking for refined poses changes
+  // where the kept frames stand and never which frames are kept: a frame left
+  // out as blurred stays out, refined pose or not.
   let blurFilter: SplatBlurFilterRecord | undefined
   const settings = blurFilterSettings(opts)
   if (settings) {
     const filtered = await filterSessionFrames(
       sessionDir,
-      posed.map((p) => ({ file: p.file, transform: p.frame.transform_matrix })),
+      posed.map((p) => ({ file: p.file, transform: p.viewPose })),
       settings,
     )
     blurFilter = filtered.record
@@ -352,19 +382,26 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   const frames = posed.map((p) => p.frame)
   const fromSolver = posed.filter((p) => p.fromSolver).length
   const fromCapture = posed.length - fromSolver
+  // Counted after the filter: these are dataset frames.
+  const refinedFrames = posed.filter((p) => p.refined).length
 
   // Seed the splat init from whichever solver produced a sparse cloud —
   // Brush's PLY importer accepts a plain xyz(+rgb) cloud as SfM init. Ordered
   // to match POSE_SOURCES so the cloud comes from the same solver as the poses
   // it is expressed in: mixing a COLMAP cloud with LingBot poses (or vice
   // versa) would seed the splat in a different world frame than the cameras.
+  // With refined poses in use, the one cloud in their frame is the one triangulated with them: the solver clouds below
+  // are in their solvers' own frames.
   let seedPlyPath: string | undefined
-  for (const cloud of SEED_CLOUDS) {
+  const clouds = refinedFrames > 0
+    ? (refined?.seedCloudPath ? [refined.seedCloudPath] : [])
+    : SEED_CLOUDS.map((cloud) => `${sessionDir}/${cloud}`)
+  for (const cloud of clouds) {
     // A LingBot cloud its own run judged collapsed is not a seed (F33). The
     // file is still on disk, so the verdict has to be honoured here.
-    if (cloud === 'lingbot-map.point-cloud.ply' && (await lingBotCloudCollapsed(sessionDir))) continue
+    if (cloud.endsWith('/lingbot-map.point-cloud.ply') && (await lingBotCloudCollapsed(sessionDir))) continue
     try {
-      const plyBytes = await readBytes(`${sessionDir}/${cloud}`)
+      const plyBytes = await readBytes(cloud)
       seedPlyPath = `${datasetDir}/sparse_pc.ply`
       await fs.writeFile(seedPlyPath, plyBytes)
       break
@@ -398,6 +435,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     droppedFrames: dropped,
     ...(blurFilter ? { blurFilter } : {}),
     posedFrames: { fromCapture, fromSolver },
+    refinedFrames,
   }
 }
 
