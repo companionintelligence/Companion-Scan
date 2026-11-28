@@ -45,6 +45,7 @@ import {
   floorPlanSvgUrl,
   readFloorPlanManifest,
 } from './floor-plan-layer'
+import { showPointCloudLasLinks } from './point-cloud-las-links'
 import { buildThingObservationIndex, resolveThingTagsForScan, type ResolvedThingTag } from '../shared/thing_tags'
 import { accessTokenFrom, addAccessToken, mediaUrl } from '../shared/access-token'
 import { PlacesPanel } from './places'
@@ -581,6 +582,7 @@ function resetScanOverlayPanels(): void {
   if (splatStats) splatStats.title = ''
   floorPlanPanelScanId = null
   showFloorPlanFiles(null)
+  showLasDownloads(null, 0)
 }
 
 function initWorldScene(): void {
@@ -2599,11 +2601,27 @@ if (TEST_HOOKS_ENABLED) {
     }
 }
 
+/** The section's LAS downloads for `scan`; `lingbotPoints` is 0 until a ready reconstruction has been loaded. */
+function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): void {
+  showPointCloudLasLinks(
+    {
+      lingbot: document.getElementById('lingbot-map-download-las') as HTMLAnchorElement | null,
+      live: document.getElementById('live-cloud-download-las') as HTMLAnchorElement | null,
+      note: document.getElementById('point-cloud-las-note'),
+    },
+    scan,
+    lingbotPoints,
+    (url) => mediaUrl(url, accessToken),
+  )
+}
+
 async function refreshLingBotMapPanel(scanId: string): Promise<void> {
   const status = document.getElementById('lingbot-map-status')
   const stats = document.getElementById('lingbot-map-stats')
   if (!status || !stats) return
   const scan = world?.scans.find(s => s.scanId === scanId)
+  // The live cloud is known from the scan's record; the LingBot-Map one only once it has been loaded, below.
+  showLasDownloads(scan ?? null, 0)
   if (!scan) {
     status.textContent = 'Select a scan to see its LingBot-Map reconstruction.'
     stats.textContent = ''
@@ -2650,6 +2668,8 @@ async function refreshLingBotMapPanel(scanId: string): Promise<void> {
     }
   }
   const m = overlay.manifest
+  // Not for a scan that was left while this loaded: its file must not be offered under another scan.
+  if (selectedScanId === scanId) showLasDownloads(scan, m.status === 'ok' ? overlay.pointCount : 0)
   if (m.status === 'ok') {
     status.textContent = `Reconstruction ready — ${overlay.pointCount.toLocaleString()} points, ${overlay.poseCount.toLocaleString()} poses.`
     stats.textContent = m.elapsedMs ? `Run took ${(m.elapsedMs / 1000).toFixed(1)}s on ${m.frameCount ?? '?'} frames.` : ''

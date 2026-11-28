@@ -25,6 +25,7 @@
  * copy of the envelope — see
  * docs/factory/foundation-updates/0005-shared-manifest-envelope.md.
  */
+import type { ScaleKind } from './scale-mode.ts'
 
 export interface PipelineManifestBase {
   schemaVersion: number
@@ -280,6 +281,60 @@ export interface FloorPlanManifest extends PipelineManifestBase {
  * without the fit.
  */
 export type FloorPlanUnits = 'm' | 'm-estimated' | 'session' | 'cloud'
+
+/**
+ * Which stored point cloud a LAS download is made from. `'lingbot-map'`: the session's LingBot-Map reconstruction
+ * (`lingbot-map.point-cloud.ply`). `'live'`: the cloud the phone accumulated while scanning, the `point-cloud` node of
+ * the scan's own GLB (src/export/gltf.ts).
+ */
+export type PointCloudSource = 'lingbot-map' | 'live'
+
+/**
+ * What a LAS download says about itself, as JSON in a variable length record (server/point_cloud_las.ts writes it, under
+ * user id `companion-scan`, record 1). Not a sidecar: the file is made on request and nothing is stored. LAS has no
+ * field for units, so this is where a file says what its numbers are.
+ */
+export interface PointCloudLasProvenance {
+  schemaVersion: 1
+  scanId: string
+  sessionId?: string
+  source: PointCloudSource
+  /** Basename of the file the points were read from. */
+  sourceFile: string
+  estimate: 'estimated, not surveyed'
+  /**
+   * What one unit of these coordinates is worth, as a `ScaleKind`. `'arbitrary'` for a cloud left in LingBot-Map's own
+   * units; `'unrecorded'` when neither the calibration nor the keyframes say.
+   */
+  scaleKind: ScaleKind | 'unrecorded'
+  /** The same four answers a floor plan gives. */
+  units: FloorPlanUnits
+  /** True only for `units` `'m'`. An estimate of metres is not counted. */
+  metric: boolean
+  /** `scaleKind` and `units` in a sentence. */
+  unitsNote: string
+  /** `'scan'`: the capture's AR session frame, turned to Z up. `'cloud'`: LingBot-Map's own frame, as stored. */
+  frame: 'scan' | 'cloud'
+  /** How the file's axes relate to the frame. */
+  axes: string
+  /** `'camera'`: from the photographs. `'height-ramp'`: the scanner's blue-to-red colouring by height, not a photograph. */
+  colour: 'camera' | 'height-ramp' | 'none'
+  pointCount: number
+  /** Points left out because a coordinate was not finite. */
+  droppedPoints: number
+  /** The fit that put a LingBot-Map cloud into the capture's AR session frame, when it was fitted. */
+  alignment?: FloorPlanAlignment
+  /** Why a LingBot-Map cloud was left in its own frame. */
+  alignmentSkippedReason?: string
+  /**
+   * `'live'` only. `ScanQualitySummary.frameShifts` and `.mixedEpochs` as the sidecar holds them
+   * (server/frame_epoch_fields.ts), each left out when not recorded, which does not mean there were none.
+   */
+  frameShifts?: number
+  mixedEpochs?: boolean
+  /** `'live'` only: set when the points may not share one frame. `units` and `metric` say nothing about that. */
+  frameNote?: string
+}
 
 /** The similarity fit that put a LingBot-Map cloud into its capture's AR session frame (server/floor_plan.ts). */
 export interface FloorPlanAlignment {

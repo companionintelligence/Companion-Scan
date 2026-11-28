@@ -6,6 +6,7 @@
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job }]
  * GET  /scans/:filename    → model/gltf-binary (source or derived artifact)
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
+ * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
  * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions
  * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset)
@@ -220,6 +221,7 @@ import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
 import { isUncalibratedScan, runFloorPlan, scaleKindOfScan } from './floor_plan.ts'
+import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
 import {
   configFromEnv as portalAuthConfig,
   isPersonClipFetch,
@@ -1056,6 +1058,43 @@ app.get('/scans/:filename/manifest', async (c) => {
     return c.json(JSON.parse(raw))
   } catch {
     return c.json({ error: 'No manifest — scan not optimized yet' }, 404)
+  }
+})
+
+// The scan's stored point cloud as a LAS file, made on request (server/point_cloud_las.ts). Under /scans, so behind the
+// same session guard as the scan and its artifacts. Registered before /scans/:base/:frame, which would answer 404.
+app.get('/scans/:filename/point-cloud.las', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  const source = asPointCloudSource(c.req.query('source') ?? 'lingbot-map')
+  if (!source) return c.json({ error: 'source is lingbot-map or live' }, 400)
+  try {
+    const sidecar = await readScanSidecar(filename)
+    // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
+    const stored = sidecar !== null || await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+    if (!stored) return c.json({ error: 'Scan not found' }, 404)
+    const result = await scanPointCloudLas({
+      filename,
+      source,
+      scansDir: SCANS_DIR,
+      sessionsDir: SESSIONS_DIR,
+      meta: await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)),
+      sidecar,
+    })
+    if (!result.ok) return c.json(result.body, result.status)
+    return new Response(result.bytes, {
+      headers: {
+        'Content-Type': POINT_CLOUD_LAS_MIME,
+        'Content-Disposition': `attachment; filename="${result.downloadName}"`,
+        'X-Content-Type-Options': 'nosniff',
+        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+        // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
+        'Cache-Control': 'private, no-store',
+      },
+    })
+  } catch (err) {
+    console.error('[point-cloud las error]', err)
+    return c.json({ error: 'Internal server error' }, 500)
   }
 })
 
@@ -2636,6 +2675,16 @@ function worldExportPath(slug: string): string {
 
 function scanMetaPath(filename: string): string {
   return `${SCANS_DIR}/${filename.replace(/\.glb$/, '.json')}`
+}
+
+/** A scan's sidecar by itself, or null when it is missing or is not a JSON object. */
+async function readScanSidecar(filename: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(scanMetaPath(filename), 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
+  } catch {
+    return null
+  }
 }
 
 function asNumber(value: unknown): number | null {
@@ -4789,13 +4838,7 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
     // Whether the scan has a calibration is asked of its sidecar, which splat-align's job reads the same way: the manifest
     // shows the flat summary only, and that job replaces the record under it (isUncalibratedScan). A sidecar that is missing
     // or is not a JSON object says nothing, so the scan is not taken to have no calibration.
-    let sidecar: Record<string, unknown> | null = null
-    try {
-      const parsed: unknown = JSON.parse(await fs.readFile(scanMetaPath(scan.filename), 'utf8'))
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) sidecar = parsed as Record<string, unknown>
-    } catch {
-      sidecar = null
-    }
+    const sidecar = await readScanSidecar(scan.filename)
     const result = await runFloorPlan({
       sessionDir: sessionPath,
       outputJsonPath: `${SCANS_DIR}/${base}.floor-plan.json`,
