@@ -23,9 +23,9 @@
  * ## The units
  *
  * "m" is written only when every picked point is on a scan whose AR session recorded a metre unit (`ScanManifest`'s
- * `scaleKind`, or the kind of its `scaleMode`), at the size that scan was captured. Anything else reads "units", with
- * the reason: a unit nobody recorded is not known to be metres, which is the rule the floor plan follows too
- * (server/floor_plan.ts). `./measure.ts` writes "m" on every reading and documents which of them have earned it.
+ * `scaleKind`, or the kind of its `scaleMode`), at the size that scan was captured, and on no object that has been
+ * moved or resized in the editor since. Anything else reads "units", with the reason: a unit nobody recorded is not
+ * known to be metres, which is the rule the floor plan follows too (server/floor_plan.ts). `./measure.ts` writes "m" on every reading and documents which of them have earned it.
  */
 import { asScaleKind, asScaleMode, scaleKindOfMode } from '../world/scale-mode.ts'
 import type { ScanManifest } from '../world/types.ts'
@@ -338,6 +338,8 @@ export function measurePolygon(points: readonly Point3[]): PolygonMeasurement {
  * - `'reconstruction'`: LingBot-Map points, whose scale is never recovered.
  * - `'resized'`: a scan whose root carries a scale (from the editor or a similarity fit), so it is not at the size it
  *   was captured.
+ * - `'edited'`: an object inside a scan with its own editor transform, saved or not. Its captured transform is not
+ *   kept, so a move cannot be told from a resize.
  * - `'no-scan'`: geometry that belongs to no stored scan, such as the live feed.
  */
 export type PointScale =
@@ -347,6 +349,7 @@ export type PointScale =
   | 'unrecorded'
   | 'reconstruction'
   | 'resized'
+  | 'edited'
   | 'no-scan'
 
 /** What is known about the geometry one point was picked on. */
@@ -367,11 +370,14 @@ export function classifyPointScale(hit: {
   scan: Pick<ScanManifest, 'scaleKind' | 'scaleMode'> | undefined
   /** The scan root's world scale, or null when the geometry is under no scan root. */
   rootScale: Point3 | null
+  /** The geometry, or an object above it inside the scan, was moved or resized in the editor. */
+  edited?: boolean
 }): PointScale {
   if (hit.reconstruction) return 'reconstruction'
   if (!hit.scan || !hit.rootScale) return 'no-scan'
   const { x, y, z } = hit.rootScale
   if ([x, y, z].some((s) => Math.abs(Math.abs(s) - 1) > ROOT_SCALE_TOLERANCE)) return 'resized'
+  if (hit.edited) return 'edited'
   const mode = asScaleMode(hit.scan.scaleMode)
   return asScaleKind(hit.scan.scaleKind) ?? (mode === undefined ? 'unrecorded' : scaleKindOfMode(mode))
 }
@@ -393,6 +399,7 @@ const UNIT_REASONS: Record<PointScale, string | null> = {
   unrecorded: 'Not known to be metres: a scan here does not record its unit.',
   reconstruction: 'Not metres: LingBot-Map points have no recovered scale.',
   resized: 'Not known to be metres: a scan here is not at the size it was captured.',
+  edited: 'Not known to be metres: a point is on an object moved or resized in the editor, so it is not as captured.',
   'no-scan': 'Not known to be metres: a point is on geometry that belongs to no stored scan.',
 }
 
@@ -476,10 +483,15 @@ export function areaView(
   if (m.collinear) warnings.push('The points are on one line: they enclose no area.')
   if (m.crossings.length > 0) {
     const pairs = m.crossings.map(([i, j]) => `${edgeName(i, n)} and ${edgeName(j, n)}`).join('; ')
-    warnings.push(`The outline crosses or touches itself (edges ${pairs}): no area or angles. Pick the corners in order around the shape.`)
+    // Out of plane, only the projection is known to cross: the edges may pass over each other in 3D.
+    warnings.push(m.nonPlanar
+      ? `Projected onto the best-fit plane, the outline crosses or touches itself (edges ${pairs}): no area or angles. The edges need not meet in 3D.`
+      : `The outline crosses or touches itself (edges ${pairs}): no area or angles. Pick the corners in order around the shape.`)
   }
   if (m.nonPlanar) {
-    warnings.push('The points are not in one plane. Area and angles are those of the outline projected onto the best-fit plane; perimeter and edges are the straight 3D distances.')
+    const projected = m.area === null ? '' : ' Area and angles are those of the outline projected onto the best-fit plane;'
+    const straight = m.area === null ? ' Perimeter' : ' perimeter'
+    warnings.push(`The points are not in one plane.${projected}${straight} and edges are the straight 3D distances.`)
   }
   return { status: `${n}-point shape. Click to start another.`, rows, warnings, notes }
 }

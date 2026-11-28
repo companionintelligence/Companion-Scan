@@ -5689,6 +5689,8 @@ installAreaMeasure({
   getCamera: () => camera,
   getGizmo: () => transformControls,
   scanOf: (scanId) => world?.scans.find((scan) => scan.scanId === scanId),
+  editPatches: () => world?.editPatches ?? [],
+  isUnsaved: (object) => stitch?.isUnsaved(object) ?? false,
   testHooks: TEST_HOOKS_ENABLED,
 })
 

@@ -4,7 +4,8 @@
  *
  * It picks the kinds of object the distance tool (`./measure.ts`) accepts, meshes and point clouds, so a trained splat
  * cannot be picked here either. It passes over what that tool does not: anything not drawn (the raycaster ignores
- * `visible`), the splat renderer's quad at the origin, the transform gizmo and both tools' own overlays.
+ * `visible`), the splat renderer's quad at the origin, the transform gizmo, both tools' own overlays, the placed-object
+ * markers, the alignment check preview and the RGB frame pictures.
  *
  * `installAreaMeasure` wires the button, the panel, the viewport clicks and the keys by itself, so viewer.ts only hands
  * it the scene, the camera and the world's scans. The two measuring tools are never on together.
@@ -26,7 +27,7 @@ import {
   type PointSource,
   type PolygonMeasurement,
 } from './measure-area.ts'
-import type { ScanManifest } from '../world/types.ts'
+import type { EditPatch, ScanManifest } from '../world/types.ts'
 
 const MARKER_RADIUS = 0.025
 const POINTS_THRESHOLD = 0.06
@@ -40,6 +41,21 @@ const SAME_POINT = 1e-4
 
 export type ScanLookup = (scanId: string) => Pick<ScanManifest, 'scaleKind' | 'scaleMode'> | undefined
 
+/** What the editor knows about moves and resizes of single objects inside a scan. */
+export interface ObjectEdits {
+  /** The Place's edit patches. A saved move or resize of an object is an `object` patch with a matrix. */
+  editPatches: () => readonly EditPatch[]
+  /** Whether this object has a move or resize that is not saved yet. */
+  isUnsaved: (object: THREE.Object3D) => boolean
+}
+
+const NO_EDITS: ObjectEdits = { editPatches: () => [], isUnsaved: () => false }
+
+// Meshes and point clouds the editor draws over a scan that are not its captured surface. The names are set by
+// buildPanopticMarkers (./panoptic-layer.ts) and showGhost (./register-proposal.ts), the layer by viewer.ts.
+const OVERLAY_NAMES = new Set(['panoptic-placed-objects', 'alignment check preview'])
+const OVERLAY_LAYERS = new Set(['rgbFrames'])
+
 export interface PickedPoint {
   position: THREE.Vector3
   source: PointSource
@@ -52,13 +68,32 @@ export function isPickable(object: THREE.Object3D): boolean {
   if (!objectRenderable(object)) return false
   for (let node: THREE.Object3D | null = object; node; node = node.parent) {
     if (node.userData['measureOverlay']) return false
+    if (OVERLAY_NAMES.has(node.name) || OVERLAY_LAYERS.has(String(node.userData['layerType']))) return false
     if ((node as { isTransformControlsRoot?: boolean }).isTransformControlsRoot) return false
   }
   return true
 }
 
+/**
+ * Whether the hit object, or one above it inside the scan, has its own editor transform. Not judged from scales: an
+ * optimized GLB carries dequantization scales on its own nodes. A saved patch is matched by the names the viewer
+ * replays it by (findObjectByTargetId, viewer.ts). The scan root is not one of these: its scale is checked apart.
+ */
+function wasEdited(object: THREE.Object3D, root: THREE.Object3D, edits: ObjectEdits): boolean {
+  const scan = [root.userData['scanId'], root.userData['filename']]
+  const patched = new Set(edits.editPatches()
+    .filter((p) => p.scope === 'object' && p.transform?.matrix && (!p.scanId || scan.includes(p.scanId)))
+    .map((p) => p.targetId))
+  for (let node: THREE.Object3D | null = object; node && node !== root; node = node.parent) {
+    if (edits.isUnsaved(node)) return true
+    const names: unknown[] = [node.userData['objectId'], node.userData['id'], node.name, node.uuid]
+    if (names.some((name) => typeof name === 'string' && patched.has(name))) return true
+  }
+  return false
+}
+
 /** What is known about the geometry a hit landed on: its scan, its unit and whether it is a stand-in model. */
-export function describeHit(object: THREE.Object3D, scanOf: ScanLookup): PointSource {
+export function describeHit(object: THREE.Object3D, scanOf: ScanLookup, edits: ObjectEdits = NO_EDITS): PointSource {
   let root: THREE.Object3D | null = null
   let reconstruction = object.name === 'lingbot-map-points'
   let standIn = false
@@ -74,7 +109,8 @@ export function describeHit(object: THREE.Object3D, scanOf: ScanLookup): PointSo
   const scanId = root ? String(root.userData['scanId'] ?? '') || null : null
   const rootScale = root ? root.getWorldScale(new THREE.Vector3()) : null
   const scan = scanId ? scanOf(scanId) : undefined
-  return { scale: classifyPointScale({ reconstruction, scan, rootScale }), scanId, standIn }
+  const edited = root !== null && wasEdited(object, root, edits)
+  return { scale: classifyPointScale({ reconstruction, scan, rootScale, edited }), scanId, standIn }
 }
 
 export type ClickOutcome = 'added' | 'closed' | 'missed' | 'repeated'
@@ -103,10 +139,12 @@ export class AreaMeasureTool {
 
   private readonly getScene: () => THREE.Scene | null
   private readonly scanOf: ScanLookup
+  private readonly edits: ObjectEdits
 
-  constructor(getScene: () => THREE.Scene | null, scanOf: ScanLookup) {
+  constructor(getScene: () => THREE.Scene | null, scanOf: ScanLookup, edits: ObjectEdits = NO_EDITS) {
     this.getScene = getScene
     this.scanOf = scanOf
+    this.edits = edits
     this._raycaster.params.Points = { threshold: POINTS_THRESHOLD }
   }
 
@@ -199,7 +237,7 @@ export class AreaMeasureTool {
       this.onChange()
       return 'repeated'
     }
-    this._picked.push({ position: hit.point.clone(), source: describeHit(hit.object, this.scanOf) })
+    this._picked.push({ position: hit.point.clone(), source: describeHit(hit.object, this.scanOf, this.edits) })
     this._scene = scene
     this._redraw()
     return 'added'
@@ -258,7 +296,7 @@ export class AreaMeasureTool {
 
 // ─── The page ────────────────────────────────────────────────────────────────
 
-export interface AreaMeasureHost {
+export interface AreaMeasureHost extends ObjectEdits {
   getScene: () => THREE.Scene | null
   getCamera: () => THREE.Camera
   /** The transform gizmo: a press on one of its handles is a gizmo gesture, not a pick. */
@@ -290,7 +328,7 @@ function lines(into: HTMLElement, text: readonly string[], className: string): v
 
 /** Wire the area tool to the editor page (viewer.html `#btn-measure-area`, `#measure-area-panel`). */
 export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
-  const tool = new AreaMeasureTool(host.getScene, host.scanOf)
+  const tool = new AreaMeasureTool(host.getScene, host.scanOf, host)
   const viewport = element('viewport')
   const canvas = element<HTMLCanvasElement>('viewer-canvas')
   const button = element<HTMLButtonElement>('btn-measure-area')
@@ -343,11 +381,9 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
     if (!measurement?.plane) return
     const unit = measureUnitFor(tool.points.map((p) => p.source))
     const middle = new THREE.Vector3().copy(measurement.plane.centroid)
-    add(
-      measurement.area !== null ? formatArea(measurement.area, unit) : `Perimeter ${formatLength(measurement.perimeter, unit)}`,
-      middle,
-      'total',
-    )
+    // The pill is read on its own, so an area that is only the projection's says so there too.
+    const area = measurement.area === null ? null : formatArea(measurement.area, unit) + (measurement.nonPlanar ? ' (projected)' : '')
+    add(area ?? `Perimeter ${formatLength(measurement.perimeter, unit)}`, middle, 'total')
     placeLabels()
   }
 

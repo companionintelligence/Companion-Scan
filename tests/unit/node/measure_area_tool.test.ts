@@ -15,8 +15,11 @@ import {
   installAreaMeasure,
   isPickable,
   type Click,
+  type ObjectEdits,
   type ScanLookup,
 } from '../../../src/viewer/measure-area-tool.ts'
+import { buildPanopticMarkers } from '../../../src/viewer/panoptic-layer.ts'
+import type { EditPatch } from '../../../src/world/types.ts'
 
 const close = (actual: number, expected: number, tolerance = 1e-3): void => {
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${expected}, got ${actual}`)
@@ -248,6 +251,87 @@ test('an outline on a scan that records no unit never says metres', () => {
   assert.ok(view.notes.some((n) => /does not record its unit/.test(n)))
 })
 
+test('a point on an object moved or resized in the editor, saved or not, is not read in metres', () => {
+  const patches: EditPatch[] = []
+  const unsaved = new Set<THREE.Object3D>()
+  const edits: ObjectEdits = { editPatches: () => patches, isUnsaved: (object) => unsaved.has(object) }
+  const patch = (targetId: string, extra: Partial<EditPatch> = {}): EditPatch => ({
+    patchId: 'p', worldId: 'w', scanId: 'a', scope: 'object', targetId, transform: { matrix: new THREE.Matrix4().toArray() }, createdAt: '', ...extra,
+  } as EditPatch)
+
+  // A 3x3 mesh drawn at twice its size, under a group, in a metric scan.
+  const mesh = floorMesh('table', 3)
+  mesh.scale.setScalar(2)
+  mesh.userData['objectId'] = 'a/0.0.0-table'
+  const group = new THREE.Group()
+  group.name = 'furniture'
+  group.add(mesh)
+  const root = scanRoot('a', group)
+  root.userData['filename'] = 'a.glb'
+  root.userData['objectId'] = 'a'
+  const scene = sceneWith(root)
+  const scaleOfHit = (): string => describeHit(mesh, metricScans, edits).scale
+
+  // A node scale alone is not an edit: an optimized GLB carries its dequantization scales on its nodes.
+  assert.equal(scaleOfHit(), 'metric')
+  // Patches that move nothing here: no matrix, another scan, another scope, the scan root, another object.
+  patches.push(
+    patch('a/0.0.0-table', { transform: undefined, visible: true }),
+    patch('a/0.0.0-table', { scanId: 'b' }),
+    patch('a/0.0.0-table', { scope: 'thing' }),
+    patch('a'),
+    patch('a/0.0.1-chair'),
+  )
+  assert.equal(scaleOfHit(), 'metric')
+
+  for (const target of [patch('a/0.0.0-table'), patch('table', { scanId: 'a.glb' }), patch('furniture', { scanId: undefined })]) {
+    patches.splice(0, patches.length, target)
+    assert.equal(scaleOfHit(), 'edited', target.targetId)
+  }
+  patches.length = 0
+  for (const moved of [mesh, group]) {
+    unsaved.clear()
+    unsaved.add(moved)
+    assert.equal(scaleOfHit(), 'edited', moved.name)
+  }
+
+  unsaved.clear()
+  patches.push(patch('a/0.0.0-table'))
+  const tool = new AreaMeasureTool(() => scene, metricScans, edits)
+  tool.setActive(true)
+  for (const [x, z] of [[-2, -2], [2, -2], [2, 2], [-2, 2]] as const) assert.equal(tool.handleClick(at(x, z)), 'added')
+  tool.close()
+  assert.equal(tool.view().rows[0], 'Area: 16.00 units²')
+  assert.ok(tool.view().notes.some((n) => /moved or resized in the editor/.test(n)), tool.view().notes.join('|'))
+})
+
+test('the placed-object markers, the alignment preview and the RGB frames are passed through to the scan', () => {
+  const record = { label: 'chair', file: 'f.jpg', segmentIndex: 0, segScore: 0.9, areaPx: 100, confidence: 0.9, worldPos: { x: 0, y: 1, z: 0 } }
+  const { group: markers } = buildPanopticMarkers([record], 0.5)
+  assert.equal(markers.children.length, 1, 'the real builder drew its marker')
+  const ghost = new THREE.Group()
+  ghost.name = 'alignment check preview'
+  const copy = new THREE.Points(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 1.5, 0], 3)),
+    new THREE.PointsMaterial(),
+  )
+  ghost.add(copy)
+  const frames = new THREE.Group()
+  frames.userData['layerType'] = 'rgbFrames'
+  const picture = floorMesh('Room RGB frame 0', 1, 2)
+  frames.add(picture)
+  for (const object of [markers.children[0]!, copy, picture]) assert.equal(isPickable(object), false, object.name || object.type)
+
+  const tool = toolOn(sceneWith(scanRoot('a', floorMesh(), markers, frames), ghost))
+  assert.equal(tool.handleClick(at(0, 0)), 'added')
+  close(tool.points[0]!.position.y, 0)
+
+  // The names and the layer are the ones the editor sets.
+  const source = (path: string): string => readFileSync(new URL(`../../../src/viewer/${path}`, import.meta.url), 'utf8')
+  assert.match(source('register-proposal.ts'), /group\.name = 'alignment check preview'/)
+  assert.match(source('viewer.ts'), /userData\['layerType'\] = 'rgbFrames'/)
+})
+
 // ─── The page ────────────────────────────────────────────────────────────────
 
 interface FakeEvent {
@@ -367,7 +451,7 @@ const PAGE_IDS = [
 
 async function withPage(
   run: (page: Page) => Promise<void> | void,
-  options: { plans?: Record<string, { status: number; body: unknown }>; gizmoAxis?: () => string | null } = {},
+  options: { plans?: Record<string, { status: number; body: unknown }>; gizmoAxis?: () => string | null; extra?: THREE.Object3D[] } = {},
 ): Promise<void> {
   const elements = new Map(PAGE_IDS.map((id) => {
     const el = new StubElement(id.startsWith('btn-') || /-(close|undo|clear)$/.test(id) ? 'button' : 'div')
@@ -410,12 +494,14 @@ async function withPage(
   }
 
   try {
-    const scene = sceneWith(scanRoot('a', floorMesh()))
+    const scene = sceneWith(scanRoot('a', floorMesh(), ...(options.extra ?? [])))
     const tool = installAreaMeasure({
       getScene: () => scene,
       getCamera: () => camera,
       getGizmo: () => ({ axis: options.gizmoAxis?.() ?? null }),
       scanOf: metricScans,
+      editPatches: () => [],
+      isUnsaved: () => false,
       testHooks: true,
     })
     // The editor's own handlers: viewer.ts's click on the canvas, and the distance button's toggle.
@@ -521,6 +607,19 @@ test('a drag and a press on a gizmo handle pick nothing; the panel buttons and r
   }, { gizmoAxis: () => axis })
 })
 
+test('the area pill of a shape that is not flat says it is the projected one', async () => {
+  // A one-unit step under the fourth click: from straight above, that click lands on it.
+  const step = floorMesh('step', 1, 1)
+  step.position.set(-1.6, 1, 1.6)
+  await withPage((page) => {
+    page.get('btn-measure-area').click()
+    for (const [x, z] of [[-2, -1], [2, -1], [2, 2], [-2, 2]] as const) page.clickFloor(x, z)
+    page.get('measure-area-close').click()
+    assert.equal(page.tool.measurement!.nonPlanar, true)
+    assert.match(page.get('viewport').children.at(-1)!.textContent, /^\d+\.\d\d m² \(projected\)$/)
+  }, { extra: [step] })
+})
+
 test('Enter closes, Backspace takes a point back, Escape clears and then leaves; typing in a field is left alone', async () => {
   await withPage((page) => {
     page.get('btn-measure-area').click()
@@ -589,5 +688,7 @@ test('viewer.html has every element the tool looks up, and viewer.ts installs it
   assert.match(hook, /getScene: \(\) => scene,/)
   assert.match(hook, /getCamera: \(\) => camera,/)
   assert.match(hook, /scanOf: \(scanId\) => world\?\.scans\.find\(\(scan\) => scan\.scanId === scanId\),/)
+  assert.match(hook, /editPatches: \(\) => world\?\.editPatches \?\? \[\],/)
+  assert.match(hook, /isUnsaved: \(object\) => stitch\?\.isUnsaved\(object\) \?\? false,/)
   assert.match(hook, /testHooks: TEST_HOOKS_ENABLED,/)
 })

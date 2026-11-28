@@ -251,12 +251,14 @@ test('a point\'s unit comes from the recorded kind or mode of its scan, and from
   assert.equal(kind({ scaleKind: 'metric' }, { x: 1, y: 0.5, z: 1 }), 'resized')
   // Rounding in a rotation, and a mirrored root, are not a resize.
   assert.equal(kind({ scaleKind: 'metric' }, { x: -1, y: 1.0000001, z: 0.9999999 }), 'metric')
+  // An object with its own editor transform is not as captured, whatever its scan recorded.
+  assert.equal(classifyPointScale({ reconstruction: false, scan: { scaleKind: 'metric' }, rootScale: unscaled, edited: true }), 'edited')
 })
 
 test('metres only when every point is on metric geometry; one other point makes the outline unit-less', () => {
   assert.equal(measureUnitFor([source('metric'), source('metric')]), 'm')
   assert.equal(measureUnitFor([source('metric'), source('estimated-metric')]), 'm-estimated')
-  for (const scale of ['arbitrary', 'unrecorded', 'reconstruction', 'resized', 'no-scan'] as const) {
+  for (const scale of ['arbitrary', 'unrecorded', 'reconstruction', 'resized', 'edited', 'no-scan'] as const) {
     assert.equal(measureUnitFor([source('metric'), source(scale), source('metric')]), 'units', scale)
     assert.ok(sourceNotes([source(scale)]).some((n) => /^Not (known to be )?metres/.test(n)), `${scale} says why`)
   }
@@ -323,4 +325,18 @@ test('a plan with no room, a malformed room and a file that is not a plan', () =
   assert.match(floorPlanRoomsView({ units: 'm', rooms: [] })!.note, /no closed room/)
   assert.deepEqual(floorPlanRoomsView({ units: 'm', rooms: [null, { areaM2: 'big' }, { areaM2: 2, method: 'toString' }] })!.rows, ['Room 3: 2.0 m²'])
   for (const notAPlan of [null, 'x', 4, {}, { rooms: 'none' }]) assert.equal(floorPlanRoomsView(notAPlan), null)
+})
+
+test('a shape that is not flat and crosses only in projection gives one account: no area, and no word of one', () => {
+  const sources = [source('metric'), source('metric'), source('metric'), source('metric')]
+  const points = [{ x: 3, y: 0, z: 0 }, { x: 2, y: 3, z: 0 }, { x: 2, y: 0, z: 2 }, { x: 3, y: 2, z: 4 }]
+  const m = measurePolygon(points)
+  assert.equal(m.area, null)
+  assert.equal(m.nonPlanar, true)
+  assert.ok(m.crossings.length > 0)
+  const { warnings } = areaView(points, sources, true)
+  assert.equal(warnings.length, 2)
+  assert.match(warnings[0]!, /^Projected onto the best-fit plane, the outline crosses or touches itself .* need not meet in 3D\.$/)
+  assert.equal(warnings[1], 'The points are not in one plane. Perimeter and edges are the straight 3D distances.')
+  assert.ok(warnings.every((w) => !/Area and angles are|Pick the corners/.test(w)), warnings.join('|'))
 })
