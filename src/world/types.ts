@@ -1437,4 +1437,6 @@ export type {
   FloorPlanAlignment,
   FloorPlanManifest,
   FloorPlanUnits,
+  PointCloudLasProvenance,
+  PointCloudSource,
 } from './manifests.ts'
