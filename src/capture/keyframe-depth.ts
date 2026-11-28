@@ -12,8 +12,8 @@ import {
   depthDimensionsOk,
   type KeyframeDepthEncoding,
   type KeyframeDepthMeta,
-  type PinholeIntrinsics,
 } from '../shared/keyframe-depth.ts'
+import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
 
 /** The largest depth a uint16 of millimetres holds. */
 const MAX_MILLIMETRES = 0xffff
@@ -59,7 +59,7 @@ export async function deflateDepth(
 }
 
 /** The pinhole of `from`'s image, for the same image resized to `width` x `height`. */
-function resizeIntrinsics(from: PinholeIntrinsics, width: number, height: number): PinholeIntrinsics {
+function resizeIntrinsics(from: CameraIntrinsics, width: number, height: number): CameraIntrinsics {
   const x = width / from.width
   const y = height / from.height
   return { fx: from.fx * x, fy: from.fy * y, cx: from.cx * x, cy: from.cy * y, width, height }

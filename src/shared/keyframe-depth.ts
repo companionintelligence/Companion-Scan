@@ -15,6 +15,8 @@
  * nothing about depth.
  */
 
+import type { CameraIntrinsics } from './camera-intrinsics.ts'
+
 export const KEYFRAME_DEPTH_SCHEMA = 1
 export const KEYFRAME_DEPTH_UNIT = 'millimetre'
 export const KEYFRAME_DEPTH_SAMPLE = 'uint16le'
@@ -31,20 +33,6 @@ export const KEYFRAME_DEPTH_MAX_SIDE = 4096
  * upload. Adopted, not measured (ADR 0005 rule 5): well above the platform depth maps these plugins return.
  */
 export const KEYFRAME_DEPTH_MAX_PIXELS = 1_048_576
-
-/**
- * A pinhole camera in continuous pixel coordinates of a `width` x `height` image, origin at its top-left corner, u to the
- * right and v down: a point (X, Y, Z) of the display-oriented camera (it looks down -Z, +Y up) at distance d = -Z lands
- * on u = fx * X / d + cx, v = fy * -Y / d + cy.
- */
-export interface PinholeIntrinsics {
-  fx: number
-  fy: number
-  cx: number
-  cy: number
-  width: number
-  height: number
-}
 
 /**
  * What is established about how the depth map lies on the colour image.
@@ -77,9 +65,10 @@ export interface KeyframeDepthMeta {
   /**
    * The colour camera's pinhole, from the projection of the same frame, in the pixels of the uploaded JPEG (`width` and
    * `height` inside it say which grid). Under `color-frame` registration the depth grid's own intrinsics are these scaled
-   * by the ratio of the two grids.
+   * by the ratio of the two grids. A point (X, Y, Z) of the display-oriented camera (it looks down -Z, +Y up) at
+   * distance d = -Z lands on u = fx * X / d + cx, v = fy * -Y / d + cy.
    */
-  intrinsics: PinholeIntrinsics
+  intrinsics: CameraIntrinsics
   registration: DepthRegistration
   source?: DepthSource
 }

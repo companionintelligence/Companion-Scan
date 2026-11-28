@@ -19,8 +19,8 @@ import {
   depthDimensionsOk,
   type KeyframeDepthEncoding,
   type KeyframeDepthMeta,
-  type PinholeIntrinsics,
 } from '../src/shared/keyframe-depth.ts'
+import type { CameraIntrinsics } from '../src/shared/camera-intrinsics.ts'
 
 /** The name of a depth file: the keyframe's, with `.depth` for `.jpg`. It is not a keyframe file and no route serves it. */
 export const KEYFRAME_DEPTH_FILE_RE = /^kf-\d{5}\.depth$/
@@ -81,7 +81,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readIntrinsics(value: unknown): PinholeIntrinsics | null {
+function readIntrinsics(value: unknown): CameraIntrinsics | null {
   if (!isRecord(value)) return null
   const { fx, fy, cx, cy, width, height } = value
   const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)

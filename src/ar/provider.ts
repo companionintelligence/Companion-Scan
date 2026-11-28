@@ -1,5 +1,6 @@
 import type * as THREE from 'three'
-import type { DepthRegistration, DepthSource, PinholeIntrinsics } from '../shared/keyframe-depth.ts'
+import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
+import type { DepthRegistration, DepthSource } from '../shared/keyframe-depth.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import type { PreflightVerdict } from './preflight.ts'
 import type { AnchorCapability } from './anchors.ts'
@@ -43,7 +44,7 @@ export interface RawDepth {
   /** Metres, row-major. Zero or a non-finite number where there is no depth. */
   meters: Float32Array
   /** The colour camera's pinhole, from the frame's projection, in the pixels of the frame (`RawFrame.width` x `height`). */
-  intrinsics: PinholeIntrinsics
+  intrinsics: CameraIntrinsics
   registration: DepthRegistration
   source?: DepthSource
 }

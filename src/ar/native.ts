@@ -54,6 +54,7 @@
 import * as THREE from 'three'
 import type { ARProvider, CaptureRequest, HitResult, Pose, RawDepth, RawFrame } from './provider'
 import { KEYFRAME_DEPTH_ENABLED } from '../capture/keyframe-depth-feature.ts'
+import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
 import type { AnchorCapability } from './anchors'
 import type { TrackingStatus } from './tracking-quality'
@@ -64,10 +65,10 @@ import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } f
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
 import {
   aspectFromProjection,
+  assertMatrix16,
   base64ToBytes,
   decodeFloat32Base64,
   fovYDegFromProjection,
-  intrinsicsFromProjection,
   isMatrix16,
   poseFromTransform,
   trackingReasonFromNative,
@@ -267,16 +268,25 @@ export type WorldMapState = NativeWorldMapStart | 'unsupported'
  * The depth map that came back with `frame`, as RawDepth. Throws when the payload, its size or the projection is not
  * usable. The registration is claimed only for ARKit, and only when the two grids have one shape (DepthRegistration,
  * ../shared/keyframe-depth.ts, says why).
+ *
+ * The plugins send a display-oriented projection that maps onto the frame, so the intrinsics are in the pixels of their
+ * portrait JPEG. A camera has square pixels, so an fx and fy that disagree (intrinsicsProblem) mean the projection and
+ * the frame are not of one shape, a landscape size with a portrait projection for one, and nothing is reported.
  */
 function rawDepthOf(frame: NativeFrame, source: DepthSource | null): RawDepth {
   const { width, height, metersBase64 } = frame.depth!
   if (!depthDimensionsOk(width, height)) throw new Error(`a ${width} x ${height} depth map is not one a keyframe carries`)
+  // All 16 finite: intrinsicsFromProjection alone reads a missing principal-point term as a centred one.
+  assertMatrix16(frame.projection, 'projection')
+  const intrinsics = intrinsicsFromProjection(frame.projection, { width: frame.width, height: frame.height })
+  const problem = intrinsicsProblem(intrinsics)
+  if (problem) throw new Error(`the projection does not give the ${frame.width} x ${frame.height} frame its intrinsics (${problem})`)
   const sameShape = Math.abs((width * frame.height) / (height * frame.width) - 1) <= SAME_SHAPE_TOLERANCE
   return {
     width,
     height,
     meters: decodeFloat32Base64(metersBase64, width * height),
-    intrinsics: intrinsicsFromProjection(frame.projection, frame.width, frame.height),
+    intrinsics,
     registration: source === 'arkit' && sameShape ? 'color-frame' : 'unverified',
     ...(source ? { source } : {}),
   }

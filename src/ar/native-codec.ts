@@ -4,7 +4,6 @@
  * shapes the scanner uses. No DOM and no Capacitor, so Node tests every branch.
  */
 import type { Pose } from './provider.ts'
-import type { PinholeIntrinsics } from '../shared/keyframe-depth.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import { REASON_RELOCALIZING } from './frame-epoch.ts'
 
@@ -97,28 +96,6 @@ export function aspectFromProjection(p: readonly number[]): number {
   assertMatrix16(p, 'projection')
   if (!(p[0] > 0) || !(p[5] > 0)) throw new Error('projection has no positive focal terms')
   return p[5] / p[0]
-}
-
-/** How far fx and fy may differ before the projection is not one of a square-pixel camera seeing that image. */
-const SQUARE_PIXEL_TOLERANCE = 0.02
-
-/**
- * The pinhole of a `width` x `height` image, read from the column-major perspective projection that maps onto it
- * (src/shared/keyframe-depth.ts, PinholeIntrinsics, has the convention). The native plugins send a display-oriented
- * projection, so for their portrait JPEG P[0] is the horizontal term and P[5] the vertical one, and P[8] and P[9] carry
- * the principal point. A camera has square pixels, so an fx and fy that disagree mean the projection and the image are
- * not of one shape (a landscape size with a portrait projection, for one), and that is refused rather than reported.
- */
-export function intrinsicsFromProjection(p: readonly number[], width: number, height: number): PinholeIntrinsics {
-  assertMatrix16(p, 'projection')
-  if (!(width > 0) || !(height > 0)) throw new Error('the image has no size')
-  const fx = (p[0]! * width) / 2
-  const fy = (p[5]! * height) / 2
-  if (!(fx > 0) || !(fy > 0)) throw new Error('projection has no positive focal terms')
-  if (Math.abs(fx / fy - 1) > SQUARE_PIXEL_TOLERANCE) {
-    throw new Error(`the projection does not fit a ${width} x ${height} image (fx ${fx.toFixed(1)}, fy ${fy.toFixed(1)})`)
-  }
-  return { fx, fy, cx: ((1 - p[8]!) * width) / 2, cy: ((1 + p[9]!) * height) / 2, width, height }
 }
 
 /**

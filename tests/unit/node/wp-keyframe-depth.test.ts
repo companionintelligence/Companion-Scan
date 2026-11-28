@@ -13,7 +13,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { NativeARProvider } from '../../../src/ar/native.ts'
-import { intrinsicsFromProjection } from '../../../src/ar/native-codec.ts'
+import { intrinsicsFromProjection, intrinsicsProblem } from '../../../src/ar/fiducial/tag-pose.ts'
 import type { ARProvider, CaptureRequest, RawDepth, RawFrame } from '../../../src/ar/provider.ts'
 import type { NativeFrame } from '../../../src/ar/native-bridge.ts'
 import { deflateDepth, depthToMillimetreBytes, encodeKeyframeDepth } from '../../../src/capture/keyframe-depth.ts'
@@ -119,7 +119,8 @@ test('intrinsics read from a portrait projection land a 3D point on the pixel th
   const width = 1440
   const height = 1920
   const projection = projectionFor(1500, 1500, 700, 980, width, height)
-  const intrinsics = intrinsicsFromProjection(projection, width, height)
+  const intrinsics = intrinsicsFromProjection(projection, { width, height })
+  assert.equal(intrinsicsProblem(intrinsics), null)
   for (const [key, value] of Object.entries({ fx: 1500, fy: 1500, cx: 700, cy: 980, width, height })) {
     assert.ok(Math.abs(intrinsics[key as keyof typeof intrinsics] - value) < 1e-9, `${key} ${intrinsics[key as keyof typeof intrinsics]}`)
   }
@@ -133,12 +134,6 @@ test('intrinsics read from a portrait projection land a 3D point on the pixel th
     assert.ok(Math.abs(u - (intrinsics.fx * point.x / d + intrinsics.cx)) < 1e-6, 'u')
     assert.ok(Math.abs(v - (intrinsics.fy * -point.y / d + intrinsics.cy)) < 1e-6, 'v')
   }
-})
-
-test('a projection that is not of the image\'s shape is refused: a landscape size with a portrait projection', () => {
-  const projection = projectionFor(1500, 1500, 720, 960, 1440, 1920)
-  assert.throws(() => intrinsicsFromProjection(projection, 1920, 1440), /does not fit/)
-  assert.throws(() => intrinsicsFromProjection(IDENTITY.map(() => 0), 1440, 1920), /focal/)
 })
 
 // ── The native provider ──────────────────────────────────────────────────────────────────────────
@@ -224,9 +219,20 @@ test('registration is not claimed for ARCore, nor for a depth grid of another sh
 })
 
 test('a depth payload of the wrong size, or a projection that cannot be read, costs the depth and never the frame', async () => {
-  const short = await native({ depth: true, frame: depthFrame(3, 4, [1, 2]) })
-  const badProjection = await native({ depth: true, frame: { ...depthFrame(), projection: [1, 2, 3] } })
-  for (const { provider } of [short, badProjection]) {
+  // The frame is 6 x 8. In turn: too few samples; not 16 numbers; no focal terms; a principal point that is not a
+  // number; the projection of an 8 x 6 landscape image; a principal point off the image.
+  const nanCentre = projectionFor(7, 7, 3, 4, 6, 8)
+  nanCentre[8] = Number.NaN
+  const frames = [
+    depthFrame(3, 4, [1, 2]),
+    { ...depthFrame(), projection: [1, 2, 3] },
+    { ...depthFrame(), projection: IDENTITY.map(() => 0) },
+    { ...depthFrame(), projection: nanCentre },
+    { ...depthFrame(), projection: projectionFor(7, 7, 4, 3, 8, 6) },
+    { ...depthFrame(), projection: projectionFor(7, 7, 9, 4, 6, 8) },
+  ]
+  for (const bad of frames) {
+    const { provider } = await native({ depth: true, frame: bad })
     const frame = await provider.captureFrame(1000, { depth: true })
     assert.equal(frame.pixels.length, 6 * 8 * 4)
     assert.equal(frame.depth, undefined)
@@ -282,6 +288,7 @@ async function streamOne(
   globals.document = { visibilityState: 'visible', addEventListener(): void {} }
   try {
     const streamer = new KeyframeStreamer(provider, { pollIntervalMs: 5, minIntervalMs: 0, ...options })
+    streamer.onStatus = onStatus ?? null
     await streamer.start()
     // Longer than the back-off before a third attempt (500 ms and 1 s), which one test waits through.
     const deadline = Date.now() + 5000
@@ -289,7 +296,6 @@ async function streamOne(
     await streamer.stop()
   } finally {
     delete globals.document
-    streamer.onStatus = onStatus ?? null
   }
   assert.equal(uploads.length, expectedUploads)
   return calls
