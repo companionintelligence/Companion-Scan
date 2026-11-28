@@ -29,6 +29,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EighthWallProvider } from '../../../src/ar/eighthwall.ts'
+import { PointCloud } from '../../../src/scene/pointcloud.ts'
 import { FRAME_JUMP_REFRACTORY_MS, MAX_CAPTURE_POSE_AGE_MS, type FrameDiscontinuity } from '../../../src/ar/frame-epoch.ts'
 
 // ─── Browser globals the provider reads ────────────────────────────────────
@@ -494,6 +495,33 @@ test('without a discontinuity the latest frame\'s points are still what the scan
   s.play({ tMs: 0, status: 'NORMAL', points: [{ x: 1, y: 0, z: -2 }] })
   s.play({ tMs: FRAME_MS, x: 0.02, status: 'NORMAL', points: [{ x: 2, y: 0, z: -2 }] })
   assert.deepEqual(s.provider.featurePoints(), [{ x: 2, y: 0, z: -2 }])
+})
+
+// ─── What a live feature point holds ───────────────────────────────────────
+
+// README.md ("AR scanning") says the live points carry a position and no camera colour. This holds it to that.
+test('featurePoints returns x, y and z only, with no colour, from either of its sources', async (t) => {
+  const s = await session(t)
+
+  // Source one: the world points that come with a reality frame, here with colour beside each position.
+  const coloured = [{ x: 1, y: 0, z: -2, r: 255, g: 0, b: 0, color: [255, 0, 0] }]
+  s.play({ tMs: 0, status: 'NORMAL', points: coloured })
+  const fromReality = s.provider.featurePoints()
+  assert.deepEqual(fromReality, [{ x: 1, y: 0, z: -2 }])
+
+  // Source two: no world points came, so the provider hit-tests a grid and takes each result's position.
+  const engine = (globalThis as unknown as { XR8: { XrController: { hitTest: () => unknown[] } } }).XR8
+  t.mock.method(engine.XrController, 'hitTest', () => [
+    { type: 'FEATURE_POINT', position: { x: 0.5, y: 0, z: -1.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, distance: 2.2, color: '#ff0000' },
+  ])
+  const fromHitTests = s.provider.featurePoints(2)
+  assert.equal(fromHitTests.length, 4, 'one point for each probe of a 2 by 2 grid')
+  for (const point of fromHitTests) assert.deepEqual(Object.keys(point).sort(), ['x', 'y', 'z'])
+
+  // And the cloud the scanner accumulates them in holds three numbers a point.
+  const cloud = new PointCloud()
+  cloud.add(fromReality)
+  assert.deepEqual([...cloud.toFloat32Array()], [1, 0, -2])
 })
 
 // ─── What a person doing the scan looks like ───────────────────────────────

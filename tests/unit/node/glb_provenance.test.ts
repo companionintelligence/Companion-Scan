@@ -216,6 +216,41 @@ async function exportFixture(
   return glbJson(lastUploadedGlb)
 }
 
+// README.md ("AR scanning") says the live points carry no camera colour, and that the colour in an exported
+// GLB comes from each point's height. The second half is held here, against the written bytes.
+test('the exported point cloud is coloured by height, from blue at the lowest point to red at the highest', async () => {
+  const json = (await exportFixture()) as GlbJson & {
+    meshes: Array<{ primitives: Array<{ attributes: Record<string, number> }> }>
+    accessors: Array<{ bufferView: number; byteOffset?: number; componentType: number; count: number; type: string }>
+    bufferViews: Array<{ byteOffset?: number; byteStride?: number }>
+  }
+  const cloud = (json.nodes ?? []).find((n) => n['name'] === 'point-cloud')
+  assert.ok(cloud, 'no point-cloud node')
+  const primitive = json.meshes[cloud['mesh'] as number]!.primitives[0]!
+  const accessor = json.accessors[primitive.attributes['COLOR_0']!]!
+  assert.equal(accessor.type, 'VEC3')
+  assert.equal(accessor.componentType, 5126, 'float colours')
+  assert.equal(accessor.count, 24)
+
+  const glb = lastUploadedGlb!
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength)
+  // The BIN chunk follows the JSON chunk: an 8-byte chunk header, then the data the buffer views index.
+  const bin = 20 + view.getUint32(12, true) + 8
+  const bufferView = json.bufferViews[accessor.bufferView]!
+  const stride = bufferView.byteStride ?? 12
+  const start = bin + (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
+
+  // pointCloudStub puts point i at a height proportional to i, so its fraction of the height range is i / 23.
+  for (let i = 0; i < accessor.count; i++) {
+    const t = i / (accessor.count - 1)
+    const expected = [t, 1 - Math.abs(t * 2 - 1), 1 - t]
+    for (let channel = 0; channel < 3; channel++) {
+      const actual = view.getFloat32(start + i * stride + channel * 4, true)
+      assert.ok(Math.abs(actual - expected[channel]!) < 1e-5, `point ${i}, channel ${channel}: ${actual}, not ${expected[channel]}`)
+    }
+  }
+})
+
 test('every node the exporter writes carries the session id', async () => {
   const json = await exportFixture()
   const nodes = json.nodes ?? []
