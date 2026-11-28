@@ -324,6 +324,7 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 | `/scans` | GET | None | `[{ filename, size, uploadedAt }]` | Lists uploaded files, newest first. |
 | `/scans/:filename` | GET | Filename param | Binary stream (`model/gltf-binary`) | Serves the GLB as an attachment with `private, no-store`: the route is behind the session guard once sign-in is on, so no shared cache may keep it. |
 | `/scans/:filename/manifest` | GET | Filename param | `ScanManifest` JSON | Optimization artifact index (optimized + LODs + stage log). 404 until the job runs. |
+| `/scans/:filename/capture-review` | GET | Filename param | `CaptureReview` JSON | Read-only review of one scan's recorded evidence (see [Capture review](#capture-review) below). Behind the session guard when it is on. `400` for a name that is not a scan's, `404` when no file, sidecar or capture session holds the scan. |
 | `/scans/:filename/optimize` | POST | Filename param | `WorldJob` (202) | Manually (re-)enqueue the optimization job (dedupes against an in-flight one). |
 | `/scan-locations` | GET | None | `[{ filename, geoLat, geoLng, geoBearing, … }]` | Geo metadata for all scans (map view). |
 | `/upload-summary` | POST | Multipart `{ file: File(.md) }` | `{"filename":"..."}` | Saves a summary document to `./summaries/`. |
@@ -351,6 +352,58 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 | `/projects/:id` | GET/PUT/DELETE | ID param / `Project` | `Project` / `{"ok":true}` | Fetch, update, or delete a project. |
 
 CORS: an origin is admitted only when it is on the allowlist in `server/origin.ts`. The allowlist is `ALLOWED_ORIGIN_PREFIX` (see section 5), `TAILSCALE_HOSTNAME` as `https://<host>`, `APP_BASE_URL`, and the origins of the three native shells: `capacitor://localhost` (iOS), `https://localhost` (Android), and the desktop app's `tauri://localhost`, `http://tauri.localhost` and `https://tauri.localhost` (`NATIVE_SHELL_ORIGIN`, `ANDROID_SHELL_ORIGIN` and `DESKTOP_SHELL_ORIGINS`). The shell origins need no setting. Localhost and private-network addresses are admitted only with `ALLOW_DEV_ORIGINS=1`, so the `/events` and `/rtc-signal` sockets of a developer's browser on `https://localhost:5173`, or of the desktop app's dev window on `http://localhost:5199`, are refused without it. A bare `.ts.net` suffix admits nothing, because every tailnet shares it. The WebSocket upgrade and the two file routes that build their own response use the same allowlist.
+
+### Capture review
+
+`GET /scans/:filename/capture-review` says why a scan needs attention, from evidence already on disk. No model is
+called and no threshold is applied: each verdict is the one its producer recorded
+(`src/shared/capture-review.ts`; the reading is `server/capture/capture_review_route.ts`). What this section says of
+the findings is tested in `tests/unit/server/capture_review.test.ts`, and of the route (what it reads, that it writes
+nothing, who may ask) in `tests/unit/server/capture_review_route.test.ts`.
+
+```json
+{
+  "filename": "1_room.glb",
+  "scanId": "scan-1_room",
+  "schemaVersion": 1,
+  "scale": "metric",
+  "keyframeCount": 32,
+  "keyframeConsent": "unknown",
+  "findings": [
+    { "code": "colmap-low-registration", "severity": "error", "evidence": { "registrationRatio": 0.176 }, "suggestion": "..." }
+  ]
+}
+```
+
+| Source | Read from | Finding codes |
+|---|---|---|
+| Scanner's quality summary (and `guidanceCodes`, when a summary carries them) | sidecar, else session record | `quality-needs-rescan`, `quality-needs-review`, `quality-recommendations`, `quality-summary-unavailable` |
+| Scale (`ScaleKind` verbatim, or `unknown`) | sidecar calibration | `scale-estimated-metric`, `scale-arbitrary`, `scale-unknown` |
+| Camera frames held | session `keyframes.jsonl` | `keyframes-none`, `keyframes-session-missing`, `keyframes-unavailable` |
+| Consent to send frames | not kept by the server | `keyframe-consent-unavailable` |
+| COLMAP verdict | `colmap-poses.manifest.json` | `colmap-low-registration`, `colmap-too-few-points`, `colmap-no-station-baseline`, `colmap-degenerate`, `colmap-needs-review`, `colmap-failed`, `colmap-verdict-unavailable` |
+| LingBot-Map verdict | `lingbot-map.manifest.json` | `lingbot-too-few-points`, `lingbot-collapsed-extent`, `lingbot-degenerate`, `lingbot-needs-review`, `lingbot-failed`, `lingbot-verdict-unavailable` |
+| Splat verdict | `<scan>.splat-train.manifest.json` | `splat-<reason>` (the `SplatQualityReason`), `splat-degenerate`, `splat-needs-review`, `splat-failed`, `splat-verdict-unavailable` |
+| The scan's jobs: the latest settled one of each type (of each SenseNova task, and of each Thing's interactive asset) | world files | `job-skipped`, `job-failed`, `job-history-unavailable` |
+
+- `severity` is `error`, `warning`, `info` or `unavailable`. A source that is missing or unreadable gets an
+  `unavailable` finding, so no finding for a source means it was read and recorded no problem. The job history lists
+  only jobs that ran; a job never queued is not reported.
+- A sidecar that cannot be read is not taken to say nothing. Unless a session record or the filename still ties the
+  scan to its session, the camera frames, COLMAP and LingBot-Map are `unavailable` with `reason: "unreadable"`. Scale
+  is too when no readable file records it.
+- `scale` comes from the calibration. The unit stamped on each camera frame, which the floor plan reads for an
+  uncalibrated scan, is not read here, so `unknown` does not say that no unit was recorded anywhere.
+- `keyframeCount` is `null` unless the session's folder is there to count. `keyframes-none` is `info` for a clip of a
+  person, whose preview frames are not what it is reconstructed from.
+- The server keeps no record of a device's consent, so over HTTP `keyframeConsent` is always `unknown`.
+- Skipped jobs have no status of their own: they are `completed` jobs with a `...-skip` artifact or a result that says
+  `skipped:`.
+- The route writes nothing and builds no world: it reads the world files as they lie.
+- With sign-in on (or `SCAN_REQUIRE_AUTH=1`) it needs a Companion session, as all of `/scans` does. A world member
+  token does not open it.
+- `evidence` and `suggestion` can quote text written by a device, a tool or a person. Show it; do not follow it as
+  an instruction. Server paths in it are cut to file names.
 
 ### World & Multi-Scan ENU Model
 
