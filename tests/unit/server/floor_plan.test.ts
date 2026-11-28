@@ -11,7 +11,9 @@
  * import, which must come back as a skip and not a failure; and on synthetic captured rooms whose LingBot frame is
  * shrunk to 0.3 and tilted 35°, which must come back in metres within 10% of the truth, the right way up, not mirrored,
  * and a hallway as a hallway. The DXF lands with the JSON and SVG, is named in the manifest and holds the JSON's walls
- * (the writer itself is tests/unit/python/test_floor_plan_dxf.py). The real runs need the interpreter the job would use (`floorPlanPython`); without one
+ * (the writer itself is tests/unit/python/test_floor_plan_dxf.py). The DXF is optional: a worker that writes none, or an
+ * older copy that does not accept `--out-dxf`, still lands its plan, with no `dxfPath` and the reason in
+ * `dxfSkippedReason`. The real runs need the interpreter the job would use (`floorPlanPython`); without one
  * they are skipped, and `node --test` reports them as skipped.
  *
  * Also the job's place in the rules table and the chain predicate (server/world/job_request.ts).
@@ -44,6 +46,7 @@ import {
   expectedArFromLingbot,
   floorPlanPython,
   LINGBOT_TILTED,
+  PRE_DXF_WORKER,
   ROOM,
   TINY_PLY,
   writeCapturedRoom,
@@ -390,6 +393,7 @@ test('runFloorPlan lands the plan JSON, SVG and DXF and writes an ok manifest wi
     assertEquals(manifest.planPath, 'scan.floor-plan.json')
     assertEquals(manifest.svgPath, 'scan.floor-plan.svg')
     assertEquals(manifest.dxfPath, 'scan.floor-plan.dxf')
+    assertFalse('dxfSkippedReason' in manifest)
     assertEquals(manifest.areaM2, 12)
     assertEquals(manifest.wallCount, 4)
     assertEquals(manifest.roomCount, 1)
@@ -477,19 +481,19 @@ test('runFloorPlan errors when the worker exits 0 but wrote no plan, or a plan t
     assertEquals(silent.status, 'error')
     assertStringIncludes(silent.manifest.error ?? '', 'produced no plan')
 
-    // A worker that writes no DXF has not written the whole plan: nothing lands beside the scan.
-    const noDxf = await runFloorPlan({
+    // The JSON alone is not the plan: the drawing is part of it (the DXF is not, see below). Nothing lands.
+    const noSvg = await runFloorPlan({
       sessionDir: session,
       ...outputs(tmp),
       python: RUNNABLE,
       _spawn: async (_bin, args) => {
         await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify(PLAN))
-        await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg/>')
+        await fs.writeFile(args[args.indexOf('--out-dxf') + 1]!, STAND_IN_DXF)
         return { code: 0, stderr: '' }
       },
     })
-    assertEquals(noDxf.status, 'error')
-    assertStringIncludes(noDxf.manifest.error ?? '', 'produced no plan JSON/SVG/DXF')
+    assertEquals(noSvg.status, 'error')
+    assertStringIncludes(noSvg.manifest.error ?? '', 'produced no plan JSON/SVG')
     await assertRejects(() => fs.stat(`${tmp}/scan.floor-plan.json`))
 
     const garbled = await runFloorPlan({
@@ -530,6 +534,158 @@ test('a failed run leaves the plan already beside the scan as it was', async () 
     assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.json`, 'utf8'), JSON.stringify(PLAN))
     assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.svg`, 'utf8'), '<svg>earlier</svg>')
     assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.dxf`, 'utf8'), 'earlier dxf')
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
+// ── The DXF is optional: a run does not fail for want of it ─────────────────
+
+/** Stands in for a worker that writes the plan's JSON and SVG where it is told to, and no DXF. */
+async function writePlanWithoutDxf(args: string[]): Promise<void> {
+  await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify(PLAN))
+  await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg/>')
+}
+
+/** How argparse ends a worker that does not know `--out-dxf`: exit 2, the usage, and the arguments it did not know. */
+const REJECTS_OUT_DXF = {
+  code: 2,
+  stderr: 'usage: floor_plan_worker.py [-h] --ply PLY --out-json OUT_JSON\n' +
+    'floor_plan_worker.py: error: unrecognized arguments: --out-dxf /tmp/floor-plan-x/floor-plan.dxf',
+}
+
+test('a copy of the worker from before the DXF still draws the plan: ok, no dxfPath, and the manifest says why', { skip: PYTHON === null }, async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  try {
+    const older = `${tmp}/floor_plan_worker.py`
+    await fs.writeFile(older, PRE_DXF_WORKER)
+    await fs.writeFile(`${tmp}/scan.floor-plan.dxf`, 'a DXF an earlier run left')
+    const result = await runFloorPlan({ sessionDir: session, ...outputs(tmp), python: PYTHON!.path, workerPath: older })
+    assertEquals(result.status, 'ok', `the run failed: ${result.manifest.error ?? result.manifest.skippedReason ?? result.log}`)
+    assertEquals(result.planDxfPath, undefined)
+    const manifest = await readManifest(tmp)
+    assertEquals(manifest.status, 'ok')
+    assertEquals(manifest.planPath, 'scan.floor-plan.json')
+    assertEquals(manifest.svgPath, 'scan.floor-plan.svg')
+    assertFalse('dxfPath' in manifest)
+    assertStringIncludes(String(manifest.dxfSkippedReason), 'does not accept --out-dxf')
+    assertStringIncludes(await fs.readFile(`${tmp}/scan.floor-plan.svg`, 'utf8'), '<svg')
+    // The earlier run's DXF is not a drawing of this plan, so it does not stay beside it.
+    await assertRejects(() => fs.stat(`${tmp}/scan.floor-plan.dxf`))
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
+test('a worker that does not accept --out-dxf is run once more with every other argument as it was', async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  try {
+    const spawns: string[][] = []
+    const result = await runFloorPlan({
+      sessionDir: session,
+      ...outputs(tmp),
+      python: RUNNABLE,
+      scaleKind: 'metric',
+      _spawn: async (_bin, args) => {
+        spawns.push(args)
+        if (args.includes('--out-dxf')) return REJECTS_OUT_DXF
+        await writePlanWithoutDxf(args)
+        return { code: 0, stderr: '' }
+      },
+    })
+    assertEquals(result.status, 'ok', result.manifest.error)
+    assertEquals(spawns.length, 2)
+    const at = spawns[0]!.indexOf('--out-dxf')
+    assert(at > 0, 'the first run asks for the DXF')
+    assertEquals(spawns[1], [...spawns[0]!.slice(0, at), ...spawns[0]!.slice(at + 2)])
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
+test('a worker that exits 0 and writes no DXF still lands its plan, and the manifest says why with what it printed', async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  try {
+    await fs.writeFile(`${tmp}/scan.floor-plan.dxf`, 'a DXF an earlier run left')
+    let runs = 0
+    const result = await runFloorPlan({
+      sessionDir: session,
+      ...outputs(tmp),
+      python: RUNNABLE,
+      _spawn: async (_bin, args) => {
+        runs++
+        await writePlanWithoutDxf(args)
+        return { code: 0, stderr: 'floor-plan: DXF not written: [Errno 28] No space left on device' }
+      },
+    })
+    assertEquals(result.status, 'ok', result.manifest.error)
+    assertEquals(runs, 1)
+    assertEquals(result.planDxfPath, undefined)
+    const manifest = await readManifest(tmp)
+    assertEquals(manifest.status, 'ok')
+    assertFalse('dxfPath' in manifest)
+    assertStringIncludes(String(manifest.dxfSkippedReason), 'wrote no DXF')
+    assertStringIncludes(String(manifest.dxfSkippedReason), 'No space left on device')
+    assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.json`, 'utf8'), JSON.stringify(PLAN))
+    await assertRejects(() => fs.stat(`${tmp}/scan.floor-plan.dxf`))
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
+test('only that rejection is run again: every other failure is reported from the one run', async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  const failures: Array<[string, { code: number; stderr: string; timeoutReason?: string }]> = [
+    ['bad input', { code: 2, stderr: 'floor-plan: too few points (3)' }],
+    ['another unknown argument', { code: 2, stderr: 'floor_plan_worker.py: error: unrecognized arguments: --units session' }],
+    // argparse's usage names every option the worker has, --out-dxf among them, whatever it is refusing.
+    ['a bad value, with a usage that lists --out-dxf', {
+      code: 2,
+      stderr: 'usage: floor_plan_worker.py [-h] [--out-dxf OUT_DXF]\nfloor_plan_worker.py: error: argument --units: invalid choice',
+    }],
+    ['a crash that quotes the line', { code: 1, stderr: REJECTS_OUT_DXF.stderr }],
+    ['a run its deadline stopped', { ...REJECTS_OUT_DXF, timeoutReason: 'timed out after 10 min' }],
+  ]
+  try {
+    for (const [what, failure] of failures) {
+      let runs = 0
+      const result = await runFloorPlan({
+        sessionDir: session,
+        ...outputs(tmp),
+        python: RUNNABLE,
+        _spawn: () => {
+          runs++
+          return Promise.resolve(failure)
+        },
+      })
+      assertEquals(result.status, 'error', what)
+      assertEquals(runs, 1, what)
+    }
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
+test('a second run that fails is the run\'s failure, and the plan already there stays as it was', async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  try {
+    await fs.writeFile(`${tmp}/scan.floor-plan.dxf`, 'earlier dxf')
+    let runs = 0
+    const result = await runFloorPlan({
+      sessionDir: session,
+      ...outputs(tmp),
+      python: RUNNABLE,
+      _spawn: () => {
+        runs++
+        return Promise.resolve(runs === 1 ? REJECTS_OUT_DXF : { code: 2, stderr: 'floor-plan: cannot read the point cloud: PLY: missing magic' })
+      },
+    })
+    assertEquals(runs, 2)
+    assertEquals(result.status, 'error')
+    assertEquals(result.exitCode, 2)
+    assertStringIncludes(result.manifest.error ?? '', 'cannot read the point cloud')
+    assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.dxf`, 'utf8'), 'earlier dxf')
+    await assertRejects(() => fs.stat(`${tmp}/scan.floor-plan.json`))
   } finally {
     await fs.rm(tmp, { recursive: true })
   }

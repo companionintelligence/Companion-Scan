@@ -422,10 +422,10 @@ deleted:
   a north-arrow placeholder (the plan is not geo-referenced) and the
   disclaimer. Served under a policy that lets it run nothing.
 - `<base>.floor-plan.dxf`: the same drawing for CAD tools
-  (**The DXF**, below). Served as `image/vnd.dxf` under the SVG's headers
+  (**The DXF**, below; optional). Served as `image/vnd.dxf` under the SVG's headers
   (`tests/unit/server/floor_plan_server.test.ts`).
 - `<base>.floor-plan.manifest.json`: `status` (`ok`/`skipped`/`error`),
-  `planPath`, `svgPath`, `dxfPath`, `areaM2`, `wallCount`, `roomCount`,
+  `planPath`, `svgPath`, `dxfPath` or `dxfSkippedReason`, `areaM2`, `wallCount`, `roomCount`,
   `ceilingHeightM`, `disclaimer`, `units`, `frame`, `alignment` (paired keyframes, scale, the two residuals), params
   and timing (`FloorPlanManifest`, `src/world/manifests.ts`). This is what the
   editor and report tooling read.
@@ -447,11 +447,21 @@ what the first three points below say.
   `$INSUNITS` is 0 (unitless). R12 defines no units variable of its own, so a
   tool may ignore `$INSUNITS`: read the note before measuring.
 - Not opened in a CAD program yet: only the test's own reader has parsed it.
+- **Optional:** a missing DXF does not fail the run. A `FLOORPLAN_WORKER` copy
+  from before it refuses `--out-dxf` (argparse's "unrecognized arguments", exit
+  2) and is run once more without the flag; a worker that exits 0 without
+  writing the file is taken as it is; and the shipped worker says on stderr when
+  it cannot write one. Each gives an `ok` plan with no `dxfPath`, the reason in
+  `dxfSkippedReason`, and no DXF left from an earlier run. Any other failure is
+  still an `error`, including a worker that refuses the flag in some other way
+  (`tests/unit/server/floor_plan.test.ts`,
+  `tests/unit/server/floor_plan_server.test.ts`,
+  `tests/unit/python/test_floor_plan_dxf.py`).
 
 **In the editor:** Layers → **Floor plan** shows the selected scan's numbers,
 with their unit, the drawing, **Download SVG**, **Download JSON** and
 **Download DXF** (only for a plan whose manifest names a DXF: one drawn before
-the worker wrote it has none, until it is generated again;
+the worker wrote it, or by a run that wrote none, has none;
 `tests/unit/server/floor_plan_layer.test.ts`), and
 **Generate floor plan**, which queues the job. It is a section of the Layers
 tab, not a scene layer: nothing draws the plan in the 3D scene yet, so it adds
@@ -487,7 +497,7 @@ of the script), `FLOORPLAN_TIMEOUT_MS` (default 600000). No cloud, a cloud its
 LingBot run judged degenerate, a capture the cloud cannot be fitted to, an
 interpreter that is not found, a missing worker or an interpreter without
 numpy → a `skipped` manifest with the fix; a worker crash, a timeout or a run
-that wrote no plan → an `error` manifest with the stderr tail. A failed run
+that wrote no plan (the JSON and SVG) → an `error` manifest with the stderr tail. A failed run
 leaves the plan files already there; its manifest records the failure, as
 splat-detect's does. `GET /capabilities` lists the stage as `floor-plan`, on
 the `lingbot-map-python` row.

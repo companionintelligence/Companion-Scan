@@ -219,9 +219,10 @@ test('a shown plan whose manifest names a DXF offers it, under the scan\'s name'
   assertStringIncludes(asked[0]!, '.floor-plan.manifest.json?v=')
 })
 
-test('no DXF link for a plan from before the DXF, a run that is not ok, an unreadable manifest, or a hidden plan', async () => {
+test('no DXF link for a plan with no DXF, a run that is not ok, an unreadable manifest, or a hidden plan', async () => {
   const cases: Array<[string, () => Promise<Response>]> = [
     ['an older plan', answer(json(manifest()))],
+    ['a plan whose worker wrote no DXF', answer(json(manifest({ dxfSkippedReason: 'the floor-plan worker wrote no DXF' })))],
     ['a failed run', answer(json(dxfManifest({ status: 'error' })))],
     ['no manifest', answer(json({ error: 'Splat artifact not found' }, 404))],
     ['no answer', () => Promise.reject(new Error('offline'))],

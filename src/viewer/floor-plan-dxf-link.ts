@@ -3,8 +3,9 @@
  *
  * viewer.ts decides which scan's plan the section shows, and writes that plan's versioned, token-carrying URL on the
  * JSON download. This module follows that link: when it is shown, it reads the manifest beside the same plan and offers
- * the DXF only when the manifest names one (`dxfPath`). A plan drawn before the worker wrote a DXF has none, and gets
- * no link to a file that is not there. When the JSON download is hidden (no plan, another scan being read), so is this.
+ * the DXF only when the manifest names one (`dxfPath`). A plan drawn before the worker wrote a DXF, or by a run that
+ * wrote none, has none, and gets no link to a file that is not there. When the JSON download is hidden (no plan, another
+ * scan being read), so is this.
  *
  * It starts itself in a page: ./floor-plan-layer.ts, which viewer.ts imports, imports it for that. Outside a page it
  * does nothing, and the follower is pure apart from the two elements and the `fetcher` it is handed, so a unit test

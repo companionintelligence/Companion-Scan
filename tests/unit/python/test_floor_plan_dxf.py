@@ -6,10 +6,12 @@
 Each drawing is parsed back from its text: the sections and the layer table, the entities on each layer and how many,
 their coordinates against the plan's own, what the text says about units, and that the DXF and the SVG of one plan are
 the same way up. The writer uses the standard library only, so those tests run without numpy (an empty module stands
-in for the import at the top of the worker). The one run of the whole worker, from a point cloud to the four files,
-needs numpy and is skipped without it.
+in for the import at the top of the worker). The runs of the whole worker, from a point cloud to its files, including
+a DXF that cannot be written, need numpy and are skipped without it.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import math
 import random
@@ -21,6 +23,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 WORKER = Path(__file__).resolve().parents[3] / "scripts" / "floor_plan_worker.py"
 HAS_NUMPY = importlib.util.find_spec("numpy") is not None
@@ -318,7 +321,7 @@ class WorkerRun(unittest.TestCase):
         box_room_ply(ply)
         command = [sys.executable, str(WORKER), "--ply", str(ply), "--out-json", str(out / "plan.json"),
                    "--out-svg", str(out / "plan.svg"), "--up-axis", "y", *extra]
-        subprocess.run(command, check=True, capture_output=True, text=True)
+        return subprocess.run(command, check=True, capture_output=True, text=True)
 
     def test_out_dxf_writes_the_json_plan_s_walls_and_room(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -342,6 +345,27 @@ class WorkerRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             self.run_worker(out)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["cloud.ply", "plan.json", "plan.svg"])
+
+    def test_a_dxf_that_cannot_be_written_is_said_and_fails_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            run = self.run_worker(out, "--out-dxf", str(out / "no-such-folder" / "plan.dxf"))
+            self.assertIn("floor-plan: DXF not written:", run.stderr)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["cloud.ply", "plan.json", "plan.svg"])
+
+    def test_a_dxf_that_fails_part_way_is_not_left_behind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            box_room_ply(out / "cloud.ply")
+            argv = [str(WORKER), "--ply", str(out / "cloud.ply"), "--out-json", str(out / "plan.json"),
+                    "--out-svg", str(out / "plan.svg"), "--out-dxf", str(out / "plan.dxf"), "--up-axis", "y"]
+            said = io.StringIO()
+            # A letter the file's ASCII refuses, so the write fails with the file already open.
+            with mock.patch.object(worker, "render_dxf", return_value="\u00e9"), mock.patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+                worker.main()
+            self.assertIn("floor-plan: DXF not written:", said.getvalue())
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["cloud.ply", "plan.json", "plan.svg"])
 
 

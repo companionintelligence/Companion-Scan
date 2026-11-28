@@ -1107,7 +1107,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.panoptic-lift.manifest.json  panoptic-lift run index (counts + why)
 //   <base>.floor-plan.json              floor-plan's derived 2D plan: walls, rooms, area (server/floor_plan.ts)
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
-//   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools
+//   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools, where the worker wrote one
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
@@ -4820,7 +4820,8 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
             disclaimer: result.manifest.disclaimer ?? null,
             units: result.manifest.units ?? null,
             svgUrl: `/scans/${encodeURIComponent(`${base}.floor-plan.svg`)}`,
-            dxfUrl: `/scans/${encodeURIComponent(`${base}.floor-plan.dxf`)}`,
+            // Only a DXF this run wrote: a worker that writes none leaves the manifest to say why.
+            dxfUrl: result.manifest.dxfPath ? `/scans/${encodeURIComponent(result.manifest.dxfPath)}` : null,
             manifestUrl: `/scans/${encodeURIComponent(manifestName)}`,
           },
         })
@@ -6169,7 +6170,7 @@ function jobResultFor(job: WorldJob): string {
     case 'panoptic-lift':
       return 'Panoptic object segments were placed in the room by casting each one against the scan point cloud. A segment whose depth could not be recovered is recorded as unplaced rather than guessed.'
     case 'floor-plan':
-      return 'Floor plan drawn from the LingBot-Map point cloud, fitted to the capture\'s AR poses for its scale and which way is up. The .floor-plan.json, .svg and .dxf sidecars carry the walls and the room outline, and the JSON its area: derived, not survey-grade, and in metres only when the capture\'s AR runtime measured in metres (the manifest\'s units say which).'
+      return 'Floor plan drawn from the LingBot-Map point cloud, fitted to the capture\'s AR poses for its scale and which way is up. The .floor-plan.json and .svg sidecars (and the .dxf, where the worker wrote one) carry the walls and the room outline, and the JSON its area: derived, not survey-grade, and in metres only when the capture\'s AR runtime measured in metres (the manifest\'s units say which).'
     case 'person-4d-reconstruct':
       return 'Person reconstructed in 4D. The .4d/ sequence is available as a splat4d layer on the scan.'
     case 'thing-interactive-asset':

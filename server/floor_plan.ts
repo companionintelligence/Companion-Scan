@@ -4,13 +4,17 @@
  * Ported from PR #273, which wrote it against the old root layout. Shaped like splat_detect.ts and splat_finish.ts:
  * the TS side stays thin. It finds the session's `lingbot-map.point-cloud.ply`, spawns scripts/floor_plan_worker.py
  * (stdlib + numpy: height histogram → wall-band occupancy grid → seeded-RANSAC wall segments → room polygon) into a
- * temp dir, lands the plan JSON, SVG and DXF next to the scan, and writes the `<base>.floor-plan.manifest.json` the
- * world-job coordinator reports from.
+ * temp dir, lands the plan JSON and SVG next to the scan, with the DXF where the worker writes one, and writes the
+ * `<base>.floor-plan.manifest.json` the world-job coordinator reports from.
  *
  * The driver never hard-crashes the server:
  *   - no point cloud, a cloud its own LingBot run judged degenerate, an interpreter that is not found, a missing
  *     worker script, or an interpreter without numpy (the worker's exit 3) is a `skipped` result with a remediation,
  *   - a worker crash, a run its deadline or its job stopped, or a run that wrote no readable plan is an `error`.
+ *
+ * The DXF is optional. A worker that exits 0 without writing it, and a copy of the worker from before it (as
+ * FLOORPLAN_WORKER may name), which refuses `--out-dxf` (`rejectsOutDxf`) and is run again without it, give an `ok`
+ * plan with no `dxfPath` and the reason in `dxfSkippedReason`.
  *
  * The interpreter is LingBot-Map's, `LINGBOT_MAP_PYTHON`, resolved through the table GET /capabilities reports
  * (server/exec_probe.ts). The cloud this reads exists only where that interpreter ran, and it has numpy, so a second
@@ -32,7 +36,7 @@
  * that says so: nothing else sets the plan's scale or which way is up, and a plan drawn on a guess is wrong without saying so.
  *
  * Worker contract (scripts/floor_plan_worker.py):
- *   floor_plan_worker.py --ply <cloud> --out-json <p> --out-svg <p> --out-dxf <p> [--min-wall-m 0.5]
+ *   floor_plan_worker.py --ply <cloud> --out-json <p> --out-svg <p> [--out-dxf <p>] [--min-wall-m 0.5]
  *                        [--transform <16 numbers> --up-axis y --units m|m-estimated|session]
  *   exit 0 plan written · 2 bad input · 3 numpy missing. Deterministic, CPU only. It writes no manifest.
  */
@@ -353,7 +357,7 @@ export interface FloorPlanResult {
   planJsonPath?: string
   /** Absolute path of the landed plan SVG when status is 'ok'. */
   planSvgPath?: string
-  /** Absolute path of the landed plan DXF when status is 'ok'. */
+  /** Absolute path of the landed plan DXF when status is 'ok' and the worker wrote one. */
   planDxfPath?: string
   areaM2?: number
   wallCount?: number
@@ -403,6 +407,16 @@ export function buildFloorPlanArgs(
   if (params.transform) args.push('--transform', params.transform.map(String).join(','), '--up-axis', 'y')
   if (params.units) args.push('--units', params.units)
   return args
+}
+
+/**
+ * Whether a run ended because its worker does not take `--out-dxf`, as a copy from before the DXF does: argparse's exit
+ * 2 and its "unrecognized arguments" line naming the flag, printed before the worker does anything. Nothing else counts,
+ * so every other failure is reported as it came: another exit code, a run that was stopped, bad input (also exit 2), or
+ * a usage text that only lists the flag.
+ */
+function rejectsOutDxf(run: SpawnResult): boolean {
+  return run.code === 2 && !run.timeoutReason && /: error: unrecognized arguments:.* --out-dxf(?![\w-])/.test(run.stderr)
 }
 
 export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlanResult> {
@@ -485,16 +499,26 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
     const jobJson = `${jobDir}/floor-plan.json`
     const jobSvg = `${jobDir}/floor-plan.svg`
     const jobDxf = `${jobDir}/floor-plan.dxf`
-    const args = buildFloorPlanArgs(params.workerPath, cloudPath, jobJson, jobSvg, {
-      ...params,
-      transform,
-      units,
-      outDxfPath: jobDxf,
-    })
+    const runWorker = (outDxfPath?: string): Promise<SpawnResult> => {
+      const args = buildFloorPlanArgs(params.workerPath, cloudPath, jobJson, jobSvg, {
+        ...params,
+        transform,
+        units,
+        outDxfPath,
+      })
+      return opts._spawn ? opts._spawn(python, args, {}) : defaultSpawn(python, args, {}, opts.signal)
+    }
 
     let run: SpawnResult
+    let dxfSkippedReason: string | undefined
     try {
-      run = opts._spawn ? await opts._spawn(python, args, {}) : await defaultSpawn(python, args, {}, opts.signal)
+      run = await runWorker(jobDxf)
+      // A copy of the worker from before the DXF refuses the flag: run it again as it expects to be run.
+      if (rejectsOutDxf(run)) {
+        dxfSkippedReason = `${params.workerPath} does not accept --out-dxf: it is a copy of the floor-plan worker ` +
+          'from before the DXF. Point FLOORPLAN_WORKER at the current scripts/floor_plan_worker.py, or unset it.'
+        run = await runWorker()
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return _finish(manifestPath, {
@@ -514,7 +538,7 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       }, 0, run.stderr)
     }
     if (run.code !== 0) {
-      const tail = run.stderr.trim().split('\n').slice(-4).join('\n')
+      const tail = stderrTail(run.stderr)
       return _finish(manifestPath, {
         ...baseManifest,
         status: 'error',
@@ -528,16 +552,14 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
     // 4. Read back what it wrote. A clean exit with no readable plan is an error, not an empty plan.
     let planText: string
     let svgText: string
-    let dxfText: string
     try {
       planText = await fs.readFile(jobJson, 'utf8')
       svgText = await fs.readFile(jobSvg, 'utf8')
-      dxfText = await fs.readFile(jobDxf, 'utf8')
     } catch {
       return _finish(manifestPath, {
         ...baseManifest,
         status: 'error',
-        error: 'floor-plan worker finished but produced no plan JSON/SVG/DXF',
+        error: 'floor-plan worker finished but produced no plan JSON/SVG',
         timing: { elapsedMs: Date.now() - started },
       }, run.code, run.stderr)
     }
@@ -551,17 +573,26 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       }, run.code, run.stderr)
     }
 
+    // The DXF is not part of that test. One the worker did not write is explained, with what the worker printed.
+    const dxfText = dxfSkippedReason ? undefined : await fs.readFile(jobDxf, 'utf8').catch(() => undefined)
+    if (dxfText === undefined) {
+      const said = stderrTail(run.stderr)
+      dxfSkippedReason ??= `the floor-plan worker wrote no DXF${said ? `: ${said}` : ''}`
+    }
+
     // 5. Land the plan next to the scan.
     await fs.writeFile(opts.outputJsonPath, planText)
     await fs.writeFile(opts.outputSvgPath, svgText)
-    await fs.writeFile(outputDxfPath, dxfText)
+    // With no DXF this time, one an earlier run left goes: it is not a drawing of this plan.
+    if (dxfText === undefined) await fs.rm(outputDxfPath, { force: true })
+    else await fs.writeFile(outputDxfPath, dxfText)
 
     const manifest: FloorPlanManifest = {
       ...baseManifest,
       status: 'ok',
       planPath: baseName(opts.outputJsonPath),
       svgPath: baseName(opts.outputSvgPath),
-      dxfPath: baseName(outputDxfPath),
+      ...(dxfText === undefined ? { dxfSkippedReason } : { dxfPath: baseName(outputDxfPath) }),
       areaM2: summary.areaM2,
       wallCount: summary.wallCount,
       roomCount: summary.roomCount,
@@ -578,7 +609,7 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       manifest,
       planJsonPath: opts.outputJsonPath,
       planSvgPath: opts.outputSvgPath,
-      planDxfPath: outputDxfPath,
+      planDxfPath: dxfText === undefined ? undefined : outputDxfPath,
       areaM2: summary.areaM2,
       wallCount: summary.wallCount,
       log: run.stderr,
@@ -618,6 +649,11 @@ export function summarizePlan(text: string): FloorPlanSummary | null {
  * `runFloorPlan` reads no cloud from a directory that is not a server session.
  */
 export { isValidSessionDir }
+
+/** The last lines a worker printed on stderr, which is where it says what went wrong. */
+function stderrTail(stderr: string): string {
+  return stderr.trim().split('\n').slice(-4).join('\n')
+}
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path

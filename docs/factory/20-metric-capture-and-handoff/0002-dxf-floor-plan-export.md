@@ -47,8 +47,11 @@ open in CAD and drawing tools as geometry.
 
 - Q: R12 or a later DXF? — A: R12, which needs no handles or object tables and can be written by hand correctly.
   `$INSUNITS` is a later header variable; check that the readers used in the tests accept it in an R12 file.
-- Q: How does a driver call a worker that does not know `--out-dxf`? — A: OPEN until implementation. The driver must
-  not turn an override worker's run into an error.
+- Q: How does a driver call a worker that does not know `--out-dxf`? — A: It passes the flag. Only when the run ends
+  in argparse's refusal of it (exit 2, "unrecognized arguments" naming `--out-dxf`, as a copy of the shipped worker
+  prints) is the worker run once more without it (`rejectsOutDxf`, `server/floor_plan.ts`). A worker that ignores the
+  flag and writes no DXF is taken as it is. Every other failure is reported from the one run, so none is hidden; that
+  includes a worker that refuses the flag in some other way.
 
 ## Files impacted
 
@@ -59,7 +62,8 @@ open in CAD and drawing tools as geometry.
 
 ## Schema required
 
-`FloorPlanManifest.dxfPath?: string`, the sidecar's file name, like `svgPath`.
+`FloorPlanManifest.dxfPath?: string`, the sidecar's file name, like `svgPath`, and
+`FloorPlanManifest.dxfSkippedReason?: string`, why an `ok` plan has none.
 
 ## Definition of Done
 

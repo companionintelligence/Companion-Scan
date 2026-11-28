@@ -10,6 +10,8 @@
  *     units.
  *   - The DXF with a stand-in worker, so without numpy: its type and headers, and that deleting one scan, or all of
  *     them, takes it.
+ *   - An older copy of the worker as FLOORPLAN_WORKER, from before the DXF (a real Python run, without numpy): the job
+ *     completes, and no DXF is named, offered or served.
  *   - The plan's unit, with a stand-in worker, for a scan with no calibration (from its keyframes' `scaleMode` stamps):
  *     in metres when WebXR or the native plugin posed them, and in approximate metres when 8th Wall did in absolute
  *     scale with its estimate in. An 8th Wall one in responsive scale, a calibrated one that recorded no unit, or an
@@ -20,7 +22,7 @@ import { assert, assertEquals, assertFalse, assertStringIncludes } from './asser
 import { withReplacedCalibration } from '../../../server/calibration_fields.ts'
 import { scanIdFor } from '../../../server/scan_id.ts'
 import type { WorldJob } from '../../../src/world/types.ts'
-import { floorPlanPython, ROOM, TINY_PLY, writeCapturedRoom } from './floor_plan_fixtures.ts'
+import { floorPlanPython, PRE_DXF_WORKER, ROOM, TINY_PLY, writeCapturedRoom } from './floor_plan_fixtures.ts'
 import { filesUnder, type RunningServer, startServer } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -407,6 +409,44 @@ test('a plan\'s DXF is served as a drawing and goes with its scan, when one is d
 
       assertEquals((await server.request('DELETE', '/scans?confirm=delete-all')).status, 200, why('DELETE all'))
       assertEquals(await planFiles(two.base), [])
+    } finally {
+      await server.stop()
+    }
+  } finally {
+    await fs.rm(tools, { recursive: true })
+  }
+})
+
+test('a FLOORPLAN_WORKER from before the DXF completes the job, with no DXF named, offered or served', { skip: process.platform === 'win32' || PYTHON === null }, async () => {
+  const tools = await makeTempDir({ prefix: 'floor-plan-older-' })
+  const base = '1700000000030_older'
+  try {
+    const worker = `${tools}/floor_plan_worker.py`
+    await fs.writeFile(worker, PRE_DXF_WORKER)
+    const env = { LINGBOT_MAP_PYTHON: PYTHON!.path, FLOORPLAN_WORKER: worker, FLOORPLAN_AUTO: '0' }
+    const server = await startServer(env, async ({ scansDir, sessionsDir }) => {
+      const session = await storeScan(scansDir, sessionsDir, base, 'sess-floorplan-older')
+      await fs.writeFile(`${session}/lingbot-map.point-cloud.ply`, TINY_PLY)
+      await writeCapturedRoom(session, { write: { cloud: false } })
+    })
+    const why = (what: string) => `${what}\n${server.log()}`
+    try {
+      const job = await queue(server, { type: 'floor-plan', scanId: scanIdFor(`${base}.glb`) })
+      const done = await settled(server, job.jobId)
+      assertEquals(done.status, 'completed', why(done.error ?? done.result ?? base))
+      const artifact = done.artifacts?.find((a) => a.type === 'floor-plan')
+      assert(artifact, why(`no floor-plan artifact: ${JSON.stringify(done.artifacts)}`))
+      assertEquals((artifact.metadata as { dxfUrl: string | null }).dxfUrl, null)
+
+      const manifest = await server.get(`/scans/${base}.floor-plan.manifest.json`)
+      const body = manifest.json<{ status: string; svgPath?: string; dxfPath?: string; dxfSkippedReason?: string }>()
+      assertEquals(body.status, 'ok')
+      assertEquals(body.svgPath, `${base}.floor-plan.svg`)
+      assertEquals(body.dxfPath, undefined)
+      assertStringIncludes(body.dxfSkippedReason ?? '', 'floor_plan_worker.py does not accept --out-dxf')
+      assertFalse(manifest.text.includes(tools), 'no server path')
+      assertEquals((await server.get(`/scans/${base}.floor-plan.svg`)).status, 200, why('svg'))
+      assertEquals((await server.get(`/scans/${base}.floor-plan.dxf`)).status, 404, why('dxf'))
     } finally {
       await server.stop()
     }

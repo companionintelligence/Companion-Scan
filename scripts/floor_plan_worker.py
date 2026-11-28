@@ -40,10 +40,12 @@ WALLS (one LINE per wall), ROOMS (one closed POLYLINE per outline), DIMENSIONS
 (the lengths the SVG labels) and NOTES (what the numbers are: not survey-grade,
 the units, the axes). $INSUNITS says metres (6) only for `m` and `m-estimated`
 and unitless (0) otherwise. R12 itself defines no units variable, so a tool may
-skip it; the NOTES text is the statement a person reads.
+skip it; the NOTES text is the statement a person reads. The DXF is optional: it
+is written after the JSON and SVG, and one that cannot be written is said on
+stderr and fails nothing.
 
 Exit codes (server/floor_plan.ts reads them):
-  0  plan written
+  0  plan written (with or without the DXF asked for)
   2  bad input: an unreadable PLY, too few points, or a bad --transform
   3  numpy is not installed for this interpreter: the job is skipped, not failed
 
@@ -54,8 +56,10 @@ Usage:
                        [--min-wall-m 0.5] [--grid-cell-m 0.02] [--up-axis auto]
 """
 import argparse
+import contextlib
 import json
 import math
+import os
 import sys
 
 try:
@@ -634,6 +638,26 @@ def render_dxf(walls, rooms, bounds, units="cloud"):
     return "".join(f"{code:>3}\n{value}\n" for code, value in pairs)
 
 
+def write_dxf(path, walls, rooms, bounds, units):
+    """The plan's DXF at `path`, an extra beside the JSON and SVG.
+
+    One that cannot be written is said on stderr, which server/floor_plan.ts puts in the manifest, and fails nothing.
+    No part of a drawing is left behind.
+    """
+    opened = False
+    try:
+        dxf = render_dxf(walls, rooms, bounds, units)
+        # ASCII, with the newlines as written on every platform.
+        with open(path, "w", encoding="ascii", newline="") as f:
+            opened = True
+            f.write(dxf)
+    except (OSError, ValueError) as exc:
+        if opened:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+        print(f"floor-plan: DXF not written: {exc}", file=sys.stderr)
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -740,7 +764,6 @@ def main():
     else:
         bounds = ((0.0, 0.0), (1.0, 1.0))
     svg = render_svg(walls_out, rooms_out, bounds, args.units)
-    dxf = render_dxf(walls_out, rooms_out, bounds, args.units) if args.out_dxf else None
 
     with open(args.out_json, "w") as f:
         json.dump(plan, f, indent=2)
@@ -748,10 +771,8 @@ def main():
     with open(args.out_svg, "w") as f:
         f.write(svg)
         f.write("\n")
-    if dxf is not None:
-        # ASCII, with the newlines as written on every platform.
-        with open(args.out_dxf, "w", encoding="ascii", newline="") as f:
-            f.write(dxf)
+    if args.out_dxf:
+        write_dxf(args.out_dxf, walls_out, rooms_out, bounds, args.units)
     print(f"floor-plan: {len(walls_out)} walls, area {area}, ceiling {plan['ceilingHeightM']} (units: {args.units})")
 
 

@@ -47,6 +47,24 @@ export async function floorPlanPython(): Promise<{ path: string; numpy: boolean 
   return { path: found.path, numpy: await runs(found.path, ['-c', 'import numpy']) }
 }
 
+/**
+ * A copy of the floor-plan worker from before it wrote a DXF, as a FLOORPLAN_WORKER override may still be: argparse
+ * takes the options of that time only, so `--out-dxf` ends it with exit 2 and "unrecognized arguments" before it does
+ * anything. It writes a small fixed plan, so it needs no numpy.
+ */
+export const PRE_DXF_WORKER = `import argparse
+import json
+
+ap = argparse.ArgumentParser()
+for option in ("--ply", "--out-json", "--out-svg", "--min-wall-m", "--up-axis", "--transform", "--units"):
+    ap.add_argument(option)
+args = ap.parse_args()
+with open(args.out_json, "w") as f:
+    json.dump({"areaM2": 12, "ceilingHeightM": 2.5, "walls": [{}, {}, {}, {}], "rooms": [{}], "disclaimer": "stand-in"}, f)
+with open(args.out_svg, "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+`
+
 // ── A captured room: the AR frame, LingBot's frame, and the cameras in both ──────────────────────────────────────
 
 export type Mat3 = number[][]
