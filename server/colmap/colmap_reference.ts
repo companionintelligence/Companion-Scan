@@ -152,6 +152,8 @@ export async function extractAndMatchSession(options: {
   session: SfmSessionInput
   pairs: readonly ImagePair[]
   label: string
+  /** The camera model COLMAP creates, when not `featureExtractorArgs`'s own; `session.prior.params` are in its order. */
+  cameraModel?: string
 }): Promise<{ ok: true; dbPath: string } | ColmapFailure> {
   const { ctx, workDir, session, label } = options
   const listPath = await writeImageList(workDir, session)
@@ -160,7 +162,7 @@ export async function extractAndMatchSession(options: {
 
   let err = await step(
     `feature_extractor(${label})`,
-    featureExtractorArgs(ctx.params, db, ctx.imageRoot, jointReaderArgs(listPath, session.prior)),
+    featureExtractorArgs(ctx.params, db, ctx.imageRoot, jointReaderArgs(listPath, session.prior), options.cameraModel),
   )
   if (err) return failureOf(err)
 

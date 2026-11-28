@@ -807,13 +807,14 @@ export function featureExtractorArgs(
   database: string,
   imagePath: string,
   reader: string[],
+  cameraModel = 'SIMPLE_RADIAL',
 ): string[] {
   return [
     'feature_extractor',
     '--database_path', database,
     '--image_path', imagePath,
     ...reader,
-    '--ImageReader.camera_model', 'SIMPLE_RADIAL',
+    '--ImageReader.camera_model', cameraModel,
     '--FeatureExtraction.type', params.featureType,
     '--FeatureExtraction.use_gpu', USE_GPU,
     // `max_image_size` lives under SiftExtraction, NOT FeatureExtraction —

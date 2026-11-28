@@ -14,9 +14,13 @@ threshold below is adopted, not measured on a device, and nothing here says a sp
 2. Extracts SIFT features and matches a pose-gated pair list: capture-order neighbours and revisits
    ([`server/register/pair_list.ts`](../../server/register/pair_list.ts)), not every pair.
 3. Writes the recorded poses as a COLMAP input model, then runs `point_triangulator` and `bundle_adjuster` twice.
-4. Fits the solved camera centres back to the recorded ones with the trimmed similarity (`fitWithTrim`), so the
-   result is in the capture's own frame and units.
+4. Brings the result back into the capture's own frame and units. The turn is the mean of recorded orientation
+   times solved orientation transposed. The size and shift are fitted from the solved camera centres to the recorded
+   ones, over the frames the trimmed similarity (`fitWithTrim`) keeps.
 5. Applies the gate.
+
+The turn is not taken from the camera centres. On a walk in a straight line they do not fix the roll round it
+(`pose_refine.test.ts`, "a straight walk is not rolled round its own line").
 
 Tests: `tests/unit/server/pose_refine.test.ts` (faked COLMAP, synthetic poses with known error),
 `tests/unit/server/pose_refine_server.test.ts` (the job on the real server), and
@@ -64,8 +68,12 @@ turned no more than 15 degrees from its recorded orientation. A run is accepted 
 | Frames with 15 or more observations | at least 8 | `too-few-frames` |
 | Mean reprojection error | at most 2 px | `reprojection-too-high` |
 | Solved focal length, when it started from a field of view | within 35% | `focal-implausible` |
-| The trimmed similarity fit | succeeds | `fit-refused` |
+| The trimmed similarity fit, and a size above zero | succeeds | `fit-refused` |
+| Standard error of the fitted size (`fitUncertainty`) | at most 1% | `size-undetermined` |
 | Inliers, as a share of the frames **offered** | at least 90%, and 8 frames | `low-inlier-share` |
+
+A camera that stood and panned can have centres too close together, for their noise, to size the model; the run is
+then refused (`pose_refine.test.ts`, "standing and panning").
 
 A frame COLMAP triangulated nothing for stays at the pose it was given, so it is counted as not placed, never as an
 inlier (`pose_refine.test.ts`, "a frame COLMAP triangulated nothing for is not an inlier").
@@ -78,9 +86,13 @@ camera a few centimetres the wrong way passes it. On the rendered room this happ
 
 | Recorded | Policy | What COLMAP may change |
 |---|---|---|
-| `fx` and `fy` on every frame (the Quest app) | `calibrated` | nothing |
+| `fx` and `fy` on every frame (the Quest app) | `calibrated` | nothing: a pinhole with both focal lengths |
 | `fovYDeg` only (the web scanner) | `fov-derived` | focal length |
 | nothing, or the runtime's 60 degree placeholder | `unknown` | focal length, from COLMAP's usual guess |
+
+A calibrated session whose frames report an `fx`, `fy` or principal point more than 1% of the focal length from the
+median is skipped: one lens is solved, and the trainer reads each frame's own (`pose_refine.test.ts`, "calibrated
+frames that report different lenses are skipped").
 
 The principal point and lens distortion are never solved: distortion is held at 0 because the splat dataset is a
 pinhole. A field of view that was never measured on a device (Aura) falls under `fov-derived`, and the 35% bound is
@@ -92,25 +104,26 @@ Frames of another tracking epoch or image size, frames without a full pose, and 
 training on refined poses mixes them with the refined ones, which share the capture frame.
 
 A session is **skipped** when its unit is not a metre (`scaleMode` is 8th Wall responsive scale, or absolute scale
-not ready), when it has fewer than 8 posed frames, or when COLMAP is not installed. 8th Wall absolute scale is
+not ready), when it has fewer than 8 posed frames, when a calibrated session's reported lenses disagree, or when
+COLMAP is not installed. 8th Wall absolute scale is
 refined and recorded as `estimated-metric`. Frames with no `scaleMode` (the Quest app) are recorded as `unstated`
 and treated as metres.
 
 ## Using the result
 
-Off by default. Only `splat-train` with `payload.useRefinedPoses: true` reads it, for both backends
-(`pose_refine_server.test.ts`). The trainer's
-manifest records `refinedPoses: { used, frames, reason? }`, and the job's result says so in words. If the keyframes
-changed since the solve, the result is not used and the training runs on the recorded poses
-(`pose_refine.test.ts`, "both trainers train on the recorded poses unless asked").
+Off by default. Only `splat-train` with `payload.useRefinedPoses: true` reads it (`pose_refine_server.test.ts`,
+on the Brush backend), and both backends take it (`pose_refine.test.ts`, "both trainers train on the recorded poses
+unless asked"). The trainer's manifest records `refinedPoses: { used, frames, reason? }`, and the job's result says so
+in words. If the keyframes changed since the solve, the result is not used and the training runs on the recorded poses
+(`pose_refine.test.ts`, "refined poses are not used once the keyframes have changed").
 
 `splat-align`, `panoptic-lift`, `floor-plan` and `place-register` still read the recorded poses.
 
 ## Measured on the rendered room
 
 COLMAP 4.1.1 without CUDA, 32 views of 640x480, recorded poses with 2.5 cm of noise per axis and about 0.8 degrees
-of yaw noise (`pose_refine_toy.test.ts`): position RMS error went from 4.4 cm to 1.0 cm and orientation RMS error
-from 0.88 to 0.46 degrees. At 24 views the walk was too sparse and the run was refused. This is a rendered room with
+of yaw noise (`pose_refine_toy.test.ts`): position RMS error went from 4.4 cm to 0.9 cm and orientation RMS error
+from 0.88 to 0.23 degrees. At 24 views the walk was too sparse and the run was refused. This is a rendered room with
 no blur and no rolling shutter; it says the plumbing is right, not what a real room will do.
 
 ## Limitations
@@ -120,6 +133,9 @@ no blur and no rolling shutter; it says the plumbing is right, not what a real r
   only this one. The measurement above used a wrapper script that renames those two options.
 - A very long session can need more pairs than the pair list allows (`MAX_PAIRS`, 20,000), and is then skipped.
 - The editor has no control for either job: both are queued through the API.
-- The turn and the size of the result are only as good as the fit to the recorded camera centres, which on a nearly
-  level path fixes the tilt less well than the AR runtime's own gravity does.
+- The turn of the result is only as good as the recorded orientations on average. An error every frame shares (a
+  camera mounted askew of the pose the runtime reports) is carried into the model; the position gate refuses it only
+  when it moves cameras past 0.15 m.
+- The size is only as good as the recorded camera centres. Its standard error treats their noise as independent
+  between frames, so a drifting runtime is under-counted.
 - No held-out render comparison exists, so whether a splat improves is not measured.

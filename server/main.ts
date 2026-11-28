@@ -197,7 +197,7 @@ import {
 } from './world/job_request.ts'
 import { runLingBotMapReconstruction } from './lingbot-map/lingbot_map.ts'
 import { runColmapPoses } from './colmap/colmap_poses.ts'
-import { POSE_REFINE_MANIFEST_FILE, POSE_REFINE_POSES_FILE, runPoseRefine } from './colmap/pose_refine.ts'
+import { acceptedSummary, POSE_REFINE_MANIFEST_FILE, POSE_REFINE_POSES_FILE, runPoseRefine } from './colmap/pose_refine.ts'
 import {
   applyStationLabels,
   assessStationCoverage,
@@ -4719,10 +4719,7 @@ async function _runPoseRefineJob(slug: string, jobId: string, signal?: AbortSign
       if (result.status === 'ok' && manifest.decision === 'accepted') {
         const metrics = manifest.metrics!
         currentJob.status = 'completed'
-        currentJob.result =
-          `Refined ${metrics.inliers} of ${metrics.offered} camera pose(s), moved ` +
-          `${((metrics.medianMove ?? 0) * 100).toFixed(1)} cm at the median. The recorded poses are unchanged; ` +
-          'train with payload.useRefinedPoses to use the refined ones.'
+        currentJob.result = acceptedSummary(manifest)
         currentJob.artifacts = [{
           type: 'pose-refine',
           label: `${scan.name} refined camera poses`,

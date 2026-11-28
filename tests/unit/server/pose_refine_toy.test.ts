@@ -111,6 +111,25 @@ test('COLMAP_E2E: perturbed capture poses of a rendered room are refined nearer 
   }
 })
 
+test('COLMAP_E2E: a calibrated session is solved as a pinhole that COLMAP reads, with its lens held', { skip: !wanted || !located.bin }, async () => {
+  const dir = await makeTempDir({ prefix: 'pose-refine-toy-pinhole-' })
+  try {
+    const { sessionDir } = await writeToySession(`${dir}/sessions`, SPEC)
+    await perturbRotations(sessionDir)
+    const records = await readKeyframes(sessionDir)
+    for (const record of records) record.intrinsics = { ...record.intrinsics, width: 640, height: 480, fx: 520, fy: 520, cx: 320, cy: 240 }
+    await fs.writeFile(`${sessionDir}/keyframes.jsonl`, records.map((r) => JSON.stringify(r)).join('\n') + '\n')
+
+    const result = await runPoseRefine({ sessionDir, colmapBin: located.bin! })
+    console.log('[pose-refine-toy] pinhole:', result.status, result.manifest.decision ?? '', result.manifest.refusal?.reason ?? result.manifest.error ?? '',
+      JSON.stringify(result.manifest.metrics), JSON.stringify(result.manifest.intrinsics))
+    assertEquals(result.manifest.decision, 'accepted', result.manifest.refusal?.message ?? result.manifest.error)
+    assertEquals(result.manifest.intrinsics, { policy: 'calibrated', startFocalPx: 520, solvedFocalPx: 520 })
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 test('COLMAP_E2E: pictures that disagree with the poses are refused, and no refined pose is written', { skip: !wanted || !located.bin }, async () => {
   // Every picture is flipped left to right while the poses stay right: the photographs can be matched to each other and
   // say something else about where the cameras were.

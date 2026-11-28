@@ -343,6 +343,8 @@ export type PoseRefineRefusal =
   | 'fit-refused'
   | 'low-inlier-share'
   | 'focal-implausible'
+  /** The recorded camera positions are too close together, for their noise, to fix the size of the model. */
+  | 'size-undetermined'
 
 /** What a refinement measured. A number is null when the run was refused before it could be measured. */
 export interface PoseRefineMetrics {
@@ -357,10 +359,12 @@ export interface PoseRefineMetrics {
   /** Triangulated points in the final model. */
   pointCount: number
   meanReprojectionPx: number | null
-  /** RMS gap of the frames the fit was made from, in the session's own units. */
+  /** RMS gap of the frames the size and shift were fitted from, in the session's own units. */
   fitRms: number | null
   /** Frames the fit left out. */
   fitTrimmed: number | null
+  /** The standard error of the fitted size, as a fraction (`fitUncertainty`, server/register/sfm_fit.ts). */
+  sizeStdError: number | null
   /** How far the inlier frames moved from their recorded position, session units. */
   medianMove: number | null
   maxMove: number | null
@@ -381,6 +385,8 @@ export interface PoseRefineThresholds {
   maxMeanReprojectionPx: number
   /** For a lens that was solved from a reported field of view: the most the focal length may change, as a fraction. */
   maxFocalChange: number
+  /** The most the standard error of the fitted size may be, as a fraction. */
+  maxSizeStdError: number
 }
 
 /**

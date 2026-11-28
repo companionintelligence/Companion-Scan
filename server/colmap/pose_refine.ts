@@ -9,9 +9,12 @@
  *      places the walk came back to: server/register/pair_list.ts), not every pair;
  *   2. `point_triangulator` on a model made of the RECORDED poses, then `bundle_adjuster` on what it triangulated,
  *      twice: the second round triangulates again from the first round's poses with COLMAP's own, tighter thresholds;
- *   3. the trimmed similarity fit that registers a scan by photographs (`fitWithTrim`, server/register/sfm_fit.ts)
- *      from the solved camera centres back to the recorded ones, because bundle adjustment is free to drift, turn and
- *      resize the whole model;
+ *   3. the way back, because bundle adjustment is free to drift, turn and resize the whole model. The TURN is the
+ *      mean of recorded orientation times solved orientation transposed. The SIZE and SHIFT are fitted from the solved
+ *      camera centres to the recorded ones, over the frames the trimmed similarity fit that registers a scan by
+ *      photographs (`fitWithTrim`, server/register/sfm_fit.ts) keeps. The turn is not taken from the centres: on a
+ *      walk in a straight line they say nothing about the roll round it, and a perfect solve came out several degrees
+ *      tipped. A path too small to fix the size ({@link DEFAULT_MAX_SIZE_STD_ERROR}) refuses the run;
  *   4. the gate. A frame is an inlier when its solved camera lands within the inlier gate (`INLIER_GATE_M`, 0.15 m)
  *      of where it was recorded and has not turned past {@link DEFAULT_MAX_TURN_DEG}. The run is accepted only when
  *      enough of the offered frames are inliers ({@link DEFAULT_MIN_INLIER_SHARE}) and the final model explains the
@@ -30,8 +33,9 @@
  *
  * ## The lens
  *
- *  - **calibrated**: every frame reported `fx` and `fy` (the Quest app does). The focal length and principal point are
- *    held.
+ *  - **calibrated**: every frame reported `fx` and `fy` (the Quest app does). COLMAP is given a pinhole with both, and
+ *    the principal point, and holds them. The trainer reads each frame's own report, so a session whose reports differ
+ *    from their median by more than {@link DEFAULT_MAX_FOCAL_SPREAD} is skipped.
  *  - **fov-derived**: only a vertical field of view (the web scanner). `deriveIntrinsics` turns it into a focal length,
  *    which is a starting value and is solved; the principal point is the image centre and is held; a solved focal
  *    length more than {@link DEFAULT_MAX_FOCAL_CHANGE} away from the start refuses the run.
@@ -66,11 +70,12 @@ import { readBytes } from '../fs_util.ts'
 import { planMatching } from '../register/pair_list.ts'
 import { INLIER_GATE_M } from '../register/scan_match.ts'
 import { chooseSessionEpoch, frameKey, pairImagesFromKeyframes, recordEpoch } from '../register/session_priors.ts'
-import { fitWithTrim } from '../register/sfm_fit.ts'
-import { applySim3, invertSim3, type Sim3 } from '../register/sim3_chain.ts'
+import { fitUncertainty, fitWithTrim } from '../register/sfm_fit.ts'
+import { applySim3, type Sim3 } from '../register/sim3_chain.ts'
 import { writeRunnerManifest } from '../run_with_deadline.ts'
-import { matMul3, matVec3, transpose3, type Vec3Tuple } from '../splat/splat_align.ts'
+import { matMul3, matVec3, transpose3, umeyamaSimilarity, type Vec3Tuple } from '../splat/splat_align.ts'
 import {
+  deriveIntrinsics,
   type KeyframeRecord,
   openCvW2cToC2w,
   poseToMatrix,
@@ -162,6 +167,22 @@ export const DEFAULT_MAX_TURN_DEG = 15
  */
 export const DEFAULT_MAX_FOCAL_CHANGE = 0.35
 
+/**
+ * The most the standard error of the fitted size may be, as a fraction (`fitUncertainty`, server/register/sfm_fit.ts).
+ * A camera that stood and panned, with centimetres of position noise, gives centres that cannot size the model: simulated
+ * rings of 0.15 m radius at 3 cm of noise sized a correct solve up to 13% wrong. **Adopted, not measured on a recorded
+ * session (ADR 0005 rule 5):** 1% is 3 cm on a wall 3 m away. The estimate treats the noise as independent between
+ * frames, so a drifting runtime is under-counted. **Revisit when** recorded sessions give `metrics.sizeStdError`.
+ */
+export const DEFAULT_MAX_SIZE_STD_ERROR = 0.01
+
+/**
+ * For a calibrated capture: the most a frame's reported fx, fy or principal point may differ from the median, as a
+ * fraction of the focal length. COLMAP holds one lens and the trainer reads each frame's own.
+ * **Adopted, not measured (ADR 0005 rule 5):** a headset's passthrough camera reports one lens.
+ */
+export const DEFAULT_MAX_FOCAL_SPREAD = 0.01
+
 /** COLMAP's own default focal length for a camera nothing is known about, times the longer image side. */
 const UNKNOWN_LENS_FOCAL_FACTOR = 1.2
 
@@ -178,6 +199,7 @@ export function poseRefineThresholds(overrides: Partial<PoseRefineThresholds> = 
     maxTurnDeg: DEFAULT_MAX_TURN_DEG,
     maxMeanReprojectionPx: DEFAULT_MAX_MEAN_REPROJECTION_PX,
     maxFocalChange: DEFAULT_MAX_FOCAL_CHANGE,
+    maxSizeStdError: DEFAULT_MAX_SIZE_STD_ERROR,
     ...overrides,
   }
 }
@@ -201,8 +223,13 @@ export interface PoseRefinePlan {
   records: KeyframeRecord[]
   /** Their recorded poses, by file. */
   poses: Map<string, CameraPose>
-  /** The starting camera, always with numbers: COLMAP's database and the input model must agree on it. */
+  /**
+   * The starting camera, always with numbers: COLMAP's database and the input model must agree on it. `params` are in
+   * the order of `cameraModel`: `[f, cx, cy, k]`, or `[fx, fy, cx, cy]` for a pinhole.
+   */
   prior: SessionCameraPrior & { params: [number, number, number, number] }
+  /** `PINHOLE` for a calibrated capture, which may have two focal lengths; otherwise one focal length is solved. */
+  cameraModel: 'SIMPLE_RADIAL' | 'PINHOLE'
   policy: PoseRefineIntrinsicsPolicy
   counts: NonNullable<PoseRefineManifest['frames']>
 }
@@ -303,8 +330,27 @@ export function planPoseRefine(
     return finite(fx) && fx > 0 && finite(fy) && fy > 0
   })
   const policy: PoseRefineIntrinsicsPolicy = derived.params ? (reportedFocal ? 'calibrated' : 'fov-derived') : 'unknown'
-  const params: [number, number, number, number] = derived.params ??
+  let params: [number, number, number, number] = derived.params ??
     [UNKNOWN_LENS_FOCAL_FACTOR * Math.max(session.width, session.height), session.width / 2, session.height / 2, 0]
+  if (policy === 'calibrated') {
+    const lenses = kept.map((record) => deriveIntrinsics(record.intrinsics!, session.width, session.height))
+    const middle = (of: (lens: (typeof lenses)[number]) => number): number => median(lenses.map(of))!
+    const [fx, fy, cx, cy] = [middle((l) => l.flX), middle((l) => l.flY), middle((l) => l.cx), middle((l) => l.cy)]
+    const spread = Math.max(...lenses.map((l) =>
+      Math.max(Math.abs(l.flX / fx - 1), Math.abs(l.flY / fy - 1), Math.abs(l.cx - cx) / fx, Math.abs(l.cy - cy) / fy)
+    ))
+    if (!(spread <= DEFAULT_MAX_FOCAL_SPREAD)) {
+      return {
+        ...skip(
+          `the keyframes report lenses that differ by ${(spread * 100).toFixed(1)}% of the focal length, and refinement ` +
+            'solves a calibrated session under one lens',
+          'Capture without zooming or changing the camera during the walk.',
+        ),
+        units,
+      }
+    }
+    params = [fx, fy, cx, cy]
+  }
   return {
     ok: true,
     epoch: choice.epoch,
@@ -313,6 +359,7 @@ export function planPoseRefine(
     records: kept,
     poses: new Map(frames.map((frame) => [frame.file, fullPose(byFile.get(frame.file)!)!])),
     prior: { ...derived, params },
+    cameraModel: policy === 'calibrated' ? 'PINHOLE' : 'SIMPLE_RADIAL',
     policy,
     counts,
   }
@@ -347,7 +394,7 @@ export function readDatabaseImages(databasePath: string): Map<string, DatabaseIm
  */
 export function knownPosesModel(
   images: ReadonlyArray<DatabaseImage & { name: string; pose: CameraPose }>,
-  camera: { width: number; height: number; params: readonly number[] },
+  camera: { width: number; height: number; params: readonly number[]; model?: PoseRefinePlan['cameraModel'] },
 ): { cameras: string; images: string; points: string } {
   const lines = images.map(({ imageId, cameraId, name, pose }) => {
     const cameraToWorld = pose.rotation.map((row) => [row[0]!, -row[1]!, -row[2]!])
@@ -358,7 +405,7 @@ export function knownPosesModel(
     return `${imageId} ${q.join(' ')} ${-turned[0]} ${-turned[1]} ${-turned[2]} ${cameraId} ${name}\n\n`
   })
   return {
-    cameras: `${images[0]?.cameraId ?? 1} SIMPLE_RADIAL ${camera.width} ${camera.height} ${camera.params.join(' ')}\n`,
+    cameras: `${images[0]?.cameraId ?? 1} ${camera.model ?? 'SIMPLE_RADIAL'} ${camera.width} ${camera.height} ${camera.params.join(' ')}\n`,
     images: lines.join(''),
     points: '',
   }
@@ -468,8 +515,63 @@ function median(values: readonly number[]): number | null {
 }
 
 /**
- * The gate. Frames the solve did not place are left out of everything but the denominator; the rest are fitted back to
- * the recorded camera centres by `fitWithTrim`, moved into the capture's frame by that fit's inverse, and counted. The
+ * The turn from the solver's frame to the capture's, from the orientations: the rotation nearest the sum of
+ * recorded · solvedᵀ, which is the one that best carries every solved camera's axes onto the recorded ones
+ * (`umeyamaSimilarity` over each axis and its opposite, so there is no shift to fit). A frame turned more than
+ * `maxTurnDeg` from that is left out of it, the worst first, so a wrongly solved camera does not tip the others.
+ */
+function turnFromOrientations(
+  files: readonly string[],
+  recorded: ReadonlyMap<string, CameraPose>,
+  solved: ReadonlyMap<string, CameraPose>,
+  maxTurnDeg: number,
+): number[][] {
+  const axes = (rotation: number[][]): Vec3Tuple[] =>
+    [0, 1, 2].flatMap((c) => [1, -1].map((s): Vec3Tuple => [s * rotation[0]![c]!, s * rotation[1]![c]!, s * rotation[2]![c]!]))
+  let kept = [...files]
+  for (;;) {
+    const { rotation } = umeyamaSimilarity(
+      kept.flatMap((file) => axes(solved.get(file)!.rotation)),
+      kept.flatMap((file) => axes(recorded.get(file)!.rotation)),
+    )
+    let worst: string | null = null
+    let worstDeg = maxTurnDeg
+    for (const file of kept) {
+      const deg = turnBetweenDeg(recorded.get(file)!.rotation, matMul3(rotation, solved.get(file)!.rotation))
+      if (deg > worstDeg) [worst, worstDeg] = [file, deg]
+    }
+    if (worst === null || kept.length === 1) return rotation
+    kept = kept.filter((file) => file !== worst)
+  }
+}
+
+/**
+ * The size and shift that carry `source` onto `target` by least squares once turned by `rotation`, and the RMS gap that
+ * leaves. Null when the size is not positive: the centres and the orientations then describe different paths.
+ */
+function fitSizeAndShift(rotation: number[][], source: readonly Vec3Tuple[], target: readonly Vec3Tuple[]): { fit: Sim3; rms: number } | null {
+  const mean = (points: readonly Vec3Tuple[]): Vec3Tuple =>
+    [0, 1, 2].map((i) => points.reduce((sum, p) => sum + p[i]!, 0) / points.length) as Vec3Tuple
+  const [from, to] = [mean(source), mean(target)]
+  let along = 0
+  let spread = 0
+  source.forEach((p, i) => {
+    const turned = matVec3(rotation, [p[0] - from[0], p[1] - from[1], p[2] - from[2]])
+    const q = target[i]!
+    along += turned[0] * (q[0] - to[0]) + turned[1] * (q[1] - to[1]) + turned[2] * (q[2] - to[2])
+    spread += turned[0] * turned[0] + turned[1] * turned[1] + turned[2] * turned[2]
+  })
+  const scale = along / spread
+  if (!(scale > 0) || !Number.isFinite(scale)) return null
+  const middle = matVec3(rotation, from)
+  const fit: Sim3 = { rotation, scale, translation: [0, 1, 2].map((i) => to[i]! - scale * middle[i]!) as Vec3Tuple }
+  const rms = Math.sqrt(source.reduce((sum, p, i) => sum + distance(applySim3(fit, p), target[i]!) ** 2, 0) / source.length)
+  return { fit, rms }
+}
+
+/**
+ * The gate. Frames the solve did not place are left out of everything but the denominator; the rest are moved into the
+ * capture's frame (turned by the orientations, sized and shifted by the centres `fitWithTrim` keeps) and counted. The
  * share is of the frames OFFERED, so a solve that placed a few frames well and lost the rest is refused.
  */
 export function evaluateRefinement(input: RefinementInput): RefinementEvaluation {
@@ -485,6 +587,7 @@ export function evaluateRefinement(input: RefinementInput): RefinementEvaluation
     meanReprojectionPx: input.meanReprojectionPx,
     fitRms: null,
     fitTrimmed: null,
+    sizeStdError: null,
     medianMove: null,
     maxMove: null,
     medianTurnDeg: null,
@@ -541,8 +644,25 @@ export function evaluateRefinement(input: RefinementInput): RefinementEvaluation
   )
   metrics.fitTrimmed = trimmed.trimmed
   if (!trimmed.fit.ok) return refuse('fit-refused', trimmed.fit.message, trimmed.fit.reason)
-  metrics.fitRms = trimmed.fit.residualSessionUnits
-  const captureFromSolver = invertSim3(trimmed.fit.sessionToSolver)
+  const { files } = trimmed.fit
+  const turn = turnFromOrientations(files, recorded, solved, thresholds.maxTurnDeg)
+  const sized = fitSizeAndShift(turn, files.map((file) => solved.get(file)!.centre), files.map((file) => recorded.get(file)!.centre))
+  if (!sized) {
+    return refuse('fit-refused', 'The solved camera positions run against the way the solved cameras are turned.', 'degenerate-scale')
+  }
+  const captureFromSolver = sized.fit
+  metrics.fitRms = sized.rms
+  const sizeStdError = fitUncertainty(files.map((file) => recorded.get(file)!.centre), trimmed.rho!)?.sizeRel ?? Infinity
+  metrics.sizeStdError = Number.isFinite(sizeStdError) ? sizeStdError : null
+  // Written as "not at most", so a NaN is refused too.
+  if (!(sizeStdError <= thresholds.maxSizeStdError)) {
+    return refuse(
+      'size-undetermined',
+      `The camera positions are too close together for their noise to fix the size of the model: ` +
+        `${Number.isFinite(sizeStdError) ? `${(sizeStdError * 100).toFixed(1)}%` : 'an unknown amount'} of standard error, and ` +
+        `${thresholds.maxSizeStdError * 100}% is the most allowed.`,
+    )
+  }
 
   const refined = new Map<string, RefinedFrame>()
   const keptRaw: NonNullable<PoseRefineManifest['keptRaw']> = []
@@ -667,6 +787,19 @@ export function refinedPoseUse(loaded: LoadedRefinedPoses, refinedFrames: number
   if (!loaded.ok) return { used: false, frames: 0, reason: loaded.reason }
   if (refinedFrames === 0) return { used: false, frames: 0, reason: 'none of the dataset frames has a refined pose' }
   return { used: true, frames: refinedFrames }
+}
+
+/** What the job says about an accepted run. A distance is claimed in centimetres only as far as the recorded unit is. */
+export function acceptedSummary(manifest: PoseRefineManifest): string {
+  const metrics = manifest.metrics!
+  const caveat = manifest.units === 'metric'
+    ? ''
+    : manifest.units === 'estimated-metric'
+    ? ' (units estimated)'
+    : ' (units unstated, taken as metres)'
+  return `Refined ${metrics.inliers} of ${metrics.offered} camera pose(s), moved ` +
+    `${((metrics.medianMove ?? 0) * 100).toFixed(1)} cm at the median${caveat}. The recorded poses are unchanged; ` +
+    'train with payload.useRefinedPoses to use the refined ones.'
 }
 
 // ─── The run ─────────────────────────────────────────────────────────────────
@@ -811,6 +944,7 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
         session: { sessionId: folder, sessionDir: realSessionDir, frames: plan.frames, prior: { ...plan.prior, sessionId: folder } },
         pairs: pairing.pairs,
         label: 'refine',
+        cameraModel: plan.cameraModel,
       })
       if (!matched.ok) return await finish({ error: matched.message }, 2)
 
@@ -824,7 +958,7 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       if (inModel.length < thresholds.minFrames) {
         return await finish({ error: `COLMAP read ${inModel.length} of the ${plan.frames.length} keyframes` }, 2)
       }
-      const known = knownPosesModel(inModel, plan.prior)
+      const known = knownPosesModel(inModel, { ...plan.prior, model: plan.cameraModel })
       let model = `${work}/recorded`
       await fs.mkdir(model)
       await fs.writeFile(`${model}/cameras.txt`, known.cameras)
