@@ -55,7 +55,7 @@ import {
   jobProcessingLabel,
   QUALITY_TIERS,
   QUALITY_TIER_LABELS,
-  QUALITY_TIER_BLURBS,
+  qualityBlurb,
   type QualityTier,
 } from './quality-tier'
 import { readReconstructionQuality, reconstructionVerdictFor } from './reconstruction-quality'
@@ -327,6 +327,9 @@ const loadedSplats = new Map<string, LoadedSplat>()
 
 // Trained-splat sidecars attached per scan (splat-train job output).
 const scanSplatLayers = new Map<string, ScanSplatLayer>()
+// Scans whose trained splat the load budget refused the last time they were asked. No layer is kept for them, and the
+// scan row, Map Quality and the View menu must not read that as "there is no splat" (noteSplatRefusal).
+const refusedSplatScans = new Set<string>()
 let scanSplatVisible = false
 /**
  * The Spatial Editor panels. Each mounts once here and binds its own DOM and events. The viewer
@@ -593,6 +596,7 @@ function initWorldScene(): void {
   showEditSaveState('idle')
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
+  refusedSplatScans.clear()
   scanDetectLayers.clear()
   lingbotOverlays.clear()
   // Overlay caches belong to the Place they were loaded for. A layer kept across the switch
@@ -1714,12 +1718,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
     // `fetch … responded with 404: Not Found` there tells them nothing — say what is
     // actually true and what produces the geometry.
     const missingGeometry = scan.status === 'processing' || /\b404\b/.test(message)
-    setScanStatus(
-      scan.scanId,
-      missingGeometry
-        ? 'No geometry yet — ingested, awaiting reconstruction. Run a reconstruct job for this scan.'
-        : `Error: ${message}`,
-    )
+    setScanStatus(scan.scanId, missingGeometry ? noGeometryStatus(scan.scanId) : `Error: ${message}`)
     throw error
   }
 }
@@ -2444,7 +2443,7 @@ async function refreshQualityPanel(scanId: string): Promise<void> {
   renderQualityStepper(tier)
 
   const blurb = document.getElementById('quality-blurb')
-  if (blurb) blurb.textContent = QUALITY_TIER_BLURBS[tier]
+  if (blurb) blurb.textContent = qualityBlurb(tier, refusedSplatScans.has(scanId))
   const next = document.getElementById('quality-next')
   if (next) {
     next.textContent = nextStep ?? ''
@@ -2841,6 +2840,25 @@ function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
   return root
 }
 
+/** The scan row of a scan with no mesh to load. */
+function noGeometryStatus(scanId: string): string {
+  return refusedSplatScans.has(scanId)
+    ? 'Trained splat only, not shown here. See Splat tools under Layers.'
+    : 'No geometry yet — ingested, awaiting reconstruction. Run a reconstruct job for this scan.'
+}
+
+/** Record whether the load budget refused this scan's trained splat, and redo what the editor says elsewhere. */
+function noteSplatRefusal(scanId: string, refused: boolean): void {
+  if (refused === refusedSplatScans.has(scanId)) return
+  const before = noGeometryStatus(scanId)
+  if (refused) refusedSplatScans.add(scanId)
+  else refusedSplatScans.delete(scanId)
+  // Only a row that says there is no geometry changes: a loaded mesh, a load in progress or an error stays.
+  const row = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')
+  if (row?.textContent === before) row.textContent = noGeometryStatus(scanId)
+  if (selectedScanId === scanId) void refreshQualityPanel(scanId)
+}
+
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   const status = document.getElementById('splat-layer-status')
   const stats = document.getElementById('splat-layer-stats')
@@ -2880,6 +2898,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         if (fetched) disposeScanSplatLayer(fetched)
         return
       }
+      noteSplatRefusal(scanId, fetched !== null && isSplatRefused(fetched))
       // No static splat is not the end of this panel: a person capture can have a 4D sequence and no static splat, and
       // the 4D person row can only drive a sequence that was attached below (F-19).
       if (fetched) {
@@ -2945,7 +2964,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   const m = layer.manifest
   if (isSplatRefused(layer)) {
     // The run is 'ok' but nothing is drawn: no "ready", and no download link (the reset above hid it).
-    const refusal = formatSplatRefusal(layer.refused)
+    const refusal = formatSplatRefusal(layer.refused, layer.finish)
     status.textContent = refusal.status
     stats.textContent = refusal.detail
     if (toggle) toggle.checked = false
@@ -4738,7 +4757,8 @@ function viewFacts(): ViewLayerFacts {
     if (!entry.loaded || !entry.manifest.frameSetUrl || scanFrames.has(scanId)) continue
     for (const type of FRAME_LAYER_TYPES) pendingTypes[type] = true
   }
-  return { withContent, pendingTypes, unreadableTypes }
+  const withheldTypes: Partial<Record<LayerType, boolean>> = { splat: refusedSplatScans.size > 0 }
+  return { withContent, pendingTypes, unreadableTypes, withheldTypes }
 }
 
 // ─── Layer visibility ────────────────────────────────────────────────────────

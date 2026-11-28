@@ -478,8 +478,25 @@ export function describeSplatRefusal(refusal: SplatRefusal): string {
   }
 }
 
+/** Where the editor queues `splat-finish`, in the names viewer.html puts on screen. */
+const QUEUE_SPLAT_FINISH = 'in the Project tab, open “Advanced queue”, choose “Splat finish (compress)”, then “Queue Job”'
+
+const sentence = (text: string): string => /[.!?]$/.test(text) ? text : `${text}.`
+
+/** How to get a compressed file, and why the last splat-finish run left none when it said so. */
+function compressSplatAdvice(finish: SplatFinishManifest | undefined): string {
+  if (finish?.status !== 'skipped' && finish?.status !== 'error') {
+    return `For a smaller file, compress it: ${QUEUE_SPLAT_FINISH}.`
+  }
+  const outcome = finish.status === 'skipped' ? 'was skipped' : 'failed'
+  const why = (finish.status === 'skipped' ? finish.skippedReason : finish.error) ?? 'no reason given'
+  const remedy = finish.remediation ? ` ${sentence(finish.remediation)}` : ''
+  return `The last “Splat finish (compress)” run ${outcome}: ${sentence(why)}${remedy} ` +
+    `Once that is sorted, ${QUEUE_SPLAT_FINISH}.`
+}
+
 /** What would get a splat under the budget. There is no "load anyway": an oversized splat can take the tab down. */
-function smallerSplatAdvice(refused: readonly SplatRefusal[]): string {
+function smallerSplatAdvice(refused: readonly SplatRefusal[], finish: SplatFinishManifest | undefined): string {
   const overSplats = refused.find((r) => r.reason === 'over-splat-budget')
   let advice: string
   if (overSplats) {
@@ -489,7 +506,7 @@ function smallerSplatAdvice(refused: readonly SplatRefusal[]): string {
     advice = 'It is already compressed. For a smaller splat, lower BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for Spirula) on ' +
       'the server, then run “Train splat” again.'
   } else {
-    advice = 'For a smaller file, run “Splat finish (compress)” from the Processing Queue.'
+    advice = compressSplatAdvice(finish)
   }
   const desktopWouldTake = refused.some((r) => r.deviceClass === 'phone' && !checkSplatBudget(r.source, r, 'desktop'))
   return desktopWouldTake ? `${advice} A desktop browser has a higher limit.` : advice
@@ -498,15 +515,19 @@ function smallerSplatAdvice(refused: readonly SplatRefusal[]): string {
 /**
  * The two lines for a splat the load policy refused: `status` says it is not shown and why, `detail` lists the other
  * refused files and how to get one that fits. `refused` is in load-preference order, so its first entry is the file
- * that would have been drawn.
+ * that would have been drawn. `finish` is the layer's splat-finish manifest, so a run that was skipped or failed is
+ * named instead of only being asked for again.
  */
-export function formatSplatRefusal(refused: readonly SplatRefusal[]): { status: string; detail: string } {
+export function formatSplatRefusal(
+  refused: readonly SplatRefusal[],
+  finish?: SplatFinishManifest,
+): { status: string; detail: string } {
   const [first, ...others] = refused
   if (!first) return { status: '', detail: '' }
   const also = others.length > 0 ? `Also not requested — ${others.map(describeSplatRefusal).join('; ')}. ` : ''
   return {
     status: `Trained splat not shown — ${describeSplatRefusal(first)}.`,
-    detail: `${also}${smallerSplatAdvice(refused)}`,
+    detail: `${also}${smallerSplatAdvice(refused, finish)}`,
   }
 }
 

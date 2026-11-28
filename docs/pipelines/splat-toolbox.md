@@ -296,6 +296,11 @@ tests `tests/unit/node/wp-splat-load-policy.test.ts`):
   or offer a download, and there is no "load anyway"
   (`tests/mock-splat-refused.spec.ts`). The refusal is not cached, so the next
   selection reads the manifests again.
+- The rest of the editor agrees once the scan has been selected: a splat-only
+  scan's row says the splat is not shown, Map Quality keeps the Photoreal tier
+  but says it is not shown, and the View menu says a splat was not loaded (same
+  spec). A raw-only refusal names the last `splat-finish` run's reason when it
+  was skipped or failed (`tests/unit/node/wp-splat-load-policy.test.ts`).
 - At SH degree 2, the trainer default, a raw `.splat.ply` of more than about
   640,000 gaussians is over the phone byte limit (at the default 1M cap it is
   estimated at 164 MB). A phone draws nothing for such a scan unless
@@ -317,7 +322,8 @@ one listed for the locked Spark (version 2 for Spark 2.1.0). splat-transform
 manually re-run it after tuning, via the job queue.
 
 **How**
-- **Editor:** Processing Queue → **Splat finish (compress)**.
+- **Editor:** select the scan, then in the **Project** tab open **Advanced queue**,
+  choose **Splat finish (compress)** and press **Queue Job**.
 - **curl:**
   ```sh
   curl -X POST $BASE/worlds/default/jobs \

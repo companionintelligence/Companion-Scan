@@ -29,6 +29,7 @@ import {
   type SplatDeviceClass,
 } from '../../../src/viewer/splat-budget.ts'
 import type { LoadedSplat } from '../../../src/viewer/splat-viewer.ts'
+import { qualityBlurb, QUALITY_TIER_BLURBS } from '../../../src/viewer/quality-tier.ts'
 import type { ScanManifest } from '../../../src/world/types.ts'
 
 const SCAN = { scanId: 'scan-1', filename: 'home.glb' } as ScanManifest
@@ -357,7 +358,7 @@ async function refusalFor(deviceClass: SplatDeviceClass, train: object, finish: 
   assert.deepEqual(requested, [])
   assert.ok(layer && isSplatRefused(layer), 'an ok run with every file refused is not a drawn splat')
   assert.equal(layer.manifest.status, 'ok')
-  return formatSplatRefusal(layer.refused)
+  return formatSplatRefusal(layer.refused, layer.finish)
 }
 
 test('a loaded splat is not read as refused, even when a heavier or lighter file was', async () => {
@@ -401,7 +402,46 @@ test('over the byte budget after finish: each file with its size against the lim
 test('a raw-only splat over the byte budget: the size is marked as an estimate, and finish is the way out', async () => {
   const said = await refusalFor('phone', trainManifest({ gaussianCount: 1_000_000 }), 404)
   assert.match(said.status, /raw \.ply: about \d+\.\d MB, over the 100\.0 MB limit on phones and tablets/)
-  assert.match(said.detail, /run “Splat finish \(compress\)” from the Processing Queue/)
+  assert.match(
+    said.detail,
+    /compress it: in the Project tab, open “Advanced queue”, choose “Splat finish \(compress\)”, then “Queue Job”\./,
+  )
+})
+
+test('the way to Splat finish is given in the names viewer.html puts on screen', async () => {
+  const said = await refusalFor('phone', trainManifest({ gaussianCount: 1_000_000 }), 404)
+  const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
+  const names = [...said.detail.matchAll(/“([^”]+)”/g)].map((match) => match[1]!)
+  assert.deepEqual(names, ['Advanced queue', 'Splat finish (compress)', 'Queue Job'])
+  for (const name of names) assert.ok(page.includes(`>${name}<`), `viewer.html shows no “${name}”`)
+  assert.match(said.detail, /in the Project tab/)
+  assert.ok(page.includes('>Project<'))
+})
+
+test('a raw-only refusal after a splat-finish run that was skipped or failed says why', async () => {
+  const train = trainManifest({ gaussianCount: 1_000_000 })
+  const skipped = await refusalFor('phone', train, {
+    status: 'skipped',
+    skippedReason: 'splat-transform CLI not found: /opt/cli.mjs',
+    remediation: 'Run npm ci on the server',
+  })
+  assert.match(
+    skipped.detail,
+    /run was skipped: splat-transform CLI not found: \/opt\/cli\.mjs\. Run npm ci on the server\. Once that is sorted, in the Project tab/,
+  )
+
+  const failed = await refusalFor('phone', train, { status: 'error', error: 'splat-transform (sog) exited 1' })
+  assert.match(failed.detail, /run failed: splat-transform \(sog\) exited 1\. Once that is sorted, in the Project tab/)
+
+  const silent = await refusalFor('phone', train, { status: 'skipped' })
+  assert.match(silent.detail, /run was skipped: no reason given\./)
+})
+
+test('Map Quality does not read as if a refused splat were on screen', () => {
+  assert.equal(qualityBlurb('photoreal', false), QUALITY_TIER_BLURBS.photoreal)
+  assert.equal(qualityBlurb('photoreal', true), 'Trained Gaussian splat — not shown here. See Splat tools.')
+  // Below Photoreal there is no trained splat to speak of.
+  assert.equal(qualityBlurb('preview', true), QUALITY_TIER_BLURBS.preview)
 })
 
 test('a raw-only splat of unrecorded size says the size is not recorded', async () => {
