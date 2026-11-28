@@ -4,7 +4,7 @@
  * Ported from PR #273, which wrote it against the old root layout. Shaped like splat_detect.ts and splat_finish.ts:
  * the TS side stays thin. It finds the session's `lingbot-map.point-cloud.ply`, spawns scripts/floor_plan_worker.py
  * (stdlib + numpy: height histogram → wall-band occupancy grid → seeded-RANSAC wall segments → room polygon) into a
- * temp dir, lands the plan JSON and SVG next to the scan, and writes the `<base>.floor-plan.manifest.json` the
+ * temp dir, lands the plan JSON, SVG and DXF next to the scan, and writes the `<base>.floor-plan.manifest.json` the
  * world-job coordinator reports from.
  *
  * The driver never hard-crashes the server:
@@ -32,7 +32,7 @@
  * that says so: nothing else sets the plan's scale or which way is up, and a plan drawn on a guess is wrong without saying so.
  *
  * Worker contract (scripts/floor_plan_worker.py):
- *   floor_plan_worker.py --ply <cloud> --out-json <p> --out-svg <p> [--min-wall-m 0.5]
+ *   floor_plan_worker.py --ply <cloud> --out-json <p> --out-svg <p> --out-dxf <p> [--min-wall-m 0.5]
  *                        [--transform <16 numbers> --up-axis y --units m|m-estimated|session]
  *   exit 0 plan written · 2 bad input · 3 numpy missing. Deterministic, CPU only. It writes no manifest.
  */
@@ -312,6 +312,8 @@ export interface FloorPlanRunOptions {
   outputJsonPath: string
   /** Where the plan SVG should land (<SCANS>/<base>.floor-plan.svg). */
   outputSvgPath: string
+  /** Where the plan DXF should land (<SCANS>/<base>.floor-plan.dxf; defaults next to outputSvgPath). */
+  outputDxfPath?: string
   /** Path where the floor-plan manifest is written (defaults next to outputJsonPath). */
   manifestPath?: string
   /** Interpreter. Falls back to LINGBOT_MAP_PYTHON, then python3 on PATH (the shared table's row). */
@@ -351,6 +353,8 @@ export interface FloorPlanResult {
   planJsonPath?: string
   /** Absolute path of the landed plan SVG when status is 'ok'. */
   planSvgPath?: string
+  /** Absolute path of the landed plan DXF when status is 'ok'. */
+  planDxfPath?: string
   areaM2?: number
   wallCount?: number
   /** stderr from the worker, surfaced on failure. */
@@ -386,7 +390,7 @@ export function buildFloorPlanArgs(
   plyPath: string,
   outJsonPath: string,
   outSvgPath: string,
-  params: { minWallM: number; transform?: number[]; units?: FloorPlanUnits },
+  params: { minWallM: number; transform?: number[]; units?: FloorPlanUnits; outDxfPath?: string },
 ): string[] {
   const args = [
     workerPath,
@@ -395,6 +399,7 @@ export function buildFloorPlanArgs(
     '--out-svg', outSvgPath,
     '--min-wall-m', String(params.minWallM),
   ]
+  if (params.outDxfPath) args.push('--out-dxf', params.outDxfPath)
   if (params.transform) args.push('--transform', params.transform.map(String).join(','), '--up-axis', 'y')
   if (params.units) args.push('--units', params.units)
   return args
@@ -404,6 +409,7 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
   const params = resolveParams(opts)
   const manifestPath = opts.manifestPath
     ?? opts.outputJsonPath.replace(/\.floor-plan\.json$/, '') + '.floor-plan.manifest.json'
+  const outputDxfPath = opts.outputDxfPath ?? opts.outputSvgPath.replace(/\.svg$/, '') + '.dxf'
   const started = Date.now()
   const pythonLookup = runnerToolLookup('lingbot-map-python')
   const pythonLocation = await locateTool(pythonLookup, { explicit: opts.python })
@@ -478,7 +484,13 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
   try {
     const jobJson = `${jobDir}/floor-plan.json`
     const jobSvg = `${jobDir}/floor-plan.svg`
-    const args = buildFloorPlanArgs(params.workerPath, cloudPath, jobJson, jobSvg, { ...params, transform, units })
+    const jobDxf = `${jobDir}/floor-plan.dxf`
+    const args = buildFloorPlanArgs(params.workerPath, cloudPath, jobJson, jobSvg, {
+      ...params,
+      transform,
+      units,
+      outDxfPath: jobDxf,
+    })
 
     let run: SpawnResult
     try {
@@ -516,14 +528,16 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
     // 4. Read back what it wrote. A clean exit with no readable plan is an error, not an empty plan.
     let planText: string
     let svgText: string
+    let dxfText: string
     try {
       planText = await fs.readFile(jobJson, 'utf8')
       svgText = await fs.readFile(jobSvg, 'utf8')
+      dxfText = await fs.readFile(jobDxf, 'utf8')
     } catch {
       return _finish(manifestPath, {
         ...baseManifest,
         status: 'error',
-        error: 'floor-plan worker finished but produced no plan JSON/SVG',
+        error: 'floor-plan worker finished but produced no plan JSON/SVG/DXF',
         timing: { elapsedMs: Date.now() - started },
       }, run.code, run.stderr)
     }
@@ -540,12 +554,14 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
     // 5. Land the plan next to the scan.
     await fs.writeFile(opts.outputJsonPath, planText)
     await fs.writeFile(opts.outputSvgPath, svgText)
+    await fs.writeFile(outputDxfPath, dxfText)
 
     const manifest: FloorPlanManifest = {
       ...baseManifest,
       status: 'ok',
       planPath: baseName(opts.outputJsonPath),
       svgPath: baseName(opts.outputSvgPath),
+      dxfPath: baseName(outputDxfPath),
       areaM2: summary.areaM2,
       wallCount: summary.wallCount,
       roomCount: summary.roomCount,
@@ -562,6 +578,7 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       manifest,
       planJsonPath: opts.outputJsonPath,
       planSvgPath: opts.outputSvgPath,
+      planDxfPath: outputDxfPath,
       areaM2: summary.areaM2,
       wallCount: summary.wallCount,
       log: run.stderr,

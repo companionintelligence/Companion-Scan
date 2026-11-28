@@ -10,12 +10,13 @@
  * leaves a plan already beside the scan alone. Then the real worker: with numpy shadowed by a module that will not
  * import, which must come back as a skip and not a failure; and on synthetic captured rooms whose LingBot frame is
  * shrunk to 0.3 and tilted 35°, which must come back in metres within 10% of the truth, the right way up, not mirrored,
- * and a hallway as a hallway. The real runs need the interpreter the job would use (`floorPlanPython`); without one
+ * and a hallway as a hallway. The DXF lands with the JSON and SVG, is named in the manifest and holds the JSON's walls
+ * (the writer itself is tests/unit/python/test_floor_plan_dxf.py). The real runs need the interpreter the job would use (`floorPlanPython`); without one
  * they are skipped, and `node --test` reports them as skipped.
  *
  * Also the job's place in the rules table and the chain predicate (server/world/job_request.ts).
  */
-import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
+import { assert, assertEquals, assertFalse, assertRejects, assertStringIncludes } from './assert.ts'
 
 import {
   buildFloorPlanArgs,
@@ -135,6 +136,8 @@ test('buildFloorPlanArgs assembles the worker CLI in a stable order', () => {
       '--min-wall-m', '0.5',
     ],
   )
+  const withDxf = buildFloorPlanArgs('/w.py', '/c.ply', '/p.json', '/p.svg', { minWallM: 0.5, outDxfPath: '/p.dxf' })
+  assertEquals(withDxf.slice(-2), ['--out-dxf', '/p.dxf'])
   const fitted = buildFloorPlanArgs('/w.py', '/c.ply', '/p.json', '/p.svg', {
     minWallM: 0.5,
     transform: [2, 0, 0, 1, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1],
@@ -326,9 +329,24 @@ test('runFloorPlan skips when the worker script is missing, and says how to poin
   }
 })
 
+/** What a stand-in worker writes as its DXF: the driver moves it and never reads into it. */
+const STAND_IN_DXF = '  0\nSECTION\n  2\nENTITIES\n  0\nENDSEC\n  0\nEOF\n'
+
+/** Each LINE on the WALLS layer of a DXF, as [x1, y1, x2, y2]. */
+function dxfWallLines(dxf: string): number[][] {
+  return dxf.split('\n  0\n')
+    .filter((record) => record.startsWith('LINE\n  8\nWALLS\n'))
+    .map((record) => {
+      const lines = record.split('\n').slice(1)
+      const codes = new Map<number, string>()
+      for (let i = 0; i + 1 < lines.length; i += 2) codes.set(Number(lines[i]), lines[i + 1]!)
+      return [10, 20, 11, 21].map((code) => Number(codes.get(code)))
+    })
+}
+
 // ── Through the seam: ok, skip and error ────────────────────────────────────
 
-test('runFloorPlan lands the plan JSON and SVG and writes an ok manifest with the disclaimer', async () => {
+test('runFloorPlan lands the plan JSON, SVG and DXF and writes an ok manifest with the disclaimer', async () => {
   const { tmp, session } = await makeSession(TINY_PLY)
   try {
     const spawns: Array<{ bin: string; args: string[] }> = []
@@ -343,6 +361,7 @@ test('runFloorPlan lands the plan JSON and SVG and writes an ok manifest with th
         spawns.push({ bin, args })
         await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify(PLAN))
         await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        await fs.writeFile(args[args.indexOf('--out-dxf') + 1]!, STAND_IN_DXF)
         return { code: 0, stderr: '' }
       },
     })
@@ -354,6 +373,7 @@ test('runFloorPlan lands the plan JSON and SVG and writes an ok manifest with th
     assertEquals(args[args.indexOf('--ply') + 1], `${session}/lingbot-map.point-cloud.ply`)
     assertEquals(args[args.indexOf('--min-wall-m') + 1], '0.7')
     assertFalse(args[args.indexOf('--out-json') + 1]!.startsWith(tmp), 'the worker writes into its own temp dir')
+    assertFalse(args[args.indexOf('--out-dxf') + 1]!.startsWith(tmp), 'the DXF too')
     // The fit rides along: the similarity into the AR frame, Y up, and the scan's units.
     assertClose(args[args.indexOf('--transform') + 1]!.split(',').map(Number), expectedArFromLingbot(LINGBOT_TILTED), 1e-9, 'transform')
     assertEquals(args[args.indexOf('--up-axis') + 1], 'y')
@@ -362,11 +382,14 @@ test('runFloorPlan lands the plan JSON and SVG and writes an ok manifest with th
     assertEquals(result.wallCount, 4)
     assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.json`, 'utf8'), JSON.stringify(PLAN))
     assertStringIncludes(await fs.readFile(`${tmp}/scan.floor-plan.svg`, 'utf8'), '<svg')
+    assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.dxf`, 'utf8'), STAND_IN_DXF)
+    assertEquals(result.planDxfPath, `${tmp}/scan.floor-plan.dxf`, 'beside the SVG when the caller names no path')
 
     const manifest = await readManifest(tmp)
     assertEquals(manifest.status, 'ok')
     assertEquals(manifest.planPath, 'scan.floor-plan.json')
     assertEquals(manifest.svgPath, 'scan.floor-plan.svg')
+    assertEquals(manifest.dxfPath, 'scan.floor-plan.dxf')
     assertEquals(manifest.areaM2, 12)
     assertEquals(manifest.wallCount, 4)
     assertEquals(manifest.roomCount, 1)
@@ -454,6 +477,21 @@ test('runFloorPlan errors when the worker exits 0 but wrote no plan, or a plan t
     assertEquals(silent.status, 'error')
     assertStringIncludes(silent.manifest.error ?? '', 'produced no plan')
 
+    // A worker that writes no DXF has not written the whole plan: nothing lands beside the scan.
+    const noDxf = await runFloorPlan({
+      sessionDir: session,
+      ...outputs(tmp),
+      python: RUNNABLE,
+      _spawn: async (_bin, args) => {
+        await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify(PLAN))
+        await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg/>')
+        return { code: 0, stderr: '' }
+      },
+    })
+    assertEquals(noDxf.status, 'error')
+    assertStringIncludes(noDxf.manifest.error ?? '', 'produced no plan JSON/SVG/DXF')
+    await assertRejects(() => fs.stat(`${tmp}/scan.floor-plan.json`))
+
     const garbled = await runFloorPlan({
       sessionDir: session,
       ...outputs(tmp),
@@ -461,6 +499,7 @@ test('runFloorPlan errors when the worker exits 0 but wrote no plan, or a plan t
       _spawn: async (_bin, args) => {
         await fs.writeFile(args[args.indexOf('--out-json') + 1]!, '{"walls": "four"}')
         await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg/>')
+        await fs.writeFile(args[args.indexOf('--out-dxf') + 1]!, STAND_IN_DXF)
         return { code: 0, stderr: '' }
       },
     })
@@ -476,6 +515,7 @@ test('a failed run leaves the plan already beside the scan as it was', async () 
   try {
     await fs.writeFile(`${tmp}/scan.floor-plan.json`, JSON.stringify(PLAN))
     await fs.writeFile(`${tmp}/scan.floor-plan.svg`, '<svg>earlier</svg>')
+    await fs.writeFile(`${tmp}/scan.floor-plan.dxf`, 'earlier dxf')
     const result = await runFloorPlan({
       sessionDir: session,
       ...outputs(tmp),
@@ -489,6 +529,7 @@ test('a failed run leaves the plan already beside the scan as it was', async () 
     assertEquals(result.status, 'error')
     assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.json`, 'utf8'), JSON.stringify(PLAN))
     assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.svg`, 'utf8'), '<svg>earlier</svg>')
+    assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.dxf`, 'utf8'), 'earlier dxf')
   } finally {
     await fs.rm(tmp, { recursive: true })
   }
@@ -564,12 +605,22 @@ test('the real worker draws a captured 4 x 3 room in metres, the right way up an
     assertStringIncludes(svg, plan.disclaimer)
     assertFalse(/<script|on[a-z]+=/i.test(svg), 'the drawing runs nothing')
 
+    // The DXF beside it: the JSON's walls as LINEs, on the same axes, in metres.
+    const dxf = await fs.readFile(`${tmp}/scan.floor-plan.dxf`, 'utf8')
+    assertEquals(
+      dxfWallLines(dxf),
+      (plan.walls as Array<{ x1: number; y1: number; x2: number; y2: number }>).map((w) => [w.x1, w.y1, w.x2, w.y2]),
+    )
+    assertStringIncludes(dxf, '$INSUNITS\n 70\n6\n')
+    assertStringIncludes(dxf, plan.disclaimer)
+
     const manifest = await readManifest(tmp)
     assertEquals(manifest.status, 'ok')
     assertEquals(manifest.wallCount, plan.wallCount)
     assertEquals(manifest.areaM2, plan.areaM2)
     assertEquals(manifest.disclaimer, plan.disclaimer)
     assertEquals(manifest.units, 'm')
+    assertEquals(manifest.dxfPath, 'scan.floor-plan.dxf')
     assertEquals((manifest.params as { python: string }).python, PYTHON!.path)
 
     // Deterministic: a second run over the same cloud writes the same plan.
@@ -616,6 +667,10 @@ test('a capture in an AR session\'s own units gets a plan with no metre symbol i
     assert(/<text class="dimension"[^>]*>\d+\.\d\d<\/text>/.test(svg), 'a dimension label is a bare number')
     assertFalse(/ m<\/text>/.test(svg), 'no label claims metres')
     assertStringIncludes(svg, '>1 unit</text>')
+    const dxf = await fs.readFile(`${tmp}/scan.floor-plan.dxf`, 'utf8')
+    assertStringIncludes(dxf, '$INSUNITS\n 70\n0\n')
+    assertStringIncludes(dxf, 'Drawing units: AR session units, not known to be metres')
+    assertFalse(/^\d+\.\d\d m$/m.test(dxf), 'no dimension claims metres')
   } finally {
     await fs.rm(tmp, { recursive: true })
   }

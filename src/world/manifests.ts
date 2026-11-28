@@ -217,8 +217,8 @@ export interface PanopticLiftManifest extends PipelineManifestBase {
 
 /**
  * floor_plan.ts's manifest — a 2D plan (walls, a room outline, area) drawn from a scan's LingBot-Map point cloud by
- * scripts/floor_plan_worker.py. `<base>.floor-plan.manifest.json`, beside `<base>.floor-plan.json` (the plan) and
- * `<base>.floor-plan.svg` (the plan drawn).
+ * scripts/floor_plan_worker.py. `<base>.floor-plan.manifest.json`, beside `<base>.floor-plan.json` (the plan),
+ * `<base>.floor-plan.svg` (the plan drawn) and `<base>.floor-plan.dxf` (the same drawing for CAD tools).
  *
  * The plan is drawn in the capture's AR session frame: the driver fits the LingBot-Map cloud to the keyframes' AR
  * poses first, which sets its scale and which way is up (`fitCloudToSession` in server/floor_plan.ts). `units` says
@@ -232,6 +232,11 @@ export interface FloorPlanManifest extends PipelineManifestBase {
   planPath?: string
   /** Basename of the landed plan SVG (relative to SCANS_DIR), when 'ok'. */
   svgPath?: string
+  /**
+   * Basename of the landed plan DXF (relative to SCANS_DIR), when 'ok'. ASCII R12, one drawing unit per plan unit,
+   * X and Y as the plan JSON's. Absent from a plan drawn before the worker wrote one.
+   */
+  dxfPath?: string
   /** Total area of the closed room outlines, in `units` squared. */
   areaM2?: number
   /** Wall segments the worker kept. */
