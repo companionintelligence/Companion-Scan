@@ -4925,6 +4925,9 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
       // The calibration's unit, and for a scan with none, the one the runtime that posed its keyframes stamped on them.
       scaleKind: scaleKindOfScan(scan),
       uncalibrated: sidecar !== null && isUncalibratedScan(sidecar),
+      // Objects with positions, for a suggested room name (server/floor_plan_openings.ts).
+      scanMetaPath: scanMetaPath(scan.filename),
+      panopticDetectionsPath: `${SCANS_DIR}/${base}.panoptic.detections.json`,
       signal,
     })
 
@@ -6307,7 +6310,7 @@ function jobResultFor(job: WorldJob): string {
     case 'panoptic-lift':
       return 'Panoptic object segments were placed in the room by casting each one against the scan point cloud. A segment whose depth could not be recovered is recorded as unplaced rather than guessed.'
     case 'floor-plan':
-      return 'Floor plan drawn from the LingBot-Map point cloud, fitted to the capture\'s AR poses for its scale and which way is up. The .floor-plan.json and .svg sidecars (and the .dxf, where the worker wrote one) carry the walls and the room outline, and the JSON its area: derived, not survey-grade, and in metres only when the capture\'s AR runtime measured in metres (the manifest\'s units say which).'
+      return 'Floor plan drawn from the LingBot-Map point cloud, fitted to the capture\'s AR poses for its scale and which way is up. The .floor-plan.json and .svg sidecars (and the .dxf, where the worker wrote one) carry the walls and the room outline, and the JSON its area: derived, not survey-grade, and in metres only when the capture\'s AR runtime measured in metres (the manifest\'s units say which). Doors, windows and a room name are added, as estimates, only where the capture\'s detections support them; the manifest says why when they do not.'
     case 'person-4d-reconstruct':
       return 'Person reconstructed in 4D. The .4d/ sequence is available as a splat4d layer on the scan.'
     case 'thing-interactive-asset':

@@ -151,6 +151,74 @@ def draw(units="m", walls=WALLS, rooms=(ROOM,), bounds=BOUNDS):
     return Dxf(worker.render_dxf(walls, list(rooms), bounds, units))
 
 
+# Openings and a room name, as the job driver adds them to a plan (src/shared/floor_plan_openings.ts).
+OPENINGS = [
+    {"kind": "door", "wall": 0, "x1": 0.5, "y1": 0.5, "x2": 1.4, "y2": 0.5, "width": 0.9, "confidence": 0.72},
+    {"kind": "window", "wall": 1, "x1": 4.0, "y1": 1.0, "x2": 4.0, "y2": 2.2, "width": 1.2, "confidence": 0.5},
+]
+NAMED_ROOM = {**ROOM, "suggestedName": {"name": "bedroom", "confidence": 0.68, "objects": ["bed"], "estimate": True}}
+
+
+class EstimatesDrawn(unittest.TestCase):
+    def test_openings_are_lines_on_their_own_layer_worded_as_estimates(self):
+        dxf = Dxf(worker.render_dxf(WALLS, [NAMED_ROOM], BOUNDS, "m", OPENINGS))
+        self.assertEqual(dxf.layers(), LAYERS + ["OPENINGS"])
+        lines = [(float(e[10]), float(e[20]), float(e[11]), float(e[21])) for _, e in dxf.entities("LINE", "OPENINGS")]
+        self.assertEqual(lines, [(o["x1"], o["y1"], o["x2"], o["y2"]) for o in OPENINGS])
+        self.assertEqual(dxf.texts("OPENINGS"), ["door ~0.90 m (estimate 72%)", "window ~1.20 m (estimate 50%)"])
+        self.assertEqual(dxf.texts("ROOMS"), ["possibly bedroom (estimate 68%)"])
+        self.assertIn(worker.ESTIMATES_NOTE, dxf.texts("NOTES"))
+        self.assertEqual(len(dxf.entities("LINE", "WALLS")), len(WALLS))
+
+    def test_the_svg_draws_the_same_and_says_estimate(self):
+        svg = worker.render_svg(WALLS, [NAMED_ROOM], BOUNDS, "m", OPENINGS)
+        self.assertIn('class="opening opening-door"', svg)
+        self.assertIn('class="opening opening-window"', svg)
+        self.assertIn("door ~0.90 m (estimate 72%)", svg)
+        self.assertIn("possibly bedroom (estimate 68%)", svg)
+        self.assertIn(worker.ESTIMATES_NOTE, svg)
+
+    def test_a_plan_in_other_units_labels_no_opening_in_metres(self):
+        dxf = Dxf(worker.render_dxf(WALLS, [ROOM], BOUNDS, "session", OPENINGS[:1]))
+        self.assertEqual(dxf.texts("OPENINGS"), ["door ~0.90 (estimate 72%)"])
+
+    def test_a_plan_with_neither_draws_as_it_did(self):
+        self.assertEqual(worker.render_svg(WALLS, [ROOM], BOUNDS, "m", []), worker.render_svg(WALLS, [ROOM], BOUNDS, "m"))
+        self.assertEqual(worker.render_dxf(WALLS, [ROOM], BOUNDS, "m", []), worker.render_dxf(WALLS, [ROOM], BOUNDS, "m"))
+        self.assertNotIn("estimate ", worker.render_svg(WALLS, [ROOM], BOUNDS, "m"))
+
+    def test_only_known_kinds_and_names_and_finite_numbers_are_written(self):
+        openings = [{**OPENINGS[0], "kind": "<script>"}, {**OPENINGS[0], "x1": float("nan")}, "door", {}]
+        room = {**ROOM, "suggestedName": {"name": "<script>alert(1)</script>", "confidence": 0.5}}
+        self.assertEqual(worker.render_svg(WALLS, [room], BOUNDS, "m", openings), worker.render_svg(WALLS, [ROOM], BOUNDS, "m"))
+        self.assertEqual(worker.render_dxf(WALLS, [room], BOUNDS, "m", openings), worker.render_dxf(WALLS, [ROOM], BOUNDS, "m"))
+
+    def test_from_plan_draws_a_plan_json_again_without_a_point_cloud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            plan = {"units": "m", "walls": WALLS, "rooms": [NAMED_ROOM], "openings": OPENINGS}
+            (out / "plan.json").write_text(json.dumps(plan))
+            argv = [str(WORKER), "--from-plan", str(out / "plan.json"), "--out-svg", str(out / "plan.svg"),
+                    "--out-dxf", str(out / "plan.dxf")]
+            with mock.patch.object(sys, "argv", argv):
+                worker.main()
+            self.assertIn("door ~0.90 m (estimate 72%)", (out / "plan.svg").read_text())
+            self.assertEqual(len(Dxf((out / "plan.dxf").read_text()).entities("LINE", "OPENINGS")), 2)
+            self.assertEqual(json.loads((out / "plan.json").read_text()), plan, "the JSON is read, not written")
+
+    def test_from_plan_refuses_a_file_that_is_not_a_plan_and_a_run_still_needs_its_cloud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "plan.json").write_text("[]")
+            for argv in ([str(WORKER), "--from-plan", str(out / "plan.json"), "--out-svg", str(out / "plan.svg")],
+                         [str(WORKER), "--out-svg", str(out / "plan.svg")]):
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as stopped:
+                        worker.main()
+                self.assertEqual(stopped.exception.code, 2)
+            self.assertFalse((out / "plan.svg").exists())
+
+
 class DxfStructure(unittest.TestCase):
     def test_is_an_ascii_r12_drawing_with_the_sections_and_layers_in_order(self):
         text = worker.render_dxf(WALLS, [ROOM], BOUNDS, "m")

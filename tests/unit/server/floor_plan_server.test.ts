@@ -21,7 +21,7 @@ import { assert, assertEquals, assertFalse, assertStringIncludes } from './asser
 
 import { withReplacedCalibration } from '../../../server/calibration_fields.ts'
 import { scanIdFor } from '../../../server/scan_id.ts'
-import type { WorldJob } from '../../../src/world/types.ts'
+import type { FloorPlanManifest, WorldJob } from '../../../src/world/types.ts'
 import { floorPlanPython, PRE_DXF_WORKER, ROOM, TINY_PLY, writeCapturedRoom } from './floor_plan_fixtures.ts'
 import { filesUnder, type RunningServer, startServer } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
@@ -35,6 +35,8 @@ const ROOM_SESSION = 'sess-floorplan-room'
 const ROOM_BASE = '1700000000000_room'
 const BARE_SESSION = 'sess-floorplan-bare'
 const BARE_BASE = '1700000000001_bare'
+const BED_SESSION = 'sess-floorplan-bed'
+const BED_BASE = '1700000000002_bed'
 
 /** The smallest valid GLB: a header and an asset-only JSON chunk. The scan is filed by its session, not its size. */
 function glb(): Uint8Array<ArrayBuffer> {
@@ -95,6 +97,9 @@ test('the floor-plan job on the server: queued, run, skipped or drawn, served, a
       const roomSession = await storeScan(scansDir, sessionsDir, ROOM_BASE, ROOM_SESSION)
       await writeCapturedRoom(roomSession)
       await storeScan(scansDir, sessionsDir, BARE_BASE, BARE_SESSION)
+      // The same room, its sidecar holding one live detection with a position inside it.
+      const bed = { label: 'bed', confidence: 0.8, worldPos: { x: ROOM.width / 2, y: 0.4, z: ROOM.depth / 2 } }
+      await writeCapturedRoom(await storeScan(scansDir, sessionsDir, BED_BASE, BED_SESSION, { detections: [bed] }))
     },
   )
   const why = (what: string) => `${what}\n${server.log()}`
@@ -168,6 +173,18 @@ test('the floor-plan job on the server: queued, run, skipped or drawn, served, a
 
       // The JSON sidecars are not sandboxed: the policy is the drawings'.
       assertEquals(plan.headers.get('content-security-policy'), null)
+    })
+
+    await t.test('the job reads the scan\'s detections for a room name, and says why it has no openings', { skip: !PYTHON?.numpy }, async () => {
+      const job = await queue(server, { type: 'floor-plan', scanId: scanIdFor(`${BED_BASE}.glb`) })
+      const done = await settled(server, job.jobId)
+      assertEquals(done.status, 'completed', why(`bed: ${done.error ?? done.result}`))
+      const manifest = (await server.get(`/scans/${BED_BASE}.floor-plan.manifest.json`)).json<FloorPlanManifest>()
+      assertEquals(manifest.roomName?.name, 'bedroom', why(JSON.stringify(manifest)))
+      assertEquals(manifest.openings, undefined)
+      assertStringIncludes(manifest.openingsSkippedReason ?? '', 'no pose-linked detections')
+      assertEquals(manifest.estimatesDrawingSkippedReason, undefined)
+      assertStringIncludes((await server.get(`/scans/${BED_BASE}.floor-plan.svg`)).text, 'possibly bedroom (estimate')
     })
 
     await t.test('the artifact route turns away other suffixes and a path out of the scans dir', async () => {

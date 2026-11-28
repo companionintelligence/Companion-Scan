@@ -468,9 +468,65 @@ deleted:
   (`tests/unit/server/floor_plan_server.test.ts`).
 - `<base>.floor-plan.manifest.json`: `status` (`ok`/`skipped`/`error`),
   `planPath`, `svgPath`, `dxfPath` or `dxfSkippedReason`, `areaM2`, `wallCount`, `roomCount`,
-  `ceilingHeightM`, `disclaimer`, `units`, `frame`, `alignment` (paired keyframes, scale, the two residuals), params
+  `ceilingHeightM`, `disclaimer`, `units`, `frame`, `alignment` (paired keyframes, scale, the two residuals), the
+  openings and room name or why there are none (above), params
   and timing (`FloorPlanManifest`, `src/world/manifests.ts`). This is what the
   editor and report tooling read.
+
+**Openings and a room name** are estimates added after the worker's run, from
+what the capture's detectors saw (`server/floor_plan_openings.ts` reads;
+`src/shared/floor_plan_openings.ts` has the geometry and the limits;
+`tests/unit/server/floor_plan_openings.test.ts` covers what follows).
+
+- **Frame.** The plan is drawn in the AR session frame the keyframe poses are
+  in: plan `x` is AR x and plan `y` is AR −z. A ray from a keyframe's pose and
+  lens therefore meets the fitted walls without a further alignment. The same
+  test file draws a room from a tilted LingBot-frame cloud with the real worker
+  and finds a door and a window where they are, to within 0.2.
+- **Which detections place an opening.** Only `panoptic-scan`'s door and window
+  segments (`panoptic.segments.json`): they alone are kept with a keyframe and
+  an outline. The live `/infer` engines, Grounding DINO among them, keep no
+  record of the frame they saw; what survives in the scan's sidecar is a label
+  and a position, which cannot size an opening. `panoptic-scan` is not part of
+  the automatic chain, so run it and then **Generate floor plan** again.
+- **How.** The box's centre ray picks the nearest wall; its extent along that
+  wall and its height are those of the upright rectangle on the wall whose
+  picture the box bounds, so a phone held looking down or up does not widen it.
+  Wall segments on one line count as one wall, since the fit breaks a wall at a
+  doorway. Outlines of one kind that overlap are one opening.
+- **On the wall or not.** The views of each end of an opening are solved for how
+  far out from the wall's line the outlined thing is. More than 0.25 either way
+  is rejected (`off-plane`): something standing in front of the wall, or seen
+  through a gap in it, slides along the wall as the camera moves. Views whose
+  rays differ by less than about 11° cannot tell, and are rejected too
+  (`no-baseline`), so the camera has to have moved sideways past the opening.
+- **Rejected:** also an opening seen on fewer than two keyframes; extents that
+  scatter; widths outside
+  0.4–2.5 (door) or 0.25–4 (window); a door that does not reach down to the
+  floor or up to 1.4; a window centred under 0.6; scores under 0.5; and
+  keyframes from another tracking stretch than most (`epoch`, `arRunId`).
+  These limits are written in metres, applied in the plan's units, and are not
+  measured error rates.
+- **Output.** The plan JSON gains `openings: [{kind, wall, offset, width, x1,
+  y1, x2, y2, confidence, supportingFrames, widthTruncated?, estimate}]`.
+  `wall` indexes `walls` (the longest segment on that line) and `offset` runs
+  from its (x1, y1), so it can be negative where the wall was broken.
+  `confidence` says how well the views agree; it is not a probability. The SVG
+  draws a door dashed and a window as a double line, each labelled "estimate";
+  the DXF puts them on layer `OPENINGS`. The manifest carries the same list and
+  `openingsEvidence` (how many outlines were used, and why the rest were not).
+- **Room name.** Objects with a position inside the room outline (the scan
+  sidecar's detections and `panoptic-lift`'s) may suggest `bedroom`,
+  `kitchen`, `bathroom`, `living room`, `dining room` or `office`, as
+  `rooms[].suggestedName {name, confidence, objects, estimate}`, drawn as
+  "possibly … (estimate)". A lone weak object or a tie suggests nothing.
+- **When there is nothing to add,** the plan files are exactly what the worker
+  wrote, and the manifest says why (`openingsSkippedReason`,
+  `roomNameSkippedReason`). A `FLOORPLAN_WORKER` copy that cannot redraw a plan
+  (`--from-plan`) keeps its first drawings; the JSON and manifest still have the
+  estimates, and `estimatesDrawingSkippedReason` says so.
+
+Run on synthetic captures only: no real panoptic output has been through it.
 
 **The DXF** is ASCII, R12 (`AC1009`), written by the worker itself with no
 library. `tests/unit/python/test_floor_plan_dxf.py` parses it back and checks
@@ -481,8 +537,8 @@ what the first three points below say.
   drawing unit is one plan unit; nothing is offset, scaled or turned. The plan
   is not geo-referenced, so +Y is not north, and the DXF draws no north arrow.
 - **Layers:** `WALLS` (a `LINE` per wall), `ROOMS` (a closed `POLYLINE` per
-  outline), `DIMENSIONS` (the lengths the SVG labels: the four longest walls)
-  and `NOTES`.
+  outline, and a suggested room name), `DIMENSIONS` (the lengths the SVG labels:
+  the four longest walls), `NOTES`, and `OPENINGS` where the plan has openings.
 - **Units:** `NOTES` says "derived, not survey-grade" and what a drawing unit
   is. Lengths carry "m" and `$INSUNITS` is 6 (metres) only for `m` and
   `m-estimated`, the latter noted as approximate; for `session` and `cloud`,
@@ -544,7 +600,11 @@ leaves the plan files already there; its manifest records the failure, as
 splat-detect's does. `GET /capabilities` lists the stage as `floor-plan`, on
 the `lingbot-map-python` row.
 
-**Limits:** one outline per scan; a capture with no AR poses gets no plan; the
+**Limits:** openings and room names are estimates, tried on synthetic captures
+only; something within 0.25 of a wall that a detector calls a door or window is
+reported as one; a window seen through an open passage onto a farther wall is
+not reported; an outline cut off by the frame of a phone held at a tilt to one
+side can read wide; one outline per scan; a capture with no AR poses gets no plan; the
 units are metres only when the capture's AR runtime measured in metres, as
 its calibration or, with none, its keyframes record it; an uncalibrated
 capture from before the keyframe stamp, or from the Quest app, which sends
