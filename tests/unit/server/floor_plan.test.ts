@@ -146,7 +146,10 @@ test('buildFloorPlanArgs assembles the worker CLI in a stable order', () => {
     transform: [2, 0, 0, 1, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1],
     units: 'm',
   })
-  assertEquals(fitted.slice(-6), ['--transform', '2,0,0,1,0,2,0,0,0,0,2,0,0,0,0,1', '--up-axis', 'y', '--units', 'm'])
+  assertEquals(fitted.slice(-5), ['--transform=2,0,0,1,0,2,0,0,0,0,2,0,0,0,0,1', '--up-axis', 'y', '--units', 'm'])
+  // A transform whose first term is negative stays one argument, so argparse cannot read it as an option.
+  const negative = buildFloorPlanArgs('/w.py', '/c.ply', '/p.json', '/p.svg', { minWallM: 0.5, transform: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1] })
+  assertEquals(negative.filter((a) => a.startsWith('--transform')), ['--transform=-1,0,0,0,0,1,0,0,0,0,-1,0,0,0,0,1'])
 })
 
 // ── The fit to the capture ──────────────────────────────────────────────────
@@ -378,7 +381,7 @@ test('runFloorPlan lands the plan JSON, SVG and DXF and writes an ok manifest wi
     assertFalse(args[args.indexOf('--out-json') + 1]!.startsWith(tmp), 'the worker writes into its own temp dir')
     assertFalse(args[args.indexOf('--out-dxf') + 1]!.startsWith(tmp), 'the DXF too')
     // The fit rides along: the similarity into the AR frame, Y up, and the scan's units.
-    assertClose(args[args.indexOf('--transform') + 1]!.split(',').map(Number), expectedArFromLingbot(LINGBOT_TILTED), 1e-9, 'transform')
+    assertClose(args.find((a) => a.startsWith('--transform='))!.slice('--transform='.length).split(',').map(Number), expectedArFromLingbot(LINGBOT_TILTED), 1e-9, 'transform')
     assertEquals(args[args.indexOf('--up-axis') + 1], 'y')
     assertEquals(args[args.indexOf('--units') + 1], 'm')
     assertEquals(result.areaM2, 12)

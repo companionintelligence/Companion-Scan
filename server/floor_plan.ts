@@ -404,7 +404,8 @@ export function buildFloorPlanArgs(
     '--min-wall-m', String(params.minWallM),
   ]
   if (params.outDxfPath) args.push('--out-dxf', params.outDxfPath)
-  if (params.transform) args.push('--transform', params.transform.map(String).join(','), '--up-axis', 'y')
+  // The '=' form: argparse before Python 3.14 reads a value starting with '-' (a negative first term) as another option.
+  if (params.transform) args.push(`--transform=${params.transform.map(String).join(',')}`, '--up-axis', 'y')
   if (params.units) args.push('--units', params.units)
   return args
 }
