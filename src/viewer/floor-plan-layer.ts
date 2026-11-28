@@ -1,11 +1,12 @@
 /**
  * The editor's Floor plan section: what it reads and what it says (the floor-plan job, server/floor_plan.ts).
  *
- * The job lands three files beside the scan, on the gated artifact route:
+ * The job lands four files beside the scan, on the gated artifact route:
  *
  *   /scans/<base>.floor-plan.manifest.json  run index: status, area, walls, rooms
  *   /scans/<base>.floor-plan.json           the plan: walls, room outline, area
  *   /scans/<base>.floor-plan.svg            the plan drawn, shown as the section's preview
+ *   /scans/<base>.floor-plan.dxf            the plan drawn for CAD tools, a download only
  *
  * Not a scene layer. The plan is a 2D drawing, in the capture's AR session frame once the job has fitted the cloud to
  * the keyframes' AR poses (its manifest's `units` and `frame` say so), and nothing draws it in the 3D scene yet. So it
@@ -13,10 +14,13 @@
  * checkbox that switches nothing (F-19). It is shown the way the other job outputs in the Layers tab are, in its own
  * section (viewer.html, `#floor-plan-section`).
  *
- * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses.
+ * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses. The one import with an
+ * effect is ./floor-plan-dxf-link.ts, which in a page shows the DXF download beside the JSON one (and outside a page
+ * does nothing).
  */
 import type { FloorPlanManifest, FloorPlanUnits, ScanManifest } from '../world/types.ts'
 import { artifactProblemText, readArtifact, type ArtifactRead } from './artifact-read.ts'
+import './floor-plan-dxf-link.ts'
 import { scanArtifactBase } from './splat-layer.ts'
 import type { SplatJobRequest } from './splat-toolbox.ts'
 
