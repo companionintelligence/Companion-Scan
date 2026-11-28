@@ -278,6 +278,7 @@ import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
 import { registerCaptureReviewRoute } from './capture/capture_review_route.ts'
+import { registerAssistRoutes } from './assist/assist_routes.ts'
 import type { EvictedScan } from './world/scan_carry.ts'
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
@@ -1100,6 +1101,12 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
 
 // GET /scans/:filename/capture-review, read-only. Registered before /scans/:base/:frame, which would answer it with a 404.
 registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, safeScanName, isDerivedScanFile })
+
+// The reads of the Scan assist MCP server (subsystems/scan-assist/): one Place, to its viewer token, read-only. Off
+// unless SCAN_ASSIST=1, because what they answer may be passed on to a hosted model (server/assist/assist_routes.ts).
+if (process.env.SCAN_ASSIST === '1') {
+  registerAssistRoutes(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile })
+}
 
 app.post('/scans/:filename/optimize', async (c) => {
   const filename = safeScanName(c.req.param('filename'))

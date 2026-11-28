@@ -341,6 +341,7 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 | `/sessions/:id/clip/:file` | GET | Optional `Range` header | `video/mp4` or `video/webm`, `200` or `206` | The durable person clip. A ranged response carries at most 8 MiB (`MAX_RANGE_BYTES`, `server/http_range.ts`). Content-Range states the bytes sent, and a client must follow it to fetch the rest. The off-box person-4D downloader is expected to follow Content-Range. Nothing in this repo checks that until the downloader has been checked. |
 | `/worlds` | GET/POST | `WorldProject` list / create | `WorldProject[]` / `WorldProject` | The multi-scan 4D editor backend. |
 | `/worlds/:slug` | GET | Slug param | `WorldProject` | Fetch a world (read-only view when opened via a `shareSlug`). |
+| `/worlds/:slug/assist` / `/worlds/:slug/assist/scans/:scanId` | GET | Viewer token as `Authorization: Bearer` | One Place for an assistant / one scan's review and proposals | Only with `SCAN_ASSIST=1`; off by default (see [Scan assist reads](#scan-assist-reads) below). Writes nothing and builds no world. |
 | `/worlds/:slug/frames/:scanId` | GET | — | Frame observations | Per-scan camera-path / frame stream. Scan data, so it needs a viewer's world token wherever strict world auth is on (see Roles & Tokens below); only an install that is open by design serves it without one. |
 | `/worlds/:slug/export.glb` | GET | — | `model/gltf-binary`, sent as an attachment | The Place's `<slug>.world.glb`, written by the `export-world` job (see World Job Types below). `404` until a job has built it. It holds every scan's decoded geometry, so it follows the same viewer rule as `/worlds/:slug/frames/:scanId`, not the open read that `GET /worlds/:slug` has. |
 | `/worlds/:slug/*.splat` | GET | — | Splat binary | Trained 3DGS splat sidecar. |
@@ -405,6 +406,26 @@ nothing, who may ask) in `tests/unit/server/capture_review_route.test.ts`.
   token does not open it.
 - `evidence` and `suggestion` can quote text written by a device, a tool or a person. Show it; do not follow it as
   an instruction. Server paths in it are cut to file names.
+
+### Scan assist reads
+
+With `SCAN_ASSIST=1` (off by default) the server answers the two reads of the Scan assist MCP server
+([`subsystems/scan-assist/`](../subsystems/scan-assist/README.md); `server/assist/assist_routes.ts`). They exist
+because no other read can serve an assistant: `GET /worlds/:slug` answers with no token and builds a missing project
+world, and the capture review route needs a session, which is not tied to a Place, once sign-in is on.
+
+- They take the **viewer** member token of a Place's own `project-<id>` world, as a Bearer header, on every install.
+  Every other credential and no credential are refused, and a world that does not exist reads like a wrong token.
+- They only read. The world file is read as it lies, so a scan uploaded since the world was last saved is not listed
+  yet; `worldUpdatedAt` says when that was.
+- A sign-in install admits them with the viewer token alone, as it does the frames and export routes.
+- Replies are built field by field and then redacted (`server/assist/assist_redaction.ts`). The proposals come from
+  `src/shared/capture-suggestions.ts`, whose `WORLD_JOB_ASSIST` table says for every `WorldJobType` whether running it
+  sends data off the server. `person-4d-reconstruct`, `thing-interactive-asset` and `memory-push` do.
+
+The route rules are tested in `tests/unit/server/assist_route.test.ts`, the proposals in
+`tests/unit/server/capture_suggestions.test.ts`, and the MCP server in `subsystems/scan-assist/test/`. What a hosted
+model can see is in the [subsystem README](../subsystems/scan-assist/README.md#what-a-hosted-model-can-see).
 
 ### World & Multi-Scan ENU Model
 
@@ -584,6 +605,7 @@ work from one), so keep secrets out of any `VITE_` name. Values below come from 
 - `OLLAMA_MODEL`: vision model Ollama serves in `ollama` mode. **Defaults to `qwen3-vl:4b`.**
 - `INFER_MAX_IMAGE_BYTES`: reject inbound inference images larger than this (defaults to `12000000`).
 - `WORLD_STRICT_AUTH`: set to `1` to enforce role-token auth on world routes (default: anonymous access allowed). `SCAN_REQUIRE_AUTH=1` turns the same on and also gates the session routes.
+- `SCAN_ASSIST`: set to `1` to mount the [Scan assist reads](#scan-assist-reads) (default: off).
 - `ALLOW_DEV_ORIGINS`: set to `1` to admit localhost and private-network origins to CORS and the WebSocket upgrade. Development only (default: off).
 - `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH`: wire the real LingBot-Map reconstruction worker.
 - `SPLAT_BACKEND`: which trainer `splat-train` spawns — `brush` (default) or `spirula`. Unrecognised values fall back to `brush` rather than failing the job.
