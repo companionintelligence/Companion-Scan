@@ -64,7 +64,7 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'person-4d-reconstruct': {
     proposable: true,
     sendsDataOffServer: 'yes',
-    dataDestination: 'The person clip is sent to the 4D capture service on the host named by FDANYONE_HOST.',
+    dataDestination: 'Every clip of the take (one per phone that recorded it), each clip\'s pose track and timing, and where its camera stood in the Place, go to the 4D capture service on the host named by FDANYONE_HOST.',
     needs: ['person-capture'],
   },
   'thing-interactive-asset': {
@@ -76,7 +76,8 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'memory-push': {
     proposable: true,
     sendsDataOffServer: 'yes',
-    dataDestination: 'The scan (its GLB, splat and detections) is sent to Companion Memory.',
+    // What pushScanToMemory (server/memory_push.ts) sends; capture_suggestions.test.ts holds this text to it.
+    dataDestination: 'Companion Memory is sent the scan\'s GLB and splat, its detected objects and their positions, the scan name and ids, the capture time, the GPS position, accuracy and compass heading, the street address and display address, and the Place\'s georeference.',
     needs: [],
   },
   'export-world': local(),
@@ -86,10 +87,10 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'keyframe-purge': local([], false),
 }
 
-/** What a rescan sends: the walk goes to this server, and each capture photo to the model host that detects objects. */
+/** What a rescan sends: the walk goes to this server, and each capture photo to whatever INFERENCE_MODE detects with. */
 const RESCAN_FACTS = {
   sendsDataOffServer: 'if-configured' as SendsOffServer,
-  dataDestination: 'The new capture goes to this Scan server. Capture photos also go to the detection model host (OLLAMA_HOST) if the owner has pointed it at another machine.',
+  dataDestination: 'The new capture goes to this Scan server. Capture photos also go to the object detection host if that is another machine: GDINO_URL when INFERENCE_MODE is grounding-dino, OLLAMA_HOST in the default ollama mode.',
 }
 
 // ── Job outcomes ────────────────────────────────────────────────────────────

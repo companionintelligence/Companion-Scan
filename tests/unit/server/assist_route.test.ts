@@ -8,7 +8,7 @@ import * as fs from 'node:fs/promises'
 import { ASSIST_TEXT_MAX, redactForAssist } from '../../../server/assist/assist_redaction.ts'
 import { companionSession, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import {
-  assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A, SLUG_B,
+  assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_B, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A, SLUG_B,
   TOKENS_A, TOKENS_B, TOKENS_DEFAULT, tree, VIEWER_OF_A_COPY,
 } from './assist_fixtures.ts'
 
@@ -133,7 +133,10 @@ test('assist reads: what the Place reply and the scan reply hold', async (t) => 
 
     await t.test('the Place: its own scans, with each scale as recorded', async () => {
       const { body } = await read(server, PLACE)
-      assertEquals([body.place.projectId, body.place.worldSlug, body.place.name], [PROJECT_A, SLUG_A, 'Flat'])
+      // No Place name: the scanner saves it with the street address in front.
+      assertEquals(Object.keys(body.place), ['projectId', 'worldSlug', 'worldUpdatedAt'])
+      assertEquals([body.place.projectId, body.place.worldSlug], [PROJECT_A, SLUG_A])
+      assertEquals(body.scans.map((scan: Any) => scan.name), ['[address]-Flat scan', '[address]-Attic, [address]'])
       assertEquals(body.scans.map((scan: Any) => [scan.scanId, scan.scaleKind, scan.captureKind]), [
         ['scan-10_good', 'metric', 'room'],
         ['scan-11_bad', 'arbitrary', 'room'],
@@ -224,6 +227,95 @@ test('assist reads: a scan that has no GLB, filed under the Place by its sidecar
   } finally {
     await server.stop()
   }
+})
+
+/** A sidecar is what a client uploaded: the session it names is read only when nothing ties it to another Place. */
+test('assist reads: a capture session tied to another Place is not read', async () => {
+  const theirs = ['THEIR-COLMAP-ERROR', 'THEIR-OBJECT', 'sess-other', 'sess-claimed']
+  const server = await startServer({ SCAN_ASSIST: '1' }, async (dirs) => {
+    await assistFixtures(dirs)
+    const path = `${dirs.worldsDir}/${SLUG_A}.json`
+    const world = JSON.parse(await fs.readFile(path, 'utf8'))
+    const session = async (sessionId: string, record: Record<string, unknown>) => {
+      const dir = `${dirs.sessionsDir}/${sessionId}`
+      await fs.mkdir(dir)
+      await fs.writeFile(`${dir}/session.json`, JSON.stringify({
+        sessionId, keyframeCount: 2, pointCount: 777, detections: [{ label: 'THEIR-OBJECT' }],
+        qualitySummary: { status: 'needs-rescan', coverageScore: 0.1 }, ...record,
+      }))
+      await fs.writeFile(`${dir}/keyframes.jsonl`, '{}\n{}\n')
+      await fs.writeFile(`${dir}/colmap-poses.manifest.json`, JSON.stringify({ status: 'error', error: 'THEIR-COLMAP-ERROR' }))
+    }
+    const scan = async (base: string, sidecar: Record<string, unknown>) => {
+      await fs.writeFile(`${dirs.scansDir}/${base}.json`, JSON.stringify({ projectId: PROJECT_A, ...sidecar }))
+      // The row as the world would have built it from the merged record.
+      world.scans.push({ ...world.scans[0], scanId: `scan-${base}`, filename: `${base}.glb`, name: base, status: 'needs-rescan', pointCount: 777, qualitySummary: { status: 'needs-rescan' } })
+    }
+    // One whose own record names Place B, one that a scan of Place B names too, and an id that is no session id.
+    await session('sess-other', { projectId: PROJECT_B })
+    await session('sess-claimed', {})
+    await fs.writeFile(`${dirs.scansDir}/21_theirs.json`, JSON.stringify({ projectId: PROJECT_B, sessionId: 'sess-claimed' }))
+    await scan('13_record', { sessionId: 'sess-other' })
+    await scan('14_claimed', { sessionId: 'sess-claimed' })
+    await scan('15_odd', { sessionId: 'sess-bad/../sess-claimed' })
+    await fs.writeFile(path, JSON.stringify(world))
+  })
+  try {
+    const place = await read(server, PLACE)
+    for (const text of theirs) assert(!place.text.includes(text), place.text)
+    for (const base of ['13_record', '14_claimed', '15_odd']) {
+      const listed = place.body.scans.find((scan: Any) => scan.scanId === `scan-${base}`)
+      assertEquals([listed.qualityStatus, listed.pointCount, listed.status], ['unknown', null, 'unknown'])
+      assertEquals(place.body.detections.find((entry: Any) => entry.scanId === `scan-${base}`).labels, null)
+      const one = await read(server, `${PLACE}/scans/scan-${base}`)
+      for (const text of theirs) assert(!one.text.includes(text), one.text)
+      assertEquals(one.body.review.keyframeCount, null)
+      const colmap = one.body.review.findings.find((finding: Any) => finding.code === 'colmap-verdict-unavailable')
+      assertEquals([colmap.evidence.reason, colmap.evidence.file], ['unreadable', 'other-place'])
+      // A session that was not read is not a reason to run anything on it.
+      assertEquals(one.body.next.suggestions.filter((item: Any) => item.jobType === 'colmap-poses'), [])
+    }
+    // The Place's own scans are read as before.
+    assertEquals((await read(server, `${PLACE}/scans/scan-10_good`)).body.review.keyframeCount, 3)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('assist reads: nothing is answered when the stored addresses cannot be read', async () => {
+  let registry = ''
+  const server = await startServer({ SCAN_ASSIST: '1' }, async (dirs) => {
+    await assistFixtures(dirs)
+    registry = dirs.projectsFile
+  })
+  try {
+    await fs.writeFile(registry, 'not json')
+    for (const path of [PLACE, SCAN]) {
+      const reply = await server.get(path, viewer)
+      assertEquals(reply.status, 503, reply.text)
+      assertEquals(Object.keys(reply.json<Any>()), ['error'])
+    }
+  } finally {
+    await server.stop()
+  }
+})
+
+test('redaction cuts IPv6 addresses, quoted and lower-case settings, Basic credentials and stored addresses', () => {
+  const cut = (text: string) => redactForAssist({ text }, []).text
+  assertEquals(cut('to fd7a:115c:a1e0::1 and [fd7a:115c:a1e0::1]:8000'), 'to [host] and [host]')
+  assertEquals(cut('fe80::1%en0, ::1 and ::ffff:10.1.2.3'), '[host], [host] and [host]')
+  assertEquals(cut('2001:db8:0:0:0:0:2:1.'), '[host].')
+  assertEquals(cut('at 2026-11-20T10:00:00.000Z, std::vector, ratio 16:9:1'), 'at 2026-11-20T10:00:00.000Z, std::vector, ratio 16:9:1')
+  assertEquals(cut('FDANYONE_TOKEN="abc def" refused'), 'FDANYONE_TOKEN=[redacted] refused')
+  assertEquals(cut('token=abc123 password: hunter2'), 'token=[redacted] password: [redacted]')
+  assertEquals(cut('{"api_key": "abc123", "n": 1}'), '{"api_key": [redacted], "n": 1}')
+  assertEquals(cut('Authorization: Basic dXNlcjpwYXNz'), 'Authorization: Basic [redacted]')
+  assertEquals(cut('Basic settings apply'), 'Basic settings apply')
+  assertEquals(cut('<frozen /usr/lib/python3/a.py> and </srv/scan/a.py>'), '<frozen a.py> and <a.py>')
+  assertEquals(
+    redactForAssist({ text: 'Scanned 1 Some St. (rear)-Den; 1 SOME ST. (REAR); 1 Some Sta' }, [], [' 1 Some St. (rear) ', 'ab']).text,
+    'Scanned [address]-Den; [address]; 1 Some Sta',
+  )
 })
 
 test('redaction cuts credentials, hosts and paths, and bounds a long string', () => {

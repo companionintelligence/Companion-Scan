@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import { reviewCapture, type CaptureReviewInput, type ReviewJob } from '../../../src/shared/capture-review.ts'
 import { jobOutcome, suggestNextActions, WORLD_JOB_ASSIST, type CaptureSuggestions } from '../../../src/shared/capture-suggestions.ts'
 import { PLACEHOLDER_JOB_TYPES } from '../../../src/shared/placeholder-jobs.ts'
-import type { WorldJobType } from '../../../src/world/types.ts'
+import type { ScanManifest, WorldJobType } from '../../../src/world/types.ts'
+import { pushScanToMemory } from '../../../server/memory_push.ts'
 import { jobNeedsCredential, WORLD_JOB_RULES } from '../../../server/world/job_request.ts'
 import { BAD_COLMAP, BAD_LINGBOT, GOOD_COLMAP, GOOD_LINGBOT, GOOD_SPLAT, GOOD_SUMMARY, splatManifest } from './capture_review_fixtures.ts'
 
@@ -54,6 +55,49 @@ test('the table names every job that sends data off the server, person-4d-recons
   for (const type of ALL_TYPES) {
     if (jobNeedsCredential(type, undefined)) assertEquals(WORLD_JOB_ASSIST[type].sendsDataOffServer, 'yes', type)
   }
+})
+
+/** A person approves a job from this text, so it names everything that goes. A new field in the push fails here. */
+test('the memory-push destination names what the push sends', async () => {
+  const sent: Array<Record<string, any>> = [] // eslint-disable-line @typescript-eslint/no-explicit-any
+  const geoPose = { lat: 51.5, lng: -0.1, bearing: 10, accuracyM: 5, address: '1 Some St', displayAddress: '1 Some St, Town' }
+  await pushScanToMemory(
+    { enabled: true, baseUrl: 'http://memory.invalid', token: 't', sourceSystem: 'companion-scan', timeoutMs: 1000, maxUploadBytes: 1000 },
+    { scanId: 'scan-1', filename: '1.glb', name: 'Kitchen', sessionId: 'sess-1', capturedAt: '2026-11-20T10:00:00.000Z', geoPose, pointCount: 1 } as unknown as ScanManifest,
+    {
+      scansDir: '/nowhere',
+      readFile: async () => new Uint8Array([1]),
+      statFile: async () => ({ size: 1 }),
+      readTextFile: async (path) => path.endsWith('/1.json')
+        ? JSON.stringify({ detections: [{ label: 'chair', worldPos: { x: 1, y: 0, z: 0 } }] })
+        : Promise.reject(new Error('not there')),
+      fetch: async (input, init) => {
+        if (String(input).endsWith('/files/upload')) return Response.json([{ id: 'file-1' }])
+        sent.push(JSON.parse(String(init?.body)).events[0])
+        return Response.json({ ingested: 1, duplicate: 0, rejected: [] })
+      },
+      place: { georeference: null, georefVersion: 0 },
+    },
+  )
+  const event = sent[0]!
+  assert(event['title'].includes('Kitchen') && event['title'].includes('1 Some St'), event['title'])
+  assertEquals(Object.keys(event['payload']).sort(), [
+    'detected_labels', 'detection_count', 'file_ids', 'glb_file_id', 'glb_filename', 'location', 'mesh_object_frame',
+    'mesh_objects', 'objects', 'point_count', 'scan_id', 'session_id', 'splat',
+  ])
+  assertEquals([event['payload'].location.lat, event['payload'].location.display_address], [51.5, '1 Some St, Town'])
+  const said = WORLD_JOB_ASSIST['memory-push'].dataDestination
+  for (const named of ['GLB', 'splat', 'detected objects and their positions', 'scan name', 'ids', 'capture time', 'GPS position', 'accuracy', 'compass heading', 'street address', 'display address', 'georeference']) {
+    assert(said.includes(named), `memory-push does not name ${named}: ${said}`)
+  }
+})
+
+test('the person clip and the rescan say what goes, and to which host', () => {
+  const clip = WORLD_JOB_ASSIST['person-4d-reconstruct'].dataDestination
+  for (const named of ['Every clip of the take', 'pose track', 'camera stood', 'FDANYONE_HOST']) assert(clip.includes(named), clip)
+  const rescan = next({ scale: { scaleKind: 'arbitrary' } }).suggestions[0]!
+  assertEquals([rescan.action, rescan.sendsDataOffServer], ['rescan', 'if-configured'])
+  for (const named of ['GDINO_URL', 'grounding-dino', 'OLLAMA_HOST']) assert(rescan.dataDestination.includes(named), rescan.dataDestination)
 })
 
 test('a skip and a placeholder read completed and are neither', () => {

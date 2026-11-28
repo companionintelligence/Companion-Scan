@@ -419,7 +419,11 @@ world, and the capture review route needs a session, which is not tied to a Plac
 - They only read. The world file is read as it lies, so a scan uploaded since the world was last saved is not listed
   yet; `worldUpdatedAt` says when that was.
 - A sign-in install admits them with the viewer token alone, as it does the frames and export routes.
-- Replies are built field by field and then redacted (`server/assist/assist_redaction.ts`). The proposals come from
+- Replies are built field by field and then redacted (`server/assist/assist_redaction.ts`). The Place's name is left
+  out, because the scanner saves it with the street address in front. Each Place's stored address, and those recorded
+  for this Place's scans, are cut wherever else they stand. A registry that cannot be read answers `503`.
+- A capture session that a scan of another Place also names is not read: its stages and frames are reported unavailable.
+- The proposals come from
   `src/shared/capture-suggestions.ts`, whose `WORLD_JOB_ASSIST` table says for every `WorldJobType` whether running it
   sends data off the server. `person-4d-reconstruct`, `thing-interactive-asset` and `memory-push` do.
 

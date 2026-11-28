@@ -30,14 +30,23 @@ export const PROJECT_UNBUILT = 'proj-1700000000003'
 export const SLUG_A = `project-${PROJECT_A}`
 export const SLUG_B = `project-${PROJECT_B}`
 
-/** Strings that sit in the fixtures and must appear in no reply. */
+/** Place A's stored address, and the name the scanner saves for a Place there (composeProjectName, src/main.ts). */
+export const ADDRESS_A = '221B Baker Street'
+export const PLACE_NAME_A = `${ADDRESS_A}-Flat`
+/** Place B's, which only the registry holds. */
+export const ADDRESS_B = '9 Elsewhere Road, Townsville'
+
+/** Strings that sit in the fixtures and must appear in no reply, in any case. */
 export const MUST_NOT_LEAK = [
   ...Object.values(TOKENS_A).filter((token) => !token.startsWith('viewer-')),
   ...Object.values(TOKENS_B),
   ...Object.values(TOKENS_DEFAULT),
   REVOKED_VIEWER_A,
   TOKENS_A.viewer,
-  '221B Baker Street',
+  ADDRESS_A,
+  ADDRESS_A.toLowerCase(),
+  ADDRESS_B,
+  PLACE_NAME_A,
   '51.523',
   '-0.158',
   '/srv/scan',
@@ -107,7 +116,8 @@ async function session(dirs: AssistDirs, sessionId: string, frames: number, file
 
 export async function assistFixtures(dirs: AssistDirs): Promise<void> {
   await json(dirs.projectsFile, [PROJECT_A, PROJECT_B, PROJECT_UNBUILT].map((projectId, i) => ({
-    projectId, name: `Place ${i + 1}`, address: '221B Baker Street', createdAt: 1, updatedAt: 1, floors: [],
+    projectId, name: i === 0 ? PLACE_NAME_A : `Place ${i + 1}`, address: projectId === PROJECT_B ? ADDRESS_B : ADDRESS_A,
+    createdAt: 1, updatedAt: 1, floors: [],
   })))
 
   // 10_good: calibrated, one chair. 11_bad: judged unusable, with a skipped and a failed job.
@@ -133,10 +143,11 @@ export async function assistFixtures(dirs: AssistDirs): Promise<void> {
   await scan(dirs, '20_other', { projectId: PROJECT_B, scanName: 'Basement of Place B' })
 
   await json(`${dirs.worldsDir}/${SLUG_A}.json`, {
-    ...world(SLUG_A, PROJECT_A, 'Flat', TOKENS_A, {
+    ...world(SLUG_A, PROJECT_A, PLACE_NAME_A, TOKENS_A, {
       scans: [
-        row('10_good', PROJECT_A, { scaleKind: 'metric', calibrationStatus: 'verified' }),
-        row('11_bad', PROJECT_A, { scaleKind: 'arbitrary', status: 'needs-rescan' }),
+        row('10_good', PROJECT_A, { name: `${PLACE_NAME_A} scan`, scaleKind: 'metric', calibrationStatus: 'verified' }),
+        // A name carried over from Place B, and the same address typed in another case.
+        row('11_bad', PROJECT_A, { name: `${ADDRESS_B}-Attic, ${ADDRESS_A.toLowerCase()}`, scaleKind: 'arbitrary', status: 'needs-rescan' }),
         row('12_moved', PROJECT_A, { name: 'Basement of Place B' }),
       ],
       things: [

@@ -66,7 +66,12 @@ To read a second Place, register a second server with its own id and token.
   session is never sent by it. The Scan server checks again, on every install, with strict world auth on or off: no
   token, `?token=`, a session, another Place's token, a revoked or expired token and every other role are refused.
 - **One Place.** The world must be `project-<id>` of the configured Place. A scan is listed only while its own sidecar
-  or session files it under that Place.
+  or session files it under that Place. A capture session that a scan of another Place also names, or whose record names
+  another Place, is not read: the review reports its stages and frames as unavailable. A session record usually names
+  no Place, so a session that no other Place's scan names is taken as this one's.
+- **Any viewer of the Place.** The token is the ordinary viewer share link's. Once `SCAN_ASSIST=1` is set, anyone who
+  holds a viewer link of a Place can use these reads, including people it was shared with earlier, and can point their
+  own model at them. An editor, and anyone on an install without strict world auth, can obtain that link.
 - **Reads create nothing.** The assist reads open files and write none. They never build a world, which an ordinary
   `GET /worlds/project-<id>` would, with new member tokens.
 - **No write path.** The MCP server sends only `GET`, only to the two assist reads, and follows no redirect. The tool
@@ -87,7 +92,7 @@ consent a phone gives to send camera frames ("they go only to your Scan server")
 
 **Can be sent:**
 
-- the Place's name and id, and each scan's id and name (names are typed by people, so one may be a street address);
+- the Place's id (not its name), and each scan's id and name;
 - Thing and detection labels and categories (including labels you typed), their counts, confidences and positions
   within the Place, which together describe what is in your rooms and how they are laid out;
 - scan dates, scale kind, calibration and quality status, point and detection counts, the number of camera frames;
@@ -96,13 +101,24 @@ consent a phone gives to send camera frames ("they go only to your Scan server")
 - suggestion text, and where a proposed job would send data.
 
 **Not copied into any reply:** camera frames or any image, photo crops, detection descriptions, image or file URLs,
-GPS positions and the georeference, street addresses held by the server, comments, edit notes, member tokens and
-member records, and other Places' data.
+GPS positions and the georeference, address fields, the Place's name (the scanner saves it as
+`<street address>-<name>`), comments, edit notes, member tokens and member records, and other Places' scans and jobs.
 
-Free text is also cut by pattern (`server/assist/assist_redaction.ts`): server paths become file names, and URLs,
-tokens, e-mail addresses, IP addresses and `.ts.net`, `.local`, `.internal` and `.lan` host names are blanked. A
-pattern cannot find a secret with no recognisable shape, a bare host name, a coordinate or other detail a tool quoted in
-its error, or a name or address a person typed into a label or scan name.
+Names, labels and error text are also cut (`server/assist/assist_redaction.ts`):
+
+- a street address stored for any Place, or for this world and its scans, where it stands whole, in any case,
+  becomes `[address]`;
+- server paths become file names;
+- URLs, e-mail addresses, IPv4 and IPv6 addresses and `.ts.net`, `.local`, `.internal` and `.lan` host names are
+  blanked;
+- member tokens, `Bearer` and `Basic` credentials, JSON Web Tokens, keys starting `sk`, `hf`, `ghp`, `gho`, `ghs`,
+  `xoxb` or `xoxp`, and a value written after a name containing `token`, `secret`, `password`, `passwd` or `api_key`
+  with `=` or `:`, are blanked.
+
+That is the whole list. It does not find a secret with no such shape or name, a bare host name, a coordinate or other
+detail a tool quoted in its error, part of an address or one worded differently from the stored one, a name a person
+typed into a label or scan name, or all of a path whose folder names contain spaces (it is cut up to the first space,
+and the rest stays).
 
 To keep it all on your own machines, use a client that runs a local model.
 

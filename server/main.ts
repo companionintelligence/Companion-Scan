@@ -1105,7 +1105,9 @@ registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR
 // The reads of the Scan assist MCP server (subsystems/scan-assist/): one Place, to its viewer token, read-only. Off
 // unless SCAN_ASSIST=1, because what they answer may be passed on to a hosted model (server/assist/assist_routes.ts).
 if (process.env.SCAN_ASSIST === '1') {
-  registerAssistRoutes(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile })
+  // PROJECTS_FILE is declared further down; this reads it only when a request asks.
+  const readPlaces = () => readRegistry(PROJECTS_FILE)
+  registerAssistRoutes(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces })
 }
 
 app.post('/scans/:filename/optimize', async (c) => {

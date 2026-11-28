@@ -13,7 +13,8 @@
 **Built (steps 2 and the proposal half of 3).** The read tools and `suggest_next_actions` are
 [`subsystems/scan-assist/`](../../subsystems/scan-assist/README.md), off by default. Scale is reported as the recorded
 `ScaleKind` (`metric`, `estimated-metric`, `arbitrary`) or `unknown`. Replies carry no links to results. Not built:
-dismissing a suggestion, and running an approved one. A retry of a finished job gets a new job id, because dedupe
+export proposals (a scan's suggestions are rescans and jobs on that scan; `export-world` belongs to the Place and is
+never proposed), dismissing a suggestion, and running an approved one. A retry of a finished job gets a new job id, because dedupe
 matches only waiting or running jobs.
 
 ## Quest capture and live inference

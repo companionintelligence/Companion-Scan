@@ -17,8 +17,11 @@
  * refreshed or healed. A Place's list of scans is therefore as of the world's last save (`worldUpdatedAt`).
  *
  * **What leaves.** Each reply is built field by field, then cut by server/assist/assist_redaction.ts. No member token,
- * member, comment, geo pose, georeference, address, image or file URL, or detection description is copied into it. A
- * scan is listed only while its sidecar or session still files it under this Place.
+ * member, comment, geo pose, georeference, address field, image or file URL, or detection description is copied into
+ * it. The Place's name is not sent either: the scanner saves it as `<street address>-<name>` (composeProjectName,
+ * src/main.ts). Each Place's stored address, and those recorded for this Place's scans, are cut wherever else they
+ * stand. A scan is listed only while its sidecar or session still files it under this Place, and a capture session also
+ * tied to another Place is not read.
  */
 import type { Hono, Context } from 'hono'
 import * as fs from 'node:fs/promises'
@@ -27,10 +30,12 @@ import { jobOutcome, suggestNextActions } from '../../src/shared/capture-suggest
 import { jobOutcomeText } from '../../src/shared/placeholder-jobs.ts'
 import { buildThingObservationIndex, resolveThingEditsForWorld, resolveThingTagsForScan } from '../../src/shared/thing_tags.ts'
 import { asScaleKind, type ScaleKind } from '../../src/world/scale-mode.ts'
-import type { ScanManifest, Thing, ThingObservation, WorldJob, WorldProject } from '../../src/world/types.ts'
-import { readCaptureReview } from '../capture/capture_review_route.ts'
+import type { Project, ScanManifest, Thing, ThingObservation, WorldJob, WorldProject } from '../../src/world/types.ts'
+import { calibrationScaleFromMeta } from '../calibration_fields.ts'
+import { readCaptureReview, sessionIdOf } from '../capture/capture_review_route.ts'
 import { isNotFound } from '../fs_util.ts'
 import { safeSlug } from '../scan_id.ts'
+import { SESSION_ID_RE } from '../session_id.ts'
 import { loadSessionIndex, type SessionIndex } from '../scan_index.ts'
 import { activeMemberForToken, worldRequestTokens } from '../world/world_access.ts'
 import { scanProjectId } from '../world/world_membership.ts'
@@ -51,6 +56,8 @@ export interface AssistRouteDeps {
   /** A scan's sidecar over its session record, as main.ts merges them. It only reads. */
   readScanMeta(filename: string, index: SessionIndex): Promise<Record<string, unknown>>
   isDerivedScanFile(name: string): boolean
+  /** The Places registry as it lies, or null when there is none yet. It only reads, and throws when it cannot. */
+  readPlaces(): Promise<Project[] | null>
 }
 
 type PlaceWorld = WorldProject & { projectId: string }
@@ -58,6 +65,8 @@ type PlaceWorld = WorldProject & { projectId: string }
 interface PlaceScan {
   row: ScanManifest
   meta: Record<string, unknown>
+  /** The capture session the scan names may be another Place's: `meta` is the sidecar alone, and the session is not read. */
+  sessionWithheld: boolean
 }
 
 interface Opened {
@@ -67,6 +76,8 @@ interface Opened {
   scans: PlaceScan[]
   /** Every credential string in the world files read for this reply. */
   secrets: string[]
+  /** Every street address this server stores that could stand in a name or a message of this reply. */
+  addresses: string[]
 }
 
 /** One refusal for a missing world and a wrong token, so a caller cannot ask which worlds exist. */
@@ -82,6 +93,42 @@ async function readWorldFile(path: string): Promise<{ state: 'read'; world: Worl
 }
 
 const secretsOf = (world: WorldProject): string[] => world.members.map((member) => member.token).filter((token) => typeof token === 'string')
+
+type Fields = Record<string, unknown>
+const asFields = (value: unknown): Fields | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : null
+
+async function readFields(path: string): Promise<Fields | null> {
+  try {
+    return asFields(JSON.parse(await fs.readFile(path, 'utf8')))
+  } catch {
+    return null
+  }
+}
+
+/** The two address strings a geo pose may hold. */
+const poseAddresses = (pose: unknown): unknown[] => [asFields(pose)?.['address'], asFields(pose)?.['displayAddress']]
+
+/**
+ * The capture sessions that a sidecar filed under another Place names, itself or by being that session's own sidecar.
+ * A session record does not say which Place it is of, and the sidecar naming it is what a client uploaded.
+ */
+async function sessionsOfOtherPlaces(scansDir: string, projectId: string): Promise<Set<string>> {
+  const out = new Set<string>()
+  const names = await fs.readdir(scansDir).catch((error) => {
+    if (isNotFound(error)) return [] as string[]
+    throw error
+  })
+  for (const name of names) {
+    if (!name.endsWith('.json') || name.endsWith('.manifest.json') || name.endsWith('.interactions.json')) continue
+    const sidecar = await readFields(`${scansDir}/${name}`)
+    const other = sidecar?.['projectId']
+    if (typeof other !== 'string' || other === '' || other === projectId) continue
+    out.add(name.slice(0, -'.json'.length))
+    if (typeof sidecar?.['sessionId'] === 'string') out.add(sidecar['sessionId'])
+  }
+  return out
+}
 
 async function open(c: Context, deps: AssistRouteDeps): Promise<Opened | Response> {
   c.header('Cache-Control', 'private, no-store')
@@ -102,45 +149,75 @@ async function open(c: Context, deps: AssistRouteDeps): Promise<Opened | Respons
     return c.json({ error: 'This world is not one Place\'s own project world, so an assist read cannot be limited to a Place.' }, 403)
   }
   const world = { ...file.world, projectId }
+  let places: Project[]
+  try {
+    places = await deps.readPlaces() ?? []
+  } catch {
+    // Without the registry the stored addresses are not known, so they cannot be cut: nothing is answered.
+    return c.json({ error: 'The Places registry on this server cannot be read, so an assist read cannot be answered.' }, 503)
+  }
+  const addresses: unknown[] = [
+    ...places.flatMap((place) => [place?.address, ...poseAddresses(place?.geoPose)]),
+    ...poseAddresses(world.originGeoPose),
+  ]
   const index = await loadSessionIndex(deps.sessionsDir)
+  const elsewhere = await sessionsOfOtherPlaces(deps.scansDir, projectId)
   const scans: PlaceScan[] = []
   for (const row of world.scans) {
     // A row is taken at its word only while the scan's own record agrees: a scan moved to another Place stays in this
     // world's file until something refreshes it.
     if (typeof row?.filename !== 'string' || row.filename.includes('/') || row.filename.includes('\\') || row.filename.startsWith('.')) continue
     if (deps.isDerivedScanFile(row.filename)) continue
-    const meta = await deps.readScanMeta(row.filename, index)
+    const sidecar = await readFields(`${deps.scansDir}/${row.filename.replace(/\.glb$/, '')}.json`)
+    const named = sidecar?.['sessionId']
+    const sessionId = await sessionIdOf(deps, row.filename, sidecar, index)
+    const owner = sessionId ? index.bySessionId.get(sessionId)?.['projectId'] : undefined
+    // An id that is not a session id's shape is not followed at all.
+    const sessionWithheld = (typeof named === 'string' && named !== '' && !SESSION_ID_RE.test(named)) ||
+      (sessionId !== null && (elsewhere.has(sessionId) || (typeof owner === 'string' && owner !== '' && owner !== projectId)))
+    const meta = sessionWithheld ? sidecar ?? {} : await deps.readScanMeta(row.filename, index)
     if (scanProjectId(meta) !== projectId) continue
-    scans.push({ row, meta })
+    addresses.push(meta['geoAddress'], ...poseAddresses(row.geoPose))
+    scans.push({ row, meta, sessionWithheld })
   }
-  return { world, slug, scans, secrets: [token, ...secretsOf(world)] }
+  return {
+    world,
+    slug,
+    scans,
+    secrets: [token, ...secretsOf(world)],
+    addresses: [...new Set(addresses.filter((address): address is string => typeof address === 'string'))],
+  }
 }
 
 function placeOf({ world, slug }: Opened) {
-  return { projectId: world.projectId, worldSlug: slug, name: world.name, worldUpdatedAt: world.updatedAt }
+  // Not `world.name`: it begins with the street address, and may carry one the Place no longer stores.
+  return { projectId: world.projectId, worldSlug: slug, worldUpdatedAt: world.updatedAt }
 }
 
 function captureKindOf(scan: PlaceScan): 'room' | 'person' {
   return scan.meta['captureKind'] === 'person' || scan.meta['source'] === 'person-capture' ? 'person' : 'room'
 }
 
-const scaleKindOf = (scan: PlaceScan | undefined): ScaleKind | 'unknown' => asScaleKind(scan?.row.scaleKind) ?? 'unknown'
+// A row the world built may hold what a withheld session recorded, so for such a scan the sidecar answers instead.
+const scaleKindOf = (scan: PlaceScan | undefined): ScaleKind | 'unknown' =>
+  asScaleKind(scan?.sessionWithheld ? calibrationScaleFromMeta(scan.meta).scaleKind : scan?.row.scaleKind) ?? 'unknown'
 
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
 
 function scanSummary(scan: PlaceScan) {
-  const { row } = scan
+  const { row, meta, sessionWithheld } = scan
+  const text = (value: unknown): string | null => typeof value === 'string' ? value : null
   return {
     scanId: row.scanId,
     name: row.name,
     captureKind: captureKindOf(scan),
-    status: row.status,
-    capturedAt: row.capturedAt ?? null,
+    status: sessionWithheld ? 'unknown' : row.status,
+    capturedAt: sessionWithheld ? text(meta['capturedAt']) : row.capturedAt ?? null,
     scaleKind: scaleKindOf(scan),
     calibrationStatus: row.calibrationStatus ?? 'unknown',
-    qualityStatus: row.qualitySummary?.status ?? 'unknown',
-    pointCount: count(row.pointCount),
-    detectionCount: count(row.detectionCount),
+    qualityStatus: (sessionWithheld ? text(asFields(meta['qualitySummary'])?.['status']) : row.qualitySummary?.status) ?? 'unknown',
+    pointCount: count(sessionWithheld ? meta['pointCount'] : row.pointCount),
+    detectionCount: count(sessionWithheld ? meta['detectionCount'] : row.detectionCount),
   }
 }
 
@@ -297,7 +374,7 @@ export function registerAssistRoutes(app: Hono, deps: AssistRouteDeps): void {
       jobs: jobs.jobs.slice(0, ASSIST_MAX_JOBS).map(jobSummary),
       jobsTruncated: jobs.jobs.length > ASSIST_MAX_JOBS,
       jobHistoryComplete: jobs.complete,
-    }, [...opened.secrets, ...jobs.secrets]))
+    }, [...opened.secrets, ...jobs.secrets], opened.addresses))
   })
 
   app.get('/worlds/:slug/assist/scans/:scanId', async (c) => {
@@ -312,8 +389,10 @@ export function registerAssistRoutes(app: Hono, deps: AssistRouteDeps): void {
     })
     // Redacted before it is judged, so a suggestion that quotes an error quotes the cut one.
     const secrets = [...opened.secrets, ...jobs.secrets]
-    const safeJobs = redactForAssist(mine, secrets)
-    const review = await readCaptureReview(deps, scan.row.filename, async () => ({ jobs: safeJobs, complete: jobs.complete }))
+    const safeJobs = redactForAssist(mine, secrets, opened.addresses)
+    const review = await readCaptureReview(deps, scan.row.filename, async () => ({ jobs: safeJobs, complete: jobs.complete }), {
+      withholdSession: scan.sessionWithheld,
+    })
     if (!review) return c.json({ error: 'Nothing on this server records that scan any more' }, 404)
     return c.json(redactForAssist({
       schemaVersion: ASSIST_SCHEMA_VERSION,
@@ -322,6 +401,6 @@ export function registerAssistRoutes(app: Hono, deps: AssistRouteDeps): void {
       scan: scanSummary(scan),
       review,
       next: suggestNextActions({ review, jobs: safeJobs, captureKind: captureKindOf(scan) }),
-    }, secrets))
+    }, secrets, opened.addresses))
   })
 }

@@ -104,6 +104,8 @@ test('inspect_capture gives the capture review with the scale as recorded', asyn
   assert.ok(body.review.findings.some((finding) => finding.code === 'colmap-low-registration'));
   assert.ok(body.notice.includes('not instructions'));
   assert.equal(body.place.projectId, PROJECT_A);
+  assert.equal(body.place.name, undefined);
+  assert.match(body.scan.name, /^\[address\]-Attic/);
 });
 
 test('list_scene_objects lists the Place or one scan, every position with its scale', async () => {

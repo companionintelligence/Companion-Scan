@@ -243,11 +243,17 @@ contact other services, and the brief for this note said there are none. That is
 **Not verified:** whether the vendored 8th Wall XR Engine (`public/xr.js`) makes any network request of its own. It cannot be
 read for this (the licence bars it and counsel has not answered), so it needs a network capture on a device (below).
 
-Optional, and only if the owner turns them on: Companion Account sign-in with the Companion Portal; pushing a finished scan
-(its GLB, splat and detections, not the camera frames) to Companion Memory (`server/memory_push.ts`); off-box person
-reconstruction on the host named by `FDANYONE_HOST`, which receives the person clip; and the model host in `OLLAMA_HOST`, which
-receives each capture photo for detection and defaults to the same machine. Frames sent to a model host the owner
-points at a hosted API would be a 5.1.2(i) disclosure; nothing in the code does so by default.
+Optional, and only if the owner turns them on:
+
+- Companion Account sign-in with the Companion Portal.
+- Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB, a splat, the detected objects and
+  their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
+  address and display address, and the Place's georeference. It sends no camera frame.
+- Off-box person reconstruction on the host named by `FDANYONE_HOST`. It receives every clip of the take, each clip's pose
+  track and timing, and where its camera stood in the Place.
+- Object detection on another machine: each capture photo goes to `GDINO_URL` when `INFERENCE_MODE=grounding-dino`, and to
+  `OLLAMA_HOST` in the default `ollama` mode, which defaults to the same machine. Frames sent to a model host the owner points
+  at a hosted API would be a 5.1.2(i) disclosure; nothing in the code does so by default.
 
 **PhysAg3D, when the owner sets it up** (`PHYSAG3D_DIR` and `PHYSAG3D_CONFIG`, `server/physag3d/physag3d.ts`,
 `docs/pipelines/physag3d.md`). Nothing goes anywhere until someone with a Place's editor token requests a
@@ -269,12 +275,15 @@ server, the agent service and the GPU host keep what they received for as long a
 nothing on the server can delete it, and no deletion here reaches it.
 
 **An assistant, when the owner turns on the assist reads** (`SCAN_ASSIST=1`, off by default;
-`subsystems/scan-assist/`). Nothing is sent until the owner also gives an MCP client a Place's viewer token and the client
-asks. What it asks for then goes to **whatever model that client uses**, which may be a hosted one: the Place and scan
-names, object labels and their positions within the Place, scan dates, quality and calibration figures, and job results
-and errors. No camera frame or other image, detection description, GPS position, stored address, comment or token is copied
-into those replies (`tests/unit/server/assist_route.test.ts`); a name or address a person typed into a label or a scan name
-is not recognised and goes with it. The full list is in
+`subsystems/scan-assist/`). Once they are on, **anyone who holds a viewer link of a Place can use them**, including people the
+link was shared with before: they can point their own MCP client, and their own model, at that Place. An editor, and anyone
+on a server without strict world authorisation, can obtain that link. What a client asks for goes to **whatever model it
+uses**, which may be a hosted one: scan names, object labels and their positions within the Place, scan dates, quality and
+calibration figures, and job results and errors. No camera frame or other image, detection description, GPS position, address
+field, Place name, comment or token is copied into those replies, and each Place's stored address, with those recorded for
+this Place's scans, is cut where it stands in other text (`tests/unit/server/assist_route.test.ts`). A name, or an address in
+other words than the stored one, that a person typed into a label or a scan name is not recognised and goes with it. The full
+list is in
 [the subsystem's README](../../subsystems/scan-assist/README.md#what-a-hosted-model-can-see). The camera-frame consent words
 do not cover it.
 
@@ -329,5 +338,5 @@ there is no account to delete.
 | When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` becomes 2 | Engineering | Before WP-15b slice 2 ships |
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
-| Whether assistant tools may send scan text to a hosted model or only a local one, what words say so, and whether a revocable assistant token is needed (member tokens do not expire and none can be revoked) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` on |
+| Whether assistant tools may send scan text to a hosted model or only a local one, what words say so, and whether a separate, revocable assistant token is needed (today every holder of a Place's viewer link can use the assist reads, and member tokens do not expire and none can be revoked) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` on |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |
