@@ -2882,6 +2882,16 @@
                   <span>Show LingBot-Map camera path</span>
                 </label>
                 <div id="lingbot-map-stats" class="layer-meta" style="margin-top:6px;"></div>
+                <!-- Shown by src/viewer/point-cloud-las-links.ts: the selected scan's stored clouds as LAS files. -->
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <a id="lingbot-map-download-las" class="job-btn" download hidden
+                     style="flex:1;text-align:center;text-decoration:none;">Download LAS</a>
+                  <a id="live-cloud-download-las" class="job-btn" download hidden
+                     style="flex:1;text-align:center;text-decoration:none;">Download live-scan LAS</a>
+                </div>
+                <div id="point-cloud-las-note" class="layer-meta" style="margin-top:6px;" hidden>
+                  LAS points are estimated, not surveyed. Each file says whether its coordinates are in metres.
+                </div>
                 </div>
               </details>
 
