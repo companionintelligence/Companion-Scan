@@ -575,7 +575,7 @@ Once sign-in is on, the API needs a Companion session. The session comes as the 
 │   ├── export/                    #   gltf.ts, summary.ts
 │   ├── ui/                        #   overlay.ts, panel.ts, history.ts
 │   ├── viewer/                     #   editor + layers: viewer.ts, editor.ts, assets.ts,
-│   │                               #     geomap.ts, lingbot-map.ts, livefeed.ts, measure.ts,
+│   │                               #     geomap.ts, lingbot-map.ts, livefeed.ts, measure.ts, measure-area*.ts,
 │   │                               #     splat-toolbox.ts, splat-viewer.ts, splat-layer.ts,
 │   │                               #     splat-detect-layer.ts, xr-world.ts (headset editor)
 │   ├── world/                      #   types.ts (WorldProject/ScanManifest/LayerManifest/EditPatch),

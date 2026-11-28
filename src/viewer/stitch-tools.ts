@@ -130,6 +130,8 @@ export interface StitchTools {
   blocksScale(): boolean
   /** How many objects have a move that is not saved. */
   unsavedCount(): number
+  /** Whether `object` itself has a move that is not saved. */
+  isUnsaved(object: THREE.Object3D): boolean
   /** WP-15a's hook: register the source of "Match to neighbour" proposals, or null to take the button away. */
   setNeighbourMatch(provider: NeighbourMatchProvider | null): void
 }
@@ -672,6 +674,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
     },
     blocksScale: () => session.target !== null,
     unsavedCount: () => tracker.dirty(inScene).length,
+    isUnsaved: (object) => tracker.isDirty(object),
     setNeighbourMatch(provider) {
       neighbour = provider
       renderPanel()

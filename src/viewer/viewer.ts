@@ -17,6 +17,7 @@ import { mountObjectPanel, type ObjectPanel } from './object-panel'
 import { mountShareMenu, type ShareMenu } from './share-menu'
 import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
+import { installAreaMeasure } from './measure-area-tool'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
 import type { LiveFeed } from './livefeed'
@@ -5680,6 +5681,17 @@ document.getElementById('btn-measure')?.addEventListener('click', () => {
   const active = measure.toggle()
   document.getElementById('btn-measure')?.classList.toggle('active', active)
   updateHudInfo(active ? 'Measure: click two points on the scan' : undefined)
+})
+
+// Area and angles (./measure-area-tool.ts), which wires its own button, panel, viewport clicks and keys.
+installAreaMeasure({
+  getScene: () => scene,
+  getCamera: () => camera,
+  getGizmo: () => transformControls,
+  scanOf: (scanId) => world?.scans.find((scan) => scan.scanId === scanId),
+  editPatches: () => world?.editPatches ?? [],
+  isUnsaved: (object) => stitch?.isUnsaved(object) ?? false,
+  testHooks: TEST_HOOKS_ENABLED,
 })
 
 // Hide the selected object and persist it as a visibility patch so the
