@@ -22,8 +22,10 @@
  * This module discovers those manifests for a given scan, then reuses the PR#9
  * splat render path (src/viewer/splat-viewer.ts → loadSplat → SplatMesh) to
  * bring the splat into the scene — PREFERRING the finished artifacts (.sog,
- * then .compressed.ply, both natively supported by SparkJS) and gracefully
- * falling back to the raw .splat.ply. The resulting mesh is returned so the
+ * then .compressed.ply, both natively supported by SparkJS). A desktop falls
+ * back to the raw .splat.ply; a phone is given the raw file only when it is the
+ * only one there is. ./splat-budget.ts decides what is too large to request at
+ * all. The resulting mesh is returned so the
  * caller can attach it under the selected scan's root (so the transform gizmo
  * moves the splat with the rest of the scan) and drive a visibility toggle.
  *
@@ -45,7 +47,16 @@ import type {
   SplatFinishManifest as ServerSplatFinishManifest,
   SplatAlignManifest as ServerSplatAlignManifest,
 } from '../world/types.ts'
-import { loadSplat, disposeSplat, applyRowMajorTransform, type LoadedSplat } from './splat-viewer.ts'
+import { loadSplat, disposeSplat, applyRowMajorTransform, type LoadedSplat, type SplatSource } from './splat-viewer.ts'
+import {
+  checkSplatBudget,
+  detectSplatDeviceClass,
+  estimateRawPlyBytes,
+  isSplatAuthError,
+  type SplatArtifactSize,
+  type SplatDeviceClass,
+  type SplatRefusal,
+} from './splat-budget.ts'
 import { apiUrl } from '../shared/api-base.ts'
 import { isMatrix16 } from '../world/mat4.ts'
 
@@ -160,7 +171,40 @@ export interface ScanSplatLayer {
   plyUrl?: string
   /** Which artifact loaded: 'sog' | 'compressed-ply' | 'ply'. */
   loadedSource?: SplatLayerSource
+  /**
+   * Artifacts the load policy did not request, each with a machine-readable
+   * reason. A layer with this and no `loaded` is an 'ok' training run whose
+   * splat is deliberately not on screen.
+   */
+  refused?: SplatRefusal[]
   gaussianCount: number
+}
+
+/** What {@link fetchScanSplatLayer} takes from its surroundings; the tests replace both. */
+export interface SplatLoadPolicy {
+  /** Defaults to what the primary pointer says (`detectSplatDeviceClass`). */
+  deviceClass?: SplatDeviceClass
+  /** Defaults to `loadSplat`. */
+  load?: (source: SplatSource) => Promise<LoadedSplat>
+}
+
+/** What the manifests say about one artifact's weight. */
+function splatArtifactSize(
+  source: SplatLayerSource,
+  train: SplatTrainManifest,
+  finish: SplatFinishManifest | undefined,
+): SplatArtifactSize {
+  const known = (n: unknown): number | null => typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null
+  const done = finish?.status === 'ok' ? finish : undefined
+  const splats = known(train.gaussianCount) ?? known(done?.gaussianCount)
+  const sizes = done?.sizes
+  const recorded = known(
+    source === 'sog' ? sizes?.sogBytes : source === 'compressed-ply' ? sizes?.compressedBytes : sizes?.inputBytes,
+  )
+  if (recorded !== null || source !== 'ply' || splats === null) {
+    return { bytes: recorded, bytesEstimated: false, splats }
+  }
+  return { bytes: estimateRawPlyBytes(splats, train.params?.shDegree), bytesEstimated: true, splats }
 }
 
 /** Base name a scan's splat artifacts share, e.g. `home.glb` → `home`. */
@@ -397,8 +441,22 @@ export function formatAlignmentStatus(alignment: SplatAlignment | undefined): st
  * splat-train job hasn't run). The caller decides where to attach the mesh.
  *
  * When a splat-finish manifest exists with status ok, the finished artifacts
- * are preferred — `.sog` first (smallest), then `.compressed.ply` — each with
- * a graceful fallback so a bad/missing finish output never loses the splat.
+ * are preferred — `.sog` first (smallest), then `.compressed.ply`. On a desktop
+ * the raw `.splat.ply` follows, so a bad finish output never loses the splat.
+ * On a phone it does not: a failed finished artifact never escalates to the raw
+ * file, which is requested only when the finish manifest says there is nothing
+ * else (absent, skipped or failed).
+ *
+ * Each artifact is checked against the device class's byte and splat budget
+ * before it is requested. When the policy requests none of them, the layer is
+ * returned without `loaded` and `refused` says why. A 401 or 403 stops the
+ * chain: the heavier files are behind the same check.
+ *
+ * Throws when an artifact was requested and none loaded, when the credential
+ * was refused, and, on a phone, when the finish manifest could not be read (so
+ * it is not known whether the raw file is the only one).
+ *
+ * The returned mesh is not raycastable (see below).
  *
  * When a splat-align manifest exists and its fit is trustworthy, the mesh's
  * local transform is set from it so the splat stands in metric project space.
@@ -418,6 +476,7 @@ export async function fetchScanSplatLayer(
    * the server's origin alone (`apiUrl`).
    */
   resolveUrl: (path: string) => string = apiUrl,
+  { deviceClass = detectSplatDeviceClass(), load = loadSplat }: SplatLoadPolicy = {},
 ): Promise<ScanSplatLayer | null> {
   const manifestResp = await fetcher(splatManifestUrl(scan))
   if (!manifestResp.ok) return null
@@ -431,13 +490,23 @@ export async function fetchScanSplatLayer(
     }
   }
 
-  // Discover the (optional) splat-finish outputs for this scan.
+  // Discover the (optional) splat-finish outputs for this scan. A 404 is an
+  // answer ("there is no finish run"); any other failure leaves it unknown.
   let finish: SplatFinishManifest | undefined
+  let finishUnread: string | undefined
+  let finishResp: Response | undefined
   try {
-    const finishResp = await fetcher(splatFinishManifestUrl(scan))
+    finishResp = await fetcher(splatFinishManifestUrl(scan))
     if (finishResp.ok) finish = (await finishResp.json()) as SplatFinishManifest
-  } catch {
-    // finish manifest unavailable — raw .ply path still works
+    else if (finishResp.status !== 404) finishUnread = `HTTP ${finishResp.status}`
+  } catch (e) {
+    finishUnread = e instanceof Error ? e.message : String(e)
+  }
+  if (finishResp?.status === 401 || finishResp?.status === 403) {
+    throw new Error(`not allowed to read this scan's splat files (HTTP ${finishResp.status})`)
+  }
+  if (finishUnread !== undefined && deviceClass === 'phone') {
+    throw new Error(`could not read the splat-finish manifest (${finishUnread}), so no splat file was requested`)
   }
 
   // Discover the (optional) splat-align fit. Fetched here rather than after the
@@ -452,29 +521,55 @@ export async function fetchScanSplatLayer(
   }
 
   // Preferred load order: web-optimized SOG → compressed PLY → raw PLY.
-  const candidates: Array<{ url: string; source: SplatLayerSource }> = []
+  const finished: Array<{ url: string; source: SplatLayerSource }> = []
   if (finish?.status === 'ok' && finish.sogPath) {
-    candidates.push({ url: splatSogUrl(scan), source: 'sog' })
+    finished.push({ url: splatSogUrl(scan), source: 'sog' })
   }
   if (finish?.status === 'ok' && finish.compressedPlyPath) {
-    candidates.push({ url: splatCompressedPlyUrl(scan), source: 'compressed-ply' })
+    finished.push({ url: splatCompressedPlyUrl(scan), source: 'compressed-ply' })
   }
-  candidates.push({ url: splatPlyUrl(scan), source: 'ply' })
+  const candidates = deviceClass === 'phone' && finished.length > 0
+    ? finished
+    : [...finished, { url: splatPlyUrl(scan), source: 'ply' as const }]
 
   let loaded: LoadedSplat | undefined
   let loadedFrom: { url: string; source: SplatLayerSource } | undefined
-  let lastError: unknown
+  const refused: SplatRefusal[] = []
+  let failure: { error: unknown } | undefined
   for (const candidate of candidates) {
+    const refusal = checkSplatBudget(candidate.source, splatArtifactSize(candidate.source, manifest, finish), deviceClass)
+    if (refusal) {
+      refused.push(refusal)
+      continue
+    }
     try {
-      loaded = await loadSplat({ kind: 'url', url: resolveUrl(candidate.url) })
+      loaded = await load({ kind: 'url', url: resolveUrl(candidate.url) })
       loadedFrom = candidate
       break
-    } catch (e) {
-      lastError = e
-      console.warn(`[splat-layer] ${candidate.source} load failed for ${candidate.url}, falling back:`, e)
+    } catch (error) {
+      failure = { error }
+      console.warn(`[splat-layer] ${candidate.source} load failed for ${candidate.url}:`, error)
+      if (isSplatAuthError(error)) break
     }
   }
-  if (!loaded || !loadedFrom) throw lastError ?? new Error('no splat artifact loaded')
+  if (!loaded || !loadedFrom) {
+    // A load that failed is thrown, so the caller does not cache it and a later
+    // pass tries again. A refusal is a settled answer and is returned.
+    if (failure) throw failure.error
+    return {
+      scanId: scan.scanId,
+      manifest,
+      finish,
+      align,
+      refused,
+      gaussianCount: manifest.gaussianCount ?? finish?.gaussianCount ?? 0,
+    }
+  }
+
+  // The editor's pick and measure taps raycast the whole scene, and Spark's
+  // ray-splat test is synchronous over every gaussian, hidden meshes included.
+  // Nothing selects a splat, so the tap goes through to the scene's geometry.
+  loaded.mesh.raycastable = false
 
   // Place the splat in the Place's metric frame when — and only when — the fit
   // earns it. `applyRowMajorTransform` owns the row-major/column-major handling
@@ -503,6 +598,7 @@ export async function fetchScanSplatLayer(
     loaded,
     plyUrl: loadedFrom.url,
     loadedSource: loadedFrom.source,
+    ...(refused.length > 0 ? { refused } : {}),
     gaussianCount: manifest.gaussianCount ?? loaded.mesh.numSplats,
   }
 }

@@ -106,6 +106,8 @@ export async function createSplat4DLayer(
   callbacks: Splat4DCallbacks,
   /** As in {@link fetchPerson4DManifest}: used for the manifest and for every frame URL handed to SparkJS. */
   resolveUrl: (path: string) => string = apiUrl,
+  /** Defaults to `loadSplat`; the tests replace it. */
+  load: typeof loadSplat = loadSplat,
 ): Promise<Splat4DLayer | null> {
   const manifest = await fetchPerson4DManifest(scanFilename, resolveUrl)
   if (!manifest || !manifest.frameCount || manifest.frameCount <= 0) return null
@@ -139,8 +141,10 @@ export async function createSplat4DLayer(
     const attempt = (async () => {
       for (const ext of ['sog', 'ply'] as const) {
         try {
-          const mesh = await loadSplat({ kind: 'url', url: resolveUrl(frameUrl(base, index, ext)) })
+          const mesh = await load({ kind: 'url', url: resolveUrl(frameUrl(base, index, ext)) })
           if (disposed) { disposeSplat(mesh); return null }
+          // As in splat-layer.ts: editor taps go through to the scene's geometry.
+          mesh.mesh.raycastable = false
           mesh.mesh.visible = false
           loaded.set(index, mesh)
           return mesh

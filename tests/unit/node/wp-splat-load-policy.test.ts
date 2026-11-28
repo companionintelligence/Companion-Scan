@@ -1,0 +1,313 @@
+/**
+ * Which splat files `fetchScanSplatLayer` asks for, per device class.
+ *
+ * A failed SOG may try the compressed PLY and, on a desktop, the raw
+ * `.splat.ply`; a phone never escalates to the raw file. Anything over the byte
+ * or splat budget is not requested, and the layer says why. A refused
+ * credential ends the chain.
+ *
+ * The manifests come from a fake fetcher and the loader is a fake that records
+ * the URLs it was handed, so nothing here needs a GPU or a server.
+ *
+ * Run: npm run test:wave
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fetchScanSplatLayer, type SplatLoadPolicy } from '../../../src/viewer/splat-layer.ts'
+import {
+  detectSplatDeviceClass,
+  estimateRawPlyBytes,
+  isSplatAuthError,
+  SPLAT_BUDGETS,
+  type SplatDeviceClass,
+} from '../../../src/viewer/splat-budget.ts'
+import type { LoadedSplat } from '../../../src/viewer/splat-viewer.ts'
+import type { ScanManifest } from '../../../src/world/types.ts'
+
+const SCAN = { scanId: 'scan-1', filename: 'home.glb' } as ScanManifest
+const MIB = 1024 * 1024
+const DEVICES: SplatDeviceClass[] = ['phone', 'desktop']
+
+function trainManifest(over: Record<string, unknown> = {}) {
+  return { status: 'ok', gaussianCount: 200_000, params: { shDegree: 2 }, ...over }
+}
+
+function finishManifest(sizes: Record<string, number> = {}, over: Record<string, unknown> = {}) {
+  return {
+    status: 'ok',
+    sogPath: 'home.sog',
+    compressedPlyPath: 'home.compressed.ply',
+    sizes: { inputBytes: 33 * MIB, sogBytes: 4 * MIB, compressedBytes: 8 * MIB, ...sizes },
+    ...over,
+  }
+}
+
+/** `finish` is a manifest body, an HTTP status, or an Error the request rejects with. */
+function fetcherFor(train: object, finish: object | number | Error) {
+  return async (url: string): Promise<Response> => {
+    if (url.endsWith('.splat-train.manifest.json')) return Response.json(train)
+    if (url.endsWith('.splat-finish.manifest.json')) {
+      if (finish instanceof Error) throw finish
+      return typeof finish === 'number' ? new Response('no', { status: finish }) : Response.json(finish)
+    }
+    return new Response('no', { status: 404 })
+  }
+}
+
+const sparkError = (url: string, status: string) => new Error(`Failed to fetch "${url}": ${status}`)
+
+/** A loader that records what it was asked for and fails the files named in `failing`. */
+function fakeLoader(failing: Record<string, string> = {}) {
+  const requested: string[] = []
+  const load: NonNullable<SplatLoadPolicy['load']> = async (source) => {
+    assert.equal(source.kind, 'url')
+    const url = (source as { url: string }).url
+    const file = url.slice(url.lastIndexOf('/') + 1)
+    requested.push(file)
+    const failure = failing[file]
+    if (failure !== undefined) throw sparkError(url, failure)
+    return { id: file, label: file, mesh: { raycastable: true, numSplats: 7 } } as unknown as LoadedSplat
+  }
+  return { load, requested }
+}
+
+async function fetchLayer(
+  deviceClass: SplatDeviceClass,
+  train: object,
+  finish: object | number | Error,
+  failing: Record<string, string> = {},
+) {
+  const { load, requested } = fakeLoader(failing)
+  const run = () => fetchScanSplatLayer(SCAN, fetcherFor(train, finish), (path) => path, { deviceClass, load })
+  return { run, requested }
+}
+
+const SOG = 'home.sog'
+const COMPRESSED = 'home.compressed.ply'
+const RAW = 'home.splat.ply'
+const BROKEN = '500 Internal Server Error'
+
+test('desktop: the order is SOG, compressed PLY, raw PLY, as before', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const { run, requested } = await fetchLayer('desktop', trainManifest(), finishManifest(), {
+    [SOG]: BROKEN,
+    [COMPRESSED]: BROKEN,
+  })
+  const layer = await run()
+  assert.deepEqual(requested, [SOG, COMPRESSED, RAW])
+  assert.equal(layer?.loadedSource, 'ply')
+  assert.equal(layer?.refused, undefined)
+})
+
+test('phone: a failed SOG tries the compressed PLY', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const { run, requested } = await fetchLayer('phone', trainManifest(), finishManifest(), { [SOG]: BROKEN })
+  const layer = await run()
+  assert.deepEqual(requested, [SOG, COMPRESSED])
+  assert.equal(layer?.loadedSource, 'compressed-ply')
+})
+
+test('phone: when both finished files fail, the raw PLY is never requested and the failure is thrown', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const { run, requested } = await fetchLayer('phone', trainManifest(), finishManifest(), {
+    [SOG]: BROKEN,
+    [COMPRESSED]: BROKEN,
+  })
+  await assert.rejects(run, /home\.compressed\.ply": 500/)
+  assert.deepEqual(requested, [SOG, COMPRESSED])
+})
+
+test('phone: a failed SOG with no compressed PLY does not fall through to the raw file', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const finish = finishManifest({}, { compressedPlyPath: undefined })
+  const { run, requested } = await fetchLayer('phone', trainManifest(), finish, { [SOG]: BROKEN })
+  await assert.rejects(run)
+  assert.deepEqual(requested, [SOG])
+})
+
+test('raw-only scan: a phone loads a raw PLY that is within budget', async () => {
+  // No finish run (404), and a finish run that did not produce anything.
+  for (const finish of [404, { status: 'skipped' }, { status: 'error' }]) {
+    const { run, requested } = await fetchLayer('phone', trainManifest(), finish)
+    const layer = await run()
+    assert.deepEqual(requested, [RAW])
+    assert.equal(layer?.loadedSource, 'ply')
+  }
+})
+
+test('raw-only scan: an over-budget raw PLY is refused with its estimated size', async () => {
+  const train = trainManifest({ gaussianCount: 1_000_000 })
+  const { run, requested } = await fetchLayer('phone', train, 404)
+  const layer = await run()
+  assert.deepEqual(requested, [])
+  assert.equal(layer?.loaded, undefined)
+  assert.equal(layer?.manifest.status, 'ok')
+  assert.equal(layer?.gaussianCount, 1_000_000)
+  assert.deepEqual(layer?.refused, [{
+    source: 'ply',
+    reason: 'over-byte-budget',
+    deviceClass: 'phone',
+    bytes: 164_000_000,
+    bytesEstimated: true,
+    splats: 1_000_000,
+    maxBytes: SPLAT_BUDGETS.phone.maxBytes,
+    maxSplats: SPLAT_BUDGETS.phone.maxSplats,
+  }])
+
+  // The same scan is within a desktop's budget.
+  const desktop = await fetchLayer('desktop', train, 404)
+  await desktop.run()
+  assert.deepEqual(desktop.requested, [RAW])
+})
+
+test('raw-only scan: a phone refuses a raw PLY of unknown size; a desktop loads it', async () => {
+  const train = trainManifest({ gaussianCount: undefined })
+  const phone = await fetchLayer('phone', train, 404)
+  const layer = await phone.run()
+  assert.deepEqual(phone.requested, [])
+  assert.equal(layer?.refused?.[0]?.reason, 'size-unknown')
+  assert.equal(layer?.gaussianCount, 0)
+
+  const desktop = await fetchLayer('desktop', train, 404)
+  await desktop.run()
+  assert.deepEqual(desktop.requested, [RAW])
+})
+
+test('over the splat budget, no artifact is requested on either device class', async () => {
+  for (const deviceClass of DEVICES) {
+    const count = SPLAT_BUDGETS[deviceClass].maxSplats + 1
+    const { run, requested } = await fetchLayer(deviceClass, trainManifest({ gaussianCount: count }), finishManifest())
+    const layer = await run()
+    assert.deepEqual(requested, [])
+    const sources = deviceClass === 'phone' ? ['sog', 'compressed-ply'] : ['sog', 'compressed-ply', 'ply']
+    assert.deepEqual(layer?.refused?.map((r) => r.source), sources)
+    assert.deepEqual([...new Set(layer?.refused?.map((r) => r.reason))], ['over-splat-budget'])
+  }
+})
+
+test('the finish manifest supplies the gaussian count when the train manifest has none', async () => {
+  const finish = finishManifest({}, { gaussianCount: SPLAT_BUDGETS.phone.maxSplats + 1 })
+  const { run, requested } = await fetchLayer('phone', trainManifest({ gaussianCount: undefined }), finish)
+  const layer = await run()
+  assert.deepEqual(requested, [])
+  assert.equal(layer?.gaussianCount, SPLAT_BUDGETS.phone.maxSplats + 1)
+})
+
+test('an artifact over the byte budget is skipped and recorded; one within it still loads', async () => {
+  const finish = finishManifest({ sogBytes: SPLAT_BUDGETS.phone.maxBytes + 1 })
+  const { run, requested } = await fetchLayer('phone', trainManifest(), finish)
+  const layer = await run()
+  assert.deepEqual(requested, [COMPRESSED])
+  assert.equal(layer?.loadedSource, 'compressed-ply')
+  assert.deepEqual(layer?.refused?.map((r) => [r.source, r.reason, r.bytesEstimated]), [
+    ['sog', 'over-byte-budget', false],
+  ])
+})
+
+test('phone: both finished files over budget means nothing is requested, the raw PLY included', async () => {
+  const finish = finishManifest({ sogBytes: 200 * MIB, compressedBytes: 400 * MIB, inputBytes: 1 * MIB })
+  const { run, requested } = await fetchLayer('phone', trainManifest(), finish)
+  const layer = await run()
+  assert.deepEqual(requested, [])
+  assert.deepEqual(layer?.refused?.map((r) => r.source), ['sog', 'compressed-ply'])
+})
+
+test('desktop: the raw PLY is budgeted by the size splat-finish measured', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const finish = finishManifest({ inputBytes: SPLAT_BUDGETS.desktop.maxBytes + 1 })
+  const { run, requested } = await fetchLayer('desktop', trainManifest(), finish, {
+    [SOG]: BROKEN,
+    [COMPRESSED]: BROKEN,
+  })
+  // Something was requested and failed, so this is a failure to retry, not a settled refusal.
+  await assert.rejects(run)
+  assert.deepEqual(requested, [SOG, COMPRESSED])
+})
+
+test('a file exactly at the byte budget is allowed', async () => {
+  const finish = finishManifest({ sogBytes: SPLAT_BUDGETS.phone.maxBytes })
+  const { run, requested } = await fetchLayer('phone', trainManifest(), finish)
+  await run()
+  assert.deepEqual(requested, [SOG])
+})
+
+test('401 and 403 on an artifact end the chain on both device classes', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  for (const deviceClass of DEVICES) {
+    for (const status of ['401 Unauthorized', '403 Forbidden', '401 ']) {
+      const { run, requested } = await fetchLayer(deviceClass, trainManifest(), finishManifest(), { [SOG]: status })
+      await assert.rejects(run, /Failed to fetch/)
+      assert.deepEqual(requested, [SOG], `${deviceClass} ${status}`)
+    }
+  }
+})
+
+test('a refused finish manifest requests no splat file', async () => {
+  for (const deviceClass of DEVICES) {
+    for (const status of [401, 403]) {
+      const { run, requested } = await fetchLayer(deviceClass, trainManifest(), status)
+      await assert.rejects(run, new RegExp(`HTTP ${status}`))
+      assert.deepEqual(requested, [])
+    }
+  }
+})
+
+test('an unreadable finish manifest: a phone requests nothing, a desktop still tries the raw PLY', async () => {
+  for (const finish of [500, new Error('network down')]) {
+    const phone = await fetchLayer('phone', trainManifest(), finish)
+    await assert.rejects(phone.run, /could not read the splat-finish manifest/)
+    assert.deepEqual(phone.requested, [])
+
+    const desktop = await fetchLayer('desktop', trainManifest(), finish)
+    await desktop.run()
+    assert.deepEqual(desktop.requested, [RAW])
+  }
+})
+
+test('only a 401 or 403 status counts as a refused credential', () => {
+  assert.equal(isSplatAuthError(sparkError('/scans/a.sog', '401 Unauthorized')), true)
+  assert.equal(isSplatAuthError(sparkError('/scans/a.sog', '403 ')), true)
+  assert.equal(isSplatAuthError(sparkError('/scans/401.sog?token=403', '404 Not Found')), false)
+  assert.equal(isSplatAuthError(new Error('Invalid PC SOGS zip file')), false)
+  assert.equal(isSplatAuthError(undefined), false)
+})
+
+test('the shipped Spark still words a refused fetch the way isSplatAuthError reads it', () => {
+  // A load by URL fetches inside Spark's worker, whose source the bundle carries as a string.
+  const bundle = readFileSync(new URL('../../../node_modules/@sparkjsdev/spark/dist/spark.module.js', import.meta.url), 'utf8')
+  assert.ok(bundle.includes('Failed to fetch "${url}": ${response.status} ${response.statusText}'))
+})
+
+test('the raw PLY estimate follows the SH degree, and assumes 3 when it is not recorded', () => {
+  assert.equal(estimateRawPlyBytes(1, 0), 68)
+  assert.equal(estimateRawPlyBytes(1, 1), 104)
+  assert.equal(estimateRawPlyBytes(1, 2), 164)
+  assert.equal(estimateRawPlyBytes(1, 3), 248)
+  assert.equal(estimateRawPlyBytes(1, undefined), 248)
+})
+
+test('a coarse pointer is a phone; a fine one, or no matchMedia at all, is a desktop', (t) => {
+  const scope = globalThis as { matchMedia?: (query: string) => { matches: boolean } }
+  const before = scope.matchMedia
+  t.after(() => { scope.matchMedia = before })
+
+  scope.matchMedia = (query) => ({ matches: query === '(pointer: coarse)' })
+  assert.equal(detectSplatDeviceClass(), 'phone')
+  scope.matchMedia = () => ({ matches: false })
+  assert.equal(detectSplatDeviceClass(), 'desktop')
+  scope.matchMedia = undefined
+  assert.equal(detectSplatDeviceClass(), 'desktop')
+})
+
+test('with no policy passed, as the editor calls it, the pointer decides', async (t) => {
+  const scope = globalThis as { matchMedia?: (query: string) => { matches: boolean } }
+  const before = scope.matchMedia
+  t.after(() => { scope.matchMedia = before })
+  scope.matchMedia = () => ({ matches: true })
+
+  // Over the phone budget, so the default loader (which needs a browser) is never reached.
+  const train = trainManifest({ gaussianCount: SPLAT_BUDGETS.phone.maxSplats + 1 })
+  const layer = await fetchScanSplatLayer(SCAN, fetcherFor(train, 404))
+  assert.equal(layer?.refused?.[0]?.deviceClass, 'phone')
+})

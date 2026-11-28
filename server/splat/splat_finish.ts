@@ -112,7 +112,11 @@ export function resolveParams(opts: SplatFinishRunOptions) {
   return { nodeBin, cliPath, gpu, iterations }
 }
 
-/** CLI args for the PLY → SOG leg (SH compression honours -g/-i). */
+/**
+ * CLI args for the PLY → SOG leg (SH compression honours -g/-i). The SOG version
+ * written is the CLI's default; tests/unit/server/splat_finish_sog_version.test.ts
+ * checks that the shipped Spark decodes it.
+ */
 export function buildSogArgs(
   cliPath: string,
   inputPly: string,

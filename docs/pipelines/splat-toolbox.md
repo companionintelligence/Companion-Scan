@@ -274,9 +274,30 @@ CLI (an npm devDependency, run via node) on a scan's trained
   (`inputBytes`/`sogBytes`/`compressedBytes`), timing.
 
 The viewer's splat layer **prefers the finished artifacts** (`.sog`, then
-`.compressed.ply`) and gracefully falls back to the raw `.splat.ply`; the Splat
-Toolbox shows the compressed sizes and a **Download .sog** link next to the
-existing Download .ply.
+`.compressed.ply`); the Splat Toolbox shows the compressed sizes and a
+**Download .sog** link next to the existing Download .ply.
+
+**Load policy** (`src/viewer/splat-layer.ts`, `src/viewer/splat-budget.ts`;
+tests `tests/unit/node/wp-splat-load-policy.test.ts`):
+
+- A desktop falls back to the raw `.splat.ply` when the finished artifacts fail.
+  A phone (coarse primary pointer, tablets included) does not: it is given the
+  raw file only when the finish manifest says there is nothing else.
+- Each artifact is checked against a byte and splat budget before it is
+  requested, from the manifest sizes. Phone: 100 MiB and 1.5M gaussians.
+  Desktop: 1 GiB and 8M. These numbers are provisional and unmeasured.
+- A refused artifact is listed with a reason (`over-byte-budget`,
+  `over-splat-budget`, `size-unknown`) in the layer's `refused`. The Splat
+  Toolbox does not read it yet, so a refused splat is still reported as ready
+  while nothing is drawn.
+- A 401 or 403 ends the chain.
+- The 4D person sequence has no budget yet.
+- Trained and 4D splats are not raycastable, so editor taps go through them.
+
+**SOG version:** `tests/unit/server/splat_finish_sog_version.test.ts` runs the
+installed splat-transform and fails when the SOG meta version it writes is not
+one listed for the locked Spark (version 2 for Spark 2.1.0). splat-transform
+3.11.0 added `--sog-version`; earlier releases have no such option.
 
 **When:** automatically — every successful `splat-train` auto-enqueues a
 `splat-finish` for the same scan (kill switch: `SPLAT_FINISH_AUTO=0`). Or
