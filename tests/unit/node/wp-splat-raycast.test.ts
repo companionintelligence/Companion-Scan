@@ -3,14 +3,15 @@
  *
  * The editor's pick and measure taps raycast the whole scene, and Spark's
  * ray-splat test is synchronous over every gaussian of every SplatMesh, hidden
- * ones included. The layers that create those meshes switch it off.
+ * ones included. The layers that create those meshes switch it off. This saves
+ * the ray test only: `SceneEditor.pick` already discarded splat hits.
  *
  * Real SplatMeshes and Spark's real ray test (its WASM runs under Node); only
  * the fetch and the decode are faked.
  *
  * Run: npm run test:wave
  */
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { SplatMesh } from '@sparkjsdev/spark'
@@ -73,7 +74,17 @@ test('the probe is real: an untouched SplatMesh is hit by the ray', async () => 
   assert.ok(hits().includes(mesh))
 })
 
-test('a trained splat is returned unraycastable, and an editor pick goes through to the geometry', async () => {
+test('an editor pick already ignores a splat the ray does hit, so the flag does not change picks', async () => {
+  const { mesh } = await oneSplat()
+  const { scene, camera, box, hits } = sceneWithBoxBehind(mesh)
+  assert.equal(mesh.raycastable, true)
+  assert.equal(hits()[0], mesh)
+  const editor = new SceneEditor()
+  editor.setScene(scene)
+  assert.equal(editor.pick(0, 0, camera), box)
+})
+
+test('a trained splat is returned unraycastable, so the ray skips it', async () => {
   const splat = await oneSplat()
   const layer = await fetchScanSplatLayer(
     { scanId: 'scan-1', filename: 'home.glb' } as ScanManifest,
@@ -84,11 +95,38 @@ test('a trained splat is returned unraycastable, and an editor pick goes through
   assert.equal(layer?.loaded, splat)
   assert.equal(splat.mesh.raycastable, false)
 
-  const { scene, camera, box, hits } = sceneWithBoxBehind(splat.mesh)
+  const { box, hits } = sceneWithBoxBehind(splat.mesh)
   assert.ok(!hits().includes(splat.mesh))
-  const editor = new SceneEditor()
-  editor.setScene(scene)
-  assert.equal(editor.pick(0, 0, camera), box)
+  assert.ok(hits().includes(box))
+})
+
+/** A 3-frame sequence whose loader records each file and fails the `.sog` ones with `status`. */
+async function sequenceWithFailingSog(t: TestContext, status: string) {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ status: 'ok', frameCount: 3, fps: 5 }))
+  const requested: string[] = []
+  const layer = await createSplat4DLayer('scan-1', 'person.glb', { onFrame: () => {} }, (path) => path, async (source) => {
+    const url = (source as { url: string }).url
+    requested.push(url.slice(url.lastIndexOf('/') + 1))
+    if (url.endsWith('.sog')) throw new Error(`Failed to fetch "${url}": ${status}`)
+    return oneSplat()
+  })
+  assert.ok(layer)
+  t.after(() => layer.dispose())
+  return { layer, requested: requested.sort() }
+}
+
+test('a 4D frame whose .sog is refused with 401 or 403 does not ask for its .ply', async (t) => {
+  for (const status of ['401 Unauthorized', '403 Forbidden']) {
+    const { layer, requested } = await sequenceWithFailingSog(t, status)
+    assert.deepEqual(requested, ['frame-00000.sog', 'frame-00001.sog', 'frame-00002.sog'], status)
+    assert.equal(layer.missingFrames, 3)
+  }
+})
+
+test('a 4D frame with no .sog still falls back to its .ply', async (t) => {
+  const { layer, requested } = await sequenceWithFailingSog(t, '404 Not Found')
+  assert.equal(requested.filter((file) => file.endsWith('.ply')).length, 3)
+  assert.equal(layer.missingFrames, 0)
 })
 
 test('every 4D frame is unraycastable', async (t) => {

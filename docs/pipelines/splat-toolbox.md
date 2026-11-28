@@ -287,12 +287,22 @@ tests `tests/unit/node/wp-splat-load-policy.test.ts`):
   requested, from the manifest sizes. Phone: 100 MiB and 1.5M gaussians.
   Desktop: 1 GiB and 8M. These numbers are provisional and unmeasured.
 - A refused artifact is listed with a reason (`over-byte-budget`,
-  `over-splat-budget`, `size-unknown`) in the layer's `refused`. The Splat
-  Toolbox does not read it yet, so a refused splat is still reported as ready
-  while nothing is drawn.
-- A 401 or 403 ends the chain.
+  `over-splat-budget`, `size-unknown`) in the layer's `refused`. When another
+  artifact was requested and failed, the thrown `SplatLoadError` carries the
+  list.
+- **Open:** the Splat Toolbox (`src/viewer/viewer.ts`) does not read `refused`.
+  When every artifact is refused it still reports the splat as ready, counts it
+  as View content and offers the download, while nothing is drawn.
+- At SH degree 2, the trainer default, a raw `.splat.ply` of more than about
+  640,000 gaussians is over the phone byte limit (at the default 1M cap it is
+  estimated at 164 MB). A phone draws nothing for such a scan unless
+  `splat-finish` has produced a smaller file.
+- A 401 or 403 ends the chain, for a 4D frame too.
 - The 4D person sequence has no budget yet.
-- Trained and 4D splats are not raycastable, so editor taps go through them.
+- Trained and 4D splats are not raycast, so a tap does not run Spark's
+  per-gaussian ray test. What a tap picks or measures is unchanged: the editor
+  and the measure tool already discarded splat hits
+  (`tests/unit/node/wp-splat-raycast.test.ts`).
 
 **SOG version:** `tests/unit/server/splat_finish_sog_version.test.ts` runs the
 installed splat-transform and fails when the SOG meta version it writes is not

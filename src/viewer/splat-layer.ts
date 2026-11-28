@@ -188,6 +188,20 @@ export interface SplatLoadPolicy {
   load?: (source: SplatSource) => Promise<LoadedSplat>
 }
 
+/**
+ * A requested artifact failed to load and the load policy had also refused one or more others, so no layer is
+ * returned to carry `refused`. The message is the load failure's own; the failure itself is the `cause`.
+ */
+export class SplatLoadError extends Error {
+  readonly refused: SplatRefusal[]
+
+  constructor(failure: unknown, refused: SplatRefusal[]) {
+    super(failure instanceof Error ? failure.message : String(failure), { cause: failure })
+    this.name = 'SplatLoadError'
+    this.refused = refused
+  }
+}
+
 /** What the manifests say about one artifact's weight. */
 function splatArtifactSize(
   source: SplatLayerSource,
@@ -454,7 +468,9 @@ export function formatAlignmentStatus(alignment: SplatAlignment | undefined): st
  *
  * Throws when an artifact was requested and none loaded, when the credential
  * was refused, and, on a phone, when the finish manifest could not be read (so
- * it is not known whether the raw file is the only one).
+ * it is not known whether the raw file is the only one). If the policy had also
+ * refused an artifact, what is thrown is a {@link SplatLoadError} carrying the
+ * refusals.
  *
  * The returned mesh is not raycastable (see below).
  *
@@ -555,7 +571,7 @@ export async function fetchScanSplatLayer(
   if (!loaded || !loadedFrom) {
     // A load that failed is thrown, so the caller does not cache it and a later
     // pass tries again. A refusal is a settled answer and is returned.
-    if (failure) throw failure.error
+    if (failure) throw refused.length > 0 ? new SplatLoadError(failure.error, refused) : failure.error
     return {
       scanId: scan.scanId,
       manifest,
@@ -568,7 +584,8 @@ export async function fetchScanSplatLayer(
 
   // The editor's pick and measure taps raycast the whole scene, and Spark's
   // ray-splat test is synchronous over every gaussian, hidden meshes included.
-  // Nothing selects a splat, so the tap goes through to the scene's geometry.
+  // Both discard splat hits (a SplatMesh is neither a THREE.Mesh nor Points), so
+  // this skips work without changing what a tap picks or measures.
   loaded.mesh.raycastable = false
 
   // Place the splat in the Place's metric frame when — and only when — the fit

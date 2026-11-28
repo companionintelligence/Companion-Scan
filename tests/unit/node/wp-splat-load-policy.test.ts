@@ -14,7 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fetchScanSplatLayer, type SplatLoadPolicy } from '../../../src/viewer/splat-layer.ts'
+import { fetchScanSplatLayer, SplatLoadError, type SplatLoadPolicy } from '../../../src/viewer/splat-layer.ts'
 import {
   detectSplatDeviceClass,
   estimateRawPlyBytes,
@@ -221,8 +221,39 @@ test('desktop: the raw PLY is budgeted by the size splat-finish measured', async
     [COMPRESSED]: BROKEN,
   })
   // Something was requested and failed, so this is a failure to retry, not a settled refusal.
-  await assert.rejects(run)
+  // The refusal of the raw PLY goes with the error.
+  await assert.rejects(run, (error: unknown) => {
+    assert.ok(error instanceof SplatLoadError)
+    assert.deepEqual(error.refused.map((r) => [r.source, r.reason]), [['ply', 'over-byte-budget']])
+    return true
+  })
   assert.deepEqual(requested, [SOG, COMPRESSED])
+})
+
+test('phone: a failed SOG with an over-budget compressed PLY throws the load error and keeps the refusal', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const finish = finishManifest({ compressedBytes: SPLAT_BUDGETS.phone.maxBytes + 1 })
+  for (const status of [BROKEN, '401 Unauthorized']) {
+    const { run, requested } = await fetchLayer('phone', trainManifest(), finish, { [SOG]: status })
+    await assert.rejects(run, (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.ok(error.message.includes(`home.sog": ${status}`), error.message)
+      // A refused credential ends the chain before the compressed PLY is looked at.
+      if (status !== BROKEN) return !(error instanceof SplatLoadError)
+      assert.ok(error instanceof SplatLoadError)
+      assert.ok(error.cause instanceof Error)
+      assert.equal(error.cause.message, error.message)
+      assert.deepEqual(error.refused.map((r) => [r.source, r.reason]), [['compressed-ply', 'over-byte-budget']])
+      return true
+    })
+    assert.deepEqual(requested, [SOG])
+  }
+})
+
+test('a load failure with nothing refused is thrown as it came', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const { run } = await fetchLayer('phone', trainManifest(), finishManifest(), { [SOG]: BROKEN, [COMPRESSED]: BROKEN })
+  await assert.rejects(run, (error: unknown) => !(error instanceof SplatLoadError))
 })
 
 test('a file exactly at the byte budget is allowed', async () => {

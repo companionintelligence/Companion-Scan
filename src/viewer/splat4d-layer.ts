@@ -32,6 +32,7 @@ import { disposeSplat, loadSplat, type LoadedSplat } from './splat-viewer.ts'
 import { frameIndexAt, PlaybackClock, windowAround } from './playback-clock.ts'
 import { apiUrl } from '../shared/api-base.ts'
 import { scanArtifactBaseOf } from './splat-layer.ts'
+import { isSplatAuthError } from './splat-budget.ts'
 
 /**
  * Frames kept resident either side of the playhead.
@@ -126,7 +127,8 @@ export async function createSplat4DLayer(
   let disposed = false
 
   /**
-   * Load one frame, trying `.sog` then `.ply`.
+   * Load one frame, trying `.sog` then `.ply`. A 401 or 403 on `.sog` ends it
+   * there: the `.ply` is behind the same check.
    *
    * A frame that resolves to neither is recorded in `failed` rather than
    * retried forever — a partial sequence should play what exists and report the
@@ -143,12 +145,15 @@ export async function createSplat4DLayer(
         try {
           const mesh = await load({ kind: 'url', url: resolveUrl(frameUrl(base, index, ext)) })
           if (disposed) { disposeSplat(mesh); return null }
-          // As in splat-layer.ts: editor taps go through to the scene's geometry.
+          // As in splat-layer.ts: taps already discard splat hits, so skip the ray test.
           mesh.mesh.raycastable = false
           mesh.mesh.visible = false
           loaded.set(index, mesh)
           return mesh
-        } catch { /* try the next extension */ }
+        } catch (error) {
+          if (isSplatAuthError(error)) break
+          // Anything else: try the next extension.
+        }
       }
       failed.add(index)
       return null
