@@ -29,8 +29,6 @@ Read from the code with the four branches merged. Where it differs from a ticket
 - 0001: the switch is a build setting (`VITE_ENABLE_KEYFRAME_DEPTH`), not a field of the consent record. A map is kept
   as 16-bit millimetres in `kf-NNNNN.depth`, sent as `depth` and `depthMeta`, not as Float32. No route serves it, and
   `FrameObservation.depthUrl` is not filled.
-- 0002: a `FLOORPLAN_WORKER` override that writes no DXF fails the run
-  (`tests/unit/server/floor_plan.test.ts`). The ticket has such a run keep status `ok`.
 - 0003: a second tool (`src/viewer/measure-area-tool.ts`), not a mode of `MeasureTool`. Angles are the corners of a
   closed outline, not a three-click mode. The distance tool still writes `m` on every reading.
 
@@ -45,9 +43,9 @@ This wave's atlas pass, as planned:
 - a diff on the `WORLD_STRICT_AUTH` row, which had said the flag alone "enforces world member-role tokens on every
   route" (0004), marked in flight.
 
-When the four branches were merged together, the diffs for what is built were flipped to done. The `FrameObservation`
-diff stayed planned, and "Distance measurement tool" kept a planned diff for the label that still says `m`. No PR
-number has been added.
+The atlas's `done` means merged to main, and this wave is not merged, so every diff of it reads planned. The tag of a
+built one says built, not merged; the `FrameObservation` diff and the one for the label that still says `m` are not
+built. No PR number has been added.
 
 ## Verification available on this machine
 
