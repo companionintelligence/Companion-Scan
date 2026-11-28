@@ -921,12 +921,30 @@ export interface GeoreferenceOrigin {
   /** Degrees, WGS84, in [-180, 180]. */
   lng: number
   /**
-   * Ellipsoidal height of the origin, metres, or null when it is not known. Never a phone's
-   * `coords.altitude`, which is above mean sea level on iOS and above the ellipsoid on Android.
+   * Height of the origin above the WGS-84 ellipsoid, metres, or null when no ellipsoidal height is known. A height
+   * above a geoid is never written here: it is {@link ProjectGeoreference.orthometricHeight}, so a reader of this
+   * field always has an ellipsoidal height or nothing. Never a phone's `coords.altitude`, which is above mean sea
+   * level on iOS and above the ellipsoid on Android.
    */
   altitudeM: number | null
   /** Horizontal accuracy, metres, as R68: the radius that holds the true position 68% of the time. */
   accuracyM: number
+}
+
+/**
+ * What a georeference's height is measured from. `'ellipsoid'`: the WGS-84 ellipsoid, and the height is
+ * `origin.altitudeM`. `'orthometric'`: a named geoid model, and the height is `orthometricHeight`. `'unknown'`:
+ * the record has no height. The two kinds differ by the geoid undulation, up to about a hundred metres, and
+ * nothing in this repository converts one into the other.
+ */
+export type GeoreferenceHeightDatum = 'ellipsoid' | 'orthometric' | 'unknown'
+
+/** A height above a geoid, which means nothing without the name of the geoid model it was taken against. */
+export interface GeoreferenceOrthometricHeight {
+  /** Metres above the geoid, positive up. */
+  heightM: number
+  /** The geoid model, with its year or version: `'EGM2008'`, `'EGM96'`, `'GEOID18'`. */
+  geoidModel: string
 }
 
 /**
@@ -942,10 +960,15 @@ export interface GeoreferenceOrigin {
 export interface ProjectGeoreference {
   origin: GeoreferenceOrigin
   /**
-   * What `origin.altitudeM` is measured from: `'ellipsoid'` (WGS84), or `'unknown'` when there is no height
-   * or its datum was not recorded.
+   * What the record's height is measured from, and where it is: see {@link GeoreferenceHeightDatum}. A height is
+   * optional, and one that is given always says its datum.
    */
-  heightDatum: 'ellipsoid' | 'unknown'
+  heightDatum: GeoreferenceHeightDatum
+  /**
+   * The origin's height above a named geoid model. Present exactly when `heightDatum` is `'orthometric'`, and then
+   * `origin.altitudeM` is null.
+   */
+  orthometricHeight?: GeoreferenceOrthometricHeight
   /** TRUE bearing of the Place frame's +Z axis: degrees clockwise from true north, in [0, 360). */
   bearingDeg: number
   /** One standard deviation of `bearingDeg`, degrees. */

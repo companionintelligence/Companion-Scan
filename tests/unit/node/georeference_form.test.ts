@@ -12,7 +12,9 @@
  *  - the accuracy floors: typed numbers cannot claim better than a map click, a compass seed not better than a compass, and the form
  *    refuses under them in words before the server has to;
  *  - the source: `gps-compass` only for an unedited estimate, `typed` for anything the person changed, and the saved record's own
- *    source (with its declination, scans and height) for numbers saved again without a change: the buttons decide only confirmation;
+ *    source (with its declination and scans) for numbers saved again without a change: the buttons decide only confirmation;
+ *  - the height: optional, never without its datum, a geoid one never without its model, kept with its spot and not carried to
+ *    another unless typed;
  *  - the frame: the record is made against the frame the Place holds (its id), and a record of an earlier frame says so;
  *  - the words never say verified, exact, accurate to or within, and a seed says approximate.
  *
@@ -30,8 +32,16 @@ import {
   EARLIER_FRAME_TEXT,
   estimateText,
   type FormState,
+  GEOID_MODEL_LABEL,
   HEADING_LABEL,
+  HEIGHT_DATUM_LABEL,
+  HEIGHT_DATUM_OPTIONS,
+  HEIGHT_HELP,
+  HEIGHT_LABEL,
+  HEIGHT_LEFT_BEHIND_NOTE,
+  heightNote,
   isEarlierFrame,
+  ORTHOMETRIC_NOTE,
   NO_ESTIMATE_LABEL,
   NO_LOCATION_TEXT,
   OLD_SCANS_TEXT,
@@ -52,6 +62,7 @@ import {
 import type { GeoreferenceSeedReply } from '../../../src/world/georef-client.ts'
 import { buildGeoreference } from '../../../src/world/georef.ts'
 import type { Project, ProjectGeoreference } from '../../../src/world/types.ts'
+import { readFileSync } from 'node:fs'
 
 const NOW = new Date('2026-11-17T12:00:00.000Z')
 const PROJECT = {
@@ -263,16 +274,17 @@ test('saving again keeps what the saved record knew: a seed confirmed unedited s
   assert.equal(moved.georeference.source, 'typed', 'a changed number is the person\'s')
   assert.equal(moved.georeference.origin.altitudeM, null)
   assert.equal(moved.georeference.heightDatum, 'unknown')
-  // And a Place with no record keeps nothing.
+  // And a Place with no record has nothing to keep: what is saved is what the fields hold, the height included.
   const none = buildFromForm({ values: valuesFromRecord(clicked), seed: null }, PROJECT, later, true)
   assert.ok(none.ok)
   assert.equal(none.georeference.source, 'typed')
-  assert.equal(none.georeference.origin.altitudeM, null)
+  assert.equal(none.georeference.origin.altitudeM, 41.25)
+  assert.equal(none.georeference.heightDatum, 'ellipsoid')
 })
 
 test('the form starts from the record a Place holds, or from the accuracies typed numbers may claim', () => {
   const start = startingValues()
-  assert.deepEqual(start, { lat: '', lng: '', heading: '', originAccuracyM: '3.5', headingAccuracyDeg: '5' })
+  assert.deepEqual(start, { lat: '', lng: '', heading: '', originAccuracyM: '3.5', headingAccuracyDeg: '5', height: '', heightDatum: '', geoidModel: '' })
   const record: ProjectGeoreference = {
     origin: { lat: 51.500712345, lng: -0.12461, altitudeM: null, accuracyM: 3.5 },
     heightDatum: 'unknown',
@@ -285,8 +297,8 @@ test('the form starts from the record a Place holds, or from the accuracies type
     confirmedAt: '2026-11-17T10:00:00.000Z',
     anchorRef: null,
   }
-  assert.deepEqual(valuesFromRecord(record), { lat: '51.500712345', lng: '-0.12461', heading: '30.25', originAccuracyM: '3.5', headingAccuracyDeg: '1.5' })
-  assert.deepEqual(valuesFromRecord(null), { lat: '', lng: '', heading: '', originAccuracyM: '', headingAccuracyDeg: '' })
+  assert.deepEqual(valuesFromRecord(record), { lat: '51.500712345', lng: '-0.12461', heading: '30.25', originAccuracyM: '3.5', headingAccuracyDeg: '1.5', height: '', heightDatum: '', geoidModel: '' })
+  assert.deepEqual(valuesFromRecord(null), { lat: '', lng: '', heading: '', originAccuracyM: '', headingAccuracyDeg: '', height: '', heightDatum: '', geoidModel: '' })
   // The record the form shows comes back out of it unchanged.
   const roundTrip = buildFromForm({ values: valuesFromRecord(record), seed: null }, null, NOW, true)
   assert.ok(roundTrip.ok)
@@ -329,6 +341,7 @@ test('every word is plain, and none claims more than was measured', () => {
   const words = [
     PANEL_TITLE, PANEL_HINT, HEADING_LABEL, SAVE_APPROXIMATE_LABEL, CONFIRM_LABEL, NO_ESTIMATE_LABEL, NO_LOCATION_TEXT, SAVED_APPROXIMATE_TEXT,
     EARLIER_FRAME_TEXT, COMPASS_CAVEAT, REPLACES_CONFIRMED_TEXT, OLD_SCANS_TEXT, SAVED_APPROXIMATE_MESSAGE, CONFIRMED_MESSAGE, useEstimateLabel(3), claimText(typed()),
+    HEIGHT_LABEL, HEIGHT_HELP, HEIGHT_DATUM_LABEL, ...HEIGHT_DATUM_OPTIONS.map((option) => option.label), GEOID_MODEL_LABEL, ORTHOMETRIC_NOTE, HEIGHT_LEFT_BEHIND_NOTE,
     ...estimateText(SEED),
   ]
   for (const text of words) {
@@ -386,4 +399,124 @@ test('a saved map click keeps its own floor when only its accuracy is edited: 1 
   assert.ok(kept.ok)
   assert.equal(kept.georeference.source, 'map-click')
   assert.equal(kept.georeference.bearingAccuracyDeg, 2)
+})
+
+// ─── Height ──────────────────────────────────────────────────────────────────
+
+const built = (state: FormState, project: Project | null = PROJECT) => {
+  const result = buildFromForm(state, project, NOW, false)
+  assert.ok(result.ok, result.ok ? '' : result.reasons.join(' | '))
+  return result.georeference
+}
+const refusedWith = (state: FormState, project: Project | null = PROJECT) => {
+  const result = buildFromForm(state, project, NOW, false)
+  assert.ok(!result.ok, 'the form should have refused')
+  return result.reasons
+}
+
+test('a height is optional, and one that is given says what it is measured from: no datum is assumed', () => {
+  // Empty height and no datum: a record with no height, as every record before the field was.
+  const none = built(typed())
+  assert.equal(none.origin.altitudeM, null)
+  assert.equal(none.heightDatum, 'unknown')
+  assert.equal(Object.hasOwn(none, 'orthometricHeight'), false)
+
+  const ellipsoidal = built(typed({ height: '-27,4', heightDatum: 'ellipsoid' }))
+  assert.equal(ellipsoidal.heightDatum, 'ellipsoid')
+  assert.equal(ellipsoidal.origin.altitudeM, -27.4)
+  assert.equal(Object.hasOwn(ellipsoidal, 'orthometricHeight'), false)
+
+  const geoid = built(typed({ height: '18.2', heightDatum: 'orthometric', geoidModel: ' EGM2008 ' }))
+  assert.equal(geoid.heightDatum, 'orthometric')
+  assert.equal(geoid.origin.altitudeM, null, 'a geoid height is never written as an ellipsoidal one')
+  assert.deepEqual(geoid.orthometricHeight, { heightM: 18.2, geoidModel: 'EGM2008' })
+
+  // A geoid name left in the hidden field is not read for an ellipsoidal height.
+  assert.equal(Object.hasOwn(built(typed({ height: '5', heightDatum: 'ellipsoid', geoidModel: 'EGM2008' })), 'orthometricHeight'), false)
+})
+
+test('a height the form cannot read, or with no datum or no geoid model, is refused in words', () => {
+  assert.deepEqual(refusedWith(typed({ height: '12' })), ['Choose what the height is measured from.'])
+  assert.deepEqual(refusedWith(typed({ height: '12', heightDatum: 'msl' })), ['Choose what the height is measured from.'])
+  assert.deepEqual(refusedWith(typed({ heightDatum: 'ellipsoid' })), ['Height is empty. Type it, or choose No height.'])
+  assert.deepEqual(refusedWith(typed({ height: '12 m', heightDatum: 'ellipsoid' })), ['Height is not a number.'])
+  assert.deepEqual(refusedWith(typed({ height: '-1001', heightDatum: 'ellipsoid' })), ['Height must be from -1000 to 850000 metres.'])
+  assert.deepEqual(refusedWith(typed({ height: '850001', heightDatum: 'orthometric', geoidModel: 'EGM96' })), ['Height must be from -1000 to 850000 metres.'])
+  assert.deepEqual(refusedWith(typed({ height: '12', heightDatum: 'orthometric' })), ['Geoid model is empty.'])
+  for (const geoidModel of ['MSL', 'mean sea level', 'WGS84', 'unknown']) {
+    assert.deepEqual(refusedWith(typed({ height: '12', heightDatum: 'orthometric', geoidModel })), ['Name the geoid model with its year or version, for example EGM2008.'], geoidModel)
+  }
+})
+
+test('a saved height is shown, saved again exactly, can be removed, and is not carried to another spot unless the person types it', () => {
+  for (const state of [
+    typed({ height: '41.123456', heightDatum: 'ellipsoid' }),
+    typed({ height: '18.5', heightDatum: 'orthometric', geoidModel: 'EGM2008' }),
+  ]) {
+    const saved = built(state)
+    // A fourth decimal the form does not show is not lost by saving again.
+    if (saved.orthometricHeight) saved.orthometricHeight.heightM = 18.500049
+    const project = { ...PROJECT, georeference: saved } as Project
+    const values = valuesFromRecord(saved)
+    assert.equal(values.heightDatum, saved.heightDatum)
+    assert.equal(values.height, saved.heightDatum === 'ellipsoid' ? '41.123' : '18.5')
+
+    const again = built({ values, seed: null }, project)
+    assert.equal(again.heightDatum, saved.heightDatum)
+    assert.equal(again.origin.altitudeM, saved.origin.altitudeM)
+    assert.deepEqual(again.orthometricHeight, saved.orthometricHeight)
+    assert.equal(again.source, saved.source)
+
+    // Choosing no height and clearing the field removes it.
+    const removed = built({ values: { ...values, height: '', heightDatum: '' }, seed: null, heightTouched: true }, project)
+    assert.equal(removed.heightDatum, 'unknown')
+    assert.equal(removed.origin.altitudeM, null)
+    assert.equal(removed.orthometricHeight, undefined)
+
+    // The spot moved and the height fields are as they were: not saved, and the form says so before the save.
+    const moved: FormState = { values: { ...values, lat: '51.6' }, seed: null }
+    assert.equal(heightNote(moved, saved), HEIGHT_LEFT_BEHIND_NOTE)
+    const left = built(moved, project)
+    assert.equal(left.heightDatum, 'unknown')
+    assert.equal(left.origin.altitudeM, null)
+    assert.equal(left.orthometricHeight, undefined)
+
+    // Typed again, it is the person's height for the new spot; so is a different one.
+    const retyped: FormState = { ...moved, heightTouched: true }
+    assert.notEqual(heightNote(retyped, saved), HEIGHT_LEFT_BEHIND_NOTE)
+    assert.equal(built(retyped, project).heightDatum, saved.heightDatum)
+    const other = built({ values: { ...values, lat: '51.6', height: '7' }, seed: null }, project)
+    assert.equal(other.heightDatum, saved.heightDatum)
+    assert.equal(saved.heightDatum === 'ellipsoid' ? other.origin.altitudeM : other.orthometricHeight?.heightM, 7)
+  }
+})
+
+test('adding a height does not change where a location came from, and the compass estimate carries none', () => {
+  const click = buildGeoreference({ lat: 51.5, lng: -0.12, originAccuracyM: 3.5, bearingDeg: 40, bearingAccuracyDeg: 1, source: 'map-click', anchorRef: 'frame-a', now: NOW, confirmed: true })
+  const added = built({ values: { ...valuesFromRecord(click), height: '12', heightDatum: 'ellipsoid' }, seed: null }, { ...PROJECT, georeference: click } as Project)
+  assert.equal(added.source, 'map-click')
+  assert.equal(added.origin.altitudeM, 12)
+
+  const estimate = applyEstimate(startingValues(), SEED)!
+  assert.equal(estimate.values.height, '')
+  assert.equal(built(estimate).heightDatum, 'unknown')
+  // A height the person had typed stays in the form beside an estimate.
+  const kept = applyEstimate({ ...startingValues(), height: '3', heightDatum: 'ellipsoid' }, SEED)!
+  assert.equal(built(kept).origin.altitudeM, 3)
+})
+
+test('the line under the height says what a geoid height cannot give, and nothing for the others', () => {
+  assert.equal(heightNote(typed(), null), '')
+  assert.equal(heightNote(typed({ height: '3', heightDatum: 'ellipsoid' }), null), '')
+  assert.equal(heightNote(typed({ heightDatum: 'orthometric' }), null), ORTHOMETRIC_NOTE)
+})
+
+test('the editor markup has the height fields, with the words and the choices this module states', () => {
+  const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
+  for (const id of ['georef-height', 'georef-height-datum', 'georef-geoid-model', 'georef-geoid-field', 'georef-height-note']) {
+    assert.ok(html.includes(`id="${id}"`), id)
+  }
+  for (const label of [HEIGHT_LABEL, HEIGHT_HELP, HEIGHT_DATUM_LABEL, GEOID_MODEL_LABEL]) assert.ok(html.includes(label), label)
+  const options = HEIGHT_DATUM_OPTIONS.map((option) => `<option value="${option.value}">${option.label}</option>`).join('')
+  assert.ok(html.includes(`id="georef-height-datum">${options}</select>`), 'the first choice is no height: no datum is preselected')
 })

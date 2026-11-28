@@ -6,8 +6,9 @@
  *
  * ## What a person can do here
  *
- * Type a latitude, a longitude and a heading, or ask for the compass estimate of the Place's scans, and save. That is all the map
- * registration editor (WP-13) will do with a picture: this is the same record by numbers, so the whole pipeline works before it.
+ * Type a latitude, a longitude and a heading, add a height if one is known, or ask for the compass estimate of the Place's scans,
+ * and save. That is all the map registration editor (WP-13) will do with a picture: this is the same record by numbers, so the
+ * whole pipeline works before it.
  *
  * ## Honesty
  *
@@ -25,17 +26,26 @@
  *    types is held to the floor of that source, so lowering only the accuracy of a saved compass seed does not make it a typed
  *    number that claims what a map click can: the numbers still came from the phone's compass, and nothing checked them.
  *  - **Nothing is guessed.** A field that is empty or is not a number is not filled in; the form says which.
+ *  - **A height says what it is measured from.** It is optional; a number with no datum chosen, a datum with no number, and a
+ *    geoid height with no geoid model are refused. No datum is preselected and none is converted into another. A height belongs
+ *    to its spot: when the latitude or longitude changes and the height fields still hold the saved height, it is not saved, and
+ *    the form says so before the save.
  *
  * The compass estimate says what it rests on: how many scans, and that indoors a compass can be tens of degrees out.
  */
 import {
   ACCURACY_FLOORS,
   buildGeoreference,
+  type GeoreferenceHeight,
   georeferenceFrameState,
+  georeferenceHeight,
   isConfirmedGeoreference,
+  isGeoidModelName,
+  isGeoreferenceHeightM,
   ORIGIN_ACCURACY_FLOOR_IMAGERY_M,
   validateGeoreference,
 } from '../world/georef.ts'
+import { MAX_HEIGHT_M, MIN_HEIGHT_M } from '../world/declination.ts'
 import type { GeoreferenceSeedReply } from '../world/georef-client.ts'
 import type { GeoreferenceSource, Project, ProjectGeoreference } from '../world/types.ts'
 import { aboutMetres } from './placement-note.ts'
@@ -60,6 +70,20 @@ export const HEADING_LABEL = 'Heading, degrees from true north'
 export const HEADING_HELP = "Which way the Place's forward axis points: from its first marker toward its second."
 export const LOCATION_ACCURACY_LABEL = 'Location accuracy, metres'
 export const HEADING_ACCURACY_LABEL = 'Heading accuracy, degrees'
+export const HEIGHT_LABEL = 'Height, metres (optional)'
+export const HEIGHT_HELP = "The floor's height at the first marker. A phone's GPS altitude does not say what it is measured from, so do not copy one here."
+export const HEIGHT_DATUM_LABEL = 'Height measured from'
+/** The datum choices, in the order the select lists them. The first is the one a Place with no height shows. */
+export const HEIGHT_DATUM_OPTIONS = [
+  { value: '', label: 'No height' },
+  { value: 'ellipsoid', label: 'WGS 84 ellipsoid' },
+  { value: 'orthometric', label: 'Geoid (orthometric height)' },
+] as const
+export const GEOID_MODEL_LABEL = 'Geoid model'
+/** Shown while a geoid height is in the form: what such a record cannot give. */
+export const ORTHOMETRIC_NOTE = 'A geoid height is not converted, so this Place will have no ellipsoidal height.'
+/** Shown when the spot moved and the height fields still hold the saved height. */
+export const HEIGHT_LEFT_BEHIND_NOTE = 'The saved height belongs to the earlier spot and will not be saved. Type it again to keep it.'
 export const SAVE_APPROXIMATE_LABEL = 'Save as approximate'
 export const CONFIRM_LABEL = 'Confirm location and heading'
 export const NO_ESTIMATE_LABEL = 'No scans have a compass estimate yet'
@@ -97,6 +121,12 @@ export interface FormValues {
   heading: string
   originAccuracyM: string
   headingAccuracyDeg: string
+  /** The height, empty when there is none. */
+  height: string
+  /** What the height is measured from: `''` (not chosen), `'ellipsoid'` or `'orthometric'`. */
+  heightDatum: string
+  /** The geoid model's name. Read only when `heightDatum` is `'orthometric'`. */
+  geoidModel: string
 }
 
 export type FormSource = 'typed' | 'gps-compass'
@@ -110,9 +140,18 @@ export interface FormSeed {
 export interface FormState {
   values: FormValues
   seed: FormSeed | null
+  /** Whether the person has typed in a height field since the form was filled: a height they typed is theirs, wherever the spot is. */
+  heightTouched?: boolean
 }
 
-export const EMPTY_VALUES: FormValues = { lat: '', lng: '', heading: '', originAccuracyM: '', headingAccuracyDeg: '' }
+export const EMPTY_VALUES: FormValues = {
+  lat: '', lng: '', heading: '', originAccuracyM: '', headingAccuracyDeg: '', height: '', heightDatum: '', geoidModel: '',
+}
+
+/** Whether a field is one of the height's. */
+export function isHeightField(key: keyof FormValues): boolean {
+  return key === 'height' || key === 'heightDatum' || key === 'geoidModel'
+}
 
 /** A number from what a person typed: a comma as a decimal point, a minus sign of any kind, spaces ignored. Null when it is not one. */
 export function parseNumber(text: string): number | null {
@@ -132,12 +171,16 @@ function shownNumber(n: number, decimals: number): string {
 /** The values of the record a Place holds, as the form shows them. Empty for a Place with none. */
 export function valuesFromRecord(record: ProjectGeoreference | null | undefined): FormValues {
   if (!record) return { ...EMPTY_VALUES }
+  const height = georeferenceHeight(record)
   return {
     lat: shownNumber(record.origin.lat, 9),
     lng: shownNumber(record.origin.lng, 9),
     heading: shownNumber(record.bearingDeg, 3),
     originAccuracyM: shownNumber(record.origin.accuracyM, 2),
     headingAccuracyDeg: shownNumber(record.bearingAccuracyDeg, 2),
+    height: height ? shownNumber(height.heightM, 3) : '',
+    heightDatum: height?.datum ?? '',
+    geoidModel: height?.datum === 'orthometric' ? height.geoidModel : '',
   }
 }
 
@@ -187,34 +230,82 @@ export type FormResult =
 
 /** What a re-save keeps of the record it replaces: see {@link carriedFrom}. */
 export interface Carried {
-  /** The saved height, when the latitude and longitude are the saved ones. */
-  altitudeM: number | null
   /** What the saved record was made from (its source, the declination it used, the scans it rested on), when every number is still the saved one. Null otherwise. */
   provenance: Pick<ProjectGeoreference, 'source' | 'declination' | 'seed'> | null
 }
 
+/** Whether these fields still read as the saved record shows them. */
+function unchanged(saved: ProjectGeoreference, values: FormValues, keys: Array<keyof FormValues>): boolean {
+  const kept = valuesFromRecord(saved)
+  return keys.every((key) => values[key] === kept[key])
+}
+
 /**
- * What saving again keeps of the saved record, so that saving numbers again does not unmake what they were:
- *
- *  - **The height**, when the latitude and longitude are the saved ones. It belongs to that spot, and this panel has no field for it, so
- *    a save would otherwise drop what the map registration editor (or a survey) recorded.
- *  - **The provenance**, when the latitude, longitude and heading are still the saved ones: Confirm on an unedited compass seed
- *    confirms a seed, which the phone's GPS and compass still made; Save on an unedited map click is still a map click. The accuracy
- *    fields are not part of that test, because they are the claim and not the numbers: a person who lowers only the accuracy of a
- *    seed has not measured anything, and the record keeps the source whose floor that claim must clear. A latitude, longitude or
- *    heading the person changed is theirs, and the record says `typed`.
+ * What saving again keeps of the saved record's provenance, so that saving numbers again does not unmake what they were: the
+ * source, declination and seed, when the latitude, longitude and heading are still the saved ones. Confirm on an unedited compass
+ * seed confirms a seed, which the phone's GPS and compass still made; Save on an unedited map click is still a map click. The
+ * accuracy fields are not part of that test, because they are the claim and not the numbers: a person who lowers only the accuracy of
+ * a seed has not measured anything, and the record keeps the source whose floor that claim must clear. A latitude, longitude or
+ * heading the person changed is theirs, and the record says `typed`. The height is not part of it either: a source says how the
+ * location and heading were obtained.
  */
 export function carriedFrom(saved: ProjectGeoreference | null | undefined, values: FormValues): Carried {
-  if (!saved) return { altitudeM: null, provenance: null }
-  const kept = valuesFromRecord(saved)
-  const same = (keys: Array<keyof FormValues>) => keys.every((key) => values[key] === kept[key])
-  const sameNumbers = same(['lat', 'lng', 'heading'])
-  return {
-    altitudeM: same(['lat', 'lng']) ? saved.origin.altitudeM : null,
-    provenance: sameNumbers
-      ? { source: saved.source, ...(saved.declination ? { declination: saved.declination } : {}), ...(saved.seed ? { seed: saved.seed } : {}) }
-      : null,
+  if (!saved || !unchanged(saved, values, ['lat', 'lng', 'heading'])) return { provenance: null }
+  return { provenance: { source: saved.source, ...(saved.declination ? { declination: saved.declination } : {}), ...(saved.seed ? { seed: saved.seed } : {}) } }
+}
+
+// ─── The height ──────────────────────────────────────────────────────────────
+
+/** Whether the height fields still hold the saved record's height. False for a record with none. */
+function holdsSavedHeight(saved: ProjectGeoreference, values: FormValues): boolean {
+  const height = georeferenceHeight(saved)
+  if (!height) return false
+  return unchanged(saved, values, height.datum === 'orthometric' ? ['height', 'heightDatum', 'geoidModel'] : ['height', 'heightDatum'])
+}
+
+/**
+ * Whether a save would leave the saved height behind: the latitude or longitude is no longer the saved one, and the height fields
+ * still show the saved height, which the person has not typed. A height belongs to its spot.
+ */
+export function savedHeightLeftBehind(saved: ProjectGeoreference | null | undefined, state: FormState): boolean {
+  if (!saved || state.heightTouched) return false
+  return holdsSavedHeight(saved, state.values) && !unchanged(saved, state.values, ['lat', 'lng'])
+}
+
+/**
+ * The height the form's fields make: none, one with its datum, or the reasons they make neither. Fields that still show the saved
+ * height give back the saved numbers exactly, not their rounded text.
+ */
+export function heightFromForm(
+  state: FormState,
+  saved: ProjectGeoreference | null | undefined,
+): { ok: true; height: GeoreferenceHeight | null } | { ok: false; reasons: string[] } {
+  if (saved && holdsSavedHeight(saved, state.values)) {
+    return { ok: true, height: savedHeightLeftBehind(saved, state) ? null : georeferenceHeight(saved) }
   }
+  const { height: text, heightDatum: datum } = state.values
+  const empty = text.trim() === ''
+  if (datum !== 'ellipsoid' && datum !== 'orthometric') {
+    return empty ? { ok: true, height: null } : { ok: false, reasons: ['Choose what the height is measured from.'] }
+  }
+  const reasons: string[] = []
+  const heightM = parseNumber(text)
+  if (empty) reasons.push('Height is empty. Type it, or choose No height.')
+  else if (heightM === null) reasons.push('Height is not a number.')
+  else if (!isGeoreferenceHeightM(heightM)) reasons.push(`Height must be from ${MIN_HEIGHT_M} to ${MAX_HEIGHT_M} metres.`)
+  const geoidModel = state.values.geoidModel.trim()
+  if (datum === 'orthometric') {
+    if (geoidModel === '') reasons.push('Geoid model is empty.')
+    else if (!isGeoidModelName(geoidModel)) reasons.push('Name the geoid model with its year or version, for example EGM2008.')
+  }
+  if (reasons.length > 0 || heightM === null) return { ok: false, reasons }
+  return { ok: true, height: datum === 'ellipsoid' ? { datum, heightM } : { datum, heightM, geoidModel } }
+}
+
+/** The line under the height fields, or empty: what a save would drop, or what a geoid height cannot give. */
+export function heightNote(state: FormState, saved: ProjectGeoreference | null | undefined): string {
+  if (savedHeightLeftBehind(saved, state)) return HEIGHT_LEFT_BEHIND_NOTE
+  return state.values.heightDatum === 'orthometric' ? ORTHOMETRIC_NOTE : ''
 }
 
 /**
@@ -237,6 +328,8 @@ export function buildFromForm(state: FormState, project: Pick<Project, 'spatialF
   if (lat !== null && (lat < -89.999 || lat > 89.999)) reasons.push('Latitude must be from -90 to 90.')
   if (lng !== null && (lng < -180 || lng > 180)) reasons.push('Longitude must be from -180 to 180.')
   if (heading !== null && Math.abs(heading) > 360) reasons.push('Heading must be from -360 to 360 degrees.')
+  const height = heightFromForm(state, project?.georeference)
+  if (!height.ok) reasons.push(...height.reasons)
   // A fresh estimate in the form is the person's to save as it stands; numbers that are still the saved record's keep what it was (see `carriedFrom`).
   const carried = carriedFrom(project?.georeference, state.values)
   const kept = state.seed ? null : carried.provenance
@@ -248,7 +341,7 @@ export function buildFromForm(state: FormState, project: Pick<Project, 'spatialF
   if (headingAccuracyDeg !== null && headingAccuracyDeg < floor.bearingDeg) {
     reasons.push(`Heading accuracy cannot be better than ${Number(floor.bearingDeg.toPrecision(3))} degrees${source === 'typed' ? ': a long building edge gives about that' : ''}.`)
   }
-  if (reasons.length > 0 || lat === null || lng === null || heading === null || originAccuracyM === null || headingAccuracyDeg === null) {
+  if (!height.ok || reasons.length > 0 || lat === null || lng === null || heading === null || originAccuracyM === null || headingAccuracyDeg === null) {
     return { ok: false, reasons: reasons.length > 0 ? reasons : ['Fill in every field.'] }
   }
 
@@ -257,7 +350,10 @@ export function buildFromForm(state: FormState, project: Pick<Project, 'spatialF
   const georeference = buildGeoreference({
     lat,
     lng,
-    altitudeM: carried.altitudeM,
+    altitudeM: height.height?.datum === 'ellipsoid' ? height.height.heightM : null,
+    orthometricHeight: height.height?.datum === 'orthometric'
+      ? { heightM: height.height.heightM, geoidModel: height.height.geoidModel }
+      : null,
     originAccuracyM,
     bearingDeg: heading,
     bearingAccuracyDeg: headingAccuracyDeg,

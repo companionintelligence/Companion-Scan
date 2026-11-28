@@ -26,6 +26,15 @@
  * The device experiments that replace them are DX3 (compass sign, tilt, indoor steel) and DX7 (seed quality against a
  * surveyed bearing, map click against the phone's fix).
  *
+ * ## Height
+ *
+ * A height is optional, and one that is given names its datum. An ellipsoidal height (above the WGS-84 ellipsoid) is
+ * `origin.altitudeM`, with `heightDatum: 'ellipsoid'`. An orthometric height (above a geoid) is `orthometricHeight`, with the
+ * geoid model's name and `heightDatum: 'orthometric'`, and `origin.altitudeM` stays null. The two never share a field and
+ * nothing here converts one into the other (that needs the geoid model's grid, which this repository does not carry), so
+ * whatever needs an ellipsoidal height, a GeoPose's `h` among them, asks {@link ellipsoidalHeightM} and gets null for an
+ * orthometric one. No height places a scan, and no accuracy is claimed for one.
+ *
  * ## What it does not do
  *
  * It does not say a georeference is right. A well-formed record from a mis-clicked map is well formed. A seed is
@@ -38,9 +47,16 @@ import { geodeticToEnu, sceneYawForBearingDeg } from './enu.ts'
 import { composeYUpTransform, normaliseBearingDeg } from './geo.ts'
 import { normaliseZeros } from './scan-placement.ts'
 import { isFrameId, isFrameRevision, isPlaceFrameMethod, sameSpatialFrame, type SpatialFrameMethod } from './spatial-frame.ts'
-import type { GeoPose, GeoreferenceOrigin, GeoreferenceSource, ProjectGeoreference } from './types.ts'
+import type {
+  GeoPose,
+  GeoreferenceHeightDatum,
+  GeoreferenceOrigin,
+  GeoreferenceOrthometricHeight,
+  GeoreferenceSource,
+  ProjectGeoreference,
+} from './types.ts'
 
-export type { GeoreferenceOrigin, GeoreferenceSource }
+export type { GeoreferenceHeightDatum, GeoreferenceOrigin, GeoreferenceOrthometricHeight, GeoreferenceSource }
 
 /** A Place's registration onto the map. The one record (`Project.georeference`): see ./types.ts. */
 export type Georeference = ProjectGeoreference
@@ -243,6 +259,7 @@ export type GeoreferenceSourcesMatchTheType = MustBe<Equal<(typeof GEOREFERENCE_
 export const GEOREFERENCE_FIELDS = {
   origin: true,
   heightDatum: true,
+  orthometricHeight: true,
   bearingDeg: true,
   bearingAccuracyDeg: true,
   convention: true,
@@ -255,6 +272,68 @@ export const GEOREFERENCE_FIELDS = {
   anchorRef: true,
 } as const satisfies Record<keyof ProjectGeoreference, true>
 export type GeoreferenceFieldsMatchTheType = MustBe<Equal<keyof typeof GEOREFERENCE_FIELDS, keyof ProjectGeoreference>>
+
+// ─── Height ──────────────────────────────────────────────────────────────────
+
+/** Every datum a record may name, in the order the type declares them. */
+export const GEOREFERENCE_HEIGHT_DATUMS = ['ellipsoid', 'orthometric', 'unknown'] as const
+export type GeoreferenceHeightDatumsMatchTheType = MustBe<Equal<(typeof GEOREFERENCE_HEIGHT_DATUMS)[number], GeoreferenceHeightDatum>>
+
+/** The most characters a geoid model's name may have. A bound on the text, adopted, not measured. */
+export const GEOID_MODEL_MAX_LENGTH = 64
+
+/** A letter first, then letters, digits, spaces and the punctuation published model names use, and no space at the end. */
+const GEOID_MODEL_NAME = /^[A-Za-z](?:[A-Za-z0-9 ._()/+-]*[A-Za-z0-9)])?$/
+
+/** Names of ellipsoids and of ellipsoid-based frames. A height "above" one is ellipsoidal, so none of them names a geoid. */
+const NOT_A_GEOID = /^(?:wgs84|grs80|nad83|etrs89|itrf\d*)(?:ellipsoid)?$/
+
+/**
+ * Whether `value` can be a geoid model's name. It must carry a year or a version (a digit), as published models do (EGM96,
+ * EGM2008, GEOID18, OSGM15): "mean sea level", "MSL" and "unknown" say no model, and a height against no model cannot be
+ * turned into anything. The name is not looked up in any list, so this does not say the model exists.
+ */
+export function isGeoidModelName(value: unknown): value is string {
+  return typeof value === 'string'
+    && value.length <= GEOID_MODEL_MAX_LENGTH
+    && GEOID_MODEL_NAME.test(value)
+    && /\d/.test(value)
+    && !NOT_A_GEOID.test(value.toLowerCase().replace(/[^a-z0-9]/g, ''))
+}
+
+/** Whether `value` is a height this module takes, in either datum: a finite number within {@link MIN_HEIGHT_M} and {@link MAX_HEIGHT_M}. */
+export function isGeoreferenceHeightM(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= MIN_HEIGHT_M && value <= MAX_HEIGHT_M
+}
+
+/** A record's height with the datum it is measured from, which a reader cannot take without. */
+export type GeoreferenceHeight =
+  | { datum: 'ellipsoid'; heightM: number }
+  | { datum: 'orthometric'; heightM: number; geoidModel: string }
+
+/** The height a record holds, with its datum, or null when it holds none. A number whose datum the record does not name is none. */
+export function georeferenceHeight(
+  georef: Pick<ProjectGeoreference, 'origin' | 'heightDatum' | 'orthometricHeight'>,
+): GeoreferenceHeight | null {
+  if (georef.heightDatum === 'ellipsoid') {
+    const heightM = georef.origin.altitudeM
+    return typeof heightM === 'number' ? { datum: 'ellipsoid', heightM } : null
+  }
+  if (georef.heightDatum === 'orthometric' && georef.orthometricHeight) {
+    const { heightM, geoidModel } = georef.orthometricHeight
+    return { datum: 'orthometric', heightM, geoidModel }
+  }
+  return null
+}
+
+/**
+ * The origin's height above the WGS-84 ellipsoid, or null when the record has none: what a GeoPose's `h` and any other
+ * geodetic consumer may use. An orthometric height is never returned here, and none is derived from it.
+ */
+export function ellipsoidalHeightM(georef: Pick<ProjectGeoreference, 'origin' | 'heightDatum' | 'orthometricHeight'>): number | null {
+  const height = georeferenceHeight(georef)
+  return height?.datum === 'ellipsoid' ? height.heightM : null
+}
 
 // ─── Validation ──────────────────────────────────────────────────────────────
 
@@ -365,12 +444,54 @@ function originProblems(value: unknown, source: GeoreferenceSource | null, floor
   return { origin: { lat: lat as number, lng: lng as number, altitudeM: altitudeM as number | null, accuracyM: accuracyM as number }, problems }
 }
 
+/** An `orthometricHeight` as a record holds it, checked, with a copy of it when nothing is wrong. */
+function orthometricProblems(value: unknown): { height: GeoreferenceOrthometricHeight | null; problems: string[] } {
+  if (!isPlainObject(value)) return { height: null, problems: ['georeference.orthometricHeight must be an object with heightM and geoidModel'] }
+  const problems: string[] = []
+  for (const key of Object.keys(value)) {
+    if (key !== 'heightM' && key !== 'geoidModel') problems.push(`georeference.orthometricHeight.${key} is not a field of a height`)
+  }
+  const { heightM, geoidModel } = value
+  if (!isGeoreferenceHeightM(heightM)) {
+    problems.push(`georeference.orthometricHeight.heightM must be a height in metres above the geoid from ${MIN_HEIGHT_M} to ${MAX_HEIGHT_M}`)
+  }
+  if (!isGeoidModelName(geoidModel)) {
+    problems.push(`georeference.orthometricHeight.geoidModel must name a geoid model with its year or version, such as EGM2008, in at most ${GEOID_MODEL_MAX_LENGTH} characters`)
+  }
+  if (problems.length > 0) return { height: null, problems }
+  return { height: { heightM: heightM as number, geoidModel: geoidModel as string }, problems }
+}
+
+/** What a record's datum says of the two places a height can be: the datum names exactly the one that is filled. */
+function heightDatumProblems(heightDatum: unknown, origin: GeoreferenceOrigin | null, hasOrthometric: boolean): string[] {
+  if (!(GEOREFERENCE_HEIGHT_DATUMS as readonly unknown[]).includes(heightDatum)) {
+    return ["georeference.heightDatum must be 'ellipsoid', 'orthometric' or 'unknown'"]
+  }
+  const problems: string[] = []
+  if (heightDatum === 'orthometric' && !hasOrthometric) {
+    problems.push("georeference.heightDatum 'orthometric' needs georeference.orthometricHeight, with a height and its geoid model")
+  }
+  if (heightDatum !== 'orthometric' && hasOrthometric) {
+    problems.push("georeference.orthometricHeight is only for georeference.heightDatum 'orthometric'")
+  }
+  if (origin) {
+    const hasEllipsoidal = origin.altitudeM !== null
+    if (hasEllipsoidal && heightDatum === 'unknown') problems.push("a height needs georeference.heightDatum 'ellipsoid': a height with no datum is not stored")
+    if (hasEllipsoidal && heightDatum === 'orthometric') {
+      problems.push("origin.altitudeM is a height above the ellipsoid: with georeference.heightDatum 'orthometric' it must be null")
+    }
+    if (!hasEllipsoidal && heightDatum === 'ellipsoid') problems.push("no height needs georeference.heightDatum 'unknown'")
+  }
+  return problems
+}
+
 /**
  * Whether `value` is a georeference the server may store, and a copy of it if so. The copy is built field by field, so
  * nothing the input inherits or hides can reach it. Every problem is reported (`errors`), the first one is `error`.
  *
  * It checks that a record is well formed and that it does not claim more than its source can: numbers are finite and in
- * range, a height has a datum (a number is ellipsoidal, a null is unknown: a phone's `coords.altitude` is mean sea level
+ * range, a height has a datum that names the one place it is written (an ellipsoidal height is `origin.altitudeM`, an
+ * orthometric one is `orthometricHeight` with its geoid model, and never both; a phone's `coords.altitude` is mean sea level
  * on iOS and has no place here), the bearing is in [0, 360), the sign rule is the corrected one, and no accuracy is under
  * the floor of the source ({@link ACCURACY_FLOORS}). A field this record does not have is refused rather than kept: a
  * georeference is a claim about accuracy, and a field no check has seen could carry one.
@@ -398,13 +519,9 @@ export function validateGeoreference(value: unknown, options: GeoreferenceCheckO
   problems.push(...checkedOrigin.problems)
 
   const heightDatum = value['heightDatum']
-  if (heightDatum !== 'ellipsoid' && heightDatum !== 'unknown') {
-    problems.push("georeference.heightDatum must be 'ellipsoid' or 'unknown'")
-  } else if (checkedOrigin.origin) {
-    const hasHeight = checkedOrigin.origin.altitudeM !== null
-    if (hasHeight && heightDatum !== 'ellipsoid') problems.push("a height needs georeference.heightDatum 'ellipsoid': a height with no datum is not stored")
-    if (!hasHeight && heightDatum !== 'unknown') problems.push("no height needs georeference.heightDatum 'unknown'")
-  }
+  const checkedOrthometric = value['orthometricHeight'] === undefined ? null : orthometricProblems(value['orthometricHeight'])
+  problems.push(...(checkedOrthometric?.problems ?? []))
+  problems.push(...heightDatumProblems(heightDatum, checkedOrigin.origin, checkedOrthometric !== null))
 
   const bearingDeg = value['bearingDeg']
   if (typeof bearingDeg !== 'number' || !Number.isFinite(bearingDeg) || bearingDeg < 0 || bearingDeg >= 360) {
@@ -472,7 +589,8 @@ export function validateGeoreference(value: unknown, options: GeoreferenceCheckO
 
   const georeference: ProjectGeoreference = {
     origin: checkedOrigin.origin,
-    heightDatum: heightDatum as 'ellipsoid' | 'unknown',
+    heightDatum: heightDatum as GeoreferenceHeightDatum,
+    ...(checkedOrthometric?.height ? { orthometricHeight: checkedOrthometric.height } : {}),
     bearingDeg: bearingDeg as number,
     bearingAccuracyDeg: bearingAccuracyDeg as number,
     convention: 2,
@@ -631,12 +749,15 @@ export function inPlaceFrame(
   return frameMethod === null || method === frameMethod
 }
 
-/** A georeference's origin as the `GeoPose` a world carries as its origin: a position, its accuracy, and no heading (a GeoPose's is a phone's). */
+/**
+ * A georeference's origin as the `GeoPose` a world carries as its origin: a position, its accuracy, and no heading (a GeoPose's is
+ * a phone's). A `GeoPose` has nowhere to name a datum, so its `altitudeM` here is the ellipsoidal height or null, never a geoid one.
+ */
 export function georeferenceOriginAsGeoPose(georef: ProjectGeoreference): GeoPose {
   return {
     lat: georef.origin.lat,
     lng: georef.origin.lng,
-    altitudeM: georef.origin.altitudeM,
+    altitudeM: ellipsoidalHeightM(georef),
     bearing: null,
     accuracyM: georef.origin.accuracyM,
     fixedAt: georef.registeredAt,
@@ -756,7 +877,10 @@ export interface GeoPoseExport {
     /** One standard deviation of the heading, degrees. */
     bearingDeg1sigma: number
     source: GeoreferenceSource
-    /** `'ellipsoid'`: `h` is the origin's ellipsoidal height. `'nominal'`: no height is known, `h` is 0 and means nothing. */
+    /**
+     * Whether an ellipsoidal height exists. `'ellipsoid'`: `h` is the origin's height above the WGS-84 ellipsoid. `'nominal'`:
+     * the record has no ellipsoidal height (no height at all, or only one above a geoid), `h` is 0 and means nothing.
+     */
     hSource: 'ellipsoid' | 'nominal'
     /** Whether a person confirmed the registration. */
     confirmed: boolean
@@ -782,8 +906,8 @@ export function wrapLongitudeDeg(lng: number): number {
  * The object frame is the Place frame turned so that X is the Place's +X, Y its -Z and Z its +Y: with the Place's +Z at
  * true bearing `b`, that is yaw `psi = 180 - b` degrees counter-clockwise from east, pitch 0, roll 0, and the quaternion
  * is `(0, 0, sin(psi/2), cos(psi/2))`. `b = 180` is the identity, `b = 90` is (0, 0, 0.7071, 0.7071), `b = 0` is (0, 0, 1, 0).
- * `h` is the ellipsoidal height when the record has one and 0 when it has none, flagged `'nominal'` in `meta`: an MSL
- * altitude is never exported as `h`. The Basic-Quaternion class is used because its rotation is unambiguous (the YPR sign
+ * `h` is the ellipsoidal height when the record has one and 0 when it has none, flagged `'nominal'` in `meta`: an MSL or
+ * other orthometric height is never exported as `h`. The Basic-Quaternion class is used because its rotation is unambiguous (the YPR sign
  * is not stated in the normative text R6 read), and the community's reading of GeoPose agrees on the sign (yaw 90 is
  * (0, 0, 0.7071, 0.7071)).
  *
@@ -791,13 +915,13 @@ export function wrapLongitudeDeg(lng: number): number {
  */
 export function toGeoPoseBasicQuaternion(georef: ProjectGeoreference): GeoPoseExport {
   const psi = (180 - georef.bearingDeg) * DEG_TO_RAD
-  const hasHeight = georef.origin.altitudeM !== null && georef.heightDatum === 'ellipsoid'
+  const h = ellipsoidalHeightM(georef)
   return {
     geopose: {
       position: {
         lat: georef.origin.lat,
         lon: wrapLongitudeDeg(georef.origin.lng),
-        h: hasHeight ? georef.origin.altitudeM as number : 0,
+        h: h ?? 0,
       },
       quaternion: { x: 0, y: 0, z: Math.sin(psi / 2), w: Math.cos(psi / 2) },
     },
@@ -805,7 +929,7 @@ export function toGeoPoseBasicQuaternion(georef: ProjectGeoreference): GeoPoseEx
       horizontalM68: georef.origin.accuracyM,
       bearingDeg1sigma: georef.bearingAccuracyDeg,
       source: georef.source,
-      hSource: hasHeight ? 'ellipsoid' : 'nominal',
+      hSource: h === null ? 'nominal' : 'ellipsoid',
       confirmed: isConfirmedGeoreference(georef),
       objectFrame: GEOPOSE_OBJECT_FRAME,
     },
@@ -817,8 +941,12 @@ export function toGeoPoseBasicQuaternion(georef: ProjectGeoreference): GeoPoseEx
 /** What a glTF's scene extras and a Companion Memory event say about where the Place is: the same block in both. */
 export interface GeoreferenceBlock {
   crs: 'WGS84'
+  /** `altitudeM` is the height above the WGS-84 ellipsoid, or null: never a height above anything else. */
   origin: { lat: number; lng: number; altitudeM: number | null }
-  heightDatum: 'ellipsoid' | 'unknown'
+  /** `'ellipsoid'` exactly when `origin.altitudeM` is a number; `'orthometric'` exactly when `orthometricHeight` is not null. */
+  heightDatum: GeoreferenceHeightDatum
+  /** The origin's height above a named geoid model, or null, written explicitly. Not an ellipsoidal height. */
+  orthometricHeight: GeoreferenceOrthometricHeight | null
   /** TRUE bearing of the Place frame's +Z axis, degrees clockwise from true north. */
   bearingDeg: number
   /** What `bearingDeg` is the bearing of, and what the scene's axes are, in words. */
@@ -834,7 +962,9 @@ export interface GeoreferenceBlock {
 /** The sentence every block carries so a consumer reads the bearing and the axes as they are. */
 export const GEOREFERENCE_CONVENTION =
   'bearingDeg is the true bearing (degrees clockwise from true north) of the Place frame +Z axis; '
-  + 'scene axes: x east, y up, z south (scene = east, up, -north); the scene origin is the origin point'
+  + 'scene axes: x east, y up, z south (scene = east, up, -north); the scene origin is the origin point; '
+  + 'origin.altitudeM is its height in metres above the WGS-84 ellipsoid, or null when none is known; '
+  + 'orthometricHeight, when not null, is its height above the named geoid model and is not an ellipsoidal height'
 
 /**
  * The block an export carries for a Place's georeference, or `null`, written explicitly: a Place with no georeference
@@ -843,10 +973,12 @@ export const GEOREFERENCE_CONVENTION =
  */
 export function georeferenceBlock(georef: ProjectGeoreference | null | undefined, georefVersion: number): GeoreferenceBlock | null {
   if (!georef) return null
+  const height = georeferenceHeight(georef)
   return {
     crs: 'WGS84',
-    origin: { lat: georef.origin.lat, lng: georef.origin.lng, altitudeM: georef.origin.altitudeM },
-    heightDatum: georef.heightDatum,
+    origin: { lat: georef.origin.lat, lng: georef.origin.lng, altitudeM: ellipsoidalHeightM(georef) },
+    heightDatum: height?.datum ?? 'unknown',
+    orthometricHeight: height?.datum === 'orthometric' ? { heightM: height.heightM, geoidModel: height.geoidModel } : null,
     bearingDeg: georef.bearingDeg,
     convention: GEOREFERENCE_CONVENTION,
     accuracy: { positionM: georef.origin.accuracyM, bearingDeg: georef.bearingAccuracyDeg },
@@ -1100,8 +1232,10 @@ export function declinationRecord(lat: number, lng: number, date: Date): { deg: 
 export interface GeoreferenceInput {
   lat: number
   lng: number
-  /** Ellipsoidal height, or null. Never a phone's `coords.altitude`. */
+  /** Height above the WGS-84 ellipsoid, or null. Never a phone's `coords.altitude`. */
   altitudeM?: number | null
+  /** Height above a named geoid model, or null. A record takes one height or the other: both is refused by the validator. */
+  orthometricHeight?: GeoreferenceOrthometricHeight | null
   originAccuracyM: number
   bearingDeg: number
   bearingAccuracyDeg: number
@@ -1117,16 +1251,19 @@ export interface GeoreferenceInput {
 }
 
 /**
- * A georeference from what a writer holds. The bearing is folded into [0, 360), a null height is unknown and a number is
- * ellipsoidal, and `confirmedAt` is set only when `confirmed` is true: a seed is never confirmed by being built. Not
+ * A georeference from what a writer holds. The bearing is folded into [0, 360), the datum follows from which height was
+ * given (`altitudeM` ellipsoidal, `orthometricHeight` orthometric, neither unknown), and `confirmedAt` is set only when `confirmed` is true: a seed is never confirmed by being built. Not
  * validated: `validateGeoreference` is what decides whether it may be stored.
  */
 export function buildGeoreference(input: GeoreferenceInput): ProjectGeoreference {
   const altitudeM = typeof input.altitudeM === 'number' ? input.altitudeM : null
+  const orthometric = input.orthometricHeight ?? null
   const at = input.now.toISOString()
   return {
     origin: { lat: input.lat, lng: input.lng, altitudeM, accuracyM: input.originAccuracyM },
-    heightDatum: altitudeM === null ? 'unknown' : 'ellipsoid',
+    // Both heights at once leaves 'ellipsoid' beside an orthometricHeight, which `validateGeoreference` refuses: nothing is dropped silently.
+    heightDatum: altitudeM !== null ? 'ellipsoid' : orthometric ? 'orthometric' : 'unknown',
+    ...(orthometric ? { orthometricHeight: { heightM: orthometric.heightM, geoidModel: orthometric.geoidModel } } : {}),
     // A bearing already in range is stored as it was given: folding it through `+ 360` would put float noise on a number a person typed.
     bearingDeg: input.bearingDeg >= 0 && input.bearingDeg < 360 ? input.bearingDeg : normaliseBearingDeg(input.bearingDeg),
     bearingAccuracyDeg: input.bearingAccuracyDeg,

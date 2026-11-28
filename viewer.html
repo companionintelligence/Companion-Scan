@@ -620,7 +620,7 @@
       .georef-body .catalogue-field .ci-input { min-height:34px; }
       .georef-body [hidden] { display:none; }
       #georef-claim { color:var(--ci-paper); }
-      #georef-earlier-frame, #georef-replaces-confirmed, #georef-old-scans { color:#ffb74d; }
+      #georef-earlier-frame, #georef-replaces-confirmed, #georef-old-scans, #georef-height-note { color:#ffb74d; }
       #georef-message[data-tone="error"] { color:#ff8a80; }
       .georef-actions { display:grid; gap:6px; }
       /* The mirrored-placement flag of an older world, beside the location readout */
@@ -2769,6 +2769,12 @@
                   <div id="georef-heading-help" class="layer-meta">Which way the Place's forward axis points: from its first marker toward its second.</div>
                   <label class="catalogue-field"><span>Location accuracy, metres</span><input class="ci-input" id="georef-origin-accuracy" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Heading accuracy, degrees</span><input class="ci-input" id="georef-heading-accuracy" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
+                  <label class="catalogue-field"><span>Height, metres (optional)</span><input class="ci-input" id="georef-height" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-describedby="georef-height-help" /></label>
+                  <div id="georef-height-help" class="layer-meta">The floor's height at the first marker. A phone's GPS altitude does not say what it is measured from, so do not copy one here.</div>
+                  <label class="catalogue-field"><span>Height measured from</span><select class="ci-select" id="georef-height-datum"><option value="">No height</option><option value="ellipsoid">WGS 84 ellipsoid</option><option value="orthometric">Geoid (orthometric height)</option></select></label>
+                  <label class="catalogue-field" id="georef-geoid-field" hidden><span>Geoid model</span><input class="ci-input" id="georef-geoid-model" type="text" list="georef-geoid-models" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
+                  <datalist id="georef-geoid-models"><option value="EGM2008"></option><option value="EGM96"></option><option value="GEOID18"></option><option value="OSGM15"></option></datalist>
+                  <div id="georef-height-note" class="layer-meta" aria-live="polite" hidden></div>
                   <div id="georef-claim" class="layer-meta" aria-live="polite"></div>
                   <button id="georef-estimate" class="job-btn" type="button" disabled>No scans have a compass estimate yet</button>
                   <div id="georef-estimate-note" class="layer-meta" hidden></div>

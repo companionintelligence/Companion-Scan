@@ -163,7 +163,7 @@ test('validateGeoreference: the field list and the source list say what the type
   // The compile-time checks are in georef.ts; this is the run-time face of them, so a removed field fails here by name.
   assertEquals(Object.keys(GEOREFERENCE_FIELDS).sort(), [
     'anchorRef', 'bearingAccuracyDeg', 'bearingDeg', 'confirmedAt', 'convention', 'datum', 'declination', 'heightDatum', 'origin',
-    'registeredAt', 'seed', 'source',
+    'orthometricHeight', 'registeredAt', 'seed', 'source',
   ])
   assertEquals([...GEOREFERENCE_SOURCES].sort(), Object.keys(ACCURACY_FLOORS).sort(), 'every source has a floor')
   for (const field of Object.keys(mapClick())) assert(Object.hasOwn(GEOREFERENCE_FIELDS, field), field)
@@ -688,6 +688,7 @@ test('georeferenceBlock and georeferenceOriginAsGeoPose: the record as an export
     crs: 'WGS84',
     origin: { lat: 51.5007, lng: -0.1246, altitudeM: 11 },
     heightDatum: 'ellipsoid',
+    orthometricHeight: null,
     bearingDeg: 30,
     convention: block.convention,
     accuracy: { positionM: 3.5, bearingDeg: 1 },

@@ -1,6 +1,7 @@
 /**
- * The Place location and heading panel in the editor: latitude, longitude and heading as numbers, the accuracy each claims, "Use
- * compass estimate from N scans", and Save or Confirm through `PUT /projects/:id/georeference`.
+ * The Place location and heading panel in the editor: latitude, longitude and heading as numbers with the accuracy they claim, an
+ * optional height with what it is measured from, "Use compass estimate from N scans", and Save or Confirm through
+ * `PUT /projects/:id/georeference`.
  *
  * The markup is in viewer.html (`#georeference-section`); this file is the events and the requests, and every decision and every
  * sentence is in ./georeference-form.ts, where a test can reach it. The map registration editor (WP-13) will write the same record
@@ -28,7 +29,9 @@ import {
   estimateText,
   type FormState,
   type FormValues,
+  heightNote,
   isEarlierFrame,
+  isHeightField,
   NO_ESTIMATE_LABEL,
   OLD_SCANS_TEXT,
   REPLACES_CONFIRMED_TEXT,
@@ -66,6 +69,9 @@ const FIELDS: Array<[keyof FormValues, string]> = [
   ['heading', 'georef-heading'],
   ['originAccuracyM', 'georef-origin-accuracy'],
   ['headingAccuracyDeg', 'georef-heading-accuracy'],
+  ['height', 'georef-height'],
+  ['heightDatum', 'georef-height-datum'],
+  ['geoidModel', 'georef-geoid-model'],
 ]
 
 function byId<T extends HTMLElement>(id: string): T | null {
@@ -76,7 +82,9 @@ function byId<T extends HTMLElement>(id: string): T | null {
 export function mountLocationPanel(host: LocationPanelHost): LocationPanel | null {
   const section = byId<HTMLDetailsElement>('georeference-section')
   if (!section) return null
-  const inputs = Object.fromEntries(FIELDS.map(([key, id]) => [key, byId<HTMLInputElement>(id)])) as Record<keyof FormValues, HTMLInputElement | null>
+  const inputs = Object.fromEntries(FIELDS.map(([key, id]) => [key, byId<HTMLInputElement | HTMLSelectElement>(id)])) as Record<keyof FormValues, HTMLInputElement | HTMLSelectElement | null>
+  const geoidField = byId('georef-geoid-field')
+  const heightNoteLine = byId('georef-height-note')
   const status = byId('georef-status')
   const claim = byId('georef-claim')
   const estimateButton = byId<HTMLButtonElement>('georef-estimate')
@@ -88,6 +96,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   const replacesConfirmed = byId('georef-replaces-confirmed')
   const oldScans = byId('georef-old-scans')
   if (!status || !claim || !estimateButton || !estimateNote || !saveButton || !confirmButton || !message || !earlierFrame || !replacesConfirmed || !oldScans) return null
+  if (!geoidField || !heightNoteLine) return null
 
   let place: Project | null = null
   let state: FormState = { values: startingValues(), seed: null }
@@ -110,12 +119,20 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     message.dataset['tone'] = tone
   }
 
+  /** The geoid model field, which only a geoid height has, and the line under the height. */
+  const renderHeight = () => {
+    geoidField.hidden = state.values.heightDatum !== 'orthometric'
+    heightNoteLine.textContent = heightNote(state, place?.georeference)
+    heightNoteLine.hidden = heightNoteLine.textContent === ''
+  }
+
   /** Writes the state into the fields and the lines that follow from it. */
   const render = () => {
     for (const [key] of FIELDS) {
       const input = inputs[key]
       if (input && input.value !== state.values[key]) input.value = state.values[key]
     }
+    renderHeight()
     claim.textContent = claimText(state)
     status.textContent = savedStatusText(place?.georeference)
     earlierFrame.textContent = place && isEarlierFrame(place) ? EARLIER_FRAME_TEXT : ''
@@ -227,7 +244,8 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   for (const [key] of FIELDS) {
     inputs[key]?.addEventListener('input', () => {
       dirty = true
-      state = { ...state, values: { ...state.values, [key]: inputs[key]!.value } }
+      state = { ...state, values: { ...state.values, [key]: inputs[key]!.value }, ...(isHeightField(key) ? { heightTouched: true } : {}) }
+      renderHeight()
       claim.textContent = claimText(state)
       replacesConfirmed.hidden = !(state.seed !== null && isConfirmedGeoreference(place?.georeference))
     })
@@ -237,7 +255,8 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     const next = applyEstimate(state.values, estimate)
     if (!next) return
     dirty = true
-    state = next
+    // The estimate has no height: what the person typed there stays theirs.
+    state = { ...next, ...(state.heightTouched ? { heightTouched: true } : {}) }
     render()
     say('Filled from the compass estimate. Nothing is saved until you save.')
   })
