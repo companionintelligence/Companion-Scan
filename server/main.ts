@@ -274,6 +274,7 @@ import { runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote,
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
+import { registerCaptureReviewRoute } from './capture/capture_review_route.ts'
 import type { EvictedScan } from './world/scan_carry.ts'
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
@@ -1056,6 +1057,9 @@ app.get('/scans/:filename/manifest', async (c) => {
     return c.json({ error: 'No manifest — scan not optimized yet' }, 404)
   }
 })
+
+// GET /scans/:filename/capture-review, read-only. Registered before /scans/:base/:frame, which would answer it with a 404.
+registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, safeScanName, isDerivedScanFile })
 
 app.post('/scans/:filename/optimize', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
