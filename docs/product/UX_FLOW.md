@@ -338,12 +338,13 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - LingBot-Map clouds have no recovered scale;
   - a splat cannot be clicked;
   - the splat renderer's quad at the origin can be.
-- **Area and angles** (`#btn-measure-area`, `src/viewer/measure-area-tool.ts`). Never on together with Measure.
-  - Click the corners in order, then click point 1 again, press Enter or use **Close shape**. Backspace takes a point back; Escape clears, then leaves.
+- **Area and angles** (`#btn-measure-area`, `src/viewer/measure-area-tool.ts`). Never on together with Measure (`tests/unit/node/measure_area_tool.test.ts`).
+  - Click the corners in order, then click point 1 again, press Enter or use **Close shape**. Backspace takes a point back; Escape clears, then leaves (`tests/unit/node/measure_area_tool.test.ts`).
   - The panel gives area, perimeter, each edge and interior angle, and how far the points are from their best-fit plane (`tests/unit/node/measure_area.test.ts`).
   - An outline that crosses itself, lies on one line or repeats a point gets no area and says why (same test).
   - "m" appears only when every point is on a scan that records a metre unit. Otherwise it reads "units" with the reason, so it can differ from Measure on the same scan (`tests/unit/node/measure_area_tool.test.ts`).
-  - Hidden things, both tools' overlays, the gizmo and the splat renderer's quad are not picked; a splat still cannot be (same test).
+  - A point on an object moved or resized in the editor, saved or not, reads "units" too (same test).
+  - Hidden things, both tools' overlays, the gizmo, the splat renderer's quad, the placed-object markers, the alignment check preview and the RGB frames are not picked; a splat still cannot be (same test).
   - When the Floor plan section has loaded a plan, its room areas are listed, read only (`tests/mock-measure-area.spec.ts`).
 
 **How placement works (verified):**
