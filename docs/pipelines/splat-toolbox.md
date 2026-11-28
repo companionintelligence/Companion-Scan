@@ -290,9 +290,12 @@ tests `tests/unit/node/wp-splat-load-policy.test.ts`):
   `over-splat-budget`, `size-unknown`) in the layer's `refused`. When another
   artifact was requested and failed, the thrown `SplatLoadError` carries the
   list.
-- **Open:** the Splat Toolbox (`src/viewer/viewer.ts`) does not read `refused`.
-  When every artifact is refused it still reports the splat as ready, counts it
-  as View content and offers the download, while nothing is drawn.
+- When every artifact is refused, nothing is drawn and the Splat Toolbox says
+  so: the file, its byte or gaussian count against the limit, and how to get a
+  smaller one. It does not report the splat as ready, count it as View content
+  or offer a download, and there is no "load anyway"
+  (`tests/mock-splat-refused.spec.ts`). The refusal is not cached, so the next
+  selection reads the manifests again.
 - At SH degree 2, the trainer default, a raw `.splat.ply` of more than about
   640,000 gaussians is over the phone byte limit (at the default 1M cap it is
   estimated at 164 MB). A phone draws nothing for such a scan unless

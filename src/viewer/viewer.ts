@@ -23,7 +23,7 @@ import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatAlignmentStatus, type ScanSplatLayer } from './splat-layer'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer } from './splat-layer'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
   placementVerdictForRead,
@@ -2850,10 +2850,11 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   // flight makes the result belong to the Place that was left.
   const gen = worldGen
   // One reset for every exit below. These elements are reused across scan
-  // selections, so an alignment tooltip left over from the previous scan would
-  // describe a splat that is no longer on screen; only the success branch
-  // writes it back.
+  // selections, so an alignment tooltip or a download link left over from the
+  // previous scan would describe a splat that is no longer on screen; only the
+  // success branch writes them back.
   stats.title = ''
+  setSplatDownloadLink(null)
   const scan = world?.scans.find(s => s.scanId === scanId)
   if (!scan) {
     status.textContent = 'Select a scan to see its trained Gaussian splat.'
@@ -2883,14 +2884,18 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       // the 4D person row can only drive a sequence that was attached below (F-19).
       if (fetched) {
         layer = fetched
-        scanSplatLayers.set(scanId, layer)
+        // A refused splat is not cached: there is no mesh to keep, and the next selection asks again, by when
+        // splat-finish or a retrain may have written one that fits.
+        if (!isSplatRefused(layer)) scanSplatLayers.set(scanId, layer)
         if (layer.loaded) layer.loaded.mesh.visible = scanSplatVisible
       }
     } catch (e) {
       if (gen !== worldGen) return
       console.error('[viewer] splat layer fetch failed:', e)
       status.textContent = `Failed to load trained splat: ${e instanceof Error ? e.message : String(e)}`
-      stats.textContent = ''
+      stats.textContent = e instanceof SplatLoadError
+        ? `Also not requested — ${e.refused.map(describeSplatRefusal).join('; ')}.`
+        : ''
       return
     }
   }
@@ -2920,7 +2925,9 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       const missing = fourD.missingFrames > 0 ? ` · ${fourD.missingFrames} frame(s) missing` : ''
       status.textContent =
         `4D person ready — ${fourD.frameCount} frames at ${fourD.fps}fps (${fourD.durationSec.toFixed(1)}s)${missing}.`
-      stats.textContent = globalLayerVisible.splat4d ? '' : 'Turn on 4D person under Scene layers to play it.'
+      const hint = globalLayerVisible.splat4d ? '' : 'Turn on 4D person under Scene layers to play it.'
+      const notShown = layer && isSplatRefused(layer) ? formatSplatRefusal(layer.refused).status : ''
+      stats.textContent = [hint, notShown].filter(Boolean).join(' ')
       return
     }
   } catch (e) {
@@ -2936,7 +2943,13 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   }
 
   const m = layer.manifest
-  if (m.status === 'ok') {
+  if (isSplatRefused(layer)) {
+    // The run is 'ok' but nothing is drawn: no "ready", and no download link (the reset above hid it).
+    const refusal = formatSplatRefusal(layer.refused)
+    status.textContent = refusal.status
+    stats.textContent = refusal.detail
+    if (toggle) toggle.checked = false
+  } else if (m.status === 'ok') {
     const sourceNote = layer.loadedSource === 'sog'
       ? ' (web-optimized .sog)'
       : layer.loadedSource === 'compressed-ply'
@@ -4708,7 +4721,7 @@ function viewFacts(): ViewLayerFacts {
     withContent[type] = layerHasContent(type, content)
     if ((content.frames?.unreadable ?? 0) > 0) unreadableTypes[type] = true
   }
-  withContent.splat = scanSplatLayers.size > 0
+  withContent.splat = [...scanSplatLayers.values()].some(layer => layer.loaded)
 
   // A scan that has not finished loading is "loading", not "empty", for any layer its manifest says it carries.
   // A failed load is not loading: its scan row says what went wrong.

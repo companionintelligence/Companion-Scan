@@ -450,6 +450,67 @@ export function formatAlignmentStatus(alignment: SplatAlignment | undefined): st
 }
 
 /**
+ * True when the load policy requested none of the artifacts: the training run is 'ok' and nothing is on screen. A
+ * caller must not read `manifest.status` alone as "the splat is drawn".
+ */
+export function isSplatRefused(layer: ScanSplatLayer): layer is ScanSplatLayer & { refused: SplatRefusal[] } {
+  return !layer.loaded && (layer.refused?.length ?? 0) > 0
+}
+
+const SPLAT_SOURCE_NAMES: Record<SplatLayerSource, string> = {
+  sog: '.sog',
+  'compressed-ply': 'compressed .ply',
+  ply: 'raw .ply',
+}
+
+/** One refused artifact: which file, and the number that decided it against the budget. */
+export function describeSplatRefusal(refusal: SplatRefusal): string {
+  const name = SPLAT_SOURCE_NAMES[refusal.source]
+  // The 'phone' class is every coarse primary pointer, tablets included.
+  const where = refusal.deviceClass === 'phone' ? 'on phones and tablets' : 'on desktops'
+  switch (refusal.reason) {
+    case 'over-splat-budget':
+      return `${name}: ${refusal.splats?.toLocaleString()} gaussians, over the ${refusal.maxSplats.toLocaleString()} limit ${where}`
+    case 'over-byte-budget':
+      return `${name}: ${refusal.bytesEstimated ? 'about ' : ''}${formatBytes(refusal.bytes)}, over the ${formatBytes(refusal.maxBytes)} limit ${where}`
+    case 'size-unknown':
+      return `${name}: size not recorded, so it cannot be checked against the ${formatBytes(refusal.maxBytes)} limit ${where}`
+  }
+}
+
+/** What would get a splat under the budget. There is no "load anyway": an oversized splat can take the tab down. */
+function smallerSplatAdvice(refused: readonly SplatRefusal[]): string {
+  const overSplats = refused.find((r) => r.reason === 'over-splat-budget')
+  let advice: string
+  if (overSplats) {
+    advice = 'Compressing keeps the gaussian count. For a smaller splat, set BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for ' +
+      `Spirula) on the server to ${overSplats.maxSplats.toLocaleString()} or fewer, then run “Train splat” again.`
+  } else if (refused.some((r) => r.source !== 'ply')) {
+    advice = 'It is already compressed. For a smaller splat, lower BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for Spirula) on ' +
+      'the server, then run “Train splat” again.'
+  } else {
+    advice = 'For a smaller file, run “Splat finish (compress)” from the Processing Queue.'
+  }
+  const desktopWouldTake = refused.some((r) => r.deviceClass === 'phone' && !checkSplatBudget(r.source, r, 'desktop'))
+  return desktopWouldTake ? `${advice} A desktop browser has a higher limit.` : advice
+}
+
+/**
+ * The two lines for a splat the load policy refused: `status` says it is not shown and why, `detail` lists the other
+ * refused files and how to get one that fits. `refused` is in load-preference order, so its first entry is the file
+ * that would have been drawn.
+ */
+export function formatSplatRefusal(refused: readonly SplatRefusal[]): { status: string; detail: string } {
+  const [first, ...others] = refused
+  if (!first) return { status: '', detail: '' }
+  const also = others.length > 0 ? `Also not requested — ${others.map(describeSplatRefusal).join('; ')}. ` : ''
+  return {
+    status: `Trained splat not shown — ${describeSplatRefusal(first)}.`,
+    detail: `${also}${smallerSplatAdvice(refused)}`,
+  }
+}
+
+/**
  * Fetch a scan's splat-train manifest and, when it succeeded, load the trained
  * splat into a SplatMesh. Returns null when the scan has no manifest yet (the
  * splat-train job hasn't run). The caller decides where to attach the mesh.

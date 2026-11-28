@@ -14,7 +14,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fetchScanSplatLayer, SplatLoadError, type SplatLoadPolicy } from '../../../src/viewer/splat-layer.ts'
+import {
+  fetchScanSplatLayer,
+  formatSplatRefusal,
+  isSplatRefused,
+  SplatLoadError,
+  type SplatLoadPolicy,
+} from '../../../src/viewer/splat-layer.ts'
 import {
   detectSplatDeviceClass,
   estimateRawPlyBytes,
@@ -342,3 +348,65 @@ test('with no policy passed, as the editor calls it, the pointer decides', async
   const layer = await fetchScanSplatLayer(SCAN, fetcherFor(train, 404))
   assert.equal(layer?.refused?.[0]?.deviceClass, 'phone')
 })
+
+// ─── What the editor says about a refusal ────────────────────────────────────
+
+async function refusalFor(deviceClass: SplatDeviceClass, train: object, finish: object | number) {
+  const { run, requested } = await fetchLayer(deviceClass, train, finish)
+  const layer = await run()
+  assert.deepEqual(requested, [])
+  assert.ok(layer && isSplatRefused(layer), 'an ok run with every file refused is not a drawn splat')
+  assert.equal(layer.manifest.status, 'ok')
+  return formatSplatRefusal(layer.refused)
+}
+
+test('a loaded splat is not read as refused, even when a heavier or lighter file was', async () => {
+  const { run } = await fetchLayer('phone', trainManifest(), finishManifest({ sogBytes: 200 * MIB }))
+  const layer = await run()
+  assert.equal(layer?.loadedSource, 'compressed-ply')
+  assert.equal(layer?.refused?.length, 1)
+  assert.equal(isSplatRefused(layer!), false)
+})
+
+test('a run that was skipped is not read as refused', async () => {
+  const { run } = await fetchLayer('phone', { status: 'skipped' }, 404)
+  assert.equal(isSplatRefused((await run())!), false)
+})
+
+test('over the gaussian budget: the count and the limit, and compressing is not offered as the cure', async () => {
+  const splats = SPLAT_BUDGETS.desktop.maxSplats + 1_000_000
+  const said = await refusalFor('desktop', trainManifest({ gaussianCount: splats }), finishManifest())
+  assert.equal(
+    said.status,
+    `Trained splat not shown — .sog: ${splats.toLocaleString()} gaussians, over the ` +
+      `${SPLAT_BUDGETS.desktop.maxSplats.toLocaleString()} limit on desktops.`,
+  )
+  assert.match(said.detail, /Also not requested — compressed \.ply: .*; raw \.ply: /)
+  assert.match(said.detail, /Compressing keeps the gaussian count/)
+  assert.match(said.detail, /BRUSH_MAX_SPLATS/)
+  assert.doesNotMatch(said.detail, /Splat finish|desktop browser|ready/)
+})
+
+test('over the byte budget after finish: each file with its size against the limit', async () => {
+  const said = await refusalFor('phone', trainManifest(), finishManifest({
+    sogBytes: 150 * MIB,
+    compressedBytes: 300 * MIB,
+  }))
+  assert.equal(said.status, 'Trained splat not shown — .sog: 150.0 MB, over the 100.0 MB limit on phones and tablets.')
+  assert.match(said.detail, /compressed \.ply: 300\.0 MB, over the 100\.0 MB limit/)
+  assert.match(said.detail, /already compressed.*run “Train splat” again/)
+  assert.match(said.detail, /A desktop browser has a higher limit\./)
+})
+
+test('a raw-only splat over the byte budget: the size is marked as an estimate, and finish is the way out', async () => {
+  const said = await refusalFor('phone', trainManifest({ gaussianCount: 1_000_000 }), 404)
+  assert.match(said.status, /raw \.ply: about \d+\.\d MB, over the 100\.0 MB limit on phones and tablets/)
+  assert.match(said.detail, /run “Splat finish \(compress\)” from the Processing Queue/)
+})
+
+test('a raw-only splat of unrecorded size says the size is not recorded', async () => {
+  const said = await refusalFor('phone', { status: 'ok' }, 404)
+  assert.match(said.status, /raw \.ply: size not recorded, so it cannot be checked against the 100\.0 MB limit/)
+  assert.match(said.detail, /Splat finish/)
+})
+
