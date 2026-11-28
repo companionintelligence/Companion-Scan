@@ -207,6 +207,7 @@ async function runWith(
         argUnits = args[args.indexOf('--units') + 1]
         await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify({ areaM2: 12, walls: [{}], rooms: [{}] }))
         await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        await fs.writeFile(args[args.indexOf('--out-dxf') + 1]!, '  0\nEOF\n')
         return { code: 0, stderr: '' }
       },
     })

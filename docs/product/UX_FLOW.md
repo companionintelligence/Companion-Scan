@@ -420,7 +420,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - the panel shows the selected scan's latest SenseNova job: queued, running, failed, skipped (with the runtime hint), or completed with its result and the names of its output files;
   - the files stay on the server, which has no route to open them from the editor yet.
 - **Floor plan** (Layers, `#floor-plan-section`): the selected scan's plan from its LingBot-Map points.
-  - `#btn-floor-plan` "Generate floor plan", and "Download SVG" and "Download JSON" once there is a plan;
+  - `#btn-floor-plan` "Generate floor plan", and "Download SVG" and "Download JSON" once there is a plan, with "Download DXF" when the plan has one (`tests/mock-floor-plan.spec.ts`);
   - the walls, rooms, area and ceiling height, in the point cloud's own units, and the drawing as a preview;
   - a skip says why and what fixes it (no LingBot-Map cloud yet, no numpy), and a read that fails says the answer is not known.
 - **Placed objects** (Layers): what panoptic-lift placed in the scan, with firm and unsure markers.
@@ -444,7 +444,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 | `semantic-pass` | ⚠ | `semantic-report`; job list only |
 | `depth-reconstruct` | ⚠ | `depth-plan`; job list only |
 | `lingbot-map-reconstruct` | ✅ | `lingbot-map.manifest.json` + `.point-cloud.ply` + `.poses.json` + `.lingbot.glb`; **Layers → LingBot-Map** |
-| `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, two downloads) |
+| `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + `.dxf` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, three downloads) |
 | `splat-train` | ✅ | `.splat.ply` (+ `.compressed.ply` + manifest); **Splat tools**: "Trained splat ready — N gaussians", toggle, Download .ply |
 | `splat-detect` | ✅ | `.interactions.json` (+ manifest); **Splat tools → Detect objects**; 3D boxes and their captions in the viewport |
 | `splat-finish` | ✅ | `.sog` + `.compressed.ply` (+ manifest); auto-chains after `splat-train` unless `SPLAT_FINISH_AUTO=0`; Download .sog |

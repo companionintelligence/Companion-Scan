@@ -1107,6 +1107,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.panoptic-lift.manifest.json  panoptic-lift run index (counts + why)
 //   <base>.floor-plan.json              floor-plan's derived 2D plan: walls, rooms, area (server/floor_plan.ts)
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
+//   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
@@ -1124,6 +1125,8 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
   // Opened as a page in its own right when a person follows the Download link, so it is served with a policy that lets
   // it draw and run nothing (FLOOR_PLAN_SVG_HEADERS). The worker writes only numbers and fixed text into it.
   { suffix: '.floor-plan.svg', mime: 'image/svg+xml' },
+  // Served under the same headers as the drawing above.
+  { suffix: '.floor-plan.dxf', mime: 'image/vnd.dxf' },
   { suffix: '.interactions.json', mime: 'application/json' },
   { suffix: '.4d-capture.manifest.json', mime: 'application/json' },
   // What the editor's panoptic layer reads (src/viewer/panoptic-layer.ts). Unserved until wave 14, so the layer read
@@ -1146,7 +1149,7 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.manifest\\.json)}', async (c) => {
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json)}', async (c) => {
   const filename = c.req.param('filename')
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)
@@ -1160,7 +1163,7 @@ app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.m
         'Content-Type': entry.mime,
         ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
         'Cache-Control': 'private, max-age=300',
-        ...(entry.mime === 'image/svg+xml' ? FLOOR_PLAN_SVG_HEADERS : {}),
+        ...(entry.mime === 'image/svg+xml' || entry.mime === 'image/vnd.dxf' ? FLOOR_PLAN_SVG_HEADERS : {}),
       },
     })
   } catch {
@@ -4817,6 +4820,7 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
             disclaimer: result.manifest.disclaimer ?? null,
             units: result.manifest.units ?? null,
             svgUrl: `/scans/${encodeURIComponent(`${base}.floor-plan.svg`)}`,
+            dxfUrl: `/scans/${encodeURIComponent(`${base}.floor-plan.dxf`)}`,
             manifestUrl: `/scans/${encodeURIComponent(manifestName)}`,
           },
         })
@@ -6165,7 +6169,7 @@ function jobResultFor(job: WorldJob): string {
     case 'panoptic-lift':
       return 'Panoptic object segments were placed in the room by casting each one against the scan point cloud. A segment whose depth could not be recovered is recorded as unplaced rather than guessed.'
     case 'floor-plan':
-      return 'Floor plan drawn from the LingBot-Map point cloud, fitted to the capture\'s AR poses for its scale and which way is up. The .floor-plan.json and .svg sidecars carry the walls, the room outline and its area: derived, not survey-grade, and in metres only when the capture\'s AR runtime measured in metres (the manifest\'s units say which).'
+      return 'Floor plan drawn from the LingBot-Map point cloud, fitted to the capture\'s AR poses for its scale and which way is up. The .floor-plan.json, .svg and .dxf sidecars carry the walls and the room outline, and the JSON its area: derived, not survey-grade, and in metres only when the capture\'s AR runtime measured in metres (the manifest\'s units say which).'
     case 'person-4d-reconstruct':
       return 'Person reconstructed in 4D. The .4d/ sequence is available as a splat4d layer on the scan.'
     case 'thing-interactive-asset':

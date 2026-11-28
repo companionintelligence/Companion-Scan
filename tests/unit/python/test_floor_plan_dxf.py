@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""Unit tests for the DXF writer in scripts/floor_plan_worker.py.
+
+    python3 -I -B -m unittest discover -s tests/unit/python -p test_floor_plan_dxf.py
+
+Each drawing is parsed back from its text: the sections and the layer table, the entities on each layer and how many,
+their coordinates against the plan's own, what the text says about units, and that the DXF and the SVG of one plan are
+the same way up. The writer uses the standard library only, so those tests run without numpy (an empty module stands
+in for the import at the top of the worker). The one run of the whole worker, from a point cloud to the four files,
+needs numpy and is skipped without it.
+"""
+import importlib.util
+import json
+import math
+import random
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+WORKER = Path(__file__).resolve().parents[3] / "scripts" / "floor_plan_worker.py"
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None
+LAYERS = ["0", "WALLS", "ROOMS", "DIMENSIONS", "NOTES"]
+
+
+def load_worker():
+    stand_in = not HAS_NUMPY and "numpy" not in sys.modules
+    if stand_in:
+        sys.modules["numpy"] = types.ModuleType("numpy")
+    try:
+        spec = importlib.util.spec_from_file_location("floor_plan_worker", WORKER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        if stand_in:
+            del sys.modules["numpy"]
+
+
+worker = load_worker()
+
+
+# ── A small DXF reader ────────────────────────────────────────────────────────
+
+def read_pairs(text):
+    """A DXF's (group code, value) pairs. Raises on a file that is not made of pairs of lines."""
+    lines = text.split("\n")
+    if lines[-1] != "":
+        raise ValueError("the last line is not ended")
+    lines = lines[:-1]
+    if len(lines) % 2:
+        raise ValueError("an odd number of lines")
+    return [(int(lines[i]), lines[i + 1]) for i in range(0, len(lines), 2)]
+
+
+def records(pairs):
+    """The pairs cut at every group code 0: (type, [(code, value), ...])."""
+    out = []
+    for code, value in pairs:
+        if code == 0:
+            out.append((value, []))
+        else:
+            out[-1][1].append((code, value))
+    return out
+
+
+class Dxf:
+    def __init__(self, text):
+        self.pairs = read_pairs(text)
+        self.sections = {}
+        order = []
+        current = None
+        for kind, body in records(self.pairs):
+            if kind == "SECTION":
+                current = dict(body[:1])[2]
+                order.append(current)
+                self.sections[current] = {"head": body[1:], "records": []}
+            elif kind == "ENDSEC":
+                current = None
+            elif kind != "EOF":
+                self.sections[current]["records"].append((kind, body))
+        self.order = order
+
+    def header(self):
+        """{variable: {code: value}} of the HEADER section."""
+        variables, name = {}, None
+        for code, value in self.sections["HEADER"]["head"]:
+            if code == 9:
+                name = value
+                variables[name] = {}
+            else:
+                variables[name][code] = value
+        return variables
+
+    def layers(self):
+        return [dict(body)[2] for kind, body in self.sections["TABLES"]["records"] if kind == "LAYER"]
+
+    def entities(self, kind=None, layer=None):
+        found = [(k, dict(body)) for k, body in self.sections["ENTITIES"]["records"]]
+        return [(k, e) for k, e in found if (kind is None or k == kind) and (layer is None or e.get(8) == layer)]
+
+    def lines(self):
+        """Each LINE on WALLS as (x1, y1, x2, y2)."""
+        return [tuple(float(e[c]) for c in (10, 20, 11, 21)) for _, e in self.entities("LINE", "WALLS")]
+
+    def polylines(self):
+        """Each POLYLINE with its VERTEX points: (head, [(x, y), ...])."""
+        out, open_head, points = [], None, []
+        for kind, e in self.entities():
+            if kind == "POLYLINE":
+                open_head, points = e, []
+            elif kind == "VERTEX":
+                assert open_head is not None, "a VERTEX outside a POLYLINE"
+                points.append((float(e[10]), float(e[20])))
+            elif kind == "SEQEND":
+                out.append((open_head, points))
+                open_head = None
+        assert open_head is None, "a POLYLINE with no SEQEND"
+        return out
+
+    def texts(self, layer):
+        return [e[1] for _, e in self.entities("TEXT", layer)]
+
+
+# ── Plans ─────────────────────────────────────────────────────────────────────
+
+def wall(x1, y1, x2, y2):
+    return {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "lengthM": round(math.hypot(x2 - x1, y2 - y1), 3)}
+
+
+# A room that is not symmetric about either axis, so a flipped or swapped drawing cannot pass: an L of walls plus two.
+WALLS = [
+    wall(-1.0, 0.5, 4.0, 0.5),      # 5.0, level
+    wall(4.0, 0.5, 4.0, 3.5),       # 3.0, upright
+    wall(4.0, 3.5, 1.0, 3.5),       # 3.0, level, drawn right to left
+    wall(1.0, 3.5, -1.0, 2.0),      # 2.5, slanted
+    wall(-1.0, 2.0, -1.0, 0.5),     # 1.5, upright, drawn downwards
+]
+ROOM = {"polygon": [[-1.0, 0.5], [4.0, 0.5], [4.0, 3.5], [1.0, 3.5], [-1.0, 2.0]], "areaM2": 13.5, "method": "convex-hull"}
+BOUNDS = ((-1.3, 0.2), (4.3, 3.8))
+
+
+def draw(units="m", walls=WALLS, rooms=(ROOM,), bounds=BOUNDS):
+    return Dxf(worker.render_dxf(walls, list(rooms), bounds, units))
+
+
+class DxfStructure(unittest.TestCase):
+    def test_is_an_ascii_r12_drawing_with_the_sections_and_layers_in_order(self):
+        text = worker.render_dxf(WALLS, [ROOM], BOUNDS, "m")
+        text.encode("ascii")
+        self.assertNotIn("\r", text)
+        self.assertTrue(text.startswith("  0\nSECTION\n  2\nHEADER\n"))
+        self.assertTrue(text.endswith("  0\nEOF\n"))
+        dxf = Dxf(text)
+        self.assertEqual(dxf.order, ["HEADER", "TABLES", "BLOCKS", "ENTITIES"])
+        self.assertEqual(dxf.header()["$ACADVER"], {1: "AC1009"})
+        self.assertEqual(dxf.layers(), LAYERS)
+        self.assertEqual(dict(dxf.sections["TABLES"]["records"])["STYLE"][0], (2, "STANDARD"))
+        # Every entity is on a layer the table declares, and nothing newer than R12 is used.
+        self.assertTrue(all(e[8] in LAYERS for _, e in dxf.entities()))
+        self.assertEqual({kind for kind, _ in dxf.entities()}, {"LINE", "POLYLINE", "VERTEX", "SEQEND", "TEXT"})
+
+    def test_counts_one_line_per_wall_one_closed_polyline_per_room_and_four_dimensions(self):
+        dxf = draw()
+        self.assertEqual(len(dxf.entities("LINE", "WALLS")), len(WALLS))
+        self.assertEqual(len(dxf.entities("POLYLINE", "ROOMS")), 1)
+        self.assertEqual(len(dxf.entities("VERTEX", "ROOMS")), len(ROOM["polygon"]))
+        self.assertEqual(len(dxf.entities("SEQEND", "ROOMS")), 1)
+        self.assertEqual(len(dxf.entities("TEXT", "DIMENSIONS")), 4)
+        self.assertEqual(len(dxf.entities("TEXT", "NOTES")), 4)
+
+    def test_writes_the_plan_s_own_coordinates_unflipped_and_closes_each_outline(self):
+        dxf = draw()
+        self.assertEqual(dxf.lines(), [(w["x1"], w["y1"], w["x2"], w["y2"]) for w in WALLS])
+        (head, points), = dxf.polylines()
+        self.assertEqual(head[66], "1")
+        self.assertEqual(head[70], "1", "closed")
+        self.assertEqual(points, [tuple(p) for p in ROOM["polygon"]])
+        # Flat: every z is zero.
+        for _, entity in dxf.entities():
+            for code in (30, 31):
+                if code in entity:
+                    self.assertEqual(float(entity[code]), 0.0)
+
+    def test_extents_hold_everything_drawn(self):
+        dxf = draw()
+        header = dxf.header()
+        lo = (float(header["$EXTMIN"][10]), float(header["$EXTMIN"][20]))
+        hi = (float(header["$EXTMAX"][10]), float(header["$EXTMAX"][20]))
+        for _, e in dxf.entities():
+            for xc, yc in ((10, 20), (11, 21)):
+                if xc in e and not (e[8] == "ROOMS" and float(e[xc]) == 0.0 and float(e[yc]) == 0.0):
+                    self.assertTrue(lo[0] <= float(e[xc]) <= hi[0], (e, lo, hi))
+                    self.assertTrue(lo[1] <= float(e[yc]) <= hi[1], (e, lo, hi))
+
+    def test_a_plan_with_nothing_found_is_still_a_drawing_that_says_what_it_is(self):
+        dxf = draw(walls=[], rooms=[], bounds=((0.0, 0.0), (1.0, 1.0)))
+        self.assertEqual({kind for kind, _ in dxf.entities()}, {"TEXT"})
+        self.assertEqual({e[8] for _, e in dxf.entities()}, {"NOTES"})
+        self.assertEqual(dxf.layers(), LAYERS)
+
+    def test_the_same_plan_gives_the_same_bytes(self):
+        self.assertEqual(
+            worker.render_dxf(WALLS, [ROOM], BOUNDS, "session"),
+            worker.render_dxf(WALLS, [ROOM], BOUNDS, "session"),
+        )
+
+
+class DxfUnits(unittest.TestCase):
+    def test_metres_only_for_a_metric_plan(self):
+        for units, insunits, label, unit_note in (
+            ("m", "6", "5.00 m", "Drawing units: metres (1 drawing unit = 1 m)"),
+            ("m-estimated", "6", "5.00 m", "Drawing units: approximate metres (1 drawing unit = about 1 m)"),
+            ("session", "0", "5.00", "Drawing units: AR session units, not known to be metres"),
+            ("cloud", "0", "5.00", "Drawing units: point cloud units, not known to be metres"),
+        ):
+            with self.subTest(units=units):
+                dxf = draw(units)
+                self.assertEqual(dxf.header()["$INSUNITS"], {70: insunits})
+                labels = dxf.texts("DIMENSIONS")
+                self.assertEqual(labels[0], label, "the longest wall first")
+                metric = units in ("m", "m-estimated")
+                for text in labels:
+                    self.assertRegex(text, r"^\d+\.\d\d m$" if metric else r"^\d+\.\d\d$")
+                self.assertEqual(
+                    dxf.texts("NOTES"),
+                    ["Companion Scan floor plan", worker.DISCLAIMERS[units], unit_note, worker.DXF_AXES_NOTE],
+                )
+
+    def test_never_claims_survey_grade(self):
+        for units in worker.DISCLAIMERS:
+            with self.subTest(units=units):
+                words = " ".join(draw(units).texts("NOTES")).lower()
+                self.assertIn("not survey-grade", words)
+                self.assertEqual(words.count("survey"), 1)
+
+
+def svg_walls(svg):
+    """The SVG's wall strokes as (x1, y1, x2, y2) in its pixels, y downwards."""
+    pattern = r'<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)" stroke="#23262b" stroke-width="6"'
+    return [tuple(float(v) for v in m) for m in re.findall(pattern, svg)]
+
+
+class DxfAgainstSvg(unittest.TestCase):
+    """The two drawings of one plan show the same picture: SVG pixel = (100 x + a, b - 100 y)."""
+
+    def offsets(self, walls, svg, dxf):
+        (x1, y1, *_), (u1, v1, *_) = svg_walls(svg)[0], dxf.lines()[0]
+        return x1 - 100 * u1, y1 + 100 * v1
+
+    def test_walls_lie_where_the_svg_draws_them(self):
+        svg = worker.render_svg(WALLS, [ROOM], BOUNDS, "m")
+        dxf = draw()
+        a, b = self.offsets(WALLS, svg, dxf)
+        self.assertEqual(len(svg_walls(svg)), len(dxf.lines()))
+        for (sx1, sy1, sx2, sy2), (x1, y1, x2, y2) in zip(svg_walls(svg), dxf.lines()):
+            for got, want in ((sx1, 100 * x1 + a), (sy1, b - 100 * y1), (sx2, 100 * x2 + a), (sy2, b - 100 * y2)):
+                self.assertAlmostEqual(got, want, delta=0.11)
+
+    def test_labels_say_the_same_sit_in_the_same_place_and_read_the_same_way_round(self):
+        rng = random.Random(7)
+        slanted = [wall(rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-3, 3)) for _ in range(12)]
+        for walls in (WALLS, *([w] for w in slanted)):
+            svg = worker.render_svg(walls, [], BOUNDS, "m")
+            dxf = draw(walls=walls, rooms=[])
+            a, b = self.offsets(walls, svg, dxf)
+            labels = re.findall(
+                r'<text class="dimension" x="([-\d.]+)" y="([-\d.]+)"[^>]*rotate\(([-\d.]+) ([-\d.]+) ([-\d.]+)\)">'
+                r'([^<]+)</text>',
+                svg,
+            )
+            entities = dxf.entities("TEXT", "DIMENSIONS")
+            self.assertEqual(len(labels), len(entities))
+            for (_, _, angle, cx, cy, text), (_, e) in zip(labels, entities):
+                self.assertEqual(e[1], text)
+                self.assertEqual(e[72], "1", "centred")
+                self.assertEqual((e[10], e[20]), (e[11], e[21]))
+                # SVG turns clockwise, DXF counter-clockwise.
+                self.assertAlmostEqual((float(angle) + float(e[50]) + 180) % 360 - 180, 0, delta=0.06)
+                # The SVG's text is 10 px "up" from (cx, cy) in its turned frame.
+                turn = math.radians(float(angle))
+                px, py = float(cx) + 10 * math.sin(turn), float(cy) - 10 * math.cos(turn)
+                self.assertAlmostEqual(100 * float(e[11]) + a, px, delta=0.2)
+                self.assertAlmostEqual(b - 100 * float(e[21]), py, delta=0.2)
+                # Never upside down.
+                self.assertTrue(float(e[50]) <= 90 or float(e[50]) >= 270 or abs(float(e[50]) % 360) < 1e-6, e[50])
+
+
+def box_room_ply(path, width=4.0, depth=3.0, height=2.5, step=0.02):
+    """A binary PLY of a box room's floor, ceiling and walls, Y up, from (0, 0, 0)."""
+    def span(length):
+        return [i * step for i in range(int(round(length / step)) + 1)]
+
+    points = []
+    for x in span(width):
+        for z in span(depth):
+            points += [(x, 0.0, z), (x, height, z)]
+    for y in span(height):
+        for x in span(width):
+            points += [(x, y, 0.0), (x, y, depth)]
+        for z in span(depth):
+            points += [(0.0, y, z), (width, y, z)]
+    header = (
+        "ply\nformat binary_little_endian 1.0\n"
+        f"element vertex {len(points)}\nproperty float x\nproperty float y\nproperty float z\nend_header\n"
+    )
+    path.write_bytes(header.encode("ascii") + b"".join(struct.pack("<3f", *p) for p in points))
+
+
+@unittest.skipUnless(HAS_NUMPY, "numpy is not installed for this interpreter")
+class WorkerRun(unittest.TestCase):
+    def run_worker(self, out, *extra):
+        ply = out / "cloud.ply"
+        box_room_ply(ply)
+        command = [sys.executable, str(WORKER), "--ply", str(ply), "--out-json", str(out / "plan.json"),
+                   "--out-svg", str(out / "plan.svg"), "--up-axis", "y", *extra]
+        subprocess.run(command, check=True, capture_output=True, text=True)
+
+    def test_out_dxf_writes_the_json_plan_s_walls_and_room(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self.run_worker(out, "--out-dxf", str(out / "plan.dxf"), "--units", "m")
+            plan = json.loads((out / "plan.json").read_text())
+            dxf = Dxf((out / "plan.dxf").read_bytes().decode("ascii"))
+            self.assertGreaterEqual(len(plan["walls"]), 4)
+            self.assertEqual(dxf.lines(), [(w["x1"], w["y1"], w["x2"], w["y2"]) for w in plan["walls"]])
+            self.assertEqual([points for _, points in dxf.polylines()],
+                             [[tuple(p) for p in room["polygon"]] for room in plan["rooms"]])
+            self.assertEqual(dxf.header()["$INSUNITS"], {70: "6"})
+            self.assertIn(plan["disclaimer"], dxf.texts("NOTES"))
+            # 4 x 3 m, drawn looking down the up axis: world x to the right, world -z up the page.
+            xs = [x for line in dxf.lines() for x in (line[0], line[2])]
+            ys = [y for line in dxf.lines() for y in (line[1], line[3])]
+            for got, want in ((min(xs), 0.0), (max(xs), 4.0), (min(ys), -3.0), (max(ys), 0.0)):
+                self.assertAlmostEqual(got, want, delta=0.1)
+
+    def test_without_out_dxf_no_dxf_is_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self.run_worker(out)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["cloud.ply", "plan.json", "plan.svg"])
+
+
+if __name__ == "__main__":
+    unittest.main()

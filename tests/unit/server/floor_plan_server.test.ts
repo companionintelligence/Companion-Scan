@@ -5,8 +5,11 @@
  *   - A scan whose session has no LingBot-Map cloud completes as skipped, with the fix in the job's own words.
  *   - With an interpreter that has numpy (the one the job would use here), a session holding a synthetic captured room
  *     (its cloud in a tilted LingBot frame, its keyframes' AR poses) gets its plan: the job's artifact, the three files
- *     served with their types, the drawing under a policy that runs nothing, the manifest with no server path in it,
- *     and all three taken when the scan is deleted. The scan records no scale kind, so the plan is in session units.
+ *     served with their types, both drawings (SVG and DXF) under a policy that runs nothing, the manifest with no server
+ *     path in it, and all four taken when the scan is deleted. The scan records no scale kind, so the plan is in session
+ *     units.
+ *   - The DXF with a stand-in worker, so without numpy: its type and headers, and that deleting one scan, or all of
+ *     them, takes it.
  *   - The plan's unit, with a stand-in worker, for a scan with no calibration (from its keyframes' `scaleMode` stamps):
  *     in metres when WebXR or the native plugin posed them, and in approximate metres when 8th Wall did in absolute
  *     scale with its estimate in. An 8th Wall one in responsive scale, a calibrated one that recorded no unit, or an
@@ -114,7 +117,7 @@ test('the floor-plan job on the server: queued, run, skipped or drawn, served, a
       assertEquals((await server.get(`/scans/${BARE_BASE}.floor-plan.svg`)).status, 404, 'a skip writes no drawing')
     })
 
-    await t.test('with numpy, the room is drawn, and its three files are served the way the editor reads them', { skip: !PYTHON?.numpy }, async () => {
+    await t.test('with numpy, the room is drawn, and its four files are served the way the editor reads them', { skip: !PYTHON?.numpy }, async () => {
       const job = await queue(server, { type: 'floor-plan', scanId: scanIdFor(`${ROOM_BASE}.glb`), payload: { minWallM: 0.5 } })
       const done = await settled(server, job.jobId)
       assertEquals(done.status, 'completed', why(`room: ${done.error ?? done.result}`))
@@ -147,7 +150,21 @@ test('the floor-plan job on the server: queued, run, skipped or drawn, served, a
       assertStringIncludes(svg.headers.get('content-security-policy') ?? '', 'sandbox')
       assertEquals(svg.headers.get('x-content-type-options'), 'nosniff')
       assertStringIncludes(svg.text, '<svg xmlns="http://www.w3.org/2000/svg"')
-      // The JSON sidecars are not sandboxed: the policy is the drawing's.
+      // The DXF: its own type, and the drawing's headers.
+      assertEquals((artifact.metadata as { dxfUrl: string }).dxfUrl, `/scans/${ROOM_BASE}.floor-plan.dxf`)
+      assertEquals((body as { dxfPath?: string }).dxfPath, `${ROOM_BASE}.floor-plan.dxf`)
+      const dxf = await server.get(`/scans/${ROOM_BASE}.floor-plan.dxf`)
+      assertEquals(dxf.status, 200, why('dxf'))
+      assertEquals(dxf.headers.get('content-type'), 'image/vnd.dxf')
+      assertEquals(dxf.headers.get('content-security-policy'), svg.headers.get('content-security-policy'))
+      assertEquals(dxf.headers.get('x-content-type-options'), 'nosniff')
+      assertEquals(dxf.headers.get('cache-control'), svg.headers.get('cache-control'))
+      assert(dxf.text.startsWith('  0\nSECTION\n'), dxf.text.slice(0, 80))
+      for (const layer of ['WALLS', 'ROOMS', 'DIMENSIONS', 'NOTES']) assertStringIncludes(dxf.text, `\n  8\n${layer}\n`)
+      assertStringIncludes(dxf.text, 'AR session units, not known to be metres')
+      assertFalse(dxf.text.includes(root), 'no server path')
+
+      // The JSON sidecars are not sandboxed: the policy is the drawings'.
       assertEquals(plan.headers.get('content-security-policy'), null)
     })
 
@@ -195,11 +212,13 @@ case "$1" in
       case "$1" in
         --out-json) json="$2" ;;
         --out-svg) svg="$2" ;;
+        --out-dxf) dxf="$2" ;;
       esac
       shift
     done
     printf '{"areaM2":12,"ceilingHeightM":2.5,"walls":[{},{},{},{}],"rooms":[{}],"disclaimer":"stand-in"}' > "$json"
     printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>' > "$svg"
+    printf '  0\\nEOF\\n' > "$dxf"
     ;;
   *) exit 64 ;;
 esac
@@ -330,6 +349,64 @@ test('the floor-plan job draws an uncalibrated scan in its runtime\'s unit, and 
           assertEquals(body.disclaimer, 'stand-in', 'the plan is the one the stand-in wrote')
         })
       }
+    } finally {
+      await server.stop()
+    }
+  } finally {
+    await fs.rm(tools, { recursive: true })
+  }
+})
+
+test('a plan\'s DXF is served as a drawing and goes with its scan, when one is deleted and when all are', { skip: process.platform === 'win32' }, async () => {
+  const tools = await makeTempDir({ prefix: 'floor-plan-dxf-' })
+  const scans = [
+    { base: '1700000000020_one', session: 'sess-floorplan-dxf-one' },
+    { base: '1700000000021_two', session: 'sess-floorplan-dxf-two' },
+  ]
+  try {
+    const stub = `${tools}/python`
+    await fs.writeFile(stub, interpreterStub(tools))
+    await fs.chmod(stub, 0o755)
+    const server = await startServer({ LINGBOT_MAP_PYTHON: stub, FLOORPLAN_AUTO: '0' }, async ({ scansDir, sessionsDir }) => {
+      for (const scan of scans) {
+        const session = await storeScan(scansDir, sessionsDir, scan.base, scan.session)
+        await fs.writeFile(`${session}/lingbot-map.point-cloud.ply`, TINY_PLY)
+        await writeCapturedRoom(session, { write: { cloud: false } })
+      }
+    })
+    const why = (what: string) => `${what}\n${server.log()}`
+    const planFiles = async (base: string) =>
+      (await filesUnder(server.scansDir)).filter((name) => name.startsWith(`${base}.floor-plan`)).sort()
+    try {
+      for (const scan of scans) {
+        const job = await queue(server, { type: 'floor-plan', scanId: scanIdFor(`${scan.base}.glb`) })
+        const done = await settled(server, job.jobId)
+        assertEquals(done.status, 'completed', why(done.error ?? done.result ?? scan.base))
+        assertEquals(await planFiles(scan.base), [
+          `${scan.base}.floor-plan.dxf`,
+          `${scan.base}.floor-plan.json`,
+          `${scan.base}.floor-plan.manifest.json`,
+          `${scan.base}.floor-plan.svg`,
+        ])
+      }
+      const [one, two] = scans as [typeof scans[number], typeof scans[number]]
+
+      const dxf = await server.get(`/scans/${one.base}.floor-plan.dxf`)
+      assertEquals(dxf.status, 200, why('dxf'))
+      assertEquals(dxf.headers.get('content-type'), 'image/vnd.dxf')
+      assertEquals(dxf.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      assertEquals(dxf.headers.get('x-content-type-options'), 'nosniff')
+      assertEquals(dxf.headers.get('cache-control'), 'private, max-age=300')
+      assertEquals(dxf.text, '  0\nEOF\n', 'served byte for byte')
+      assert((await server.get(`/scans/..%2F${one.base}.floor-plan.dxf`)).status >= 400)
+      assertEquals((await server.get('/scans/1700000000099_none.floor-plan.dxf')).status, 404)
+
+      assertEquals((await server.request('DELETE', `/scans/${one.base}.glb`)).status, 200, why('DELETE one'))
+      assertEquals(await planFiles(one.base), [])
+      assertEquals((await planFiles(two.base)).length, 4, 'the other scan keeps its plan')
+
+      assertEquals((await server.request('DELETE', '/scans?confirm=delete-all')).status, 200, why('DELETE all'))
+      assertEquals(await planFiles(two.base), [])
     } finally {
       await server.stop()
     }

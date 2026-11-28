@@ -33,7 +33,7 @@ stay in `scans/sessions/<id>/`.
 | **Finish** | [@playcanvas/splat-transform](https://github.com/playcanvas/splat-transform) | `splat-finish` world job (auto-chained after train) | `<base>.sog` + `<base>.compressed.ply` (+ manifest) |
 | **Align** | Umeyama 7-DoF similarity fit (pure TS) | `splat-align` world job (**queued explicitly**) | `<base>.splat-align.manifest.json` — the metric scale |
 | **Detect** | [splat_analyzer](#detect--splat_analyzer) + OWLv2 | `splat-detect` world job | `<base>.interactions.json` (+ manifest) |
-| **Floor plan** | [`scripts/floor_plan_worker.py`](#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu) (numpy, CPU) | `floor-plan` world job (auto-chained after `lingbot-map-reconstruct`) | `<base>.floor-plan.json` + `.svg` (+ manifest), fitted to the capture's AR poses: metres when they were |
+| **Floor plan** | [`scripts/floor_plan_worker.py`](#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu) (numpy, CPU) | `floor-plan` world job (auto-chained after `lingbot-map-reconstruct`) | `<base>.floor-plan.json` + `.svg` + `.dxf` (+ manifest), fitted to the capture's AR poses: metres when they were |
 | **Ingest video** | ffmpeg (+ adaptive fps + blur gate) | `scripts/ingest-video.mjs` / `POST /ingest-video` | keyframe session (pose-less) |
 | **Ingest photos** | sharp/jimp (+ EXIF ordering + blur gate) | `scripts/ingest-photos.mjs` / `POST /ingest-photos` | keyframe session(s) (pose-less) |
 
@@ -421,14 +421,38 @@ deleted:
   longest walls' lengths, a grid and a scale bar of one metre (or one unit),
   a north-arrow placeholder (the plan is not geo-referenced) and the
   disclaimer. Served under a policy that lets it run nothing.
+- `<base>.floor-plan.dxf`: the same drawing for CAD tools
+  (**The DXF**, below). Served as `image/vnd.dxf` under the SVG's headers
+  (`tests/unit/server/floor_plan_server.test.ts`).
 - `<base>.floor-plan.manifest.json`: `status` (`ok`/`skipped`/`error`),
-  `areaM2`, `wallCount`, `roomCount`, `ceilingHeightM`, `disclaimer`, `units`,
-  `frame`, `alignment` (paired keyframes, scale, the two residuals), params
+  `planPath`, `svgPath`, `dxfPath`, `areaM2`, `wallCount`, `roomCount`,
+  `ceilingHeightM`, `disclaimer`, `units`, `frame`, `alignment` (paired keyframes, scale, the two residuals), params
   and timing (`FloorPlanManifest`, `src/world/manifests.ts`). This is what the
   editor and report tooling read.
 
+**The DXF** is ASCII, R12 (`AC1009`), written by the worker itself with no
+library. `tests/unit/python/test_floor_plan_dxf.py` parses it back and checks
+what the first three points below say.
+
+- **Axes**, the same picture as the SVG: DXF X is the plan JSON's `x` (right in
+  the SVG), DXF Y is the plan JSON's `y` (up the page in the SVG), Z is 0. One
+  drawing unit is one plan unit; nothing is offset, scaled or turned. The plan
+  is not geo-referenced, so +Y is not north, and the DXF draws no north arrow.
+- **Layers:** `WALLS` (a `LINE` per wall), `ROOMS` (a closed `POLYLINE` per
+  outline), `DIMENSIONS` (the lengths the SVG labels: the four longest walls)
+  and `NOTES`.
+- **Units:** `NOTES` says "derived, not survey-grade" and what a drawing unit
+  is. Lengths carry "m" and `$INSUNITS` is 6 (metres) only for `m` and
+  `m-estimated`, the latter noted as approximate; for `session` and `cloud`,
+  `$INSUNITS` is 0 (unitless). R12 defines no units variable of its own, so a
+  tool may ignore `$INSUNITS`: read the note before measuring.
+- Not opened in a CAD program yet: only the test's own reader has parsed it.
+
 **In the editor:** Layers → **Floor plan** shows the selected scan's numbers,
-with their unit, the drawing, **Download SVG** and **Download JSON**, and
+with their unit, the drawing, **Download SVG**, **Download JSON** and
+**Download DXF** (only for a plan whose manifest names a DXF: one drawn before
+the worker wrote it has none, until it is generated again;
+`tests/unit/server/floor_plan_layer.test.ts`), and
 **Generate floor plan**, which queues the job. It is a section of the Layers
 tab, not a scene layer: nothing draws the plan in the 3D scene yet, so it adds
 no Scene layers row and no View menu switch.
@@ -452,7 +476,7 @@ jobs API.
   ```sh
   "${LINGBOT_MAP_PYTHON:-python3}" scripts/floor_plan_worker.py \
     --ply scans/sessions/<sess>/lingbot-map.point-cloud.ply \
-    --out-json plan.json --out-svg plan.svg
+    --out-json plan.json --out-svg plan.svg --out-dxf plan.dxf
   ```
 
 **Env:** `LINGBOT_MAP_PYTHON` (the interpreter; it needs numpy, which the

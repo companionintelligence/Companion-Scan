@@ -2849,12 +2849,15 @@
                 <div id="floor-plan-preview" hidden style="margin-bottom:8px;background:#fbfbf8;border-radius:6px;overflow:hidden;">
                   <img id="floor-plan-preview-img" alt="Floor plan of the selected scan" style="display:block;width:100%;max-height:220px;object-fit:contain;" />
                 </div>
-                <div style="display:flex;gap:6px;">
-                  <button class="job-btn" id="btn-floor-plan" style="flex:1;">Generate floor plan</button>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  <button class="job-btn" id="btn-floor-plan" style="flex:1 1 100%;">Generate floor plan</button>
                   <a id="floor-plan-download-svg" class="job-btn" href="#" download hidden
                      style="flex:1;text-align:center;text-decoration:none;">Download SVG</a>
                   <a id="floor-plan-download-json" class="job-btn" href="#" download hidden
                      style="flex:1;text-align:center;text-decoration:none;">Download JSON</a>
+                  <!-- Shown by src/viewer/floor-plan-dxf-link.ts, when the plan whose JSON is offered has a DXF too. -->
+                  <a id="floor-plan-download-dxf" class="job-btn" href="#" download hidden
+                     style="flex:1;text-align:center;text-decoration:none;">Download DXF</a>
                 </div>
                 </div>
               </details>
