@@ -704,6 +704,14 @@ test.describe('the location readout and the Place location panel on a mocked Pla
     await expect(datum).toHaveValue('orthometric')
     await expect(geoid).toHaveValue('EGM2008')
 
+    // Only the datum changes: the saved number is not relabelled, and nothing is sent until it is typed again.
+    await datum.selectOption('ellipsoid')
+    await expect(note).toHaveText('This number was saved under another datum or geoid model and is not converted. Type the height again, or choose No height.')
+    await save.click()
+    await expect(page.locator('#georef-message')).toContainText('is not converted. Type the height again')
+    expect(store.puts).toHaveLength(1)
+    await datum.selectOption('orthometric')
+
     // The spot moves and the saved height is left as it was: the panel says it will not be saved, and it is not.
     await field(page, 'lat').fill('51.6')
     await expect(note).toHaveText('The saved height belongs to the earlier spot and will not be saved. Type it again to keep it.')

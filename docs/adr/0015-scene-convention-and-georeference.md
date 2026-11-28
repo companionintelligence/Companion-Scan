@@ -160,10 +160,13 @@ geoid undulation, up to about a hundred metres, which is why a geoid height is a
 of `origin.altitudeM`: a reader of `altitudeM` gets an ellipsoidal height or nothing, as it did before. **Nothing converts
 one into the other**: that needs the geoid model's grid, which this repository does not carry. Both heights are held to the
 range `MIN_HEIGHT_M` to `MAX_HEIGHT_M` (-1000 to 850000 m, `src/world/declination.ts`). A geoid model is a name of at most
-64 characters that carries its year or version (EGM96, EGM2008, GEOID18); an ellipsoid or ellipsoid-based frame (WGS 84,
-GRS 80, ITRF) is refused as one, and so is a name with no digit ("mean sea level", "MSL"). The name is not looked up in a
-list. A record stored before this decision, with no height or an ellipsoidal one, is valid unchanged. A build from before
-it refuses an `orthometric` record, and so does not use that Place's georeference; it does not misread the height.
+64 characters that carries its year or version (EGM96, EGM2008, GEOID18), and a name with no digit is refused ("mean sea
+level", "MSL"). A name that begins with WGS 84, GRS 80, NAD83, ETRS89, ETRF, ITRF, IGS or IGb, EPSG, HAE or "ellipsoid",
+realisations such as NAD83(2011) included, is refused unless a geoid model or height system is named beside it ("WGS 84
+EGM96"). That is a list of the common ones and not of every geodetic frame, and no name is looked up among real models: a
+person can still record a name that is wrong. A record stored before this decision, with no height or an ellipsoidal one, is
+valid unchanged. A build from before it refuses an `orthometric` record, and so does not use that Place's georeference; it
+does not misread the height.
 
 - **Consumers ask one question.** `ellipsoidalHeightM` (`src/world/georef.ts`) is the height above the ellipsoid or null,
   and null for an orthometric record. The export block carries `origin.altitudeM` (ellipsoidal or null), `heightDatum`,
@@ -171,8 +174,14 @@ it refuses an `orthometric` record, and so does not use that Place's georeferenc
   GeoPose's `h` is the ellipsoidal height with `meta.hSource: 'ellipsoid'`, else 0 with `meta.hSource: 'nominal'`, and a
   world's `originGeoPose.altitudeM`, a field with no way to name a datum, is the ellipsoidal height or null.
 - **The panel** has a height field, a datum choice with nothing preselected, and a geoid model field for a geoid height. A
-  number with no datum is refused. A height belongs to its spot: when the latitude or longitude changes and the height
-  fields still show the saved height, the height is not saved and the panel says so before the save; typed again, it is.
+  number with no datum is refused. A comma that could be separating thousands ("1,609") is refused in the height field,
+  because it also reads as a decimal point.
+- **The saved number stays the record's until the person types in the height field.** Choosing another datum or naming
+  another geoid model does not relabel it: the save is refused until the height is typed again. A height belongs to its
+  spot: when the latitude or longitude changes it is not saved. With No height chosen it is removed. The panel says which
+  before the save. Typing counts for the spot, datum and model the fields held then (with none chosen yet, the one chosen
+  afterwards), so an edit that was taken back does not carry the number elsewhere. A number the person typed that is not
+  the saved one is theirs, and is saved under whatever datum is chosen when they save.
 - **A height places nothing** (point 5): a change of height alone is a new `georefVersion` and no scan moves. No accuracy
   is claimed for a height, and `source` and the floors of point 3 describe the horizontal position and the bearing only.
 

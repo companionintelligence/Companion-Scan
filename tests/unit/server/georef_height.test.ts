@@ -20,6 +20,8 @@ import { NodeIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import { composeWorldExport } from '../../../server/world_export.ts'
 import { applyGeoreferenceWrite } from '../../../server/world/georef_write.ts'
+import { applyPlaceGeoreference, placeSceneScan, type PlacementHost, type ScanPlacementFacts } from '../../../server/world/world_origin.ts'
+import { twoPointToProjectTransform } from '../../../src/world/geo.ts'
 import {
   buildGeoreference,
   ellipsoidalHeightM,
@@ -28,12 +30,11 @@ import {
   georeferenceHeight,
   georeferenceOriginAsGeoPose,
   isGeoidModelName,
-  placeFrameToScene,
   readStoredGeoreference,
   toGeoPoseBasicQuaternion,
   validateGeoreference,
 } from '../../../src/world/georef.ts'
-import type { Project, ProjectGeoreference, WorldProject } from '../../../src/world/types.ts'
+import type { Project, ProjectGeoreference, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { assert, assertEquals } from './assert.ts'
 
 const NOW = Date.parse('2026-11-27T12:00:00.000Z')
@@ -111,8 +112,13 @@ test('both heights are validated against the same range, at its edges', () => {
 })
 
 test('a geoid model is named with its year or version: sea level, an ellipsoid and a blank name no geoid', () => {
-  for (const good of ['EGM96', 'EGM2008', 'GEOID18', 'OSGM15', 'AUSGeoid2020', 'CGG2013a', 'NAVD88 (GEOID18)', 'EGM08-REDNAP']) {
+  // A frame named beside a model is the model's name still: "WGS 84 EGM96" is how EGM96 is often written.
+  for (const good of ['EGM96', 'EGM2008', 'GEOID18', 'OSGM15', 'AUSGeoid2020', 'CGG2013a', 'NAVD88 (GEOID18)', 'EGM08-REDNAP', 'WGS 84 EGM96', 'WGS84 EGM2008 geoid', 'NAD83(2011) GEOID18', 'ETRS89 EVRF2007']) {
     assert(isGeoidModelName(good), good)
+  }
+  // Realisations and spellings of ellipsoidal frames: a height "above" one is ellipsoidal.
+  for (const frame of ['NAD83(2011)', 'NAD83 (CSRS)', 'WGS 1984', 'GRS 1980', 'WGS 84 (G1762)', 'IGS14', 'IGb14', 'ETRF2000', 'HAE 84', 'EPSG 4979', 'EPSG4326', 'EPSG:4979', 'WGS84 geoid', 'World Geodetic System 1984', 'Ellipsoid 1984']) {
+    assertEquals(isGeoidModelName(frame), false, frame)
   }
   for (const bad of ['', ' ', 'MSL', 'mean sea level', 'geoid', 'unknown', 'WGS84', 'WGS 84', 'wgs-84 ellipsoid', 'GRS80', 'ITRF2014', 'NAD83', 'ETRS89', '2008', ' EGM96', 'EGM96 ', 'EGM96\n', '<b>1</b>', `E${'1'.repeat(GEOID_MODEL_MAX_LENGTH)}`, 96, null, undefined]) {
     assertEquals(isGeoidModelName(bad), false, JSON.stringify(bad))
@@ -149,9 +155,82 @@ test('the export block says which height there is, with its datum, and null is e
   assertEquals(of(NO_HEIGHT), [null, 'unknown', null])
 })
 
-test('no height places anything: the matrix that carries the Place frame is the same with each', () => {
-  assertEquals(placeFrameToScene(ELLIPSOIDAL), placeFrameToScene(NO_HEIGHT))
-  assertEquals(placeFrameToScene(ORTHOMETRIC), placeFrameToScene(NO_HEIGHT))
+/** The two heights at values no floor has, so that a placement that read one would show it. */
+const HEIGHT_VARIANTS: ProjectGeoreference[] = [
+  NO_HEIGHT,
+  { ...ELLIPSOIDAL, origin: { ...ELLIPSOIDAL.origin, altitudeM: 800000 } },
+  { ...ORTHOMETRIC, orthometricHeight: { heightM: -999, geoidModel: 'EGM2008' } },
+]
+
+const CALIBRATED: ScanPlacementFacts = {
+  geoPose: { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null },
+  projectTransform: twoPointToProjectTransform({ x: 1.5, y: -1.2, z: -0.4 }, { x: 3.1, y: -1.2, z: 1.9 }),
+  calibrationMethod: 'two-point-ground',
+  geoSession: null,
+}
+
+/** A scan with no calibration, with a fix a few metres from the origin and a session bearing: placed by GPS and compass. */
+const BY_GPS: ScanPlacementFacts = {
+  geoPose: { lat: 51.50085, lng: -0.1244, altitudeM: 12.5, bearing: null, accuracyM: 6, fixedAt: '2026-11-17T10:00:12.000Z' },
+  projectTransform: null,
+  calibrationMethod: undefined,
+  geoSession: {
+    v: 1,
+    startedAt: '2026-11-17T10:00:00.000Z',
+    fix: { offsetS: 12, sessionX: 4, sessionZ: -3 },
+    bearing: { deg: 200, spreadDeg: 6, sigmaDeg: 15, samples: 30, spanS: 9, source: 'android-absolute' },
+    declination: { deg: 1.2, model: 'WMM2025', year: 2026.88 },
+  },
+}
+
+test('no height places a scan: a calibrated scan and a GPS one get the same matrix with each', () => {
+  const place = (record: ProjectGeoreference, scan: ScanPlacementFacts) => placeSceneScan(scan, {
+    convention: 'scene',
+    georeference: record,
+    georefVersion: 1,
+    frameMethod: 'two-point-ground',
+    worldOrigin: georeferenceOriginAsGeoPose(record),
+    maxRadiusM: 250,
+  }, 0)
+  for (const [scan, source] of [[CALIBRATED, 'georeference'], [BY_GPS, 'gps-compass']] as const) {
+    const without = place(NO_HEIGHT, scan)
+    assertEquals(without.source, source)
+    for (const record of HEIGHT_VARIANTS) {
+      const placed = place(record, scan)
+      assertEquals([placed.matrix, placed.uncertaintyM], [without.matrix, without.uncertaintyM], `${source} ${record.heightDatum}`)
+    }
+  }
+})
+
+test('a new version that changes only the height moves no scan and flags none', () => {
+  const row = (name: string): ScanManifest => ({
+    scanId: `scan-${name}`, projectId: 'proj-1', sessionId: null, filename: `${name}.glb`, name, glbUrl: `/scans/${name}.glb`,
+    geoPose: CALIBRATED.geoPose, localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], accuracyM: null, geoDistanceM: null,
+    capturedAt: null, pointCount: null, detectionCount: null, layerIndex: [], status: 'ready',
+  })
+  const scans: Record<string, ScanPlacementFacts> = { 'calibrated.glb': CALIBRATED, 'gps.glb': BY_GPS }
+  const host: PlacementHost = {
+    maxRadiusM: 250,
+    metaFor: (filename) => ({ filename, projectTransform: scans[filename]!.projectTransform, calibrationMethod: scans[filename]!.calibrationMethod, geoSession: scans[filename]!.geoSession }),
+    geoPoseFor: (meta) => scans[meta['filename'] as string]!.geoPose,
+    matrixFor: (value) => (Array.isArray(value) ? value as number[] : null),
+  }
+  const world = {
+    worldId: 'world-height', originGeoPose: null, localFrame: { type: 'ENU_Y_UP', origin: CALIBRATED.geoPose, units: 'meters', axes: { x: 'east', y: 'up', z: 'south' } },
+    scans: [row('calibrated'), row('gps')], things: [], thingObservations: [], editPatches: [],
+  } as unknown as WorldProject
+  const apply = (record: ProjectGeoreference, version: number) =>
+    applyPlaceGeoreference(world, { georeference: record, georefVersion: version, frameMethod: 'two-point-ground' }, host)
+
+  apply(NO_HEIGHT, 1)
+  const placed = world.scans.map((scan) => [scan.localToWorld, scan.placementSource])
+  assertEquals(placed.map(([, source]) => source), ['georeference', 'gps-compass'])
+  HEIGHT_VARIANTS.forEach((record, index) => {
+    assertEquals(apply(record, index + 2), true)
+    assertEquals(world.georefVersion, index + 2)
+    assertEquals(world.scans.map((scan) => [scan.localToWorld, scan.placementSource]), placed, record.heightDatum)
+    assertEquals(world.scans.map((scan) => scan.placementStale), [undefined, undefined])
+  })
 })
 
 test('buildGeoreference takes one height or the other, and both is a record the validator refuses', () => {

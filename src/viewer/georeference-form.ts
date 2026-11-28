@@ -27,9 +27,10 @@
  *    number that claims what a map click can: the numbers still came from the phone's compass, and nothing checked them.
  *  - **Nothing is guessed.** A field that is empty or is not a number is not filled in; the form says which.
  *  - **A height says what it is measured from.** It is optional; a number with no datum chosen, a datum with no number, and a
- *    geoid height with no geoid model are refused. No datum is preselected and none is converted into another. A height belongs
- *    to its spot: when the latitude or longitude changes and the height fields still hold the saved height, it is not saved, and
- *    the form says so before the save.
+ *    geoid height with no geoid model are refused. No datum is preselected and none is converted into another. The number the
+ *    form filled in from the saved record stays that record's until the person types in the height field: under another datum or
+ *    geoid model it is refused, not relabelled; when the latitude or longitude changes it is not saved, because a height belongs
+ *    to its spot; and with No height chosen it is removed. The form says which before the save.
  *
  * The compass estimate says what it rests on: how many scans, and that indoors a compass can be tens of degrees out.
  */
@@ -84,6 +85,10 @@ export const GEOID_MODEL_LABEL = 'Geoid model'
 export const ORTHOMETRIC_NOTE = 'A geoid height is not converted, so this Place will have no ellipsoidal height.'
 /** Shown when the spot moved and the height fields still hold the saved height. */
 export const HEIGHT_LEFT_BEHIND_NOTE = 'The saved height belongs to the earlier spot and will not be saved. Type it again to keep it.'
+/** Shown, and the save refused, when the saved number is still in the field and the datum or geoid model beside it is another one. */
+export const HEIGHT_RELABELLED_NOTE = 'This number was saved under another datum or geoid model and is not converted. Type the height again, or choose No height.'
+/** Shown when No height is chosen and the saved number is still in the field. */
+export const HEIGHT_REMOVED_NOTE = 'No height is chosen, so the saved height will be removed.'
 export const SAVE_APPROXIMATE_LABEL = 'Save as approximate'
 export const CONFIRM_LABEL = 'Confirm location and heading'
 export const NO_ESTIMATE_LABEL = 'No scans have a compass estimate yet'
@@ -137,25 +142,39 @@ export interface FormSeed {
   filled: FormValues
 }
 
+/** What the fields beside the height held when the person last typed in the height field: what that number was typed for. */
+export type HeightTypedFor = Pick<FormValues, 'lat' | 'lng' | 'heightDatum' | 'geoidModel'>
+
 export interface FormState {
   values: FormValues
   seed: FormSeed | null
-  /** Whether the person has typed in a height field since the form was filled: a height they typed is theirs, wherever the spot is. */
-  heightTouched?: boolean
+  /** Absent while the person has typed nothing in the height field since the form was filled. See {@link editField}. */
+  heightTypedFor?: HeightTypedFor
 }
 
 export const EMPTY_VALUES: FormValues = {
   lat: '', lng: '', heading: '', originAccuracyM: '', headingAccuracyDeg: '', height: '', heightDatum: '', geoidModel: '',
 }
 
-/** Whether a field is one of the height's. */
-export function isHeightField(key: keyof FormValues): boolean {
-  return key === 'height' || key === 'heightDatum' || key === 'geoidModel'
+/**
+ * The state after the person edits one field. Only typing in the height field itself says what the number is for; choosing a
+ * datum, naming a geoid model or moving the spot does not make a number that is already there the person's.
+ */
+export function editField(state: FormState, key: keyof FormValues, value: string): FormState {
+  const values: FormValues = { ...state.values, [key]: value }
+  if (key !== 'height') return { ...state, values }
+  const { lat, lng, heightDatum, geoidModel } = values
+  return { ...state, values, heightTypedFor: { lat, lng, heightDatum, geoidModel: geoidModel.trim() } }
+}
+
+/** What a person typed, without the spaces, and with any dash they used for a minus as one. */
+function tidyNumber(text: string): string {
+  return text.trim().replace(/[−–—]/g, '-').replace(/\s+/g, '')
 }
 
 /** A number from what a person typed: a comma as a decimal point, a minus sign of any kind, spaces ignored. Null when it is not one. */
 export function parseNumber(text: string): number | null {
-  const trimmed = text.trim().replace(/[−–—]/g, '-').replace(/\s+/g, '')
+  const trimmed = tidyNumber(text)
   if (trimmed === '') return null
   const normalised = /^-?\d+,\d+$/.test(trimmed) ? trimmed.replace(',', '.') : trimmed
   if (!/^-?(\d+\.?\d*|\.\d+)$/.test(normalised)) return null
@@ -256,41 +275,61 @@ export function carriedFrom(saved: ProjectGeoreference | null | undefined, value
 
 // ─── The height ──────────────────────────────────────────────────────────────
 
-/** Whether the height fields still hold the saved record's height. False for a record with none. */
-function holdsSavedHeight(saved: ProjectGeoreference, values: FormValues): boolean {
-  const height = georeferenceHeight(saved)
-  if (!height) return false
-  return unchanged(saved, values, height.datum === 'orthometric' ? ['height', 'heightDatum', 'geoidModel'] : ['height', 'heightDatum'])
-}
-
 /**
- * Whether a save would leave the saved height behind: the latitude or longitude is no longer the saved one, and the height fields
- * still show the saved height, which the person has not typed. A height belongs to its spot.
+ * A comma that could be separating thousands: 1,609 is 1609 metres to one reader and 1.609 to another, and both are heights. A latitude
+ * or a longitude has no thousands, so {@link parseNumber} reads their comma as the decimal point; a height is not guessed.
  */
-export function savedHeightLeftBehind(saved: ProjectGeoreference | null | undefined, state: FormState): boolean {
-  if (!saved || state.heightTouched) return false
-  return holdsSavedHeight(saved, state.values) && !unchanged(saved, state.values, ['lat', 'lng'])
+const COMMA_COULD_BE_THOUSANDS = /^-?[1-9]\d{0,2},\d{3}$/
+
+/**
+ * What becomes of the number in the height field:
+ *  - `'own'`: it is the person's (they typed it for what the other fields say now, it is not the saved number, or no height is
+ *    saved), and it is read as typed;
+ *  - the others are the saved number, still the record's: `'kept'` beside the spot, datum and model it was saved with; `'removed'`
+ *    when No height is chosen; `'relabelled'` under another datum or geoid model; `'left-behind'` at another spot.
+ */
+type HeightNumber = 'own' | 'kept' | 'removed' | 'relabelled' | 'left-behind'
+
+function heightNumber(saved: ProjectGeoreference | null | undefined, state: FormState): HeightNumber {
+  const height = saved ? georeferenceHeight(saved) : null
+  const { values, heightTypedFor: typed } = state
+  if (!saved || !height || values.height !== valuesFromRecord(saved).height) return 'own'
+  const datum = values.heightDatum
+  if (datum !== 'ellipsoid' && datum !== 'orthometric') return 'removed'
+  const model = datum === 'orthometric' ? values.geoidModel.trim() : ''
+  const relabelled = datum !== height.datum || model !== (height.datum === 'orthometric' ? height.geoidModel : '')
+  if (!relabelled && unchanged(saved, values, ['lat', 'lng'])) return 'kept'
+  // Typed with no datum chosen, or with the model still empty, the number takes the one chosen afterwards.
+  const typedForThis = typed !== undefined && typed.lat === values.lat && typed.lng === values.lng
+    && (typed.heightDatum === ''
+      || (typed.heightDatum === datum && (datum !== 'orthometric' || typed.geoidModel === '' || typed.geoidModel === model)))
+  if (typedForThis) return 'own'
+  return relabelled ? 'relabelled' : 'left-behind'
 }
 
 /**
- * The height the form's fields make: none, one with its datum, or the reasons they make neither. Fields that still show the saved
- * height give back the saved numbers exactly, not their rounded text.
+ * The height the form's fields make: none, one with its datum, or the reasons they make neither. The saved number kept as it is
+ * gives back the saved height exactly, not its rounded text.
  */
 export function heightFromForm(
   state: FormState,
   saved: ProjectGeoreference | null | undefined,
 ): { ok: true; height: GeoreferenceHeight | null } | { ok: false; reasons: string[] } {
-  if (saved && holdsSavedHeight(saved, state.values)) {
-    return { ok: true, height: savedHeightLeftBehind(saved, state) ? null : georeferenceHeight(saved) }
-  }
+  const number = heightNumber(saved, state)
+  if (number === 'kept') return { ok: true, height: georeferenceHeight(saved!) }
+  if (number === 'removed' || number === 'left-behind') return { ok: true, height: null }
+  if (number === 'relabelled') return { ok: false, reasons: [HEIGHT_RELABELLED_NOTE] }
   const { height: text, heightDatum: datum } = state.values
   const empty = text.trim() === ''
   if (datum !== 'ellipsoid' && datum !== 'orthometric') {
-    return empty ? { ok: true, height: null } : { ok: false, reasons: ['Choose what the height is measured from.'] }
+    return empty ? { ok: true, height: null } : { ok: false, reasons: ['Choose what the height is measured from. To leave the height out, clear its field.'] }
   }
   const reasons: string[] = []
-  const heightM = parseNumber(text)
+  const tidy = tidyNumber(text)
+  const ambiguous = COMMA_COULD_BE_THOUSANDS.test(tidy)
+  const heightM = ambiguous ? null : parseNumber(text)
   if (empty) reasons.push('Height is empty. Type it, or choose No height.')
+  else if (ambiguous) reasons.push(`Height ${tidy} can be read two ways. Type ${tidy.replace(',', '')} or ${tidy.replace(',', '.')}.`)
   else if (heightM === null) reasons.push('Height is not a number.')
   else if (!isGeoreferenceHeightM(heightM)) reasons.push(`Height must be from ${MIN_HEIGHT_M} to ${MAX_HEIGHT_M} metres.`)
   const geoidModel = state.values.geoidModel.trim()
@@ -302,9 +341,12 @@ export function heightFromForm(
   return { ok: true, height: datum === 'ellipsoid' ? { datum, heightM } : { datum, heightM, geoidModel } }
 }
 
-/** The line under the height fields, or empty: what a save would drop, or what a geoid height cannot give. */
+/** The line under the height fields, or empty: what a save would refuse or drop, or what a geoid height cannot give. */
 export function heightNote(state: FormState, saved: ProjectGeoreference | null | undefined): string {
-  if (savedHeightLeftBehind(saved, state)) return HEIGHT_LEFT_BEHIND_NOTE
+  const number = heightNumber(saved, state)
+  if (number === 'relabelled') return HEIGHT_RELABELLED_NOTE
+  if (number === 'left-behind') return HEIGHT_LEFT_BEHIND_NOTE
+  if (number === 'removed') return HEIGHT_REMOVED_NOTE
   return state.values.heightDatum === 'orthometric' ? ORTHOMETRIC_NOTE : ''
 }
 

@@ -13,8 +13,8 @@
  *    refuses under them in words before the server has to;
  *  - the source: `gps-compass` only for an unedited estimate, `typed` for anything the person changed, and the saved record's own
  *    source (with its declination and scans) for numbers saved again without a change: the buttons decide only confirmation;
- *  - the height: optional, never without its datum, a geoid one never without its model, kept with its spot and not carried to
- *    another unless typed;
+ *  - the height: optional, never without its datum, a geoid one never without its model; the saved number is not relabelled to
+ *    another datum or model, nor carried to another spot, unless typed again; a thousands comma is not guessed;
  *  - the frame: the record is made against the frame the Place holds (its id), and a record of an earlier frame says so;
  *  - the words never say verified, exact, accurate to or within, and a seed says approximate.
  *
@@ -30,6 +30,7 @@ import {
   CONFIRMED_MESSAGE,
   COMPASS_CAVEAT,
   EARLIER_FRAME_TEXT,
+  editField,
   estimateText,
   type FormState,
   GEOID_MODEL_LABEL,
@@ -39,6 +40,8 @@ import {
   HEIGHT_HELP,
   HEIGHT_LABEL,
   HEIGHT_LEFT_BEHIND_NOTE,
+  HEIGHT_RELABELLED_NOTE,
+  HEIGHT_REMOVED_NOTE,
   heightNote,
   isEarlierFrame,
   ORTHOMETRIC_NOTE,
@@ -341,7 +344,7 @@ test('every word is plain, and none claims more than was measured', () => {
   const words = [
     PANEL_TITLE, PANEL_HINT, HEADING_LABEL, SAVE_APPROXIMATE_LABEL, CONFIRM_LABEL, NO_ESTIMATE_LABEL, NO_LOCATION_TEXT, SAVED_APPROXIMATE_TEXT,
     EARLIER_FRAME_TEXT, COMPASS_CAVEAT, REPLACES_CONFIRMED_TEXT, OLD_SCANS_TEXT, SAVED_APPROXIMATE_MESSAGE, CONFIRMED_MESSAGE, useEstimateLabel(3), claimText(typed()),
-    HEIGHT_LABEL, HEIGHT_HELP, HEIGHT_DATUM_LABEL, ...HEIGHT_DATUM_OPTIONS.map((option) => option.label), GEOID_MODEL_LABEL, ORTHOMETRIC_NOTE, HEIGHT_LEFT_BEHIND_NOTE,
+    HEIGHT_LABEL, HEIGHT_HELP, HEIGHT_DATUM_LABEL, ...HEIGHT_DATUM_OPTIONS.map((option) => option.label), GEOID_MODEL_LABEL, ORTHOMETRIC_NOTE, HEIGHT_LEFT_BEHIND_NOTE, HEIGHT_RELABELLED_NOTE, HEIGHT_REMOVED_NOTE,
     ...estimateText(SEED),
   ]
   for (const text of words) {
@@ -436,8 +439,9 @@ test('a height is optional, and one that is given says what it is measured from:
 })
 
 test('a height the form cannot read, or with no datum or no geoid model, is refused in words', () => {
-  assert.deepEqual(refusedWith(typed({ height: '12' })), ['Choose what the height is measured from.'])
-  assert.deepEqual(refusedWith(typed({ height: '12', heightDatum: 'msl' })), ['Choose what the height is measured from.'])
+  const choose = ['Choose what the height is measured from. To leave the height out, clear its field.']
+  assert.deepEqual(refusedWith(typed({ height: '12' })), choose)
+  assert.deepEqual(refusedWith(typed({ height: '12', heightDatum: 'msl' })), choose)
   assert.deepEqual(refusedWith(typed({ heightDatum: 'ellipsoid' })), ['Height is empty. Type it, or choose No height.'])
   assert.deepEqual(refusedWith(typed({ height: '12 m', heightDatum: 'ellipsoid' })), ['Height is not a number.'])
   assert.deepEqual(refusedWith(typed({ height: '-1001', heightDatum: 'ellipsoid' })), ['Height must be from -1000 to 850000 metres.'])
@@ -467,11 +471,15 @@ test('a saved height is shown, saved again exactly, can be removed, and is not c
     assert.deepEqual(again.orthometricHeight, saved.orthometricHeight)
     assert.equal(again.source, saved.source)
 
-    // Choosing no height and clearing the field removes it.
-    const removed = built({ values: { ...values, height: '', heightDatum: '' }, seed: null, heightTouched: true }, project)
-    assert.equal(removed.heightDatum, 'unknown')
-    assert.equal(removed.origin.altitudeM, null)
-    assert.equal(removed.orthometricHeight, undefined)
+    // Choosing No height removes it, whether or not the field was cleared too, and the form says so while the number is there.
+    const unchosen = editField({ values, seed: null }, 'heightDatum', '')
+    assert.equal(heightNote(unchosen, saved), HEIGHT_REMOVED_NOTE)
+    for (const state of [unchosen, editField(unchosen, 'height', '')]) {
+      const removed = built(state, project)
+      assert.equal(removed.heightDatum, 'unknown')
+      assert.equal(removed.origin.altitudeM, null)
+      assert.equal(removed.orthometricHeight, undefined)
+    }
 
     // The spot moved and the height fields are as they were: not saved, and the form says so before the save.
     const moved: FormState = { values: { ...values, lat: '51.6' }, seed: null }
@@ -482,12 +490,71 @@ test('a saved height is shown, saved again exactly, can be removed, and is not c
     assert.equal(left.orthometricHeight, undefined)
 
     // Typed again, it is the person's height for the new spot; so is a different one.
-    const retyped: FormState = { ...moved, heightTouched: true }
+    const retyped = editField(moved, 'height', values.height)
     assert.notEqual(heightNote(retyped, saved), HEIGHT_LEFT_BEHIND_NOTE)
     assert.equal(built(retyped, project).heightDatum, saved.heightDatum)
-    const other = built({ values: { ...values, lat: '51.6', height: '7' }, seed: null }, project)
+    const other = built(editField(moved, 'height', '7'), project)
     assert.equal(other.heightDatum, saved.heightDatum)
     assert.equal(saved.heightDatum === 'ellipsoid' ? other.origin.altitudeM : other.orthometricHeight?.heightM, 7)
+  }
+})
+
+test('the saved number is not relabelled: under another datum or geoid model it is refused until it is typed again', () => {
+  const geoid = built(typed({ height: '52.3', heightDatum: 'orthometric', geoidModel: 'EGM2008' }))
+  const ellipsoidal = built(typed({ height: '100', heightDatum: 'ellipsoid' }))
+  const opened = (saved: ProjectGeoreference) => ({
+    project: { ...PROJECT, georeference: saved } as Project,
+    state: { values: valuesFromRecord(saved), seed: null } as FormState,
+  })
+  const edits = (state: FormState, ...fields: Array<[keyof FormState['values'], string]>) =>
+    fields.reduce((next, [key, value]) => editField(next, key, value), state)
+  const refused = (saved: ProjectGeoreference, state: FormState) => {
+    assert.equal(heightNote(state, saved), HEIGHT_RELABELLED_NOTE)
+    assert.deepEqual(refusedWith(state, opened(saved).project), [HEIGHT_RELABELLED_NOTE])
+  }
+
+  // Both directions, another model, and a moved spot: only the select or the model changed, so the number is still the record's.
+  refused(geoid, edits(opened(geoid).state, ['heightDatum', 'ellipsoid']))
+  refused(ellipsoidal, edits(opened(ellipsoidal).state, ['heightDatum', 'orthometric'], ['geoidModel', 'EGM2008']))
+  refused(geoid, edits(opened(geoid).state, ['geoidModel', 'EGM96']))
+  refused(ellipsoidal, edits(opened(ellipsoidal).state, ['lat', '48'], ['heightDatum', 'orthometric'], ['geoidModel', 'EGM2008']))
+  // Typing under the old datum, even back to the same text, is not typing it for the new one.
+  refused(geoid, edits(opened(geoid).state, ['height', '52.'], ['height', '52.3'], ['heightDatum', 'ellipsoid']))
+  // Back to the saved datum, the saved height is the record's again.
+  const back = edits(opened(geoid).state, ['heightDatum', 'ellipsoid'], ['heightDatum', 'orthometric'])
+  assert.deepEqual(built(back, opened(geoid).project).orthometricHeight, geoid.orthometricHeight)
+
+  // Typed again for the datum now chosen, it is the person's: the same digits included.
+  const retyped = edits(opened(geoid).state, ['heightDatum', 'ellipsoid'], ['height', '52.'], ['height', '52.3'])
+  assert.equal(built(retyped, opened(geoid).project).origin.altitudeM, 52.3)
+  // Typed before the datum or the model is chosen, it takes the one chosen afterwards.
+  const early = edits(opened(ellipsoidal).state, ['heightDatum', ''], ['height', '10'], ['height', '100'], ['heightDatum', 'orthometric'], ['geoidModel', 'EGM96'])
+  assert.deepEqual(built(early, opened(ellipsoidal).project).orthometricHeight, { heightM: 100, geoidModel: 'EGM96' })
+})
+
+test('an edit that was taken back does not carry the saved height to another spot', () => {
+  const saved = built(typed({ height: '100', heightDatum: 'ellipsoid' }))
+  const project = { ...PROJECT, georeference: saved } as Project
+  let state: FormState = { values: valuesFromRecord(saved), seed: null }
+  state = editField(state, 'height', '1000')
+  state = editField(state, 'height', '100')
+  state = editField(state, 'heightDatum', 'orthometric')
+  state = editField(state, 'heightDatum', 'ellipsoid')
+  state = editField(state, 'lat', '48')
+  assert.equal(heightNote(state, saved), HEIGHT_LEFT_BEHIND_NOTE)
+  assert.equal(built(state, project).origin.altitudeM, null)
+  // The longitude moves it as the latitude does, and typing it at an earlier new spot does not carry it to a later one.
+  const twice = editField(editField(editField({ values: valuesFromRecord(saved), seed: null }, 'lat', '48'), 'height', '100'), 'lng', '9')
+  assert.equal(heightNote(twice, saved), HEIGHT_LEFT_BEHIND_NOTE)
+  assert.equal(built(twice, project).origin.altitudeM, null)
+})
+
+test('a height with a comma before three digits is not guessed: it is thousands to one reader and a decimal to another', () => {
+  for (const [height, whole, decimal] of [['1,609', '1609', '1.609'], ['-1,000', '-1000', '-1.000'], ['12,345', '12345', '12.345']] as const) {
+    assert.deepEqual(refusedWith(typed({ height, heightDatum: 'ellipsoid' })), [`Height ${height} can be read two ways. Type ${whole} or ${decimal}.`])
+  }
+  for (const [height, metres] of [['1609', 1609], ['1 609', 1609], ['1.609', 1.609], ['1,6', 1.6], ['0,609', 0.609], ['1609,125', 1609.125]] as const) {
+    assert.equal(built(typed({ height, heightDatum: 'ellipsoid' })).origin.altitudeM, metres, height)
   }
 })
 

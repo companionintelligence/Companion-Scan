@@ -285,20 +285,27 @@ export const GEOID_MODEL_MAX_LENGTH = 64
 /** A letter first, then letters, digits, spaces and the punctuation published model names use, and no space at the end. */
 const GEOID_MODEL_NAME = /^[A-Za-z](?:[A-Za-z0-9 ._()/+-]*[A-Za-z0-9)])?$/
 
-/** Names of ellipsoids and of ellipsoid-based frames. A height "above" one is ellipsoidal, so none of them names a geoid. */
-const NOT_A_GEOID = /^(?:wgs84|grs80|nad83|etrs89|itrf\d*)(?:ellipsoid)?$/
+/**
+ * How a name of an ellipsoid or of an ellipsoid-based frame begins, with spaces and punctuation taken out: WGS 84, GRS 80,
+ * NAD83, ETRS89, ETRF, ITRF, IGS and IGb, an EPSG code, HAE ("height above ellipsoid") and the word itself. A height "above"
+ * one is ellipsoidal. A list, not every geodetic frame there is.
+ */
+const ELLIPSOIDAL_NAME = /^(?:wgs(?:19)?84|worldgeodeticsystem|grs(?:19)?80|nad(?:19)?83|etrs(?:19)?89|etrf\d|itrf|ig[sb]\d|epsg\d|hae|ellipsoid)/
+
+/** A geoid model or a height system named beside a frame, as in "WGS 84 EGM96" or "NAD83(2011) GEOID18". */
+const NAMES_A_GEOID = /(?:egm(?:19|20)?\d\d|geoid\d|osgm\d|cgg(?:19|20)\d\d|cgvd\d|navd\d|evrf\d)/
 
 /**
  * Whether `value` can be a geoid model's name. It must carry a year or a version (a digit), as published models do (EGM96,
  * EGM2008, GEOID18, OSGM15): "mean sea level", "MSL" and "unknown" say no model, and a height against no model cannot be
- * turned into anything. The name is not looked up in any list, so this does not say the model exists.
+ * turned into anything. A name that begins as an ellipsoid or an ellipsoid-based frame does ({@link ELLIPSOIDAL_NAME}), a
+ * realisation such as NAD83(2011) included, is refused unless a geoid model is named beside it. The name is not looked up in any
+ * list of models, so this does not say the model exists, and a frame the pattern does not have passes.
  */
 export function isGeoidModelName(value: unknown): value is string {
-  return typeof value === 'string'
-    && value.length <= GEOID_MODEL_MAX_LENGTH
-    && GEOID_MODEL_NAME.test(value)
-    && /\d/.test(value)
-    && !NOT_A_GEOID.test(value.toLowerCase().replace(/[^a-z0-9]/g, ''))
+  if (typeof value !== 'string' || value.length > GEOID_MODEL_MAX_LENGTH || !GEOID_MODEL_NAME.test(value) || !/\d/.test(value)) return false
+  const bare = value.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return !ELLIPSOIDAL_NAME.test(bare) || NAMES_A_GEOID.test(bare)
 }
 
 /** Whether `value` is a height this module takes, in either datum: a finite number within {@link MIN_HEIGHT_M} and {@link MAX_HEIGHT_M}. */

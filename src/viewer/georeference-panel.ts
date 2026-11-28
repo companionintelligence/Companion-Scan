@@ -26,12 +26,12 @@ import {
   CONFIRM_LABEL,
   CONFIRMED_MESSAGE,
   EARLIER_FRAME_TEXT,
+  editField,
   estimateText,
   type FormState,
   type FormValues,
   heightNote,
   isEarlierFrame,
-  isHeightField,
   NO_ESTIMATE_LABEL,
   OLD_SCANS_TEXT,
   REPLACES_CONFIRMED_TEXT,
@@ -244,7 +244,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   for (const [key] of FIELDS) {
     inputs[key]?.addEventListener('input', () => {
       dirty = true
-      state = { ...state, values: { ...state.values, [key]: inputs[key]!.value }, ...(isHeightField(key) ? { heightTouched: true } : {}) }
+      state = editField(state, key, inputs[key]!.value)
       renderHeight()
       claim.textContent = claimText(state)
       replacesConfirmed.hidden = !(state.seed !== null && isConfirmedGeoreference(place?.georeference))
@@ -255,8 +255,8 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     const next = applyEstimate(state.values, estimate)
     if (!next) return
     dirty = true
-    // The estimate has no height: what the person typed there stays theirs.
-    state = { ...next, ...(state.heightTouched ? { heightTouched: true } : {}) }
+    // The estimate has no height: what the person typed there stays, typed for the spot it was typed for.
+    state = { ...next, ...(state.heightTypedFor ? { heightTypedFor: state.heightTypedFor } : {}) }
     render()
     say('Filled from the compass estimate. Nothing is saved until you save.')
   })
