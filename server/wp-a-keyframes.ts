@@ -11,10 +11,22 @@
  *
  * Writes are queued per session (`writeKeyframe`). Without the queue, two overlapping POSTs for one
  * session could both read the budget before either wrote, and both append a line for one index.
+ *
+ * A keyframe may come with a depth map (server/keyframe_depth.ts), kept beside it as `kf-NNNNN.depth` and counted
+ * against the same budget. The colour frame comes first: a depth part that is bad, or that does not fit, is dropped
+ * with its reason on the frame's line (`depthDropped`), and the frame is written. The depth file lives in the session
+ * folder, so every removal of the session removes it.
  */
 import { withWorldLock } from './world/world_lock.ts'
 import * as fs from 'node:fs/promises'
 import { isNotFound } from './fs_util.ts'
+import {
+  KEYFRAME_DEPTH_FILE_RE,
+  checkKeyframeDepth,
+  depthFileName,
+  type CheckedDepth,
+  type DepthUpload,
+} from './keyframe_depth.ts'
 
 /** A session may hold this many bytes of keyframes when KEYFRAME_SESSION_MAX_BYTES is unset: 2 GiB. */
 export const KEYFRAME_SESSION_DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
@@ -98,6 +110,35 @@ export interface KeyframeWrite {
   maxBytes: number
   /** Matches the file names in the session that are keyframe files. */
   fileName: RegExp
+  /** The upload's depth fields, as `FormData.get` answers them. Absent, or both null, for a frame with no depth. */
+  depth?: DepthUpload
+}
+
+/**
+ * Puts `fields` in place of the depth fields of the line recorded for `name`, for a repeated index whose depth is not
+ * what the first one's was. The number of lines does not change, and the file is replaced whole.
+ */
+async function rewriteDepthRecord(jsonlPath: string, name: string, fields: Record<string, unknown>): Promise<void> {
+  const text = await fs.readFile(jsonlPath, 'utf8')
+  let changed = false
+  const lines = text.split('\n').map((line) => {
+    let record: Record<string, unknown>
+    try {
+      record = JSON.parse(line) as Record<string, unknown>
+      if (record['file'] !== name) return line
+    } catch {
+      return line
+    }
+    // Only the two depth fields can change.
+    if (JSON.stringify([record['depth'], record['depthDropped']]) === JSON.stringify([fields['depth'], fields['depthDropped']])) return line
+    const { depth: _depth, depthDropped: _dropped, ...rest } = record
+    changed = true
+    return JSON.stringify({ ...rest, ...fields })
+  })
+  if (!changed) return
+  const temporary = `${jsonlPath}.tmp`
+  await fs.writeFile(temporary, lines.join('\n'))
+  await fs.rename(temporary, jsonlPath)
 }
 
 /**
@@ -120,14 +161,47 @@ export function queueKeyframeWrite<T>(sessionDir: string, critical: () => Promis
  */
 export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise<'written' | 'over-budget'> {
   return queueKeyframeWrite(sessionDir, async () => {
-    const sizes = await keyframeSizesIn(sessionDir, frame.fileName)
+    const depthName = depthFileName(frame.name)
+    const counted = new RegExp(`${frame.fileName.source}|${KEYFRAME_DEPTH_FILE_RE.source}`)
+    const sizes = await keyframeSizesIn(sessionDir, counted)
+    // This write replaces or removes the depth file of its own index, so those bytes do not count.
+    const hadDepth = sizes.delete(depthName)
     if (overKeyframeBudget(sizes, frame.name, frame.bytes.byteLength, frame.maxBytes)) return 'over-budget'
+
+    let depth: CheckedDepth | null = await checkKeyframeDepth(frame.depth)
+    if (depth?.ok && overKeyframeBudget(sizes, frame.name, frame.bytes.byteLength + depth.bytes.byteLength, frame.maxBytes)) {
+      depth = { ok: false, reason: 'over-session-budget' }
+    }
+
     await fs.writeFile(`${sessionDir}/${frame.name}`, frame.bytes)
+    if (depth?.ok) {
+      try {
+        await fs.writeFile(`${sessionDir}/${depthName}`, depth.bytes)
+      } catch (err) {
+        console.warn('[session keyframe] a depth map could not be written:', err)
+        depth = { ok: false, reason: 'write-failed' }
+      }
+    }
+    // A depth file left from an earlier write of this index, or half written by this one, is not this frame's.
+    if (!depth?.ok && (hadDepth || depth !== null)) await fs.rm(`${sessionDir}/${depthName}`, { force: true })
+    if (depth && !depth.ok) console.warn(`[session keyframe] depth not kept: ${depth.reason}`)
+
+    // The two depth fields of a line are the server's: a client's `meta` cannot name a file.
+    const { depth: _depth, depthDropped: _dropped, ...meta } = frame.meta
+    const depthFields: Record<string, unknown> = depth === null
+      ? {}
+      : depth.ok
+        ? { depth: { ...depth.meta, file: depthName, bytes: depth.bytes.byteLength } }
+        : { depthDropped: depth.reason }
+
     // A repeated index (a retry) overwrites its frame. It adds no second line when the first one is
     // recorded, because finalize counts the lines of keyframes.jsonl.
+    const jsonl = `${sessionDir}/keyframes.jsonl`
     const repeated = sizes.has(frame.name)
-    if (!repeated || !(await keyframeRecorded(`${sessionDir}/keyframes.jsonl`, frame.name))) {
-      await fs.appendFile(`${sessionDir}/keyframes.jsonl`, JSON.stringify({ ...frame.meta, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() }) + '\n')
+    if (!repeated || !(await keyframeRecorded(jsonl, frame.name))) {
+      await fs.appendFile(jsonl, JSON.stringify({ ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() }) + '\n')
+    } else if (hadDepth || depth !== null) {
+      await rewriteDepthRecord(jsonl, frame.name, depthFields)
     }
     return 'written'
   })
