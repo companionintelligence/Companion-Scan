@@ -43,7 +43,9 @@ list of scan sessions it streamed to (below), settings, and, for the offline que
 (`public/sw.js`). The iOS app also keeps ARKit's world map of each named Place the scanner runs in
 (`Application Support/ScanWorldMaps/<world slug>.worldmap`, and one previous copy), saved every minute while a session runs and
 when the app goes to the background (ADR 0010): ARKit's archive of what it mapped of the room, left out of iCloud and device
-backups and never sent anywhere. Nothing in the app deletes it; removing the app does. The Android plugin can keep the pose and
+backups and never sent anywhere. Nothing in the app deletes it; removing the app does
+(`tests/unit/node/mobile_shell_config.test.ts` holds the first half, and whether that should change is an open item in
+section 10). The Android plugin can keep the pose and
 heading of one origin anchor in `scan-origin-anchor.json` in the app's files directory (`mobile/README.md`), which is left out of
 backup too; nothing in the scanner asks it to yet. The scanner has no analytics, advertising or crash-reporting library: none is in `package.json`, the
 Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`).
@@ -172,6 +174,8 @@ once what is in it has been handed over.
 
 **What deletion does not do (read before publishing):**
 
+- **iOS world maps** (section 2) are not reached by any deletion here, deleting a Place included: they are files on the
+  phone, the server holds no copy, and the app never deletes one (section 10).
 - **A walk that never exported anything** (the stream ran, the page ended, no autosave or export happened) streamed frames that
   name no scan. Nothing deletes them but the retention setting, `DELETE /sessions/:id`, and "Delete frames this phone sent" (for the
   sessions that phone remembers). This is audit W4-4, still open: one session per scan is not built.
@@ -309,3 +313,4 @@ there is no account to delete.
 | Whether the engine contacts a Niantic service; the OS camera indicator; a `?debug=remote`-free run of the whole scan flow with a network log | Device | A phone and a proxy log |
 | When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` becomes 2 | Engineering | Before WP-15b slice 2 ships |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
+| Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |

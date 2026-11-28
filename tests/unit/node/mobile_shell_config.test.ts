@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import config from '../../../mobile/capacitor.config.ts'
@@ -57,6 +57,26 @@ test('the Android app stays out of backup and device-to-device transfer, which w
     const excluded = [...body.matchAll(/<exclude domain="([a-z_]+)" path="\." \/>/g)].map((m) => m[1])
     assert.deepEqual(excluded, domains, `${section}: every domain is excluded whole`)
   }
+})
+
+// docs/operations/PRIVACY.md (sections 2, 5 and 10) says the app never deletes an ARKit world map (ADR 0010). If this
+// fails because a way to delete one was added, that page and its open item change with it.
+test('the iOS app never deletes a saved world map: it only rotates the previous copy of one', () => {
+  const appDir = 'mobile/ios/App/App'
+  const swift = readdirSync(join(ROOT, appDir)).filter((name) => name.endsWith('.swift'))
+  const source = new Map(swift.map((name) => [name, read(`${appDir}/${name}`)]))
+  const plugin = source.get('ScanARPlugin.swift')!
+
+  for (const [name, text] of source) {
+    if (name !== 'ScanARPlugin.swift') assert.doesNotMatch(text, /ScanWorldMaps|worldMapURL|\.worldmap/, `${name} does not touch the maps`)
+  }
+  const removals = [...plugin.matchAll(/\b(?:removeItem|trashItem|unlink|rmdir)\b[^\n]*/g)].map((m) => m[0])
+  assert.deepEqual(removals, ['removeItem(at: previous)'], 'the one removal is of the older copy, before the current map is copied over it')
+  assert.match(plugin, /let previous = url\.appendingPathExtension\("previous"\)/)
+
+  const methods = [...plugin.matchAll(/CAPPluginMethod\(name: "([A-Za-z]+)"/g)].map((m) => m[1]!)
+  assert.ok(methods.includes('saveWorldMap'), 'the plugin method list was read')
+  assert.deepEqual(methods.filter((method) => /(delete|remove|clear|forget|reset).*map/i.test(method)), [], 'the page is given no way to delete one')
 })
 
 test('the Capacitor app id matches the Android applicationId and the iOS bundle id', () => {
