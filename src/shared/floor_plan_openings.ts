@@ -15,11 +15,12 @@
  * ── Openings ─────────────────────────────────────────────────────────────────
  *
  * A sighting is one door or window outline (a bounding box) on one posed keyframe. Its rays are met with the vertical
- * plane of a wall; the nearest wall along the ray through the box's centre is the one it is on. The rays through the
- * middle of each edge of the box give its extent along that wall and its height. Sightings of one kind on one wall whose
- * extents overlap are one opening. A cluster is kept only when at least {@link MIN_SUPPORT_FRAMES} keyframes saw it from
- * camera positions {@link MIN_CAMERA_BASELINE} apart: a thing standing in front of the wall moves along it when the
- * camera moves, and a misread seen once is only seen once.
+ * plane of a wall; the nearest wall along the ray through the box's centre is the one it is on. Its extent along that
+ * wall and its height are those of the upright rectangle on the wall whose picture the box bounds (`fitRectangle`).
+ * Sightings of one kind on one wall whose extents overlap are one opening. A cluster is kept only when at least
+ * {@link MIN_SUPPORT_FRAMES} keyframes saw it, from directions {@link MIN_PARALLAX} apart, and those views put it
+ * within {@link MAX_STANDOFF} of the wall (`standoffOf`): the outline of a thing standing in front of the wall, or of one
+ * beyond a gap in it, slides along the wall as the camera moves, and a misread seen once is only seen once.
  *
  * Thresholds are written in metres and applied in the plan's units, as the wall fit's own are
  * (scripts/floor_plan_worker.py). None of them is a measured error rate (ADR 0005 rule 5). Every number that comes out
@@ -81,8 +82,13 @@ export const MIN_OVERLAP_SHARE = 0.5
 export const MIN_SUPPORT_FRAMES = 2
 /** Keyframes counted as full support. */
 export const GOOD_SUPPORT_FRAMES = 4
-/** How far apart two of the supporting cameras must be. */
-export const MIN_CAMERA_BASELINE = 0.25
+/**
+ * How far apart two views of one end of an opening must be, as the distance their rays move along the wall for each unit
+ * out from it (about 11° head on). Closer than this, a thing on the wall and one standing out from it look the same.
+ */
+export const MIN_PARALLAX = 0.2
+/** Farthest from the wall's line, in front of it or beyond it, that the views may put an opening. */
+export const MAX_STANDOFF = 0.25
 /** Most the supporting extents' centres may scatter (median distance from their median). */
 export const MAX_CENTRE_SCATTER = 0.35
 /** Confidence under which an opening is not reported. */
@@ -137,6 +143,7 @@ export type OpeningRejection =
   | 'height'
   | 'single-view'
   | 'no-baseline'
+  | 'off-plane'
   | 'inconsistent'
   | 'low-confidence'
   | 'overlapped'
@@ -162,6 +169,8 @@ export interface WallFace {
   /** The extent along `u` from the origin. */
   lo: number
   hi: number
+  /** The stretches of it, along `u`, that a wall segment covers. The rest is a gap, which hides nothing. */
+  solid: Array<readonly [number, number]>
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -169,7 +178,8 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 /**
  * The plan's walls grouped by line. The worker's line fit stops at a gap of more than 0.3, so a wall with a doorway in
  * it arrives as two segments, and the door is between them: both are one face here. Where a room outline's edge lies on
- * a face's line, the face also covers that edge, so a door beside a corner is still on its wall.
+ * a face's line, the face also covers that edge, so a door beside a corner is still on its wall. A gap so bridged may be
+ * an open passage: it takes outlines, which the standoff test then keeps only if they are in its plane.
  */
 export function wallFaces(plan: Pick<OpeningPlan, 'walls' | 'rooms'>): WallFace[] {
   const segments = plan.walls
@@ -200,8 +210,11 @@ export function wallFaces(plan: Pick<OpeningPlan, 'walls' | 'rooms'>): WallFace[
       const b = alongOf(face, w.x2, w.y2)
       face.lo = Math.min(face.lo, a, b)
       face.hi = Math.max(face.hi, a, b)
+      face.solid.push([Math.min(a, b), Math.max(a, b)])
     } else {
-      faces.push({ wall: index, ox: w.x1, oy: w.y1, ux: (w.x2 - w.x1) / length, uy: (w.y2 - w.y1) / length, lo: 0, hi: length })
+      const ux = (w.x2 - w.x1) / length
+      const uy = (w.y2 - w.y1) / length
+      faces.push({ wall: index, ox: w.x1, oy: w.y1, ux, uy, lo: 0, hi: length, solid: [[0, length]] })
     }
   }
 
@@ -264,20 +277,117 @@ function hitFace(ray: PlanRay, face: WallFace): Hit | null {
 
 // ── One sighting on one wall ─────────────────────────────────────────────────
 
-interface Placed {
-  sighting: OpeningSighting
-  face: number
-  camera: { u: number; v: number; h: number }
-  lo: number
-  hi: number
-  /** The image edge that gave this end of the extent was cut off by the frame. */
-  loCut: boolean
-  hiCut: boolean
-  middleH: number
+/** A plan point in a camera's picture, in pixels, or null when it is behind the camera. */
+function projectPlan(camera: LiftCamera, u: number, v: number, h: number): { px: number; py: number } | null {
+  const m = camera.cameraToWorld
+  // The AR frame again: plan (u, v, h) is AR (u, h, −v).
+  const d = [u - m[0]![3]!, h - m[1]![3]!, -v - m[2]![3]!]
+  const [x, y, z] = [0, 1, 2].map((c) => m[0]![c]! * d[0]! + m[1]![c]! * d[1]! + m[2]![c]! * d[2]!)
+  if (!(z! < 0)) return null
+  return { px: camera.cx + camera.flX * (x! / -z!), py: camera.cy - camera.flY * (y! / -z!) }
 }
 
 /** Pixels from the frame's edge within which an outline counts as cut off. */
 const CUT_MARGIN_PX = 2
+const FIT_STEPS = 40
+/** Pixels by which the fitted rectangle's picture may miss a side of the box. */
+const FIT_TOLERANCE_PX = 1
+
+type Side = 'lo' | 'hi' | 'foot' | 'head'
+/** An upright rectangle on a wall face. A side is `cut` when the box's edge that gave it was cut off by the frame. */
+type Rectangle = Record<Side, number> & { cut: Record<Side, boolean> }
+
+/**
+ * The upright rectangle on a face whose picture the box bounds. A camera looking down or up sees a wall's verticals
+ * converge, so the box's leftmost pixel is a top or a bottom corner and not the middle of a side: a ray through the
+ * middle of the box's edge would make the opening too wide. So this starts from those rays and then, side by side,
+ * moves the corner that bounds the box until its picture is on that bound. Null when no such rectangle fits.
+ */
+function fitRectangle(sighting: OpeningSighting, frame: OpeningFrame, face: WallFace): Rectangle | null {
+  const [x0, y0, x1, y1] = sighting.bboxPx
+  // The box is inclusive, so its far edges are one pixel on.
+  const left = x0
+  const right = x1 + 1
+  const top = y0
+  const bottom = y1 + 1
+  const cx = (left + right) / 2
+  const cy = (top + bottom) / 2
+  const bounds = [
+    { axis: 'px', sign: 1, value: left, cut: x0 <= CUT_MARGIN_PX },
+    { axis: 'px', sign: -1, value: right, cut: x1 >= frame.width - 1 - CUT_MARGIN_PX },
+    { axis: 'py', sign: 1, value: top, cut: y0 <= CUT_MARGIN_PX },
+    { axis: 'py', sign: -1, value: bottom, cut: y1 >= frame.height - 1 - CUT_MARGIN_PX },
+  ] as const
+  const meet = (px: number, py: number): Hit | null => {
+    const ray = planRay(frame.camera, px, py)
+    return ray && hitFace(ray, face)
+  }
+
+  const first: Array<{ hit: Hit; cut: boolean }> = []
+  for (const b of bounds) {
+    const hit = b.axis === 'px' ? meet(b.value, cy) : meet(cx, b.value)
+    if (!hit) return null
+    first.push({ hit, cut: b.cut })
+  }
+  const pick = (key: 'along' | 'h', sign: 1 | -1) =>
+    first.reduce((a, b) => (sign * b.hit[key] < sign * a.hit[key] ? b : a))
+  const ends = { lo: pick('along', 1), hi: pick('along', -1), foot: pick('h', 1), head: pick('h', -1) }
+  const rect: Rectangle = {
+    lo: ends.lo.hit.along,
+    hi: ends.hi.hit.along,
+    foot: ends.foot.hit.h,
+    head: ends.head.hit.h,
+    cut: { lo: ends.lo.cut, hi: ends.hi.cut, foot: ends.foot.cut, head: ends.head.cut },
+  }
+
+  const project = (along: number, h: number) =>
+    projectPlan(frame.camera, face.ox + face.ux * along, face.oy + face.uy * along, h)
+  // Whether the wall's vertical runs up and down the picture; a camera on its side swaps what each bound measures.
+  const low = project((rect.lo + rect.hi) / 2, rect.foot)
+  const high = project((rect.lo + rect.hi) / 2, rect.head)
+  if (!low || !high) return null
+  const upright = Math.abs(high.py - low.py) >= Math.abs(high.px - low.px)
+
+  for (let step = 0;; step++) {
+    const corners: Array<{ along: 'lo' | 'hi'; height: 'foot' | 'head'; px: number; py: number }> = []
+    for (const along of ['lo', 'hi'] as const) {
+      for (const height of ['foot', 'head'] as const) {
+        const p = project(rect[along], rect[height])
+        if (!p) return null
+        corners.push({ along, height, ...p })
+      }
+    }
+    let miss = 0
+    const moves: Array<{ side: Side; to: number; cut: boolean }> = []
+    for (const b of bounds) {
+      const corner = corners.reduce((a, c) => (b.sign * c[b.axis] < b.sign * a[b.axis] ? c : a))
+      miss = Math.max(miss, Math.abs(corner[b.axis] - b.value))
+      const hit = b.axis === 'px' ? meet(b.value, corner.py) : meet(corner.px, b.value)
+      if (!hit) return null
+      const horizontal = (b.axis === 'px') === upright
+      moves.push({ side: horizontal ? corner.along : corner.height, to: horizontal ? hit.along : hit.h, cut: b.cut })
+    }
+    // Settled, or out of steps: good enough only if the rectangle's picture is on the box.
+    if (miss <= 0.05 || step >= FIT_STEPS) return miss <= FIT_TOLERANCE_PX ? rect : null
+    for (const move of moves) {
+      rect[move.side] = move.to
+      rect.cut[move.side] = move.cut
+    }
+  }
+}
+
+interface Placed {
+  sighting: OpeningSighting
+  face: number
+  /** The camera along the face from its origin, and out from its line (signed: which side of the wall). */
+  cameraAlong: number
+  cameraOut: number
+  lo: number
+  hi: number
+  loCut: boolean
+  hiCut: boolean
+  middleH: number
+}
 
 function placeSighting(
   sighting: OpeningSighting,
@@ -286,10 +396,7 @@ function placeSighting(
   plan: OpeningPlan,
 ): Placed | OpeningRejection {
   const [x0, y0, x1, y1] = sighting.bboxPx
-  // The box is inclusive, so its far edges are one pixel on.
-  const cx = (x0 + x1 + 1) / 2
-  const cy = (y0 + y1 + 1) / 2
-  const centre = planRay(frame.camera, cx, cy)
+  const centre = planRay(frame.camera, (x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2)
   if (!centre) return 'no-pose'
 
   // The nearest wall the centre ray lands on: a wall in front hides what is behind it.
@@ -306,50 +413,37 @@ function placeSighting(
   if (best.hit.t > MAX_OPENING_RANGE) return 'too-far'
 
   const face = faces[best.face]!
-  const edges = [
-    { px: x0, py: cy, cut: x0 <= CUT_MARGIN_PX },
-    { px: x1 + 1, py: cy, cut: x1 >= frame.width - 1 - CUT_MARGIN_PX },
-    { px: cx, py: y0, cut: y0 <= CUT_MARGIN_PX },
-    { px: cx, py: y1 + 1, cut: y1 >= frame.height - 1 - CUT_MARGIN_PX },
-  ]
-  const hits: Array<{ along: number; h: number; cut: boolean }> = []
-  for (const edge of edges) {
-    const ray = planRay(frame.camera, edge.px, edge.py)
-    const hit = ray && hitFace(ray, face)
-    if (!hit) return 'grazing'
-    hits.push({ along: hit.along, h: hit.h, cut: edge.cut })
-  }
-  const pick = (key: 'along' | 'h', sign: 1 | -1) => hits.reduce((a, b) => (sign * b[key] < sign * a[key] ? b : a))
-  const low = pick('along', 1)
-  const high = pick('along', -1)
-  const foot = pick('h', 1)
-  const head = pick('h', -1)
+  const rect = fitRectangle(sighting, frame, face)
+  if (!rect) return 'grazing'
 
   const limits = sighting.kind === 'door' ? DOOR_WIDTH : WINDOW_WIDTH
-  const width = high.along - low.along
+  const width = rect.hi - rect.lo
   // A cut-off outline is narrower than the opening, so only the upper limit says anything about it.
-  if (width > limits.max || (!low.cut && !high.cut && width < limits.min)) return 'size'
-  if (low.along < face.lo - limits.max / 2 || high.along > face.hi + limits.max / 2) return 'off-wall'
+  if (!(width > 0) || width > limits.max || (!rect.cut.lo && !rect.cut.hi && width < limits.min)) return 'size'
+  if (rect.lo < face.lo - limits.max / 2 || rect.hi > face.hi + limits.max / 2) return 'off-wall'
 
-  const footAbove = foot.h - plan.floorZ
-  const headAbove = head.h - plan.floorZ
-  if (footAbove < -0.4 || head.h > plan.ceilingZ + 0.6) return 'height'
+  const footAbove = rect.foot - plan.floorZ
+  const headAbove = rect.head - plan.floorZ
+  if (footAbove < -0.4 || rect.head > plan.ceilingZ + 0.6) return 'height'
   if (sighting.kind === 'door') {
-    if (!foot.cut && footAbove > DOOR_MAX_FOOT) return 'height'
-    if (!head.cut && headAbove < DOOR_MIN_HEAD) return 'height'
+    if (!rect.cut.foot && footAbove > DOOR_MAX_FOOT) return 'height'
+    if (!rect.cut.head && headAbove < DOOR_MIN_HEAD) return 'height'
   } else if ((footAbove + headAbove) / 2 < WINDOW_MIN_MIDDLE) {
     return 'height'
   }
 
+  const du = centre.o.u - face.ox
+  const dv = centre.o.v - face.oy
   return {
     sighting,
     face: best.face,
-    camera: centre.o,
-    lo: low.along,
-    hi: high.along,
-    loCut: low.cut,
-    hiCut: high.cut,
-    middleH: (foot.h + head.h) / 2,
+    cameraAlong: du * face.ux + dv * face.uy,
+    cameraOut: dv * face.ux - du * face.uy,
+    lo: rect.lo,
+    hi: rect.hi,
+    loCut: rect.cut.lo,
+    hiCut: rect.cut.hi,
+    middleH: (rect.foot + rect.head) / 2,
   }
 }
 
@@ -407,32 +501,50 @@ function cluster(placed: Placed[]): Placed[][] {
   return clusters
 }
 
+/**
+ * How far out from the wall's line the cluster's views put the thing they outline (signed), or null when the views are
+ * too alike to say. A view's ray meets the wall at `along` and runs `slope` along it for each unit it runs back towards
+ * the camera, so a point `out` from the wall is at `along + slope * out`, the same for every view of one point. Each
+ * pair of views of one end of the outline, far enough apart, solves that for `out`; the median of the pairs is taken.
+ */
+function standoffOf(members: Placed[]): number | null {
+  const solved: number[] = []
+  let spread = 0
+  for (const end of ['lo', 'hi'] as const) {
+    const views = members
+      .filter((m) => !m[`${end}Cut`])
+      .map((m) => ({ along: m[end], slope: (m.cameraAlong - m[end]) / m.cameraOut }))
+    for (let i = 0; i < views.length; i++) {
+      for (let j = i + 1; j < views.length; j++) {
+        const apart = views[j]!.slope - views[i]!.slope
+        spread = Math.max(spread, Math.abs(apart))
+        if (Math.abs(apart) >= MIN_PARALLAX / 2) solved.push((views[i]!.along - views[j]!.along) / apart)
+      }
+    }
+  }
+  return spread >= MIN_PARALLAX ? median(solved) : null
+}
+
 /** Whether a camera has the middle of an opening in its picture, in range, near enough head on, with no wall between. */
 function sees(frame: OpeningFrame, faces: WallFace[], faceIndex: number, along: number, h: number): boolean {
   const face = faces[faceIndex]!
   const target = { u: face.ox + face.ux * along, v: face.oy + face.uy * along, h }
-  const m = frame.camera.cameraToWorld
-  const origin = { x: m[0]![3]!, y: m[1]![3]!, z: m[2]![3]! }
-  // The AR frame again: plan (u, v, h) is AR (u, h, −v).
-  const d = { x: target.u - origin.x, y: target.h - origin.y, z: -target.v - origin.z }
-  const inCamera = [0, 1, 2].map((c) => m[0]![c]! * d.x + m[1]![c]! * d.y + m[2]![c]! * d.z)
-  const depth = -inCamera[2]!
-  if (!(depth > 0)) return false
-  const px = frame.camera.cx + frame.camera.flX * (inCamera[0]! / depth)
-  const py = frame.camera.cy - frame.camera.flY * (inCamera[1]! / depth)
+  const pixel = projectPlan(frame.camera, target.u, target.v, target.h)
+  if (!pixel) return false
+  const { px, py } = pixel
   // Well inside the picture: a detector is not expected to name what is at its very edge.
   if (px < frame.width * 0.05 || px > frame.width * 0.95 || py < frame.height * 0.05 || py > frame.height * 0.95) return false
-  const distance = Math.hypot(d.x, d.y, d.z)
-  if (distance > MAX_OPENING_RANGE) return false
   const ray = planRay(frame.camera, px, py)
   if (!ray) return false
+  const distance = Math.hypot(target.u - ray.o.u, target.v - ray.o.v, target.h - ray.o.h)
+  if (distance > MAX_OPENING_RANGE) return false
   for (let i = 0; i < faces.length; i++) {
     const other = faces[i]!
     const hit = hitFace(ray, other)
     if (!hit) continue
     if (i === faceIndex) {
       if (hit.cos < MIN_INCIDENCE_COS) return false
-    } else if (hit.t < distance - 0.1 && hit.along >= other.lo && hit.along <= other.hi) {
+    } else if (hit.t < distance - 0.1 && other.solid.some(([lo, hi]) => hit.along >= lo && hit.along <= hi)) {
       return false
     }
   }
@@ -484,14 +596,13 @@ export function deriveOpenings(
           reject('single-view', members.length)
           continue
         }
-        let baseline = 0
-        for (const a of members) {
-          for (const b of members) {
-            baseline = Math.max(baseline, Math.hypot(a.camera.u - b.camera.u, a.camera.v - b.camera.v, a.camera.h - b.camera.h))
-          }
-        }
-        if (baseline < MIN_CAMERA_BASELINE) {
+        const standoff = standoffOf(members)
+        if (standoff === null) {
           reject('no-baseline', members.length)
+          continue
+        }
+        if (Math.abs(standoff) > MAX_STANDOFF) {
+          reject('off-plane', members.length)
           continue
         }
         const extent = extentOf(members)

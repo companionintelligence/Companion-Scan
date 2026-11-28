@@ -447,12 +447,19 @@ what the capture's detectors saw (`server/floor_plan_openings.ts` reads;
   record of the frame they saw; what survives in the scan's sidecar is a label
   and a position, which cannot size an opening. `panoptic-scan` is not part of
   the automatic chain, so run it and then **Generate floor plan** again.
-- **How.** The box's centre ray picks the nearest wall; the rays through the
-  middle of its edges give its extent along that wall and its height. Wall
-  segments on one line count as one wall, since the fit breaks a wall at a
+- **How.** The box's centre ray picks the nearest wall; its extent along that
+  wall and its height are those of the upright rectangle on the wall whose
+  picture the box bounds, so a phone held looking down or up does not widen it.
+  Wall segments on one line count as one wall, since the fit breaks a wall at a
   doorway. Outlines of one kind that overlap are one opening.
-- **Rejected:** an opening seen on fewer than two keyframes, or from camera
-  positions less than 0.25 apart; extents that scatter; widths outside
+- **On the wall or not.** The views of each end of an opening are solved for how
+  far out from the wall's line the outlined thing is. More than 0.25 either way
+  is rejected (`off-plane`): something standing in front of the wall, or seen
+  through a gap in it, slides along the wall as the camera moves. Views whose
+  rays differ by less than about 11° cannot tell, and are rejected too
+  (`no-baseline`), so the camera has to have moved sideways past the opening.
+- **Rejected:** also an opening seen on fewer than two keyframes; extents that
+  scatter; widths outside
   0.4–2.5 (door) or 0.25–4 (window); a door that does not reach down to the
   floor or up to 1.4; a window centred under 0.6; scores under 0.5; and
   keyframes from another tracking stretch than most (`epoch`, `arRunId`).
@@ -552,7 +559,10 @@ splat-detect's does. `GET /capabilities` lists the stage as `floor-plan`, on
 the `lingbot-map-python` row.
 
 **Limits:** openings and room names are estimates, tried on synthetic captures
-only; one outline per scan; a capture with no AR poses gets no plan; the
+only; something within 0.25 of a wall that a detector calls a door or window is
+reported as one; a window seen through an open passage onto a farther wall is
+not reported; an outline cut off by the frame of a phone held at a tilt to one
+side can read wide; one outline per scan; a capture with no AR poses gets no plan; the
 units are metres only when the capture's AR runtime measured in metres, as
 its calibration or, with none, its keyframes record it; an uncalibrated
 capture from before the keyframe stamp, or from the Quest app, which sends

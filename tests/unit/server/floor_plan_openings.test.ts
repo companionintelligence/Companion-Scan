@@ -6,7 +6,9 @@
  * z = 0 wall and a window on the x = 4 wall, each seen from three places. Their outlines are the corners projected into
  * each camera, so the geometry that derives them is checked against truth it did not compute. Beside them is noise that
  * must be rejected: a misread seen once, a framed thing standing in the middle of the room, a "door" up by the ceiling,
- * a low score, a box far too wide, two frames from one spot, and a frame with no pose.
+ * a low score, a box far too wide, two frames from one spot, and a frame with no pose. A thing standing out from a wall
+ * is also walked past, and seen from close together, and a window is seen through an open passage: none of them may
+ * become an opening in the wall behind or in the passage.
  *
  * Pure geometry first, then the file reading, then the driver with a stand-in worker, then the real worker on a cloud
  * in a tilted LingBot frame, which is what shows the openings and the walls share a frame. The last needs numpy and is
@@ -218,6 +220,102 @@ test('one view, or several from one spot, is not enough', () => {
   assertEquals(still.rejected, { 'no-baseline': 2 })
 })
 
+/** A window outline on every one of these cameras, of whatever stands at `corners`, and what it comes to. */
+function seenFrom(cameras: CapturedCamera[], corners: Vec3[], plan: OpeningPlan = PLAN) {
+  const frames = cameras.map(frameOf)
+  const sightings = frames.map((f, i) => ({ file: f.file, kind: 'window' as const, score: 0.9, bboxPx: boxOf(i, corners, frames) }))
+  return deriveOpenings(plan, frames, sightings)
+}
+
+/** Level cameras side by side at these x, facing the z = 0 wall from `z`. */
+const abreast = (xs: number[], z = 2.8): CapturedCamera[] => xs.map((x) => camera([x, 1.4, z], [x, 1.3, 0]))
+
+/** A rectangle facing the z = 0 wall, `z` out from it. */
+const standing = (z: number): Vec3[] => [[1.7, 0.9, z], [2.3, 0.9, z], [2.3, 1.5, z], [1.7, 1.5, z]]
+
+test('a thing standing out from a wall is not an opening in it, however close together the views are', () => {
+  // Close enough that the two places it lands on the wall still overlap.
+  for (const apart of [0.26, 0.4]) {
+    const result = seenFrom(abreast([2 - apart / 2, 2 + apart / 2]), standing(1.5))
+    assertEquals(result.openings, [], `apart ${apart}`)
+    assertEquals(result.rejected, { 'off-plane': 2 }, `apart ${apart}`)
+  }
+  // Walking past it, a frame every 0.12.
+  const walk = seenFrom(abreast(Array.from({ length: 17 }, (_, i) => 1 + i * 0.12)), standing(1.5))
+  assertEquals(walk.openings, [])
+  assertEquals(walk.rejected, { 'off-plane': 17 })
+  // Nearer the wall, from farther apart.
+  const near_ = seenFrom(abreast([1.5, 2.5]), standing(0.6))
+  assertEquals(near_.openings, [])
+  assertEquals(near_.rejected, { 'off-plane': 2 })
+  // The same views of the same rectangle flat on the wall are an opening.
+  const flat = seenFrom(abreast([1.5, 2.5]), standing(0))
+  assertEquals(flat.openings.length, 1, JSON.stringify(flat))
+  near(flat.openings[0]!.width, 0.6, 0.02, 'width')
+})
+
+test('views too alike to tell a thing on the wall from one in front of it report nothing', () => {
+  const result = seenFrom(abreast([1.8, 2.2]), standing(0))
+  assertEquals(result.openings, [])
+  assertEquals(result.rejected, { 'no-baseline': 2 })
+})
+
+test('outlines a few pixels off still give the door and the window', () => {
+  const jitter = [[4, -5, -3, 5], [-5, 3, 5, -4], [3, 5, -5, -2]]
+  const off = TRUE_SIGHTINGS.map((s, i) => ({
+    ...s,
+    bboxPx: s.bboxPx.map((v, side) => v + jitter[i % 3]![side]!) as [number, number, number, number],
+  }))
+  assertEquals(deriveOpenings(PLAN, FRAMES, off).openings.map((o) => o.kind).sort(), ['door', 'window'])
+})
+
+/** The z = 0 wall with a passage from x = 1 to 3.5, and a solid wall 2 beyond it. */
+const PASSAGE: OpeningPlan = {
+  walls: [{ x1: 0, y1: 0, x2: 1, y2: 0 }, { x1: 3.5, y1: 0, x2: 4, y2: 0 }, { x1: 0, y1: 2, x2: 4, y2: 2 }],
+  rooms: [],
+  floorZ: 0,
+  ceilingZ: ROOM.height,
+}
+
+test('a window seen through an open passage is not put in the passage', () => {
+  const faces = wallFaces(PASSAGE)
+  assertEquals(faces.find((f) => f.wall === 0)?.solid, [[0, 1], [3.5, 4]], JSON.stringify(faces))
+  const beyond: Vec3[] = [[1.6, 0.9, -2], [2.4, 0.9, -2], [2.4, 1.9, -2], [1.6, 1.9, -2]]
+  for (const apart of [0.3, 0.5]) {
+    const result = seenFrom(abreast([2 - apart / 2, 2 + apart / 2], 2), beyond, PASSAGE)
+    assertEquals(result.openings, [], `apart ${apart}: ${JSON.stringify(result)}`)
+  }
+})
+
+test('the gap of a passage hides nothing: a view through it that does not name the opening counts against it', () => {
+  // A window on the far wall, seen from between the two walls, looking away from the passage.
+  const onFar: Vec3[] = [[1.6, 0.9, -2], [2.4, 0.9, -2], [2.4, 1.9, -2], [1.6, 1.9, -2]]
+  const cameras = [1.5, 2.5].map((x) => camera([x, 1.4, -0.2], [x, 1.4, -2]))
+  const frames = cameras.map(frameOf)
+  const sightings = frames.map((f, i) => ({ file: f.file, kind: 'window' as const, score: 0.9, bboxPx: boxOf(i, onFar, frames) }))
+  const alone = deriveOpenings(PASSAGE, frames, sightings).openings[0]!
+  // Behind the passage, looking through it at the same window.
+  const through = { ...frameOf(camera([2, 1.4, 2], [2, 1.4, -2]), 90), file: 'kf-00090.jpg' }
+  const doubted = deriveOpenings(PASSAGE, [...frames, through], sightings).openings[0]!
+  assert(doubted.confidence < alone.confidence, `${doubted.confidence} < ${alone.confidence}`)
+})
+
+test('a camera looking down or up reads the width of a door, not the spread of its converging sides', () => {
+  const door: Vec3[] = [[1.55, 0, 0], [2.45, 0, 0], [2.45, 2.05, 0], [1.55, 2.05, 0]]
+  // Level; aimed down at the foot of the door; from low down aimed up; each with one view well to the side.
+  const poses: Array<[height: number, lookHeight: number, distance: number]> = [[1.4, 1.4, 2.8], [1.7, 0.4, 2.9], [0.6, 1.4, 2.9]]
+  for (const [height, lookHeight, distance] of poses) {
+    const frames = [1.2, 2.0, 2.8].map((x) => frameOf(camera([x, height, distance], [2 + (x - 2) * 0.3, lookHeight, 0]), x * 10))
+    const sightings = frames.map((f, i) => ({ file: f.file, kind: 'door' as const, score: 0.9, bboxPx: boxOf(i, door, frames) }))
+    assert(sightings.every((s) => s.bboxPx[0] > 2 && s.bboxPx[1] > 2 && s.bboxPx[2] < W - 3 && s.bboxPx[3] < H - 3), 'whole')
+    const [found] = deriveOpenings(PLAN, frames, sightings).openings
+    assert(found, `looking ${height} to ${lookHeight}`)
+    near(found.width, 0.9, 0.03, `width looking ${height} to ${lookHeight}`)
+    near(Math.min(found.x1, found.x2), 1.55, 0.02, 'left end')
+    near(Math.max(found.x1, found.x2), 2.45, 0.02, 'right end')
+  }
+})
+
 test('keyframes that had the opening in view and did not name it lower its confidence', () => {
   const seen = TRUE_SIGHTINGS.slice(0, 3)
   const alone = deriveOpenings(PLAN, FRAMES.slice(0, 3), seen).openings[0]!
@@ -243,7 +341,7 @@ test('a wall the fit broke at the doorway is still one wall, and the door in the
 
 test('an end that no picture holds is marked as truncated', () => {
   // Both cameras aim well right of the door, so its x = 0.6 side is out of both pictures.
-  const frames = [camera([2.0, 1.4, 2.4], [2.2, 1.0, 0]), camera([2.4, 1.4, 2.4], [2.3, 1.0, 0])].map(frameOf)
+  const frames = [camera([2.0, 1.4, 2.4], [2.2, 1.0, 0]), camera([2.8, 1.4, 2.4], [2.6, 1.0, 0])].map(frameOf)
   const cut = [0, 1].map((i) => ({ file: fileOf(i), kind: 'door' as const, score: 0.9, bboxPx: boxOf(i, DOOR, frames) }))
   assert(cut.every((s) => s.bboxPx[0] === 0), 'the outlines run off the left of the picture')
   const { openings } = deriveOpenings(PLAN, frames, cut)
