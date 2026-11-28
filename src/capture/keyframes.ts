@@ -7,6 +7,8 @@
  * minIntervalMs).  Each frame is downscaled to maxLongEdgePx, encoded as
  * JPEG, and uploaded with its SLAM pose + camera intrinsics + timestamp —
  * the inputs a dense-reconstruction backend (photogrammetry / splats) needs.
+ * Opt-in and off by default (`depth`), the frame's depth map goes with it
+ * (./keyframe-depth.ts); a frame is sent without one rather than not sent.
  *
  * Mobile-budget guardrails:
  *   - bounded queue: capture is SKIPPED (not buffered) when uploads lag,
@@ -23,6 +25,8 @@ import { apiUrl } from '../shared/api-base.ts'
 import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge } from './frame-image.ts'
+import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
+import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
 
 export interface KeyframeStreamerOptions {
   /** Min time between keyframes (default 1200 ms) */
@@ -52,6 +56,11 @@ export interface KeyframeStreamerOptions {
    * Default: none.
    */
   runId?: () => string | null
+  /**
+   * Ask the provider for each keyframe's depth map and upload it with the frame, where the provider has one.
+   * Default: KEYFRAME_DEPTH_ENABLED (./keyframe-depth-feature.ts), false unless a build turns it on.
+   */
+  depth?: boolean
 }
 
 export interface StreamerStatus {
@@ -74,6 +83,8 @@ type StreamerState = 'idle' | 'starting' | 'active' | 'stopping'
 interface QueuedKeyframe {
   blob: Blob
   meta: Record<string, unknown>
+  /** The depth map of the same frame, when there is one to send. */
+  depth?: EncodedKeyframeDepth
   /** The session this frame was captured for. It is uploaded there and nowhere else. */
   sessionId: string
 }
@@ -103,6 +114,7 @@ const DEFAULTS: Required<KeyframeStreamerOptions> = {
   pollIntervalMs: 350,
   hold: () => false,
   runId: () => null,
+  depth: KEYFRAME_DEPTH_ENABLED,
 }
 
 const OFFLINE_RETRY_MS = 10_000
@@ -423,7 +435,9 @@ export class KeyframeStreamer {
   // ── Capture + encode ────────────────────────────────────────────────────────
 
   private async _captureKeyframe(sessionId: string): Promise<QueuedKeyframe> {
-    const frame = await this.provider.captureFrame()
+    const frame = this._opts.depth
+      ? await this.provider.captureFrame(undefined, { depth: true })
+      : await this.provider.captureFrame()
     const { pixels, width, height, pose, timestamp } = frame
     // The epoch the provider stamped on the frame with its pose, not the one it is in by
     // the time the JPEG has been encoded: a discontinuity in between would otherwise label
@@ -444,6 +458,15 @@ export class KeyframeStreamer {
       maxLongEdgePx: this._opts.maxLongEdgePx,
       quality: this._opts.jpegQuality,
     })
+
+    let depth: EncodedKeyframeDepth | undefined
+    if (this._opts.depth && frame.depth) {
+      try {
+        depth = await encodeKeyframeDepth(frame.depth, { width: w, height: h })
+      } catch (e) {
+        console.warn('[keyframes] depth not sent with this frame:', e)
+      }
+    }
 
     const meta = {
       index: this._index++,
@@ -469,7 +492,7 @@ export class KeyframeStreamer {
         sourceHeight: height,
       },
     }
-    return { blob, meta, sessionId }
+    return { blob, meta, sessionId, ...(depth ? { depth } : {}) }
   }
 
   // ── Upload worker (single in-flight) ────────────────────────────────────────
@@ -517,6 +540,10 @@ export class KeyframeStreamer {
         const form = new FormData()
         form.append('image', kf.blob, `kf-${kf.meta['index']}.jpg`)
         form.append('meta', JSON.stringify(kf.meta))
+        if (kf.depth) {
+          form.append('depth', kf.depth.blob, `kf-${kf.meta['index']}.depth`)
+          form.append('depthMeta', JSON.stringify(kf.depth.meta))
+        }
         const resp = await fetch(apiUrl(`/sessions/${kf.sessionId}/keyframes`), {
           method: 'POST',
           body: form,
@@ -530,6 +557,13 @@ export class KeyframeStreamer {
         // skips the retry loop: re-POSTing only queues another copy.
         if (isQueuedOffline(resp)) return false
         if (resp.ok) return true
+        // Too large with its depth: the whole request may be past the server's per-keyframe cap
+        // (UPLOAD_MAX_FRAME_BYTES), so the colour frame goes again at once, alone.
+        if (resp.status === 413 && kf.depth) {
+          console.warn('[keyframes] the server refused the frame with its depth as too large; sending it without')
+          delete kf.depth
+          continue
+        }
         if (!keyframeUploadRetryable(resp.status)) return false
       } catch { /* network error or timeout — retry */ } finally {
         clearTimeout(timeout)

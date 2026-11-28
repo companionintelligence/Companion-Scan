@@ -1,4 +1,5 @@
 import type * as THREE from 'three'
+import type { DepthRegistration, DepthSource, PinholeIntrinsics } from '../shared/keyframe-depth.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import type { PreflightVerdict } from './preflight.ts'
 import type { AnchorCapability } from './anchors.ts'
@@ -28,6 +29,29 @@ export interface RawFrame {
    * provider with no epoch signal, which reads as epoch 0.
    */
   epoch?: number
+  /**
+   * The depth map measured for this same frame, when the caller asked for it (`CaptureRequest.depth`) and the runtime
+   * could give one. Absent from a web runtime, from a device with no depth, and from a frame ARCore had none for yet.
+   */
+  depth?: RawDepth
+}
+
+/** A depth map of one captured frame, in the frame's own orientation. */
+export interface RawDepth {
+  width: number
+  height: number
+  /** Metres, row-major. Zero or a non-finite number where there is no depth. */
+  meters: Float32Array
+  /** The colour camera's pinhole, from the frame's projection, in the pixels of the frame (`RawFrame.width` x `height`). */
+  intrinsics: PinholeIntrinsics
+  registration: DepthRegistration
+  source?: DepthSource
+}
+
+/** What a caller wants with a captured frame, beyond its pixels and pose. */
+export interface CaptureRequest {
+  /** Return the frame's depth map too, where the runtime has one. A runtime without depth ignores it. */
+  depth?: boolean
 }
 
 /** Result of a hit-test at normalised screen coords */
@@ -91,7 +115,7 @@ export interface ARProvider {
    * Rejects if another capture is already pending or if no frame arrives before
    * `timeoutMs`, so the UI can recover instead of waiting forever.
    */
-  captureFrame(timeoutMs?: number): Promise<RawFrame>
+  captureFrame(timeoutMs?: number, request?: CaptureRequest): Promise<RawFrame>
 
   /**
    * Camera frames, each with the pose and projection it goes with, at up to `options.maxHz`: the feed the printed-marker
