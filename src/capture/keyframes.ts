@@ -558,10 +558,12 @@ export class KeyframeStreamer {
         if (isQueuedOffline(resp)) return false
         if (resp.ok) return true
         // Too large with its depth: the whole request may be past the server's per-keyframe cap
-        // (UPLOAD_MAX_FRAME_BYTES), so the colour frame goes again at once, alone.
+        // (UPLOAD_MAX_FRAME_BYTES), so the colour frame goes again at once, alone. That is not one of the
+        // attempts, so a 413 on the last of them still sends it. It happens once: the depth is gone.
         if (resp.status === 413 && kf.depth) {
           console.warn('[keyframes] the server refused the frame with its depth as too large; sending it without')
           delete kf.depth
+          attempt--
           continue
         }
         if (!keyframeUploadRetryable(resp.status)) return false

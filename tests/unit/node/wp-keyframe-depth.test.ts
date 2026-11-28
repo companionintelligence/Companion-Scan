@@ -18,7 +18,7 @@ import type { ARProvider, CaptureRequest, RawDepth, RawFrame } from '../../../sr
 import type { NativeFrame } from '../../../src/ar/native-bridge.ts'
 import { deflateDepth, depthToMillimetreBytes, encodeKeyframeDepth } from '../../../src/capture/keyframe-depth.ts'
 import { KEYFRAME_DEPTH_ENABLED } from '../../../src/capture/keyframe-depth-feature.ts'
-import { KeyframeStreamer, type KeyframeStreamerOptions } from '../../../src/capture/keyframes.ts'
+import { KeyframeStreamer, type KeyframeStreamerOptions, type StreamerStatus } from '../../../src/capture/keyframes.ts'
 import type { KeyframeDepthMeta } from '../../../src/shared/keyframe-depth.ts'
 import { inflateDepth } from '../../../server/keyframe_depth.ts'
 import { IDENTITY, fakeCanvas, fakeJpegFrame, fakePlugin, providerOptions } from './support/fake-scan-ar.ts'
@@ -258,7 +258,12 @@ const answers: number[] = []
 }
 
 /** Streams exactly one keyframe (the pose never moves) and returns how captureFrame was called. */
-async function streamOne(frame: RawFrame, options: KeyframeStreamerOptions, expectedUploads = 1): Promise<unknown[][]> {
+async function streamOne(
+  frame: RawFrame,
+  options: KeyframeStreamerOptions,
+  expectedUploads = 1,
+  onStatus?: (status: StreamerStatus) => void,
+): Promise<unknown[][]> {
   uploads.length = 0
   const calls: unknown[][] = []
   const provider = {
@@ -278,11 +283,13 @@ async function streamOne(frame: RawFrame, options: KeyframeStreamerOptions, expe
   try {
     const streamer = new KeyframeStreamer(provider, { pollIntervalMs: 5, minIntervalMs: 0, ...options })
     await streamer.start()
-    const deadline = Date.now() + 2000
+    // Longer than the back-off before a third attempt (500 ms and 1 s), which one test waits through.
+    const deadline = Date.now() + 5000
     while (uploads.length < expectedUploads && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5))
     await streamer.stop()
   } finally {
     delete globals.document
+    streamer.onStatus = onStatus ?? null
   }
   assert.equal(uploads.length, expectedUploads)
   return calls
@@ -334,4 +341,18 @@ test('a server that finds the request too large with its depth is sent the colou
   await streamOne(frameWith(ramp(3, 4)), { depth: true }, 2)
   assert.deepEqual(fields(uploads[0]!), ['image', 'meta', 'depth', 'depthMeta'])
   assert.deepEqual(fields(uploads[1]!), ['image', 'meta'])
+})
+
+test('a 413 on the last attempt still gets the colour frame sent: dropping depth is not a spent attempt', async () => {
+  answers.push(500, 500, 413)
+  let last: StreamerStatus | undefined
+  await streamOne(frameWith(ramp(3, 4)), { depth: true }, 4, (status) => { last = status })
+  assert.deepEqual(uploads.map(fields), [
+    ['image', 'meta', 'depth', 'depthMeta'],
+    ['image', 'meta', 'depth', 'depthMeta'],
+    ['image', 'meta', 'depth', 'depthMeta'],
+    ['image', 'meta'],
+  ])
+  assert.equal(last?.sent, 1)
+  assert.equal(last?.failed, 0)
 })
