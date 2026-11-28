@@ -150,6 +150,45 @@ test('camera frames: none sent, and a session that is gone', () => {
   assertEquals(gone.keyframeCount, null, 'a count recorded once is not a count of frames held')
 })
 
+test('a session with no frames is told to use the scanner switch only when it was a live scan', () => {
+  const none = (origin: Extract<CaptureReviewInput['keyframes'], { state: 'present' }>['origin']) =>
+    only(reviewCapture(clean({ keyframes: { state: 'present', sessionId: 'sess-a', count: 0, origin } })), 'keyframes-none')
+  assert(none({}).suggestion.includes('Send camera frames'))
+
+  const person = none({ captureKind: 'person', thumbnailsUnavailable: true })
+  assertEquals([person.severity, person.evidence['captureKind'], person.evidence['thumbnailsUnavailable']], ['info', 'person', true])
+  for (const origin of [{ captureKind: 'person' }, { source: 'video-ingest' }, { source: 'photo-ingest' }, { recordUnreadable: true }]) {
+    assert(!none(origin).suggestion.includes('Send camera frames'), JSON.stringify(origin))
+  }
+})
+
+test('a scale that could not be read is unavailable for that reason, and one that was read stands', () => {
+  const lost = only(reviewCapture(clean({ scale: { unreadable: true } })), 'scale-unknown')
+  assertEquals([lost.severity, lost.evidence['reason']], ['unavailable', 'unreadable'])
+  assertEquals(codes(reviewCapture(clean({ scale: { scaleKind: 'metric', unreadable: true } }))), [])
+  // With every file read, the sentence claims no more than the calibration.
+  const silent = only(reviewCapture(clean({ scale: {} })), 'scale-unknown')
+  assert(silent.suggestion.startsWith('No calibration of this scan records a unit'), silent.suggestion)
+})
+
+test('an interactive asset of one Thing does not answer for another', () => {
+  const asset = (jobId: string, hour: number, payload: Record<string, unknown>, status: ReviewJob['status'] = 'completed') =>
+    job({ jobId, type: 'thing-interactive-asset', createdAt: `2026-11-20T${hour}:00:00.000Z`, payload, status })
+  const jobs = (...list: ReviewJob[]) => reviewCapture(clean({ jobs: { jobs: list, complete: true } }))
+
+  const failedA = asset('a-failed', 10, { thingId: 'thing-a', keyframe: 'kf-00001.jpg' }, 'failed')
+  const doneB = asset('b-done', 11, { thingId: 'thing-b', keyframe: 'kf-00001.jpg' })
+  const finding = only(jobs(failedA, doneB), 'job-failed')
+  assertEquals([finding.evidence['jobId'], finding.evidence['thingId'], finding.evidence['keyframe']], ['a-failed', 'thing-a', 'kf-00001.jpg'])
+  // Another keyframe of the same Thing puts it right.
+  assertEquals(codes(jobs(failedA, asset('a-done', 12, { thingId: 'thing-a', keyframe: 'kf-00002.jpg' }))), [])
+
+  // A request that names no Thing is told apart by its keyframe.
+  const failedKeyframe = asset('k-failed', 10, { keyframe: 'kf-00003.jpg' }, 'failed')
+  only(jobs(failedKeyframe, asset('k-other', 11, { keyframe: 'kf-00004.jpg' })), 'job-failed')
+  assertEquals(codes(jobs(failedKeyframe, asset('k-same', 11, { keyframe: 'kf-00003.jpg' }))), [])
+})
+
 test('withdrawal state is what the device says, and unavailable when no device said', () => {
   assertEquals(only(reviewCapture(clean({ keyframeConsent: 'withdrawn' })), 'keyframe-consent-withdrawn').severity, 'info')
   assertEquals(only(reviewCapture(clean({ keyframeConsent: 'unset' })), 'keyframe-consent-not-given').severity, 'info')
@@ -275,4 +314,8 @@ test('only the latest settled job of a kind speaks, and a failed one is reported
 
   const tasks = ['depth', 'segment'].map((task) => job({ jobId: task, type: 'sensenova-vision', payload: { task }, result: `SenseNova ${task} skipped: no runtime` }))
   assertEquals(codes(reviewCapture(clean({ jobs: { jobs: tasks, complete: true } }))), ['job-skipped', 'job-skipped'])
+  // No task named is the 'recon3d' task, so a later run of either puts the other right.
+  const unnamed = job({ jobId: 'unnamed', createdAt: at(10), type: 'sensenova-vision', status: 'failed' })
+  const rerun = job({ jobId: 'rerun', createdAt: at(11), type: 'sensenova-vision', payload: { task: 'recon3d' } })
+  assertEquals(codes(reviewCapture(clean({ jobs: { jobs: [unnamed, rerun], complete: true } }))), [])
 })

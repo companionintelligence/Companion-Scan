@@ -21,6 +21,7 @@ import {
   reviewCapture,
   type ReviewJob,
   type ReviewKeyframes,
+  type ReviewSessionOrigin,
   type ReviewSource,
 } from '../../src/shared/capture-review.ts'
 import { calibrationScaleFromMeta } from '../calibration_fields.ts'
@@ -60,6 +61,15 @@ async function readJson(path: string): Promise<ReviewSource> {
   }
 }
 
+/**
+ * The sidecar or the session record. One that is not a JSON object cannot be read: what it names or records is unknown,
+ * which is not the same as its saying nothing.
+ */
+async function readRecord(path: string): Promise<ReviewSource> {
+  const source = await readJson(path)
+  return source.state === 'read' && !fields(source) ? { state: 'unreadable' } : source
+}
+
 /** A manifest as it may be shown: the same JSON with every server path cut to its file name. */
 async function readManifest(path: string): Promise<ReviewSource> {
   const source = await readJson(path)
@@ -97,7 +107,17 @@ async function sessionIdOf(deps: CaptureReviewRouteDeps, filename: string, sidec
   return dir && await exists(dir) ? base : null
 }
 
-async function keyframesOf(dir: string | null, sessionId: string | null, recordedCount: number | undefined): Promise<ReviewKeyframes> {
+function originOf(session: ReviewSource): ReviewSessionOrigin {
+  if (session.state === 'unreadable') return { recordUnreadable: true }
+  const record = fields(session)
+  return {
+    ...(typeof record?.['source'] === 'string' ? { source: record['source'] } : {}),
+    ...(typeof record?.['captureKind'] === 'string' ? { captureKind: record['captureKind'] } : {}),
+    ...(record?.['thumbnailsUnavailable'] === true ? { thumbnailsUnavailable: true } : {}),
+  }
+}
+
+async function keyframesOf(dir: string | null, sessionId: string | null, session: ReviewSource, recordedCount: number | undefined): Promise<ReviewKeyframes> {
   const recorded = recordedCount === undefined ? {} : { recordedCount }
   if (!dir || !sessionId) return { state: 'no-session', ...recorded }
   try {
@@ -107,7 +127,7 @@ async function keyframesOf(dir: string | null, sessionId: string | null, recorde
       if (isNotFound(error)) return ''
       throw error
     })
-    return { state: 'present', sessionId, count: log.split('\n').filter(Boolean).length }
+    return { state: 'present', sessionId, count: log.split('\n').filter(Boolean).length, origin: originOf(session) }
   } catch {
     return { state: 'unreadable', sessionId, ...recorded }
   }
@@ -182,10 +202,10 @@ export function registerCaptureReviewRoute(app: Hono, deps: CaptureReviewRouteDe
       return c.json({ error: 'Invalid filename' }, 400)
     }
     const base = filename.replace(/\.glb$/, '')
-    const sidecar = await readJson(`${deps.scansDir}/${base}.json`)
+    const sidecar = await readRecord(`${deps.scansDir}/${base}.json`)
     const sessionId = await sessionIdOf(deps, filename, fields(sidecar))
     const dir = sessionId ? sessionDirPath(deps.sessionsDir, sessionId) : null
-    const session: ReviewSource = dir ? await readJson(`${dir}/session.json`) : { state: 'missing' }
+    const session: ReviewSource = dir ? await readRecord(`${dir}/session.json`) : { state: 'missing' }
     // A scan is its file, its sidecar or its capture session; a session-backed scan may have no file yet.
     const known = session.state === 'read' ||
       await exists(`${deps.scansDir}/${base}.json`) ||
@@ -194,14 +214,21 @@ export function registerCaptureReviewRoute(app: Hono, deps: CaptureReviewRouteDe
     if (!known) return c.json({ error: 'Scan not found' }, 404)
 
     const meta: Fields = { ...fields(session), ...fields(sidecar) }
-    const inSession = async (file: string): Promise<ReviewSource> => dir ? await readManifest(`${dir}/${file}`) : { state: 'missing' }
+    // With the sidecar unreadable and no other tie to a session, what the session holds is unknown, not absent.
+    const sidecarHidesSession = sidecar.state === 'unreadable' && sessionId === null
+    const inSession = async (file: string): Promise<ReviewSource> => {
+      if (sidecarHidesSession) return { state: 'unreadable', file: 'sidecar' }
+      return dir ? await readManifest(`${dir}/${file}`) : { state: 'missing' }
+    }
     const review = reviewCapture({
       qualitySummary: qualitySummaryOf(sidecar, session),
       colmap: await inSession('colmap-poses.manifest.json'),
       lingbot: await inSession('lingbot-map.manifest.json'),
       splat: await readManifest(`${deps.scansDir}/${base}.splat-train.manifest.json`),
-      scale: calibrationScaleFromMeta(meta),
-      keyframes: await keyframesOf(dir, sessionId, finite(fields(sidecar)?.['keyframeCount']) ?? finite(fields(session)?.['keyframeCount'])),
+      scale: { ...calibrationScaleFromMeta(meta), unreadable: sidecar.state === 'unreadable' || session.state === 'unreadable' },
+      keyframes: sidecarHidesSession
+        ? { state: 'unreadable', file: 'sidecar' }
+        : await keyframesOf(dir, sessionId, session, finite(fields(sidecar)?.['keyframeCount']) ?? finite(fields(session)?.['keyframeCount'])),
       jobs: await jobsOf(deps.worldsDir, filename),
     })
     c.header('Cache-Control', 'private, no-store')

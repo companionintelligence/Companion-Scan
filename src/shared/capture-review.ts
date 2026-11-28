@@ -39,17 +39,28 @@ export interface CaptureReviewFinding {
 export type ReviewSource =
   | { state: 'read'; value: unknown }
   | { state: 'missing' }
-  | { state: 'unreadable' }
+  /** `file: 'sidecar'`: the file was not looked for, because the sidecar that may say where it is could not be read. */
+  | { state: 'unreadable'; file?: 'sidecar' }
+
+/** What a capture session's own record says about where its frames come from. A live scan's record says none of it. */
+export interface ReviewSessionOrigin {
+  source?: string
+  captureKind?: string
+  thumbnailsUnavailable?: boolean
+  /** The record could not be read, so none of the above is known. */
+  recordUnreadable?: boolean
+}
 
 /** The camera frames the server holds for the scan's capture session. */
 export type ReviewKeyframes =
   /** The session folder is there, and this many frames are in its log. */
-  | { state: 'present'; sessionId: string; count: number }
+  | { state: 'present'; sessionId: string; count: number; origin?: ReviewSessionOrigin }
   /** The scan names no server capture session. */
   | { state: 'no-session'; recordedCount?: number }
   /** The scan names a session this server does not hold. The server keeps no record of why. */
   | { state: 'session-missing'; sessionId: string; recordedCount?: number }
-  | { state: 'unreadable'; sessionId: string; recordedCount?: number }
+  /** The session's log could not be read, or (`file: 'sidecar'`) the sidecar that may name the session. */
+  | { state: 'unreadable'; sessionId?: string; file?: 'sidecar'; recordedCount?: number }
 
 /** A device's answer to "Send camera frames?" (`KeyframeConsentState`, src/capture/keyframe-consent.ts). */
 export type ReviewKeyframeConsent = 'unset' | 'granted' | 'withdrawn'
@@ -65,8 +76,8 @@ export interface CaptureReviewInput {
   lingbot: ReviewSource
   /** `<scan>.splat-train.manifest.json`. */
   splat: ReviewSource
-  /** The scale fields of the scan's calibration. */
-  scale: { scaleKind?: unknown; scaleMode?: unknown }
+  /** The scale fields of the scan's calibration. `unreadable`: a file that may hold them could not be read. */
+  scale: { scaleKind?: unknown; scaleMode?: unknown; unreadable?: boolean }
   keyframes: ReviewKeyframes
   /** Only a device knows this. Left out by the server, which keeps no record of it. */
   keyframeConsent?: ReviewKeyframeConsent
@@ -121,7 +132,9 @@ function reviewQualitySummary(source: ReviewSource): CaptureReviewFinding[] {
   const missing = (reason: string, extra: Record<string, unknown> = {}): CaptureReviewFinding[] => [unavailable(
     'quality-summary-unavailable',
     { reason, ...extra },
-    'The scan carries no usable capture quality summary, so how it was captured cannot be judged. Scan again with a current scanner to record one.',
+    reason === 'unreadable'
+      ? 'The record of this scan\'s capture quality could not be read, so how it was captured cannot be judged. Check the server\'s storage.'
+      : 'The scan carries no usable capture quality summary, so how it was captured cannot be judged. Scan again with a current scanner to record one.',
   )]
   if (source.state !== 'read') return missing(source.state === 'missing' ? 'not-recorded' : 'unreadable')
   const summary = record(source.value)
@@ -163,11 +176,24 @@ function reviewScale(scale: CaptureReviewInput['scale']): { kind: ScaleKind | 'u
     ? [{ code: 'scale-estimated-metric', severity: 'info', evidence, suggestion: 'Lengths are the AR runtime\'s estimate of metres. Check one against a tape before relying on a measurement.' }]
     : kind === 'arbitrary'
     ? [{ code: 'scale-arbitrary', severity: 'warning', evidence, suggestion: 'Lengths in this scan are not in metres. Calibrate in a metric runtime and scan again before measuring or combining it.' }]
-    : [unavailable('scale-unknown', evidence, 'The scan records no unit for its lengths. Do not read them as metres; calibrate the Place and scan again.')]
+    : scale.unreadable
+    ? [unavailable('scale-unknown', { ...evidence, reason: 'unreadable' }, 'A file that may record the unit of this scan could not be read, so the unit is not known. Do not read its lengths as metres; check the server\'s storage.')]
+    : [unavailable('scale-unknown', evidence, 'No calibration of this scan records a unit for its lengths, and this review does not read the unit stamped on camera frames. Do not read the lengths as metres on this review\'s word; calibrate the Place and scan again to record a unit.')]
   return { kind, findings }
 }
 
 // ── Camera frames and consent ───────────────────────────────────────────────
+
+/** The "Send camera frames" switch is advice for a live scan only: other sessions are made from uploads. */
+function noFrames(sessionId: string, origin: ReviewSessionOrigin = {}): CaptureReviewFinding {
+  const { recordUnreadable, ...recorded } = origin
+  const finding = (severity: CaptureReviewSeverity, suggestion: string): CaptureReviewFinding =>
+    ({ code: 'keyframes-none', severity, evidence: { sessionId, count: 0, ...recorded }, suggestion })
+  if (recordUnreadable) return finding('warning', 'No camera frames are in this session, and its record could not be read, so how it was captured is not known. Check the server\'s storage.')
+  if (origin.captureKind === 'person') return finding('info', 'This clip of a person has no preview frames. The 4D reconstruction works from the clip, not from these frames.')
+  if (origin.source !== undefined || origin.captureKind !== undefined) return finding('warning', 'No frames are in this session, whose record says it was not a live scan. Check the source files and upload or capture them again.')
+  return finding('warning', 'No camera frames reached the server, so photo-based reconstruction has nothing to work from. Turn on "Send camera frames" and scan again.')
+}
 
 function reviewKeyframes(keyframes: ReviewKeyframes): CaptureReviewFinding[] {
   const recorded = 'recordedCount' in keyframes && keyframes.recordedCount !== undefined
@@ -175,15 +201,19 @@ function reviewKeyframes(keyframes: ReviewKeyframes): CaptureReviewFinding[] {
     : {}
   switch (keyframes.state) {
     case 'present':
-      return keyframes.count > 0
-        ? []
-        : [{ code: 'keyframes-none', severity: 'warning', evidence: { sessionId: keyframes.sessionId, count: 0 }, suggestion: 'No camera frames reached the server, so photo-based reconstruction has nothing to work from. Turn on "Send camera frames" and scan again.' }]
+      return keyframes.count > 0 ? [] : [noFrames(keyframes.sessionId, keyframes.origin)]
     case 'session-missing':
       return [{ code: 'keyframes-session-missing', severity: 'warning', evidence: { sessionId: keyframes.sessionId, ...recorded }, suggestion: 'The camera frames of this scan\'s capture session are not on this server; why is not recorded. Photo-based reconstruction cannot be run again without a new capture.' }]
     case 'no-session':
       return [unavailable('keyframes-unavailable', { reason: 'no-session', ...recorded }, 'The scan names no capture session on this server, so there are no camera frames to count.')]
     case 'unreadable':
-      return [unavailable('keyframes-unavailable', { reason: 'unreadable', sessionId: keyframes.sessionId, ...recorded }, 'The session\'s frame log could not be read. Check the server\'s storage.')]
+      return [unavailable(
+        'keyframes-unavailable',
+        { reason: 'unreadable', ...(keyframes.sessionId ? { sessionId: keyframes.sessionId } : {}), ...(keyframes.file ? { file: keyframes.file } : {}), ...recorded },
+        keyframes.file === 'sidecar'
+          ? 'The scan\'s sidecar, which may name its capture session, could not be read, so its camera frames cannot be found. Check the server\'s storage.'
+          : 'The session\'s frame log could not be read. Check the server\'s storage.',
+      )]
   }
 }
 
@@ -255,6 +285,9 @@ function reviewStage(stage: Stage, source: ReviewSource): CaptureReviewFinding[]
     [unavailable(code('verdict-unavailable'), { reason, ...extra }, suggestion)]
   if (source.state === 'missing') {
     return noVerdict('not-recorded', {}, `No ${stage.name} run is recorded for this scan. Run it if the result is needed.`)
+  }
+  if (source.state === 'unreadable' && source.file === 'sidecar') {
+    return noVerdict('unreadable', { file: source.file }, `The scan's sidecar, which may name its capture session, could not be read, so whether a ${stage.name} result is recorded is not known. Check the server's storage.`)
   }
   const manifest = source.state === 'read' ? record(source.value) : null
   if (!manifest) return noVerdict('unreadable', {}, `The ${stage.name} manifest could not be read. Run the stage again.`)
@@ -329,6 +362,22 @@ export function jobSkip(job: ReviewJob): { reason: string | null; remediation: s
   }
 }
 
+/** SenseNova's tasks, and the Things an interactive asset is made of, are separate pieces of work under one job type. */
+function jobSubject(job: ReviewJob): { work: string; evidence: Record<string, string> } {
+  const named = (key: string): Record<string, string> => {
+    const value = text(job.payload?.[key])
+    return value ? { [key]: value } : {}
+  }
+  if (job.type === 'thing-interactive-asset') {
+    const evidence = { ...named('thingId'), ...named('keyframe') }
+    // The Thing, so a later keyframe of it can put an earlier one right; the keyframe for a request that names none.
+    return { work: evidence['thingId'] ? `thing:${evidence['thingId']}` : `keyframe:${evidence['keyframe'] ?? ''}`, evidence }
+  }
+  const evidence = named('task')
+  // A SenseNova request that names no task runs 'recon3d' (`senseNovaTask`, server/sensenova_vision.ts).
+  return { work: evidence['task'] ?? (job.type === 'sensenova-vision' ? 'recon3d' : ''), evidence }
+}
+
 /**
  * Only the latest settled job of each kind speaks: an earlier skip or failure that a later run put right is history.
  * A queued or running job has no outcome yet and hides nothing.
@@ -339,15 +388,13 @@ function reviewJobs(history: CaptureReviewInput['jobs']): CaptureReviewFinding[]
     String(b.createdAt).localeCompare(String(a.createdAt)) || String(a.jobId).localeCompare(String(b.jobId)))
   for (const job of newestFirst) {
     if (job.status !== 'completed' && job.status !== 'failed') continue
-    // SenseNova's tasks are separate pieces of work under one type.
-    const key = `${job.type}\n${text(job.payload?.['task']) ?? ''}`
+    const key = `${job.type}\n${jobSubject(job).work}`
     if (!latest.has(key)) latest.set(key, job)
   }
 
   const findings: CaptureReviewFinding[] = []
   for (const job of [...latest.values()].sort((a, b) => String(a.type).localeCompare(String(b.type)))) {
-    const task = text(job.payload?.['task'])
-    const about = { jobId: job.jobId, type: job.type, ...(task ? { task } : {}), createdAt: job.createdAt }
+    const about = { jobId: job.jobId, type: job.type, ...jobSubject(job).evidence, createdAt: job.createdAt }
     if (job.status === 'failed') {
       const error = text(job.error) ?? text(job.result)
       findings.push({ code: 'job-failed', severity: 'error', evidence: { ...about, ...(error ? { error } : {}) }, suggestion: `The latest ${job.type} job failed. Fix what its error names and queue it again.` })

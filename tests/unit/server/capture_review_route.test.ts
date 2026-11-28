@@ -206,6 +206,60 @@ test('capture review: a world file that cannot be read makes the job history una
   }
 })
 
+test('capture review: an unreadable sidecar hides nothing as absent', async () => {
+  const server = await startServer({}, async (dirs) => {
+    // Torn: it named sess-torn, which holds frames and a failing verdict, but nothing can say so now.
+    await writeScan(dirs, '1_torn')
+    await fs.writeFile(`${dirs.scansDir}/1_torn.json`, '{"sessionId":"sess-torn","scaleK')
+    await writeSession(dirs, 'sess-torn', 9, { 'colmap-poses.manifest.json': BAD_COLMAP })
+    // JSON that is no record is as unreadable.
+    await writeScan(dirs, '2_null', null)
+    // The session names this one, so its evidence is found; the sidecar's scale is still unknown.
+    await writeScan(dirs, '3_linked')
+    await fs.writeFile(`${dirs.scansDir}/3_linked.json`, '{ not json')
+    await writeSession(dirs, 'sess-linked', 4, { 'colmap-poses.manifest.json': BAD_COLMAP })
+    await json(`${dirs.sessionsDir}/sess-linked/session.json`, { sessionId: 'sess-linked', glbFilename: '3_linked.glb' })
+  })
+  try {
+    for (const filename of ['1_torn.glb', '2_null.glb']) {
+      const body = await review(server, filename)
+      const finding = (code: string) => body.findings.find((entry) => entry.code === code)
+      assertEquals(body.keyframeCount, null)
+      for (const code of ['keyframes-unavailable', 'colmap-verdict-unavailable', 'lingbot-verdict-unavailable']) {
+        assertEquals([finding(code)?.evidence['reason'], finding(code)?.evidence['file']], ['unreadable', 'sidecar'], `${filename} ${code}`)
+        assert(!finding(code)!.suggestion.includes('names no capture session'))
+      }
+      assertEquals(finding('scale-unknown')?.evidence['reason'], 'unreadable', filename)
+      assertEquals(finding('quality-summary-unavailable')?.evidence['reason'], 'unreadable', filename)
+    }
+    const linked = await review(server, '3_linked.glb')
+    assertEquals(linked.keyframeCount, 4)
+    assert(codes(linked).includes('colmap-low-registration'), codes(linked).join(' '))
+    assertEquals(linked.findings.find((entry) => entry.code === 'scale-unknown')?.evidence['reason'], 'unreadable')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('capture review: a clip of a person with no preview frames is not told to turn on camera frames', async () => {
+  const server = await startServer({}, async (dirs) => {
+    // As /ingest-video records a person clip whose thumbnail extraction failed: no keyframes.jsonl.
+    await fs.mkdir(`${dirs.sessionsDir}/sess-person`)
+    await json(`${dirs.sessionsDir}/sess-person/session.json`, {
+      sessionId: 'sess-person', startedAt: '2026-11-20T10:00:00.000Z', keyframeCount: 0,
+      captureKind: 'person', thumbnailsUnavailable: true, clipFile: 'clip.mp4',
+    })
+  })
+  try {
+    const finding = (await review(server, 'sess-person.glb')).findings.find((entry) => entry.code === 'keyframes-none')
+    assertEquals(finding?.severity, 'info')
+    assertEquals(finding?.evidence, { sessionId: 'sess-person', count: 0, captureKind: 'person', thumbnailsUnavailable: true })
+    assert(!finding!.suggestion.includes('Send camera frames'))
+  } finally {
+    await server.stop()
+  }
+})
+
 test('capture review: with sign-in on, only a Companion session may read it', async () => {
   const server = await startServer({ ...SIGN_IN_ON, FDANYONE_TOKEN: 'off-box-test-token' }, fixtures)
   const path = '/scans/2_bad.glb/capture-review'

@@ -357,7 +357,9 @@ CORS: an origin is admitted only when it is on the allowlist in `server/origin.t
 
 `GET /scans/:filename/capture-review` says why a scan needs attention, from evidence already on disk. No model is
 called and no threshold is applied: each verdict is the one its producer recorded
-(`src/shared/capture-review.ts`; the reading is `server/capture/capture_review_route.ts`).
+(`src/shared/capture-review.ts`; the reading is `server/capture/capture_review_route.ts`). What this section says of
+the findings is tested in `tests/unit/server/capture_review.test.ts`, and of the route (what it reads, that it writes
+nothing, who may ask) in `tests/unit/server/capture_review_route.test.ts`.
 
 ```json
 {
@@ -382,12 +384,18 @@ called and no threshold is applied: each verdict is the one its producer recorde
 | COLMAP verdict | `colmap-poses.manifest.json` | `colmap-low-registration`, `colmap-too-few-points`, `colmap-no-station-baseline`, `colmap-degenerate`, `colmap-needs-review`, `colmap-failed`, `colmap-verdict-unavailable` |
 | LingBot-Map verdict | `lingbot-map.manifest.json` | `lingbot-too-few-points`, `lingbot-collapsed-extent`, `lingbot-degenerate`, `lingbot-needs-review`, `lingbot-failed`, `lingbot-verdict-unavailable` |
 | Splat verdict | `<scan>.splat-train.manifest.json` | `splat-<reason>` (the `SplatQualityReason`), `splat-degenerate`, `splat-needs-review`, `splat-failed`, `splat-verdict-unavailable` |
-| The scan's jobs, latest settled one of each type | world files | `job-skipped`, `job-failed`, `job-history-unavailable` |
+| The scan's jobs: the latest settled one of each type (of each SenseNova task, and of each Thing's interactive asset) | world files | `job-skipped`, `job-failed`, `job-history-unavailable` |
 
 - `severity` is `error`, `warning`, `info` or `unavailable`. A source that is missing or unreadable gets an
   `unavailable` finding, so no finding for a source means it was read and recorded no problem. The job history lists
   only jobs that ran; a job never queued is not reported.
-- `keyframeCount` is `null` unless the session's folder is there to count.
+- A sidecar that cannot be read is not taken to say nothing. Unless a session record or the filename still ties the
+  scan to its session, the camera frames, COLMAP and LingBot-Map are `unavailable` with `reason: "unreadable"`. Scale
+  is too when no readable file records it.
+- `scale` comes from the calibration. The unit stamped on each camera frame, which the floor plan reads for an
+  uncalibrated scan, is not read here, so `unknown` does not say that no unit was recorded anywhere.
+- `keyframeCount` is `null` unless the session's folder is there to count. `keyframes-none` is `info` for a clip of a
+  person, whose preview frames are not what it is reconstructed from.
 - The server keeps no record of a device's consent, so over HTTP `keyframeConsent` is always `unknown`.
 - Skipped jobs have no status of their own: they are `completed` jobs with a `...-skip` artifact or a result that says
   `skipped:`.
