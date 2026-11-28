@@ -301,20 +301,20 @@ export interface FloorPlanAlignment {
 export interface SplatBlurFilterRecord {
   /** The threshold in force: a frame under it counts as blurred. */
   minSharpness: number
-  /** The fewest frames the filter was allowed to leave. */
+  /** The fewest measured frames the filter was allowed to leave. */
   minFrames: number
   /** Posed, readable keyframes the filter was offered. */
   offeredFrames: number
   /** Left out of the dataset. */
   droppedFrames: Array<{ file: string; reason: 'blurred'; sharpness: number }>
   /**
-   * Blurred but used anyway: `coverage`, the sharpest frame of a view that had
-   * only blurred ones; `min-frames`, held back to reach `minFrames`.
+   * Blurred but used anyway: `coverage`, the sharpest blurred frame of a view that
+   * had none measured at or over the threshold; `min-frames`, held back to reach `minFrames`.
    */
   keptBlurredFrames: Array<{ file: string; reason: 'coverage' | 'min-frames'; sharpness: number }>
-  /** Could not be measured, so used as they are. */
+  /** Could not be measured, so used as they are. They cover no view and do not count toward `minFrames`. */
   unmeasuredFrames: string[]
-  /** Why nothing was filtered, when no frame was measured. */
+  /** Why nothing was filtered: an ingested session, or no frame could be measured. */
   skippedReason?: string
 }
 

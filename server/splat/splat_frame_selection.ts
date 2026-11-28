@@ -1,7 +1,8 @@
 /**
  * The opt-in sharpness filter of the splat training dataset (`SPLAT_TRAIN_MIN_SHARPNESS`).
  *
- * Photo and video ingest drop blurred frames as they write a session. Live-captured keyframes reach
+ * Photo and video ingest drop blurred frames as they write a session, so their sessions are left
+ * whole here (`ingestedSession`). Live-captured keyframes reach
  * the dataset builder unfiltered, from every scanner client, so this filter runs here: one place,
  * with no client change. The measure is ingest's own, `frameSharpness`
  * (scripts/ingest-quality.mjs, variance of the Laplacian), so one threshold means one thing.
@@ -10,11 +11,14 @@
  * when both of these still hold without it:
  *
  *   1. Coverage. Frames are grouped by where the camera stood and which way it looked (`viewBin`).
- *      A group that has only blurred frames keeps its sharpest one, so no view, and therefore no
- *      direction, loses all of its frames.
- *   2. Number. The dataset keeps at least `minFrames` frames, and at least half of those offered
- *      (`keptFrameFloor`). Plain walls score low even in a sharp frame, so a threshold alone could
- *      empty a dataset.
+ *      A group with no frame measured at or over the threshold keeps its sharpest blurred one, so
+ *      no view, and therefore no direction, loses all of its measured frames.
+ *   2. Number. The dataset keeps at least `minFrames` of the measured frames, and at least half of
+ *      them (`keptFrameFloor`), or all of them when there are `minFrames` or fewer. Plain walls
+ *      score low even in a sharp frame, so a threshold alone could empty a dataset.
+ *
+ * A frame that cannot be measured is used, as ingest uses it, but may be one the trainer cannot
+ * load either, so it counts toward neither of the two.
  *
  * Nothing is deleted from the session: the filter only chooses what the trainer is given.
  */
@@ -27,10 +31,10 @@ import { intFromEnv, numFromEnv } from '../run_with_deadline.ts'
 /** The default of `SPLAT_TRAIN_MIN_FRAMES`. */
 export const DEFAULT_SPLAT_MIN_FRAMES = 30
 
-/** The filter never leaves less than this share of the frames it was offered. */
+/** The filter never leaves less than this share of the frames it measured. */
 export const MIN_KEPT_FRACTION = 0.5
 
-/** `session.json` sources whose frames were already filtered when they were ingested. */
+/** The `session.json` sources the ingest scripts write; their frames were filtered as they were ingested. */
 export const INGEST_FILTERED_SOURCES: readonly string[] = ['video-ingest', 'photo-ingest']
 
 // The view grouping. A cell is a metre across the floor and two metres high, so that a second storey
@@ -60,9 +64,9 @@ export function blurFilterSettings(opts: { minSharpness?: number; minFrames?: nu
   return { minSharpness, minFrames }
 }
 
-/** The fewest frames the filter may leave of `offered`. */
-export function keptFrameFloor(offered: number, minFrames: number): number {
-  return Math.min(offered, Math.max(minFrames, Math.ceil(offered * MIN_KEPT_FRACTION)))
+/** The fewest frames the filter may leave of `measured` ones. */
+export function keptFrameFloor(measured: number, minFrames: number): number {
+  return Math.min(measured, Math.max(minFrames, Math.ceil(measured * MIN_KEPT_FRACTION)))
 }
 
 /**
@@ -89,7 +93,7 @@ export function viewBin(transform: number[][]): string {
 export interface MeasuredFrame {
   file: string
   transform: number[][]
-  /** Null when the frame could not be measured. Such a frame is always kept, as ingest keeps it. */
+  /** Null when the frame could not be measured. Such a frame is always kept, and vouches for nothing. */
   sharpness: number | null
 }
 
@@ -105,10 +109,12 @@ export interface SharpFrameSelection {
  * ties going to the earlier frame.
  */
 export function selectSharpFrames(frames: readonly MeasuredFrame[], settings: BlurFilterSettings): SharpFrameSelection {
-  const keep = frames.map((f) => f.sharpness === null || f.sharpness >= settings.minSharpness)
+  const sharp = frames.map((f) => f.sharpness !== null && f.sharpness >= settings.minSharpness)
+  const keep = frames.map((f, i) => f.sharpness === null || sharp[i])
   const bins = frames.map((f) => viewBin(f.transform))
-  const covered = new Set(bins.filter((_, i) => keep[i]))
-  let kept = keep.filter(Boolean).length
+  // Both guarantees rest on measured frames only.
+  const covered = new Set(bins.filter((_, i) => sharp[i]))
+  let kept = sharp.filter(Boolean).length
 
   // Sharpest first, so the first blurred frame met in an uncovered group is that group's best.
   const blurred = frames.map((_, i) => i)
@@ -126,7 +132,7 @@ export function selectSharpFrames(frames: readonly MeasuredFrame[], settings: Bl
     covered.add(bins[i])
     holdBack(i, 'coverage')
   }
-  const floor = keptFrameFloor(frames.length, settings.minFrames)
+  const floor = keptFrameFloor(frames.filter((f) => f.sharpness !== null).length, settings.minFrames)
   for (const i of blurred) {
     if (kept >= floor) break
     if (!keep[i]) holdBack(i, 'min-frames')
@@ -144,7 +150,7 @@ export function selectSharpFrames(frames: readonly MeasuredFrame[], settings: Bl
 
 /**
  * Measure a session's posed frames and choose which to train on. `keep` has one entry per frame.
- * A video or photo ingest session is left whole, and the record says why.
+ * A session whose frames came through video or photo ingest is left whole, and the record says why.
  */
 export async function filterSessionFrames(
   sessionDir: string,
@@ -153,7 +159,7 @@ export async function filterSessionFrames(
 ): Promise<{ keep: boolean[]; record: SplatBlurFilterRecord }> {
   const record: SplatBlurFilterRecord = {
     minSharpness: settings.minSharpness,
-    minFrames: keptFrameFloor(frames.length, settings.minFrames),
+    minFrames: 0, // set on each return path: it depends on how many frames could be measured
     offeredFrames: frames.length,
     droppedFrames: [],
     keptBlurredFrames: [],
@@ -161,10 +167,11 @@ export async function filterSessionFrames(
   }
   const keepAll = () => frames.map(() => true)
 
-  const source = await sessionSource(sessionDir)
-  if (source !== null && INGEST_FILTERED_SOURCES.includes(source)) {
-    record.skippedReason = `${source} session: the sharpness filter here is for live-captured keyframes; ` +
+  const ingested = await ingestedSession(sessionDir)
+  if (ingested !== null) {
+    record.skippedReason = `${ingested}: the sharpness filter here is for live-captured keyframes; ` +
       'ingest has its own (--min-sharpness, INGEST_MIN_SHARPNESS)'
+    record.minFrames = keptFrameFloor(frames.length, settings.minFrames)
     return { keep: keepAll(), record }
   }
 
@@ -181,6 +188,7 @@ export async function filterSessionFrames(
     }
     measured.push({ file, transform, sharpness })
   }
+  record.minFrames = keptFrameFloor(frames.length - record.unmeasuredFrames.length, settings.minFrames)
   // A host with no working image decoder would otherwise look like a session with no blur in it.
   if (frames.length > 0 && record.unmeasuredFrames.length === frames.length) {
     record.skippedReason = `no frame could be measured: ${failure}`
@@ -192,14 +200,25 @@ export async function filterSessionFrames(
   return { keep: selection.keep, record }
 }
 
-/** The `source` a session was made by, or null: a streamed capture's `session.json` names none. */
-async function sessionSource(sessionDir: string): Promise<string | null> {
+/**
+ * How to name a session whose frames came through ingest, or null for a live capture (and for a
+ * missing or unreadable `session.json`).
+ *
+ * `source` alone does not say: finishing a station capture overwrites it with `station-dome`,
+ * whether the photos were uploaded or streamed. The `droppedBlurry` count both ingest scripts write
+ * survives that rewrite, and no live-capture route writes one.
+ */
+async function ingestedSession(sessionDir: string): Promise<string | null> {
+  let session: { source?: unknown; droppedBlurry?: unknown }
   try {
-    const session = JSON.parse(await fs.readFile(`${sessionDir}/session.json`, 'utf8')) as { source?: unknown }
-    return typeof session.source === 'string' ? session.source : null
+    session = JSON.parse(await fs.readFile(`${sessionDir}/session.json`, 'utf8')) as typeof session
   } catch {
     return null
   }
+  const source = typeof session?.source === 'string' ? session.source : null
+  if (source !== null && INGEST_FILTERED_SOURCES.includes(source)) return `${source} session`
+  if (typeof session?.droppedBlurry !== 'number') return null
+  return `${source ?? 'unnamed'} session of ingested frames`
 }
 
 function round(sharpness: number): number {

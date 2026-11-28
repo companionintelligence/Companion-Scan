@@ -216,15 +216,26 @@ A frame under the threshold is left out unless one of these needs it:
 
 - **Coverage.** Frames are grouped by where the camera stood (1 m cells across
   the floor, 2 m high) and which way it looked (level, up or down in 45° heading
-  sectors, with one group straight up and one straight down). A group that has
-  only blurred frames keeps its sharpest, so no direction loses all its views.
-  A solved pose frame has no metres; there the cells group by its own units.
-- **Number.** The dataset keeps at least `SPLAT_TRAIN_MIN_FRAMES` frames and at
-  least half of the posed, readable ones. So a session no larger than the floor
-  loses nothing.
+  sectors, with one group straight up and one straight down). A group with no
+  frame measured at or over the threshold keeps its sharpest blurred one, so no
+  direction loses all its measured views. A solved pose frame has no metres;
+  there the cells group by its own units.
+- **Number.** The dataset keeps at least `SPLAT_TRAIN_MIN_FRAMES` of the measured
+  frames and at least half of them. So a session no larger than the floor loses
+  nothing.
 
-A frame that cannot be decoded is used as it is. A `video-ingest` or
-`photo-ingest` session is not filtered again. The session's own files are never
+A frame that cannot be decoded (a truncated JPEG with a readable header, for
+one) is used as it is and listed in `unmeasuredFrames`. It counts toward neither
+rule, because the trainer may not be able to load it either.
+
+A session whose frames came through video or photo ingest is not filtered again.
+That is `source` `video-ingest` or `photo-ingest`, and also a station capture
+uploaded as photos (`POST /ingest-photos` with `stations`), whose `source` reads
+`station-dome`: it is known by the `droppedBlurry` count ingest left in
+`session.json`. A station capture of live keyframes
+(`POST /sessions/:id/station-capture`) has no such count and is filtered.
+
+The session's own files are never
 changed: only `transforms.json` and the dataset's `images/` differ. The COLMAP
 or LingBot-Map solve and the seed cloud still use every frame.
 
@@ -244,10 +255,11 @@ frames the trainer was given:
 ```
 
 `minFrames` there is the floor that applied to this run. `skippedReason` appears
-in the block when nothing was measured: an ingest session, or a host with no
-working image decoder.
+in the block when nothing was filtered: an ingested session, or no frame could be
+measured (a host with no working image decoder).
 
-The switch, the grouping, the floor and the manifest block are covered by
+The switch, the grouping, the floor, the undecodable frame, both kinds of station
+capture and the manifest block are covered by
 `tests/unit/server/splat_blur_filter.test.ts`, on synthetic sharp and blurred
 JPEGs. It has not been run through a real trainer.
 

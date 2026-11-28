@@ -20,6 +20,7 @@ import {
 import { buildBrushDataset, poseToMatrix } from '../../../server/splat/splat_train_dataset.ts'
 import { runSpirulaTrain } from '../../../server/splat/spirula_train.ts'
 import { runSplatTrain } from '../../../server/splat/splat_train.ts'
+import { type RunningServer, startServer } from './server_core_harness.ts'
 
 const ENV = ['SPLAT_TRAIN_MIN_SHARPNESS', 'SPLAT_TRAIN_MIN_FRAMES']
 const saved = new Map(ENV.map((name) => [name, process.env[name]]))
@@ -190,6 +191,22 @@ test('selectSharpFrames keeps a frame it has no measurement for', () => {
   assertEquals(result.keep, [true, true, false])
 })
 
+test('a frame with no measurement does not cover its view: the sharpest blurred one stays too', () => {
+  // Facing south there are two blurred frames and one that could not be decoded.
+  const result = selectSharpFrames(
+    measured([500, 500, 10, 30, null], [0, 0, 180, 180, 180]),
+    { minSharpness: 60, minFrames: 1 },
+  )
+  assertEquals(result.keep, [true, true, false, true, true])
+  assertEquals(result.keptBlurred, [{ file: name(3), reason: 'coverage', sharpness: 30 }])
+})
+
+test('frames with no measurement do not count toward the floor', () => {
+  const result = selectSharpFrames(measured([500, 40, 30, 20, null, null]), { minSharpness: 60, minFrames: 3 })
+  assertEquals(result.keep, [true, true, true, false, true, true])
+  assertEquals(result.keptBlurred.map((k) => k.reason), ['min-frames', 'min-frames'])
+})
+
 // ─── Dataset build ───────────────────────────────────────────────────────────
 
 test('buildBrushDataset uses every frame, blurred too, when the switch is unset', async () => {
@@ -261,6 +278,20 @@ test('buildBrushDataset leaves a photo or video ingest session as ingest filtere
   }
 })
 
+test('a truncated JPEG does not stand in for the views of its direction', async () => {
+  const SOUTH_SOFT = { blur: BLURRED, yaw: 180 }
+  const { tmp, sessionDir } = await makeSession([SHARP, SHARP, SOUTH_SOFT, SOUTH_SOFT, { yaw: 180 }])
+  const whole = await fs.readFile(`${sessionDir}/${name(4)}`)
+  await fs.writeFile(`${sessionDir}/${name(4)}`, whole.subarray(0, Math.floor(whole.length / 3)))
+  const result = await buildBrushDataset({ sessionDir, minSharpness: 60, minFrames: 1 })
+  assertEquals(result.blurFilter!.unmeasuredFrames, [name(4)])
+  assertEquals(result.blurFilter!.minFrames, 2, 'half of the four measured frames')
+  assertEquals(result.blurFilter!.keptBlurredFrames.map((k) => k.reason), ['coverage'])
+  assertEquals(result.blurFilter!.droppedFrames.length, 1)
+  assertEquals(result.frameCount, 4)
+  await fs.rm(tmp, { recursive: true })
+})
+
 test('buildBrushDataset keeps frames it cannot decode, and says nothing was measured', async () => {
   const { tmp, sessionDir } = await makeSession([SHARP, SHARP])
   // A JPEG header with no image data: its size can be read, its pixels cannot.
@@ -273,6 +304,84 @@ test('buildBrushDataset keeps frames it cannot decode, and says nothing was meas
   assertEquals(result.frameCount, 2)
   assertEquals(result.blurFilter!.unmeasuredFrames, [name(0), name(1)])
   assertStringIncludes(result.blurFilter!.skippedReason!, 'no frame could be measured')
+  await fs.rm(tmp, { recursive: true })
+})
+
+// ─── Station captures, through the server's own routes ───────────────────────
+
+/** Two spots of four photos each, the least a station capture accepts. */
+const SPOTS = [0, 0, 0, 0, 1, 1, 1, 1]
+
+/** The ingest scripts' pose-less records, and a live capture's, all given one view, then built with a threshold no frame meets. */
+async function buildAsAllBlurred(sessionDir: string) {
+  const records = (await fs.readFile(`${sessionDir}/keyframes.jsonl`, 'utf8')).split('\n').filter((l) => l.trim())
+  await fs.writeFile(
+    `${sessionDir}/keyframes.jsonl`,
+    records.map((line) => JSON.stringify({ ...JSON.parse(line), pose: pose() })).join('\n') + '\n',
+  )
+  return await buildBrushDataset({ sessionDir, minSharpness: 1_000_000, minFrames: 1 })
+}
+
+const sessionRecord = async (server: RunningServer, sessionId: string) =>
+  JSON.parse(await fs.readFile(`${server.sessionsDir}/${sessionId}/session.json`, 'utf8')) as Record<string, unknown>
+
+test('a station capture uploaded as photos is not filtered a second time', async () => {
+  const server = await startServer()
+  try {
+    const form = new FormData()
+    const jpeg = new Uint8Array(await syntheticJpeg())
+    for (const i of SPOTS.keys()) form.append('files', new Blob([jpeg], { type: 'image/jpeg' }), `photo-${i}.jpg`)
+    form.set('stations', JSON.stringify(SPOTS))
+    const reply = await server.request('POST', '/ingest-photos', { body: form })
+    assertEquals(reply.status, 202, reply.text)
+    const { sessionId } = reply.json<{ sessionId: string }>()
+    assertEquals((await sessionRecord(server, sessionId)).source, 'station-dome', 'the finalize overwrote photo-ingest')
+
+    const result = await buildAsAllBlurred(`${server.sessionsDir}/${sessionId}`)
+    assertEquals(result.frameCount, SPOTS.length)
+    assertEquals(result.blurFilter!.droppedFrames, [])
+    assertStringIncludes(result.blurFilter!.skippedReason!, 'station-dome session of ingested frames')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a station capture of live keyframes is filtered', async () => {
+  const server = await startServer()
+  try {
+    const opened = await server.post('/sessions', {})
+    assertEquals(opened.status, 201, opened.text)
+    const { sessionId } = opened.json<{ sessionId: string }>()
+    const jpeg = new Uint8Array(await syntheticJpeg())
+    for (const [index, station] of SPOTS.entries()) {
+      const form = new FormData()
+      form.set('image', new Blob([jpeg], { type: 'image/jpeg' }), name(index))
+      form.set('meta', JSON.stringify({ index, station, intrinsics: { width: WIDTH, height: HEIGHT, fovYDeg: 55 } }))
+      const sent = await server.request('POST', `/sessions/${sessionId}/keyframes`, { body: form })
+      assert(sent.status < 300, sent.text)
+    }
+    const finished = await server.post(`/sessions/${sessionId}/station-capture`, {})
+    assertEquals(finished.status, 202, finished.text)
+    assertEquals((await sessionRecord(server, sessionId)).source, 'station-dome')
+
+    const result = await buildAsAllBlurred(`${server.sessionsDir}/${sessionId}`)
+    assertEquals(result.blurFilter!.skippedReason, undefined)
+    assertEquals(result.frameCount, SPOTS.length / 2)
+    assertEquals(result.blurFilter!.droppedFrames.length, SPOTS.length / 2)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a session carrying what video ingest writes is left whole whatever its source now says', async () => {
+  const { tmp, sessionDir } = await makeSession([SHARP, SOFT])
+  await fs.writeFile(
+    `${sessionDir}/session.json`,
+    JSON.stringify({ sessionId: 'sess-blur-test', source: 'station-dome', droppedBlurry: 0, minSharpness: 60 }),
+  )
+  const result = await buildBrushDataset({ sessionDir, minSharpness: 60, minFrames: 1 })
+  assertEquals(result.frameCount, 2)
+  assertStringIncludes(result.blurFilter!.skippedReason!, 'station-dome session of ingested frames')
   await fs.rm(tmp, { recursive: true })
 })
 
