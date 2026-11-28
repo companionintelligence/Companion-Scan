@@ -910,6 +910,7 @@
           <tr><td class="name">COLMAP_BIN</td><td class="def">colmap (PATH), else the micromamba install</td><td class="purpose">CPU structure-from-motion pose solver</td></tr>
           <tr><td class="name">COLMAP_FEATURE_TYPE / _MATCHER_TYPE / _MAX_IMAGE_SIZE</td><td class="def">SIFT / SIFT_BRUTEFORCE / 1600</td><td class="purpose">SfM front-end tuning; ALIKED_N32 + ALIKED_LIGHTGLUE also valid</td></tr>
           <tr><td class="name">SPLAT_TRAIN_AUTO_POSES</td><td class="def">on</td><td class="purpose">'0' disables auto-chaining colmap-poses when a session has no poses</td></tr>
+          <tr><td class="name">SPLAT_TRAIN_MIN_SHARPNESS / _MIN_FRAMES</td><td class="def">unset (off) / 30</td><td class="purpose">Leaves blurred live-captured keyframes out of the training dataset, keeping a view seen only blurred, the frame floor and at least half; drops are listed in the splat-train manifest</td></tr>
           <tr><td class="name">SPLAT_DETECT_PYTHON / _DIR</td><td class="def">~/.venvs/splat-analyzer/… / ~/splat_analyzer</td><td class="purpose">Detector venv + checkout location</td></tr>
           <tr><td class="name">SPLAT_DETECT_QUALITY</td><td class="def">medium</td><td class="purpose">Camera-coverage preset: low=24 views, medium=90, high=192</td></tr>
           <tr><td class="name">SPLAT_DETECT_SCORE_THRESHOLD / MIN_VOTES / MIN_PEAK_SCORE</td><td class="def">unset → 0.12 / 8 / 0.40</td><td class="purpose">Clustering knobs — leave unset until calibrated with tune-splat-detect.mjs</td></tr>

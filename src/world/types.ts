@@ -1452,6 +1452,7 @@ export type {
   ColmapPosesManifest,
   SplatAlignManifest,
   SplatTrainManifest,
+  SplatBlurFilterRecord,
   SplatDetectManifest,
   PanopticScanManifest,
   PanopticLiftManifest,

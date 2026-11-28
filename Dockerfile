@@ -78,7 +78,8 @@ COPY src/geo/tile-source.ts ./src/geo/tile-source.ts
 # NOTE: these are spawned by server/main.ts at runtime, so their own imports must be
 # here too — ingest-{video,photos}.mjs both `import './ingest-quality.mjs'`.
 # A miss here is invisible at build time and only shows up as a 500 from the
-# ingest routes in a real install.
+# ingest routes in a real install. server/splat/splat_frame_selection.ts imports
+# ingest-quality.mjs as well, so without it the server does not start.
 COPY scripts/lingbot_map_worker.py ./scripts/lingbot_map_worker.py
 # Both Python workers import this sibling for device selection (NVIDIA/AMD/
 # Apple/CPU). Omitting it does not fail the build — the workers degrade to

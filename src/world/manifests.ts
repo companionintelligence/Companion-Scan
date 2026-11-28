@@ -348,6 +348,31 @@ export interface FloorPlanAlignment {
   orientationResidualDeg: number
 }
 
+/**
+ * What the opt-in sharpness filter did while building a splat training dataset
+ * (`SPLAT_TRAIN_MIN_SHARPNESS`, server/splat/splat_frame_selection.ts). Sharpness
+ * is the variance of the Laplacian, as photo and video ingest measure it.
+ */
+export interface SplatBlurFilterRecord {
+  /** The threshold in force: a frame under it counts as blurred. */
+  minSharpness: number
+  /** The fewest measured frames the filter was allowed to leave. */
+  minFrames: number
+  /** Posed, readable keyframes the filter was offered. */
+  offeredFrames: number
+  /** Left out of the dataset. */
+  droppedFrames: Array<{ file: string; reason: 'blurred'; sharpness: number }>
+  /**
+   * Blurred but used anyway: `coverage`, the sharpest blurred frame of a view that
+   * had none measured at or over the threshold; `min-frames`, held back to reach `minFrames`.
+   */
+  keptBlurredFrames: Array<{ file: string; reason: 'coverage' | 'min-frames'; sharpness: number }>
+  /** Could not be measured, so used as they are. They cover no view and do not count toward `minFrames`. */
+  unmeasuredFrames: string[]
+  /** Why nothing was filtered: an ingested session, or no frame could be measured. */
+  skippedReason?: string
+}
+
 /** splat_train.ts's manifest — the Brush CLI driver. */
 export interface SplatTrainManifest extends PipelineManifestBase {
   tool: 'brush'
@@ -360,6 +385,8 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   gaussianCount?: number
   /** Frames fed to the trainer. */
   frameCount?: number
+  /** Present when the sharpness filter was on for this run's dataset. */
+  blurFilter?: SplatBlurFilterRecord
   params: {
     brushBin: string
     device: string
