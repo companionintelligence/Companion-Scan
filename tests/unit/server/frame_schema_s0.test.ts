@@ -225,7 +225,7 @@ test('compile time: the shapes the next packages build on are writable as writte
   const wrongDatum: ProjectGeoreference = { ...georeference, datum: 'NAD83' }
   // @ts-expect-error: a source the record does not know
   const wrongSource: ProjectGeoreference = { ...georeference, source: 'guess' }
-  // @ts-expect-error: the height datum is the ellipsoid or unknown, never mean sea level by accident
+  // @ts-expect-error: the height datum is the ellipsoid, a geoid or unknown; 'geoid' alone is not one
   const wrongHeightDatum: ProjectGeoreference = { ...georeference, heightDatum: 'geoid' }
   // @ts-expect-error: no registration without an origin position
   const noOrigin: ProjectGeoreference = { ...georeference, origin: { lat: 51.5, lng: -0.12, accuracyM: 3.5 } }

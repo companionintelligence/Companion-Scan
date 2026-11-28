@@ -49,8 +49,8 @@ doubles in JSON: a Float32 holds a latitude to 0.42 m and an ECEF coordinate to 
 GLB or the GPU.
 
 **2. A Place has at most one georeference, and it is written through one route.** `Project.georeference` (the type is
-`ProjectGeoreference` in `src/world/types.ts`) holds the origin (latitude, longitude, an ellipsoidal height or null, and
-the horizontal accuracy as an R68 radius), the true bearing of the Place frame's +Z, that bearing's one-sigma accuracy,
+`ProjectGeoreference` in `src/world/types.ts`) holds the origin (latitude, longitude, an optional height with what it is
+measured from (point 9), and the horizontal accuracy as an R68 radius), the true bearing of the Place frame's +Z, that bearing's one-sigma accuracy,
 `convention: 2` (the sign rule of `BEARING_CONVENTION`), `datum: 'WGS84'`, how it was obtained (`source`), the
 declination used when a compass was, when it was registered, when a person confirmed it, and `anchorRef`, the identity
 of the Place frame it was made against (a frame's `frameId`, never its `createdAt`). `Project.georefVersion` counts the
@@ -88,9 +88,9 @@ measured, and is a named constant in `src/world/georef.ts` that says so.
 The Place location panel (`src/viewer/georeference-panel.ts`) writes the record by numbers, and what it does with a record it
 saves again is decided here so that a save does not unmake what the record was. With every number unchanged the new record
 keeps the old one's source and what it rested on (a compass seed stays a seed, with its declination, its scans and the accuracy
-it claimed; a map click stays a map click), and it keeps the height while the latitude and longitude are unchanged, because the
-panel has no field for it. The two buttons, Save as approximate and Confirm, decide only whether the record is confirmed. A number
-the person changes makes it `typed`.
+it claimed; a map click stays a map click), and it keeps the saved height, to the last digit, while the height fields are left as
+they were and the latitude and longitude are unchanged (point 9). The two buttons, Save as approximate and Confirm, decide only
+whether the record is confirmed. A latitude, longitude or heading the person changes makes it `typed`; a height does not.
 
 **4. A calibrated scan is placed through the georeference.**
 `localToWorld = T(sceneFromEnu(geodeticToEnu(worldOrigin, georeference.origin))) x Ry(180 - bearing) x projectTransform`,
@@ -146,10 +146,54 @@ written, named in `deprecated_keys`, so a consumer that reads it keeps working).
 reader could otherwise take a GPS placement, a grid slot or a hand move for a georeferenced scan. An OGC GeoPose is available
 as `toGeoPoseBasicQuaternion` (the Basic-Quaternion schema) and is off unless an export asks for it.
 
+**9. A height is optional, and names what it is measured from.** `heightDatum` is `'ellipsoid'`, `'orthometric'` or
+`'unknown'`, and each height has one place:
+
+| `heightDatum` | `origin.altitudeM` | `orthometricHeight` |
+| --- | --- | --- |
+| `unknown` (no height) | null | absent |
+| `ellipsoid` (WGS 84) | the height, metres | absent |
+| `orthometric` (above a geoid) | null | `{ heightM, geoidModel }` |
+
+Anything else is refused by `validateGeoreference`, a record holding both heights included. The two kinds differ by the
+geoid undulation, up to about a hundred metres, which is why a geoid height is a field of its own and not another reading
+of `origin.altitudeM`: a reader of `altitudeM` gets an ellipsoidal height or nothing, as it did before. **Nothing converts
+one into the other**: that needs the geoid model's grid, which this repository does not carry. Both heights are held to the
+range `MIN_HEIGHT_M` to `MAX_HEIGHT_M` (-1000 to 850000 m, `src/world/declination.ts`). A geoid model is a name of at most
+64 characters that carries its year or version (EGM96, EGM2008, GEOID18), and a name with no digit is refused ("mean sea
+level", "MSL"). A name that begins with WGS 84, GRS 80, NAD83, ETRS89, ETRF, ITRF, IGS or IGb, EPSG, HAE or "ellipsoid",
+realisations such as NAD83(2011) included, is refused unless a geoid model or height system is named beside it ("WGS 84
+EGM96"). That is a list of the common ones and not of every geodetic frame, and no name is looked up among real models: a
+person can still record a name that is wrong. A record stored before this decision, with no height or an ellipsoidal one, is
+valid unchanged. A build from before it refuses an `orthometric` record, and so does not use that Place's georeference; it
+does not misread the height.
+
+- **Consumers ask one question.** `ellipsoidalHeightM` (`src/world/georef.ts`) is the height above the ellipsoid or null,
+  and null for an orthometric record. The export block carries `origin.altitudeM` (ellipsoidal or null), `heightDatum`,
+  and `orthometricHeight` (an explicit null when there is none), and says in its `convention` text which is which. A
+  GeoPose's `h` is the ellipsoidal height with `meta.hSource: 'ellipsoid'`, else 0 with `meta.hSource: 'nominal'`, and a
+  world's `originGeoPose.altitudeM`, a field with no way to name a datum, is the ellipsoidal height or null.
+- **The panel** has a height field, a datum choice with nothing preselected, and a geoid model field for a geoid height. A
+  number with no datum is refused. A comma that could be separating thousands ("1,609") is refused in the height field,
+  because it also reads as a decimal point.
+- **The saved number stays the record's until the person types in the height field.** Choosing another datum or naming
+  another geoid model does not relabel it: the save is refused until the height is typed again. A height belongs to its
+  spot: when the latitude or longitude changes it is not saved. With No height chosen it is removed. The panel says which
+  before the save. Typing counts for the spot, datum and model the fields held then (with none chosen yet, the one chosen
+  afterwards), so an edit that was taken back does not carry the number elsewhere. A number the person typed that is not
+  the saved one is theirs, and is saved under whatever datum is chosen when they save.
+- **A height places nothing** (point 5): a change of height alone is a new `georefVersion` and no scan moves. No accuracy
+  is claimed for a height, and `source` and the floors of point 3 describe the horizontal position and the bearing only.
+
+(`tests/unit/server/georef_height.test.ts`, `tests/unit/node/georeference_form.test.ts`, and the panel in
+`tests/mock-georef-hud.spec.ts`.)
+
 ## What this reuses (ADR 0001)
 
 - `ProjectSpatialFrame`'s write pattern (a counter, `expectedRevision`, 409 with the current record), copied for the
   georeference route and its client; its validator pattern for `validateGeoreference`.
+- `origin.altitudeM` and `heightDatum` for the height of point 9, with `orthometricHeight` the one field added beside them:
+  a second meaning for `altitudeM` would change what every existing reader of it takes it to be.
 - `Project.georeference`, `Project.georefVersion`, `ScanManifest.placementSource`, `placementUncertaintyM`,
   `placementStale` and `LocalFrame.axes.z: 'south'`, which the schema work added ahead of this one.
 - `GeoPose` for `Project.geoPose` (the Place's pin, unchanged) and for `world.originGeoPose`, which is now the
@@ -186,7 +230,8 @@ becomes "on the grid" in a new world: it was never right, and it no longer prete
 
 **What this does not solve.** A georeference is as good as its source. A compass seed indoors is approximate to tens of
 degrees; a map click is no better than the imagery, about 3.5 m. Nothing here makes either a verified fact, and nothing
-says one is. The compass sign and handedness are settled by computation and by a physical model; what a phone's compass
+says one is. A Place whose height is known only above a geoid has no ellipsoidal height, so it cannot give a GeoPose an `h`
+until someone converts it outside this repository; and a height says nothing of how accurate it is. The compass sign and handedness are settled by computation and by a physical model; what a phone's compass
 reports under tilt needs the spin test (DX3) and a surveyed bearing (DX7). WMM2025 is valid to the end of 2029: from
 2030 a seed has no declination and a scan with no true bearing goes to the grid.
 
