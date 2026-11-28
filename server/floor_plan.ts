@@ -35,9 +35,16 @@
  * units for anything less. A scan with no AR poses (a photo or video ingest), or poses the cloud does not fit, is a skip
  * that says so: nothing else sets the plan's scale or which way is up, and a plan drawn on a guess is wrong without saying so.
  *
+ * Openings and room name: once the plan is read back, server/floor_plan_openings.ts derives doors and windows from the
+ * session's panoptic segments and a room name from positioned objects. When there is something to add, it goes into the
+ * plan JSON and the worker draws that JSON again (`--from-plan`), so the SVG and DXF have one writer. When there is
+ * nothing, the files are what the worker wrote and the manifest says why. A redraw that fails (an older worker copy)
+ * keeps the first drawings and says so; it does not fail the run.
+ *
  * Worker contract (scripts/floor_plan_worker.py):
  *   floor_plan_worker.py --ply <cloud> --out-json <p> --out-svg <p> [--out-dxf <p>] [--min-wall-m 0.5]
  *                        [--transform <16 numbers> --up-axis y --units m|m-estimated|session]
+ *   floor_plan_worker.py --from-plan <plan json> --out-svg <p> [--out-dxf <p>]
  *   exit 0 plan written · 2 bad input · 3 numpy missing. Deterministic, CPU only. It writes no manifest.
  */
 import * as fs from 'node:fs/promises'
@@ -46,6 +53,7 @@ import { fileURLToPath } from 'node:url'
 import type { FloorPlanAlignment, FloorPlanManifest, FloorPlanUnits, ScanManifest } from '../src/world/types.ts'
 import { asScaleMode, type ScaleKind, scaleKindOfMode } from '../src/world/scale-mode.ts'
 import { displayPathOf, locateTool, runnerToolLookup, toolSkip } from './exec_probe.ts'
+import { ESTIMATES_NOTE, type PlanEstimates, planTextWithEstimates, readPlanEstimates } from './floor_plan_openings.ts'
 import { makeTempDir } from './fs_util.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import {
@@ -337,6 +345,10 @@ export interface FloorPlanRunOptions {
    * runtime that posed the keyframes when `scaleKind` is absent (`floorPlanScaleKind`). Absent or false: `scaleKind` alone.
    */
   uncalibrated?: boolean
+  /** The scan's metadata sidecar (`<base>.json`): its detections' positions can suggest a room name. */
+  scanMetaPath?: string
+  /** panoptic-lift's sidecar (`<base>.panoptic.detections.json`), read for the same. */
+  panopticDetectionsPath?: string
   /** For testing: skip the real spawn and treat this as the worker run. */
   _spawn?: (bin: string, args: string[], env: Record<string, string>) => Promise<SpawnResult>
   /** Provenance forwarded into the manifest. */
@@ -408,6 +420,26 @@ export function buildFloorPlanArgs(
   if (params.transform) args.push(`--transform=${params.transform.map(String).join(',')}`, '--up-axis', 'y')
   if (params.units) args.push('--units', params.units)
   return args
+}
+
+/** The arguments that draw a plan JSON again, with the openings and room name it now holds. */
+export function buildRedrawArgs(workerPath: string, planPath: string, outSvgPath: string, outDxfPath?: string): string[] {
+  const args = [workerPath, '--from-plan', planPath, '--out-svg', outSvgPath]
+  if (outDxfPath) args.push('--out-dxf', outDxfPath)
+  return args
+}
+
+/** The manifest's account of the estimates: what was added, and why what was not. */
+function estimateFields(estimates: PlanEstimates): Partial<FloorPlanManifest> {
+  const roomName = estimates.roomNames.find((name) => name != null) ?? undefined
+  return {
+    ...(estimates.openings.length > 0 ? { openings: estimates.openings } : {}),
+    ...(estimates.openingsSkippedReason ? { openingsSkippedReason: estimates.openingsSkippedReason } : {}),
+    ...(estimates.openingsEvidence ? { openingsEvidence: estimates.openingsEvidence } : {}),
+    ...(roomName ? { roomName } : {}),
+    ...(estimates.roomNameSkippedReason ? { roomNameSkippedReason: estimates.roomNameSkippedReason } : {}),
+    ...(estimates.openings.length > 0 || roomName ? { estimatesNote: ESTIMATES_NOTE } : {}),
+  }
 }
 
 /**
@@ -581,12 +613,58 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       dxfSkippedReason ??= `the floor-plan worker wrote no DXF${said ? `: ${said}` : ''}`
     }
 
-    // 5. Land the plan next to the scan.
+    // 5. Openings and a room name from the capture's detections. Where there are none, nothing below changes.
+    const parsedPlan: unknown = JSON.parse(planText)
+    const estimates = await readPlanEstimates(parsedPlan, {
+      sessionDir: opts.sessionDir!,
+      records,
+      scanMetaPath: opts.scanMetaPath,
+      panopticDetectionsPath: opts.panopticDetectionsPath,
+    })
+    let drawnText = svgText
+    let drawnDxf = dxfText
+    let estimatesDrawingSkippedReason: string | undefined
+    const estimatedPlanText = planTextWithEstimates(parsedPlan, estimates)
+    if (estimatedPlanText !== null) {
+      planText = estimatedPlanText
+      const redrawPlan = `${jobDir}/floor-plan.estimates.json`
+      const redrawSvg = `${jobDir}/floor-plan.estimates.svg`
+      const redrawDxf = `${jobDir}/floor-plan.estimates.dxf`
+      await fs.writeFile(redrawPlan, planText)
+      const args = buildRedrawArgs(params.workerPath, redrawPlan, redrawSvg, dxfText === undefined ? undefined : redrawDxf)
+      let failure: string | undefined
+      try {
+        const redraw = opts._spawn ? await opts._spawn(python, args, {}) : await defaultSpawn(python, args, {}, opts.signal)
+        if (redraw.code !== 0 || redraw.timeoutReason) {
+          failure = redraw.timeoutReason ?? (stderrTail(redraw.stderr) || `exit ${redraw.code}`)
+        }
+      } catch (e) {
+        failure = e instanceof Error ? e.message : String(e)
+      }
+      const svg = failure === undefined ? await fs.readFile(redrawSvg, 'utf8').catch(() => undefined) : undefined
+      if (svg === undefined) {
+        estimatesDrawingSkippedReason = 'the SVG and DXF do not show the openings or room name: the floor-plan worker ' +
+          `could not draw them (${failure ?? 'it wrote no SVG'})`
+      } else {
+        drawnText = svg
+        if (dxfText !== undefined) {
+          const dxf = await fs.readFile(redrawDxf, 'utf8').catch(() => undefined)
+          if (dxf === undefined) {
+            estimatesDrawingSkippedReason = 'the DXF does not show the openings or room name: the floor-plan worker wrote no ' +
+              'second DXF'
+          } else {
+            drawnDxf = dxf
+          }
+        }
+      }
+    }
+
+    // 6. Land the plan next to the scan.
     await fs.writeFile(opts.outputJsonPath, planText)
-    await fs.writeFile(opts.outputSvgPath, svgText)
+    await fs.writeFile(opts.outputSvgPath, drawnText)
     // With no DXF this time, one an earlier run left goes: it is not a drawing of this plan.
     if (dxfText === undefined) await fs.rm(outputDxfPath, { force: true })
-    else await fs.writeFile(outputDxfPath, dxfText)
+    else await fs.writeFile(outputDxfPath, drawnDxf!)
 
     const manifest: FloorPlanManifest = {
       ...baseManifest,
@@ -602,6 +680,8 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       units,
       frame: 'scan',
       alignment,
+      ...estimateFields(estimates),
+      ...(estimatesDrawingSkippedReason ? { estimatesDrawingSkippedReason } : {}),
       timing: { elapsedMs: Date.now() - started },
     }
     await writeRunnerManifest(manifestPath, manifest, 'floor-plan')

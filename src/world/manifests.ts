@@ -263,6 +263,24 @@ export interface FloorPlanManifest extends PipelineManifestBase {
   frame?: 'scan' | 'cloud'
   /** How the cloud was fitted to the capture, when 'ok'. */
   alignment?: FloorPlanAlignment
+  /**
+   * Doors and windows estimated from the keyframes' detections (server/floor_plan_openings.ts), the same list as the
+   * plan JSON's `openings`. Present only when there is at least one: otherwise `openingsSkippedReason` says why, and the
+   * plan files are what the worker drew.
+   */
+  openings?: FloorPlanOpening[]
+  /** Why an 'ok' plan names no opening. */
+  openingsSkippedReason?: string
+  /** What the openings were derived from, when there were door or window sightings with a pose to use. */
+  openingsEvidence?: FloorPlanOpeningsEvidence
+  /** A name for the room suggested by the objects inside its outline: the plan JSON's `rooms[0].suggestedName`. */
+  roomName?: FloorPlanRoomName
+  /** Why an 'ok' plan suggests no room name. */
+  roomNameSkippedReason?: string
+  /** What the openings and room name are, in words. Present when the plan has either. */
+  estimatesNote?: string
+  /** Why the SVG or DXF does not show the openings and room name the plan JSON has. Not a failure of the run. */
+  estimatesDrawingSkippedReason?: string
   params: {
     python: string
     workerPath: string
@@ -280,6 +298,62 @@ export interface FloorPlanManifest extends PipelineManifestBase {
  * without the fit.
  */
 export type FloorPlanUnits = 'm' | 'm-estimated' | 'session' | 'cloud'
+
+/**
+ * One door or window of a floor plan, estimated from camera detections projected onto the plan's walls
+ * (src/shared/floor_plan_openings.ts). Not measured. Lengths and coordinates are in the plan's `units`.
+ */
+export interface FloorPlanOpening {
+  /**
+   * What it is, one of `OpeningKind` (src/shared/floor_plan_openings.ts). A string here because this module is held
+   * free of the DOM's global names, one of which is also a kind of opening (tests/unit/node/wp-s0-frame-schema.test.ts).
+   */
+  kind: string
+  /** Index in the plan's `walls` of the longest wall segment on the opening's line. */
+  wall: number
+  /**
+   * From that segment's (x1, y1), along it, to the opening's near end. Negative, or past the segment's length, when the
+   * wall fit broke the wall at the opening or stopped short of it.
+   */
+  offset: number
+  width: number
+  /** The opening's two ends in plan coordinates. */
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  /** 0 to 1. How well the sightings agree and how often a keyframe that had it in view named it; not a probability. */
+  confidence: number
+  /** The keyframe files whose detections support it. */
+  supportingFrames: string[]
+  /** One end was never inside a picture, so the opening may be wider than `width`. Absent otherwise. */
+  widthTruncated?: boolean
+  estimate: true
+}
+
+export type FloorPlanRoomNameValue = 'bedroom' | 'kitchen' | 'bathroom' | 'living room' | 'dining room' | 'office'
+
+/** A room name suggested by the objects inside the room outline. A suggestion, not a statement of what the room is. */
+export interface FloorPlanRoomName {
+  name: FloorPlanRoomNameValue
+  /** 0 to 1; not a probability. */
+  confidence: number
+  /** The labels that pointed to it. */
+  objects: string[]
+  estimate: true
+}
+
+/** The door and window detections a floor plan's openings were derived from. */
+export interface FloorPlanOpeningsEvidence {
+  /** The one producer whose detections are kept with a keyframe and an outline: panoptic-scan's segments. */
+  source: 'panoptic-segments'
+  /** Door and window outlines in the session's segments. */
+  sightings: number
+  /** Those that support a reported opening. */
+  used: number
+  /** The rest, by why. */
+  rejected: Record<string, number>
+}
 
 /** The similarity fit that put a LingBot-Map cloud into its capture's AR session frame (server/floor_plan.ts). */
 export interface FloorPlanAlignment {

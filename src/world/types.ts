@@ -1436,5 +1436,9 @@ export type {
   SplatFinishSizes,
   FloorPlanAlignment,
   FloorPlanManifest,
+  FloorPlanOpening,
+  FloorPlanOpeningsEvidence,
+  FloorPlanRoomName,
+  FloorPlanRoomNameValue,
   FloorPlanUnits,
 } from './manifests.ts'

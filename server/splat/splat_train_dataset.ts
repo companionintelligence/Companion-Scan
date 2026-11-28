@@ -68,6 +68,12 @@ export interface KeyframeRecord {
    * frame from before the stamp, and from a client that sends none (a photo or video ingest, the Quest app).
    */
   scaleMode?: unknown
+  /**
+   * The stretch of tracking the pose is in, and the AR run it was taken in, as the scanner stamps them
+   * (src/capture/keyframes.ts). Frames that differ in either are not in one coordinate frame.
+   */
+  epoch?: unknown
+  arRunId?: unknown
 }
 
 export interface NerfstudioFrame {
