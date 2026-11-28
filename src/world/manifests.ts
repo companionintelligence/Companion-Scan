@@ -305,6 +305,8 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   gaussianCount?: number
   /** Frames fed to the trainer. */
   frameCount?: number
+  /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
+  refinedPoses?: RefinedPoseUse
   params: {
     brushBin: string
     device: string
@@ -313,6 +315,102 @@ export interface SplatTrainManifest extends PipelineManifestBase {
     maxResolution: number
     evalEvery: number
   }
+}
+
+/** Whether a run that asked for refined poses got them. `reason` says why not. */
+export interface RefinedPoseUse {
+  used: boolean
+  /** Dataset frames that were given a refined pose. The rest kept their recorded one. */
+  frames: number
+  reason?: string
+}
+
+/** Where the lens of a refinement came from, and so what COLMAP was allowed to change. */
+export type PoseRefineIntrinsicsPolicy =
+  /** Every frame reported fx and fy: the lens is held. */
+  | 'calibrated'
+  /** Only a vertical field of view: the focal length is a starting value and is solved. The principal point is the centre. */
+  | 'fov-derived'
+  /** No frame reported a lens: COLMAP's usual guess is the starting value and the focal length is solved. */
+  | 'unknown'
+
+export type PoseRefineRefusal =
+  | 'too-few-points'
+  | 'too-few-frames'
+  /** The bundle adjustment diverged, or what it settled on does not explain the pictures. */
+  | 'reprojection-too-high'
+  /** The fit of the solved camera centres back to the recorded ones (`fitWithTrim`) refused; `fitReason` says how. */
+  | 'fit-refused'
+  | 'low-inlier-share'
+  | 'focal-implausible'
+
+/** What a refinement measured. A number is null when the run was refused before it could be measured. */
+export interface PoseRefineMetrics {
+  /** Posed frames given to COLMAP. */
+  offered: number
+  /** Of those, frames with enough triangulated observations for COLMAP to have said where they were. */
+  observed: number
+  /** Frames within the inlier gate and the turn limit of their recorded pose. */
+  inliers: number
+  /** `inliers / offered`. */
+  inlierShare: number
+  /** Triangulated points in the final model. */
+  pointCount: number
+  meanReprojectionPx: number | null
+  /** RMS gap of the frames the fit was made from, in the session's own units. */
+  fitRms: number | null
+  /** Frames the fit left out. */
+  fitTrimmed: number | null
+  /** How far the inlier frames moved from their recorded position, session units. */
+  medianMove: number | null
+  maxMove: number | null
+  medianTurnDeg: number | null
+}
+
+export interface PoseRefineThresholds {
+  /** A solved camera farther than this from its recorded position is not an inlier, session units (metres when metric). */
+  inlierGateM: number
+  /** Least share of the offered frames that must be inliers. */
+  minInlierShare: number
+  minFrames: number
+  minFrameObservations: number
+  minPoints3D: number
+  /** A solved camera turned more than this from its recorded orientation is not an inlier. */
+  maxTurnDeg: number
+  /** The mean reprojection error of the final model's points may not be above this, pixels. */
+  maxMeanReprojectionPx: number
+  /** For a lens that was solved from a reported field of view: the most the focal length may change, as a fraction. */
+  maxFocalChange: number
+}
+
+/**
+ * pose_refine.ts's manifest: capture poses refined with COLMAP and aligned back to the capture's own frame.
+ *
+ * `status` says whether the tool ran; `decision` says whether its answer is believed. A refused run is `status: 'ok'`
+ * with `decision: 'refused'`: the recorded poses stay the only ones.
+ */
+export interface PoseRefineManifest extends PipelineManifestBase {
+  tool: 'colmap'
+  sessionDir: string
+  decision?: 'accepted' | 'refused'
+  refusal?: { reason: PoseRefineRefusal; fitReason?: string; message: string }
+  /** Basename of the refined poses (relative to the session dir). Present only when accepted. */
+  posesPath?: string
+  pointCloudPath?: string
+  /** The tracking epoch whose frames were refined. */
+  epoch?: number
+  /** What the recorded poses' unit is worth (`ScaleKind`), or `unstated` when no frame says. */
+  units?: 'metric' | 'estimated-metric' | 'unstated' | 'arbitrary'
+  intrinsics?: { policy: PoseRefineIntrinsicsPolicy; startFocalPx: number; solvedFocalPx: number | null }
+  frames?: { records: number; offered: number; otherEpoch: number; unposed: number; unreadable: number; otherSize: number }
+  matching?: { pairCount: number }
+  /** A hash of every keyframe record and every keyframe's bytes, as solved. */
+  inputFingerprint?: string
+  metrics?: PoseRefineMetrics
+  /** Offered frames that keep their recorded pose, and why. Empty or absent when refused: then every frame does. */
+  keptRaw?: Array<{ file: string; reason: 'not-triangulated' | 'moved-too-far' | 'turned-too-far' }>
+  thresholds: PoseRefineThresholds
+  params: { colmapBin: string; featureType: string; matcherType: string; maxImageSize: number }
 }
 
 /**

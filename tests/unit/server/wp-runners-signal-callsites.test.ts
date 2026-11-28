@@ -22,6 +22,7 @@ function bodyOf(name: string): string {
 const RUNNERS: Array<[string, string]> = [
   ['_runLingBotMapJob', 'runLingBotMapReconstruction({'],
   ['_runColmapPosesJob', 'runColmapPoses({'],
+  ['_runPoseRefineJob', 'runPoseRefine({'],
   ['_runSplatTrainJob', 'const trainOpts = {'],
   ['_runSplatDetectJob', 'runSplatDetect({'],
   ['_runSplatFinishJob', 'runSplatFinish({'],

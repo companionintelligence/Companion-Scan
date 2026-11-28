@@ -56,6 +56,11 @@ export interface ColmapImage {
   cameraId: number
   /** Image path relative to COLMAP's `--image_path` root. */
   name: string
+  /**
+   * How many of the image's 2D points are tied to a triangulated 3D point, as {@link parseImagesBin} counts them. 0 means
+   * nothing in the model says where this image was: a model built from given poses keeps such an image at the pose it was given.
+   */
+  observations?: number
 }
 
 /** One camera's solved intrinsics, in pixels, for the image size COLMAP saw. */
@@ -151,6 +156,9 @@ export interface ColmapPoint3D {
   trackLength: number
 }
 
+/** The `point3D_id` COLMAP writes for a 2D point that no 3D point was triangulated from. */
+const NO_POINT3D = 0xffffffffffffffffn
+
 /**
  * Parse `images.bin`.
  *
@@ -163,7 +171,7 @@ export interface ColmapPoint3D {
  *     i32                      camera_id
  *     char*                    name, NUL-terminated
  *     u64                      num_points2D
- *     (f64, f64, u64) × N      x, y, point3D_id   — skipped, 24 bytes each
+ *     (f64, f64, u64) × N      x, y, point3D_id   — 24 bytes each; only counted
  */
 export function parseImagesBin(buf: Uint8Array): ColmapImage[] {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
@@ -200,9 +208,14 @@ export function parseImagesBin(buf: Uint8Array): ColmapImage[] {
 
     const numPoints2D = Number(dv.getBigUint64(o, true))
     o += 8
-    o += numPoints2D * 24 // (x, y, point3D_id) — not needed here
+    // (x, y, point3D_id) each. Only whether a point is tied to a 3D point is read: COLMAP writes all ones for "none".
+    let observations = 0
+    for (let p = 0; p < numPoints2D; p++) {
+      if (dv.getBigUint64(o + 16, true) !== NO_POINT3D) observations++
+      o += 24
+    }
 
-    out.push({ imageId, qvec, tvec, cameraId, name })
+    out.push({ imageId, qvec, tvec, cameraId, name, observations })
   }
   return out
 }

@@ -122,6 +122,12 @@ phone: that is `runColmapJointPoses` in
 work directory of its own and never into a session. It is described in
 [`place-register.md`](place-register.md#slice-2-building-blocks).
 
+## Sessions that already have poses
+
+This stage solves a session from nothing, in a frame of COLMAP's own. A session
+streamed with capture poses can instead have them tightened and kept in the
+capture's frame: [`pose-refine.md`](pose-refine.md).
+
 ## When it legitimately cannot solve
 
 SfM needs **parallax** — the camera must translate, not just rotate. A camera

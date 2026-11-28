@@ -149,6 +149,10 @@ Both write the same format, so `buildBrushDataset` reads either through one
 path (ADR 0001); COLMAP is tried first because it is the one that can run
 anywhere. See [`colmap-poses.md`](colmap-poses.md).
 
+A session that has capture poses trains on them. To train on poses a `pose-refine`
+job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
+It is off by default. See [`pose-refine.md`](pose-refine.md).
+
 **A live scanner session needs no solver at all.** All 17 keyframes of
 `sess-a7e2f642` carry a capture-time `pose`, so `buildBrushDataset` never
 raises "no camera poses" and COLMAP is never spawned. A missing COLMAP is

@@ -38,6 +38,13 @@ export type WorldJobType =
   | 'thing-correspondence'
   | 'lingbot-map-reconstruct'
   | 'colmap-poses'
+  /**
+   * Refine a session's recorded poses with COLMAP (triangulate from them, bundle adjust, fit back to the capture frame)
+   * and write them beside the recorded ones, which are never changed. Accepted only past an inlier gate and share;
+   * `splat-train` uses them only when asked (`payload.useRefinedPoses`). CPU; skipped without COLMAP.
+   * See server/colmap/pose_refine.ts.
+   */
+  | 'pose-refine'
   | 'splat-train'
   | 'splat-align'
   | 'splat-detect'
