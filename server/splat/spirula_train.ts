@@ -286,6 +286,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   }
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
+  if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
 
   // 3. Spawn Spirula headless.
   const outputPrefix = `${dataset.datasetDir}/${OUTPUT_SUBDIR}`

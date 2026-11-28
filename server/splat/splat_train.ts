@@ -274,6 +274,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   }
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
+  if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
 
   // 3. Spawn Brush headless with the GPU pin.
   //

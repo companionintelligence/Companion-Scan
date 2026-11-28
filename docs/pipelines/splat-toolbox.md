@@ -202,7 +202,9 @@ Two quality gates run automatically:
   and frames under `--min-sharpness` (default 60, env `INGEST_MIN_SHARPNESS`,
   0 disables) are dropped. Survivors are re-indexed so `kf-NNNNN.jpg` stays
   contiguous; the count lands in `session.json` as `droppedBlurry`. If the gate
-  would drop *every* frame, it keeps them all instead.
+  would drop *every* frame, it keeps them all instead. Live-captured keyframes
+  do not pass through ingest; `splat-train` has an opt-in filter for them
+  (`SPLAT_TRAIN_MIN_SHARPNESS`, [`splat-train.md`](splat-train.md)).
 
 **When:** you have a video instead of a live AR scan, or you want a
 non-interactive capture path.

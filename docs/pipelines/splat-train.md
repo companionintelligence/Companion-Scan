@@ -43,6 +43,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | File | Purpose |
 |------|---------|
 | `splat_train_dataset.ts` | Session → Nerfstudio `transforms.json` converter (pure, unit-tested). Reads `keyframes.jsonl` + `kf-*.jpg`, derives per-frame intrinsics, builds c2w matrices, links images, seeds init from a LingBot-Map point cloud when present. |
+| `server/splat/splat_frame_selection.ts` | The opt-in sharpness filter of that dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
 | `server/splat/splat_train.ts` | Server-side driver that builds the dataset, spawns `brush-cli`, locates the exported `.ply`, lands it, and writes a `splat-train` manifest (mirrors `server/lingbot-map/lingbot_map.ts`). |
 | `src/viewer/splat-layer.ts` | Viewer loader that discovers a scan's splat manifest and loads the served `.ply` into a SparkJS `SplatMesh` under the selected scan. |
 | `scripts/make-splat-fixture.mjs` | Synthesises a valid 3DGS `.ply` + manifest fixture for the integration test (Brush can't run in CI). |
@@ -60,6 +61,8 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | `BRUSH_TRAIN_ITERS` | `15000` | Total training iterations. |
 | `BRUSH_SH_DEGREE` | `2` | Spherical-harmonic degree of the splats. |
 | `BRUSH_MAX_RES` | `1280` | Max image resolution loaded into training. |
+| `SPLAT_TRAIN_MIN_SHARPNESS` | *(unset: off)* | Server, both backends. Leaves keyframes under this sharpness out of the training dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
+| `SPLAT_TRAIN_MIN_FRAMES` | `30` | Server, both backends. The sharpness filter's frame floor; it also never leaves less than half. Read only when the filter is on. |
 
 See [Backends](#backends) for `SPLAT_BACKEND` and the `SPIRULA_*` variables.
 
@@ -189,6 +192,64 @@ Convention notes baked in from the spike:
   referenced from `transforms.json` (`ply_file_path`). Brush's PLY importer
   accepts a plain xyz(+rgb) cloud as SfM init; otherwise Brush random-inits
   inside the camera frustums.
+
+## Blurred keyframes (opt-in)
+
+Photo and video ingest drop blurred frames as they write a session
+([`splat-toolbox.md`](splat-toolbox.md), "Blur gate"). Live-captured keyframes
+reach the dataset builder unfiltered. Set a sharpness threshold and the builder
+leaves blurred ones out, for both backends:
+
+```bash
+SPLAT_TRAIN_MIN_SHARPNESS=60   # unset or 0 (the default): every frame is used
+SPLAT_TRAIN_MIN_FRAMES=30      # the filter's frame floor (default 30)
+```
+
+Sharpness is ingest's own measure, the variance of the Laplacian on a grayscale
+copy no longer than 640 px (`frameSharpness`, `scripts/ingest-quality.mjs`).
+**60 is ingest's default and has not been calibrated on live keyframes.** A
+plain wall scores low even when it is in focus, so read
+`blurFilter.droppedFrames` on a real run before relying on a threshold. No A/B has measured what the filter does
+to splat quality.
+
+A frame under the threshold is left out unless one of these needs it:
+
+- **Coverage.** Frames are grouped by where the camera stood (1 m cells across
+  the floor, 2 m high) and which way it looked (level, up or down in 45° heading
+  sectors, with one group straight up and one straight down). A group that has
+  only blurred frames keeps its sharpest, so no direction loses all its views.
+  A solved pose frame has no metres; there the cells group by its own units.
+- **Number.** The dataset keeps at least `SPLAT_TRAIN_MIN_FRAMES` frames and at
+  least half of the posed, readable ones. So a session no larger than the floor
+  loses nothing.
+
+A frame that cannot be decoded is used as it is. A `video-ingest` or
+`photo-ingest` session is not filtered again. The session's own files are never
+changed: only `transforms.json` and the dataset's `images/` differ. The COLMAP
+or LingBot-Map solve and the seed cloud still use every frame.
+
+When the switch is on, the `splat-train` manifest has a `blurFilter` block
+(`SplatBlurFilterRecord`, `src/world/manifests.ts`), and `frameCount` counts the
+frames the trainer was given:
+
+```json
+"blurFilter": {
+  "minSharpness": 60,
+  "minFrames": 100,
+  "offeredFrames": 200,
+  "droppedFrames": [{ "file": "kf-00012.jpg", "reason": "blurred", "sharpness": 18.4 }],
+  "keptBlurredFrames": [{ "file": "kf-00031.jpg", "reason": "coverage", "sharpness": 41.2 }],
+  "unmeasuredFrames": []
+}
+```
+
+`minFrames` there is the floor that applied to this run. `skippedReason` appears
+in the block when nothing was measured: an ingest session, or a host with no
+working image decoder.
+
+The switch, the grouping, the floor and the manifest block are covered by
+`tests/unit/server/splat_blur_filter.test.ts`, on synthetic sharp and blurred
+JPEGs. It has not been run through a real trainer.
 
 ## Brush invocation
 
