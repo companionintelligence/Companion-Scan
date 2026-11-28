@@ -815,6 +815,8 @@ All three are served read-only at `/sessions/<id>/<artifact>`. The desktop edito
 
 A reconstruction that succeeds queues a `floor-plan` job (`FLOORPLAN_AUTO=0` turns that off): `scripts/floor_plan_worker.py`, on the same interpreter and needing only its numpy, draws a 2D plan from the point cloud, as `<base>.floor-plan.json`, `.svg` and `.dxf` (for CAD tools; `tests/unit/server/floor_plan_server.test.ts`) beside the scan, shown in the editor's Layers → Floor plan section. The cloud is first fitted to the capture's own AR poses, which sets its scale and which way is up, so the plan is in metres when the capture's AR runtime measured in metres; a capture with no AR poses gets no plan. It is derived, not survey-grade. See [docs/pipelines/splat-toolbox.md](docs/pipelines/splat-toolbox.md#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu).
 
+The same section of the editor that shows the LingBot-Map points downloads them, and the live cloud the phone recorded, as LAS files. They are estimated, not surveyed, and each records whether its coordinates are in metres (`tests/unit/server/point_cloud_las.test.ts`). See [docs/pipelines/lingbot-map.md](docs/pipelines/lingbot-map.md#las-download).
+
 See [docs/pipelines/lingbot-map.md](docs/pipelines/lingbot-map.md) for the full architecture diagram, UI walkthrough with screenshots, test setup, and CC-BY clip provenance.
 
 ### Splat training backends (Brush or Spirula Studio)
