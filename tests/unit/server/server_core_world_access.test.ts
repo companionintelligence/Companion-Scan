@@ -159,6 +159,24 @@ test('world access, sign-in on (strict world auth)', async (t) => {
       assertEquals((await server.get('/worlds/default', { bearer: 'not-a-token' })).status, 403)
     })
 
+    // README.md ("Strict world authorisation") states each of these rows.
+    await t.test('a world\'s record reads with no session and no token; its comments need a commenter token and an undo an editor\'s', async () => {
+      for (const path of ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs']) {
+        assertEquals((await server.get(path)).status, 200, why(`${path}, no credential`))
+      }
+      const record = await server.get('/worlds/default')
+      for (const [role, token] of Object.entries(tokens)) assertFalse(record.text.includes(token), `no ${role} token in the anonymous record`)
+
+      assertEquals((await server.get('/worlds')).status, 401, why('the world list is behind the session guard'))
+      assertEquals((await server.post('/worlds/default/comments', { body: 'x' })).status, 401, why('comment, no credential'))
+      assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { bearer: session })).status, 401, why('comment, session only'))
+      assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { token: tokens.viewer })).status, 403, why('comment, viewer token'))
+      assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { token: tokens.commenter })).status, 201, why('comment, commenter token'))
+      assertEquals((await server.post('/worlds/default/patches/revert', {}, { bearer: session })).status, 401, why('undo, session only'))
+      assertEquals((await server.post('/worlds/default/patches/revert', {}, { token: tokens.commenter })).status, 403, why('undo, commenter token'))
+      assertEquals((await server.get('/worlds/default/share', { token: tokens.commenter })).status, 403, why('share, commenter token'))
+    })
+
     await t.test('F-02: no token, no links; an editor never gets the owner link', async () => {
       assertEquals((await server.get('/worlds/default/share')).status, 401)
       const editor = await server.get('/worlds/default/share', { token: tokens.editor })

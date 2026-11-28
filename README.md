@@ -322,7 +322,7 @@ graph TD
 - **Grouped Action Rail** — Vertically stacks and groups navigation links separate from live scanning tools with a visual divider line, while keeping direct DOM hierarchy for E2E testing compliance.
 - **Session persistence** — every scan is saved to IndexedDB; browse, reload, edit, or delete past sessions from the history drawer.
 - **GLTF export** — exports the full scan (point cloud + camera path + labelled boxes) as a `.glb` file, saved locally and uploaded to the server.
-- **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and strict role enforcement is available with `WORLD_STRICT_AUTH=1`.
+- **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation).
 - **Processing queue foundation** — world jobs cover ingest, layer extraction, alignment, point merging, semantic passes, depth reconstruction, splat training, and world export; the local coordinator validates inputs and records artifacts while heavier Open3D/CV/splat workers remain pluggable.
 - **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob (single-flight, crash-recovering): quantization + Draco + point-cloud LODs (`.opt.glb`, `.lodN.glb`, `.manifest.json`), roughly halving file size.
 - **Keyframe streaming** — ☁ button streams pose+intrinsics-tagged keyframes to the server while you walk: reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`.
@@ -487,7 +487,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OLLAMA_NUM_CTX` | `8192` | Context window for each Ollama call. Values above 131072 are clamped; invalid values fall back to 8192. | Not set by the Hub. |
 | `CI_SERVER_URL` | unset (memory push inert) | Companion Memory API base, for example `http://host:8642/api`. | Written after the user connects Companion Memory in the Hub. |
 | `CI_SERVER_TOKEN` | unset (memory push inert) | Companion Memory API key, sent as `x-api-key`. No route or screen shows it. | Written after the user connects Companion Memory in the Hub. |
-| `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". | The app form's sign-in switch (default off). |
+| `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". With an `OIDC_ISSUER_URL`, this also turns on [strict world authorisation](#strict-world-authorisation). | The app form's sign-in switch (default off). |
 | `OIDC_ISSUER_URL` | unset | CI-Portal base URL. Sign-in stays off while it is empty. The sign-in endpoints are discovered from it. | From the Hub's Companion cloud URL (`hub_integration.oidc`). |
 | `OIDC_CLIENT_ID` | `ci-web-xr-scan` | Must match the CI-Portal client registration. Do not rename it. | Not set by the Hub. |
 | `APP_BASE_URL` | taken from the request | Public origin used to build the sign-in redirect. Set it when a proxy does not forward the host. | Set by the Hub when the app is exposed (to confirm for this app). |
@@ -502,7 +502,22 @@ The sign-in endpoints (authorize, token, userinfo and JWKS) are not set by hand.
 
 Sign-in is off unless `PORTAL_OIDC_ENABLED` is on. The first-run control starts it at `/authenticate/oidc?redirect=/`, which returns to the scanner after CI-Portal. A direct visit to `/authenticate/oidc` lands in the world editor instead. When sign-in is off, the only sign-in route registered is `/authenticate/status`. A native shell starts the same sign-in with `shell=1` and a PKCE challenge, and gets its session from `POST /authenticate/shell/exchange`; see [mobile/README.md](mobile/README.md#companion-account-sign-in). The desktop app sends `shell=desktop` instead, and the server hands its code back at `computer.ci.scan.desktop://auth` rather than the phone app's scheme. CI-Portal only ever redirects to the Scan server's own `/authenticate/oidc/callback`, so neither app scheme is registered with the Portal.
 
-Once sign-in is on, the API needs a Companion session. The session comes as the browser cookie, as a `Bearer` token from the app, or as a `token` query parameter for media and sockets. The data, write and compute routes (scans, sessions, projects, uploads, ingest, inference, jobs, events) answer `401` without one, and `/health`, `/authenticate/*` and the app bundle stay open. World writes need that world's token. `SCAN_REQUIRE_AUTH=1` applies the same gate with sign-in off, and then no request gets in. A public Scan needs sign-in on.
+Once sign-in is on, the API needs a Companion session. The session comes as the browser cookie, as a `Bearer` token from the app, or as a `token` query parameter for media and sockets. The data, write and compute routes (scans, sessions, projects, uploads, ingest, inference, jobs, events) answer `401` without one, and `/health`, `/authenticate/*` and the app bundle stay open. The reads of one world's record stay open too, and world writes need that world's token (below). `SCAN_REQUIRE_AUTH=1` applies the same session gate with sign-in off, and then no request gets through it. A public Scan needs sign-in on.
+
+#### Strict world authorisation
+
+**Turning sign-in on also turns on strict world authorisation.** Sign-in is on when `PORTAL_OIDC_ENABLED` is on and `OIDC_ISSUER_URL` is set, and no flag turns strict mode off while it is (`server/wp-a-auth.ts`, `tests/unit/server/wp-a-auth.test.ts`). With sign-in off, `WORLD_STRICT_AUTH=1` turns strict mode on by itself, and `SCAN_REQUIRE_AUTH=1` turns it on together with the session gate. Only the value `1` turns either flag on.
+
+A world token is the token in one of a world's share links (owner, editor, commenter, viewer or scanner), sent as `?token=` or `Authorization: Bearer`. A Companion session is not a world token. In strict mode:
+
+| Request on one world (`/worlds/<slug>…`) | What it needs |
+|---|---|
+| `GET` of the record, `/patches`, `/comments`, `/jobs` | Nothing, even with sign-in on. The record holds the world's name, location, scans, Things and comments. Its share tokens are blanked for a caller with no token. |
+| `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
+| `POST /comments` | A commenter token or higher |
+| `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
+
+So a signed-in person who opened the editor with no world token can read the world and cannot save to it. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts`, `tests/unit/server/export_route_guard.test.ts` and, for the owner link, `tests/unit/server/portal_auth.test.ts`.
 
 ---
 
@@ -723,7 +738,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/client-logs` | Ingests client-side log batches |
 | `GET` | `/projects` | Lists projects |
 
-By default, world reads are open for local/Tailscale development and world member tokens are redacted from manifests. Invalid tokens are rejected. Set `WORLD_STRICT_AUTH=1` to require capability tokens for protected world actions such as share-link generation, edit patches, and processing jobs.
+By default (sign-in off, neither strict flag set) world routes are open for local/Tailscale development. Invalid tokens are rejected, and a world's record never shows another member's token except to its owner. Sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` requires world tokens for protected actions such as share-link generation, edit patches and processing jobs: see [Strict world authorisation](#strict-world-authorisation).
 
 ---
 
