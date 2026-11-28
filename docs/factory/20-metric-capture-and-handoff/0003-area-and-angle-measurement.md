@@ -71,11 +71,18 @@ None.
 - [ ] Geometry: a known rectangle (tilted in space too), a concave polygon, a non-planar loop, right, straight and
   zero angles, coincident points.
 - [ ] Unit labels for each `scaleKind`, a LingBot-Map hit, and a mix.
-- [ ] `npm run test:viewport`, and the editor's distance spec still passes.
+- [ ] `npm run test:viewport`, and the editor's distance spec still passes. That spec is the Playwright file
+  `tests/mock-editor-homes.spec.ts`; `npm run test:editor:pick` covers which node an edit picks, not measurement.
+- [ ] The spec expects the distance label to end in `m` (`/m$/`). A change to the label of a metric or unrecorded scale
+  changes that assertion with it.
+
+The spec needs the generated homes and a running server and Vite (`npm start`; set `VITE_URL` if Vite is elsewhere).
+Without `test-data/homes` it skips, and a skip is not a pass.
 
 ```
 npx tsc --noEmit && npm run typecheck:tests
 npm run test:viewport && npm run test:editor:pick
+npm run gen:test-data && npx playwright test --project=chromium-mock mock-editor-homes
 ```
 
 ## Acceptance Criteria
