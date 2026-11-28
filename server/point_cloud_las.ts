@@ -8,6 +8,9 @@
  *   - `live`: the cloud the phone accumulated while scanning, which it stores in the scan's own GLB (not as a PLY) as the
  *     `point-cloud` node (src/export/gltf.ts). Its colours are the scanner's height ramp, not camera colour. A GLB built
  *     from a COLMAP solve has no such node: its points are the solver's, in solver units, and are not offered as this.
+ *     A GLB is an upload, so what it declares is bounded before it is read (`LIVE_CLOUD_MAX_POINTS`).
+ *     The scanner keeps the points of every tracking epoch in that one node, and points of different epochs are not in
+ *     one frame (src/scene/pointcloud.ts), so the file repeats what the sidecar recorded about that and warns of it.
  *
  * Frame and units. A LingBot-Map cloud is neither metric nor gravity-aligned, so it is fitted to the capture's AR poses
  * exactly as the floor plan's input is (`fitCloudToSession`), and its unit is then the one the floor plan would use
@@ -22,6 +25,8 @@
  */
 import * as fs from 'node:fs/promises'
 
+import { Accessor, type GLTF } from '@gltf-transform/core'
+
 import type { FloorPlanUnits, PointCloudLasProvenance, PointCloudSource } from '../src/world/types.ts'
 import type { ScaleKind } from '../src/world/scale-mode.ts'
 import { parseLingBotMapPLY, type ParsedPLY } from '../src/shared/lingbot_map_ply.ts'
@@ -34,6 +39,7 @@ import {
   isUncalibratedScan,
   scaleKindOfScan,
 } from './floor_plan.ts'
+import { type FrameEpochFields, frameEpochFieldsFromMeta } from './frame_epoch_fields.ts'
 import { isNotFound, readBytes } from './fs_util.ts'
 import { writeLas } from './las.ts'
 import { getGltfReadIO } from './pipeline.ts'
@@ -47,6 +53,13 @@ export const LAS_PROVENANCE_USER_ID = 'companion-scan'
 export const LAS_PROVENANCE_RECORD_ID = 1
 export const LAS_ESTIMATE_STATEMENT = 'estimated, not surveyed'
 export const LAS_GENERATING_SOFTWARE = 'Companion Scan LAS export'
+/** The most points a live cloud is read with: four times the scanner's own cap (MAX_POINTS, src/scene/pointcloud.ts). */
+export const LIVE_CLOUD_MAX_POINTS = 1_000_000
+/**
+ * The most numbers a scan GLB's accessors may declare between them for it to be decoded. An accessor with no buffer
+ * view reads as `count` zeros, so a few hundred bytes can ask for gigabytes.
+ */
+export const LIVE_GLB_MAX_ACCESSOR_VALUES = 32_000_000
 
 const SYSTEM_IDENTIFIER: Record<PointCloudSource, string> = {
   'lingbot-map': 'LingBot-Map estimate',
@@ -98,6 +111,7 @@ interface Cloud {
   colour: PointCloudLasProvenance['colour']
   alignment?: PointCloudLasProvenance['alignment']
   alignmentSkippedReason?: string
+  frameEpochs?: FrameEpochFields & Pick<PointCloudLasProvenance, 'frameNote'>
 }
 
 function unitsNote(units: FloorPlanUnits): string {
@@ -205,17 +219,59 @@ async function lingBotCloud(opts: ScanLasOptions, sessionDir: string | null): Pr
   }
 }
 
+/** How many numbers a glTF's accessors say they hold, sparse overrides included. NaN when a count is not a number. */
+function declaredAccessorValues(json: GLTF.IGLTF): number {
+  let total = 0
+  for (const accessor of json.accessors ?? []) {
+    const elements = Math.abs(Number(accessor.count)) + Math.abs(Number(accessor.sparse?.count ?? 0))
+    total += elements * Accessor.getElementSize(accessor.type)
+  }
+  return total
+}
+
+/** What the sidecar recorded about the frames the live cloud's points are in, and the warning that follows from it. */
+function liveFrameEpochs(meta: Record<string, unknown>): NonNullable<Cloud['frameEpochs']> {
+  const fields = frameEpochFieldsFromMeta(meta)
+  const interrupted = fields.frameShifts
+    ? `Tracking was interrupted (${fields.frameShifts} recorded) while this scan was made. `
+    : ''
+  if (fields.mixedEpochs) {
+    return {
+      ...fields,
+      frameNote: `${interrupted}The points come from more than one stretch of tracking and may not share one frame: ` +
+        'parts of the cloud may be offset or rotated against each other.',
+    }
+  }
+  // Interrupted, and nothing says the points are all from one side of it.
+  if (interrupted && fields.mixedEpochs === undefined) {
+    return {
+      ...fields,
+      frameNote: `${interrupted}Whether the points are all from one stretch of tracking is not recorded: ` +
+        'they may not share one frame.',
+    }
+  }
+  return fields
+}
+
 async function liveCloud(opts: ScanLasOptions, sessionDir: string | null): Promise<Cloud | Refusal> {
   const noCloud = () =>
     refuse(404, 'This scan has no live point cloud: its GLB holds no points the scanner accumulated.')
+  const tooLarge = () => refuse(422, 'The scan\'s GLB declares more data than this export reads.')
   const bytes = await readIfPresent(`${opts.scansDir}/${opts.filename}`)
   if (!bytes) return noCloud()
 
-  const xyz: number[] = []
-  const colours: number[] = []
+  let positions: Float64Array
+  let colours: Uint16Array
   let everyCloudColoured = true
   try {
-    const doc = await (await getGltfReadIO()).readBinary(bytes)
+    const io = await getGltfReadIO()
+    const json = await io.binaryToJSON(bytes)
+    // Before decoding, which allocates whatever the accessors declare. `!(a <= b)` refuses NaN too.
+    if (!(declaredAccessorValues(json.json) <= LIVE_GLB_MAX_ACCESSOR_VALUES)) return tooLarge()
+    const doc = await io.readJSON(json)
+
+    const parts = []
+    let total = 0
     for (const node of doc.getRoot().listNodes()) {
       // The scanner's own node. A solver's cloud carries the same `type` under its own name (lingbot_map_glb.ts).
       if (node.getName() !== 'point-cloud' || node.getExtras()['type'] !== 'slam_feature_points') continue
@@ -224,31 +280,39 @@ async function liveCloud(opts: ScanLasOptions, sessionDir: string | null): Promi
       for (const prim of node.getMesh()?.listPrimitives() ?? []) {
         const position = prim.getAttribute('POSITION')
         if (!position) continue
-        const colour = prim.getAttribute('COLOR_0')
-        if (!colour) everyCloudColoured = false
-        const p = [0, 0, 0]
-        const c = [0, 0, 0, 0]
-        for (let i = 0; i < position.getCount(); i++) {
-          // getElement, not getArray: it denormalises a quantized accessor.
-          position.getElement(i, p)
-          for (let k = 0; k < 3; k++) {
-            xyz.push(m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + m[12 + k]!)
-          }
-          if (colour) {
-            colour.getElement(i, c)
-            for (let k = 0; k < 3; k++) colours.push(Math.round(Math.min(1, Math.max(0, c[k]!)) * 65535))
-          }
+        // Counted per use: one accessor can be shared by any number of primitives and nodes.
+        total += position.getCount()
+        if (total > LIVE_CLOUD_MAX_POINTS) return tooLarge()
+        parts.push({ m, position, colour: prim.getAttribute('COLOR_0') })
+      }
+    }
+
+    positions = new Float64Array(3 * total)
+    colours = new Uint16Array(3 * total)
+    let at = 0
+    for (const { m, position, colour } of parts) {
+      if (!colour) everyCloudColoured = false
+      const p = [0, 0, 0]
+      const c = [0, 0, 0, 0]
+      for (let i = 0; i < position.getCount(); i++, at += 3) {
+        // getElement, not getArray: it denormalises a quantized accessor.
+        position.getElement(i, p)
+        for (let k = 0; k < 3; k++) {
+          positions[at + k] = m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + m[12 + k]!
+        }
+        if (colour) {
+          colour.getElement(i, c)
+          for (let k = 0; k < 3; k++) colours[at + k] = Math.round(Math.min(1, Math.max(0, c[k]!)) * 65535)
         }
       }
     }
   } catch {
     return refuse(422, 'The scan\'s GLB cannot be read.')
   }
-  if (xyz.length === 0) return noCloud()
+  if (positions.length === 0) return noCloud()
 
-  const positions = Float64Array.from(xyz)
   toZUp(positions)
-  const rgb = everyCloudColoured ? Uint16Array.from(colours) : null
+  const rgb = everyCloudColoured ? colours : null
   const kind = await sessionScaleKind(opts, sessionDir)
   return {
     positions,
@@ -259,6 +323,7 @@ async function liveCloud(opts: ScanLasOptions, sessionDir: string | null): Promi
     frame: 'scan',
     axes: AXES_FROM_SESSION,
     colour: rgb ? 'height-ramp' : 'none',
+    frameEpochs: liveFrameEpochs(opts.meta),
   }
 }
 
@@ -308,6 +373,7 @@ export async function scanPointCloudLas(opts: ScanLasOptions): Promise<ScanLasRe
     droppedPoints: dropped,
     ...(cloud.alignment ? { alignment: cloud.alignment } : {}),
     ...(cloud.alignmentSkippedReason ? { alignmentSkippedReason: cloud.alignmentSkippedReason } : {}),
+    ...cloud.frameEpochs,
   }
   const { bytes } = writeLas({
     positions,

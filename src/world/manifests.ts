@@ -326,6 +326,14 @@ export interface PointCloudLasProvenance {
   alignment?: FloorPlanAlignment
   /** Why a LingBot-Map cloud was left in its own frame. */
   alignmentSkippedReason?: string
+  /**
+   * `'live'` only. `ScanQualitySummary.frameShifts` and `.mixedEpochs` as the sidecar holds them
+   * (server/frame_epoch_fields.ts), each left out when not recorded, which does not mean there were none.
+   */
+  frameShifts?: number
+  mixedEpochs?: boolean
+  /** `'live'` only: set when the points may not share one frame. `units` and `metric` say nothing about that. */
+  frameNote?: string
 }
 
 /** The similarity fit that put a LingBot-Map cloud into its capture's AR session frame (server/floor_plan.ts). */

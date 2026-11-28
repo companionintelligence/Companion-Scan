@@ -320,10 +320,27 @@ unit field, and the files carry no coordinate reference system.
   ingest) is written as stored: `units: "cloud"`, `metric: false`, no axis known
   to be up, and `alignmentSkippedReason` saying why.
 
-The stored step is 1 mm of a unit, finer for a cloud under one unit across
-(`tests/unit/server/las.test.ts`). It is the file's resolution, not the cloud's
-accuracy. Points with a coordinate that is not finite are left out and counted in
-`droppedPoints`.
+**A live cloud may not be one frame.** The scanner keeps the points of every
+stretch of tracking in one cloud, and after an interruption the runtime may have
+moved its origin. A `live` file repeats the sidecar's `frameShifts` and
+`mixedEpochs`, each only when recorded. It adds a `frameNote` warning that the
+points may not share one frame when the sidecar says they are mixed, or records an
+interruption without saying whether they are
+(`tests/unit/server/point_cloud_las.test.ts`). `units` and `metric` describe the
+unit only, not whether the parts of the cloud agree.
+
+The stored step is a thousandth of one coordinate unit (1 mm only when the file
+is in metres). It is finer for a cloud under one unit across, and coarser when the
+integers would not otherwise fit in 32 bits (`tests/unit/server/las.test.ts`). It
+is the file's resolution, not the cloud's accuracy. Points with a coordinate that
+is not finite are left out and counted in `droppedPoints`.
+
+**Limits.** A `live` request is a 422 when the GLB's cloud declares more than
+1,000,000 points, four times the scanner's own cap, or its accessors declare more
+than 32,000,000 numbers in all (`tests/unit/server/point_cloud_las.test.ts`).
+A file is built whole, in memory, on the server's event loop
+(`server/point_cloud_las.ts`): other requests wait while it is built, which grows
+with the point count, and downloads made at once add up in memory.
 
 ## Skipping / error contract
 

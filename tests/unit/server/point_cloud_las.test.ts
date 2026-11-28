@@ -5,7 +5,8 @@
  *     in metres, with its photograph colours; left in its own frame, and said not to be metric, when the fit is refused;
  *     refused when its run judged it degenerate.
  *   - Live: the scanner's `point-cloud` node of the scan's GLB, through the node's transform, with its height-ramp
- *     colour; a solver's cloud in a GLB is not offered as it.
+ *     colour; a solver's cloud in a GLB is not offered as it. What the sidecar records about tracking interruptions goes
+ *     into the file, with a warning when the points may not share one frame; a GLB declaring too much is refused.
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 
@@ -15,7 +16,13 @@ import { test } from 'node:test'
 
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { buildLingBotMapGlb } from '../../../server/lingbot-map/lingbot_map_glb.ts'
-import { type ScanLasOptions, type ScanLasResult, scanPointCloudLas } from '../../../server/point_cloud_las.ts'
+import {
+  LIVE_CLOUD_MAX_POINTS,
+  LIVE_GLB_MAX_ACCESSOR_VALUES,
+  type ScanLasOptions,
+  type ScanLasResult,
+  scanPointCloudLas,
+} from '../../../server/point_cloud_las.ts'
 import { scanIdFor } from '../../../server/scan_id.ts'
 import type { PointCloudLasProvenance } from '../../../src/world/types.ts'
 import { apply3, LINGBOT_TILTED, type Vec3, writeCapturedRoom } from './floor_plan_fixtures.ts'
@@ -270,5 +277,100 @@ test('a solver\'s cloud, a missing GLB and an unreadable one are not offered as 
     assertEquals(await status(), 404, 'a COLMAP seed cloud is in solver units, not what the phone recorded')
     await fs.writeFile(`${scansDir}/${BASE}.glb`, 'not a glb')
     assertEquals(await status(), 422)
+  })
+})
+
+test('a live file repeats what the sidecar records about tracking, and warns when the points may not share one frame', async () => {
+  /** The sidecar's two records (src/export/gltf.ts), and what the file should then say. */
+  const cases = [
+    { shifts: 2, mixed: true, note: /interrupted \(2 recorded\).*may not share one frame.*offset or rotated/ },
+    { shifts: undefined, mixed: true, note: /^The points come from more than one stretch of tracking/ },
+    { shifts: 1, mixed: undefined, note: /interrupted \(1 recorded\).*not recorded: they may not share one frame/ },
+    // One stretch of tracking holds every point, or nothing was interrupted: facts, and no warning.
+    { shifts: 1, mixed: false, note: undefined },
+    { shifts: 0, mixed: false, note: undefined },
+    // A sidecar from before these were recorded: neither is filled in.
+    { shifts: undefined, mixed: undefined, note: undefined },
+  ]
+  for (const wanted of cases) {
+    await withRig(async ({ scansDir, session, las }) => {
+      await writeCapturedRoom(session, { write: { cloud: false }, scaleMode: 'webxr-metric' })
+      await fs.writeFile(`${scansDir}/${BASE}.glb`, await liveGlb())
+      const sidecar = {
+        ...UNCALIBRATED,
+        ...(wanted.shifts === undefined ? {} : { qualitySummary: { frameShifts: wanted.shifts } }),
+        ...(wanted.mixed === undefined ? {} : { frameEpochs: { mixedEpochs: wanted.mixed } }),
+      }
+      const { provenance } = ok(await las('live', sidecar))
+      const about = JSON.stringify({ shifts: wanted.shifts, mixed: wanted.mixed })
+      assertEquals(provenance.frameShifts, wanted.shifts, about)
+      assertEquals(provenance.mixedEpochs, wanted.mixed, about)
+      assertEquals('frameShifts' in provenance, wanted.shifts !== undefined, about)
+      assertEquals('mixedEpochs' in provenance, wanted.mixed !== undefined, about)
+      if (wanted.note) assert(wanted.note.test(provenance.frameNote ?? ''), `${about}: ${provenance.frameNote}`)
+      else assertEquals(provenance.frameNote, undefined, about)
+      // The unit is still the runtime's metre: the warning is about the frame.
+      assertEquals([provenance.units, provenance.metric], ['m', true], about)
+    })
+  }
+})
+
+/**
+ * A GLB of a few hundred bytes and no binary data: its one accessor has no buffer view, so it reads as `count` zeros.
+ * `clouds` scanner nodes share it.
+ */
+function declaredGlb(count: number, opts: { clouds?: number; sparse?: number } = {}): Uint8Array {
+  const clouds = opts.clouds ?? 1
+  const json = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: Array.from({ length: clouds }, (_, i) => i) }],
+    nodes: Array.from({ length: clouds }, () => ({ name: 'point-cloud', mesh: 0, extras: { type: 'slam_feature_points' } })),
+    meshes: [{ primitives: [{ mode: 0, attributes: { POSITION: 0 } }] }],
+    accessors: [{
+      componentType: 5126,
+      type: 'VEC3',
+      count,
+      ...(opts.sparse ? { sparse: { count: opts.sparse, indices: { componentType: 5125 }, values: {} } } : {}),
+    }],
+  }
+  let text = JSON.stringify(json)
+  text += ' '.repeat((4 - (text.length % 4)) % 4)
+  const chunk = new TextEncoder().encode(text)
+  const bytes = new Uint8Array(20 + chunk.length)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(0, 0x46546c67, true) // 'glTF'
+  view.setUint32(4, 2, true)
+  view.setUint32(8, bytes.length, true)
+  view.setUint32(12, chunk.length, true)
+  view.setUint32(16, 0x4e4f534a, true) // 'JSON'
+  bytes.set(chunk, 20)
+  return bytes
+}
+
+test('a small GLB that declares a huge cloud is refused, not expanded', async () => {
+  await withRig(async ({ scansDir, las }) => {
+    const answer = async (glb: Uint8Array) => {
+      assert(glb.length < 2000, `${glb.length} bytes`)
+      await fs.writeFile(`${scansDir}/${BASE}.glb`, glb)
+      return await las('live', null)
+    }
+    // The hand-written container is a readable one.
+    assertEquals(ok(await answer(declaredGlb(3))).las.pointCount, 3)
+
+    for (const glb of [
+      declaredGlb(LIVE_CLOUD_MAX_POINTS + 1),
+      // Each use of a shared accessor counts.
+      declaredGlb(LIVE_CLOUD_MAX_POINTS / 2 + 1, { clouds: 2 }),
+      // Over the limit on what is decoded at all: refused before anything is allocated for it.
+      declaredGlb(LIVE_GLB_MAX_ACCESSOR_VALUES),
+      declaredGlb(1_000_000_000),
+      declaredGlb(3, { sparse: 1_000_000_000 }),
+    ]) {
+      const result = await answer(glb)
+      assert(!result.ok, 'refused')
+      assertEquals(result.status, 422)
+      assertStringIncludes(result.body.error, 'more data than this export reads')
+    }
   })
 })
