@@ -34,11 +34,15 @@ Correct three things the documentation said or left out about what Scan does, ea
   world's token") in the sign-in section, and two other places named only `WORLD_STRICT_AUTH=1`. None said that sign-in
   turns strict mode on, which reads need a token, or that a session is not a world token.
 - Q: Should the app delete iOS world maps? — OPEN, for the owner (`docs/operations/PRIVACY.md`, section 10).
+- Q: Does strict mode protect a Place? — A: no. It covers the `/worlds/<slug>` routes. `/projects`, `/scans`,
+  `/sessions` and `/process-scan` never ask for a world token, and some of them change or delete a world. The documents
+  say so; behaviour is unchanged.
+- Q: Should those routes ask for a world token? — OPEN, for the owner (wave README).
 
 ## Files impacted
 
-- Changed: `README.md`, `docs/operations/PRIVACY.md`, `.env.example`, `deploy/cscan.env.example`,
-  `docs/factory/atlas.html`, and the tests below.
+- Changed: `README.md`, `docs/architecture.md`, `docs/operations/PRIVACY.md`, `.env.example`,
+  `deploy/cscan.env.example`, `docs/factory/atlas.html`, and the tests below.
 
 ## Schema required
 
@@ -49,6 +53,8 @@ None.
 - [x] The README says live points are positions with no camera colour, and where an exported GLB's colour comes from.
 - [x] The README says that turning on sign-in turns on strict world authorisation, and what that asks of each world
   route.
+- [x] The README, the architecture doc, the env examples and the atlas say that strict mode covers only the
+  `/worlds/<slug>` routes.
 - [x] The privacy note carries the iOS world map question as an open item.
 
 ## Tests
@@ -57,7 +63,8 @@ None.
 - [x] `tests/unit/node/glb_provenance.test.ts`: the exported cloud is coloured by height.
 - [x] `tests/unit/server/wp-a-auth.test.ts`: sign-in is strict even with both flags set to `0`.
 - [x] `tests/unit/server/server_core_world_access.test.ts`: what reads without a credential, and what each write needs,
-  with sign-in on.
+  with sign-in on; what the Place, scan and process-scan routes allow with no world token, with sign-in on and with
+  `WORLD_STRICT_AUTH=1` alone; and that a direct sign-in ends on the default world's owner link.
 - [x] `tests/unit/node/mobile_shell_config.test.ts`: the iOS app removes only the older copy of a world map.
 
 ```

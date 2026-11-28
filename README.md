@@ -322,7 +322,7 @@ graph TD
 - **Grouped Action Rail** — Vertically stacks and groups navigation links separate from live scanning tools with a visual divider line, while keeping direct DOM hierarchy for E2E testing compliance.
 - **Session persistence** — every scan is saved to IndexedDB; browse, reload, edit, or delete past sessions from the history drawer.
 - **GLTF export** — exports the full scan (point cloud + camera path + labelled boxes) as a `.glb` file, saved locally and uploaded to the server.
-- **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation).
+- **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation) on the `/worlds/<slug>` routes.
 - **Processing queue foundation** — world jobs cover ingest, layer extraction, alignment, point merging, semantic passes, depth reconstruction, splat training, and world export; the local coordinator validates inputs and records artifacts while heavier Open3D/CV/splat workers remain pluggable.
 - **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob (single-flight, crash-recovering): quantization + Draco + point-cloud LODs (`.opt.glb`, `.lodN.glb`, `.manifest.json`), roughly halving file size.
 - **Keyframe streaming** — ☁ button streams pose+intrinsics-tagged keyframes to the server while you walk: reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`.
@@ -502,7 +502,7 @@ The sign-in endpoints (authorize, token, userinfo and JWKS) are not set by hand.
 
 Sign-in is off unless `PORTAL_OIDC_ENABLED` is on. The first-run control starts it at `/authenticate/oidc?redirect=/`, which returns to the scanner after CI-Portal. A direct visit to `/authenticate/oidc` lands in the world editor instead. When sign-in is off, the only sign-in route registered is `/authenticate/status`. A native shell starts the same sign-in with `shell=1` and a PKCE challenge, and gets its session from `POST /authenticate/shell/exchange`; see [mobile/README.md](mobile/README.md#companion-account-sign-in). The desktop app sends `shell=desktop` instead, and the server hands its code back at `computer.ci.scan.desktop://auth` rather than the phone app's scheme. CI-Portal only ever redirects to the Scan server's own `/authenticate/oidc/callback`, so neither app scheme is registered with the Portal.
 
-Once sign-in is on, the API needs a Companion session. The session comes as the browser cookie, as a `Bearer` token from the app, or as a `token` query parameter for media and sockets. The data, write and compute routes (scans, sessions, projects, uploads, ingest, inference, jobs, events) answer `401` without one, and `/health`, `/authenticate/*` and the app bundle stay open. The reads of one world's record stay open too, and world writes need that world's token (below). `SCAN_REQUIRE_AUTH=1` applies the same session gate with sign-in off, and then no request gets through it. A public Scan needs sign-in on.
+Once sign-in is on, the API needs a Companion session. The session comes as the browser cookie, as a `Bearer` token from the app, or as a `token` query parameter for media and sockets. The data, write and compute routes (scans, sessions, projects, uploads, ingest, inference, jobs, events) answer `401` without one, and `/health`, `/authenticate/*` and the app bundle stay open. The reads of one world's record stay open too, and writes through the `/worlds/<slug>` routes need that world's token (below). `SCAN_REQUIRE_AUTH=1` applies the same session gate with sign-in off, and then no request gets through it. A public Scan needs sign-in on.
 
 #### Strict world authorisation
 
@@ -517,7 +517,12 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | `POST /comments` | A commenter token or higher |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
 
-So a signed-in person who opened the editor with no world token can read the world and cannot save to it. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts`, `tests/unit/server/export_route_guard.test.ts` and, for the owner link, `tests/unit/server/portal_auth.test.ts`.
+So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
+
+**Strict mode covers only the `/worlds/<slug>` routes.** The Place (`/projects`), scan, session and `/process-scan` routes never ask for a world token, and some of them change or delete a world. Among other things, a caller they admit can rename a Place (`PUT /projects/:id`), delete a scan, which takes it out of its world (`DELETE /scans/:filename`), delete a Place that has no scans left, together with its world file (`DELETE /projects/:id`), and queue a job into a Place's world (`POST /process-scan`) even though `POST /worlds/<slug>/jobs` refuses that caller (`tests/unit/server/server_core_world_access.test.ts`). Who they admit:
+
+- **Sign-in on:** any account on the allowlist, with its session and no world token.
+- **Sign-in off, `WORLD_STRICT_AUTH=1` alone:** anyone who can reach the server, with no credential. They can also create worlds (`POST /worlds`). This flag does not protect a shared server: turn sign-in on.
 
 ---
 
@@ -738,7 +743,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/client-logs` | Ingests client-side log batches |
 | `GET` | `/projects` | Lists projects |
 
-By default (sign-in off, neither strict flag set) world routes are open for local/Tailscale development. Invalid tokens are rejected, and a world's record never shows another member's token except to its owner. Sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` requires world tokens for protected actions such as share-link generation, edit patches and processing jobs: see [Strict world authorisation](#strict-world-authorisation).
+By default (sign-in off, neither strict flag set) world routes are open for local/Tailscale development. Invalid tokens are rejected, and a world's record never shows another member's token except to its owner. Sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` requires world tokens for protected actions on the `/worlds/<slug>` routes, such as share-link generation, edit patches and queued jobs. The Place and scan routes never ask for one: see [Strict world authorisation](#strict-world-authorisation).
 
 ---
 
