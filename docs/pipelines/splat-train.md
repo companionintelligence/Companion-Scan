@@ -536,11 +536,11 @@ second RX 7900 XTX in ~6 minutes) loaded in the Spatial Editor:
 ![Real trained splat rendering in the viewer](splat-train/screenshots/viewer-real-splat-loaded.png)
 
 The Trained Splat layer panel for a scan with a completed run, and the
-processing-queue entry that launches one:
+**Advanced queue** entry that launches one:
 
 ![Trained Splat layer panel](splat-train/screenshots/viewer-trained-splat-panel.png)
 
-![Processing queue with splat-train selected](splat-train/screenshots/viewer-queue-splat-train.png)
+![Advanced queue with splat-train selected](splat-train/screenshots/viewer-queue-splat-train.png)
 
 (The `viewer-splat-panel*.png` shots are captured automatically by
 `tests/mock-splat-train.spec.ts` on every run with the synthetic fixture.)

@@ -149,3 +149,18 @@ test('loading wins over unreadable: a scan still loading may yet bring frames', 
   const facts: ViewLayerFacts = { withContent: {}, pendingTypes: { cameraPath: true }, unreadableTypes: { cameraPath: true } }
   assert.match(viewLayerStatus(layer('cameraTrail'), facts).reason ?? '', /Loading/)
 })
+
+test('a splat that was deliberately not loaded is not reported as a place with no splat', () => {
+  const withheld: ViewLayerFacts = { withContent: {}, pendingTypes: {}, withheldTypes: { splat: true } }
+  assert.deepEqual(viewLayerStatus(layer('splats'), withheld), {
+    available: false,
+    reason: 'Nothing to show: a trained splat here was not loaded. See Splat tools under Layers.',
+  })
+  // Loading still wins, and a mesh that is there keeps the layer available.
+  assert.match(viewLayerStatus(layer('splats'), { ...withheld, pendingTypes: { mesh: true } }).reason ?? '', /Loading/)
+  assert.equal(viewLayerStatus(layer('splats'), { ...withheld, withContent: { mesh: true } }).available, true)
+  assert.equal(
+    viewLayerStatus(layer('splats'), { ...withheld, withheldTypes: { splat: false } }).reason,
+    'No splat or scanned mesh: this place has neither yet.',
+  )
+})

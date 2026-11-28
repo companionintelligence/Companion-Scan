@@ -157,6 +157,8 @@ export interface ViewLayerDef {
   emptyReason: string
   /** Shown instead when the layer's data is there but could not be read: a camera layer's frame set. */
   unreadableReason?: string
+  /** Shown instead when the layer's data is there and was not loaded: a trained splat over the load budget. */
+  withheldReason?: string
 }
 
 /**
@@ -203,6 +205,7 @@ export const VIEW_LAYERS: readonly ViewLayerDef[] = [
     label: 'Splats & photogrammetry',
     flags: ['mesh', 'splat'],
     emptyReason: 'No splat or scanned mesh: this place has neither yet.',
+    withheldReason: 'Nothing to show: a trained splat here was not loaded. See Splat tools under Layers.',
   },
 ]
 
@@ -211,12 +214,14 @@ export const VIEW_LAYERS: readonly ViewLayerDef[] = [
  * something to show, by the rule the Layers rows and the toolbar's layer count use
  * (`layerHasContent` in src/viewer/layer-rows.ts). `pendingTypes` marks the types a scan in this
  * place carries but that has not finished loading, so a layer reads "Loading" rather than empty.
- * `unreadableTypes` marks the types whose data could not be read.
+ * `unreadableTypes` marks the types whose data could not be read, and `withheldTypes` the types whose data exists and
+ * was deliberately not loaded.
  */
 export interface ViewLayerFacts {
   withContent: Partial<Record<LayerType, boolean>>
   pendingTypes: Partial<Record<LayerType, boolean>>
   unreadableTypes?: Partial<Record<LayerType, boolean>>
+  withheldTypes?: Partial<Record<LayerType, boolean>>
 }
 
 export interface ViewLayerStatus {
@@ -235,7 +240,9 @@ export function viewLayerStatus(def: ViewLayerDef, facts: ViewLayerFacts): ViewL
     return { available: false, reason: 'Loading this place’s scans…' }
   }
   const unreadable = def.unreadableReason && def.flags.some(flag => facts.unreadableTypes?.[FLAG_LAYER[flag]])
-  return { available: false, reason: unreadable ? def.unreadableReason! : def.emptyReason }
+  if (unreadable) return { available: false, reason: def.unreadableReason! }
+  const withheld = def.withheldReason && def.flags.some(flag => facts.withheldTypes?.[FLAG_LAYER[flag]])
+  return { available: false, reason: withheld ? def.withheldReason! : def.emptyReason }
 }
 
 /**
