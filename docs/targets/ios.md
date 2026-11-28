@@ -127,7 +127,9 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   A distribution build for TestFlight has not been made.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
-- The keyframe upload does not send the depth map yet (`FrameObservation.depthUrl`).
+- The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
+  default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device, and
+  nothing reads the stored depth yet (`FrameObservation.depthUrl`).
 - The session token is in the WebView's `localStorage`; it should move to the Keychain before a
   store build.
 - The notices file is generated once for both shells, so on iOS it still carries the Android-only

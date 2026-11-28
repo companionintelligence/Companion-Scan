@@ -134,7 +134,9 @@ From [mobile/README.md](../../mobile/README.md#not-done) and [Not done yet](READ
   store build.
 - The ARCore disclosure has had no legal review and has not been seen on a device. Whether to show
   it before the first AR session is the owner's call.
-- The keyframe upload does not send the depth map yet (`FrameObservation.depthUrl`).
+- The keyframe upload sends ARCore depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
+  default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)), marked `unverified`
+  for registration. Not run on a device, and nothing reads the stored depth yet (`FrameObservation.depthUrl`).
 - A saved origin is not restored in a later session: the origin file is written, and nothing
   reads it back.
 - WebXR comes last in the fallback order, and the Android WebView has no WebXR AR

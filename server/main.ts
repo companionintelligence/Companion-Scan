@@ -1340,6 +1340,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
       meta,
       maxBytes: KEYFRAME_SESSION_MAX_BYTES,
       fileName: KEYFRAME_FILE_RE,
+      depth: { part: form.get('depth'), meta: form.get('depthMeta') },
     })
     if (outcome === 'over-budget') {
       return c.json({

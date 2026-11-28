@@ -31,6 +31,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | Data | When | Goes to | Code |
 |---|---|---|---|
 | **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge, each with the phone's pose, the camera's field of view, the time and the tracking epoch | Only while the stream is on, and only on a device that has agreed (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
+| **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
 | One photo per capture, for object detection | When the person captures, in server detection mode (the default). Not sent in on-device mode | `POST /infer` | `src/inference/server.ts`, `src/inference/router.ts` |
 | A Place: its name, address, notes, floors and areas, the frame a calibration made, and two **reference photos** (the landmark and the heading marker) | When the person creates or calibrates a Place | `POST /projects`, `PUT /projects/:id`, `POST /projects/:id/reference-photos` | `src/main.ts`, `server/project_media.ts` |
@@ -61,6 +62,10 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   `thing-interactive-asset` job also goes to the owner's agent service and GPU host, and a copy stays in a case folder on the
   server until the frame is deleted. The words do not say so. Whether they must, and so whether `KEYFRAME_CONSENT_COPY_VERSION`
   goes up and everyone is asked again, is a Decision (section 10).
+- **Depth is not in the words.** A build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` also sends each frame's depth map: the
+  shape of the room in metres. `KEYFRAME_CONSENT_COPY` does not say so, and its version is not raised: the switch is off
+  by default, and turning it on in a build other people use is a Decision (section 10). Depth is deleted with its frames:
+  every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`).
 - **The default.** Streaming has always been **off** until a person taps Stream: that is the only start in the scanner
   (`src/main.ts`, the `#stream-btn` handler). Decision D15 makes it **on by default for a scan in a Place**. That is
   built as: on only when this device has agreed, otherwise off. A device that has not agreed, or has withdrawn, starts
@@ -308,4 +313,5 @@ there is no account to delete.
 | Counsel's read of the engine licence and of section 7 (D16) | Counsel | Gates every listing |
 | Whether the engine contacts a Niantic service; the OS camera indicator; a `?debug=remote`-free run of the whole scan flow with a network log | Device | A phone and a proxy log |
 | When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` becomes 2 | Engineering | Before WP-15b slice 2 ships |
+| Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |

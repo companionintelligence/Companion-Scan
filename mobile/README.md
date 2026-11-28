@@ -111,7 +111,7 @@ The shell runs AR natively, with ARKit on iOS and ARCore on Android, through the
 
 - The camera is fitted whole inside the WebView ("contain"), the same as the 8th Wall provider. A keyframe is then the full frame, and its lens matches the overlay (see the `CameraFit` note in `src/ar/eighthwall.ts`).
 - The overlay renders the scanner's Three.js scene from the native pose and projection every frame. The page is transparent while a session runs, and `<html>` carries the `native-ar` class.
-- Depth is optional and sent only when asked for: LiDAR on iOS, the ARCore depth API on Android.
+- Depth is optional and sent only when asked for: LiDAR on iOS, the ARCore depth API on Android. The keyframe stream asks for it only in a build that turns it on (*Depth in keyframes*, below).
 - **Poses are display-oriented.** Pose events and `captureFrame()` send the camera-to-world transform in the portrait display's orientation, the orientation the projection and the JPEG are in. On Android that is ARCore's `getDisplayOrientedPose()`, and on iOS the inverse of `viewMatrix(for: .portrait)`. The SDKs' own camera poses, ARCore's `getPose()` and ARKit's `camera.transform`, are the sensor's, a quarter turn about the view axis from that. `src/ar/native-bridge.ts` states the convention. Not yet checked on a device.
 - **Camera permission.**
   - Android: `start()` asks for `android.permission.CAMERA` through Capacitor's `camera` permission alias before it opens the session. A refusal rejects `start()`, and the page starts the web runtime.
@@ -136,7 +136,22 @@ The shell runs AR natively, with ARKit on iOS and ARCore on Android, through the
   - For a named Place, the plugin asks ARKit to keep relocalizing into the session's map, so the scan stays in the Place's coordinates (`sessionShouldAttemptRelocalization`). If the person never goes back, tracking stays `limited.relocalizing` until they stop and start the scan.
   - Any other session restarts at once, in a new frame, which the page reads as a new epoch.
   - Not yet run on a device.
-- The keyframe upload does not send the depth map yet (`FrameObservation.depthUrl` in `src/world/types.ts` is the slot for it).
+- Depth is stored beside its keyframe and nothing reads it yet: no route serves it, and `FrameObservation.depthUrl` in `src/world/types.ts` stays empty. Neither plugin returns a confidence map, so none is kept.
+
+## Depth in keyframes (opt-in, off by default)
+
+A build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` sends each streamed keyframe's depth map with it. Without that, nothing changes: the session starts without depth, `captureFrame` is asked for none, and the upload is the JPEG and its `meta` (`tests/unit/node/wp-keyframe-depth.test.ts`).
+
+```bash
+VITE_ENABLE_KEYFRAME_DEPTH=true npm run build:web   # in mobile/, then npm run sync
+```
+
+The camera-frame consent words do not mention depth, so giving such a build to other people is the owner's call ([PRIVACY.md](../docs/operations/PRIVACY.md), sections 3 and 10). The consent itself still gates the upload: depth goes only with a keyframe.
+
+- **Capture.** Where `capabilities().depth` is true the session starts with depth, and the keyframe stream asks for it in the same `captureFrame` call as the JPEG, so both are of one camera frame. A device without depth keeps its native session and sends colour only. A web runtime sends no depth (`tests/unit/node/wp-keyframe-depth.test.ts`, against a stand-in plugin).
+- **Format** (`src/shared/keyframe-depth.ts`, schema 1). Little-endian uint16 millimetres in the JPEG's portrait orientation, 0 for no depth, deflated with `CompressionStream`, or sent raw where it is missing or would not shrink. Two extra multipart fields, `depth` and `depthMeta`: the grid's size, the unit, the encoding, the pinhole intrinsics read from the frame's projection (in the pixels of the uploaded JPEG), and the registration. A server that answers 413 to a keyframe with depth is sent the colour frame again alone (`tests/unit/node/wp-keyframe-depth.test.ts`).
+- **Registration.** `color-frame` for ARKit when the two grids have one shape; `unverified` for ARCore, whose depth image is registered to its GPU texture, which the plugin does not map to the camera image. Neither has been checked on a device.
+- **Server** (`server/keyframe_depth.ts`, `server/wp-a-keyframes.ts`). A valid part is written as `kf-NNNNN.depth` beside the JPEG, counted in `KEYFRAME_SESSION_MAX_BYTES`, and described by `depth` on the frame's `keyframes.jsonl` line. A part that is invalid, that inflates to another size than its grid, or that does not fit the budget is dropped, the colour keyframe is kept, and the line says why in `depthDropped`. Deleting the session, its scan, or letting retention purge it removes the depth files (`tests/unit/server/keyframe_depth.test.ts`, `tests/unit/server/keyframe_routes.test.ts`).
 
 ## Publishing
 
@@ -177,5 +192,5 @@ The bundle is `app/build/outputs/bundle/release/app-release.aab`.
 - The ARCore disclosure (Android): the Legal notices view shows Google's sentence and links, word for word from Google's page (checked 2026-11-16, page last updated 2024-10-31). It has had no legal review, has never been seen on a device, and Google's rules ask that it be prominent, so whether to show it before the first AR session is the owner's call. The notices file is generated once for both shells, so on iOS its text still carries the Android-only sentence until it is split.
 - A 1024 px vector master for the app icon (see *Icons and launch screens*).
 - `ScanAR` on a device. An ARKit iPhone has not run it: a development-signed build is on one iPhone, untested, and the simulator job compiles the Swift, but ARKit behaviour is only verified on a phone. An ARCore Android phone has not run a session either (the build passes).
-- Depth in the keyframe upload (`FrameObservation.depthUrl`), and a UI entry point for the depth capture.
+- Depth on a phone: the opt-in upload (*Depth in keyframes*) is tested against a stand-in plugin only. Serving it, using it in a reconstruction, a confidence map, and ARCore's registration of depth to the camera image are not built.
 - Restoring a saved origin in a later session. v1 does not do it: ARCore's frame does not carry over between sessions, and no cloud anchor is used. A restore needs its frame verified on a device first.

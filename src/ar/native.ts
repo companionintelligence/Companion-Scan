@@ -52,7 +52,10 @@
  * sources show, and tests/unit/node/wp-09b-native-provider.test.ts runs it against a fake plugin.
  */
 import * as THREE from 'three'
-import type { ARProvider, HitResult, Pose, RawFrame } from './provider'
+import type { ARProvider, CaptureRequest, HitResult, Pose, RawDepth, RawFrame } from './provider'
+import { KEYFRAME_DEPTH_ENABLED } from '../capture/keyframe-depth-feature.ts'
+import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
+import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
 import type { AnchorCapability } from './anchors'
 import type { TrackingStatus } from './tracking-quality'
 import { FrameEpochTracker, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
@@ -62,6 +65,7 @@ import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } f
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
 import {
   aspectFromProjection,
+  assertMatrix16,
   base64ToBytes,
   decodeFloat32Base64,
   fovYDegFromProjection,
@@ -72,6 +76,7 @@ import {
 } from './native-codec.ts'
 import {
   scanARPlugin,
+  type NativeFrame,
   type NativeHitSample,
   type NativeHitsEvent,
   type NativeListenerHandle,
@@ -92,6 +97,8 @@ const DEFAULT_FOV_Y_DEG = 60
 /** Class on <html> while the native camera shows through the page. */
 const NATIVE_CLASS = 'native-ar'
 const NATIVE_STYLE_ID = 'native-ar-style'
+/** How far the depth grid's shape may be from the frame's and still be the same field of view. */
+const SAME_SHAPE_TOLERANCE = 0.01
 
 type Point3 = { x: number; y: number; z: number }
 
@@ -119,7 +126,11 @@ export interface NativeARProviderOptions {
   cancel?: (handle: unknown) => void
   /** Monotonic milliseconds. Defaults to performance.now(). */
   now?: () => number
-  /** Ask the native layer for depth as well (LiDAR, or ARCore's depth API). Defaults to false. */
+  /**
+   * Start the session with depth (LiDAR, or ARCore's depth API) where the device reports it, so that
+   * captureFrame() can return a frame's depth map when asked. A device without depth starts as usual. Defaults to
+   * KEYFRAME_DEPTH_ENABLED (../capture/keyframe-depth-feature.ts), which is false unless a build turns it on.
+   */
   depth?: boolean
   /**
    * A saved world map (iOS) to start from, so this session relocalizes into the coordinates of the scan that
@@ -253,6 +264,34 @@ function worldMapNameFromPage(): string | undefined {
 /** What a requested world map came to: the native start's state, or 'unsupported' where the platform keeps none. */
 export type WorldMapState = NativeWorldMapStart | 'unsupported'
 
+/**
+ * The depth map that came back with `frame`, as RawDepth. Throws when the payload, its size or the projection is not
+ * usable. The registration is claimed only for ARKit, and only when the two grids have one shape (DepthRegistration,
+ * ../shared/keyframe-depth.ts, says why).
+ *
+ * The plugins send a display-oriented projection that maps onto the frame, so the intrinsics are in the pixels of their
+ * portrait JPEG. A camera has square pixels, so an fx and fy that disagree (intrinsicsProblem) mean the projection and
+ * the frame are not of one shape, a landscape size with a portrait projection for one, and nothing is reported.
+ */
+function rawDepthOf(frame: NativeFrame, source: DepthSource | null): RawDepth {
+  const { width, height, metersBase64 } = frame.depth!
+  if (!depthDimensionsOk(width, height)) throw new Error(`a ${width} x ${height} depth map is not one a keyframe carries`)
+  // All 16 finite: intrinsicsFromProjection alone reads a missing principal-point term as a centred one.
+  assertMatrix16(frame.projection, 'projection')
+  const intrinsics = intrinsicsFromProjection(frame.projection, { width: frame.width, height: frame.height })
+  const problem = intrinsicsProblem(intrinsics)
+  if (problem) throw new Error(`the projection does not give the ${frame.width} x ${frame.height} frame its intrinsics (${problem})`)
+  const sameShape = Math.abs((width * frame.height) / (height * frame.width) - 1) <= SAME_SHAPE_TOLERANCE
+  return {
+    width,
+    height,
+    meters: decodeFloat32Base64(metersBase64, width * height),
+    intrinsics,
+    registration: source === 'arkit' && sameShape ? 'color-frame' : 'unverified',
+    ...(source ? { source } : {}),
+  }
+}
+
 /** A listener of discontinuities, and where it is subscribed: to this provider's own tracker, and to the web runtime once one has taken over. */
 interface DiscontinuitySubscription {
   listener: FrameDiscontinuityListener
@@ -288,6 +327,10 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
    */
   private stopping: Promise<void> | null = null
   private nativeRunning = false
+  /** Whether the running native session was started with depth: asked for, and reported by the device. */
+  private depthRunning = false
+  /** The runtime that measures the depth, from the plugin's capabilities. */
+  private depthSource: DepthSource | null = null
   private startedAt: number | null = null
   private renderer: NativeRenderer | null = null
   private scene: THREE.Scene | null = null
@@ -333,7 +376,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.scheduleFrame = options.schedule ?? ((callback) => requestAnimationFrame(() => callback()))
     this.cancelFrame = options.cancel ?? ((handle) => cancelAnimationFrame(handle as number))
     this.now = options.now ?? (() => performance.now())
-    this.depth = options.depth ?? false
+    this.depth = options.depth ?? KEYFRAME_DEPTH_ENABLED
     this.worldMapName = options.worldMap !== undefined
       ? (worldMapNameFor(options.worldMap) ?? null)
       : (worldMapNameFromPage() ?? null)
@@ -428,11 +471,16 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const capabilities = await plugin.capabilities().catch(() => null)
     this.worldMapSupported = capabilities?.worldMap === true
     const sendMap = this.worldMapName !== null && this.worldMapSupported
+    // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
+    // altogether, so depth is asked for only where the device says it has it.
+    const depth = this.depth && capabilities?.depth === true
+    this.depthSource = capabilities?.engine === 'arkit' || capabilities?.engine === 'arcore' ? capabilities.engine : null
     const result = await plugin.start(
       sendMap
-        ? { depth: this.depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
-        : { depth: this.depth, hitGrid: HIT_GRID },
+        ? { depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
+        : { depth, hitGrid: HIT_GRID },
     )
+    this.depthRunning = depth
     if (this.worldMapName === null) this.worldMapResult = null
     else if (!this.worldMapSupported) this.worldMapResult = 'unsupported'
     else this.worldMapResult = result.worldMap ?? null
@@ -481,6 +529,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)))
     if (this.nativeRunning && this.plugin) await this.plugin.stop().catch(() => undefined)
     this.nativeRunning = false
+    this.depthRunning = false
     this.worldMapResult = null
     // A later start is a new map: its first trustworthy frame begins a new epoch instead of being compared with this session's.
     this.epochs.noteSessionEnd()
@@ -689,14 +738,17 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return { ...this.epochs.diagnostics(), status: this.tracking }
   }
 
-  async captureFrame(timeoutMs = 4000): Promise<RawFrame> {
+  async captureFrame(timeoutMs = 4000, request?: CaptureRequest): Promise<RawFrame> {
     if (this.delegate) return this.delegate.captureFrame(timeoutMs)
     if (!this.plugin || !this.nativeRunning) throw new Error('Native AR is not running')
     if (this.captureInFlight) throw new Error('Capture already pending')
     this.captureInFlight = true
+    // In the same call as the JPEG, so the two are of one camera frame.
+    const wantDepth = request?.depth === true && this.depthRunning
+    const source = this.depthSource
     try {
       const frame = await withTimeout(
-        this.plugin.captureFrame({ depth: false }),
+        this.plugin.captureFrame({ depth: wantDepth }),
         timeoutMs,
         'Timed out waiting for camera frame',
       )
@@ -704,6 +756,15 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       // label a frame of the old coordinate frame with the new one (RawFrame.epoch).
       const epoch = this.epochAt(frameClockMs(frame.timestamp))
       const pixels = await this.decodeJpeg(base64ToBytes(frame.jpegBase64), frame.width, frame.height)
+      // A depth map that cannot be read costs the depth and never the frame.
+      let depth: RawDepth | undefined
+      if (wantDepth && frame.depth) {
+        try {
+          depth = rawDepthOf(frame, source)
+        } catch (err) {
+          console.warn('[native-ar] dropped the depth map of a frame:', err instanceof Error ? err.message : String(err))
+        }
+      }
       return {
         pixels,
         width: frame.width,
@@ -711,6 +772,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
         pose: poseFromTransform(frame.transform),
         timestamp: frame.timestamp,
         epoch,
+        ...(depth ? { depth } : {}),
       }
     } finally {
       this.captureInFlight = false
