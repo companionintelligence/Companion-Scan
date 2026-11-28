@@ -626,7 +626,8 @@ So a signed-in person who opened the editor with no world token can read the wor
 │                               #   product/, targets/ (one page per device target), testing/
 ├── video/                     # Self-contained marketing/capture tool (own package.json)
 ├── subsystems/4d-capture/     # Off-box 4D person reconstruction (ADR 0006; own package.json)
-└── subsystems/osmo-ble/       # Self-contained BLE gimbal-control subsystem (own package.json)
+├── subsystems/osmo-ble/       # Self-contained BLE gimbal-control subsystem (own package.json)
+└── subsystems/scan-assist/    # Read-only MCP server over one Place, off by default (own package.json)
 ```
 
 The server's unit suite lives under `tests/unit/server/`. It ran on Deno until wave 18, as
@@ -726,6 +727,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET` | `/scans` | Returns JSON array of `{ filename, size, uploadedAt }` |
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs) |
 | `GET` | `/scans/:filename/capture-review` | Read-only review of what is recorded about one scan: findings `{code, severity, evidence, suggestion}`, with missing evidence reported as unavailable. Behind the Companion session guard, when it is on, like the rest of `/scans`. See [docs/architecture.md](docs/architecture.md#capture-review) |
+| `GET` | `/worlds/:slug/assist`, `/worlds/:slug/assist/scans/:scanId` | Only with `SCAN_ASSIST=1` (off by default): one Place, read-only, to its viewer token, for the [scan assist MCP server](subsystems/scan-assist/README.md). What it returns may reach a hosted model. |
 | `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and prunes world manifests |
 | `POST` | `/ingest-video` | Video-upload → session scan (no `.glb` on disk) |
 | `GET` | `/sessions` | Lists sessions |

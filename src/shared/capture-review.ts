@@ -39,8 +39,11 @@ export interface CaptureReviewFinding {
 export type ReviewSource =
   | { state: 'read'; value: unknown }
   | { state: 'missing' }
-  /** `file: 'sidecar'`: the file was not looked for, because the sidecar that may say where it is could not be read. */
-  | { state: 'unreadable'; file?: 'sidecar' }
+  /**
+   * `file: 'sidecar'`: the file was not looked for, because the sidecar that may say where it is could not be read.
+   * `file: 'other-place'`: it was not read, because the session that holds it may be another Place's (assist reads).
+   */
+  | { state: 'unreadable'; file?: 'sidecar' | 'other-place' }
 
 /** What a capture session's own record says about where its frames come from. A live scan's record says none of it. */
 export interface ReviewSessionOrigin {
@@ -59,8 +62,8 @@ export type ReviewKeyframes =
   | { state: 'no-session'; recordedCount?: number }
   /** The scan names a session this server does not hold. The server keeps no record of why. */
   | { state: 'session-missing'; sessionId: string; recordedCount?: number }
-  /** The session's log could not be read, or (`file: 'sidecar'`) the sidecar that may name the session. */
-  | { state: 'unreadable'; sessionId?: string; file?: 'sidecar'; recordedCount?: number }
+  /** The session's log could not be read, or (`file`, as in `ReviewSource`) it was not looked for or not read. */
+  | { state: 'unreadable'; sessionId?: string; file?: 'sidecar' | 'other-place'; recordedCount?: number }
 
 /** A device's answer to "Send camera frames?" (`KeyframeConsentState`, src/capture/keyframe-consent.ts). */
 export type ReviewKeyframeConsent = 'unset' | 'granted' | 'withdrawn'
@@ -212,6 +215,8 @@ function reviewKeyframes(keyframes: ReviewKeyframes): CaptureReviewFinding[] {
         { reason: 'unreadable', ...(keyframes.sessionId ? { sessionId: keyframes.sessionId } : {}), ...(keyframes.file ? { file: keyframes.file } : {}), ...recorded },
         keyframes.file === 'sidecar'
           ? 'The scan\'s sidecar, which may name its capture session, could not be read, so its camera frames cannot be found. Check the server\'s storage.'
+          : keyframes.file === 'other-place'
+          ? 'The capture session this scan names is also tied to another Place, so its camera frames are not read here.'
           : 'The session\'s frame log could not be read. Check the server\'s storage.',
       )]
   }
@@ -288,6 +293,9 @@ function reviewStage(stage: Stage, source: ReviewSource): CaptureReviewFinding[]
   }
   if (source.state === 'unreadable' && source.file === 'sidecar') {
     return noVerdict('unreadable', { file: source.file }, `The scan's sidecar, which may name its capture session, could not be read, so whether a ${stage.name} result is recorded is not known. Check the server's storage.`)
+  }
+  if (source.state === 'unreadable' && source.file === 'other-place') {
+    return noVerdict('unreadable', { file: source.file }, `The capture session this scan names is also tied to another Place, so its ${stage.name} result is not read here.`)
   }
   const manifest = source.state === 'read' ? record(source.value) : null
   if (!manifest) return noVerdict('unreadable', {}, `The ${stage.name} manifest could not be read. Run the stage again.`)

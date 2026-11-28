@@ -19,6 +19,7 @@ import * as fs from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import {
   reviewCapture,
+  type CaptureReview,
   type ReviewJob,
   type ReviewKeyframes,
   type ReviewSessionOrigin,
@@ -28,7 +29,7 @@ import { calibrationScaleFromMeta } from '../calibration_fields.ts'
 import { frameEpochFieldsFromMeta } from '../frame_epoch_fields.ts'
 import { isNotFound } from '../fs_util.ts'
 import { scanIdFor } from '../scan_id.ts'
-import { loadSessionIndex } from '../scan_index.ts'
+import { loadSessionIndex, type SessionIndex } from '../scan_index.ts'
 import { SESSION_ID_RE, sessionDirPath } from '../session_id.ts'
 import { jsonWithoutServerPaths } from '../wp-a-log.ts'
 
@@ -95,10 +96,16 @@ async function exists(path: string): Promise<boolean> {
  * the first whose record names the scan. A session-backed scan (`<sessionId>.glb`) is its own session. The id is
  * checked before it becomes a path: a sidecar is what a client uploaded.
  */
-async function sessionIdOf(deps: CaptureReviewRouteDeps, filename: string, sidecar: Fields | null): Promise<string | null> {
+export async function sessionIdOf(
+  deps: CaptureReviewReadDeps,
+  filename: string,
+  sidecar: Fields | null,
+  /** For a caller that asks about many scans, so that the sessions are swept once (server/scan_index.ts). */
+  loaded?: SessionIndex,
+): Promise<string | null> {
   const named = sidecar?.['sessionId']
   if (typeof named === 'string' && named !== '') return SESSION_ID_RE.test(named) ? named : null
-  const index = await loadSessionIndex(deps.sessionsDir)
+  const index = loaded ?? await loadSessionIndex(deps.sessionsDir)
   for (const [id, session] of index.bySessionId) {
     if (session['glbFilename'] === filename && SESSION_ID_RE.test(id)) return id
   }
@@ -195,42 +202,62 @@ async function jobsOf(worldsDir: string, filename: string): Promise<{ jobs: Revi
   return { jobs, complete }
 }
 
+export type CaptureReviewReadDeps = Pick<CaptureReviewRouteDeps, 'scansDir' | 'sessionsDir'>
+
+/**
+ * The review of one scan from what is on disk, or null when no file, sidecar or capture session holds it. `filename` is
+ * a checked scan filename. `jobs` says which job history the caller may read. `withholdSession` is for a caller that
+ * may not see the capture session the scan names: nothing of that session is read.
+ */
+export async function readCaptureReview(
+  deps: CaptureReviewReadDeps,
+  filename: string,
+  jobs: () => Promise<{ jobs: ReviewJob[]; complete: boolean }>,
+  { withholdSession = false }: { withholdSession?: boolean } = {},
+): Promise<CaptureReview | null> {
+  const base = filename.replace(/\.glb$/, '')
+  const sidecar = await readRecord(`${deps.scansDir}/${base}.json`)
+  const sessionId = withholdSession ? null : await sessionIdOf(deps, filename, fields(sidecar))
+  const dir = sessionId ? sessionDirPath(deps.sessionsDir, sessionId) : null
+  const session: ReviewSource = dir ? await readRecord(`${dir}/session.json`) : { state: 'missing' }
+  // A scan is its file, its sidecar or its capture session; a session-backed scan may have no file yet.
+  const known = session.state === 'read' ||
+    await exists(`${deps.scansDir}/${base}.json`) ||
+    await exists(`${deps.scansDir}/${filename}`) ||
+    (dir !== null && sessionId === base && await exists(dir))
+  if (!known) return null
+
+  const meta: Fields = { ...fields(session), ...fields(sidecar) }
+  // With the sidecar unreadable and no other tie to a session, what the session holds is unknown, not absent.
+  const sidecarHidesSession = sidecar.state === 'unreadable' && sessionId === null
+  const inSession = async (file: string): Promise<ReviewSource> => {
+    if (withholdSession) return { state: 'unreadable', file: 'other-place' }
+    if (sidecarHidesSession) return { state: 'unreadable', file: 'sidecar' }
+    return dir ? await readManifest(`${dir}/${file}`) : { state: 'missing' }
+  }
+  return reviewCapture({
+    qualitySummary: qualitySummaryOf(sidecar, session),
+    colmap: await inSession('colmap-poses.manifest.json'),
+    lingbot: await inSession('lingbot-map.manifest.json'),
+    splat: await readManifest(`${deps.scansDir}/${base}.splat-train.manifest.json`),
+    scale: { ...calibrationScaleFromMeta(meta), unreadable: sidecar.state === 'unreadable' || session.state === 'unreadable' },
+    keyframes: withholdSession
+      ? { state: 'unreadable', file: 'other-place' }
+      : sidecarHidesSession
+      ? { state: 'unreadable', file: 'sidecar' }
+      : await keyframesOf(dir, sessionId, session, finite(fields(sidecar)?.['keyframeCount']) ?? finite(fields(session)?.['keyframeCount'])),
+    jobs: await jobs(),
+  })
+}
+
 export function registerCaptureReviewRoute(app: Hono, deps: CaptureReviewRouteDeps): void {
   app.get('/scans/:filename/capture-review', async (c) => {
     const filename = deps.safeScanName(c.req.param('filename'))
     if (!filename || !filename.endsWith('.glb') || deps.isDerivedScanFile(filename)) {
       return c.json({ error: 'Invalid filename' }, 400)
     }
-    const base = filename.replace(/\.glb$/, '')
-    const sidecar = await readRecord(`${deps.scansDir}/${base}.json`)
-    const sessionId = await sessionIdOf(deps, filename, fields(sidecar))
-    const dir = sessionId ? sessionDirPath(deps.sessionsDir, sessionId) : null
-    const session: ReviewSource = dir ? await readRecord(`${dir}/session.json`) : { state: 'missing' }
-    // A scan is its file, its sidecar or its capture session; a session-backed scan may have no file yet.
-    const known = session.state === 'read' ||
-      await exists(`${deps.scansDir}/${base}.json`) ||
-      await exists(`${deps.scansDir}/${filename}`) ||
-      (dir !== null && sessionId === base && await exists(dir))
-    if (!known) return c.json({ error: 'Scan not found' }, 404)
-
-    const meta: Fields = { ...fields(session), ...fields(sidecar) }
-    // With the sidecar unreadable and no other tie to a session, what the session holds is unknown, not absent.
-    const sidecarHidesSession = sidecar.state === 'unreadable' && sessionId === null
-    const inSession = async (file: string): Promise<ReviewSource> => {
-      if (sidecarHidesSession) return { state: 'unreadable', file: 'sidecar' }
-      return dir ? await readManifest(`${dir}/${file}`) : { state: 'missing' }
-    }
-    const review = reviewCapture({
-      qualitySummary: qualitySummaryOf(sidecar, session),
-      colmap: await inSession('colmap-poses.manifest.json'),
-      lingbot: await inSession('lingbot-map.manifest.json'),
-      splat: await readManifest(`${deps.scansDir}/${base}.splat-train.manifest.json`),
-      scale: { ...calibrationScaleFromMeta(meta), unreadable: sidecar.state === 'unreadable' || session.state === 'unreadable' },
-      keyframes: sidecarHidesSession
-        ? { state: 'unreadable', file: 'sidecar' }
-        : await keyframesOf(dir, sessionId, session, finite(fields(sidecar)?.['keyframeCount']) ?? finite(fields(session)?.['keyframeCount'])),
-      jobs: await jobsOf(deps.worldsDir, filename),
-    })
+    const review = await readCaptureReview(deps, filename, () => jobsOf(deps.worldsDir, filename))
+    if (!review) return c.json({ error: 'Scan not found' }, 404)
     c.header('Cache-Control', 'private, no-store')
     return c.json({ filename, scanId: scanIdFor(filename), ...review })
   })

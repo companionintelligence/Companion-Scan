@@ -10,6 +10,13 @@
 | 2. Read-only tools | Expose `inspect_capture`, `list_scene_objects`, and `get_reconstruction_status` over existing authenticated Place and job reads. Include scan ID, observation time, tracking and coverage evidence, scale provenance, and links to authorized results. | An authorized reader can explain why a scan needs review. Cross-Place reads are refused. Measurement identifies metric, relative, or unknown scale. Job skips, failures, and unavailable assets are visible. |
 | 3. Suggested actions | Suggest a rescan, reconstruction retry, or export with inputs and a reason. Use the app's existing confirmation and job routes for actions that change the Place, publish media, or control capture hardware. | Suggestions can be dismissed. An approved retry reuses the existing queue and keeps its job ID and provenance. |
 
+**Built (steps 2 and the proposal half of 3).** The read tools and `suggest_next_actions` are
+[`subsystems/scan-assist/`](../../subsystems/scan-assist/README.md), off by default. Scale is reported as the recorded
+`ScaleKind` (`metric`, `estimated-metric`, `arbitrary`) or `unknown`. Replies carry no links to results. Not built:
+export proposals (a scan's suggestions are rescans and jobs on that scan; `export-world` belongs to the Place and is
+never proposed), dismissing a suggestion, and running an approved one. A retry of a finished job gets a new job id, because dedupe
+matches only waiting or running jobs.
+
 ## Quest capture and live inference
 
 [Unity QuestVisionStream](https://github.com/danieloquelis/Unity-QuestVisionStream) is a Unity beta that sends passthrough video to a remote inference service over WebRTC and returns detections over a data channel. Its example demonstrates the interactive loop. Scan's [native Meta Spatial SDK app](../targets/meta-quest.md) uses Camera2, pairs frames with interpolated headset/lens poses, can record a local dataset, and uploads selected JPEGs and calibration to its reconstruction service. Scan also has a local ONNX inference hook. Those paths provide the baseline for the comparison. For a Unity spike, use the current [Meta passthrough camera documentation](https://developers.meta.com/vr/documentation/unity/unity-pca-documentation) for image timestamps and calibration.
