@@ -53,6 +53,8 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'thing-correspondence': local(),
   'lingbot-map-reconstruct': local(['keyframes']),
   'colmap-poses': local(['keyframes']),
+  // COLMAP on this server, solving from the recorded poses (docs/pipelines/pose-refine.md).
+  'pose-refine': local(['keyframes']),
   'splat-train': local(['keyframes']),
   'splat-align': local(['keyframes', 'splat']),
   'splat-detect': local(),
