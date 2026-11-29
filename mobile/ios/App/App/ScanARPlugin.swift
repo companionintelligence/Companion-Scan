@@ -1,5 +1,7 @@
 import ARKit
+import AVFoundation
 import Capacitor
+import CoreImage.CIFilterBuiltins
 import Foundation
 import RealityKit
 import UIKit
@@ -16,7 +18,13 @@ import simd
 ///   - Fits the whole camera image inside the web view ("contain"), so the overlay the scanner draws
 ///     covers exactly the camera's frame. The rect comes back from start() in CSS points.
 ///   - Streams pose and projection (pose events), feature points, and a grid of hit samples, and
-///     answers captureFrame() with a JPEG of the full frame in portrait orientation.
+///     answers captureFrame() with a JPEG of the frame in portrait orientation, with its lens, its exposure and an
+///     estimate of its motion blur. A keyframe asks for the upload's size and quality (`maxLongEdge`,
+///     `jpegQuality`), so the picture is resized and encoded here, once.
+///   - Locks exposure and white balance a second after tracking turns normal, with the shutter at about 1/250 s and
+///     ISO raised to match, and gives both back to auto on stop, on an error and on an interruption. Focus stays
+///     automatic. The lock and the blur estimate follow the approach of Splatelier
+///     (https://github.com/shuta-ochiai/Splatelier, Apache-2.0, commit 93e26aa); no code of it is copied.
 ///   - Returns LiDAR depth in metres with captureFrame({ depth: true }) on a device that has it,
 ///     aligned to the same portrait orientation as the JPEG.
 ///   - Reports an ARKit interruption (the app in the background, or another app using the camera) as tracking
@@ -73,7 +81,29 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private let nearM: CGFloat = 0.01
     private let farM: CGFloat = 100
 
+    /// Seconds after tracking turns normal before exposure and white balance lock, so auto exposure has settled.
+    private let lockDelay: TimeInterval = 1.0
+    /// The shutter a locked camera aims for, in seconds.
+    private let lockedShutter: Double = 1.0 / 250.0
+    /// How far the metered light may drift from a locked exposure, in EV, before auto exposure meters again.
+    private let relockAboveEV: Float = 2.0
+    /// A pose older than this before a frame says nothing of how fast the camera was moving then.
+    private let motionWindow: TimeInterval = 0.1
+    /// The depth assumed for the blur of sideways motion when ARKit has no feature points, in metres.
+    private let blurDepthWithoutPoints: Float = 1.0
+
     private let ciContext = CIContext()
+    /// Resizing and encoding run here, off the main queue, where ARKit delivers its frames.
+    private let encodeQueue = DispatchQueue(label: "com.companionintelligence.scan.encode", qos: .userInitiated)
+    /// The lock waiting for `lockDelay`, if one is.
+    private var pendingLock: DispatchWorkItem?
+    /// True while exposure or white balance are locked by this plugin.
+    private var cameraLocked = false
+    private var lastDriftCheckAt: TimeInterval = 0
+    private var driftSeen = false
+    /// The last two frames' poses, display-oriented, oldest first. The frames themselves are not kept: ARKit stops
+    /// delivering them while they are held.
+    private var recentPoses: [(timestamp: TimeInterval, transform: simd_float4x4)] = []
     private var arView: ARView?
     /// The camera rect in the web view's coordinate space, in points.
     private var cameraRect: CGRect = .zero
@@ -108,6 +138,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             "supported": supported,
             "depth": ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth),
             "worldMap": supported,
+            // captureFrame() resizes and encodes to the size asked for, and says the lens, exposure and motion blur.
+            "keyframeJpeg": supported,
         ]
         if !supported {
             result["reason"] = "ARKit world tracking is not available on this device."
@@ -258,6 +290,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             self.lastPoseAt = 0
             self.lastPointsAt = 0
             self.lastHitsAt = 0
+            self.recentPoses = []
             self.startAutosave()
             call.resolve(self.startResult())
         }
@@ -298,6 +331,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     }
 
     private func tearDown() {
+        unlockCamera()
         stopAutosave()
         currentWorldRequest = nil
         autosaveName = nil
@@ -317,30 +351,50 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     @objc func captureFrame(_ call: CAPPluginCall) {
         let wantDepth = call.getBool("depth") ?? false
+        // A keyframe asks for the size and quality it is uploaded at, so the picture is encoded once.
+        let maxLongEdge = call.getInt("maxLongEdge")
+        let quality = call.getDouble("jpegQuality").map { CGFloat(min(max($0, 0.1), 1)) } ?? jpegQuality
         DispatchQueue.main.async {
             guard let frame = self.arView?.session.currentFrame else {
                 call.reject("AR is not running yet. Call start() and wait for tracking.")
                 return
             }
-            guard let jpeg = self.portraitJPEG(from: frame.capturedImage) else {
-                call.reject("Could not encode the camera frame.")
-                return
-            }
-            // The JPEG is the portrait frame, so its width is the sensor's height.
-            let width = CVPixelBufferGetHeight(frame.capturedImage)
-            let height = CVPixelBufferGetWidth(frame.capturedImage)
+            let image = frame.capturedImage
+            // The JPEG is the portrait frame, so the camera image's width is the sensor's height.
+            let sourceWidth = CVPixelBufferGetHeight(image)
+            let sourceHeight = CVPixelBufferGetWidth(image)
+            let size = ScanARPlugin.fitted(width: sourceWidth, height: sourceHeight, longEdge: maxLongEdge)
+            let lens = self.portraitIntrinsics(of: frame.camera, width: size.width, height: size.height)
             var result: [String: Any] = [
                 "timestamp": frame.timestamp,
-                "width": width,
-                "height": height,
-                "jpegBase64": jpeg.base64EncodedString(),
+                "width": size.width,
+                "height": size.height,
+                "sourceWidth": sourceWidth,
+                "sourceHeight": sourceHeight,
                 "transform": self.matrixArray(self.displayOrientedTransform(of: frame.camera)),
                 "projection": self.matrixArray(self.projection(for: frame.camera)),
+                "intrinsics": ["fx": lens.fx, "fy": lens.fy, "cx": lens.cx, "cy": lens.cy],
+                "exposure": self.exposure(of: frame.camera),
             ]
+            if let blur = self.motionBlurPixels(of: frame, focalPx: lens.fx) {
+                result["motionBlurPx"] = blur
+            }
             if wantDepth, let depth = frame.sceneDepth, let depthPayload = self.portraitDepth(from: depth.depthMap) {
                 result["depth"] = depthPayload
             }
-            call.resolve(result)
+            // Only the pixel buffer goes to the encoder: the frame itself is not held.
+            self.encodeQueue.async {
+                let jpeg = self.portraitJPEG(from: image, width: size.width, height: size.height, quality: quality)?
+                    .base64EncodedString()
+                DispatchQueue.main.async {
+                    guard let jpeg = jpeg else {
+                        call.reject("Could not encode the camera frame.")
+                        return
+                    }
+                    result["jpegBase64"] = jpeg
+                    call.resolve(result)
+                }
+            }
         }
     }
 
@@ -520,6 +574,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     }
 
     public func session(_ session: ARSession, didFailWithError error: Error) {
+        unlockCamera()
         notifyListeners("error", data: ["message": error.localizedDescription])
     }
 
@@ -527,6 +582,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// events arrive until frames resume, so say so now: the web side must not keep the last tracking state.
     /// Once frames resume, each pose event carries the current tracking state.
     public func sessionWasInterrupted(_ session: ARSession) {
+        // Auto again while the camera is away; the next normal frame after it locks anew.
+        unlockCamera()
+        recentPoses = []
         autosaveNow()
         notifyListeners("tracking", data: ["state": "notAvailable"])
     }
@@ -547,6 +605,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     public func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let now = frame.timestamp
+        // Every frame: the pose for a captured frame's motion, and the exposure lock.
+        recentPoses.append((now, displayOrientedTransform(of: frame.camera)))
+        if recentPoses.count > 2 { recentPoses.removeFirst(recentPoses.count - 2) }
+        updateCameraLock(for: frame)
         if now - lastPoseAt >= poseInterval {
             lastPoseAt = now
             notifyListeners("pose", data: [
@@ -564,6 +626,174 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             lastHitsAt = now
             notifyListeners("hits", data: hitGrid(in: view, from: frame.camera, timestamp: now))
         }
+    }
+
+    // MARK: - Exposure and white balance
+
+    /// Locks `lockDelay` after tracking reads normal. Once locked, looks once a second at how far the metered light is
+    /// from the locked exposure: two looks in a row past `relockAboveEV` (a walk into a much darker or brighter room)
+    /// give the camera back to auto, and the next normal frame schedules a new lock.
+    private func updateCameraLock(for frame: ARFrame) {
+        guard case .normal = frame.camera.trackingState else { return }
+        guard cameraLocked else {
+            if pendingLock == nil { scheduleCameraLock() }
+            return
+        }
+        guard frame.timestamp - lastDriftCheckAt >= 1,
+              let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
+        lastDriftCheckAt = frame.timestamp
+        // Something else, such as ARKit resuming, put the camera back to automatic: lock again.
+        if device.exposureMode == .continuousAutoExposure && device.isExposureModeSupported(.locked) {
+            cameraLocked = false
+            return
+        }
+        let drifted = abs(device.exposureTargetOffset) > relockAboveEV
+        if drifted && driftSeen {
+            unlockCamera()
+        } else {
+            driftSeen = drifted
+        }
+    }
+
+    private func scheduleCameraLock() {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.pendingLock = nil
+            // Tracking left normal meanwhile: the next normal frame schedules another.
+            guard let frame = self.arView?.session.currentFrame, case .normal = frame.camera.trackingState else { return }
+            self.lockCamera(at: frame.timestamp)
+        }
+        pendingLock = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + lockDelay, execute: work)
+    }
+
+    /// Locks exposure and white balance where the automatic control settled. A slower shutter than `lockedShutter` is
+    /// shortened to it and ISO raised to keep the brightness, because motion blur costs a reconstruction more than noise
+    /// does. In a room too dark for that at the sensor's highest ISO, the shutter stays as long as the brightness needs.
+    private func lockCamera(at timestamp: TimeInterval) {
+        guard let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
+        do {
+            try device.lockForConfiguration()
+        } catch {
+            print("[ScanAR] exposure and white balance not locked: \(error.localizedDescription)")
+            return
+        }
+        defer { device.unlockForConfiguration() }
+        let current = device.exposureDuration.seconds
+        if current.isFinite, current > lockedShutter, device.isExposureModeSupported(.custom) {
+            // Duration and ISO are clamped to the format's ranges: a value outside them raises an exception.
+            let format = device.activeFormat
+            let light = current * Double(device.iso)
+            let wanted = max(lockedShutter, light / Double(format.maxISO))
+            let seconds = min(max(wanted, format.minExposureDuration.seconds), format.maxExposureDuration.seconds)
+            let iso = min(max(Float(light / seconds), format.minISO), format.maxISO)
+            device.setExposureModeCustom(
+                duration: CMTime(seconds: seconds, preferredTimescale: 1_000_000), iso: iso, completionHandler: nil)
+            cameraLocked = true
+        } else if device.isExposureModeSupported(.locked) {
+            device.exposureMode = .locked
+            cameraLocked = true
+        }
+        if device.isWhiteBalanceModeSupported(.locked) {
+            device.whiteBalanceMode = .locked
+            cameraLocked = true
+        }
+        driftSeen = false
+        lastDriftCheckAt = timestamp
+    }
+
+    /// Gives exposure and white balance back to automatic control, and drops a lock not yet made. Call on the main queue.
+    private func unlockCamera() {
+        pendingLock?.cancel()
+        pendingLock = nil
+        driftSeen = false
+        guard cameraLocked, let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
+        do {
+            try device.lockForConfiguration()
+        } catch {
+            // Still locked, so a later call tries again.
+            print("[ScanAR] exposure and white balance not restored: \(error.localizedDescription)")
+            return
+        }
+        defer { device.unlockForConfiguration() }
+        if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+        }
+        if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            device.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+        cameraLocked = false
+    }
+
+    // MARK: - What a captured frame was taken with
+
+    /// The pinhole of the portrait image in the pixels of a `width` x `height` JPEG of it. `camera.intrinsics` describes
+    /// the sensor image (landscape, `imageResolution`). A quarter turn clockwise puts sensor pixel (u, v) at
+    /// (sensor height − v, u), so the focal lengths swap and the principal point turns with them, then both scale.
+    private func portraitIntrinsics(of camera: ARCamera, width: Int, height: Int) -> (fx: Double, fy: Double, cx: Double, cy: Double) {
+        let k = camera.intrinsics
+        let sensor = camera.imageResolution
+        let sx = Double(width) / Double(sensor.height)
+        let sy = Double(height) / Double(sensor.width)
+        return (
+            fx: Double(k[1][1]) * sx,
+            fy: Double(k[0][0]) * sy,
+            cx: (Double(sensor.height) - Double(k[2][1])) * sx,
+            cy: Double(k[2][0]) * sy
+        )
+    }
+
+    /// ARKit's exposure time and offset for the frame, and the camera's ISO and lock state as it is read.
+    private func exposure(of camera: ARCamera) -> [String: Any] {
+        var result: [String: Any] = [
+            "durationS": camera.exposureDuration,
+            "offsetEv": Double(camera.exposureOffset),
+        ]
+        if let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera {
+            result["iso"] = Double(device.iso)
+            result["locked"] = device.exposureMode == .locked || device.exposureMode == .custom
+            result["whiteBalanceLocked"] = device.whiteBalanceMode == .locked
+        }
+        return result
+    }
+
+    /// The motion blur of `frame` in pixels of an image with focal length `focalPx`: how fast the camera turned across
+    /// the image (pitch and yaw; roll smears only towards the edges) plus how fast it moved across it at the median
+    /// feature-point depth, over the exposure. Nil without a pose just before the frame.
+    private func motionBlurPixels(of frame: ARFrame, focalPx: Double) -> Double? {
+        guard let before = recentPoses.last(where: { $0.timestamp < frame.timestamp }),
+              frame.timestamp - before.timestamp <= motionWindow else { return nil }
+        let now = displayOrientedTransform(of: frame.camera)
+        let dt = Float(frame.timestamp - before.timestamp)
+        let r0 = ScanARPlugin.rotation(of: before.transform)
+        let r1 = ScanARPlugin.rotation(of: now)
+        // The turn from the earlier camera to this one, in camera axes.
+        let turn = simd_quatf(r0.transpose * r1)
+        let angle = turn.angle > .pi ? turn.angle - 2 * .pi : turn.angle
+        let omega = abs(angle) > 1e-6 ? turn.axis * (angle / dt) : SIMD3<Float>(repeating: 0)
+        let moved = SIMD3<Float>(
+            now.columns.3.x - before.transform.columns.3.x,
+            now.columns.3.y - before.transform.columns.3.y,
+            now.columns.3.z - before.transform.columns.3.z) / dt
+        let velocity = r1.transpose * moved
+        let depth = medianDepth(of: frame.rawFeaturePoints, from: now) ?? blurDepthWithoutPoints
+        let turning = simd_length(SIMD2<Float>(omega.x, omega.y))
+        let sliding = simd_length(SIMD2<Float>(velocity.x, velocity.y)) / depth
+        let blur = focalPx * frame.camera.exposureDuration * Double(turning + sliding)
+        return blur.isFinite ? blur : nil
+    }
+
+    /// The median depth, along the view axis, of the feature points in front of the camera. Nil without any.
+    private func medianDepth(of cloud: ARPointCloud?, from cameraToWorld: simd_float4x4) -> Float? {
+        guard let points = cloud?.points, !points.isEmpty else { return nil }
+        let worldToCamera = simd_inverse(cameraToWorld)
+        var depths = points.compactMap { point -> Float? in
+            let depth = -(worldToCamera * SIMD4<Float>(point, 1)).z
+            return depth > 0.05 ? depth : nil
+        }
+        guard !depths.isEmpty else { return nil }
+        depths.sort()
+        return depths[depths.count / 2]
     }
 
     // MARK: - Helpers
@@ -625,11 +855,41 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         return out
     }
 
-    /// The full camera frame, rotated to portrait, as a JPEG.
-    private func portraitJPEG(from buffer: CVPixelBuffer) -> Data? {
-        let image = CIImage(cvPixelBuffer: buffer).oriented(.right)
-        guard let cgImage = ciContext.createCGImage(image, from: image.extent) else { return nil }
-        return UIImage(cgImage: cgImage).jpegData(compressionQuality: jpegQuality)
+    /// The camera frame turned to portrait, at `width` x `height`, as a JPEG: resized (Lanczos) when that is smaller
+    /// than the frame, and encoded once.
+    private func portraitJPEG(from buffer: CVPixelBuffer, width: Int, height: Int, quality: CGFloat) -> Data? {
+        var image = CIImage(cvPixelBuffer: buffer).oriented(.right)
+        let full = image.extent
+        if CGFloat(width) < full.width || CGFloat(height) < full.height {
+            let sx = CGFloat(width) / full.width
+            let sy = CGFloat(height) / full.height
+            let scale = CIFilter.lanczosScaleTransform()
+            // Clamped, so the filter does not blend the border with nothing.
+            scale.inputImage = image.clampedToExtent()
+            scale.scale = Float(sy)
+            scale.aspectRatio = Float(sx / sy)
+            guard let output = scale.outputImage else { return nil }
+            image = output
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let cgImage = ciContext.createCGImage(image, from: rect) else { return nil }
+        return UIImage(cgImage: cgImage).jpegData(compressionQuality: quality)
+    }
+
+    /// The size a frame is encoded at so its long edge is at most `longEdge`, rounded as the page rounds it
+    /// (fitLongEdge, src/capture/frame-image.ts). Never larger than it is.
+    private static func fitted(width: Int, height: Int, longEdge: Int?) -> (width: Int, height: Int) {
+        guard let longEdge = longEdge, longEdge > 0, max(width, height) > longEdge else { return (width, height) }
+        let scale = Double(longEdge) / Double(max(width, height))
+        return (max(1, Int((Double(width) * scale).rounded())), max(1, Int((Double(height) * scale).rounded())))
+    }
+
+    /// The upper 3x3 block of a transform: its rotation.
+    private static func rotation(of m: simd_float4x4) -> simd_float3x3 {
+        return simd_float3x3(
+            SIMD3<Float>(m.columns.0.x, m.columns.0.y, m.columns.0.z),
+            SIMD3<Float>(m.columns.1.x, m.columns.1.y, m.columns.1.z),
+            SIMD3<Float>(m.columns.2.x, m.columns.2.y, m.columns.2.z))
     }
 
     /// The depth map in metres, rotated to portrait like the JPEG, as Float32 little-endian, row-major.
