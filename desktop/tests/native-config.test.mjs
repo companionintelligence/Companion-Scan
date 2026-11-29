@@ -122,8 +122,8 @@ test('only the macOS window may call the splat commands, and it may call nothing
 });
 
 test('the commands are macOS only, and start only the bundled solver', () => {
-  assert.match(mainRs, /#\[cfg\(target_os = "macos"\)\]\nmod splat_solve;/);
+  assert.match(mainRs, /#\[cfg\(target_os = "macos"\)\]\r?\nmod splat_solve;/);
   assert.equal(solveRs.match(/Command::new\(/g).length, 2, 'the check and the solve');
   assert.equal(solveRs.match(/Command::new\(path\)/g).length, 2, 'both run solver_path()\'s program');
-  assert.match(cargoToml, /\[target\.'cfg\(target_os = "macos"\)'\.dependencies\]\nlibc = "=[^"]+"\nrfd =/);
+  assert.match(cargoToml, /\[target\.'cfg\(target_os = "macos"\)'\.dependencies\]\r?\nlibc = "=[^"]+"\r?\nrfd =/);
 });
