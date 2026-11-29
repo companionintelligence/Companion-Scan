@@ -195,6 +195,10 @@ jobs:
         run: npm run test:native --prefix mobile
       - name: Build and sync web app
         run: npm run build --prefix mobile
+      # The on-device splat solve (mobile/ios/SplatKit) links MLX, whose Metal kernels need the Metal compiler.
+      # Xcode 26 ships it as a separate component, which the runner image does not always have.
+      - name: Metal Toolchain, if the image lacks it
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build iOS Simulator app
         working-directory: mobile/ios/App
         run: |
