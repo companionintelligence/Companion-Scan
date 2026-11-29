@@ -155,6 +155,8 @@ import { requestRevert } from './patch-revert'
 import { createStitchTools, type StitchTools } from './stitch-tools'
 import { scanARPlugin } from '../ar/native-bridge.ts'
 import { findSolvedSplat, readSolvedSplat, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSummary } from './solved-splat.ts'
+import { createMacSplatPanel } from './mac-splat-panel.ts'
+import { isMacDesktopShell, tauriCore } from './mac-splat-solve.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -370,6 +372,11 @@ let worldGen = 0
 let selectedTransformTarget: THREE.Object3D | null = null
 let selectedScanId: string | null = null
 let isTransformDragging = false
+/** "On this Mac" in the Splat tools, in the macOS desktop app only (./mac-splat-panel.ts). */
+let macSplatPanel: ReturnType<typeof createMacSplatPanel> | null = null
+/** The splat each scan solved on this Mac, drawn under the scan's root. */
+const macSplats = new Map<string, LoadedSplat>()
+const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
 function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'inTimeWindow'> | null | undefined): boolean {
@@ -695,6 +702,7 @@ function initWorldScene(): void {
   for (const loaded of loadedSplats.values()) disposeSplat(loaded)
   loadedSplats.clear()
   renderSplatList()
+  for (const scanId of [...macSplats.keys(), ...macSplatLoads.keys()]) removeMacSplat(scanId)
   clearShareLinks()
   resetScanOverlayPanels()
   selectedTransformTarget = null
@@ -3073,6 +3081,8 @@ function noteSplatRefusal(scanId: string, refused: boolean): void {
 }
 
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
+  attachMacSplat(scanId)
+  macSplatPanel?.render()
   const status = document.getElementById('splat-layer-status')
   const stats = document.getElementById('splat-layer-stats')
   const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
@@ -3769,6 +3779,7 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
   }
   // The map rings the same selection.
   mapPanel.refresh()
+  macSplatPanel?.render()
 }
 
 /**
@@ -3788,6 +3799,7 @@ function detachTransformTarget(): void {
 function clearSelection(): void {
   selectedTransformTarget = null
   selectedScanId = null
+  macSplatPanel?.render()
   editor.clearSelection()
   detachTransformTarget()
   hideInspectorOnly()
@@ -6602,6 +6614,83 @@ function initStitchTools(): void {
   })
 }
 
+// ─── A splat solved on this Mac (./mac-splat-panel.ts) ────────────────────────
+
+/**
+ * Draws the Mac's splat of a scan under the scan's root, in the capture's session frame, where its mesh, camera path
+ * and frames are. A root replaced by a later load takes it along (refreshSplatLayerPanel).
+ */
+function attachMacSplat(scanId: string): void {
+  const loaded = macSplats.get(scanId)
+  const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+  if (!loaded || !scan || !scene) return
+  const root = ensureScanRootInWorld(scan)
+  if (root && loaded.mesh.parent !== root) {
+    attachSparkRenderer(renderer, scene)
+    root.add(loaded.mesh)
+  }
+}
+
+async function showMacSplat(scanId: string, view: ArrayBuffer): Promise<void> {
+  if (macSplats.has(scanId)) {
+    attachMacSplat(scanId)
+    return
+  }
+  if (!world?.scans.some((scan) => scan.scanId === scanId)) return
+  let load = macSplatLoads.get(scanId)
+  if (!load) {
+    const gen = worldGen
+    const mine: Promise<void> = loadSplat({ kind: 'file', fileBytes: view.slice(0), fileName: 'mac-solve.spz' })
+      .then((loaded) => {
+        // Removed, or a Place switch, while it loaded.
+        if (gen !== worldGen || macSplatLoads.get(scanId) !== mine) return disposeSplat(loaded)
+        // The SPZ holds the capture's session frame turned half a turn about Y (SplatGeometry.spzFromARKit).
+        loaded.mesh.rotation.y = Math.PI
+        macSplats.set(scanId, loaded)
+        attachMacSplat(scanId)
+      })
+      .finally(() => {
+        if (macSplatLoads.get(scanId) === mine) macSplatLoads.delete(scanId)
+      })
+    load = mine
+    macSplatLoads.set(scanId, load)
+  }
+  await load
+}
+
+function removeMacSplat(scanId: string): void {
+  macSplatLoads.delete(scanId)
+  const loaded = macSplats.get(scanId)
+  if (loaded) disposeSplat(loaded)
+  macSplats.delete(scanId)
+}
+
+/** Mounts "On this Mac" in the Splat tools, in the macOS desktop app. */
+function mountMacSplatPanel(): void {
+  const core = tauriCore()
+  if (!core || !isMacDesktopShell()) return
+  macSplatPanel = createMacSplatPanel(document, {
+    currentScan: () => {
+      const scan = selectedScanId ? world?.scans.find((candidate) => candidate.scanId === selectedScanId) : undefined
+      if (!scan || !world) return null
+      return {
+        scanId: scan.scanId,
+        sessionId: scan.sessionId,
+        name: scan.name,
+        framesPath: `/worlds/${encodeURIComponent(world.shareSlug)}/frames/${encodeURIComponent(scan.scanId)}`,
+        ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),
+      }
+    },
+    serverFetch: (path, signal) => fetch(withAccessToken(path), { signal }),
+    showSplat: showMacSplat,
+    setSplatVisible: (scanId, visible) => {
+      const loaded = macSplats.get(scanId)
+      if (loaded) loaded.mesh.visible = visible
+    },
+    removeSplat: removeMacSplat,
+  }, core)
+}
+
 // ─── A splat made on this phone ──────────────────────────────────────────────
 
 /** The splat the iOS app made, alone: no world, grid or server, with a bar to go back or share it (./solved-splat.ts). */
@@ -6652,6 +6741,7 @@ const solvedSplatId = solvedSplatIdFrom(location.search)
 initRenderer()
 initStitchTools()
 startRenderLoop()
+mountMacSplatPanel()
 if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {

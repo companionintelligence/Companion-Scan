@@ -3129,6 +3129,30 @@
                 </div>
                 <div id="splat-layer-stats" class="layer-meta" style="margin-bottom:8px;"></div>
 
+                <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
+                <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
+                  <div class="edit-section-title" id="mac-splat-title" style="margin-top:4px;">On this Mac</div>
+                  <div id="mac-splat-status" class="layer-meta" role="status" aria-live="polite"></div>
+                  <progress id="mac-splat-progress" max="1" value="0" aria-label="Solve progress" hidden
+                    style="width:100%;margin-top:6px;"></progress>
+                  <ul id="mac-splat-warnings" class="layer-meta" style="margin:6px 0 0;padding-left:16px;" hidden></ul>
+                  <div style="display:flex;gap:6px;margin:8px 0;">
+                    <button type="button" class="job-btn" id="btn-mac-splat-solve" style="flex:1;" disabled>Solve on this Mac</button>
+                    <button type="button" class="job-btn" id="btn-mac-splat-cancel" hidden>Cancel</button>
+                  </div>
+                  <div id="mac-splat-result" style="margin-bottom:10px;" hidden>
+                    <label class="layer-row" style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+                      <input type="checkbox" id="mac-splat-show" checked />
+                      <span>Show this Mac's splat</span>
+                    </label>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="job-btn" id="btn-mac-splat-save-spz" style="flex:1;">Save .spz…</button>
+                      <button type="button" class="job-btn" id="btn-mac-splat-save-ply" style="flex:1;">Save .ply…</button>
+                      <button type="button" class="job-btn" id="btn-mac-splat-discard">Discard</button>
+                    </div>
+                  </div>
+                </div>
+
                 <div style="display:flex;gap:6px;margin-bottom:8px;">
                   <button class="job-btn" id="btn-splat-train" style="flex:1;">Train splat</button>
                   <a id="splat-download-link" class="job-btn" href="#" download hidden
