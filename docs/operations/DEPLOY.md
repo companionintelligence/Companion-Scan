@@ -66,6 +66,7 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 | `PORT` | API server port (default 8000) |
 | `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` |
 | `OLLAMA_MODEL` | vision model tag (install candidates with `npm run setup:models`, pick with `npm run bench:models`) |
+| `OLLAMA_NO_THINK` | `auto` (default) \| `think-false` \| `prefill`: how a thinking model is kept from reasoning (see [Switching the vision model](#switching-the-vision-model)) |
 | `CSCAN_SKIP_BUILD` | `1` = skip `vite build` on cscan-web restart |
 | `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH` | reconstruction worker |
 | `HIP_VISIBLE_DEVICES` | GPU for the LingBot worker (`1`; Ollama is pinned to `0` via its own drop-in) |
@@ -153,6 +154,76 @@ CPU. GPU1 stays free for LingBot-Map reconstruction jobs. Install candidates
 with `npm run setup:models`, pick one with `npm run bench:models`
 (precision/recall/latency on the generated CV corpus), and set `OLLAMA_MODEL`
 accordingly.
+
+## Switching the vision model
+
+`OLLAMA_MODEL` in `~/.config/cscan/env` is the only place the model is named, and only `cscan-server` reads it:
+
+```bash
+ollama pull <tag>                                          # once per model
+cp ~/.config/cscan/env ~/.config/cscan/env.bak-$(date +%Y%m%d)
+sed -i 's/^OLLAMA_MODEL=.*/OLLAMA_MODEL=<tag>/' ~/.config/cscan/env
+systemctl --user restart cscan-server
+curl -s localhost:8000/health        # "model", "noThink" and "engineLoadState": "ready"
+```
+
+To go back, copy the backup over the env file and restart `cscan-server` again.
+
+**Thinking models.** Some vision models reason before they answer, and their builds differ in how that is turned
+off. At start-up the server sends a Qwen3-family model one short text request with `think: false`, which also
+loads it. A build that answers without reasoning (qwen3.5) is then asked with `think: false`. A build that reasons
+anyway (qwen3-vl on Ollama 0.40) is answered with its reasoning already closed. Every other model gets
+`think: false`, as before. `OLLAMA_NO_THINK=think-false` or `prefill` skips the check. The start-up log line and
+`/health`'s `noThink` say which one is in use (`tests/unit/server/inference_ollama.test.ts`). A capture that comes back
+empty with the warning "spent N tokens reasoning and gave no answer" means the build ignored the choice: set the other
+one.
+
+**Comparing models on a box.** `npm run bench:models` scores each model in `BENCH_MODELS` against a corpus
+(`CV_CORPUS`: `real`, or a folder of `expected.json` plus images) through a throwaway server on this machine. It
+reports precision, recall, warm and cold latency, how much of the model the GPU holds (the rest runs on the CPU,
+and slowly) and how each was kept from reasoning. Ollama can be on another machine:
+
+```bash
+ssh -N -L 11435:localhost:11434 <gpu-box> &                 # Ollama's port on the box, here
+OLLAMA_HOST=http://localhost:11435 BENCH_MODELS=qwen3-vl:4b,qwen3-vl:8b CV_CORPUS=test-data/<corpus> npm run bench:models
+```
+
+The run takes that Ollama's GPU while it lasts and evicts what it had loaded; at the end it loads those models
+again. A corpus of frames from someone's home stays out of the repo: `test-data/*` is git-ignored apart from
+`test-data/real/`, whose rules are in `test-data/real/README.md`.
+
+### Tested models: an 8 GB GPU with Grounding DINO beside it
+
+Measured on 2026-11-29 with `npm run bench:models` on a Hub node:
+- **Hardware and Ollama:** RTX 3070 (8 GB) and Ollama 0.40.19 (`OLLAMA_NUM_PARALLEL=2`, `OLLAMA_KV_CACHE_TYPE=q8_0`,
+  `OLLAMA_FLASH_ATTENTION=1`). The Grounding DINO service held about 1.9 GB of the GPU throughout.
+- **Corpus:** 20 keyframes of one room from a Quest 3 scan (1280 × 1280, the app's own upload size), with 224 objects
+  drawn by hand from the images before any model saw them. The boxes are a draft that no second person has checked, and
+  the frames are not in the repo.
+- **What is measured:** each capture asks for up to 8 objects with their attributes. "Boxes" counts a box that overlaps
+  a drawn one by IoU 0.5 or more; "named" ignores boxes and counts whether the objects in the frame were named. Latency
+  is per capture, through the server.
+- **Run-to-run variation:** the two 4B Qwen models were run more than once. The cold column gives the range. Box
+  precision for `qwen3-vl:4b` ranged from 25% to 30% over three runs.
+
+| Model | Reasoning off by | Boxes (precision / recall) | Named (precision / recall) | Warm | Cold | GPU |
+|---|---|---|---|---|---|---|
+| `qwen3.5:4b` | `think-false` | 76% / 55% | 82% / 59% | 10.2 s | 12–17 s | 3.4 GB, all on the GPU |
+| `qwen3-vl:4b` | `prefill` | 26% / 15% | 78% / 45% | 10.4 s | 12–15 s | 4.3 GB, all on the GPU |
+| `gemma3:4b` | `think-false` | 5% / 4% | 62% / 44% | 9.6 s | 13.9 s | 2.9 GB, all on the GPU |
+| `qwen3-vl:8b` | `prefill` | over the 55 s limit | — | 88 s | 129 s | 4.0 of 7.1 GB (57%) |
+| `qwen3.5:9b` | `think-false` | over the 55 s limit | — | 90 s | 101 s | 4.2 of 6.5 GB (64%) |
+
+- **`qwen3.5:4b`:** it places objects best on Quest frames, at the same speed as `qwen3-vl:4b`. It needs this server's
+  thinking check: it reasons through the pre-closed turn that Qwen3 models were all asked with before, and times out.
+- **`qwen3-vl:4b`:** it names objects almost as well, but about a quarter of its boxes land on their object, against
+  three quarters for `qwen3.5:4b`. Tags are pinned at a box's centre, so its tags land off their objects. In each
+  run two of its 20 replies gave no box the server could use. One of them, reproduced, held nine numbers per box.
+- **`gemma3:4b`:** its boxes are generic and it names things that are not there.
+- **The 8–9B models:** they need about 6.5–7 GB and get 4 GB beside Grounding DINO. Ollama runs the rest on the CPU,
+  and a capture takes about 1.5 minutes: past the server's 55 s limit (`OLLAMA_TIMEOUT_MS`), so their times were taken
+  straight from Ollama with the same request. On this GPU they would need the Grounding DINO service stopped, and the
+  Quest app's Grounding DINO tagging option (`POST /detect`) uses it.
 
 ## Splat training (Brush)
 
