@@ -48,6 +48,9 @@ public final class SplatSolver: @unchecked Sendable {
     public let settings: SolveSettings
     /// For tests: train this many iterations instead of the recommendation for the frame count.
     public var iterationsOverride: Int?
+    /// The capture held exposure and white balance still. High quality then fits no per-frame gain: over a long run
+    /// the gains drift and shift the splat's colours (held-out PSNR 17.8 dB against 19.4 without, 74 frames).
+    public var exposureLocked = false
     /// For measuring quality: leave every Nth view out of training and log its PSNR and SSIM afterwards. 0, the
     /// default, trains on every view.
     public var evalHoldoutEvery = 0
@@ -151,11 +154,12 @@ public final class SplatSolver: @unchecked Sendable {
                     strategy: CaptureTraining.AppPreset.strategy(iterations: iterations, cap: cap),
                     evalHoldoutEvery: evalHoldoutEvery,
                     trainingViewCap: settings.trainingViewCap(frameCount: frameCount),
-                    maxInitGaussians: CaptureTraining.AppPreset.initialGaussianCap(cap: cap),
+                    maxInitGaussians: settings.initialGaussians,
                     fineResample: settings.fineResample,
                     finalResample: settings.finalResample,
                     outputPLY: store.url(id, "ply"),
                     thumbnailPNG: store.url(id, "png"),
+                    photometricGains: settings.quality == .high && exposureLocked ? nil : CaptureTraining.AppPreset.photometricGains,
                     onThermalThrottle: events.thermal,
                     onPreview: events.preview,
                     log: note

@@ -82,6 +82,13 @@ public struct SolveSettings: Sendable, Equatable, Codable {
         return isDesktopHigh ? min(20_000, max(12_000, standard * 6)) : min(6_000, max(3_000, standard * 2))
     }
 
+    /// Gaussians seeded from the depth maps before training. High on a phone keeps fewer than the cap allows, so the
+    /// first step, a neighbour search over the seed, stays short enough for iOS.
+    public var initialGaussians: Int {
+        let preset = CaptureTraining.AppPreset.initialGaussianCap(cap: gaussianCap)
+        return quality == .high && !isDesktopHigh ? min(300_000, preset) : preset
+    }
+
     /// Most views to train on: nil is the preset's share of the frames, 0 is every one.
     public func trainingViewCap(frameCount: Int) -> Int? {
         guard quality == .high else { return nil }

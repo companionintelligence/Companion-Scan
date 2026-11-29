@@ -87,7 +87,10 @@ camera stream on), posed by the capture.
    **Cancel** stops it. The Mac asks for high quality: with 32 GB or more it keeps frames at up
    to 1920 px, trains at full resolution on every view with up to 1.5 million Gaussians and at
    least 12,000 steps, which takes several times longer than the iPhone's standard solve; with
-   less memory it uses the phone's settings (`SolveSettings.high` in `mobile/ios/SplatKit`).
+   less memory it uses the phone's settings (`SolveSettings.high` in `mobile/ios/SplatKit`). High
+   fits no per-frame exposure gain when the capture locked its exposure. macOS can stop a GPU step
+   while other apps draw ("Impacting Interactivity"); the command then starts over, up to three
+   times, and says so.
 4. The editor draws the splat in the scan's own frame, without the far background shell, and
    **Save .spz…** and **Save .ply…** write a copy, shell included, where you choose in the
    system's save panel. Nothing is uploaded: no server route takes a splat.
