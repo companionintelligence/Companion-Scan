@@ -123,8 +123,9 @@ solver's own tests on a Mac (`mobile/ios/SplatKit/VENDORED.md`, *Building and te
 `Contents/MacOS/scan-splat-solve` and two resource bundles in `Contents/Resources`, about
 23 MB in the app, signed ad-hoc with the hardened runtime. It needs Xcode with the Metal toolchain
 (`xcodebuild -downloadComponent MetalToolchain` once). The solver is Apple silicon only, so a
-universal app carries it for its arm64 half; building the universal app has not been tried since
-the solver was added. For `npm run dev`, build it once:
+universal app carries it for its arm64 half. A universal build (`npm run build -- --target
+universal-apple-darwin`, app only) on 2026-11-29 put it in and passed `codesign --verify`; it
+has not been run on an Intel Mac. For `npm run dev`, build the solver once:
 `node ../scripts/native/build-splat-solver.mjs`. The solver also runs by itself on a server's
 session folder: `scan-splat-solve --session scans/sessions/<id> --out <empty folder>`.
 
