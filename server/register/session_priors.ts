@@ -22,6 +22,7 @@
  *
  * Pure: records in, plain values out.
  */
+import { majorityEpoch, recordEpoch } from '../../src/shared/keyframe-epoch.ts'
 import { applyColumnMajor, metricCentresFromKeyframes, type Vec3Tuple } from '../splat/splat_align.ts'
 import { type KeyframeRecord, poseToMatrix, recordHasPose } from '../splat/splat_train_dataset.ts'
 import type { PairImage } from './pair_list.ts'
@@ -52,14 +53,7 @@ export function keyedRecords(records: readonly KeyframeRecord[], folder: string)
   return out
 }
 
-/**
- * The epoch a record was taken in. A record with none (a session streamed by a build from before epochs, or a
- * provider with no signal) is in epoch 0, which is what the streamer writes for a provider that never reports one.
- */
-export function recordEpoch(record: KeyframeRecord): number {
-  const raw = (record as Record<string, unknown>)['epoch']
-  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0
-}
+export { recordEpoch }
 
 export interface SessionEpochChoice {
   /** The epoch the poses are read from, or null when no frame carries a pose. */
@@ -97,9 +91,7 @@ export function chooseSessionEpoch(
     return { epoch: calibrationEpoch, source: 'calibration', counts, mixed }
   }
   if (counts.length === 0) return { epoch: null, source: 'none', counts, mixed }
-  let best = counts[0]!
-  for (const entry of counts) if (entry.frames > best.frames) best = entry
-  return { epoch: best.epoch, source: 'majority', counts, mixed }
+  return { epoch: majorityEpoch(records.filter(recordHasPose).map(recordEpoch)), source: 'majority', counts, mixed }
 }
 
 const IDENTITY_COLUMN_MAJOR: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]

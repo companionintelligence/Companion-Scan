@@ -269,6 +269,7 @@ import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
+import { recordEpoch } from '../src/shared/keyframe-epoch.ts'
 import { formatSetupBanner } from '../src/shared/model-catalog.ts'
 import { ALIGN_SCAN_NEEDS_TWO_SCANS, healPlaceholderJobs, placeholderJobResult } from '../src/shared/placeholder-jobs.ts'
 import {
@@ -6577,6 +6578,8 @@ async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promis
         rgbUrl: `/sessions/${encodeURIComponent(scan.sessionId)}/keyframes/${encodeURIComponent(file)}`,
         timestamp: asNumber(meta['timestamp']) ?? asNumber(meta['capturedAt']) ?? asNumber(meta['receivedAt']) ?? 0,
         pose,
+        posed: hasWholePose(meta['pose']),
+        epoch: recordEpoch(meta),
         intrinsics,
         frustum: {
           nearM: 0.05,
@@ -6591,6 +6594,14 @@ async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promis
     }
   }
   return frames
+}
+
+/** Whether a keyframe record's pose has every number, so that what normalisePose gives is not a default. */
+function hasWholePose(value: unknown): boolean {
+  const pose = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const has = (part: unknown, keys: string[]): boolean =>
+    !!part && typeof part === 'object' && keys.every((key) => asNumber((part as Record<string, unknown>)[key]) !== null)
+  return has(pose['position'], ['x', 'y', 'z']) && has(pose['rotation'], ['x', 'y', 'z', 'w'])
 }
 
 function normalisePose(value: unknown): FrameObservation['pose'] {

@@ -1048,6 +1048,10 @@ export interface FrameObservation {
   }
   depthUrl?: string
   semanticMaskUrl?: string
+  /** The stretch of tracking the pose is in (src/shared/keyframe-epoch.ts): frames of different epochs are not in one frame. */
+  epoch?: number
+  /** Whether the record carried a whole pose. A frame without one is reported at the origin, unturned. */
+  posed?: boolean
 }
 
 export interface ScanQualitySummary {
