@@ -24,6 +24,38 @@ export function worldSlugFrom(search: string): string {
 }
 
 /**
+ * The Place holding the newest scan (`GET /project-locations`), or null when none has one. The desktop editor opens
+ * there when its link names no world, which is how the Mac app starts: without it, a walk filed under a Place, or
+ * under "Unassigned" as the scanner files it, was not in the `default` world the editor landed on.
+ */
+export function newestPlace(places: ReadonlyArray<{ projectId: string; scanCount: number; capturedAt: string | null }>): string | null {
+  let best: string | null = null
+  let bestAt = -Infinity
+  for (const place of places) {
+    const at = place.scanCount > 0 && place.capturedAt ? Date.parse(place.capturedAt) : NaN
+    if (at > bestAt) {
+      best = place.projectId
+      bestAt = at
+    }
+  }
+  return best
+}
+
+/**
+ * Which of the two worlds that hold "Unassigned" scans an editor should read: the Unassigned Place's own, where the
+ * scanner files them (`projectId: 'proj-default'`), or `default`, which holds those uploaded with no Place at all.
+ * The one with the newer scan; the Place's own on a tie.
+ */
+export function unassignedWorldWithNewestScan(
+  placeScans: ReadonlyArray<{ capturedAt?: string | null }>,
+  looseScans: ReadonlyArray<{ capturedAt?: string | null }>,
+): 'project-proj-default' | 'default' {
+  const newest = (scans: ReadonlyArray<{ capturedAt?: string | null }>): number =>
+    scans.reduce((at, scan) => Math.max(at, Date.parse(scan.capturedAt ?? '') || 0), scans.length ? 0 : -1)
+  return newest(placeScans) >= newest(looseScans) ? 'project-proj-default' : 'default'
+}
+
+/**
  * Place a scan root by its `localToWorld`: a column-major 4x4, written into the object's position, rotation and
  * scale. Anything that is not 16 numbers leaves the object where it is.
  */

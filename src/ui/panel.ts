@@ -131,9 +131,10 @@ export class SidePanel {
     // ── Panel header (title + close button) ───────────────────────────────
     const panelHeader = document.createElement('div')
     panelHeader.id = 'panel-header'
+    // The page runs under the status bar (viewport-fit=cover), so the close button starts below it.
     panelHeader.style.cssText = `
       display:flex;align-items:center;justify-content:space-between;
-      padding:16px 14px 10px;border-bottom:1px solid rgba(255,255,255,0.08);
+      padding:max(16px, calc(env(safe-area-inset-top, 0px) + 6px)) 14px 10px;border-bottom:1px solid rgba(255,255,255,0.08);
       flex-shrink:0;
     `
     panelHeader.innerHTML = `

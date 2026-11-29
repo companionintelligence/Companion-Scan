@@ -329,7 +329,7 @@ test('source shape: main.ts starts the run once AR is running, merges into the r
   assert.doesNotMatch(main, /mergeDetections\(store\.detections/)
   assert.match(
     main,
-    /const resumed = await store\.resumeLatestSession\(\)\n  if \(resumed > 0\) \{\n(?:\s+\/\/.*\n)*\s+overlay\.setStatus\(previousRunNotice\(store\.previousRunCount\(\)\)\)\n  \}/,
+    /const resumed = await store\.resumeLatestSession\(readScanEndedAt\(\)\)\n  if \(resumed > 0\) \{\n(?:\s+\/\/.*\n)*\s+overlay\.setStatus\(previousRunNotice\(store\.previousRunCount\(\)\)\)\n  \}/,
     'the boot says what came back is kept, not shown, and says it only when something came back',
   )
   assert.doesNotMatch(main, /Resumed last scan/)

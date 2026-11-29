@@ -136,13 +136,19 @@ async function settleCapture(ports: ScanHostPorts, timing: ScanHostTiming): Prom
   while (ports.capturing() && now() < until) await sleep(timing.pollMs ?? CAPTURE_POLL_MS)
 }
 
-export type ScanHost = Pick<ReanchorHost, 'finishScan' | 'beginScan' | 'calibrate'>
+export type ScanHost = Pick<ReanchorHost, 'beginScan' | 'calibrate'> & {
+  /**
+   * Save the scan. `captureWaitMs` is how long to wait for a capture still being analysed; the flow's own limit when
+   * left out. "Save and end scan" waits longer, since the page is about to be left and the capture's objects with it.
+   */
+  finishScan(captureWaitMs?: number): Promise<FinishOutcome>
+}
 
 export function createScanHost(ports: ScanHostPorts, timing: ScanHostTiming = {}): ScanHost {
   return {
-    finishScan: async () => {
+    finishScan: async (captureWaitMs) => {
       // Before the lock, so a capture's own autosave (queued as it finishes) is the one the lock then cancels.
-      await settleCapture(ports, timing)
+      await settleCapture(ports, captureWaitMs === undefined ? timing : { ...timing, limitMs: captureWaitMs })
       return ports.exclusive(async (): Promise<FinishOutcome> => {
         try {
           await ports.store.saveSnapshot()

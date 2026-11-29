@@ -11,8 +11,10 @@ import {
   applyLocalToWorld,
   fetchOptimizationManifest,
   fullScanGlbPath,
+  newestPlace,
   optimizationManifestPath,
   previewScanGlb,
+  unassignedWorldWithNewestScan,
   worldSlugFrom,
   type OptimizationManifest,
 } from '../../../src/viewer/world-rules.ts'
@@ -28,6 +30,23 @@ test('worldSlugFrom: ?world=, else the Place world for ?project=, else default, 
   assertEquals(worldSlugFrom('?project=p1'), 'project-p1')
   assertEquals(worldSlugFrom(''), 'default')
   assert(headsetSlug === worldSlugFrom, 'one function, re-exported for the headset editor')
+})
+
+test('newestPlace: the Place with the newest scan, skipping empty ones, null when none has a scan', () => {
+  const at = (projectId: string, scanCount: number, capturedAt: string | null) => ({ projectId, scanCount, capturedAt })
+  assertEquals(newestPlace([at('proj-default', 3, '2026-11-29T20:49:41Z'), at('proj-home', 1, '2026-11-28T10:00:00Z')]), 'proj-default')
+  assertEquals(newestPlace([at('proj-default', 3, '2026-11-01T00:00:00Z'), at('proj-home', 1, '2026-11-28T10:00:00Z')]), 'proj-home')
+  assertEquals(newestPlace([at('proj-default', 0, '2026-11-29T00:00:00Z'), at('proj-home', 2, null)]), null)
+  assertEquals(newestPlace([]), null)
+})
+
+test('unassignedWorldWithNewestScan: the Unassigned Place world unless only the default world has the newer scan', () => {
+  const scan = (capturedAt: string | null) => ({ capturedAt })
+  assertEquals(unassignedWorldWithNewestScan([scan('2026-11-29T00:00:00Z')], [scan('2026-11-01T00:00:00Z')]), 'project-proj-default')
+  assertEquals(unassignedWorldWithNewestScan([scan('2026-11-01T00:00:00Z')], [scan('2026-11-29T00:00:00Z')]), 'default')
+  assertEquals(unassignedWorldWithNewestScan([], [scan(null)]), 'default')
+  assertEquals(unassignedWorldWithNewestScan([scan(null)], []), 'project-proj-default')
+  assertEquals(unassignedWorldWithNewestScan([], []), 'project-proj-default')
 })
 
 const MANIFEST: OptimizationManifest = {

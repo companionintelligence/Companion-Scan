@@ -63,7 +63,7 @@ test('after a reload the next capture id is never one that is already stored', (
 
 test('source shape: main.ts starts captureCount from the stored session, after the resume', () => {
   const main = read('src/main.ts')
-  const resumed = main.indexOf('await store.resumeLatestSession()')
+  const resumed = main.indexOf('await store.resumeLatestSession(')
   const declared = main.indexOf('let captureCount = highestCaptureIndex(store.captures.values(), store.sessionId)')
   assert.ok(resumed > 0, 'the stored session is resumed in main')
   assert.ok(declared > resumed, 'the count is read after the resume, so it sees the restored captures')

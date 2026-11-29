@@ -18,6 +18,7 @@ import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar
 import { pressedByXrPanel } from './ar/xr-session-panel'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
+import type { FinishOutcome } from './ar/reanchor-flow'
 import { createReanchorView } from './ar/reanchor-banner'
 import { carryCalibration, createScanHost } from './ar/reanchor-host'
 import { driftTapReader } from './ar/drift-tap'
@@ -100,7 +101,7 @@ import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionToken, withSessionToken } from './shared/api-base.ts'
-import { exportToGLB } from './export/gltf'
+import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
@@ -120,7 +121,7 @@ import { installRemoteLog } from './debug/remote-log'
 import { iconLabel } from './ui/icons'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
-import { ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY } from './shared/storage-keys'
+import { ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY } from './shared/storage-keys'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
@@ -590,7 +591,7 @@ async function main() {
   // so the only way back to a scan was the history drawer. Announced rather
   // than silent, so a resumed scan is never mistaken for a fresh one; "Clear
   // session" in the panel is the way to start over.
-  const resumed = await store.resumeLatestSession()
+  const resumed = await store.resumeLatestSession(readScanEndedAt())
   if (resumed > 0) {
     // The record is back, the objects in it are not in this page's frame. See DetectionStore.currentRunDetections.
     overlay.setStatus(previousRunNotice(store.previousRunCount()))
@@ -711,6 +712,10 @@ async function main() {
   let autoSaveInFlight = false
   let autoSaveQueued = false
   let captureInFlight = false
+  // Set while "Save and end scan" runs: no new capture, tag or autosave joins a scan that is being saved.
+  let endingScan = false
+  const END_SCAN_CAPTURE_WAIT_MS = 60_000
+  const END_SCAN_OFFER_MS = 20_000
   let latestKeyframeCount = 0
   // Set by a scan reset, which closes the keyframe stream whose count this is. Its
   // late status (uploads still draining) must not write the count back; an open
@@ -1131,6 +1136,7 @@ async function main() {
       overlay.setStatus('Still processing last capture', 'sticky')
       return
     }
+    if (endingScan) return
     // Nothing is added to a scan while the choice about its frame is open (src/ar/reanchor-flow.ts).
     if (reanchor.recordingHeld) {
       overlay.setStatus(CAPTURE_HELD_TEXT, 'sticky')
@@ -1425,6 +1431,7 @@ async function main() {
     // Read first, while the click that called this still runs: the headset panel marks the button only for its own
     // press (src/ar/xr-session-panel.ts).
     const fromHeadset = pressedByXrPanel(document.getElementById('panel-export-glb-btn'))
+    if (endingScan) return { outcome: 'cancelled' }
     // A read-only page does not export: the export uploads the scan and records it against its Place,
     // and the writer tab owns both.
     if (readOnlyScanner) {
@@ -1510,6 +1517,7 @@ async function main() {
   }
 
   function queueAutoSave(): void {
+    if (endingScan) return
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     setAutosaveStatus('Autosave queued')
     autoSaveTimer = setTimeout(() => {
@@ -1560,7 +1568,8 @@ async function main() {
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-      setAutosaveStatus(result.uploadedFilename ? `Autosaved ${shortName(result.uploadedFilename)} · ${time}` : `Autosaved locally · ${time}`)
+      setAutosaveStatus(autosaveOutcomeText(result, time))
+      if (result.upload === 'failed') overlay.setStatus('⚠ Server did not take the scan\n• It is only on this phone', 'sticky')
 
       // Rotate the keyframe session, exactly as manual export does. Autosave
       // used to neither rotate nor finalize, so one server session accumulated
@@ -1609,6 +1618,7 @@ async function main() {
   function tagBlocked(): string | null {
     if (readOnlyScanner) return READ_ONLY_NOTICE
     if (store.arRunId === null) return 'Start the scan first, then add a tag.'
+    if (endingScan) return 'The scan is ending.'
     // Nothing is added to a scan while the choice about its frame is open, as for a capture (src/ar/reanchor-flow.ts).
     if (reanchor.recordingHeld) return CAPTURE_HELD_TEXT
     return null
@@ -1944,22 +1954,69 @@ async function main() {
   // dead zone and abort the whole teardown — losing the keyframe-session finalize.
   let rtc: RtcBroadcaster | null = null
 
-  // "End scan", at the top of the Review & Export panel: the way back to the start screen once a scan runs, which the
-  // native shells otherwise lack (no reload, no back). It finalizes a running keyframe stream, stops the AR session
-  // and reloads the page. The scan stays saved on the device; Clear session is what erases it.
-  let endingScan = false
+  // "Save and end scan", at the top of the Review & Export panel: the way back to the start screen once a scan runs,
+  // which the native shells otherwise lack (no reload, no back). It saves the scan the way a re-anchor ends one
+  // (src/ar/reanchor-host.ts: it waits for a photo still being identified, uploads, and queues while offline), finalizes
+  // a running keyframe stream, stops the AR session and reloads. The next scan starts empty (SCAN_ENDED_AT_KEY); this
+  // one stays in the history.
+  const END_SCAN_LABEL = 'Save and end scan'
   const endScanBtn = document.createElement('button')
   endScanBtn.id = 'panel-end-scan-btn'
   endScanBtn.className = 'panel-btn-ghost'
-  endScanBtn.textContent = 'End scan'
+  endScanBtn.textContent = END_SCAN_LABEL
   document.getElementById('panel-footer')?.prepend(endScanBtn)
+  // Set while the button offers to stop waiting for a save that is taking long.
+  let endWithoutSaving: (() => void) | null = null
+
+  async function saveBeforeEnding(): Promise<FinishOutcome | 'abandoned'> {
+    if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0 && !captureInFlight) return 'empty'
+    let offer: ReturnType<typeof setTimeout> | undefined
+    const abandoned = new Promise<'abandoned'>((resolve) => {
+      offer = setTimeout(() => {
+        endScanBtn.disabled = false
+        endScanBtn.textContent = 'Still saving. End without saving?'
+        endWithoutSaving = () => {
+          if (confirm('End without saving? Photos and objects stay on this phone, but the 3D points are lost.')) resolve('abandoned')
+        }
+      }, END_SCAN_OFFER_MS)
+    })
+    try {
+      // Waits longer for a photo than a re-anchor does: a slow model has taken 40 s, and here its objects would be lost.
+      return await Promise.race([scanHost.finishScan(END_SCAN_CAPTURE_WAIT_MS), abandoned])
+    } finally {
+      clearTimeout(offer)
+      endWithoutSaving = null
+      endScanBtn.disabled = true
+    }
+  }
+
   endScanBtn.addEventListener('click', async () => {
-    if (endingScan || !confirm('End this scan and go back to the start? What you scanned stays on this device.')) return
+    if (endingScan) {
+      endWithoutSaving?.()
+      return
+    }
+    if (!confirm('End this scan? It is saved first, and the next scan starts empty.')) return
     endingScan = true
+    if (autoSaveTimer) clearTimeout(autoSaveTimer)
+    const autoWasOn = autoCapture.enabled
+    if (autoWasOn) autoCapture.disable()
     endScanBtn.disabled = true
-    endScanBtn.textContent = 'Ending…'
+    endScanBtn.textContent = 'Saving…'
+    // A read-only tab has no scan of its own to save.
+    const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
+    if (outcome === 'failed' && !confirm('The server did not take the scan. Photos and objects stay on this phone, but the 3D points are lost if you end now. End anyway?')) {
+      endingScan = false
+      endScanBtn.disabled = false
+      endScanBtn.textContent = END_SCAN_LABEL
+      if (autoWasOn) autoCapture.enable()
+      queueAutoSave()
+      return
+    }
+    endScanBtn.textContent = outcome === 'uploaded' ? 'Saved ✓'
+      : outcome === 'queued' ? 'Saved on phone, sends later'
+      : 'Ending…'
+    const savedAt = Date.now()
     try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
-    try { if (autoCapture.enabled) autoCapture.disable() } catch (e) { console.warn('[end scan] autoCapture', e) }
     try {
       if (kfStreamer.active) {
         // Bounded, so a server that does not answer cannot hold the screen: after 10 s the reload drops what is unsent.
@@ -1976,6 +2033,9 @@ async function main() {
       }
     } catch (e) { console.warn('[end scan] keyframes', e) }
     try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
+    if (!readOnlyScanner) markScanEnded()
+    // Long enough to read what happened to the scan before the page reloads.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 1_200 - (Date.now() - savedAt))))
     window.location.reload()
   })
 
@@ -2656,6 +2716,31 @@ function setupStatusOverlay() {
         if (label) writeStatus(document.getElementById('status-text'), label)
       }
     },
+  }
+}
+
+/** The autosave line after an upload: it names what happened, so a scan that never reached the server does not read as saved. */
+function autosaveOutcomeText(result: { uploadedFilename?: string; upload: UploadOutcome }, time: string): string {
+  if (result.uploadedFilename) return `Autosaved ${shortName(result.uploadedFilename)} · ${time}`
+  if (result.upload === 'queued-offline') return 'Saved offline - sync pending'
+  if (result.upload === 'failed') return `Not uploaded: only on this phone · ${time}`
+  return `Autosaved locally · ${time}`
+}
+
+/** When the last scan was ended, so a reload starts an empty one instead of resuming it. 0 when never, or unreadable. */
+function readScanEndedAt(): number {
+  try {
+    return Number(localStorage.getItem(SCAN_ENDED_AT_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function markScanEnded(): void {
+  try {
+    localStorage.setItem(SCAN_ENDED_AT_KEY, String(Date.now()))
+  } catch (e) {
+    console.warn('[end scan] could not record the end; the next start may resume this scan', e)
   }
 }
 

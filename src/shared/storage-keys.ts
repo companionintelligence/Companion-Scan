@@ -216,3 +216,10 @@ export const KEYFRAME_CONSENT_KEY = 'companion-scan-keyframe-consent'
  * already sent with no way to be named from this phone. The ids are random and say nothing about a room.
  */
 export const KEYFRAME_SESSIONS_KEY = 'companion-scan-keyframe-sessions'
+
+/**
+ * localStorage key: when "Save and end scan" last ended a scan on this device, in epoch milliseconds. A reload or the
+ * next start resumes only a scan that began after it, so an ended scan is not carried into the next walk. The ended
+ * scan stays in the history. Removing the key only brings back the old resume behaviour.
+ */
+export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'

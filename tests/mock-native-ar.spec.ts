@@ -140,6 +140,8 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
 
 test.describe('native AR runtime', () => {
   test.setTimeout(120_000)
+  // The apps ship no service worker, and one would carry the uploads past page.route.
+  test.use({ serviceWorkers: 'block' })
 
   test('the scanner runs on the native session, and the page goes transparent while it runs', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
@@ -161,15 +163,73 @@ test.describe('native AR runtime', () => {
     }
   })
 
-  test('End scan stops the native session and returns to the start screen', async ({ page }) => {
+  test('End scan saves the walk, with no photo taken, then stops the session and starts fresh', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
-    page.on('dialog', (dialog) => void dialog.accept())
+    const uploads: Array<{ body: string; stoppedYet: string | null }> = []
+    await page.route('**/upload-scan', async (route) => {
+      const stoppedYet = await page.evaluate(() => sessionStorage.getItem('fake-scanar-stopped'))
+      uploads.push({ body: route.request().postDataBuffer()?.toString('latin1') ?? '', stoppedYet })
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-test.glb' }) })
+    })
+    const asked: string[] = []
+    page.on('dialog', (dialog) => {
+      asked.push(dialog.message())
+      void dialog.accept()
+    })
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
     await page.locator('#finish-scan-btn').click()
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
     await page.locator('#panel-end-scan-btn').click()
+    await expect(page.locator('#panel-end-scan-btn')).toHaveText('Saved ✓')
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+
+    expect(asked).toHaveLength(1)
+    expect(uploads, 'one final upload').toHaveLength(1)
+    expect(uploads[0]!.body).toContain('filename="room-scan-')
+    expect(uploads[0]!.stoppedYet, 'saved before the camera session stopped').toBeNull()
     expect(await page.evaluate(() => sessionStorage.getItem('fake-scanar-stopped'))).toBe('1')
+    expect(Number(await page.evaluate(() => localStorage.getItem('companion-scan-ended-at')))).toBeGreaterThan(0)
+  })
+
+  test('End scan keeps the scan open when the server does not take it', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    await page.route('**/upload-scan', (route) => route.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"no"}' }))
+    const asked: string[] = []
+    page.on('dialog', (dialog) => {
+      asked.push(dialog.message())
+      // Yes to ending, no to ending without the server's copy.
+      void (asked.length === 1 ? dialog.accept() : dialog.dismiss())
+    })
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await page.locator('#finish-scan-btn').click()
+    await page.locator('#panel-end-scan-btn').click()
+    await expect.poll(() => asked.length).toBe(2)
+    expect(asked[1]).toContain('did not take the scan')
+    await expect(page.locator('#panel-end-scan-btn')).toHaveText('Save and end scan')
+    await expect(page.locator('#panel-end-scan-btn')).toBeEnabled()
+    expect(await page.evaluate(() => sessionStorage.getItem('fake-scanar-stopped'))).toBeNull()
+    expect(await page.evaluate(() => localStorage.getItem('companion-scan-ended-at'))).toBeNull()
+    // Staying queues an autosave, which is refused too, and says so rather than "Autosaved locally".
+    await expect(page.locator('#autosave-status')).toContainText('Not uploaded', { timeout: 15_000 })
+  })
+
+  test('the drawer close buttons start below the status bar', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top: 59 } } as never)
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+
+    await page.locator('#finish-scan-btn').click()
+    await expect(page.locator('#side-panel')).toHaveClass(/open/)
+    const panelClose = page.getByRole('button', { name: 'Close panel' })
+    await expect.poll(async () => (await panelClose.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(59)
+    await panelClose.click()
+    await expect(page.locator('#side-panel')).not.toHaveClass(/open/)
+
+    await page.locator('#history-btn').click()
+    await expect.poll(async () => (await page.locator('#history-close').boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(59)
   })
 
   test('a native session that cannot start hands over to the web runtime', async ({ page }) => {

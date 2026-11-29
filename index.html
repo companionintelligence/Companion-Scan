@@ -674,7 +674,8 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 16px 16px 12px;
+        /* Below the status bar: the page runs under it (viewport-fit=cover), and the close button must be tappable. */
+        padding: max(16px, calc(env(safe-area-inset-top, 0px) + 6px)) 16px 12px;
         border-bottom: 1px solid var(--ci-line);
         flex-shrink: 0;
       }
@@ -1171,30 +1172,23 @@
         mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
       }
 
-      /* ── Short viewports: the footer yields, it does not eat the panel ──────
-         #panel-footer carries ten controls and stands ~590 px tall (~490 px before
-         the Camera frames row src/ui/keyframe-consent-ui.ts adds, ~100 px). #panel-content
-         is `flex: 1`, i.e. a zero basis that only claims what is left over, so on
-         a 640 px phone it was handed 84 px — a scroll box short enough to slice
-         its own empty state through the middle of "No objects yet." and a
-         detection card through its description row.
+      /* ── The footer yields, it does not eat the panel ───────────────────────
+         #panel-footer carries eleven controls and stands ~700 px tall.
+         #panel-content is `flex: 1`, i.e. a zero basis that only claims what is
+         left over, so at 844 px it was handed 89 px: under one detection card.
+         So the footer is the thing that scrolls, at every height, and the object
+         list keeps a floor. `min-height: 0` is load-bearing rather than tidy: a
+         flex item defaults to `min-height: auto`, which refuses to shrink below
+         its content height, and that default is exactly what pinned the footer
+         at its full height. */
+      #panel-content {
+        min-height: 40vh;
+      }
 
-         Below roughly 780 px there is no arrangement in which the 63 px header,
-         a fixed 590 px footer and one 120 px detection card all fit, so the
-         footer becomes the thing that scrolls and the object list keeps a floor.
-         `min-height: 0` is load-bearing rather than tidy: a flex item defaults to
-         `min-height: auto`, which refuses to shrink below its content height, and
-         that default is exactly what pinned the footer at its full height. */
-      @media (max-height: 780px) {
-        #panel-content {
-          min-height: 40vh;
-        }
-
-        #panel-footer {
-          min-height: 0;
-          overflow-y: auto;
-          -webkit-overflow-scrolling: touch;
-        }
+      #panel-footer {
+        min-height: 0;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
       }
 
       .panel-btn-primary {

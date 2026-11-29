@@ -136,7 +136,7 @@ import type {
 import { apiCredentials, apiUrl, wsUrl } from '../shared/api-base.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
-import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, previewScanGlb, worldSlugFrom } from './world-rules'
+import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, newestPlace, previewScanGlb, unassignedWorldWithNewestScan, worldSlugFrom } from './world-rules'
 import {
   FRAME_LAYER_TYPES,
   hiddenObjects,
@@ -246,6 +246,10 @@ const accessToken = accessTokenFrom(location.search)
 let activeProjectId = query.get('project') || null
 // `?project=` picks the world, not just a filter within one: the rule both editors share (./world-rules.ts).
 const initialWorldSlug = worldSlugFrom(location.search)
+// A link that names neither a world nor a Place (the Mac app's start page) opens where the newest scan is.
+let followsNewestScan = !query.get('world') && !query.get('project')
+// The world "Unassigned" reads: a `?world=`'s own or `?project=proj-default`'s, else found on first use.
+let unassignedWorldSlug: string | null = query.get('world') || (query.get('project') === 'proj-default' ? initialWorldSlug : null)
 
 /**
  * A server path to fetch, with the access token as its one `token` parameter. The token rides in the URL and never in
@@ -954,6 +958,9 @@ async function loadWorldProject(): Promise<void> {
   initWorldScene()
 
   try {
+    if (followsNewestScan && !world?.scans.length) await chooseStartWorld()
+    else if (activeProjectId === 'proj-default' && !unassignedWorldSlug) unassignedWorldSlug = await newestUnassignedWorld()
+    if (gen !== worldGen) return
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
       fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => []),
@@ -1057,6 +1064,7 @@ function selectActiveProject(projectId: string): void {
   const unsaved = editSaves.pendingCount
   if (unsaved > 0 && !window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)) return
   activeProjectId = projectId
+  followsNewestScan = false
   selectedScanId = null
   selectedTransformTarget = null
   hideInspectorOnly()
@@ -1543,7 +1551,22 @@ function activeWorldUrl(): string {
   if (activeProjectId && activeProjectId !== 'proj-default') {
     return `/projects/${encodeURIComponent(activeProjectId)}/world`
   }
-  return `/worlds/${encodeURIComponent(initialWorldSlug)}`
+  return `/worlds/${encodeURIComponent(unassignedWorldSlug ?? 'default')}`
+}
+
+/** The Place to open when the link names none: the one holding the newest scan. Leaves the defaults when none has one. */
+async function chooseStartWorld(): Promise<void> {
+  const places = await fetchJson<ProjectLocationEntry[]>('/project-locations').catch((): ProjectLocationEntry[] => [])
+  const place = newestPlace(places)
+  if (!place) return
+  if (place === 'proj-default') unassignedWorldSlug = await newestUnassignedWorld()
+  activeProjectId = place
+}
+
+async function newestUnassignedWorld(): Promise<string> {
+  const scansOf = (slug: string) => fetchJson<WorldProject>(`/worlds/${slug}`).then((w) => w.scans, () => [])
+  const [placeScans, looseScans] = await Promise.all([scansOf('project-proj-default'), scansOf('default')])
+  return unassignedWorldWithNewestScan(placeScans, looseScans)
 }
 
 function buildScanList(scans: ScanManifest[]): void {
@@ -6524,6 +6547,11 @@ function scheduleWorldRefresh(): void {
 /** Re-fetch the world and stream in any scans that appeared since page load. */
 async function refreshWorldScans(): Promise<void> {
   if (!world) return
+  // Opened before there was anything to show: the new scan may be in another world, so choose again.
+  if (followsNewestScan && !world.scans.length) {
+    void loadWorldProject()
+    return
+  }
   const gen = worldGen
   try {
     const [updated, projects] = await Promise.all([
