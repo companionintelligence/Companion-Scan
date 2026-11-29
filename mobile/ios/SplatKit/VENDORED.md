@@ -22,7 +22,8 @@ Not vendored: the app (`App/`), `SplatViewerKit` and its `StepMesh` Rust library
 
 Every changed line is marked `Companion Scan`. The changes let the app pause a solve while it is not
 on screen (iOS does not allow GPU work then, and MLX ends the process when a command buffer fails)
-and cancel one, which upstream cannot.
+and cancel one, which upstream cannot, and let the Mac's solve of a server session match frames the
+way bundle adjustment does.
 
 | File | Change |
 | --- | --- |
@@ -31,7 +32,7 @@ and cancel one, which upstream cannot.
 | `Sources/Trainer/Training/TrainingLoop.swift` | `try SolveGate.checkpoint()` once per training and continued-training iteration; `waitWhilePaused()` per view of the thumbnail search. |
 | `Sources/Trainer/Geometry/CostVolumeMVS.swift` | `waitWhilePaused()` per reference view and before the fusion. |
 | `Sources/Trainer/Geometry/BundleAdjustment.swift` | `waitWhilePaused()` per iteration; a cancelled solve stops refining. |
-| `Sources/Capture/CaptureBA.swift` | `waitWhilePaused()` per frame of the ORB extraction. |
+| `Sources/Capture/CaptureBA.swift` | `waitWhilePaused()` per frame of the ORB extraction; `fundamentalMatrix` is public, for `ImageFeatureTracks`. |
 
 ## Wide-angle loop closure (FlexGlue)
 
@@ -48,6 +49,15 @@ above, compare the resolved dependency versions, copy changed license texts into
 run the tests below. `git log` on this folder shows the unchanged import and the changes as separate
 commits.
 
+## The Mac's solver
+
+`Sources/SplatSolveCLI` builds `scan-splat-solve`, the command the macOS desktop app bundles
+(`scripts/native/build-splat-solver.mjs`; desktop/README.md). It takes a capture session's folder as
+the Scan server stores it and runs `SplatSolver`, the flow the iPhone runs. Two things are specific
+to server sessions, which have none of ARKit's feature points: `SessionFolder` reads the folder with
+the server's rules for pose and lens, and `ImageFeatureTracks` tracks points through the images for
+bundle adjustment, in place of ARKit's.
+
 ## Building and testing
 
 On an Apple silicon Mac with Xcode and its Metal toolchain, from this folder:
@@ -57,7 +67,13 @@ swift build                                       # compiles for macOS; MLX's ke
 xcodebuild test -scheme SplatKit-Package -destination 'platform=macOS' -derivedDataPath <dir>
 TEST_RUNNER_SPLATKIT_E2E=1 xcodebuild test -scheme SplatKit-Package -destination 'platform=macOS' \
   -derivedDataPath <dir> -only-testing:SplatSolveTests/SplatSolveEndToEndTests   # trains a synthetic capture
+
+# The synthetic capture as a server session, and the command on it:
+TEST_RUNNER_SPLATKIT_SESSION_DIR=<session> xcodebuild test -scheme SplatKit-Package -destination 'platform=macOS' \
+  -derivedDataPath <dir> -only-testing:SplatSolveTests/SessionFolderTests/testExportASyntheticSession
+xcodebuild -scheme scan-splat-solve -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath <dir> build
+<dir>/Build/Products/Release/scan-splat-solve --session <session> --out <empty folder> --holdout 8
 ```
 
 No CI job runs these tests. The mobile-build workflow builds the package for the iOS Simulator, as
-part of the app.
+part of the app; the desktop-build workflow builds the solver for the Mac app.

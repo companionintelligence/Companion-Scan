@@ -14,7 +14,7 @@ public enum CaptureBA {
 
     /// Builds the fundamental matrix F (row-major 9) from two frames' w2c viewmats and intrinsics.
     /// `x_bᵀ F x_a = 0`; the epipolar line in b is `F · [x_a, y_a, 1]`. F = K_b⁻ᵀ [t]_× R K_a⁻¹.
-    static func fundamentalMatrix(
+    public static func fundamentalMatrix(  // Companion Scan: public, for ImageFeatureTracks.
         viewmatA: [Float], viewmatB: [Float],
         intrA: Intrinsics,
         intrB: Intrinsics

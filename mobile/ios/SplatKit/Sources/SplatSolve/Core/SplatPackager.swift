@@ -45,3 +45,20 @@ enum SplatPackager {
         return record
     }
 }
+
+extension SplatStore {
+    /// An SPZ of splat `id`'s foreground alone, for showing it among the scan's own geometry. The background splats are
+    /// a far shell around the whole capture, which a view from outside the room would see instead of the room. The
+    /// splat's own PLY and SPZ keep them.
+    public func writeForegroundSPZ(id: String, to destination: URL) throws {
+        let table = try SplatTable.readPLY(url: url(id, "ply"))
+        let n = table.count - table.backgroundCount
+        let rest = table.restCoeffs * 3
+        let foreground = SplatTable(
+            positions: Array(table.positions[0..<(n * 3)]), logScales: Array(table.logScales[0..<(n * 3)]),
+            quats: Array(table.quats[0..<(n * 4)]), logitOpacities: Array(table.logitOpacities[0..<n]),
+            sh0: Array(table.sh0[0..<(n * 3)]), shRest: Array(table.shRest[0..<(n * rest)]),
+            shDegree: table.shDegree)
+        try SplatExporter.write(foreground, format: .spz, to: destination)
+    }
+}

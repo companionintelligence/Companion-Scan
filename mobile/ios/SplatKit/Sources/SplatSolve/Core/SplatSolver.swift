@@ -17,14 +17,18 @@ public final class SplatSolver: @unchecked Sendable {
         public var progress: (SolveProgress) -> Void = { _ in }
         public var preview: (TrainingPreviewFrame) -> Void = { _ in }
         public var thermal: (ThermalThrottleState) -> Void = { _ in }
+        /// Each line of the processing log, as it is written.
+        public var log: (String) -> Void = { _ in }
         public init(
             progress: @escaping (SolveProgress) -> Void = { _ in },
             preview: @escaping (TrainingPreviewFrame) -> Void = { _ in },
-            thermal: @escaping (ThermalThrottleState) -> Void = { _ in }
+            thermal: @escaping (ThermalThrottleState) -> Void = { _ in },
+            log: @escaping (String) -> Void = { _ in }
         ) {
             self.progress = progress
             self.preview = preview
             self.thermal = thermal
+            self.log = log
         }
     }
 
@@ -44,6 +48,9 @@ public final class SplatSolver: @unchecked Sendable {
     public let settings: SolveSettings
     /// For tests: train this many iterations instead of the recommendation for the frame count.
     public var iterationsOverride: Int?
+    /// For measuring quality: leave every Nth view out of training and log its PSNR and SSIM afterwards. 0, the
+    /// default, trains on every view.
+    public var evalHoldoutEvery = 0
 
     private let lock = NSLock()
     private var running = false
@@ -115,6 +122,7 @@ public final class SplatSolver: @unchecked Sendable {
         events.progress(progress)
         let note: (String) -> Void = { line in
             log.write(line)
+            events.log(line)
             let before = progress
             progress.note(line)
             if progress != before { events.progress(progress) }
@@ -134,6 +142,7 @@ public final class SplatSolver: @unchecked Sendable {
                 geometry: geometry,
                 iterations: iterations,
                 strategy: CaptureTraining.AppPreset.strategy(iterations: iterations, cap: cap),
+                evalHoldoutEvery: evalHoldoutEvery,
                 maxInitGaussians: CaptureTraining.AppPreset.initialGaussianCap(cap: cap),
                 outputPLY: store.url(id, "ply"),
                 thumbnailPNG: store.url(id, "png"),
