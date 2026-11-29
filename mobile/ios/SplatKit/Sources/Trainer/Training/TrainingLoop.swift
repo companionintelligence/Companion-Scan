@@ -208,6 +208,8 @@ extension TrainingDriver {
         var finalHeldBack = false
         for it in 0..<iterations {
             thermal.beforeStep(iteration: it, lastStepSeconds: lastStepSeconds, log: log)
+            // Companion Scan: waits while the app is not active; throws when the solve is cancelled.
+            try SolveGate.checkpoint()
             // Enable diagnostics only on steps that log (every step would add sync barriers).
             let isDiagIter = it % diagEvery == 0 || it == iterations - 1
             GaussianRenderer.diagnosticEnabled = isDiagIter
@@ -497,6 +499,7 @@ extension TrainingDriver {
             var bestPSNR = -Float.infinity
             var bestCoverage: Float = 0
             for view in views {
+                SolveGate.waitWhilePaused()   // Companion Scan: no GPU work while not active.
                 // A pool per view, as the training steps drain one per step: nothing autoreleased
                 // while rendering a view outlives it.
                 autoreleasepool {
@@ -578,6 +581,7 @@ extension TrainingDriver {
         var previewsSent = 0
         for i in 0..<additionalIterations {
             thermal.beforeStep(iteration: startIter + i, lastStepSeconds: lastStepSeconds, log: log)
+            try SolveGate.checkpoint()   // Companion Scan: pause and cancel.
             let t0 = Date()
             // The run's geometric regularization continues at its interval, so fine-tuning keeps the
             // surfaces it flattened.

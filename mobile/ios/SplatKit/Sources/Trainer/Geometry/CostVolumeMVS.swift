@@ -262,6 +262,7 @@ public enum CostVolumeMVS {
         let referenceCount = max(1, parameters.referenceCount)
 
         for targetIdx in 0..<frameCount {
+            SolveGate.waitWhilePaused()   // Companion Scan: no GPU work while not active.
             let refIndices = ReferenceSelection.selectTopK(
                 targetIndex: targetIdx,
                 cameraCenters: cameraCenters,
@@ -323,6 +324,7 @@ public enum CostVolumeMVS {
         var confidences = MLXArray.zeros([0])
         var observedDepths = MLXArray.zeros([0])
         if !fusionDepths.isEmpty {
+            SolveGate.waitWhilePaused()   // Companion Scan: no GPU work while not active.
             let fp = parameters.fusionConsistency
             let tFuse = Date()
             let (fpos, fcol, kept, total) = fuseWithConsistency(

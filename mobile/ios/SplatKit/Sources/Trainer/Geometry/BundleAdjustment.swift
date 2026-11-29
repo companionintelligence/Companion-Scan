@@ -158,6 +158,9 @@ public enum BundleAdjustment {
                          huberThreshold: parameters.huberThreshold) + (prior?.cost(current) ?? 0)
             : 0
         for _ in 0..<parameters.iterations {
+            // Companion Scan: pause while not active; a cancelled solve stops refining.
+            SolveGate.waitWhilePaused()
+            if SolveGate.isCancelled { break }
             let candidate = singleGaussNewtonStep(
                 state: current, intrinsics: intrinsics,
                 observations: observations,

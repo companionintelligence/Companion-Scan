@@ -68,7 +68,8 @@ struct ThermalGovernor {
             notify(.paused)
             log("[thermal] critical → too hot, pausing optimization (waiting for cool-down, iter \(it))")
             var waited = 0.0
-            while thermalState == .critical {
+            // Companion Scan: a cancelled solve stops waiting for the device to cool.
+            while thermalState == .critical && !SolveGate.isCancelled {
                 Thread.sleep(forTimeInterval: 1.0)
                 waited += 1.0
             }

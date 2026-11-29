@@ -553,6 +553,7 @@ public enum CaptureBA {
         features.reserveCapacity(n)
         let extractStart = Date()
         for frame in scene.frames {
+            SolveGate.waitWhilePaused()   // Companion Scan: no GPU work while not active.
             let luma = CensusTransform.rgbToLuma(frame.imageFloat)
             features.append(ORBPipeline.extract(
                 luma: luma, fastThreshold: fastThreshold, maxKeypoints: maxKeypointsPerFrame
