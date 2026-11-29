@@ -2647,6 +2647,10 @@
         }
       }
 
+      /* "On this Mac" in the Splat tools (src/viewer/mac-splat-panel.ts). */
+      #mac-splat progress, #mac-splat input[type="checkbox"] { accent-color: var(--ci-mint); }
+      #mac-splat button:disabled { opacity: 0.45; cursor: default; }
+
       /* A splat made on this phone: the splat alone, with its own bar (src/viewer/solved-splat.ts). */
       body.solved-splat :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab,
         #viewer-placeholder, #hud-info, #world-hud, #inspector-panel, #hud-controls) {
