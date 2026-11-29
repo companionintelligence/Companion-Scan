@@ -187,6 +187,7 @@ import {
   type MethodPlan,
 } from './capture/capture-intent'
 import * as THREE from 'three'
+import { mountSplatSolveCard } from './ar/splat-solve.ts'
 
 const CAPTURE_FRAME_TIMEOUT_MS = 8000
 const TRACKING_WAIT_MS = 2500
@@ -389,6 +390,9 @@ async function main() {
   // devices where the boot below returns early, which is precisely where
   // choosing the wrong path costs the most.
   mountCaptureIntent()
+  // The iOS app's on-device splat solve (src/ar/splat-solve.ts). It runs its own camera in the native layer, needs no
+  // Scan server and writes nothing here, so it is offered before anything below can return.
+  void mountSplatSolveCard()
 
   // The desktop app is the editor and viewer, and it never captures. Say so now, on the screen the person
   // is looking at, rather than seconds later once the runtime checks below have failed, or never, on a

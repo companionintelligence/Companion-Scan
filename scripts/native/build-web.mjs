@@ -28,7 +28,8 @@
  *      (bundlesEngine): no page of that build loads it (index.html reads the forced runtime from the
  *      meta tag vite.config.ts writes).
  *   6. The bundle gets THIRD-PARTY-NOTICES.txt, generated from the lockfiles for exactly what it
- *      contains (scripts/native/third-party-notices.mjs), and LICENSE.txt. The app's Legal notices
+ *      contains (scripts/native/third-party-notices.mjs), and LICENSE.txt. The mobile bundle also gets
+ *      THIRD-PARTY-NOTICES-IOS.txt, for what only the iOS app compiles in (mobile/ios/SplatKit). The app's Legal notices
  *      view shows both. The same notices go to <shell>/build/third-party-notices.json, which the
  *      release workflow merges into the release asset.
  *   7. The bundle is checked for what must not be in it. The mobile bundle must also carry the XR
@@ -42,7 +43,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { apiBaseProblem } from '../../mobile/scripts/check-api-base.mjs'
 import { ENGINE_PACKAGE, engineProblems } from './check-xr-engine.mjs'
-import { bundleNotices, renderNotices, rustTargets } from './third-party-notices.mjs'
+import { IOS_NOTICES_NAME, bundleNotices, iosNotices, renderNotices, rustTargets } from './third-party-notices.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -227,6 +228,7 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
   })
   const version = JSON.parse(readFileSync(join(ROOT, 'desktop', 'package.json'), 'utf8')).version
   writeFileSync(join(outDir, 'THIRD-PARTY-NOTICES.txt'), renderNotices(notices, version))
+  if (shell === 'mobile') writeFileSync(join(outDir, IOS_NOTICES_NAME), renderNotices(iosNotices(), version))
   copyFileSync(join(ROOT, 'LICENSE'), join(outDir, 'LICENSE.txt'))
   writeFileSync(join(buildDir, 'third-party-notices.json'), JSON.stringify(notices))
   console.log(`[native web build] notices: ${notices.components.length} components (${notices.titles.join('; ')})`)

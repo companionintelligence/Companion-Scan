@@ -90,6 +90,15 @@ ships none, its project's text is kept in `scripts/native/licence-texts/`, and t
 stops while any component is left without one. Each native release attaches the merged notices
 of all its builds.
 
+The iOS app also compiles in the on-device splat solve (`mobile/ios/SplatKit`): the trainer and
+capture of [Splatelier](https://github.com/shuta-ochiai/Splatelier) (Apache-2.0, vendored, with the
+changes listed in `mobile/ios/SplatKit/VENDORED.md`), MLX Swift with what it bundles, spz-swift and
+Swift Numerics, all permissive. Their texts are in `mobile/ios/SplatKit/Licenses/`. The mobile
+bundle carries them as `THIRD-PARTY-NOTICES-IOS.txt`, which the iOS app shows under Legal notices;
+the generator stops when `mobile/ios/SplatKit/Package.resolved` pins a package it does not name.
+No model weights are included, and nothing under the DINOv3 License
+(`mobile/ios/SplatKit/NOTICE`).
+
 The Quest app (`meta/`) has no web bundle, and its APK carries no notices. After its build,
 `node scripts/native/third-party-notices.mjs --shell quest` writes them from
 `meta/app/gradle.lockfile`, which its release build enforces in the same way, with the Meta

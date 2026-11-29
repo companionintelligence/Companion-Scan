@@ -33,6 +33,8 @@ import simd
 ///     room share coordinates. Maps stay in Application Support and are excluded from backup.
 ///   - Autosaves a named place's map every minute, when the app goes to the background, when ARKit is interrupted,
 ///     and on stop. A save needs normal tracking and enough of the room mapped.
+///   - Opens the on-device splat solve: guided capture and Gaussian splat training on the phone
+///     (ScanARPlugin+SplatSolve.swift, mobile/ios/SplatKit).
 ///
 /// ARKit world space is in metres, gravity-aligned and Y-up. Its yaw is arbitrary, so heading still
 /// comes from the editor's calibration.
@@ -69,6 +71,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         CAPPluginMethod(name: "saveWorldMap", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openGeoView", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeGeoView", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSplatSolve", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeSplatSolve", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "listSplats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareSplat", returnType: CAPPluginReturnPromise),
     ]
 
     /// Event cadence, in seconds. Pose is what the overlay needs each frame; the rest is coarser.
@@ -130,6 +136,11 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var savedScrollBackground: UIColor?
     /// The geo view while it is open (openGeoView). Nil otherwise.
     private var geoView: GeoViewController?
+    /// The splat solve while it is open (openSplatSolve). Nil otherwise.
+    var splatSolve: UIViewController?
+    /// What ARKit is busy with, for ScanARPlugin+SplatSolve.swift: ARKit runs one session at a time.
+    var isScanRunning: Bool { arView != nil }
+    var isGeoViewOpen: Bool { geoView != nil }
 
     // MARK: - Capabilities
 
@@ -143,6 +154,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             "worldMap": supported,
             // captureFrame() resizes and encodes to the size asked for, and says the lens, exposure and motion blur.
             "keyframeJpeg": supported,
+            "splatSolve": supported && ScanARPlugin.canSolveSplats,
         ]
         if !supported {
             result["reason"] = "ARKit world tracking is not available on this device."
@@ -169,6 +181,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             }
             guard self.geoView == nil else {
                 call.reject("The geo view is already open.")
+                return
+            }
+            guard self.splatSolve == nil else {
+                call.reject("Close the splat capture before opening the geo view: ARKit runs one session at a time.")
                 return
             }
             guard let presenter = self.bridge?.viewController else {
@@ -223,6 +239,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             // The geo view runs its own ARKit session, and ARKit runs one at a time (openGeoView refuses the other way).
             guard self.geoView == nil else {
                 call.reject("Close the geo view before starting a scan: ARKit runs one session at a time.")
+                return
+            }
+            guard self.splatSolve == nil else {
+                call.reject("Close the splat capture before starting a scan: ARKit runs one session at a time.")
                 return
             }
             if self.arView != nil {

@@ -41,6 +41,39 @@ export interface NativeARCapabilities {
    * frame's lens, exposure and motion blur (the iOS plugin). Absent on Android, which ignores them.
    */
   keyframeJpeg?: boolean
+  /**
+   * True when this phone can capture and train a Gaussian splat on itself (openSplatSolve): the iOS app on an A14 chip or
+   * newer. Absent on Android.
+   */
+  splatSolve?: boolean
+}
+
+/**
+ * A splat the iOS app made on this phone (mobile/ios/SplatKit, SplatRecord), as ScanAR.listSplats() returns it. The files
+ * stay on the phone; load them with Capacitor.convertFileSrc. The paths can change when iOS moves the app's container, so
+ * ask again rather than keeping them.
+ */
+export interface NativeSplat {
+  /** One folder name under Documents/splats, for example "splat-20261129-081500". */
+  id: string
+  /** ISO 8601. */
+  createdAt: string
+  /** The splats as SPZ, Y up: what the editor loads. */
+  spzPath: string
+  /** The splats as a standard 3DGS PLY in the usual 3DGS axes (Y down). */
+  plyPath: string
+  /** Rows in the files, background splats included. */
+  gaussianCount: number
+  backgroundSplatCount: number
+  frameCount: number
+  iterations: number
+  durationSeconds: number
+  /** Bytes the splat's files take on the phone. */
+  sizeBytes: number
+  /** The foreground's centre and radius, and a position that saw it, in the SPZ's coordinates (metres, Y up). */
+  center: number[]
+  radius: number
+  viewFrom?: number[]
 }
 
 /** A rectangle in CSS pixels, relative to the WebView. */
@@ -246,6 +279,18 @@ export interface ScanARPlugin {
   openGeoView?(options: { places: Array<{ name: string; lat: number; lng: number }> }): Promise<{ shown: number }>
   /** Closes the geo view if it is open. iOS only, like openGeoView. */
   closeGeoView?(): Promise<void>
+  /**
+   * Opens the full-screen splat solve: guided capture and 3D Gaussian splat training on this phone (mobile/ios/SplatKit).
+   * iOS only (capabilities().splatSolve), and refused while a scan session or the geo view runs, because ARKit runs one
+   * session at a time. Resolves once it is shown; `splatSolveClosed` says when it closes.
+   */
+  openSplatSolve?(): Promise<void>
+  /** Closes the splat solve if it is open; a solve it was running keeps its captured frames. iOS only. */
+  closeSplatSolve?(): Promise<void>
+  /** The splats on this phone, newest first. iOS only. */
+  listSplats?(): Promise<{ splats: NativeSplat[] }>
+  /** Opens the system share sheet with one splat's PLY and SPZ. iOS only. */
+  shareSplat?(options: { id: string }): Promise<void>
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
@@ -255,6 +300,11 @@ export interface ScanARPlugin {
   addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>
   /** The geo view closed, by its Close button or by closeGeoView. iOS only, like openGeoView. */
   addListener(event: 'geoViewClosed', listener: () => void): Promise<NativeListenerHandle>
+  /**
+   * The splat solve closed. `splatId` is the splat to show, when the person made or picked one. iOS only. Kept until a
+   * listener takes it, so a reload of the page during a long solve does not lose it.
+   */
+  addListener(event: 'splatSolveClosed', listener: (e: { splatId?: string }) => void): Promise<NativeListenerHandle>
 }
 
 /** The ScanAR plugin, or null outside the native shell or when the shell has not registered it. */

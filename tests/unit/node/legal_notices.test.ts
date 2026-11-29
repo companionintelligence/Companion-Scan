@@ -14,10 +14,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_NOTICE, ARCORE_NOTICE, XR_ENGINE_NOTICE, legalSections, openLegalNotices } from '../../../src/ui/legal-notices.ts'
+import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, XR_ENGINE_NOTICE, legalSections, openLegalNotices } from '../../../src/ui/legal-notices.ts'
 import { engineInBundle } from '../../../src/ar/engine-state.ts'
 import { buildForcedRuntime } from '../../../src/ar/runtime-select.ts'
-import { ARCORE_NOTICE as NOTICES_FILE_ARCORE_NOTICE } from '../../../scripts/native/third-party-notices.mjs'
+import { ARCORE_NOTICE as NOTICES_FILE_ARCORE_NOTICE, IOS_NOTICES_NAME } from '../../../scripts/native/third-party-notices.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -234,6 +234,15 @@ test('the two flags override what the shell says, in both directions', () => {
   assert.deepEqual(blocks(draw('browser', true, true)).map(headingOf), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY])
   assert.deepEqual(blocks(draw('android', false, false)).map(headingOf), [APP_NOTICE.name, THIRD_PARTY])
   assert.deepEqual(blocks(draw('tauri', true)).map(headingOf), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'one flag given: the other still follows the shell')
+})
+
+test('the iOS app alone also shows the licences of its splat solve, from the file the mobile build writes', () => {
+  const buttons = (shell: DialogShell) => draw(shell).all().filter((el) => el.tag === 'button').map((el) => el.textContent)
+  const splat = 'Show the licences of the splat solve'
+  assert.ok(buttons('ios').includes(splat))
+  for (const shell of ['android', 'tauri', 'browser'] as const) assert.ok(!buttons(shell).includes(splat), shell)
+  assert.equal(IOS_NOTICES_FILE, `/${IOS_NOTICES_NAME}`)
+  assert.match(read('scripts/native/build-web.mjs'), /if \(shell === 'mobile'\) writeFileSync\(join\(outDir, IOS_NOTICES_NAME\)/)
 })
 
 test('nothing in the drawn dialog, buttons included, calls the software it lists open source', () => {

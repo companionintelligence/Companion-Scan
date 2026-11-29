@@ -1,0 +1,39 @@
+SplatKit
+
+Sources/Trainer and Sources/Capture are from Splatelier (https://github.com/shuta-ochiai/Splatelier),
+Copyright 2026 Splatelier contributors, licensed under the Apache License, Version 2.0 (LICENSE),
+with the changes listed in VENDORED.md.
+
+Sources/SplatSolve is Companion Scan's own code, under the repository's license (PolyForm
+Noncommercial License 1.0.0). The files in it that carry an Apache-2.0 header are adapted from
+Splatelier's app and stay under the Apache License, Version 2.0.
+
+The vendored code ports or follows these projects:
+
+  rahul-goel/fused-ssim           MIT           the SSIM kernels (Licenses/fused-ssim.txt)
+  cvg/FlexGlue                    MIT           the correspondence head (Licenses/FlexGlue.txt)
+  playcanvas/splat-transform      MIT           export layouts and quantization (Licenses/splat-transform.txt)
+  nerfstudio-project/gsplat       Apache-2.0    rasterizer, projection and SH math, densification, colour correction
+  KevinXu02/splatfacto-w          Apache-2.0    the directional SH background and alpha mask
+  harry7557558/vksplat            Apache-2.0    the tile and depth sort key, tile coverage
+  fixstars/libSGM                 Apache-2.0    SIMD-group splitting of SGM and its penalty ratio
+  nv-tlabs/ppisp                  Apache-2.0    per-frame exposure and white balance gains
+  colmap/colmap                   BSD-3-Clause  the radial distortion model and binary format (Licenses/colmap.txt)
+
+The Metal kernels in Sources/Trainer/Resources/Slang are generated from Splatelier's Slang sources by
+the Slang compiler (https://github.com/shader-slang/slang).
+
+The built app also contains, through the Swift packages:
+
+  mlx-swift, MLX, MLX C           MIT           Licenses/mlx-swift.txt, mlx.txt, mlx-c.txt
+  {fmt}                           MIT           Licenses/fmt.txt
+  JSON for Modern C++             MIT           Licenses/nlohmann-json.txt
+  metal-cpp                       Apache-2.0    Licenses/metal-cpp.txt
+  PocketFFT                       BSD-3-Clause  Licenses/pocketfft.txt
+  Swift Numerics                  Apache-2.0    Licenses/swift-numerics.txt
+  spz-swift (port of Niantic spz) MIT           Licenses/spz-swift.txt
+
+No model weights are included, and nothing under the DINOv3 License.
+
+The app lists these under Legal notices (THIRD-PARTY-NOTICES-IOS.txt, made by
+scripts/native/third-party-notices.mjs).

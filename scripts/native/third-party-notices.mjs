@@ -9,6 +9,8 @@
  *
  * scripts/native/build-web.mjs runs the first form for every shell build and puts the result in
  * the bundle (THIRD-PARTY-NOTICES.txt beside index.html), so each app carries its own notices.
+ * A mobile build also writes THIRD-PARTY-NOTICES-IOS.txt (iosNotices): the code the iOS app alone
+ * compiles in for its on-device splat solve, from mobile/ios/SplatKit and its Package.resolved.
  * The release workflow merges the JSON of every build into the release asset. The last form is the
  * Quest app's (meta/), which has no web bundle: run it after the app's build, and it writes the
  * notices to meta/build/third-party-notices/ (or <folder>) for a release to attach beside the APK.
@@ -796,12 +798,73 @@ export function writeQuestNotices(outDir = QUEST_NOTICES_DIR, options = {}) {
   return notices
 }
 
+/** The Swift package with the iOS app's on-device splat solve. */
+export const SPLATKIT_DIR = join(ROOT, 'mobile', 'ios', 'SplatKit')
+
+/** The notices file of the iOS app's splat solve, in the mobile bundle beside THIRD-PARTY-NOTICES.txt. */
+export const IOS_NOTICES_NAME = 'THIRD-PARTY-NOTICES-IOS.txt'
+
+const UPSTREAM_SPLATELIER = '0.6.0 (commit 93e26aa)'
+
+/**
+ * What the iOS app's splat solve compiles in. `pin` names a package of SplatKit/Package.resolved, whose version it takes;
+ * the others are bundled inside a package or vendored. `file` is the text in mobile/ios/SplatKit (Licenses/, or LICENSE,
+ * the Apache License 2.0). mobile/ios/SplatKit/NOTICE says the same.
+ */
+export const IOS_COMPONENTS = [
+  { name: 'Splatelier (the trainer and capture, in mobile/ios/SplatKit)', version: UPSTREAM_SPLATELIER, licence: 'Apache-2.0', source: 'https://github.com/shuta-ochiai/Splatelier', file: 'LICENSE',
+    note: 'Changed files are listed in mobile/ios/SplatKit/VENDORED.md.' },
+  { name: 'FlexGlue (correspondence head, ported)', licence: 'MIT', source: 'https://github.com/cvg/FlexGlue', file: 'Licenses/FlexGlue.txt', note: 'No FlexGlue or DINOv3 model weights are included.' },
+  { name: 'fused-ssim (SSIM kernels, followed)', licence: 'MIT', source: 'https://github.com/rahul-goel/fused-ssim', file: 'Licenses/fused-ssim.txt' },
+  { name: 'splat-transform (export layouts, followed)', licence: 'MIT', source: 'https://github.com/playcanvas/splat-transform', file: 'Licenses/splat-transform.txt' },
+  { name: 'gsplat (rasterizer and training math, followed)', licence: 'Apache-2.0', source: 'https://github.com/nerfstudio-project/gsplat', file: 'LICENSE' },
+  { name: 'splatfacto-w (background model, followed)', licence: 'Apache-2.0', source: 'https://github.com/KevinXu02/splatfacto-w', file: 'LICENSE' },
+  { name: 'VkSplat (tile sort, followed)', licence: 'Apache-2.0', source: 'https://github.com/harry7557558/vksplat', file: 'LICENSE' },
+  { name: 'libSGM (semi-global matching, followed)', licence: 'Apache-2.0', source: 'https://github.com/fixstars/libSGM', file: 'LICENSE' },
+  { name: 'PPISP (per-frame gains, followed)', licence: 'Apache-2.0', source: 'https://github.com/nv-tlabs/ppisp', file: 'LICENSE' },
+  { name: 'COLMAP (radial distortion model and binary format, followed)', licence: 'BSD-3-Clause', source: 'https://github.com/colmap/colmap', file: 'Licenses/colmap.txt' },
+  { name: 'mlx-swift', pin: 'mlx-swift', licence: 'MIT', source: 'https://github.com/ml-explore/mlx-swift', file: 'Licenses/mlx-swift.txt' },
+  { name: 'MLX (in mlx-swift)', licence: 'MIT', source: 'https://github.com/ml-explore/mlx', file: 'Licenses/mlx.txt' },
+  { name: 'MLX C (in mlx-swift)', licence: 'MIT', source: 'https://github.com/ml-explore/mlx-c', file: 'Licenses/mlx-c.txt' },
+  { name: '{fmt} (in mlx-swift)', licence: 'MIT', source: 'https://github.com/fmtlib/fmt', file: 'Licenses/fmt.txt' },
+  { name: 'JSON for Modern C++ (in mlx-swift)', licence: 'MIT', source: 'https://github.com/nlohmann/json', file: 'Licenses/nlohmann-json.txt' },
+  { name: 'metal-cpp (in mlx-swift)', licence: 'Apache-2.0', source: 'https://developer.apple.com/metal/cpp/', file: 'Licenses/metal-cpp.txt' },
+  { name: 'PocketFFT (in MLX)', licence: 'BSD-3-Clause', source: 'https://github.com/mreineck/pocketfft', file: 'Licenses/pocketfft.txt' },
+  { name: 'Swift Numerics', pin: 'swift-numerics', licence: 'Apache-2.0', source: 'https://github.com/apple/swift-numerics', file: 'Licenses/swift-numerics.txt' },
+  { name: 'spz-swift (port of Niantic spz)', pin: 'spz-swift', licence: 'MIT', source: 'https://github.com/scier/spz-swift', file: 'Licenses/spz-swift.txt' },
+]
+
+/**
+ * The notices of the iOS app's splat solve. Stops when SplatKit/Package.resolved pins a package IOS_COMPONENTS does not
+ * name, so a new dependency cannot ship without its licence.
+ */
+export function iosNotices({ resolved = readJson(join(SPLATKIT_DIR, 'Package.resolved')) } = {}) {
+  const pins = new Map(resolved.pins.map((pin) => [pin.identity, pin.state.version ?? pin.state.revision]))
+  const unknown = [...pins.keys()].filter((identity) => !IOS_COMPONENTS.some((c) => c.pin === identity))
+  if (unknown.length) {
+    throw new Error(`mobile/ios/SplatKit/Package.resolved pins ${unknown.join(', ')}, which IOS_COMPONENTS in `
+      + 'scripts/native/third-party-notices.mjs does not name. Check its licence, add its text to mobile/ios/SplatKit/Licenses and an entry here.')
+  }
+  const notices = new Notices('iOS app, on-device splat solve')
+  for (const component of IOS_COMPONENTS) {
+    const version = component.pin ? pins.get(component.pin) : component.version
+    if (component.pin && !version) throw new Error(`${component.pin} is not pinned in mobile/ios/SplatKit/Package.resolved`)
+    const text = readFileSync(join(SPLATKIT_DIR, component.file), 'utf8').replace(/\r\n/g, '\n').trim()
+    notices.add({ group: 'ios', name: component.name, version, licence: component.licence, source: component.source, note: component.note }, [text])
+  }
+  const json = notices.toJSON()
+  const bare = componentsWithoutText(json)
+  if (bare.length) throw new Error(`no licence text for: ${bare.join('; ')}`)
+  return json
+}
+
 const GROUPS = [
   ['vendored', 'Components no package manager lists'],
   ['npm', 'npm packages in the web bundle (from package-lock.json)'],
   ['android', 'Android runtime and libraries (from mobile/package-lock.json and mobile/android/app/gradle.lockfile)'],
   ['rust', 'Rust crates linked into the desktop app (from desktop/src-tauri/Cargo.lock)'],
   ['quest', 'Libraries in the Quest app (from meta/app/gradle.lockfile)'],
+  ['ios', 'Code in the iOS app only (from mobile/ios/SplatKit and its Package.resolved)'],
 ]
 
 /** The notices as the text file each bundle and each release carries. `product` is the app its first line names. */

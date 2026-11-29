@@ -35,10 +35,15 @@ is [mobile/README.md](../../mobile/README.md).
   `notAvailable`. When it ends, a session for a named Place relocalizes into the Place's map, so
   the scan stays in the Place's coordinates; any other session restarts at once in a new frame
   (`sessionShouldAttemptRelocalization`, since wave 14).
-- The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 16.4 or later, portrait only,
-  and its `Info.plist` requires `arkit`, so a phone without ARKit cannot install it.
-  Sign-in runs in the system browser sheet and comes back on
+- The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
+  solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
+  cannot install it. Sign-in runs in the system browser sheet and comes back on
   `com.companionintelligence.scan://auth`.
+- **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
+  "Make a splat on this iPhone" on the start screen captures with ARKit and trains a 3D Gaussian
+  splat on the phone's GPU (iPhone 12 or later), with nothing uploaded. The editor shows it, and the
+  share sheet takes the PLY and SPZ out. The capture and trainer are Splatelier's, vendored.
+  Compiled; not run on a device.
 - **RealityKit: compiled, not run on a device.** Since 2026-11-23 the native view is RealityKit's
   `ARView` in camera mode `.ar`, and the plugin still configures and runs the session itself. Hit
   samples are ARKit raycasts through the view. The JavaScript contract did not change. Until then
@@ -70,6 +75,10 @@ is [mobile/README.md](../../mobile/README.md).
 - **Sign-in: on the simulator only.** The full round trip, the status row after a restart and the
   return from the sheet ran on the iOS simulator against a local stand-in for the Portal, not the
   real one ([mobile/README.md](../../mobile/README.md#companion-account-sign-in)).
+- **Splat solve: compiled, not run on a phone.** On 2026-11-29 the app with the splat solve compiled
+  for devices and the Simulator, unsigned, with Xcode 27.2; no CI run has built it. A solve of a
+  synthetic capture ran on a Mac's GPU
+  ([mobile/README.md](../../mobile/README.md#splats-on-the-iphone)).
 - **Releases: none.** iOS is not built for release, and nothing goes to the App Store or
   TestFlight from this repository.
 
@@ -78,16 +87,19 @@ is [mobile/README.md](../../mobile/README.md).
 | What | Where |
 |---|---|
 | Shell config | `mobile/capacitor.config.ts` (`appId` `com.companionintelligence.scan`) |
-| Xcode project | `mobile/ios/App/App.xcodeproj`, with the local Swift package `mobile/ios/App/CapApp-SPM` |
-| Bridge and plugin | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift` |
-| Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted, no collected data types) |
-| Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts` |
+| Xcode project | `mobile/ios/App/App.xcodeproj`, with the local Swift packages `mobile/ios/App/CapApp-SPM` and `mobile/ios/SplatKit` |
+| Bridge and plugin | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift` |
+| Entitlements | `mobile/ios/App/App/App.entitlements` (increased memory limit, for the splat solve) |
+| Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted, no collected data types; the required-reason APIs of the splat solve) |
+| Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
 | Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. `src/ui/queue-notice.ts` words its notices. Not run on a device |
 | Not used | `ArSessionPlugin.swift` is in the tree, unregistered, and not in the Xcode target ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#ar-in-the-shells)) |
 
 ## Build
 
-On a Mac with Xcode. From `mobile/`, after `npm ci` in the repo root:
+On a Mac with Xcode: a Swift 6.3 toolchain and the Metal Toolchain component
+(`xcodebuild -downloadComponent MetalToolchain`), which the splat solve's MLX kernels need. From
+`mobile/`, after `npm ci` in the repo root:
 
 ```bash
 npm ci
@@ -121,9 +133,10 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
   using the web runtime:` means it fell back to 8th Wall.
-- Without a device: `npm run test:native-ar` (the web side against a fake plugin), and
-  `npm run device:preflight`, which checks the iOS manifest, the permission keys and the Swift
-  syntax.
+- Without a device: `npm run test:native-ar` and `npm run test:splat-solve` (the web side against a
+  fake plugin), and `npm run device:preflight`, which checks the iOS manifest, the permission keys
+  and the Swift syntax. The splat solve's own tests run on a Mac
+  ([VENDORED.md](../../mobile/ios/SplatKit/VENDORED.md)).
 
 ## Known gaps
 
@@ -131,6 +144,8 @@ From [mobile/README.md](../../mobile/README.md#not-done):
 
 - `ScanAR` on a device: a development-signed build exists, and Checklist D has not run on it.
   A distribution build for TestFlight has not been made.
+- The splat solve has not run on a phone, and no build with its memory entitlement has been signed.
+  No server route stores a splat, so it stays on the phone unless the person shares it.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by

@@ -2646,6 +2646,51 @@
           font-size: 16px !important;
         }
       }
+
+      /* A splat made on this phone: the splat alone, with its own bar (src/viewer/solved-splat.ts). */
+      body.solved-splat :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab,
+        #viewer-placeholder, #hud-info, #world-hud, #inspector-panel, #hud-controls) {
+        display: none !important;
+      }
+      #solved-splat-bar {
+        position: absolute;
+        left: max(10px, env(safe-area-inset-left));
+        right: max(10px, env(safe-area-inset-right));
+        bottom: max(10px, env(safe-area-inset-bottom));
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px;
+        border: 1px solid var(--ci-line);
+        border-radius: 14px;
+        background: rgba(4,22,32,0.88);
+      }
+      #solved-splat-bar[hidden] { display: none; }
+      #solved-splat-back, #solved-splat-share {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid var(--ci-line);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--ci-paper);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      #solved-splat-share[hidden] { display: none; }
+      #solved-splat-status {
+        flex: 1;
+        min-width: 0;
+        color: var(--ci-paper);
+        font-size: 12px;
+        line-height: 1.4;
+      }
     </style>
   </head>
   <body>
@@ -3455,6 +3500,13 @@
           <div id="loading-overlay">
             <div class="spinner"></div>
             <span id="loading-text">Loading scan…</span>
+          </div>
+
+          <!-- A splat made on this phone by the iOS app (/viewer.html?solvedSplat=…, src/viewer/solved-splat.ts). -->
+          <div id="solved-splat-bar" role="group" aria-label="Splat on this iPhone" hidden>
+            <a id="solved-splat-back" href="/">Back to Scan</a>
+            <div id="solved-splat-status" role="status" aria-live="polite"></div>
+            <button type="button" id="solved-splat-share" hidden>Share…</button>
           </div>
         </div>
       </div>
