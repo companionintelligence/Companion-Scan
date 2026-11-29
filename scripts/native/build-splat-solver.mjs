@@ -80,9 +80,10 @@ export function buildSplatSolver() {
   mkdirSync(OUT_DIR, { recursive: true })
   for (const name of [SOLVER, ...RESOURCE_BUNDLES]) cpSync(join(products, name), join(OUT_DIR, name), { recursive: true })
   const solver = join(OUT_DIR, SOLVER)
-  // Local symbols are most of the binary and nothing needs them; stripping breaks the linker's signature, so sign again.
+  // Local symbols are nothing the command needs; stripping breaks the linker's signature, so sign again: ad-hoc, with the
+  // hardened runtime, as Tauri signs the app it goes into.
   run('strip', ['-x', solver])
-  run('codesign', ['--force', '--sign', '-', '--timestamp=none', solver])
+  run('codesign', ['--force', '--sign', '-', '--options', 'runtime', '--timestamp=none', solver])
   chmodSync(solver, 0o755)
   // Exit 3 is a machine that cannot solve (a CI runner's virtual GPU): the build still stands.
   const check = spawnSync(solver, ['--check'], { encoding: 'utf8' })
