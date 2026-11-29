@@ -15,10 +15,19 @@
  * reply describes it (F-07, the rule /infer in main.ts states for its own log line). The mock engine logs its palette
  * labels, which describe the synthetic test images it exists for. The ONNX driver's own log line is in
  * src/inference/lfm-driver.ts.
+ *
+ * Two kinds of request (`InferRequest.mode`):
+ * - `detect` (the default): up to 8 objects in a capture frame, each with its box and, from the Ollama and mock engines,
+ *   the `attributes` the prompt asks for (name, colours, materials, estimated dimensions and mass).
+ * - `describe`: one object that fills the image (an object's thumbnail), as one detection with bbox [0, 0, 1, 1] and
+ *   Memory's full ThingVisionListener attributes. `label` is what it is already called. Only the Ollama and mock
+ *   engines can describe; the others throw DescribeUnsupportedError, which /infer answers with 501.
+ * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
  */
-import { SPATIAL_DETECTION_PROMPT, parseDetections } from './prompt.ts'
-import type { RawDetection } from './prompt.ts'
-import { classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
+import { SPATIAL_DETECTION_PROMPT, describePrompt, parseDescription, parseDetections } from './prompt.ts'
+import type { RawDetection, RawObjectFacts } from './prompt.ts'
+import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
+import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
 import { DEFAULT_MODEL_TAG } from '../src/shared/model-catalog.ts'
 import { normalizeOllamaHost } from '../src/shared/ollama-host.ts'
 import { resolveOllamaModel } from '../src/shared/ollama-model.ts'
@@ -37,11 +46,103 @@ export type { RawDetection }
 // own Jimp/onnxruntime-node imports live behind the driver port (see load()).
 let JimpClass: any = null
 
+/** What one /infer request asks: objects in a frame (`detect`), or one object in full (`describe`). */
+export type InferRequestMode = 'detect' | 'describe'
+
+export interface InferRequest {
+  mode?: InferRequestMode
+  /** For `describe`: what the object is already called, a hint the model may correct. Never logged. */
+  label?: string
+}
+
+/** Longest `label` field /infer takes. describePrompt() uses at most 60 characters of it. */
+export const MAX_INFER_LABEL_CHARS = 200
+
+/**
+ * The request a POST /infer form carries besides its image: `mode` (`detect`, the default, or `describe`) and, for
+ * describe, `label`. A field that is a file, an unknown mode or an overlong label is refused with the reason.
+ */
+export function inferRequestFrom(mode: unknown, label: unknown): { ok: true; request: InferRequest } | { ok: false; error: string } {
+  if (mode !== null && mode !== undefined && typeof mode !== 'string') return { ok: false, error: 'mode must be text: detect or describe' }
+  const wanted = typeof mode === 'string' ? mode.trim().toLowerCase() : ''
+  if (wanted !== '' && wanted !== 'detect' && wanted !== 'describe') {
+    return { ok: false, error: 'mode must be detect or describe' }
+  }
+  if (label !== null && label !== undefined && typeof label !== 'string') return { ok: false, error: 'label must be text' }
+  if (typeof label === 'string' && label.length > MAX_INFER_LABEL_CHARS) {
+    return { ok: false, error: `label must be at most ${MAX_INFER_LABEL_CHARS} characters` }
+  }
+  const request: InferRequest = { mode: wanted === 'describe' ? 'describe' : 'detect' }
+  if (typeof label === 'string' && label.trim() !== '') request.label = label
+  return { ok: true, request }
+}
+
+/** What a describe request to an engine that can only find boxes is told: a fixed sentence naming the engine mode. */
+export function describeUnsupportedText(engineMode: InferenceMode): string {
+  return `This server's detector (${engineMode}) finds objects but cannot describe one. Describing needs INFERENCE_MODE=ollama.`
+}
+
+/** Thrown for a `describe` request to an engine that can only find boxes. /infer answers 501 with describeUnsupportedText. */
+export class DescribeUnsupportedError extends Error {
+  readonly engineMode: InferenceMode
+
+  constructor(engineMode: InferenceMode) {
+    super(describeUnsupportedText(engineMode))
+    this.name = 'DescribeUnsupportedError'
+    this.engineMode = engineMode
+  }
+}
+
 // Qwen3.5 is a thinking model, and Ollama turns reasoning on by default. The reasoning
 // tokens used the output budget: 1,200+ of them before the 55 s timeout, or an empty
-// answer under a cap. `think: false` returns the JSON directly, in about 3 s. The cap
-// stays as a backstop; a normal reply for the 8-object prompt is ~200 tokens.
-const OLLAMA_NUM_PREDICT = 640
+// answer under a cap. `think: false` returns the JSON directly, in about 3 s, where the
+// build honours it; a Qwen3 build that does not is asked with its reasoning closed
+// (QWEN3_NO_THINK_PREFILL below). The cap stays as a backstop. It was 640 when a reply
+// was ~200 tokens for 8 objects; with each object's attributes a full 8-object reply is
+// several times that (qwen3-vl writes every digit of a box as its own token; 326 tokens
+// for the 3-object test frame), and a reply that hits the cap loses the objects past it.
+// OLLAMA_NUM_PREDICT overrides it.
+export const DEFAULT_NUM_PREDICT = 2048
+const MAX_NUM_PREDICT = 16384
+
+/**
+ * OLLAMA_NUM_PREDICT, read the way OLLAMA_NUM_CTX is: unset or blank is the default, anything that is not a whole
+ * number above 0 is ignored with a warning, and a value past MAX_NUM_PREDICT is clamped to it.
+ */
+export function numPredictFrom(raw: string | undefined): number {
+  if (raw == null || raw.trim() === '') return DEFAULT_NUM_PREDICT
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n <= 0) {
+    console.warn(`[engine] Ignoring invalid OLLAMA_NUM_PREDICT "${raw}" — using ${DEFAULT_NUM_PREDICT}`)
+    return DEFAULT_NUM_PREDICT
+  }
+  if (n > MAX_NUM_PREDICT) {
+    console.warn(`[engine] OLLAMA_NUM_PREDICT ${n} exceeds the ${MAX_NUM_PREDICT} cap — clamping.`)
+    return MAX_NUM_PREDICT
+  }
+  return n
+}
+
+/** How long one Ollama call may take before it is abandoned. Below /infer's own 60 s cap (INFER_TIMEOUT_MS in main.ts). */
+export const OLLAMA_TIMEOUT_MS = 55_000
+
+/**
+ * The start of a Qwen3 answer with its reasoning already closed: what Qwen3's own chat template writes when thinking is
+ * off. Ollama 0.40 runs qwen3-vl:4b as a thinking build that ignores `think: false` (measured on the test PC, 2026-11-28:
+ * 2,700 to 3,900 tokens of reasoning before the JSON, so every reply under the old 640-token cap came back empty). With
+ * this prefilled as the assistant's turn the same request answers at once: 326 tokens and about 3 s for the test frame.
+ */
+export const QWEN3_NO_THINK_PREFILL = '<think>\n\n</think>\n\n'
+
+/**
+ * Whether a model is of the Qwen3 family (qwen3-vl, qwen3.5, qwen3.8 and their builds), by its tag or by the family
+ * Ollama reports for it ("qwen3vl", "qwen35"). Those are asked through /api/chat with QWEN3_NO_THINK_PREFILL; every
+ * other model through /api/generate with `think: false`, as before.
+ */
+export function isQwen3Model(name: string, family?: string | null): boolean {
+  const base = name.trim().toLowerCase().split('/').pop() ?? ''
+  return base.startsWith('qwen3') || (typeof family === 'string' && family.trim().toLowerCase().startsWith('qwen3'))
+}
 
 // Ollama otherwise uses the model's full context window (262144 for qwen3-vl:4b),
 // which reserves ~44 GB of KV cache, overflows a 24 GB GPU and forces a 50/50
@@ -138,6 +239,49 @@ export function describeMockBlob(
   return colour ? `${size} ${colour} ${label}, ${place}` : `${size} ${label}, ${place}`
 }
 
+/**
+ * The mock engine's facts for each palette label: typical materials, sizes, weights and prices of the furniture the
+ * synthetic rooms paint. Not measurements, and not read from the image: the mock exists so that the tests and the
+ * mock stage carry attributes through the whole facts path (normalised, merged, exported, pushed) with values that are
+ * the same on every run. A label with no entry gets only what the blob itself shows: its name and colour.
+ */
+const MOCK_FACTS: Readonly<Record<string, { materials: string[]; dimensions: string; mass: string; value: string }>> = {
+  chair: { materials: ['fabric', 'metal'], dimensions: '55 x 55 x 90 cm', mass: '7 kg', value: '80 USD' },
+  sofa: { materials: ['fabric', 'wood'], dimensions: '200 x 90 x 85 cm', mass: '45 kg', value: '600 USD' },
+  bed: { materials: ['wood', 'fabric'], dimensions: '200 x 160 x 50 cm', mass: '60 kg', value: '500 USD' },
+  table: { materials: ['wood'], dimensions: '120 x 80 x 75 cm', mass: '25 kg', value: '200 USD' },
+  lamp: { materials: ['metal'], dimensions: '30 x 30 x 150 cm', mass: '4 kg', value: '60 USD' },
+  plant: { materials: ['ceramic', 'soil'], dimensions: '40 x 40 x 80 cm', mass: '6 kg', value: '40 USD' },
+  tv: { materials: ['plastic', 'glass'], dimensions: '120 x 8 x 70 cm', mass: '15 kg', value: '400 USD' },
+  shelf: { materials: ['wood'], dimensions: '80 x 30 x 180 cm', mass: '30 kg', value: '120 USD' },
+}
+
+/**
+ * Attributes for one mock detection, in the shape the vision prompt asks for: a name and colour from the palette
+ * entry the blob matched, and the label's fixed MOCK_FACTS. `full` (a describe request) adds what the describe prompt
+ * asks for beyond those: the colour as hex, a category, a condition and a value.
+ */
+export function mockAttributes(label: string, full = false): RawObjectFacts {
+  const colour = paletteColorNameFor(label)
+  const facts = MOCK_FACTS[label]
+  const out: RawObjectFacts = { name: colour ? `${colour} ${label}` : label }
+  if (colour) out.colors = [colour]
+  if (facts) {
+    out.materials = [...facts.materials]
+    out.dimensions = facts.dimensions
+    out.mass = facts.mass
+  }
+  if (full) {
+    const rgb = CV_PALETTE.find((p) => p.label === label)?.rgb
+    if (rgb) out.colorHex = `#${rgb.map((c) => c.toString(16).padStart(2, '0')).join('')}`
+    const category = defaultCategoryForTag(label)
+    if (category) out.category = category
+    out.condition = 'good'
+    if (facts) out.estimatedValue = facts.value
+  }
+  return out
+}
+
 export class InferenceEngine {
   /**
    * Which model is actually in use, for /health and logs.
@@ -165,6 +309,8 @@ export class InferenceEngine {
   // Ollama configuration
   private ollamaUrl: string
   private ollamaModel: string
+  /** The family Ollama reported for the model in use, from /api/tags at load. */
+  private ollamaFamily: string | null = null
 
   // ONNX sessions
   private driverPort: LfmPort | null = null
@@ -176,6 +322,8 @@ export class InferenceEngine {
   private gdinoProblem: string | null = null
   private gdinoModel: string | null = null
   private readonly fetchImpl: typeof fetch
+  /** Most tokens one Ollama reply may take (OLLAMA_NUM_PREDICT). */
+  readonly numPredict: number
 
   /** `env` and `fetch` are for tests; the server reads its own environment and the global fetch. */
   constructor(options: { env?: (name: string) => string | undefined; fetch?: typeof fetch } = {}) {
@@ -184,6 +332,7 @@ export class InferenceEngine {
     this._mode = inferenceModeFrom(env('INFERENCE_MODE'))
     this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
     this.ollamaModel = env('OLLAMA_MODEL') ?? DEFAULT_MODEL_TAG
+    this.numPredict = numPredictFrom(env('OLLAMA_NUM_PREDICT'))
     if (this._mode === 'grounding-dino') {
       const { config, problem } = groundingDinoConfigFromEnv(env)
       this.gdinoConfig = config
@@ -221,11 +370,13 @@ export class InferenceEngine {
       // inside it would be misattributed to the network — the same defect this
       // pass fixed in the AR start handler.
       let installed: string[]
+      const families = new Map<string, string | null>()
       try {
-        const res = await fetch(`${this.ollamaUrl}/api/tags`)
+        const res = await this.fetchImpl(`${this.ollamaUrl}/api/tags`)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json() as { models: Array<{ name: string }> }
+        const data = await res.json() as { models: Array<{ name: string; details?: { family?: unknown } }> }
         installed = data.models.map(m => m.name)
+        for (const m of data.models) families.set(m.name, typeof m.details?.family === 'string' ? m.details.family : null)
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         console.error(`[engine] Failed to connect to Ollama:`, message)
@@ -250,7 +401,11 @@ export class InferenceEngine {
         )
       }
       this.ollamaModel = choice.model
-      console.log(`[engine] Ollama connected. Target model: ${this.ollamaModel}`)
+      this.ollamaFamily = families.get(choice.model) ?? null
+      console.log(
+        `[engine] Ollama connected. Target model: ${this.ollamaModel}` +
+          (isQwen3Model(this.ollamaModel, this.ollamaFamily) ? ' (Qwen3: asked with its reasoning closed)' : ''),
+      )
       return
     }
 
@@ -305,12 +460,25 @@ export class InferenceEngine {
     console.log('[engine] Local ONNX sessions loaded successfully')
   }
 
-  async infer(imageBytes: Uint8Array): Promise<RawDetection[]> {
+  /**
+   * Detections for one image. `request.mode` `describe` answers one detection covering the whole image, with its full
+   * attributes (or none when the reply held nothing usable), and throws DescribeUnsupportedError on an engine that
+   * cannot describe.
+   */
+  async infer(imageBytes: Uint8Array, request: InferRequest = {}): Promise<RawDetection[]> {
     const started = Date.now()
-    const detections = await this._inferDispatch(imageBytes)
+    const detections = request.mode === 'describe'
+      ? await this._describeDispatch(imageBytes, request.label)
+      : await this._inferDispatch(imageBytes)
     this._lastInferMs = Date.now() - started
     this._lastInferAt = Date.now()
     return detections
+  }
+
+  private _describeDispatch(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
+    if (this._mode === 'mock') return this._describeMock(imageBytes, label)
+    if (this._mode === 'ollama') return this._describeOllama(imageBytes, label)
+    return Promise.reject(new DescribeUnsupportedError(this._mode))
   }
 
   private _inferDispatch(imageBytes: Uint8Array): Promise<RawDetection[]> {
@@ -338,6 +506,31 @@ export class InferenceEngine {
    * scripts/generate-cv-images.mjs and the xr8-mock camera feed.
    */
   private async _inferMock(imageBytes: Uint8Array): Promise<RawDetection[]> {
+    const detections = await this._mockBlobDetections(imageBytes)
+    // The five attributes the vision prompt asks for, from the blob's palette entry (mockAttributes).
+    return detections.map((det) => ({ ...det, attributes: mockAttributes(det.label) }))
+  }
+
+  /**
+   * Mock describe: the blob whose label the hint names, else the largest one, as one detection covering the whole
+   * image with the attributes the describe prompt asks for. No blob: nothing to describe, an empty answer.
+   */
+  private async _describeMock(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
+    const blobs = await this._mockBlobDetections(imageBytes)
+    if (blobs.length === 0) return []
+    const words = new Set((label ?? '').toLowerCase().split(/[^a-z]+/).filter(Boolean))
+    const blob = blobs.find((det) => words.has(det.label)) ?? blobs[0]!
+    return [{
+      label: blob.label,
+      bbox: [0, 0, 1, 1],
+      confidence: blob.confidence,
+      description: describeMockBlob(blob.label, blob.bbox),
+      attributes: mockAttributes(blob.label, true),
+    }]
+  }
+
+  /** The colour blobs of a frame as detections, largest first, without attributes. */
+  private async _mockBlobDetections(imageBytes: Uint8Array): Promise<RawDetection[]> {
     // Jimp dispatches on input type — a raw Uint8Array is treated as a URL
     const { Buffer } = await import('node:buffer')
     const image = await JimpClass.read(Buffer.from(imageBytes))
@@ -440,34 +633,72 @@ export class InferenceEngine {
   }
 
   private async _inferOllama(imageBytes: Uint8Array): Promise<RawDetection[]> {
-    const base64Image = arrayBufferToBase64(imageBytes)
+    const reply = await this._ollamaGenerate(SPATIAL_DETECTION_PROMPT, imageBytes, 'inference')
+    const detections = parseDetections(reply.text)
+    const withAttributes = detections.filter((det) => det.attributes !== undefined).length
+    // Counts and timing only. The reply describes what is in a private room (F-07).
+    console.log(
+      `[engine] Ollama inference finished in ${reply.seconds}s: ${detections.length} detection(s), ${withAttributes} with attributes, ` +
+        `from a ${reply.text.length}-character reply (${reply.tokens ?? '?'} tokens)`,
+    )
+    return detections
+  }
 
-    const payload = {
-      model: this.ollamaModel,
-      prompt: SPATIAL_DETECTION_PROMPT,
-      images: [base64Image],
-      stream: false,
-      think: false,
-      options: {
-        temperature: 0.1,
-        num_ctx: OLLAMA_NUM_CTX,
-        num_predict: OLLAMA_NUM_PREDICT,
+  private async _describeOllama(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
+    const reply = await this._ollamaGenerate(describePrompt(label), imageBytes, 'describe')
+    const described = parseDescription(reply.text, label)
+    // Counts and timing only, as for a capture: neither the reply nor the label hint is logged (F-07).
+    const attributeCount = described?.attributes ? Object.keys(described.attributes).length : 0
+    console.log(
+      `[engine] Ollama describe finished in ${reply.seconds}s: ${described ? `${attributeCount} attribute(s)` : 'no JSON object'} ` +
+        `from a ${reply.text.length}-character reply (${reply.tokens ?? '?'} tokens)`,
+    )
+    return described ? [described] : []
+  }
+
+  /**
+   * One Ollama call with one image, bounded by OLLAMA_TIMEOUT_MS. A Qwen3 model (isQwen3Model) is asked through
+   * /api/chat with its reasoning closed (QWEN3_NO_THINK_PREFILL as the start of its turn); any other through
+   * /api/generate with `think: false`. Returns the reply text, the seconds it took and the tokens it used (Ollama's
+   * eval_count). Logged, as counts: a reply that stopped at the num_predict cap (the parser keeps every object that was
+   * complete before the cut, and the ones after it are lost), and a reply that spent its tokens reasoning and gave no
+   * answer (a thinking build that ignores `think: false`).
+   */
+  private async _ollamaGenerate(
+    prompt: string,
+    imageBytes: Uint8Array,
+    what: 'inference' | 'describe',
+  ): Promise<{ text: string; seconds: string; tokens: number | null }> {
+    const image = arrayBufferToBase64(imageBytes)
+    const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: this.numPredict }
+    const closeReasoning = isQwen3Model(this.ollamaModel, this.ollamaFamily)
+    const route = closeReasoning ? '/api/chat' : '/api/generate'
+    const payload = closeReasoning
+      ? {
+        model: this.ollamaModel,
+        messages: [
+          { role: 'user', content: prompt, images: [image] },
+          { role: 'assistant', content: QWEN3_NO_THINK_PREFILL },
+        ],
+        stream: false,
+        think: false,
+        options,
       }
-    }
+      : { model: this.ollamaModel, prompt, images: [image], stream: false, think: false, options }
 
-    console.log(`[engine] Running Ollama inference (${this.ollamaModel})…`)
+    console.log(`[engine] Running Ollama ${what} (${this.ollamaModel})…`)
     const start = Date.now()
     let res: Response
     try {
-      res = await fetch(`${this.ollamaUrl}/api/generate`, {
+      res = await this.fetchImpl(`${this.ollamaUrl}${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(55_000),
+        signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS),
       })
     } catch (err) {
       if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new Error(`Ollama inference timed out after 55s (model: ${this.ollamaModel})`)
+        throw new Error(`Ollama ${what} timed out after ${OLLAMA_TIMEOUT_MS / 1000}s (model: ${this.ollamaModel})`)
       }
       throw err
     }
@@ -476,13 +707,29 @@ export class InferenceEngine {
       throw new Error(`Ollama API error: ${res.status} ${await res.text()}`)
     }
 
-    const data = await res.json() as { response: string }
-    const elapsed = ((Date.now() - start) / 1000).toFixed(2)
-    const detections = parseDetections(data.response)
-    // Counts and timing only. The reply describes what is in a private room (F-07).
-    const replyLength = typeof data.response === 'string' ? data.response.length : 0
-    console.log(`[engine] Ollama inference finished in ${elapsed}s: ${detections.length} detection(s) from a ${replyLength}-character reply`)
-    return detections
+    const data = await res.json() as {
+      response?: unknown
+      thinking?: unknown
+      message?: { content?: unknown; thinking?: unknown }
+      eval_count?: unknown
+      done_reason?: unknown
+    }
+    const reply = closeReasoning ? data.message?.content : data.response
+    const reasoning = closeReasoning ? data.message?.thinking : data.thinking
+    const text = typeof reply === 'string' ? reply : ''
+    const tokens = typeof data.eval_count === 'number' ? data.eval_count : null
+    if (data.done_reason === 'length') {
+      console.warn(
+        `[engine] Ollama ${what} stopped at the ${this.numPredict}-token cap (OLLAMA_NUM_PREDICT): objects after the cut are lost`,
+      )
+    }
+    if (!text.trim() && typeof reasoning === 'string' && reasoning.length > 0) {
+      console.warn(
+        `[engine] Ollama ${what}: ${this.ollamaModel} spent ${tokens ?? '?'} tokens reasoning and gave no answer. It is a ` +
+          'thinking build that ignores think: false; use a non-thinking build, or raise OLLAMA_NUM_PREDICT so the answer fits after the reasoning.',
+      )
+    }
+    return { text, seconds: ((Date.now() - start) / 1000).toFixed(2), tokens }
   }
 
   private async _inferOnnx(imageBytes: Uint8Array): Promise<RawDetection[]> {

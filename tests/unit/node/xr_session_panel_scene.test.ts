@@ -1,0 +1,309 @@
+/**
+ * The headset panel with a room (src/ar/xr-session-panel.ts): what it reads from the scene and the page, and what its
+ * buttons and a controller's trigger do. Set up room calls the scene's startRoomSetup() on the press and never on its
+ * own; Export presses the page's own export button; Add tag puts the card in tag mode, Previous and Next (and a
+ * thumbstick flick) cycle the headset editor's short list, and a trigger aimed at the room, not at the card, places the
+ * label where the ray meets the room, as ADD_MANUAL_TAG_EVENT (src/shared/scan-events.ts).
+ *
+ * The panel runs on three.js with no WebGL (nothing is drawn: the stand-in canvas has no 2-D context), a stand-in page and
+ * a stand-in session whose one controller the test aims.
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/xr_session_panel_scene.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as THREE from 'three'
+import { XrSessionPanel, pressedByXrPanel } from '../../../src/ar/xr-session-panel.ts'
+import { PANEL_PX, panelButtons, panelPointToWorld, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
+import { ADD_MANUAL_TAG_EVENT, type AddManualTagDetail } from '../../../src/shared/scan-events.ts'
+import { LABEL_CHOICES } from '../../../src/viewer/xr-world-model.ts'
+import type { SceneCapability } from '../../../src/ar/provider.ts'
+import type { Quat, SceneGraphSummary, Vec3 } from '../../../src/world/types.ts'
+
+// The page's window, for the event the panel dispatches.
+const page = new EventTarget()
+;(globalThis as { window?: unknown }).window = page
+
+type Pose = { position: Vec3; rotation: Quat }
+
+/** The quaternion that turns -Z, the way a controller points, towards `d`. */
+function aimAt(d: Vec3): Quat {
+  const len = Math.hypot(d.x, d.y, d.z)
+  const b = { x: d.x / len, y: d.y / len, z: d.z / len }
+  const q = { x: b.y, y: -b.x, z: 0, w: 1 - b.z }
+  const n = Math.hypot(q.x, q.y, q.z, q.w)
+  return { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n }
+}
+
+/** A page with the scanner's controls, each recording its clicks and whether the panel's mark was on during each. */
+function stubPage() {
+  const clicks: string[] = []
+  const marked: boolean[] = []
+  const element = (id: string, extra: Record<string, unknown> = {}) => {
+    const el = {
+      id,
+      disabled: false,
+      textContent: '',
+      isConnected: true,
+      dataset: {} as Record<string, string>,
+      classList: { contains: () => false },
+      click: () => {
+        clicks.push(id)
+        marked.push(pressedByXrPanel(el as unknown as Element))
+      },
+      closest: () => null,
+      ...extra,
+    }
+    return el
+  }
+  const elements: Record<string, ReturnType<typeof element>> = {
+    'stream-btn': element('stream-btn'),
+    'capture-btn': element('capture-btn'),
+    'panel-export-glb-btn': element('panel-export-glb-btn', { textContent: 'Export GLB' }),
+    'status-text': element('status-text', { textContent: 'Tracking' }),
+    'stream-count': element('stream-count', { textContent: '0' }),
+  }
+  const doc = {
+    getElementById: (id: string) => elements[id] ?? null,
+    createElement: () => ({ width: 0, height: 0 }),
+  } as unknown as Document
+  return { doc, elements, clicks, marked }
+}
+
+/** A floor plane 10 m across at y = 0: what the scene knows of the room. */
+function floorScene(): SceneGraphSummary {
+  const polygon: Array<[number, number]> = [[-5, -5], [5, -5], [5, 5], [-5, 5]]
+  return {
+    version: 1,
+    source: 'webxr',
+    floorY: 0,
+    ceilingY: null,
+    planes: [{
+      id: 'plane-x-1',
+      semanticLabel: 'floor',
+      rawSemanticLabel: 'floor',
+      orientation: 'horizontal',
+      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      polygon,
+      outline: polygon.map(([x, z]) => [x, 0, z]),
+      areaM2: 100,
+      source: 'webxr',
+    }],
+    meshes: [],
+    volumes: [],
+  }
+}
+
+function stubScene(roomSetup = true) {
+  const asked: number[] = []
+  const scene: SceneCapability = {
+    snapshot: floorScene,
+    meshGeometry: () => null,
+    counts: () => ({ planes: 1, meshes: 0, volumes: 0 }),
+    get roomSetupAvailable() { return roomSetup && asked.length === 0 },
+    startRoomSetup: async () => { asked.push(1); return true },
+    onChange: () => () => {},
+  }
+  return { scene, asked }
+}
+
+class Rig {
+  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+  readonly raySpace = {}
+  readonly refSpace = {}
+  readonly controller: { targetRayMode: string; targetRaySpace: object; handedness: string; gamepad: { axes: number[] } }
+  rayPose: Pose = { position: { x: 0.15, y: 1.3, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }
+  time = 1_000
+  readonly session: XRSession
+  readonly panel: XrSessionPanel
+  readonly page = stubPage()
+
+  constructor(scene: SceneCapability | null) {
+    this.controller = { targetRayMode: 'tracked-pointer', targetRaySpace: this.raySpace, handedness: 'right', gamepad: { axes: [0, 0, 0, 0] } }
+    const rig = this
+    this.session = {
+      inputSources: [this.controller],
+      addEventListener(type: string, listener: (event: unknown) => void) {
+        rig.listeners.set(type, [...(rig.listeners.get(type) ?? []), listener])
+      },
+      removeEventListener() {},
+    } as unknown as XRSession
+    this.panel = new XrSessionPanel(new THREE.Scene(), this.session, {
+      refSpace: () => this.refSpace as XRReferenceSpace,
+      describePose: () => 'pose: the camera (one view)',
+      sceneGraph: () => scene,
+      camera: () => 'live',
+      doc: this.page.doc,
+    })
+  }
+
+  frame(): XRFrame {
+    return {
+      getPose: (space: unknown) => (space === this.raySpace ? { transform: { position: this.rayPose.position, orientation: this.rayPose.rotation } } : null),
+    } as unknown as XRFrame
+  }
+
+  /** One frame, the viewer at (0, 1.6, 0) facing -Z: the card goes 0.75 m ahead of it. */
+  tick(dtMs = 250): void {
+    this.time += dtMs
+    const viewer = { transform: { position: { x: 0, y: 1.6, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } }, views: [] } as unknown as XRViewerPose
+    this.panel.onFrame(this.frame(), viewer, this.time)
+  }
+
+  get state(): PanelState {
+    return (this.panel as unknown as { state: PanelState }).state
+  }
+
+  /** Points the controller at the middle of a panel button. */
+  aimAtButton(action: string): void {
+    const placement = (this.panel as unknown as { placement: { position: Vec3; yaw: number } }).placement
+    const button = panelButtons(this.state).find((b) => b.action === action)
+    assert.ok(button, `the card has a ${action} button: ${panelButtons(this.state).map((b) => b.action).join(', ')}`)
+    const target = panelPointToWorld(button.x + button.w / 2, button.y + button.h / 2, placement)
+    const o = this.rayPose.position
+    this.rayPose = { position: o, rotation: aimAt({ x: target.x - o.x, y: target.y - o.y, z: target.z - o.z }) }
+  }
+
+  /** Points the controller at a spot in the room. */
+  aimAtPoint(p: Vec3): void {
+    const o = this.rayPose.position
+    this.rayPose = { position: o, rotation: aimAt({ x: p.x - o.x, y: p.y - o.y, z: p.z - o.z }) }
+  }
+
+  select(): void {
+    for (const listener of this.listeners.get('select') ?? []) listener({ frame: this.frame(), inputSource: this.controller })
+  }
+
+  press(action: string): void {
+    this.aimAtButton(action)
+    this.select()
+    this.tick()
+  }
+}
+
+test('with a room the card counts it and records, and Set up room asks the scene once, on the press', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const { scene, asked } = stubScene()
+  const rig = new Rig(scene)
+  for (let i = 0; i < 3; i++) rig.tick()
+  assert.equal(asked.length, 0, 'never on its own')
+  assert.deepEqual(rig.state.scene, { planes: 1, meshes: 0, volumes: 0, roomSetup: 'offered' })
+  assert.equal(rig.state.camera, 'live')
+  rig.press('room-setup')
+  await new Promise((resolve) => setImmediate(resolve))
+  rig.tick()
+  assert.equal(asked.length, 1)
+  assert.equal(rig.state.scene?.roomSetup, 'started')
+  assert.match(rig.state.note ?? '', /Room setup started/)
+  assert.ok(!panelButtons(rig.state).some((b) => b.action === 'room-setup'), 'not offered twice')
+})
+
+test('Export presses the page\'s export button, and not while it is disabled', (t) => {
+  t.mock.method(console, 'log', () => {})
+  const rig = new Rig(stubScene().scene)
+  rig.tick()
+  rig.press('export')
+  assert.deepEqual(rig.page.clicks, ['panel-export-glb-btn'])
+  rig.page.elements['panel-export-glb-btn']!.disabled = true
+  rig.tick()
+  rig.press('export')
+  assert.deepEqual(rig.page.clicks, ['panel-export-glb-btn'], 'a disabled export is not pressed')
+  assert.equal(panelButtons(rig.state).find((b) => b.action === 'export')?.enabled, false)
+})
+
+test('the panel\'s press is marked on the page\'s control while its click runs, and only then (review C3)', (t) => {
+  // src/main.ts reads the mark and does not stop the export at a confirm() the page cannot show inside the session.
+  t.mock.method(console, 'log', () => {})
+  const rig = new Rig(stubScene().scene)
+  rig.tick()
+  const button = rig.page.elements['panel-export-glb-btn']!
+  rig.press('export')
+  assert.deepEqual(rig.page.marked, [true], 'the export\'s click handlers see the panel\'s mark')
+  assert.equal(pressedByXrPanel(button as unknown as Element), false, 'and it is gone once the click has run')
+  assert.deepEqual(button.dataset, {})
+  // A click that is not the panel's (the page's own button, on a phone) is not marked.
+  button.click()
+  assert.deepEqual(rig.page.marked, [true, false])
+  // A handler that throws still leaves the control unmarked.
+  button.click = () => { throw new Error('a failing handler') }
+  rig.tick()
+  assert.throws(() => rig.press('export'))
+  assert.equal(pressedByXrPanel(button as unknown as Element), false)
+  assert.equal(pressedByXrPanel(null), false)
+})
+
+test('Add tag: the label cycles through the short list, the ray aims at the room, and a trigger off the card places it there', (t) => {
+  t.mock.method(console, 'log', () => {})
+  const placed: AddManualTagDetail[] = []
+  const listener = (event: Event) => placed.push((event as CustomEvent<AddManualTagDetail>).detail)
+  page.addEventListener(ADD_MANUAL_TAG_EVENT, listener)
+  try {
+    const rig = new Rig(stubScene().scene)
+    rig.tick()
+    rig.press('add-tag')
+    assert.equal(rig.state.mode, 'tag')
+    assert.equal(rig.state.tag?.label, LABEL_CHOICES[0])
+    rig.press('tag-next')
+    rig.press('tag-next')
+    assert.equal(rig.state.tag?.label, LABEL_CHOICES[2])
+    rig.press('tag-prev')
+    assert.equal(rig.state.tag?.label, LABEL_CHOICES[1])
+    // Aimed at the floor 2 m ahead: the card says what the ray is on.
+    rig.aimAtPoint({ x: 0.15, y: 0, z: -2 })
+    rig.tick()
+    rig.tick()
+    assert.equal(rig.state.tag?.aim, 'floor')
+    rig.select()
+    assert.equal(placed.length, 1)
+    const tag = placed[0]!
+    assert.equal(tag.label, LABEL_CHOICES[1])
+    assert.equal(tag.sceneObjectId, 'plane-x-1')
+    assert.ok(Math.abs(tag.worldPos.y) < 1e-9 && Math.abs(tag.worldPos.z + 2) < 1e-6 && Math.abs(tag.worldPos.x - 0.15) < 1e-6, JSON.stringify(tag.worldPos))
+    rig.tick()
+    assert.equal(rig.state.note, `Placed: ${LABEL_CHOICES[1]}`)
+    // Aimed at the sky: nothing to place on, and the card says so.
+    rig.aimAtPoint({ x: 0.15, y: 5, z: -1 })
+    rig.select()
+    assert.equal(placed.length, 1)
+    rig.tick()
+    assert.match(rig.state.note ?? '', /Nothing there to tag/)
+    // A trigger on the card is a press, never a tag.
+    rig.press('tag-done')
+    assert.equal(rig.state.mode, 'scan')
+    assert.equal(placed.length, 1)
+    rig.aimAtPoint({ x: 0.15, y: 0, z: -2 })
+    rig.select()
+    assert.equal(placed.length, 1, 'out of tag mode, a trigger at the room does nothing')
+  } finally {
+    page.removeEventListener(ADD_MANUAL_TAG_EVENT, listener)
+  }
+})
+
+test('a thumbstick flick steps the label once per push, in tag mode only', (t) => {
+  t.mock.method(console, 'log', () => {})
+  const rig = new Rig(stubScene().scene)
+  rig.tick()
+  rig.controller.gamepad.axes[3] = -0.9
+  rig.tick()
+  rig.controller.gamepad.axes[3] = 0
+  rig.tick()
+  rig.press('add-tag')
+  assert.equal(rig.state.tag?.label, LABEL_CHOICES[0], 'the flick before tag mode did nothing')
+  rig.controller.gamepad.axes[3] = -0.9
+  rig.tick()
+  rig.tick()
+  rig.controller.gamepad.axes[3] = 0
+  rig.tick()
+  assert.equal(rig.state.tag?.label, LABEL_CHOICES[1], 'one push, one step, however long it is held')
+  rig.controller.gamepad.axes[3] = 0.9
+  rig.tick()
+  assert.equal(rig.state.tag?.label, LABEL_CHOICES[0], 'down steps back')
+})
+
+test('without a room the card is the scan card it was: no room line, no Set up room, no Add tag', () => {
+  const rig = new Rig(null)
+  rig.tick()
+  assert.equal(rig.state.scene, undefined)
+  assert.deepEqual(panelButtons(rig.state).map((b) => b.action), ['export', 'toggle-scan', 'capture'])
+  assert.ok(PANEL_PX.width > 0)
+})

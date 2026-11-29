@@ -2483,6 +2483,107 @@
         }
       }
 
+      /* ── Details (Edit tab): what an object is, in Companion Memory's Thing fields (src/viewer/object-details-panel.ts) ── */
+      .details-origin { margin: -2px 0 8px; }
+      .details-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+      .details-units { display: flex; align-items: center; gap: 6px; color: var(--ci-muted); font-size: 10px; font-weight: 700; }
+      .details-units-select { min-height: 28px; padding: 0 28px 0 8px; font-size: 10px; background-position: right 7px center; }
+      .details-fields { display: grid; gap: 8px; }
+      .details-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px 6px; align-items: center; }
+      .details-label { color: var(--ci-muted); font-size: 10px; font-weight: 700; }
+      .details-row.is-dirty .details-label::after { content: ' · changed'; color: #ffb74d; font-weight: 600; }
+      .details-inputs { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; min-width: 0; }
+      .details-input {
+        flex: 1 1 0;
+        min-width: 0;
+        box-sizing: border-box;
+        padding: 5px 7px;
+        border: 1px solid rgba(114,221,212,0.28);
+        border-radius: 6px;
+        background: rgba(8,28,38,0.92);
+        color: var(--ci-paper);
+        font: inherit;
+        font-size: 11px;
+      }
+      .details-input:focus-visible { outline: none; border-color: var(--ci-mint); box-shadow: 0 0 0 3px rgba(114,221,212,0.18); }
+      select.details-input { min-height: 28px; padding: 0 28px 0 8px; background-position: right 7px center; }
+      textarea.details-input { resize: vertical; min-height: 40px; }
+      .details-input[data-input="currency"] { flex: 0 0 54px; text-transform: uppercase; }
+      .details-input.is-proposed { border-color: rgba(206,147,216,0.75); background: rgba(206,147,216,0.12); }
+      .details-unit { flex: 0 0 auto; color: var(--ci-muted); font-size: 10px; font-weight: 700; }
+      .details-swatch { flex: 0 0 32px; width: 32px; height: 26px; padding: 0; border: 1px solid rgba(255,255,255,0.15); border-radius: 5px; background: transparent; cursor: pointer; }
+      .fact-badge { padding: 1px 5px; border: 1px solid rgba(176,190,197,0.35); border-radius: 4px; color: #b0bec5; font-size: 9px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+      .fact-badge[data-source="user"] { color: #72ddd4; border-color: rgba(114,221,212,0.5); }
+      .fact-badge[data-source="measured"] { color: #a5d6a7; border-color: rgba(165,214,167,0.5); }
+      .fact-badge[data-source="vision"] { color: #ce93d8; border-color: rgba(206,147,216,0.45); }
+      .fact-badge[hidden],
+      .details-revert[hidden] { display: none; }
+      .details-revert { padding: 0 3px; border: 0; background: transparent; color: rgba(255,255,255,0.6); font-size: 13px; line-height: 1; cursor: pointer; }
+      .details-revert:hover { color: #fff; }
+      .details-actions { display: flex; gap: 6px; margin-top: 10px; }
+      .details-actions .job-btn { flex: 1 1 0; }
+      .details-delete { border-color: rgba(239,154,154,0.35); background: rgba(239,154,154,0.1); color: #ef9a9a; }
+      .details-status { margin-top: 6px; }
+      .details-status[data-tone="error"] { color: #ef9a9a; }
+      .details-status[data-tone="ok"] { color: #a5d6a7; }
+      .tag-clear-row { margin-top: 6px; }
+
+      /* ── Room map: the schematic plan over the 3D view (src/viewer/map-panel.ts). Above the object chips. ── */
+      .schematic-map-panel {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        width: min(46%, 540px);
+        height: min(64%, 500px);
+        z-index: 1000002;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        background: rgba(8,24,32,0.96);
+        border: 1px solid rgba(114,221,212,0.28);
+        border-radius: 12px;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+      }
+      .schematic-map-panel[hidden] { display: none; }
+      .schematic-map-header { display: flex; align-items: center; gap: 5px; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+      .schematic-map-title { flex: 1 1 auto; min-width: 0; color: var(--ci-paper); font-size: 12px; font-weight: 800; white-space: nowrap; }
+      .schematic-map-scope { min-height: 26px; padding: 0 26px 0 8px; font-size: 10px; background-position: right 6px center; }
+      .schematic-map-header .job-btn { padding: 4px 7px; }
+      .schematic-map-header .job-btn.active { background: rgba(114,221,212,0.32); color: #fff; }
+      .schematic-map-canvas { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; }
+      .schematic-map-canvas:active { cursor: grabbing; }
+      .schematic-map-panel.is-adding .schematic-map-canvas { cursor: crosshair; }
+      .schematic-map-canvas svg { display: block; user-select: none; -webkit-user-select: none; }
+      .schematic-map-canvas .map-object { cursor: pointer; }
+      .schematic-map-status,
+      .schematic-map-notes { padding: 5px 9px; color: var(--ci-muted); font-size: 10px; line-height: 1.4; }
+      .schematic-map-notes { color: #ffcc80; border-top: 1px solid rgba(255,255,255,0.06); }
+      .schematic-map-notes[hidden] { display: none; }
+
+      /* ── Naming an object added by hand (src/viewer/object-prompt.ts) ── */
+      .add-object-prompt {
+        position: absolute;
+        top: 56px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(92%, 340px);
+        z-index: 1000003;
+        padding: 12px;
+        background: rgba(8,28,38,0.97);
+        border: 1px solid rgba(114,221,212,0.35);
+        border-radius: 12px;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+      }
+      .add-object-prompt[hidden] { display: none; }
+      .add-object-title { margin-bottom: 8px; color: var(--ci-paper); font-size: 12px; font-weight: 800; }
+      .add-object-row { display: flex; gap: 6px; }
+      .add-object-row .details-input { min-height: 30px; }
+      .add-object-quick { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+
+      @media (max-width: 720px) {
+        .schematic-map-panel { top: 8px; left: 8px; right: 8px; width: auto; height: 46%; }
+      }
+
       /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
          stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
          Touch screens only, so desktop sizes stay as designed. !important because field rules above set
@@ -2836,14 +2937,15 @@
                 </div>
               </details>
 
-              <!-- Floor plan — a 2D plan (walls, room outline, area) the floor-plan job draws from the
-                   LingBot-Map points. A drawing to look at and download, not a scene layer: it is in
-                   that reconstruction's own frame and units (src/viewer/floor-plan-layer.ts). -->
+              <!-- Floor plan — a 2D plan (walls, room outline, area) the floor-plan job draws from the room
+                   planes the AR runtime reported, or from the LingBot-Map points. A drawing to look at and
+                   download, not a scene layer (src/viewer/floor-plan-layer.ts); its walls are also drawn on
+                   the Room map. -->
               <details class="layer-tool" id="floor-plan-section">
-                <summary><span><span class="layer-tool-name">Floor plan</span><span class="layer-tool-hint">Walls and area drawn from the LingBot-Map points.</span></span></summary>
+                <summary><span><span class="layer-tool-name">Floor plan</span><span class="layer-tool-hint">Walls and area from the room planes or the LingBot-Map points.</span></span></summary>
                 <div class="layer-tool-body">
                 <div id="floor-plan-status" class="layer-meta" style="margin:12px 0 6px;">
-                  Select a scan to see the floor plan drawn from its LingBot-Map reconstruction.
+                  Select a scan to see its floor plan, drawn from its room planes or its LingBot-Map reconstruction.
                 </div>
                 <div id="floor-plan-stats" class="layer-meta" style="margin-bottom:8px;"></div>
                 <div id="floor-plan-preview" hidden style="margin-bottom:8px;background:#fbfbf8;border-radius:6px;overflow:hidden;">
@@ -2856,6 +2958,7 @@
                   <a id="floor-plan-download-json" class="job-btn" href="#" download hidden
                      style="flex:1;text-align:center;text-decoration:none;">Download JSON</a>
                 </div>
+                <button class="job-btn" id="btn-floor-plan-map" type="button" style="width:100%;margin-top:6px;">Show on the room map</button>
                 </div>
               </details>
 
@@ -3002,6 +3105,29 @@
                   <span class="layer-meta" id="edit-object-status" aria-live="polite"></span>
                 </div>
 
+                <!-- What the object is, in the fields Companion Memory keeps on a physical Thing. The rows are built by
+                     src/viewer/object-details-panel.ts; each says where its value came from. -->
+                <div class="edit-section" id="edit-details-section" hidden>
+                  <div class="edit-section-title">Details</div>
+                  <p class="layer-meta details-origin" id="details-origin"></p>
+                  <div class="details-toolbar">
+                    <label class="details-units" for="details-units"><span>Units</span>
+                      <select class="ci-select details-units-select" id="details-units">
+                        <option value="metric">cm · kg · L</option>
+                        <option value="imperial">in · lb · fl oz</option>
+                      </select>
+                    </label>
+                    <button class="job-btn" id="details-fill-ai" type="button" title="Ask the server's vision model about this object's picture. Fills only empty and AI fields, for you to check before saving.">Fill with AI</button>
+                  </div>
+                  <div class="details-fields" id="details-fields"></div>
+                  <div class="details-actions">
+                    <button class="job-btn" id="details-save" type="button">Save details</button>
+                    <button class="job-btn" id="details-discard" type="button">Discard</button>
+                    <button class="job-btn details-delete" id="details-delete" type="button" title="Takes it out of the scan. It can be brought back from Hidden objects.">Delete</button>
+                  </div>
+                  <div class="layer-meta details-status" id="details-status" role="status" aria-live="polite"></div>
+                </div>
+
                 <div class="edit-section">
                   <div class="edit-section-title">Transform</div>
                   <div class="transform-grid">
@@ -3096,6 +3222,9 @@
                 <div class="edit-section">
                   <div class="edit-section-title">Semantic Tag</div>
                   <div class="tag-grid" id="tag-grid"></div>
+                  <div class="tag-clear-row">
+                    <button class="job-btn" id="edit-clear-tag" type="button" title="Back to the tag the scan gave it">Scan's tag</button>
+                  </div>
                 </div>
 
                 <div class="edit-section">
@@ -3184,9 +3313,44 @@
                 <span id="scale-label">1 m</span>
               </div>
               <button id="btn-measure" class="hud-icon-btn" type="button" title="Measure distance in the scene" aria-label="Measure distance in the scene"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="1.8" y="8.4" width="20.4" height="7.2" rx="1.2" transform="rotate(-45 12 12)"/><path d="m9.2 7.8 1.6 1.6M12 5l1.6 1.6M14.8 2.2l1.6 1.6M6.4 10.6 8 12.2"/></svg></button>
+              <button id="btn-add-object" class="hud-icon-btn" type="button" title="Add an object: click a scanned surface where it is" aria-label="Add an object" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><path d="M12 7v6M9 10h6"/></svg></button>
             </div>
             <div id="coord-readout">World: --</div>
             <div id="placement-flag" hidden></div>
+          </div>
+
+          <!-- Room map: the scanned room top-down, its walls and floor and every tagged object on it
+               (src/viewer/map-panel.ts draws it from src/viewer/schematic-map.ts). -->
+          <section id="schematic-map-panel" class="schematic-map-panel" aria-label="Room map" hidden>
+            <div class="schematic-map-header">
+              <span class="schematic-map-title">Room map</span>
+              <select class="ci-select schematic-map-scope" id="schematic-map-scope" aria-label="Scans on the map">
+                <option value="selected">Selected scan</option>
+                <option value="all">All shown scans</option>
+              </select>
+              <button class="job-btn" id="schematic-map-add" type="button" aria-pressed="false" title="Then click the floor where the new object is">Add</button>
+              <button class="job-btn" id="schematic-map-fit" type="button" title="Fit the map">Fit</button>
+              <button class="job-btn" id="schematic-map-zoom-in" type="button" aria-label="Zoom in">+</button>
+              <button class="job-btn" id="schematic-map-zoom-out" type="button" aria-label="Zoom out">−</button>
+              <button class="job-btn" id="schematic-map-close" type="button" aria-label="Close the room map">✕</button>
+            </div>
+            <div class="schematic-map-canvas" id="schematic-map-canvas" tabindex="0"></div>
+            <div class="schematic-map-status" id="schematic-map-status" role="status" aria-live="polite"></div>
+            <div class="schematic-map-notes" id="schematic-map-notes" hidden></div>
+          </section>
+
+          <!-- The name of an object added by hand (src/viewer/object-prompt.ts). -->
+          <div id="add-object-prompt" class="add-object-prompt" role="dialog" aria-labelledby="add-object-title" hidden>
+            <form id="add-object-form">
+              <div class="add-object-title" id="add-object-title">New object</div>
+              <div class="add-object-row">
+                <input class="details-input" id="add-object-label" type="text" maxlength="120" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
+                <button class="job-btn" type="submit">Add</button>
+                <button class="job-btn" id="add-object-cancel" type="button">Cancel</button>
+              </div>
+              <datalist id="add-object-labels"></datalist>
+              <div class="add-object-quick" id="add-object-quick"></div>
+            </form>
           </div>
 
           <!-- Floating object inspector -->
@@ -3199,6 +3363,7 @@
           <!-- Bottom-right HUD buttons -->
           <div id="hud-controls">
             <button class="hud-btn" id="btn-reset-camera">⟳ Reset</button>
+            <button class="hud-btn" id="btn-schematic-map" type="button" aria-pressed="false" title="The scanned room top-down, with every tagged object"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/></svg><span>Map</span></button>
             <button class="hud-btn" id="btn-toggle-cloud"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7.2 19a4.4 4.4 0 0 1-.3-8.8A5.6 5.6 0 0 1 17.6 11a4.2 4.2 0 0 1 .3 8z"/></svg><span>Cloud</span></button>
             <button class="hud-btn" id="btn-toggle-labels"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.2 3.4H20v8.8l-8.8 8.8-8.8-8.8z"/><circle cx="16.2" cy="7.8" r="1.5"/></svg><span>Labels</span></button>
             <button class="hud-btn" id="btn-toggle-bounds" style="opacity:0.6" aria-pressed="false"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 4.4v9.2L12 21l-8-4.4V7.4z"/><path d="M4 7.4 12 12l8-4.6M12 12v9M4 16.6 20 7.4M20 16.6 4 7.4"/></svg><span>Bounds</span></button>

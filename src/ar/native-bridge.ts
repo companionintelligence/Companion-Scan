@@ -33,6 +33,8 @@ export interface NativeARCapabilities {
    * and the page's choice of runtime does not read it.
    */
   installable?: boolean
+  /** True when the native layer sends `planes` events (the Android plugin: ARCore's planes). Absent on iOS, which sends none. */
+  planes?: boolean
 }
 
 /** A rectangle in CSS pixels, relative to the WebView. */
@@ -137,6 +139,35 @@ export interface NativeHitsEvent {
 }
 
 /**
+ * One plane ARCore tracks, in the session's world frame (the frame of the pose events): the scan frame.
+ */
+export interface NativePlane {
+  /** Stable for the plane's life in the session ("arplane-<n>"). */
+  id: string
+  /** ARCore's Plane.Type name: HORIZONTAL_UPWARD_FACING, HORIZONTAL_DOWNWARD_FACING or VERTICAL. */
+  type: string
+  /** The plane's centre (Plane.getCenterPose()), metres, x, y, z. */
+  position: number[]
+  /** Its rotation, x, y, z, w. Local +Y is the plane's normal, and +X and +Z span its extent. */
+  rotation: number[]
+  /** The outline (Plane.getPolygon()), flat as x, z, x, z, ... in the plane's local x, z, metres. */
+  polygon: number[]
+}
+
+/**
+ * The planes ARCore tracks now (tracked and not merged into another), sent at most once a second and only when one changed.
+ * A plane that stops being tracked is left out without a word; one that another plane took over is named in `subsumed`,
+ * once, so the page can drop it: its area is the other plane's now. Android only (`capabilities().planes`).
+ */
+export interface NativePlanesEvent {
+  /** Seconds on the native layer's monotonic clock, as the pose events'. */
+  timestamp: number
+  planes: NativePlane[]
+  /** Ids of planes merged into another since the last event. */
+  subsumed?: string[]
+}
+
+/**
  * A change of tracking state that is not a pose: the session has stopped giving poses (ARKit interrupted, ARCore paused with the
  * app), which is the one thing a pose event cannot say. It carries no `timestamp`, so the page dates it by the last pose it saw.
  * Every other state arrives inside the next pose event's `tracking`.
@@ -196,6 +227,8 @@ export interface ScanARPlugin {
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'tracking', listener: (e: NativeTrackingEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'error', listener: (e: NativeErrorEvent) => void): Promise<NativeListenerHandle>
+  /** ARCore's planes. Android only: listened to when `capabilities().planes` says the plugin sends them. */
+  addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>
   /** The geo view closed, by its Close button or by closeGeoView. iOS only, like openGeoView. */
   addListener(event: 'geoViewClosed', listener: () => void): Promise<NativeListenerHandle>
 }

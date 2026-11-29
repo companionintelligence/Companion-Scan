@@ -7,9 +7,14 @@
  *   - Semantic tag assignment (written back to node.userData)
  *   - Object rename and notes
  *   - Inspector data extraction from GLTF node.userData
+ *
+ * The room's own surfaces from the AR runtime (`xr_plane` and `xr_mesh` nodes, ./scene-nodes.ts) are context, not edit
+ * targets: a pick passes through them to the object behind, and Semantic mode colours them by their tag.
  */
 
 import * as THREE from 'three'
+import type { FactSource, LabelSource, ObjectFacts, ObjectFactSources, ObjectOrigin } from '../world/types.ts'
+import { isSceneStructure, sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
 
 // ── Semantic tag catalogue ─────────────────────────────────────────────────────
 
@@ -54,6 +59,9 @@ const SEMANTIC_COLORS: Partial<Record<SemanticTag, number>> = {
   appliance:  0xb0bec5,
   sink:       0x80deea,
   toilet:     0xf8bbd0,
+  stair:      0xbcaaa4,
+  column:     0xa1887f,
+  picture:    0xf48fb1,
   structural: 0xef9a9a,
   clutter:    0xbdbdbd,
   unknown:    0x757575,
@@ -74,9 +82,21 @@ export interface InspectorData {
   objectId: string
   name: string
   tag?: SemanticTag
+  /** The label shown now: a person's relabel, or the scan's own. */
+  label?: string
+  /**
+   * The vision model's label: the GLB's `aiLabel` when the phone kept one under a relabel, else the label the scan came
+   * with. It used to be the label shown now, so every save that posted it froze the label (scan-tags.md §3).
+   */
   aiLabel?: string
+  labelSource?: LabelSource
+  /** Who made the object: the vision model (absent), a person by hand, or the runtime's scene. */
+  origin?: ObjectOrigin
   confidence?: number
   description?: string
+  descriptionSource?: FactSource
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
   worldPos?: { x: number; y: number; z: number }
   dimensions?: { w: number; h: number; d: number }
   /**
@@ -196,11 +216,14 @@ export class SceneEditor {
     // unlabelled mesh is solid and still stops the pick, as it always has, so a wall never
     // selects an object behind it. The selection clears when nothing resolves. The raycaster
     // ignores `visible`, so a hidden object (or anything under a hidden node) is skipped here:
-    // it is not drawn, so it neither resolves nor blocks what is behind it.
+    // it is not drawn, so it neither resolves nor blocks what is behind it. The room's planes and meshes from the AR
+    // runtime are drawn see-through around the objects, so they pass a pick through too: a click on a couch inside the
+    // room reaches it through the wall plane in front of the camera.
     let picked: THREE.Object3D | null = null
     for (const hit of hits) {
       if (!objectRenderable(hit.object)) continue
       if (excluded && isWithin(hit.object, excluded)) continue
+      if (isSceneStructure(hit.object)) continue
       picked = this._editTargetFor(hit.object)
       if (picked) break
       if (!(hit.object instanceof THREE.Points)) break
@@ -321,6 +344,35 @@ export class SceneEditor {
     return this._tags.get(obj.uuid)
   }
 
+  /**
+   * Brings this editor's record of an object back in step with its userData, after the viewer changed the label, tag
+   * or notes there (a live edit, a revert, a new object added by hand). An object with no tag keeps no record, as in
+   * setScene. `manualOverride` true marks a tag a person chose, as tagObject does. Semantic mode recolours it.
+   */
+  syncFromUserData(obj: THREE.Object3D, manualOverride?: boolean): void {
+    const ud = obj.userData as Record<string, unknown>
+    const tag = typeof ud['tag'] === 'string' && ud['tag'] ? ud['tag'] as SemanticTag : null
+    const existing = this._tags.get(obj.uuid)
+    if (manualOverride) ud['manualOverride'] = true
+    if (!tag) {
+      this._tags.delete(obj.uuid)
+    } else {
+      this._tags.set(obj.uuid, {
+        tag,
+        name: (ud['label'] as string | undefined) ?? obj.name,
+        notes: (ud['notes'] as string | undefined) ?? '',
+        roomName: (ud['roomName'] as string | undefined) ?? existing?.roomName ?? '',
+        floorName: (ud['floorName'] as string | undefined) ?? existing?.floorName ?? '',
+        manualOverride: manualOverride ?? existing?.manualOverride ?? !!ud['manualOverride'],
+      })
+    }
+    if (this._mode === 'semantic') {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh) this._applySemanticMaterial(child)
+      })
+    }
+  }
+
   getInspectorData(obj: THREE.Object3D): InspectorData {
     const ud = obj.userData as Record<string, unknown>
     const tagInfo = this._tags.get(obj.uuid)
@@ -329,14 +381,26 @@ export class SceneEditor {
     const dims = new THREE.Box3()
       .setFromObject(obj)
       .getSize(new THREE.Vector3())
+    const base = ud['baseFields'] as { label?: unknown } | undefined
+    const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined)
+    const origin = ud['origin']
+    const labelSource = ud['labelSource']
+    const descriptionSource = ud['descriptionSource']
+    const facts = ud['facts']
 
     return {
       objectId: obj.uuid,
       name: tagInfo?.name ?? (ud['label'] as string | undefined) ?? obj.name,
       tag: tagInfo?.tag ?? (ud['tag'] as SemanticTag | undefined),
-      aiLabel: ud['label'] as string | undefined,
+      label: text(ud['label']),
+      aiLabel: text(ud['aiLabel']) ?? text(base?.label) ?? text(ud['label']),
+      labelSource: labelSource === 'vision' || labelSource === 'user' || labelSource === 'scene' ? labelSource : undefined,
+      origin: origin === 'vision' || origin === 'user' || origin === 'scene' ? origin : undefined,
       confidence: ud['confidence'] as number | undefined,
       description: ud['description'] as string | undefined,
+      descriptionSource: descriptionSource === 'vision' || descriptionSource === 'measured' || descriptionSource === 'user' ? descriptionSource : undefined,
+      facts: facts && typeof facts === 'object' && !Array.isArray(facts) ? facts as ObjectFacts : undefined,
+      factSources: ud['factSources'] && typeof ud['factSources'] === 'object' ? ud['factSources'] as ObjectFactSources : undefined,
       worldPos: { x: +wp.x.toFixed(3), y: +wp.y.toFixed(3), z: +wp.z.toFixed(3) },
       dimensions: { w: +dims.x.toFixed(2), h: +dims.y.toFixed(2), d: +dims.z.toFixed(2) },
       sourceScanIds: Array.isArray(ud['sourceScanIds']) ? ud['sourceScanIds'] as string[] : undefined,
@@ -427,7 +491,8 @@ export class SceneEditor {
   private _applySemanticMaterial(obj: THREE.Mesh): void {
     const ud = obj.userData as Record<string, unknown>
     const tagInfo = this._tags.get(obj.uuid)
-    const tag = tagInfo?.tag ?? (ud['tag'] as SemanticTag | undefined)
+    // A room plane or mesh has no `tag`: its runtime's label is its tag (a mesh hoisted out of the node finds it above).
+    const tag = tagInfo?.tag ?? (ud['tag'] as SemanticTag | undefined) ?? sceneNodeTag(sceneNodeOf(obj)) ?? undefined
     const color = tag ? (SEMANTIC_COLORS[tag] ?? DEFAULT_SEMANTIC_COLOR) : DEFAULT_SEMANTIC_COLOR
     const mat = new THREE.MeshStandardMaterial({
       color,

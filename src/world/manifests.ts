@@ -24,7 +24,11 @@
  * Per ADR 0001: extend PipelineManifestBase rather than declaring another
  * copy of the envelope — see
  * docs/factory/foundation-updates/0005-shared-manifest-envelope.md.
+ *
+ * The one import is type-only, from ./types.ts (browser-safe; it re-exports this
+ * file), for the scene and object words the floor-plan file shares with it.
  */
+import type { ObjectBox, ObjectOrigin, SceneSource } from './types.ts'
 
 export interface PipelineManifestBase {
   schemaVersion: number
@@ -216,18 +220,23 @@ export interface PanopticLiftManifest extends PipelineManifestBase {
 }
 
 /**
- * floor_plan.ts's manifest — a 2D plan (walls, a room outline, area) drawn from a scan's LingBot-Map point cloud by
- * scripts/floor_plan_worker.py. `<base>.floor-plan.manifest.json`, beside `<base>.floor-plan.json` (the plan) and
- * `<base>.floor-plan.svg` (the plan drawn).
+ * floor_plan.ts's manifest — a 2D plan (walls, a room outline, area). `<base>.floor-plan.manifest.json`, beside
+ * `<base>.floor-plan.json` (the plan, FloorPlanFile) and `<base>.floor-plan.svg` (the plan drawn). Two tools draw one:
  *
- * The plan is drawn in the capture's AR session frame: the driver fits the LingBot-Map cloud to the keyframes' AR
- * poses first, which sets its scale and which way is up (`fitCloudToSession` in server/floor_plan.ts). `units` says
- * what the numbers are in. `areaM2`, `ceilingHeightM` and the plan's `lengthM` keep their names for every unit:
- * they are metres only when `units` is `'m'` or `'m-estimated'`. `disclaimer` is the plan file's own qualification,
- * carried here so a reader of the manifest alone has it.
+ *   - `'floor-plan-worker'`: scripts/floor_plan_worker.py, from a scan's LingBot-Map point cloud. The driver fits the
+ *     cloud to the keyframes' AR poses first, which sets its scale and which way is up (`fitCloudToSession` in
+ *     server/floor_plan.ts). `params` and `alignment` say how.
+ *   - `'scene-planes'`: `floorPlanFromScenePlanes` in server/floor_plan.ts, from the floor, wall, door and window planes
+ *     the AR runtime reported (the upload sidecar's `sceneGraph`), with every object of the scan on it. Always in
+ *     metres: a runtime's planes are. `scene` says what it was drawn from; there is no worker, so no `params`.
+ *
+ * Both are drawn in the capture's AR session frame (`frame: 'scan'`). `units` says what the numbers are in.
+ * `areaM2`, `ceilingHeightM` and the plan's `lengthM` keep their names for every unit: they are metres only when
+ * `units` is `'m'` or `'m-estimated'`. `disclaimer` is the plan file's own qualification, carried here so a reader of
+ * the manifest alone has it.
  */
 export interface FloorPlanManifest extends PipelineManifestBase {
-  tool: 'floor-plan-worker'
+  tool: 'floor-plan-worker' | 'scene-planes'
   /** Basename of the landed plan JSON (relative to SCANS_DIR), when 'ok'. */
   planPath?: string
   /** Basename of the landed plan SVG (relative to SCANS_DIR), when 'ok'. */
@@ -249,14 +258,127 @@ export interface FloorPlanManifest extends PipelineManifestBase {
   units?: FloorPlanUnits
   /** The frame the plan is drawn in, when 'ok': `'scan'` is the capture's AR session frame, Y up. */
   frame?: 'scan' | 'cloud'
-  /** How the cloud was fitted to the capture, when 'ok'. */
+  /** How the cloud was fitted to the capture, when 'ok' ('floor-plan-worker'). */
   alignment?: FloorPlanAlignment
-  params: {
+  /** The worker run's parameters ('floor-plan-worker'). A 'scene-planes' plan runs no worker and has none. */
+  params?: {
     python: string
     workerPath: string
     /** Shortest wall segment kept, in `units`. */
     minWallM: number
   }
+  /** What a 'scene-planes' plan was drawn from. */
+  scene?: FloorPlanSceneInput
+}
+
+/** The scene a 'scene-planes' plan was drawn from: the runtime, and how many of each thing it gave the plan. */
+export interface FloorPlanSceneInput {
+  /** The runtime the scan's sidecar names; absent when it names none this build knows. */
+  source?: SceneSource
+  /** Planes in the sidecar's sceneGraph, of any label. */
+  planeCount: number
+  floorPlanes: number
+  wallPlanes: number
+  /** Door and window planes. */
+  openings: number
+  /** Objects drawn: the scan's detections, and scene volumes no detection stands for. */
+  objects: number
+}
+
+/**
+ * The plan itself, `<base>.floor-plan.json`, as both tools write it (FloorPlanManifest says which). Plan coordinates
+ * are (u, v) = (x, −z) of the scan frame when `frame` is `'scan'` and `upAxis` is `'y'`: looking down at the floor,
+ * right-handed, so the plan is not a mirror image of the room, and back to the scan frame is (x, y, z) = (u, floorZ, −v).
+ * The worker's field names are kept for both tools: a wall's `x1`, `y1`, `x2`, `y2` are plan u and v, and `floorZ` and
+ * `ceilingZ` are heights on the up axis (y for a scan-frame plan).
+ */
+export interface FloorPlanFile {
+  schemaVersion: 1
+  tool: 'floor-plan-worker' | 'scene-planes'
+  disclaimer: string
+  units: FloorPlanUnits
+  frame: 'scan' | 'cloud'
+  upAxis: 'x' | 'y' | 'z'
+  /** The worker's occupancy-grid cell. A 'scene-planes' plan has no grid. */
+  gridCellM?: number
+  /** Height of the floor on the up axis. */
+  floorZ: number
+  /** Height of the ceiling on the up axis. Null in a 'scene-planes' plan with no ceiling plane and no wall to read it from. */
+  ceilingZ: number | null
+  /** Floor to ceiling. Null when the ceiling is not known. */
+  ceilingHeightM: number | null
+  /** Total area of `rooms`. */
+  areaM2: number
+  /** Total perimeter of `rooms`. */
+  perimeterM: number
+  wallCount: number
+  walls: FloorPlanWall[]
+  rooms: FloorPlanRoom[]
+  /** The worker's cloud: all its points, and those in the wall band. */
+  pointCount?: number
+  bandPointCount?: number
+  params?: { minWallM: number }
+  /** 'scene-planes': the runtime that reported the planes. */
+  source?: SceneSource
+  /** 'scene-planes': doors and windows, each a segment along its wall. */
+  openings?: FloorPlanOpening[]
+  /** 'scene-planes': the scan's objects (its detections, and scene volumes no detection stands for). */
+  objects?: FloorPlanObject[]
+}
+
+/** One wall: a segment in plan coordinates and its length. A 'scene-planes' wall also names its plane and its height range. */
+export interface FloorPlanWall {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  lengthM: number
+  planeId?: string
+  /** Bottom and top of the wall plane on the up axis. */
+  bottomZ?: number
+  topZ?: number
+}
+
+/** One room outline, closed, in plan coordinates. `'scene-plane'`: the floor plane's own outline. */
+export interface FloorPlanRoom {
+  polygon: Array<[number, number]>
+  areaM2: number
+  method: 'rectilinear' | 'convex-hull' | 'scene-plane'
+  planeId?: string
+}
+
+/** A door or window plane, as a segment in plan coordinates like a wall, with the height range it spans. */
+export interface FloorPlanOpening {
+  kind: 'door' | 'window'
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  widthM: number
+  bottomZ: number
+  topZ: number
+  planeId: string
+  /** Index into `walls` of the wall it is in, when one is within a few centimetres and turned the same way. */
+  wallIndex?: number
+}
+
+/** One object on the plan: its plan point, what it is called, and its footprint when it has a box. */
+export interface FloorPlanObject {
+  /** The GLB node's objectId; a scene volume no detection stands for has none. */
+  objectId?: string
+  label: string
+  /** The object's specific name (its `name` fact), when it has one. */
+  name?: string
+  u: number
+  v: number
+  /** Height of the object's position on the up axis. */
+  z: number
+  origin?: ObjectOrigin
+  sceneObjectId?: string
+  /** The four corners of its box seen from above, in plan coordinates, when it has a box. */
+  footprint?: Array<[number, number]>
+  /** Whether that box was measured ('scene-volume', 'scene-mesh') or estimated ('bbox-at-distance', 'manual'). */
+  footprintBasis?: ObjectBox['basis']
 }
 
 /**

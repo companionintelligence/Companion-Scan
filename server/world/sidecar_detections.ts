@@ -1,0 +1,157 @@
+/**
+ * The `detections` an upload sidecar (`<base>.json`, the `metadata` of POST /upload-scan) carries, read once for every
+ * server reader: thing correspondence (`detectionLikesForWorld` in server/main.ts), the memory push
+ * (server/memory_push.ts) and the floor plan drawn from scene planes (server/floor_plan.ts). Each of the first two used to
+ * parse the same three fields by hand.
+ *
+ * The scanner (src/export/gltf.ts) and the Unity Quest app write each entry as `{label, confidence, worldPos}` and,
+ * from 0.2.2, `objectId` (the GLB node's), `description`, `facts`, `factSources`, `aiLabel`, `labelSource`, `origin`,
+ * `placement`, `sceneObjectId` and `obb`. A sidecar is a client's text, so every field is checked here: a value of the
+ * wrong shape is left out on its own, and an entry with no label or no numeric position is not a detection at all (a
+ * position given to it would be invented). The label is kept exactly as written: thing correspondence derives the GLB
+ * node name from it when there is no `objectId`.
+ *
+ * Node-API-free, so a test can import it.
+ */
+import { cleanFactValue, FACT_SOURCES, OBJECT_FACT_KEYS } from '../../src/shared/object-facts.ts'
+import type {
+  FactSource, LabelSource, ObjectBox, ObjectFacts, ObjectFactSources, ObjectOrigin, ObjectPlacement, Quat, Vec3,
+} from '../../src/world/types.ts'
+
+export interface SidecarDetection {
+  /** As the client wrote it, not trimmed. Never empty. */
+  label: string
+  /** The detection's position in the scan frame (the AR session frame of the capture), metres. */
+  worldPos: Vec3
+  confidence: number | null
+  /** The GLB node's objectId (`<label>_<NNN>`), which the editor's object ids are built from. */
+  objectId?: string
+  description?: string
+  facts?: ObjectFacts
+  /** One source per fact present in `facts`; a fact the client gave no source for is 'vision'. */
+  factSources?: ObjectFactSources
+  /** The vision model's label, when a person relabelled the object on the phone. */
+  aiLabel?: string
+  labelSource?: LabelSource
+  origin?: ObjectOrigin
+  placement?: ObjectPlacement
+  sceneObjectId?: string
+  obb?: ObjectBox
+}
+
+/** Longest description kept from a sidecar, as for a person's own (MAX_DESCRIPTION_CHARS in ./patch_validate.ts). */
+const MAX_DESCRIPTION_CHARS = 500
+const MAX_ID_CHARS = 128
+const MAX_LABEL_CHARS = 120
+
+const ORIGINS: ReadonlySet<string> = new Set<ObjectOrigin>(['vision', 'user', 'scene'])
+const LABEL_SOURCES: ReadonlySet<string> = new Set<LabelSource>(['vision', 'user', 'scene'])
+const PLACEMENTS: ReadonlySet<string> = new Set<ObjectPlacement>([
+  'scene-volume', 'scene-mesh', 'scene-plane', 'depth', 'hit-test', 'point-cloud', 'fallback', 'manual',
+])
+const BOX_BASES: ReadonlySet<string> = new Set<ObjectBox['basis']>(['scene-volume', 'scene-mesh', 'bbox-at-distance', 'manual'])
+
+/** The box bases that are measurements (a scene volume or mesh the runtime knows), not estimates. */
+export const MEASURED_BOX_BASES: ReadonlySet<ObjectBox['basis']> = new Set(['scene-volume', 'scene-mesh'])
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** {x, y, z} of three finite numbers, or undefined. */
+export function readVec3(value: unknown): Vec3 | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const v = value as Record<string, unknown>
+  return finite(v['x']) && finite(v['y']) && finite(v['z']) ? { x: v['x'], y: v['y'], z: v['z'] } : undefined
+}
+
+/** {x, y, z, w} of four finite numbers that are not all zero, or undefined. */
+export function readQuat(value: unknown): Quat | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const q = value as Record<string, unknown>
+  if (!finite(q['x']) || !finite(q['y']) || !finite(q['z']) || !finite(q['w'])) return undefined
+  const quat = { x: q['x'], y: q['y'], z: q['z'], w: q['w'] }
+  return Math.hypot(quat.x, quat.y, quat.z, quat.w) > 1e-9 ? quat : undefined
+}
+
+/** A short single-line text of at most `max` characters, or undefined when empty or not text. */
+function shortText(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.replace(/\s+/g, ' ').trim()
+  return text ? text.slice(0, max) : undefined
+}
+
+/** An oriented box with a positive size and a known basis, or undefined. */
+export function readObjectBox(value: unknown): ObjectBox | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const box = value as Record<string, unknown>
+  const center = readVec3(box['center'])
+  const rotation = readQuat(box['rotation'])
+  const size = readVec3(box['size'])
+  const basis = box['basis']
+  if (!center || !rotation || !size || typeof basis !== 'string' || !BOX_BASES.has(basis)) return undefined
+  if (!(size.x > 0 && size.y > 0 && size.z > 0)) return undefined
+  return { center, rotation, size, basis: basis as ObjectBox['basis'] }
+}
+
+/**
+ * The facts of a sidecar entry, each value checked as a person's edit is (cleanFactValue: canonical units, Memory's
+ * bounds). A value that fails is left out, with its source; the rest stay. Undefined when none is left.
+ */
+export function readFacts(value: unknown, sourcesValue: unknown): { facts: ObjectFacts; sources: ObjectFactSources } | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const rawSources = sourcesValue && typeof sourcesValue === 'object' && !Array.isArray(sourcesValue)
+    ? sourcesValue as Record<string, unknown>
+    : {}
+  const facts: ObjectFacts = {}
+  const sources: ObjectFactSources = {}
+  for (const key of OBJECT_FACT_KEYS) {
+    if (raw[key] === undefined || raw[key] === null) continue
+    const cleaned = cleanFactValue(key, raw[key])
+    if (cleaned.problem !== undefined) continue
+    ;(facts as Record<string, unknown>)[key] = cleaned.value
+    const source = rawSources[key]
+    sources[key] = typeof source === 'string' && (FACT_SOURCES as readonly string[]).includes(source) ? source as FactSource : 'vision'
+  }
+  return Object.keys(facts).length > 0 ? { facts, sources } : undefined
+}
+
+/** The detections of a sidecar's `detections` value, in order. Anything that is not a list gives none. */
+export function readSidecarDetections(value: unknown): SidecarDetection[] {
+  if (!Array.isArray(value)) return []
+  const out: SidecarDetection[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const label = typeof record['label'] === 'string' ? record['label'] : ''
+    const worldPos = readVec3(record['worldPos'])
+    if (!label || !worldPos) continue
+    const detection: SidecarDetection = {
+      label,
+      worldPos,
+      confidence: finite(record['confidence']) ? record['confidence'] : null,
+    }
+    const objectId = record['objectId']
+    if (typeof objectId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(objectId)) detection.objectId = objectId
+    const description = typeof record['description'] === 'string' ? record['description'].trim().slice(0, MAX_DESCRIPTION_CHARS) : ''
+    if (description) detection.description = description
+    const facts = readFacts(record['facts'], record['factSources'])
+    if (facts) {
+      detection.facts = facts.facts
+      detection.factSources = facts.sources
+    }
+    const aiLabel = shortText(record['aiLabel'], MAX_LABEL_CHARS)
+    if (aiLabel) detection.aiLabel = aiLabel
+    const labelSource = record['labelSource']
+    if (typeof labelSource === 'string' && LABEL_SOURCES.has(labelSource)) detection.labelSource = labelSource as LabelSource
+    const origin = record['origin']
+    if (typeof origin === 'string' && ORIGINS.has(origin)) detection.origin = origin as ObjectOrigin
+    const placement = record['placement']
+    if (typeof placement === 'string' && PLACEMENTS.has(placement)) detection.placement = placement as ObjectPlacement
+    const sceneObjectId = shortText(record['sceneObjectId'], MAX_ID_CHARS)
+    if (sceneObjectId) detection.sceneObjectId = sceneObjectId
+    const obb = readObjectBox(record['obb'])
+    if (obb) detection.obb = obb
+    out.push(detection)
+  }
+  return out
+}

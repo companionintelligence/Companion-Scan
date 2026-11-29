@@ -4,19 +4,37 @@
  * For each detection:
  *   1. Compute the bbox centroid in pixel space
  *   2. Normalise to 0–1 screen coords (matching XR8.XrController.hitTest convention)
- *   3. Run a hit-test against the SLAM feature map → {x, y, z} in world space
- *   4. Deduplicate: if an existing detection of the same label is within 0.3m,
- *      merge (update confidence, keep earlier thumbnail)
+ *   3. Place it, by the first tier that answers (each records its `placement`):
+ *        0. the runtime's scene, when the provider has one (`provider.sceneGraph`): the capture camera's rays
+ *           through the box against planes, meshes and volumes (./scene-raycast.ts) → 'scene-volume' |
+ *           'scene-mesh' | 'scene-plane', with `sceneObjectId` and `obb` when it gives them. On a scene of
+ *           ARCore's planes alone its estimate waits until tiers 1 to 3 have missed (sceneEstimateWaits)
+ *        1. the live hit-test, while the phone is still where it captured → 'hit-test'
+ *        2. the asynchronous hit-test (WebXR, native) → 'hit-test'
+ *        3. the capture ray against the point cloud → 'point-cloud'
+ *        4. 2 m along the capture ray, or straight ahead → 'fallback'
+ *   4. Normalise the model's words about the object (`attributes`) into `facts` (src/shared/object-facts.ts),
+ *      each with the source 'vision'; an adopted scene object adds what the runtime measured (source 'measured')
+ *   5. Deduplicate (mergeDetections): a later sighting of the same object updates the record it matches instead of
+ *      adding one, and never replaces what a person set (label, description, facts)
  *
  * For the WebXR provider, hitTest() is synchronous but returns null —
  * the caller must pass an async hitTestFn override in that case.
  */
 import * as THREE from 'three'
-import type { ARProvider, Pose, HitResult } from '../ar/provider.ts'
+import type { ARProvider, Pose, HitResult, SceneCapability } from '../ar/provider.ts'
 import type { RawDetection } from '../inference/prompt.ts'
 import type { PointCloud } from '../scene/pointcloud.ts'
-import type { DetectionObservation } from '../world/types.ts'
+import type {
+  DetectionObservation, LabelSource, ObjectBox, ObjectFacts, ObjectFactSources, ObjectOrigin, ObjectPlacement,
+  SceneGraphSummary, Vec3,
+} from '../world/types.ts'
+import type { FactsWithSources } from '../shared/object-facts.ts'
 import { MAX_DEPTH_M, MIN_DEPTH_M } from '../shared/panoptic_lift.ts'
+import { factsFromBox, isFactsEmpty, mergeFacts, normalizeFacts, sourcesFor } from '../shared/object-facts.ts'
+import { defaultCategoryForTag } from '../shared/scene-labels.ts'
+import { placeDetectionOnScene } from './scene-raycast.ts'
+import type { SceneCaptureCamera, ScenePlacement } from './scene-raycast.ts'
 
 // Widened from 0.3 m: hit-test/raycast noise and viewing-angle differences
 // commonly place the same real object 0.3-0.4 m apart across two captures,
@@ -73,6 +91,25 @@ export interface WorldDetection extends RawDetection {
   captureTimestamp: number
   /** Sequential index of the capture event that produced this detection (1-based) */
   captureIndex?: number
+  /** Physical facts in Companion Memory's names and units (src/shared/object-facts.ts normalises `attributes` into these). */
+  facts?: ObjectFacts
+  /** Where each fact came from; a 'user' fact is never replaced by a later capture. */
+  factSources?: ObjectFactSources
+  /** The vision model's label, kept when a person relabels the object; matching later captures uses it. */
+  aiLabel?: string
+  labelSource?: LabelSource
+  /**
+   * Who wrote the description shown now. Absent or 'vision' is the model's, which a more confident sighting may
+   * replace; 'user' is a person's, which no capture replaces (mergeDetections).
+   */
+  descriptionSource?: LabelSource
+  /** Absent means 'vision' (every detection made before this field existed). */
+  origin?: ObjectOrigin
+  placement?: ObjectPlacement
+  /** The scene object (SceneVolume or SceneMesh id) this detection was adopted onto. */
+  sceneObjectId?: string
+  /** A measured box (scene volume or mesh) or an estimate from the 2D box at the hit distance. */
+  obb?: ObjectBox
 }
 
 /** Async hit-test override for WebXR (which needs a frame context) */
@@ -363,6 +400,139 @@ function stillAtCapturePose(provider: ARProvider, capturePose: Pose | undefined)
   return posesAreStill(now, capturePose)
 }
 
+// ── Tier 0: the runtime's scene ──────────────────────────────────────────────
+
+/**
+ * The scene as it stands, read once per capture. Null when the runtime has none, when it holds no plane, mesh or
+ * volume yet, or when reading it throws: the tier is then skipped and the others place the detection as they always did.
+ */
+function sceneSnapshotOf(sceneGraph: SceneCapability | undefined): SceneGraphSummary | null {
+  if (!sceneGraph) return null
+  try {
+    const scene = sceneGraph.snapshot()
+    const held = (scene?.planes?.length ?? 0) + (scene?.meshes?.length ?? 0) + (scene?.volumes?.length ?? 0)
+    return held > 0 ? scene : null
+  } catch (err) {
+    console.warn('[resolver] the scene could not be read, so the scene tier is skipped:', err)
+    return null
+  }
+}
+
+/**
+ * The capture camera as the scene tier takes it: the frame's pose, with the vertical field of view and the aspect of the
+ * coordinates the box is given in (see sceneBoxFor). It is the camera tiers 3 and 4 cast through, so tier 0 casts the
+ * rays tier 3 would. Null without a capture camera (the frame was taken while the runtime was not tracking), or with one
+ * that is not finite.
+ */
+function sceneCameraOf(camera: THREE.PerspectiveCamera | undefined): SceneCaptureCamera | null {
+  if (!camera) return null
+  const position = { x: camera.position.x, y: camera.position.y, z: camera.position.z }
+  const q = camera.quaternion
+  const quaternion = { x: q.x, y: q.y, z: q.z, w: q.w }
+  const numbers = [quaternion.x, quaternion.y, quaternion.z, quaternion.w, camera.fov, camera.aspect]
+  if (!isFiniteVec3(position) || !numbers.every(Number.isFinite) || camera.fov <= 0 || camera.aspect <= 0) return null
+  return { position, quaternion, fovYDeg: camera.fov, aspect: camera.aspect }
+}
+
+/**
+ * The box in the coordinates the capture camera describes: each corner through the provider's own mapping
+ * (hitTestPointFor), the one tiers 1 to 3 use for the centre. Where the provider frames the image the way its camera
+ * describes it (8th Wall under contain, the native layer, a headset with a camera model) that is the box unchanged.
+ */
+function sceneBoxFor(
+  provider: ARProvider,
+  bbox: [number, number, number, number],
+  imageSize: ViewSize | undefined,
+  viewportSize: ViewSize | undefined,
+): [number, number, number, number] {
+  const a = hitTestPointFor(provider, bbox[0], bbox[1], imageSize, viewportSize)
+  const b = hitTestPointFor(provider, bbox[2], bbox[3], imageSize, viewportSize)
+  return [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)]
+}
+
+/** Tier 0's answer for one box, or null when there is none: no hit, a position that is not finite, or a throw. */
+function placeOnScene(
+  scene: SceneGraphSummary,
+  sceneGraph: SceneCapability,
+  camera: SceneCaptureCamera,
+  box: [number, number, number, number],
+  label: string,
+): ScenePlacement | null {
+  let placed: ScenePlacement | null
+  try {
+    placed = placeDetectionOnScene(scene, camera, box, label, (id) => sceneGraph.meshGeometry(id))
+  } catch (err) {
+    console.warn(`[resolver] scene placement of "${label}" failed, falling through to the hit-test:`, err)
+    return null
+  }
+  if (!placed) return null
+  if (!isFiniteVec3(placed.worldPos)) {
+    console.warn(`[resolver] scene placement of "${label}" rejected: non-finite position`, JSON.stringify(placed.worldPos))
+    return null
+  }
+  return placed
+}
+
+/**
+ * Whether tier 0's answer waits until tiers 1 to 3 have missed, and is taken only then, before the 2 m fallback: an
+ * estimate (not an adoption) on a scene that holds planes alone, from a runtime that also gives feature points (ARCore,
+ * in the Android app). Planes are all such a scene knows, so its rays cannot see the object itself: past a mug on a desk
+ * that is not a plane they meet the floor behind it, and the box would stand there, sized for that distance. ARCore's
+ * hit test and its feature points (the point cloud) can land on the mug, as they did before the scene tier existed.
+ * An adoption, a scene with meshes or volumes (Quest's Space Setup) and any WebXR scene keep tier 0 first: WebXR gives
+ * the page no feature points, so its hit test and its point cloud see no more than the room's own surfaces.
+ */
+function sceneEstimateWaits(scene: SceneGraphSummary, placed: ScenePlacement): boolean {
+  if (placed.sceneObjectId && isAdoption(placed)) return false
+  if ((scene.meshes?.length ?? 0) > 0 || (scene.volumes?.length ?? 0) > 0) return false
+  return scene.source !== 'webxr'
+}
+
+/** Whether a box was measured by the runtime (a scene volume, a scene mesh's bounds), not estimated or typed. */
+export function isMeasuredBox(box: ObjectBox | null | undefined): boolean {
+  return !!box && (box.basis === 'scene-volume' || box.basis === 'scene-mesh')
+}
+
+/**
+ * What a scene object the runtime measured says about the thing: its box's sides as length, width and height
+ * (factsFromBox) and the broad category its tag implies (defaultCategoryForTag), all with the source 'measured'. Tier 0's
+ * adoptions use it, and so do the scene's own objects (src/scene/scene-objects.ts), so both say the same of one box.
+ */
+export function sceneObjectFacts(size: Vec3, tag: string | null | undefined): FactsWithSources {
+  const facts: ObjectFacts = { ...factsFromBox(size) }
+  const category = defaultCategoryForTag(tag)
+  if (category) facts.category = category
+  return { facts, sources: sourcesFor(facts, 'measured') }
+}
+
+/** The tag of the scene object a placement adopted, read from the scene it was placed on; else what the centre ray hit. */
+function adoptedTag(scene: SceneGraphSummary, placed: ScenePlacement): string | null {
+  const id = placed.sceneObjectId
+  if (id) {
+    const volume = scene.volumes.find((v) => v.id === id)
+    if (volume) return volume.semanticLabel
+    const mesh = scene.meshes.find((m) => m.id === id)
+    if (mesh) return mesh.semanticLabel
+  }
+  return placed.hitTag ?? null
+}
+
+/**
+ * A detection's facts: the model's words normalised (`vision`, each with the source 'vision'), and over them what an
+ * adopted scene object measured, which outranks an estimate (mergeFacts). Null when there are none.
+ */
+function captureFacts(
+  vision: ObjectFacts,
+  placed: ScenePlacement | null,
+  scene: SceneGraphSummary | null,
+): FactsWithSources | null {
+  let out: FactsWithSources = { facts: vision, sources: sourcesFor(vision, 'vision') }
+  if (placed && scene && placed.obb && isMeasuredBox(placed.obb)) {
+    out = mergeFacts(out, sceneObjectFacts(placed.obb.size, adoptedTag(scene, placed)))
+  }
+  return isFactsEmpty(out.facts) ? null : out
+}
+
 export async function resolveDetections(
   detections: RawDetection[],
   timestamp: number,
@@ -373,6 +543,10 @@ export async function resolveDetections(
   if (!liveValid) {
     console.log('[resolver] phone moved since capture — live hit-tests skipped, using the capture-time camera')
   }
+  // Tier 0's inputs, read once for the whole capture: the scene as it stands now, and the capture camera.
+  const sceneGraph = opts.provider.sceneGraph
+  const scene = sceneSnapshotOf(sceneGraph)
+  const sceneCamera = scene ? sceneCameraOf(opts.captureCamera) : null
 
   for (const det of detections) {
     console.log(`[resolver] Resolving object "${det.label}" with bbox:`, JSON.stringify(det.bbox))
@@ -393,9 +567,29 @@ export async function resolveDetections(
 
     let hitPos: { x: number; y: number; z: number } | null = null
     let hitRot = { x: 0, y: 0, z: 0, w: 1 }
+    let placement: ObjectPlacement | undefined
+    let onScene: ScenePlacement | null = null
+    /** Tier 0's estimate on a scene of planes alone, kept until tiers 1 to 3 have missed (sceneEstimateWaits). */
+    let sceneEstimate: ScenePlacement | null = null
+
+    // 0. The runtime's scene: the capture camera's rays through the box, against its planes, meshes and volumes.
+    // Cast from the capture pose, so it does not need the phone to have stayed still.
+    if (scene && sceneCamera && sceneGraph) {
+      const placed = placeOnScene(scene, sceneGraph, sceneCamera, sceneBoxFor(opts.provider, det.bbox, opts.imageSize, opts.viewportSize), det.label)
+      if (placed && sceneEstimateWaits(scene, placed)) {
+        sceneEstimate = placed
+        console.log(`[resolver] Scene estimate (${placed.placement}) at ${Number(placed.distanceM).toFixed(2)}m kept until the hit test and the point cloud have missed: planes alone cannot see the object`)
+      } else if (placed) {
+        onScene = placed
+        hitPos = onScene.worldPos
+        hitRot = ensureValidRotation(onScene.worldRot ?? opts.cameraPose?.rotation ?? opts.captureCamera?.quaternion)
+        placement = onScene.placement
+        console.log(`[resolver] Scene placement (${onScene.placement}) at ${Number(onScene.distanceM).toFixed(2)}m:`, JSON.stringify(hitPos))
+      }
+    }
 
     // 1. Try synchronous provider hit-testing at centroid (0-1 screen coordinates)
-    const syncHit = liveValid ? opts.provider.hitTest(cx, cy) : null
+    const syncHit = !hitPos && liveValid ? opts.provider.hitTest(cx, cy) : null
     if (syncHit) {
       let dist = syncHit.distance
       if (dist === undefined || isNaN(dist)) {
@@ -411,6 +605,7 @@ export async function resolveDetections(
         if (isFiniteVec3(syncHit.position)) {
           hitPos = syncHit.position
           hitRot = ensureValidRotation(syncHit.rotation)
+          placement = 'hit-test'
           console.log(`[resolver] Centroid hitTest accepted at distance ${dist.toFixed(2)}m:`, JSON.stringify(hitPos))
         } else {
           console.warn('[resolver] Centroid hitTest rejected: non-finite position', JSON.stringify(syncHit.position))
@@ -440,6 +635,7 @@ export async function resolveDetections(
           if (isFiniteVec3(asyncHit.position)) {
             hitPos = asyncHit.position
             hitRot = ensureValidRotation(asyncHit.rotation)
+            placement = 'hit-test'
             console.log(`[resolver] Async hitTest accepted at distance ${dist.toFixed(2)}m:`, JSON.stringify(hitPos))
           } else {
             console.warn('[resolver] Async hitTest rejected: non-finite position', JSON.stringify(asyncHit.position))
@@ -464,10 +660,21 @@ export async function resolveDetections(
         hitPos = cloudHit.position
         // Fallback to camera orientation
         hitRot = ensureValidRotation(opts.cameraPose?.rotation)
+        placement = 'point-cloud'
         console.log('[resolver] Point cloud raycast hit:', JSON.stringify(hitPos))
       } else if (cloudHit) {
         console.warn('[resolver] Point cloud raycast rejected: non-finite position', JSON.stringify(cloudHit.position))
       }
+    }
+
+    // The scene's estimate that waited for tiers 1 to 3: they all missed, and where the capture's rays met the room is a
+    // better guess than 2 m along the ray.
+    if (!hitPos && sceneEstimate) {
+      onScene = sceneEstimate
+      hitPos = onScene.worldPos
+      hitRot = ensureValidRotation(onScene.worldRot ?? opts.cameraPose?.rotation ?? opts.captureCamera?.quaternion)
+      placement = onScene.placement
+      console.log(`[resolver] Scene placement (${onScene.placement}) at ${Number(onScene.distanceM).toFixed(2)}m, the hit test and the point cloud having missed:`, JSON.stringify(hitPos))
     }
 
     // 4. Fallback: place object along its bbox camera ray, or straight ahead
@@ -481,6 +688,7 @@ export async function resolveDetections(
       if (isFiniteVec3(candidate)) {
         hitPos = candidate
         hitRot = ensureValidRotation(opts.cameraPose?.rotation ?? opts.captureCamera.quaternion)
+        placement = 'fallback'
         console.warn(`[resolver] Hit test miss for "${det.label}" — using bbox ray fallback:`, JSON.stringify(hitPos))
       } else {
         console.warn(`[resolver] Hit test miss for "${det.label}" — bbox ray fallback produced a non-finite position`)
@@ -499,6 +707,7 @@ export async function resolveDetections(
       if (isFiniteVec3(candidate)) {
         hitPos = candidate
         hitRot = ensureValidRotation(q)
+        placement = 'fallback'
         console.warn(`[resolver] Hit test miss for "${det.label}" — using fallback position in front of camera:`, JSON.stringify(hitPos))
       } else {
         console.warn(`[resolver] Hit test miss for "${det.label}" — camera-relative fallback produced a non-finite position`)
@@ -521,10 +730,21 @@ export async function resolveDetections(
 
     console.log(`[resolver] Resolved "${det.label}" to worldPos:`, JSON.stringify(hitPos), 'worldRot:', JSON.stringify(hitRot))
 
+    // The model's words about the object, in Companion Memory's names and units. A word that cannot be read is
+    // dropped and logged, never guessed (src/shared/object-facts.ts).
+    const normalized = normalizeFacts(det.attributes)
+    if (normalized.problems.length > 0) {
+      console.log(`[resolver] "${det.label}" facts not kept: ${normalized.problems.join('; ')}`)
+    }
+    const facts = captureFacts(normalized.facts, onScene, scene)
+
     const captureIndex = (det as { captureIndex?: number }).captureIndex
-    const observation = observationFromDetection(det, hitPos, hitRot, timestamp, opts.sessionId ?? 'local', captureIndex)
+    const observation = observationFromDetection(det, hitPos, hitRot, timestamp, opts.sessionId ?? 'local', captureIndex, normalized.facts)
+    // The words stay behind: `facts` says what they said, and is the one copy every reader takes.
+    const raw: RawDetection = { ...det }
+    delete raw.attributes
     results.push({
-      ...det,
+      ...raw,
       detectionId: `det-${timestamp}-${crypto.randomUUID().slice(0, 8)}`,
       observations: [observation],
       lastSeenAt: timestamp,
@@ -535,6 +755,13 @@ export async function resolveDetections(
       worldPos: hitPos,
       worldRot: hitRot,
       captureTimestamp: timestamp,
+      aiLabel: det.label,
+      labelSource: 'vision',
+      origin: 'vision',
+      ...(placement ? { placement } : {}),
+      ...(onScene?.sceneObjectId ? { sceneObjectId: onScene.sceneObjectId } : {}),
+      ...(onScene?.obb ? { obb: onScene.obb } : {}),
+      ...(facts ? { facts: facts.facts, factSources: facts.sources } : {}),
     })
   }
 
@@ -542,8 +769,53 @@ export async function resolveDetections(
 }
 
 /**
- * Merge a new set of world detections into an existing accumulator,
- * deduplicating by (label + proximity < DEDUP_RADIUS_M).
+ * How far outside a measured box (a scene volume, a scene mesh's bounds) a later sighting may land and still be the
+ * object in it, in metres. A hit lands on an object's surface, and a large object's surface is further from its centre
+ * than DEDUP_RADIUS_M, so without this a sofa the room setup knows would gain a second record from the first photo of
+ * it. Adopted, not measured.
+ */
+const BOX_MATCH_MARGIN_M = 0.15
+
+/**
+ * The label a detection is matched by: the vision model's, which a person's relabel keeps as `aiLabel`, so a relabelled
+ * pin goes on absorbing later sightings of its object instead of gaining a duplicate (scan-tags §7c). A record from
+ * before `aiLabel` existed has the model's label on its first observation; a scene object or a tag placed by hand has
+ * its own first label there.
+ */
+export function matchLabelOf(det: Pick<WorldDetection, 'label' | 'aiLabel' | 'observations'>): string {
+  return det.aiLabel ?? det.observations?.[0]?.label ?? det.label
+}
+
+/** Whether a detection was adopted onto a bounded scene object (and so is that object), not only placed on a surface. */
+export function isAdoption(det: Pick<WorldDetection, 'placement'>): boolean {
+  return det.placement === 'scene-volume' || det.placement === 'scene-mesh'
+}
+
+/** Whether any field of a detection came from a person: it was placed by hand, or its label, description or a fact was typed. */
+export function reviewedByUser(det: Pick<WorldDetection, 'origin' | 'labelSource' | 'descriptionSource' | 'factSources'>): boolean {
+  if (det.origin === 'user' || det.labelSource === 'user' || det.descriptionSource === 'user') return true
+  return Object.values(det.factSources ?? {}).includes('user')
+}
+
+/**
+ * Whether `p` is inside a box the runtime measured, give or take BOX_MATCH_MARGIN_M: where a sighting of the object in
+ * the box can land. False for a box that was only estimated.
+ */
+export function insideMeasuredBox(p: Vec3, box: ObjectBox | null | undefined): boolean {
+  return !!box && isMeasuredBox(box) && insideBox(p, box, BOX_MATCH_MARGIN_M)
+}
+
+/**
+ * Merge a new set of world detections into an existing accumulator. A detection updates an existing record instead of
+ * adding one when, in this order:
+ *   1. both are the same scene object: it was adopted onto the `sceneObjectId` the record was adopted onto, or that the
+ *      record stands for (a scene object, origin 'scene'), whatever the distance and label;
+ *   2. their match labels (matchLabelOf) are the same and one lies inside the other's measured box, give or take
+ *      BOX_MATCH_MARGIN_M (the sighting inside the record's box, or the record inside the box the sighting was adopted onto);
+ *   3. their match labels are the same and it is within DEDUP_RADIUS_M: the nearest such record.
+ * An update raises the confidence to the higher of the two, appends the observation, and merges the facts by source
+ * (mergeFacts: a person's over a measurement over the model's, and at equal rank the more confident sighting's). It
+ * never changes the label, never replaces a description a person wrote, and never moves a tag a person placed.
  *
  * Returns a new Map — does not mutate `existing`.
  */
@@ -551,29 +823,106 @@ export function mergeDetections(
   existing: Map<string, WorldDetection>,
   incoming: WorldDetection[],
 ): Map<string, WorldDetection> {
+  return mergeWithTargets(existing, incoming).merged
+}
+
+/**
+ * The key each of `incoming` lands under when mergeDetections merges it into `existing`, in the order of `incoming`: the
+ * key of the record it updates, or the new key it is added under. The capture path keys each object's thumbnail and its
+ * capture record's detection keys by it, so a sighting that updates a record (a scene object, a tag placed by hand, a
+ * relabelled pin) names that record and not a key nothing holds.
+ */
+export function mergeTargets(existing: Map<string, WorldDetection>, incoming: WorldDetection[]): string[] {
+  return mergeWithTargets(existing, incoming).targets
+}
+
+function mergeWithTargets(
+  existing: Map<string, WorldDetection>,
+  incoming: WorldDetection[],
+): { merged: Map<string, WorldDetection>; targets: string[] } {
   const merged = new Map(existing)
+  const targets: string[] = []
 
   for (const det of incoming) {
-    const key = findNearbyKey(merged, det)
+    const key = findMatchingKey(merged, det)
     if (key) {
-      // Update confidence; keep earlier timestamp, description of higher confidence
-      const prev = merged.get(key)!
-      const observations = appendObservation(prev.observations, observationFromWorldDetection(det))
-      merged.set(key, {
-        ...prev,
-        confidence: Math.max(prev.confidence, det.confidence),
-        description: det.confidence > prev.confidence ? det.description : prev.description,
-        observations,
-        lastSeenAt: Math.max(prev.lastSeenAt ?? prev.captureTimestamp, det.captureTimestamp),
-      })
+      merged.set(key, mergeSighting(merged.get(key)!, det))
+      targets.push(key)
     } else {
-      // New unique detection — key by label + position bucket
-      const newKey = `${det.label}:${bucket(det.worldPos)}`
+      // New unique detection — key by label + position bucket. A record that did not match can still hold that key
+      // (one whose label a person changed before `aiLabel` was kept); it is stepped over, never overwritten.
+      const newKey = freeKey(merged, `${det.label}:${bucket(det.worldPos)}`)
       merged.set(newKey, det)
+      targets.push(newKey)
     }
   }
 
-  return merged
+  return { merged, targets }
+}
+
+/** `key`, or `key#2`, `key#3`... past each one `map` already holds. */
+function freeKey(map: Map<string, unknown>, key: string): string {
+  if (!map.has(key)) return key
+  for (let n = 2; ; n++) {
+    const candidate = `${key}#${n}`
+    if (!map.has(candidate)) return candidate
+  }
+}
+
+/** One record updated by a later sighting of its object. See mergeDetections for what changes and what never does. */
+function mergeSighting(prev: WorldDetection, det: WorldDetection): WorldDetection {
+  const moreConfident = det.confidence > prev.confidence
+  const next: WorldDetection = {
+    ...prev,
+    confidence: Math.max(prev.confidence, det.confidence),
+    description: mergedDescription(prev, det, moreConfident),
+    observations: appendObservation(prev.observations, observationFromWorldDetection(det)),
+    lastSeenAt: Math.max(prev.lastSeenAt ?? prev.captureTimestamp, det.captureTimestamp),
+  }
+  const facts = mergeFacts(factsWithSourcesOf(prev), factsWithSourcesOf(det), moreConfident)
+  if (!isFactsEmpty(facts.facts)) {
+    next.facts = facts.facts
+    next.factSources = facts.sources
+  }
+  // A record with no measured box takes the one a later sighting was adopted onto: the runtime's measurement of the
+  // object is a better account of where it is than a hit on its surface. A tag a person placed stays where they put it.
+  if (!isMeasuredBox(prev.obb) && isMeasuredBox(det.obb) && prev.origin !== 'user') {
+    next.obb = det.obb
+    next.worldPos = det.worldPos
+    next.worldRot = det.worldRot
+    if (det.placement) next.placement = det.placement
+    if (det.sceneObjectId) next.sceneObjectId = det.sceneObjectId
+  }
+  return next
+}
+
+/**
+ * The description a merge keeps: a person's always; the sighting's when the record has none yet (a scene object, a tag
+ * placed by hand); otherwise the more confident sighting's, as before.
+ */
+function mergedDescription(prev: WorldDetection, det: WorldDetection, moreConfident: boolean): string {
+  if (prev.descriptionSource === 'user') return prev.description
+  const had = (prev.description ?? '').trim() !== ''
+  const brings = (det.description ?? '').trim() !== ''
+  if (!had) return brings ? det.description : prev.description
+  if (!brings) return prev.description
+  return moreConfident ? det.description : prev.description
+}
+
+function factsWithSourcesOf(det: Pick<WorldDetection, 'facts' | 'factSources'>): FactsWithSources {
+  return { facts: det.facts ?? {}, sources: det.factSources ?? {} }
+}
+
+/** The facts of a detection that came from `source`. A fact with no recorded source is the model's. */
+function factsFromSource(det: Pick<WorldDetection, 'facts' | 'factSources'>, source: 'vision' | 'measured' | 'user'): ObjectFacts {
+  const out: ObjectFacts = {}
+  if (!det.facts) return out
+  for (const [key, value] of Object.entries(det.facts)) {
+    if (value === undefined) continue
+    const from = det.factSources?.[key as keyof ObjectFacts] ?? 'vision'
+    if (from === source) (out as Record<string, unknown>)[key] = value
+  }
+  return out
 }
 
 export function observationFromWorldDetection(det: WorldDetection): DetectionObservation {
@@ -584,16 +933,22 @@ export function observationFromWorldDetection(det: WorldDetection): DetectionObs
     det.captureTimestamp,
     'local',
     det.captureIndex,
+    factsFromSource(det, 'vision'),
   )
 }
 
-function observationFromDetection(
+/**
+ * One sighting of an object. `facts` are what the model said at this sighting (DetectionObservation.facts), left out
+ * when there are none.
+ */
+export function observationFromDetection(
   det: RawDetection,
   worldPos: { x: number; y: number; z: number },
   worldRot: { x: number; y: number; z: number; w: number },
   captureTimestamp: number,
   sessionId: string,
   captureIndex?: number,
+  facts?: ObjectFacts,
 ): DetectionObservation {
   return {
     observationId: `obs-${captureTimestamp}-${crypto.randomUUID().slice(0, 8)}`,
@@ -606,6 +961,7 @@ function observationFromDetection(
     worldRot,
     captureTimestamp,
     ...(captureIndex !== undefined ? { captureIndex } : {}),
+    ...(facts && !isFactsEmpty(facts) ? { facts } : {}),
   }
 }
 
@@ -619,19 +975,49 @@ function appendObservation(
   return [observations[0], ...observations.slice(-49)]
 }
 
-/** Nearest same-label entry within DEDUP_RADIUS_M, not just the first one iterated. */
-function findNearbyKey(map: Map<string, WorldDetection>, det: WorldDetection): string | null {
-  let bestKey: string | null = null
-  let bestDist = DEDUP_RADIUS_M
-  for (const [key, existing] of map) {
-    if (existing.label !== det.label) continue
-    const d = dist(existing.worldPos, det.worldPos)
-    if (d < bestDist) {
-      bestDist = d
-      bestKey = key
+/**
+ * The record `det` is a later sighting of, by the three rules mergeDetections lists, or null. Among records that match
+ * by label, one that shares a measured box with the sighting (either holds the other) wins over one that is only near
+ * it, and the nearest wins among each; not just the first one iterated.
+ */
+function findMatchingKey(map: Map<string, WorldDetection>, det: WorldDetection): string | null {
+  if (det.sceneObjectId && isAdoption(det)) {
+    for (const [key, existing] of map) {
+      if (existing.sceneObjectId === det.sceneObjectId && (existing.origin === 'scene' || isAdoption(existing))) return key
     }
   }
-  return bestKey
+  const label = matchLabelOf(det)
+  let nearKey: string | null = null
+  let nearDist = DEDUP_RADIUS_M
+  let boxKey: string | null = null
+  let boxDist = Infinity
+  for (const [key, existing] of map) {
+    if (matchLabelOf(existing) !== label) continue
+    const d = dist(existing.worldPos, det.worldPos)
+    if (d < nearDist) {
+      nearDist = d
+      nearKey = key
+    }
+    const boxed = insideMeasuredBox(det.worldPos, existing.obb) || insideMeasuredBox(existing.worldPos, det.obb)
+    if (boxed && d < boxDist) {
+      boxDist = d
+      boxKey = key
+    }
+  }
+  return boxKey ?? nearKey
+}
+
+/** Whether `p` lies inside `box`, grown by `margin` on every side, in the box's own axes. */
+function insideBox(p: Vec3, box: ObjectBox, margin: number): boolean {
+  const { center, rotation, size } = box
+  if (!isFiniteVec3(p) || !isFiniteVec3(center) || !isFiniteVec3(size)) return false
+  const q = new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w)
+  if (!Number.isFinite(q.lengthSq()) || q.lengthSq() < 1e-6) return false
+  q.normalize().invert()
+  const local = new THREE.Vector3(p.x - center.x, p.y - center.y, p.z - center.z).applyQuaternion(q)
+  return Math.abs(local.x) <= size.x / 2 + margin
+    && Math.abs(local.y) <= size.y / 2 + margin
+    && Math.abs(local.z) <= size.z / 2 + margin
 }
 
 function dist(

@@ -32,7 +32,10 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 |---|---|---|---|
 | **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge, each with the phone's pose, the camera's field of view, the time and the tracking epoch | Only while the stream is on, and only on a device that has agreed (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
-| One photo per capture, for object detection | When the person captures, in server detection mode (the default). Not sent in on-device mode | `POST /infer` | `src/inference/server.ts`, `src/inference/router.ts` |
+| **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
+| **Each object's facts**: its name, description, category, brand, model, condition, colours, materials, dimensions, mass, capacity and estimated value, as far as they are known, and for each whether the vision model estimated it, the AR runtime measured it (a furniture box) or a person typed it. Objects a person added by hand, with where they put them | With the scan, when the person exports; the editor's edits each time the person saves one | `POST /upload-scan`, `POST /worlds/:slug/patches` | `src/export/gltf.ts`, `src/viewer/` |
+| One photo per capture, for object detection; the model's answer now includes each object's estimated name, colours, materials, size and weight | When the person captures, in server detection mode (the default). Not sent in on-device mode | `POST /infer` | `src/inference/server.ts`, `src/inference/router.ts` |
+| One object's picture (its crop from a capture, or a render of it), for the model to describe it | When the person asks the editor to fill in an object's details with AI | `POST /infer` with `mode=describe` | `src/viewer/` |
 | A Place: its name, address, notes, floors and areas, the frame a calibration made, and two **reference photos** (the landmark and the heading marker) | When the person creates or calibrates a Place | `POST /projects`, `PUT /projects/:id`, `POST /projects/:id/reference-photos` | `src/main.ts`, `server/project_media.ts` |
 | Photos or a video the person chose to upload, and a person clip with its camera track | When the person chooses them | `POST /ingest-photos`, `POST /ingest-video` | `src/capture/clip-upload.ts`, `src/main.ts` |
 | A written summary of a session, with its address | When the person exports it | `POST /upload-summary` | `src/export/summary.ts` |
@@ -178,9 +181,12 @@ once what is in it has been handed over.
 - **A temporary copy of a write that was killed** (a server stopped between writing a world or an export and renaming it into place)
   stays beside the file as `<name>.<id>.tmp`: a write that fails cleans its copy up, one that never got the chance does not, and no
   deletion looks for it. They are in the worlds and scans folders, and hold what the file they were to replace held.
-- **Things and their observations** (an object's label and position, found in a scan) stay in a Place's world after a scan is deleted,
-  until the Place is deleted. Running the thing-correspondence job again rebuilds the observations from the scans that are left. They
-  are not photographs, and removing them changes the editor, so it is a decision.
+- **Things and their observations** (an object's label and position, found in a scan, and the description and facts its scan gave it:
+  name, colours, materials, size, mass and the rest) stay in a Place's world after a scan is deleted, until the Place is deleted.
+  Running the thing-correspondence job again rebuilds the observations from the scans that are left. They are not photographs, and
+  removing them changes the editor, so it is a decision. A relabel or other edit a person made to a Thing (a patch of scope
+  `thing`) stays too while another scan still sees the Thing, without the deleted scan's id in it; one about a Thing no other scan
+  sees goes with the scan (`server/world/scan_removal_patches.ts`).
 - **A merged-away Place's world** is removed by the merge, with its export, once nothing in it is waiting (the `POST /projects/:id/merge`
   row above). Until then it stays, with what it holds: the Place's name, location, Things and comments, which `GET /worlds/<slug>` answers to a
   request that carries no token, and its share tokens, which the file holds and that route holds back from such a request. A merge does not hand those over (it hands over a scan's notes, comments and finished jobs): they go with
@@ -235,9 +241,11 @@ contact other services, and the brief for this note said there are none. That is
 read for this (the licence bars it and counsel has not answered), so it needs a network capture on a device (below).
 
 Optional, and only if the owner turns them on: Companion Account sign-in with the Companion Portal; pushing a finished scan
-(its GLB, splat and detections, not the camera frames) to Companion Memory (`server/memory_push.ts`); off-box person
+(its GLB, splat and detections with each object's description and facts, not the camera frames) to Companion Memory
+(`server/memory_push.ts`); off-box person
 reconstruction on the host named by `FDANYONE_HOST`, which receives the person clip; and the model host in `OLLAMA_HOST`, which
-receives each capture photo for detection and defaults to the same machine. Frames sent to a model host the owner
+receives each capture photo for detection, and an object's picture when the editor asks for it to be described, and defaults to
+the same machine. Frames sent to a model host the owner
 points at a hosted API would be a 5.1.2(i) disclosure; nothing in the code does so by default.
 
 **PhysAg3D, when the owner sets it up** (`PHYSAG3D_DIR` and `PHYSAG3D_CONFIG`, `server/physag3d/physag3d.ts`,

@@ -23,6 +23,7 @@ import { apiUrl } from '../shared/api-base.ts'
 import { pathLengthM as walkedM } from '../shared/pose-math.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
+import { detectionFactsLine, detectionSourceNote } from '../ui/detection-facts.ts'
 
 export interface SummaryData {
   store: DetectionStore
@@ -143,17 +144,20 @@ function buildMarkdown(data: SummaryData): string {
   if (dets.length === 0) {
     lines.push(`_No objects detected in this session._`)
   } else {
-    lines.push(`| # | Object | Confidence | Scan # | Captured At | Position (x, y, z) | Description |`)
-    lines.push(`|---|--------|-----------|--------|-------------|---------------------|-------------|`)
+    lines.push(`| # | Object | Confidence | Scan # | Captured At | Position (x, y, z) | Description | Facts |`)
+    lines.push(`|---|--------|-----------|--------|-------------|---------------------|-------------|-------|`)
     dets.forEach((d, i) => {
-      const conf = `${Math.round(d.confidence * 100)}%`
+      // A tag placed by hand or an object of the room setup has no model confidence: the cell says where it came from.
+      const conf = detectionSourceNote(d) ?? `${Math.round(d.confidence * 100)}%`
       const pos  = `(${d.worldPos.x.toFixed(2)}, ${d.worldPos.y.toFixed(2)}, ${d.worldPos.z.toFixed(2)})`
       const captIdx = (d.captureIndex != null) ? `#${d.captureIndex}` : '—'
       const ts = d.captureTimestamp
         ? new Date(d.captureTimestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         : '—'
       const desc = (d.description ?? '').replace(/\|/g, '\\|')
-      lines.push(`| ${i + 1} | **${d.label}** | ${conf} | ${captIdx} | ${ts} | \`${pos}\` | ${desc} |`)
+      // Name, size, mass, colours and materials, as far as they are known (src/shared/object-facts.ts formatFactsSummary).
+      const facts = detectionFactsLine(d).replace(/\|/g, '\\|') || '—'
+      lines.push(`| ${i + 1} | **${d.label}** | ${conf} | ${captIdx} | ${ts} | \`${pos}\` | ${desc} | ${facts} |`)
     })
   }
   if (capsUnresolved > 0) {

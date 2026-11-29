@@ -80,7 +80,8 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
       message: 'the in-session panel is placed: the session had no dom-overlay',
     }).toBe(true)
     const first = await panel(page)
-    expect(first!.buttons.map((b) => b.action)).toEqual(['toggle-scan', 'capture'])
+    // The page has an Export button, so the card offers it above the scan's two. Phone mode reads no room: no Add tag.
+    expect(first!.buttons.map((b) => b.action)).toEqual(['export', 'toggle-scan', 'capture'])
     // A headset with no camera model: its keyframes carry the eyes' pose, and the panel says so.
     expect((first as never as { state: { pose: string } }).state.pose).toBe('pose: the eyes, no camera model set')
 

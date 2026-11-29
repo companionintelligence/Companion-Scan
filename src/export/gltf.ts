@@ -10,11 +10,15 @@
  *         Node  "camera-path"               ← capture trajectory (THREE.Line)
  *         Node  "floor-plane"               ← estimated horizontal quad
  *         Group "detections"
- *           Node  "<safe-label>_NNN"              ← detection box; size NOT measured
+ *           Node  "<safe-label>_NNN"              ← detection box; sized from its `obb` when it has
+ *                                                   one, else a placeholder (size NOT measured)
  *                 extras: { objectType, class, roomName, floorName,
- *                           confidence, dimensionsEstimated: true,
- *                           dimensionsBasis: "placeholder", placeholder: true,
- *                           sourceScanIds, captureIndex, … }
+ *                           confidence, dimensionsEstimated, dimensionsBasis,
+ *                           placeholder, sourceScanIds, captureIndex,
+ *                           facts, factSources, aiLabel, labelSource, origin,
+ *                           placement, sceneObjectId, obb, reviewedByUser, … }
+ *         Group "scene-planes" / "scene-meshes" ← the runtime's room structure, when it has
+ *                                                   one (./scene-gltf.ts); never a `label` key
  *
  * All metadata lives in node.userData which GLTFExporter writes to `extras`.
  *
@@ -33,18 +37,26 @@ import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { PointCloud } from '../scene/pointcloud'
-import type { Pose } from '../ar/provider'
+import type { Pose, SceneCapability } from '../ar/provider'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
-import type { ScanQualitySummary } from '../world/types'
+import type { ObjectBox, ObjectFactSources, ScanQualitySummary, SceneGraphSummary } from '../world/types'
 import type { GeoSession } from '../world/geo-session.ts'
 import type { FrameEpochsSidecar } from '../ar/frame-epoch'
 import { apiUrl } from '../shared/api-base.ts'
 // One colour per label, shared with the scanner's lists and the mock CV palette (F-44).
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
+import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
+import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
+import { floorYOfScene, sceneGraphForSidecar, sceneMeshesGroup, scenePlanesGroup } from './scene-gltf.ts'
+import { isSceneObjectVolume } from '../scene/scene-objects.ts'
+
+// Whether any field of a detection came from a person; it lives with the other detection predicates, and the export's
+// callers have always imported it from here.
+export { reviewedByUser }
 
 /** Infer a broad semantic class from the VLM label string */
 function inferClass(label: string): string {
@@ -65,9 +77,92 @@ function inferClass(label: string): string {
  * entries, so both sides number the same boxes. Neither side trims the label, so a whitespace-only
  * label is kept on both sides.
  */
+/**
+ * The scene for the sidecar, without the object volumes a person deleted from the scan. Every object volume
+ * (isSceneObjectVolume) is in the store as a detection until someone deletes it (src/scene/scene-objects.ts), so a
+ * volume no exported detection names by sceneObjectId was deleted, or has not been synced yet; either way it stays out,
+ * or the server's floor plan would draw it again (buildScenePlan draws every volume no detection names). Volumes that
+ * are never objects (structure, or a degenerate box) are kept as they are.
+ */
+export function volumesStillInScan(summary: SceneGraphSummary, detections: readonly StoredDetection[]): SceneGraphSummary {
+  const named = new Set(detections.map((det) => det.sceneObjectId).filter((id): id is string => typeof id === 'string'))
+  const volumes = summary.volumes.filter((volume) => !isSceneObjectVolume(volume) || named.has(volume.id))
+  return volumes.length === summary.volumes.length ? summary : { ...summary, volumes }
+}
+
 function isBoxDetection(det: StoredDetection): boolean {
   const { x, y, z } = det.worldPos
   return det.label !== '' && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+}
+
+/**
+ * A detection's box as the GLB draws it: a finite centre, every side above 0 and a rotation with a length, the
+ * rotation made unit. Null when there is none or it is not usable, and the placeholder box is drawn instead.
+ */
+function usableBox(box: ObjectBox | undefined): ObjectBox | null {
+  if (!box) return null
+  const { center, rotation, size } = box
+  const numbers = [center?.x, center?.y, center?.z, size?.x, size?.y, size?.z, rotation?.x, rotation?.y, rotation?.z, rotation?.w]
+  if (!numbers.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
+  if (!(size.x > 0 && size.y > 0 && size.z > 0)) return null
+  const length = Math.hypot(rotation.x, rotation.y, rotation.z, rotation.w)
+  if (length < 1e-6) return null
+  return {
+    center: { x: center.x, y: center.y, z: center.z },
+    rotation: { x: rotation.x / length, y: rotation.y / length, z: rotation.z / length, w: rotation.w / length },
+    size: { x: size.x, y: size.y, z: size.z },
+    basis: box.basis,
+  }
+}
+
+/**
+ * The vision model's label of a detection, for the wire: its `aiLabel`, or, for a detection the model made before
+ * `aiLabel` was kept, its first sighting's label. None for a tag placed by hand or an object of the room setup.
+ */
+function aiLabelOf(det: StoredDetection): string | undefined {
+  if (det.aiLabel !== undefined) return det.aiLabel
+  return (det.origin ?? 'vision') === 'vision' ? (det.observations?.[0]?.label ?? det.label) : undefined
+}
+
+/** The source of each fact present, spelled out: a fact with no recorded source is the model's. */
+function factSourcesOf(det: StoredDetection): ObjectFactSources {
+  const sources: ObjectFactSources = {}
+  for (const key of OBJECT_FACT_KEYS) {
+    if (det.facts?.[key] !== undefined) sources[key] = det.factSources?.[key] ?? 'vision'
+  }
+  return sources
+}
+
+/**
+ * The fields of the wire convention a detection carries in both its GLB node's extras and its sidecar entry, so the
+ * two cannot disagree: its facts with their sources, its labels' provenance, how it was placed, the scene object it is,
+ * and its box. Absent fields are left out rather than written as null, except the two whose absence means 'vision'
+ * (labelSource, origin), which are written out.
+ */
+function detectionWireFields(det: StoredDetection, obb: ObjectBox | null): Record<string, unknown> {
+  const aiLabel = aiLabelOf(det)
+  const facts = det.facts && !isFactsEmpty(det.facts) ? det.facts : null
+  return {
+    ...(facts ? { facts, factSources: factSourcesOf(det) } : {}),
+    ...(aiLabel !== undefined ? { aiLabel } : {}),
+    labelSource: det.labelSource ?? 'vision',
+    ...(det.descriptionSource ? { descriptionSource: det.descriptionSource } : {}),
+    origin: det.origin ?? 'vision',
+    ...(det.placement ? { placement: det.placement } : {}),
+    ...(det.sceneObjectId ? { sceneObjectId: det.sceneObjectId } : {}),
+    ...(obb ? { obb } : {}),
+  }
+}
+
+/** The scene as it stands, or null when there is none or it cannot be read. One read per export. */
+function sceneSnapshotOf(sceneGraph: SceneCapability | null | undefined): SceneGraphSummary | null {
+  if (!sceneGraph) return null
+  try {
+    return sceneGraph.snapshot()
+  } catch (err) {
+    console.warn('[export] the scene could not be read, so the scan is exported without it:', err)
+    return null
+  }
 }
 
 export interface ExportData {
@@ -85,6 +180,12 @@ export interface ExportData {
    * and then written as `null`, which says "not recorded", never "no shifts".
    */
   frameEpochs?: FrameEpochsSidecar
+  /**
+   * The runtime's room structure (`provider.sceneGraph`), where it has one: written as the `scene-planes` and
+   * `scene-meshes` groups and the sidecar's `sceneGraph` (./scene-gltf.ts), and its floor plane gives `floorY`.
+   * Absent or null: a scan with no scene, exported as it always was.
+   */
+  sceneGraph?: SceneCapability | null
 }
 
 export interface ExportOptions {
@@ -127,7 +228,7 @@ export interface ExportResult {
 }
 
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
-  const { store, pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
+  const { store, pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs, sceneGraph } = data
   const {
     download = true,
     upload = true,
@@ -137,17 +238,22 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   const scene = new THREE.Scene()
   scene.name = 'room-scan'
 
+  // The runtime's room structure as it stands, read once, before anything is built, as the detections are below: the
+  // file and its sidecar describe one moment of it.
+  const roomScene = sceneSnapshotOf(sceneGraph)
+
   const bb = pointCloud.count > 0 ? pointCloud.boundingBox() : null
   // The floor of the epoch the scan's earliest points are in, from the ground object kept for
   // that epoch while scanning when there is one, else fitted afresh over that epoch's points.
   // A cloud that spans a frame shift has a floor in each frame, and the lowest of all of them
   // is not the floor of either. With no `frameEpochs` (a caller that does not track them) the
-  // fit is over every point, as it always was.
+  // fit is over every point, as it always was. A floor plane the runtime found is the floor,
+  // and the cloud's fit is the estimate for a scan without one.
   const floorEpoch = frameEpochs?.floorEpoch ?? undefined
   const keptFloor = floorEpoch === undefined
     ? undefined
     : frameEpochs?.epochs.find((entry) => entry.epoch === floorEpoch)?.ground
-  const floorY = pointCloud.count > 0 ? (keptFloor?.y ?? pointCloud.estimateFloorY(floorEpoch)) : 0
+  const floorY = floorYOfScene(roomScene) ?? (pointCloud.count > 0 ? (keptFloor?.y ?? pointCloud.estimateFloorY(floorEpoch)) : 0)
   const floorName  = scanEntry?.floorId  ? `Floor_${scanEntry.floorId.slice(-4)}`  : 'Floor_Ground'
   const roomName   = scanEntry?.roomId   ? `Room_${scanEntry.roomId.slice(-4)}`    : 'Room_Unknown'
   const scanName   = scanEntry?.name     ?? `scan-${store.sessionId.slice(-6)}`
@@ -302,6 +408,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
 
   // ── 4. Detected objects as labelled, metadata-rich boxes ─────────────────────
+  // Each box's objectId, in the order of `boxes`: the sidecar names every entry by the node it describes.
+  const objectIds: string[] = []
   if (boxes.length > 0) {
     const detectionsGroup = new THREE.Group()
     detectionsGroup.name = 'detections'
@@ -310,10 +418,24 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     let objIndex = 0
     for (const det of boxes) {
       objIndex++
-      const [x1, y1, x2, y2] = det.bbox
-      const bw = Math.max((x2 - x1) * 3.5, 0.25)
-      const bh = Math.max((y2 - y1) * 3.0, 0.20)
-      const bd = bw * 0.75
+      // A box the detection carries (a scene volume's or mesh's measured one, or the 2D box sized at the hit distance)
+      // sizes and places the node. Without one the node is the placeholder it always was: image fractions times fixed
+      // constants, flagged as such below.
+      const obb = usableBox(det.obb)
+      const measured = obb !== null && isMeasuredBox(obb)
+      let bw: number
+      let bh: number
+      let bd: number
+      if (obb) {
+        bw = obb.size.x
+        bh = obb.size.y
+        bd = obb.size.z
+      } else {
+        const [x1, y1, x2, y2] = det.bbox
+        bw = Math.max((x2 - x1) * 3.5, 0.25)
+        bh = Math.max((y2 - y1) * 3.0, 0.20)
+        bd = bw * 0.75
+      }
 
       const boxGeo = new THREE.BoxGeometry(bw, bh, bd)
       const boxMat = new THREE.MeshStandardMaterial({
@@ -323,8 +445,13 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
         roughness: 0.9,
       })
       const mesh = new THREE.Mesh(boxGeo, boxMat)
-      mesh.position.set(det.worldPos.x, det.worldPos.y, det.worldPos.z)
-      mesh.quaternion.set(det.worldRot.x, det.worldRot.y, det.worldRot.z, det.worldRot.w)
+      if (obb) {
+        mesh.position.set(obb.center.x, obb.center.y, obb.center.z)
+        mesh.quaternion.set(obb.rotation.x, obb.rotation.y, obb.rotation.z, obb.rotation.w)
+      } else {
+        mesh.position.set(det.worldPos.x, det.worldPos.y, det.worldPos.z)
+        mesh.quaternion.set(det.worldRot.x, det.worldRot.y, det.worldRot.z, det.worldRot.w)
+      }
 
       const safeName = det.label.replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+/, '') || 'Object'
       // The node name and objectId are the safe label, an underscore and the index. The index is
@@ -337,6 +464,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       // numbered, orphans saved edits, hides and focus.
       const objectId = `${safeName}_${String(objIndex).padStart(3, '0')}`
       mesh.name = objectId
+      objectIds.push(objectId)
 
       mesh.add(new THREE.Mesh(boxGeo.clone(),
         new THREE.MeshBasicMaterial({ color: labelDisplayHex(det.label), wireframe: true, transparent: true, opacity: 0.8 })))
@@ -362,10 +490,14 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
         // Leaving the field out hides nothing: the inspector measures the box itself
         // and prints a Size row for every object. dimensionsEstimated is the flag the
         // inspector reads: it labels that row "Estimated size" (viewer.ts).
-        dimensionsEstimated: true,
-        dimensionsBasis:    'placeholder',
+        // A box the runtime measured (a scene volume, a scene mesh's bounds) is the one
+        // exception: the node is that box, so its size is real and it is no placeholder.
+        // One estimated from the 2D box at the hit distance sizes the node, and is still
+        // an estimate and still a placeholder.
+        dimensionsEstimated: !measured,
+        dimensionsBasis:    obb ? obb.basis : 'placeholder',
         // The placeholder marker. The node name carries none.
-        placeholder:        true,
+        placeholder:        !measured,
         ...nodeProvenance,
         // Which capture produced this detection. It exists on WorldDetection,
         // is persisted to IndexedDB, and is the summary's "Scan #" column — the
@@ -378,9 +510,12 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
         // readers anywhere today. Left as-is beyond dropping local ids; giving
         // it real scan ids is wave 08's cross-session correspondence work.
         sourceScanIds:      serverSessionId ? [serverSessionId] : [],
-        reviewedByUser:     false,
+        // True once any field came from a person: a tag placed by hand, a label, a description or a fact typed.
+        reviewedByUser:     reviewedByUser(det),
         ignored:            false,
         structuralCategory: inferClass(det.label) === 'architecture' ? 'structural' : 'non-structural',
+        // The facts, the labels' provenance, the placement and the box: the same fields the sidecar entry carries.
+        ...detectionWireFields(det, obb),
       }
 
       detectionsGroup.add(mesh)
@@ -389,7 +524,18 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     roomGroup.add(detectionsGroup)
   }
 
-  // ── 5. Pack as GLB, trigger local download, and upload to server ──────────
+  // ── 5. The runtime's room structure: planes and meshes (./scene-gltf.ts) ──
+  // The sidecar carries the scene as a summary, naming the GLB node each kept mesh is in.
+  let sidecarScene: SceneGraphSummary | null = null
+  if (roomScene && sceneGraph) {
+    const planes = scenePlanesGroup(roomScene.planes ?? [], nodeProvenance)
+    if (planes) roomGroup.add(planes)
+    const meshes = sceneMeshesGroup(roomScene.meshes ?? [], (id) => sceneGraph.meshGeometry(id), nodeProvenance)
+    if (meshes.group) roomGroup.add(meshes.group)
+    sidecarScene = sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept)
+  }
+
+  // ── 6. Pack as GLB, trigger local download, and upload to server ──────────
   const exporter = new GLTFExporter()
   const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
     exporter.parse(
@@ -418,7 +564,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   let uploadedFilename: string | undefined
   let uploadOutcome: UploadOutcome = 'skipped'
   if (upload) {
-    const result = await uploadToServer(buffer, filename, data, boxes, autoSaved, capturedAt, serverSessionId)
+    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, sidecarScene, autoSaved, capturedAt, serverSessionId)
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
   }
@@ -439,6 +585,10 @@ async function uploadToServer(
    * this runs after GLTFExporter has yielded, and the live store may have changed since.
    */
   boxes: StoredDetection[],
+  /** Each box's GLB node name and objectId, in the order of `boxes`. */
+  objectIds: string[],
+  /** The scene the GLB's planes and meshes were built from, as the sidecar carries it, or null for none. */
+  sceneGraph: SceneGraphSummary | null,
   autoSaved: boolean,
   /** The export's single timestamp — same value the scene extras carry. */
   capturedAt: string,
@@ -462,11 +612,20 @@ async function uploadToServer(
       // reader; this carries each detection's real world position/confidence
       // alongside its label so server-side thing-correspondence can match on
       // actual geometry instead of fabricating a position from array index.
-      detections: boxes.map(d => ({
+      // Each entry names the GLB node it describes (`objectId`) and carries the
+      // same facts, provenance, placement and box as that node's extras.
+      detections: boxes.map((d, i) => ({
+        objectId: objectIds[i],
         label: d.label,
         confidence: d.confidence,
         worldPos: d.worldPos,
+        worldRot: d.worldRot,
+        description: d.description,
+        ...(d.captureIndex !== undefined ? { captureIndex: d.captureIndex } : {}),
+        ...detectionWireFields(d, usableBox(d.obb)),
       })),
+      // The runtime's room structure, without mesh vertices (those are in the GLB). Absent for a scan with none.
+      ...(sceneGraph ? { sceneGraph } : {}),
       exportedAt: new Date().toISOString(),
       capturedAt,
       // Server session id or null — main.ts reads this straight into

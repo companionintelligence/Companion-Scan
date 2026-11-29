@@ -15,6 +15,7 @@ import { createNativeARProvider, NativeARProvider } from './ar/native'
 import { probeNativeAR } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe } from './ar/runtime-select'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
+import { pressedByXrPanel } from './ar/xr-session-panel'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import { createReanchorView } from './ar/reanchor-banner'
@@ -50,7 +51,11 @@ import { engineExpected, type XR8Load } from './ar/engine-state'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
-import { bucket, resolveDetections, mergeDetections } from './spatial/resolver'
+import { bucket, resolveDetections, mergeDetections, mergeTargets } from './spatial/resolver'
+import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-objects'
+import { manualTagDetection, manualTagKey } from './scene/manual-tag'
+import { onAddManualTag } from './shared/scan-events'
+import { MAX_TAG_RANGE_M, mountAddTag, tagRefusalText } from './ui/add-tag'
 import {
   DetectionStore,
   type CaptureRecord,
@@ -85,7 +90,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { newPlaceTypeOptionsHtml } from './project/new-place-type.ts'
-import type { AreaKind, PlaceArea, PlaceType } from './world/types'
+import type { AreaKind, PlaceArea, PlaceType, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -754,7 +759,7 @@ async function main() {
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
     exportScan: async () => exportToGLB(
-      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud) },
+      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
       { download: false, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
     ),
     recordUploaded: async (filename) => {
@@ -1130,6 +1135,7 @@ async function main() {
 
     captureInFlight = true
     setCaptureBusy(true)
+    followRoomScene()
 
     // Read before the frame is requested. Until tracking has started, the pose a
     // frame carries is the identity default, not a position.
@@ -1250,18 +1256,22 @@ async function main() {
       // Tag each resolved detection with the index its frame was stored under
       for (const wd of worldDets) wd.captureIndex = captureIndex
 
-      // Build thumbnail map keyed by label (best-effort). Each object gets the
-      // frame cropped to ITS OWN box — handing every row the same whole-frame
-      // thumbnail (which is what this did) made the review panel look like a
-      // list of duplicate images rather than a list of objects.
+      // Each object gets the frame cropped to ITS OWN box — handing every row the
+      // same whole-frame thumbnail (which is what this did) made the review panel
+      // look like a list of duplicate images rather than a list of objects.
+      const crops: string[] = []
+      for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
+      // Keyed by the record each object lands in (mergeTargets): its own new key, or the record it updates (an object
+      // of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name that
+      // record. Worked out with no await before the merge below, so both see the same detections.
       const thumbMap = new Map<string, string>()
       const captureKeys = new Set<string>()
-      for (const wd of worldDets) {
-        const key = `${wd.label}:${bucket(wd.worldPos)}`
+      const targets = mergeTargets(store.currentRunDetections(), worldDets)
+      worldDets.forEach((wd, i) => {
+        const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
         captureKeys.add(key)
-        if (thumbMap.has(key)) continue
-        thumbMap.set(key, await capture.captureDetectionThumbnail(blob, wd.bbox))
-      }
+        if (!thumbMap.has(key)) thumbMap.set(key, crops[i])
+      })
 
       // A capture erased while it was being analysed has no record left in the store,
       // and its detections belong to the scan that was erased. A capture from another
@@ -1408,6 +1418,9 @@ async function main() {
    * branch was unreachable code.
    */
   async function exportManualScan(): Promise<{ outcome: ExportOutcome; uploadedFilename?: string }> {
+    // Read first, while the click that called this still runs: the headset panel marks the button only for its own
+    // press (src/ar/xr-session-panel.ts).
+    const fromHeadset = pressedByXrPanel(document.getElementById('panel-export-glb-btn'))
     // A read-only page does not export: the export uploads the scan and records it against its Place,
     // and the writer tab owns both.
     if (readOnlyScanner) {
@@ -1415,7 +1428,12 @@ async function main() {
       return { outcome: 'cancelled' }
     }
     const summary = currentQualitySummary()
-    if (summary.status === 'needs-rescan') {
+    // The low-quality question is this page's confirm(). Pressed from the headset panel, the export runs inside the
+    // immersive session, where the page is not shown: the question could be neither seen nor answered, and the browser
+    // either refuses it, which cancelled every such export, or holds the page and the session's frames with it. From
+    // the headset the scan is exported, and the first line of the status, which the panel shows, says it is weak.
+    const weakFromHeadset = summary.status === 'needs-rescan' && fromHeadset
+    if (summary.status === 'needs-rescan' && !fromHeadset) {
       const ok = confirm('Scan quality is low. Review recommendations before exporting. Export anyway?')
       if (!ok) {
         overlay.setStatus('⚠ Export cancelled', 'sticky')
@@ -1425,11 +1443,12 @@ async function main() {
     }
 
     setAutosaveStatus('Exporting scan…')
-    overlay.setStatus('Exporting scan…')
+    if (weakFromHeadset) overlay.setStatus('⚠ Scan quality is low: review it before use\n• Exporting it anyway', 'sticky')
+    else overlay.setStatus('Exporting scan…')
     try {
       const scanEntry = await ensureSessionScanEntry()
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud) },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
         { download: true, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
       )
       if (result.upload === 'uploaded' && result.uploadedFilename) {
@@ -1441,7 +1460,7 @@ async function main() {
           // reports 'failed' and callers skip keyframes.rotate() for it.
           console.error('[export] updateSessionScanFilename failed (non-fatal)', error)
         }
-        overlay.setStatus('✓ Scan exported and synced', 'sticky')
+        overlay.setStatus(weakFromHeadset ? '⚠ Exported, but scan quality is low: review it before use' : '✓ Scan exported and synced', 'sticky')
         setAutosaveStatus(`Scan exported & synced ✓ ${shortName(result.uploadedFilename)}`)
 
         // Reveal the "View in 3D" link next to status — only now is there
@@ -1533,7 +1552,7 @@ async function main() {
         return
       }
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud) },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -1578,6 +1597,62 @@ async function main() {
   }
 
   arOverlay.mount(doCapture)
+
+  // ── Tags by hand, and the room's own objects ─────────────────────────────────
+  // A tag a person places is a detection with origin 'user' (src/scene/manual-tag.ts). On the phone the Tag control arms
+  // the next tap on the camera view, read through the tap sampler the calibration reads its taps with (src/ui/add-tag.ts);
+  // in a headset the panel's "Add tag here" sends ADD_MANUAL_TAG_EVENT with the point its ray hit (src/shared/scan-events.ts).
+  function tagBlocked(): string | null {
+    if (readOnlyScanner) return READ_ONLY_NOTICE
+    if (store.arRunId === null) return 'Start the scan first, then add a tag.'
+    // Nothing is added to a scan while the choice about its frame is open, as for a capture (src/ar/reanchor-flow.ts).
+    if (reanchor.recordingHeld) return CAPTURE_HELD_TEXT
+    return null
+  }
+
+  /** Store a tag placed by hand at `worldPos` (scan frame). Resolves the line the status shows. */
+  async function addManualTag(worldPos: Vec3, label: string, sceneObjectId?: string): Promise<string> {
+    const why = tagBlocked()
+    if (why) return why
+    const det = manualTagDetection({
+      worldPos, label, now: Date.now(), sessionId: store.sessionId || 'local', heading: provider.getPose().rotation,
+      ...(sceneObjectId ? { sceneObjectId } : {}),
+    })
+    if (!det) return '✕ A tag needs a name and a place. Try again.'
+    const key = await store.addDetection(manualTagKey(), det)
+    if (!key) return '✕ The tag was not saved. Try again.'
+    // It goes to the server with the scan, as a capture's objects do.
+    queueAutoSave()
+    return `✓ Tagged ${det.label}`
+  }
+
+  mountAddTag({
+    button: document.getElementById('add-tag-btn') as HTMLButtonElement | null,
+    canvas,
+    blocked: tagBlocked,
+    // The scatter limit is a calibration's; a tag only needs the spot. The range is the resolver's.
+    readTap: async (x, y) => {
+      const tap = await tapSampler(x, y, { spreadMaxM: Number.POSITIVE_INFINITY, rangeMaxM: MAX_TAG_RANGE_M })
+      return tap.ok ? { position: tap.position } : { refusal: tagRefusalText(tap) }
+    },
+    place: (position, label) => addManualTag(position, label),
+    say: (text) => overlay.setStatus(text, 'sticky'),
+  })
+  onAddManualTag((detail) => {
+    void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId).then((line) => overlay.setStatus(line, 'sticky'))
+  })
+
+  // The room's own objects (Space Setup volumes, labelled scene meshes) are kept in the store as detections with origin
+  // 'scene' (src/scene/scene-objects.ts) once the runtime has a scene and the run has a frame. Asked at the start of the
+  // run and again at each capture, for a runtime whose scene arrives after its session starts.
+  let sceneObjects: SceneObjectSync | null = null
+  function followRoomScene(): void {
+    if (sceneObjects || readOnlyScanner || store.arRunId === null) return
+    const scene = provider.sceneGraph
+    if (!scene) return
+    sceneObjects = startSceneObjectSync(store, scene)
+    void sceneObjects.syncNow()
+  }
 
   // ── Auto-capture ───────────────────────────────────────────────────────────
   const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld })
@@ -1998,6 +2073,7 @@ async function main() {
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
   store.startArRun()
+  followRoomScene()
   // Only now is the start screen no longer the user's way out: AR is running,
   // so the live camera behind it is the thing to look at. A spec asserts this
   // (tests/mock-ftue.spec.ts expects #start-screen gone once scanning begins).
@@ -5292,7 +5368,7 @@ function showPermissionBanner(message: string, title = 'Permission Access Requir
  * before the failure, if anything was.
  */
 function disableCaptureControls(reason: string): void {
-  for (const id of ['capture-btn', 'stream-btn', 'auto-capture-btn', 'person-capture-btn']) {
+  for (const id of ['capture-btn', 'stream-btn', 'auto-capture-btn', 'person-capture-btn', 'add-tag-btn']) {
     const btn = document.getElementById(id) as HTMLButtonElement | null
     if (!btn) continue
     btn.disabled = true

@@ -77,7 +77,7 @@ import { startWsHeartbeat } from './ws_heartbeat.ts'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { REPO_ROOT } from './repo-root.ts'
-import { InferenceEngine } from './inference.ts'
+import { DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom } from './inference.ts'
 import { type CapabilityReport, formatCapabilityReport, probeCapabilities } from './capabilities.ts'
 import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText } from '../src/geo/tile-source.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
@@ -219,7 +219,10 @@ import { runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
-import { isUncalibratedScan, runFloorPlan, scaleKindOfScan } from './floor_plan.ts'
+import {
+  type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan, scenePlanSource,
+  sidecarHasRoomPlanes,
+} from './floor_plan.ts'
 import {
   configFromEnv as portalAuthConfig,
   isPersonClipFetch,
@@ -250,11 +253,13 @@ import {
   cleanTransform,
   parseJsonObject,
   parseRevertRequest,
+  patchFieldsProblem,
   patchProblem,
   rejectedTransformField,
   sanitiseUploadMetadata,
 } from './world/patch_validate.ts'
 import { storeUploadedScan } from './world/scan_store.ts'
+import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
@@ -271,7 +276,10 @@ import {
 } from './world/world_membership.ts'
 import * as worldOrigin from './world/world_origin.ts'
 import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
-import { runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike } from './thing_match.ts'
+import {
+  runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike, type ScanDetectionInput,
+} from './thing_match.ts'
+import { readSidecarDetections } from './world/sidecar_detections.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
@@ -781,6 +789,10 @@ app.post('/infer', async (c) => {
   if (!imageFile || !(imageFile instanceof File)) {
     return c.json({ error: 'Missing image field' }, 400)
   }
+  // `mode` detect (the default: objects in a frame) or describe (one object filling the image), and describe's `label`.
+  const asked = inferRequestFrom(form.get('mode'), form.get('label'))
+  if (!asked.ok) return c.json({ error: asked.error, code: 'bad-request' }, 400)
+  const mode = asked.request.mode ?? 'detect'
 
   // Bounded wait for model load — never park phone requests indefinitely.
   await Promise.race([engineLoadPromise, sleep(ENGINE_LOAD_WAIT_MS)])
@@ -804,7 +816,7 @@ app.post('/infer', async (c) => {
     }
     const started = Date.now()
     const detections = await Promise.race([
-      engine.infer(new Uint8Array(buffer)),
+      engine.infer(new Uint8Array(buffer), asked.request),
       sleep(INFER_TIMEOUT_MS).then(() => 'timeout' as const),
     ])
     if (detections === 'timeout') {
@@ -812,12 +824,17 @@ app.post('/infer', async (c) => {
       return c.json({ error: `Inference timed out after ${INFER_TIMEOUT_MS / 1000}s`, code: 'timeout' }, 504)
     }
     const elapsed = Date.now() - started
-    // Counts and timing only: the detections describe what is in a private room.
-    console.log(`[infer] Returning ${detections.length} detections in ${elapsed}ms`)
+    // Counts and timing only: the detections describe what is in a private room, and so does a describe label.
+    const withAttributes = detections.filter((det) => det.attributes !== undefined).length
+    console.log(`[infer] ${mode}: returning ${detections.length} detection(s), ${withAttributes} with attributes, in ${elapsed}ms`)
     c.header('Server-Timing', `infer;dur=${elapsed}`)
     c.header('X-Inference-Ms', String(elapsed))
     return c.json(detections)
   } catch (err) {
+    if (err instanceof DescribeUnsupportedError) {
+      // A fixed sentence that names the engine mode, never an error's own text (FN-118).
+      return c.json({ error: describeUnsupportedText(err.engineMode), code: 'describe-unsupported' }, 501)
+    }
     // A decoder throwing on truncated or corrupt pixel data is bad input, not a
     // server fault — a phone uploading a half-written frame must not read as a
     // 500, or the client retries a request that can never succeed.
@@ -961,6 +978,9 @@ app.post('/upload-scan', async (c) => {
     // Queued after the optimize job, so the pump reads the same GLB the editor will draw. Not awaited: an alignment check
     // must never slow or fail an upload.
     void queuePlaceRegisterOnJoin(filename, typeof metaRaw === 'string' ? metaRaw : null)
+    // A scan that brings the AR runtime's floor or wall planes gets its floor plan drawn from them (FLOORPLAN_AUTO=0 stops
+    // it). Not awaited either, for the same reason.
+    void queueFloorPlanOnUpload(filename, sanitised?.metadata ?? null)
     const addedTo = sanitised ? scanProjectIdOfText(sanitised.metadata) : null
     broadcast({ type: EVENT.SCAN_ADDED, filename, size: buffer.byteLength }, scopeOfSlug(addedTo ? projectWorldSlug(addedTo) : 'default', addedTo))
 
@@ -3121,12 +3141,17 @@ async function removeScanFromWorlds(filename: string): Promise<number> {
     const isRemovedScanId = (scanId: string | undefined): boolean =>
       scanId === removedScanId || (removedLegacyScanId !== null && scanId === removedLegacyScanId)
 
-    const before = { scans: world.scans.length, patches: world.editPatches.length, comments: (world.comments ?? []).length, jobs: world.jobs.length }
+    const before = { scans: world.scans.length, comments: (world.comments ?? []).length, jobs: world.jobs.length }
     world.scans = world.scans.filter(scan => scan.filename !== filename)
     const lostRow = world.scans.length !== before.scans
-    world.editPatches = world.editPatches.filter(
-      patch => patch.targetId !== filename && !isRemovedScanId(patch.scanId),
-    )
+    // The scan's own patches go. A Thing's patch made while this scan was selected stays while another scan still sees
+    // the Thing, without this scan's id in it (server/world/scan_removal_patches.ts). A deleted scan's observations stay
+    // in the file, so only this scan's and those of the scans still here count, under either id a row may have given them.
+    const heldScanIds = new Set(world.scans.flatMap(scan => [scan.scanId, legacyScanId(scan)]))
+    const observations = (world.thingObservations ?? [])
+      .filter(observation => isRemovedScanId(observation.scanId) || heldScanIds.has(observation.scanId))
+    const patches = patchesAfterScanRemoval(world.editPatches, observations, { filename, isRemovedScanId })
+    world.editPatches = patches.patches
     world.comments = (world.comments ?? []).filter(comment => !isRemovedScanId(comment.scanId ?? undefined))
     world.jobs = world.jobs.filter(job => {
       if (!job.scanId) return true
@@ -3141,7 +3166,7 @@ async function removeScanFromWorlds(filename: string): Promise<number> {
     // Whatever was taken out is written back, not only a row: a world a scan was moved out of holds no row of it, and may
     // hold the placement ADR 0011 keeps for it, which names the scan and has to go with it.
     return lostRow
-      || world.editPatches.length !== before.patches
+      || patches.changed
       || (world.comments ?? []).length !== before.comments
       || world.jobs.length !== before.jobs
   }, { strict: true })
@@ -3898,6 +3923,30 @@ async function queuePlaceRegisterOnJoin(filename: string, metaRaw: string | null
 }
 
 /**
+ * A scan has just been uploaded with the AR runtime's floor or wall planes in its sidecar (`sceneGraph`): queue its
+ * floor-plan job, which draws the plan from those planes in a moment with no worker (floorPlanFromScenePlanes), unless
+ * FLOORPLAN_AUTO=0. The job is filed in the scan's own world, its Place's or the default one; the read of that world is
+ * what adds the scan's row the job runs on. A failure is logged and nothing more: the editor's Generate button queues
+ * the same job.
+ */
+async function queueFloorPlanOnUpload(filename: string, metaText: string | null): Promise<void> {
+  if (!FLOORPLAN_AUTO || !sidecarHasRoomPlanes(metaText)) return
+  try {
+    const place = await worldOfStoredScan(filename)
+    // The refresh inside loadProjectWorld is what adds the new scan to its Place's world (as queuePlaceRegisterOnJoin does).
+    if (place.projectId) await loadProjectWorld(place.projectId)
+    const { world, value: job } = await updateWorld(place.slug, (world) => {
+      const scan = world.scans.find((candidate) => candidate.filename === filename)
+      return scan ? createWorldJob(world, 'floor-plan', scan.scanId, { source: 'upload-scene-planes' }) : null
+    })
+    if (job) await completeJobSoon(world.shareSlug, job.jobId)
+    else console.warn(`[floor-plan] ${filename} is in no world yet, so its floor plan was not queued`)
+  } catch (err) {
+    console.warn(`[floor-plan] could not queue the floor plan of ${filename}:`, err)
+  }
+}
+
+/**
  * Enqueues a WorldJob for execution and kicks the single-flight pump — does
  * not itself wait for the job to run (matches the previous behaviour: the
  * old `setTimeout(..., 25)` body also returned long before its callback
@@ -4308,34 +4357,21 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
   }
 }
 
-interface StoredDetectionMeta {
-  label: string
-  confidence: number | null
-  worldPos: Vec3
-}
-
-/** Parses the `detections` array gltf.ts writes alongside the plain `labels` list. */
-function detectionsFromMeta(value: unknown): StoredDetectionMeta[] {
-  if (!Array.isArray(value)) return []
-  const result: StoredDetectionMeta[] = []
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue
-    const record = item as Record<string, unknown>
-    const label = typeof record['label'] === 'string' ? record['label'] : null
-    const pos = record['worldPos']
-    if (!label || !pos || typeof pos !== 'object') continue
-    const posRecord = pos as Record<string, unknown>
-    const x = posRecord['x']
-    const y = posRecord['y']
-    const z = posRecord['z']
-    if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number') continue
-    result.push({
-      label,
-      confidence: typeof record['confidence'] === 'number' ? record['confidence'] : null,
-      worldPos: { x, y, z },
-    })
-  }
-  return result
+/**
+ * The `detections` array gltf.ts writes alongside the plain `labels` list, as thing correspondence takes them: label,
+ * confidence and position, and from 0.2.2 the GLB node's objectId, the AI label, the description and the facts
+ * (server/world/sidecar_detections.ts reads and checks them).
+ */
+function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
+  return readSidecarDetections(value).map((detection) => ({
+    label: detection.label,
+    confidence: detection.confidence,
+    worldPos: detection.worldPos,
+    ...(detection.objectId ? { objectId: detection.objectId } : {}),
+    ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
+    ...(detection.description ? { description: detection.description } : {}),
+    ...(detection.facts ? { facts: detection.facts, factSources: detection.factSources } : {}),
+  }))
 }
 
 /**
@@ -4759,8 +4795,17 @@ async function _runLingBotMapJob(slug: string, jobId: string, signal?: AbortSign
   }
 }
 
+/** What a floor-plan job drawn from scene planes says it did, from its manifest. */
+function scenePlanJobResult(manifest: FloorPlanManifest): string {
+  const objects = manifest.scene?.objects ?? 0
+  return 'Floor plan drawn from the AR runtime\'s scene planes: the floor\'s outline, the walls, doors and windows, and ' +
+    `${objects} object${objects === 1 ? '' : 's'} at their positions. The .floor-plan.json and .svg sidecars are in metres, ` +
+    'in the scan frame: derived, not survey-grade.'
+}
+
 /**
- * floor-plan — a 2D plan from the scan's LingBot-Map point cloud (server/floor_plan.ts).
+ * floor-plan — a 2D plan of the scan (server/floor_plan.ts): from the AR runtime's floor and wall planes when the
+ * scan's sidecar has them, else from its LingBot-Map point cloud.
  *
  * Shaped like _runSplatDetectJob: a scan with no session, or a session with no cloud, is a skip the driver words, not
  * a failure here. The plan is a sidecar and nothing else: it adds no layer to the scan and leaves its status alone,
@@ -4788,25 +4833,39 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
     } catch {
       sidecar = null
     }
-    const result = await runFloorPlan({
-      sessionDir: sessionPath,
+    const outputs = {
       outputJsonPath: `${SCANS_DIR}/${base}.floor-plan.json`,
       outputSvgPath: `${SCANS_DIR}/${base}.floor-plan.svg`,
       manifestPath: `${SCANS_DIR}/${manifestName}`,
-      minWallM: typeof minWall === 'number' && Number.isFinite(minWall) && minWall >= 0 ? minWall : undefined,
       provenance: { sessionId, scanId: scan.scanId },
-      // The calibration's unit, and for a scan with none, the one the runtime that posed its keyframes stamped on them.
-      scaleKind: scaleKindOfScan(scan),
-      uncalibrated: sidecar !== null && isUncalibratedScan(sidecar),
-      signal,
-    })
+    }
+    // A scan whose sidecar has the AR runtime's floor or wall planes is drawn from them: no cloud, no worker, in metres,
+    // with the scan's objects on it (floorPlanFromScenePlanes). Any other is drawn from its LingBot-Map cloud, as before.
+    const fromScene = sidecar !== null && scenePlanSource(sidecar) !== null
+    const result = fromScene
+      ? await floorPlanFromScenePlanes({ sidecar: sidecar!, ...outputs })
+      : await runFloorPlan({
+        sessionDir: sessionPath,
+        ...outputs,
+        minWallM: typeof minWall === 'number' && Number.isFinite(minWall) && minWall >= 0 ? minWall : undefined,
+        // The calibration's unit, and for a scan with none, the one the runtime that posed its keyframes stamped on them.
+        scaleKind: scaleKindOfScan(scan),
+        uncalibrated: sidecar !== null && isUncalibratedScan(sidecar),
+        signal,
+      })
 
     await commitWorldJob(slug, jobId, (currentJob, current) => {
       currentJob.progress = 1
       if (result.status === 'ok') {
         currentJob.status = 'completed'
-        currentJob.result = jobResultFor(currentJob)
-        currentJob.artifacts = jobArtifactsFor(currentJob, current)
+        currentJob.result = fromScene ? scenePlanJobResult(result.manifest) : jobResultFor(currentJob)
+        currentJob.artifacts = fromScene
+          ? [{
+            type: 'floor-plan-inputs',
+            label: `${scan.name} floor-plan inputs`,
+            metadata: { sessionId: scan.sessionId, input: 'scene-planes', ...(result.manifest.scene ?? {}) },
+          }]
+          : jobArtifactsFor(currentJob, current)
         currentJob.artifacts ??= []
         currentJob.artifacts.push({
           type: 'floor-plan',
@@ -4818,6 +4877,7 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
             roomCount: result.manifest.roomCount ?? null,
             disclaimer: result.manifest.disclaimer ?? null,
             units: result.manifest.units ?? null,
+            tool: result.manifest.tool,
             svgUrl: `/scans/${encodeURIComponent(`${base}.floor-plan.svg`)}`,
             manifestUrl: `/scans/${encodeURIComponent(manifestName)}`,
           },
@@ -6515,10 +6575,26 @@ app.post('/worlds/:slug/patches', async (c) => {
   // editor replays onto a whole scan that is not a scan patch.
   const problem = patchProblem({ scope, targetId, transform: body.transform }, authWorld.scans)
   if (problem) return c.json({ error: problem }, 400)
+  // What the patch says the object is: category and notes (null clears them), a description, facts, and the create
+  // record of an object added by hand. A bad value is a 400 with the reason, never stored (server/world/patch_validate.ts).
+  const checked = patchFieldsProblem(body as Record<string, unknown>, {
+    scope,
+    targetId,
+    scans: authWorld.scans,
+    thingIds: new Set(authWorld.things.map((thing) => thing.thingId)),
+  })
+  if (!checked.ok) return c.json({ error: checked.problem }, 400)
+  const fields = checked.fields
   const { world, value: outcome } = await updateWorld(slug, (world) => {
     // A patch that names a place-register job as its source is held to what that job proposed, and one job is applied once.
     const guard = guardRegistrationPatch(world, body)
     if (guard.kind === 'refused' || guard.kind === 'duplicate') return guard
+    // An object added by hand is added once: the same create sent again (the offline queue replays a request it is not
+    // sure arrived) is answered with the patch already stored, and nothing is added.
+    if (fields.create) {
+      const earlier = world.editPatches.find((patch) => patch.create && patch.targetId === targetId && patch.scope === scope)
+      if (earlier) return { kind: 'duplicate' as const, patch: earlier }
+    }
     const patch: EditPatch = {
       patchId: `patch-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
       worldId: world.worldId,
@@ -6529,8 +6605,11 @@ app.post('/worlds/:slug/patches', async (c) => {
       // An explicit null is a clear and has to reach the patch log as null. objectKey()
       // would turn it into "no label", which leaves the old label in place.
       label: body.label === null ? null : (objectKey(body.label) ?? undefined),
-      category: objectKey(body.category) ?? undefined,
-      notes: objectKey(body.notes) ?? undefined,
+      category: fields.category,
+      notes: fields.notes,
+      ...(fields.description !== undefined ? { description: fields.description } : {}),
+      ...(fields.facts ? { facts: fields.facts } : {}),
+      ...(fields.create ? { create: fields.create } : {}),
       visible: typeof body.visible === 'boolean' ? body.visible : undefined,
       actorId: actor?.memberId ?? 'local-editor',
       originTargetId: objectKey(body.originTargetId) ?? undefined,

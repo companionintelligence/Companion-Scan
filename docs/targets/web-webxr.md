@@ -12,12 +12,26 @@ opened inside a WebXR-enabled iOS browser such as HelloXR.
   so and offers the 8th Wall scanner. On iOS it also offers
   [HelloXR](https://apps.apple.com/us/app/helloxr/id6757726359), a WebXR-enabled iOS browser,
   because Safari has no WebXR AR.
+- `/quest.html` is the headset's entry. It makes the same probe, asks for the camera on a tap and
+  stops the stream at once (so the prompt is answered before the immersive session, which cannot
+  wait for it), then forwards to `/?ar=webxr&xrscene=on`, keeping the query. That is **scene
+  mode** (`src/ar/xr-session-features.ts`): nothing is required, and `local-floor`, `hit-test`,
+  `anchors`, `plane-detection`, `mesh-detection` and `dom-overlay` are optional, with
+  `depth-sensing` under `?xrdepth=on` and `camera-access` under `?xrcam=on`. The planes and meshes
+  Quest Browser gives from Space Setup are read every frame into the provider's `sceneGraph`
+  (`src/ar/xr-scene.ts`): walls, floor, ceiling, doors and windows as planes, furniture and the
+  room mesh as meshes, and each labelled furniture mesh also as a scene object (a volume) with its
+  measured box. Detections are placed against them first (`src/spatial/scene-raycast.ts`), and a
+  session with no `hit-test` fills the point cloud from them. The headset panel then counts the
+  room, says whether the camera records, and offers Set up room (Quest Space Setup, only on a
+  press), Export and Add tag (a label placed where the controller's ray meets the room). The
+  session logs what it was granted as one `[webxr] session:` line, in either mode.
 - Under `?ar=webxr`, `index.html` does not load the 8th Wall engine at all, and `src/main.ts`
   starts the WebXR provider, `src/ar/webxr.ts`.
-- The session is requested in `start()` of `src/ar/webxr.ts`: `hit-test` is required;
-  `dom-overlay`, `local-floor` and `anchors` are optional, and `document.body` is the overlay root,
-  so the HUD stays visible over the camera. A runtime without `local-floor` falls back to a `local`
-  reference space.
+- The session is requested in `start()` of `src/ar/webxr.ts`: in phone mode (`/webxr.html`)
+  `hit-test` is required; `dom-overlay`, `local-floor` and `anchors` are optional, and
+  `document.body` is the overlay root, so the HUD stays visible over the camera. A runtime without
+  `local-floor` falls back to a `local` reference space.
 - WebXR exposes no SLAM feature points, so the point cloud grows from per-frame hit-test samples.
   Sweep the camera slowly across surfaces: points grow slower than with SLAM, as expected.
 - Capture frames come from a second camera stream (`getUserMedia`) beside the session, because
@@ -58,20 +72,31 @@ opened inside a WebXR-enabled iOS browser such as HelloXR.
 - **iOS through HelloXR: no run is recorded.**
 - **Build.** The same web bundle as the 8th Wall target built at commit `81e437c`, the tree `main`
   merged as `e897380` (#282) ([Builds of the merged tree](README.md#builds-of-the-merged-tree)).
+- **Scene mode (`/quest.html`): in code, not run on a Quest.** The unit tests drive the scene
+  reader, the raycast tier, the panel and the entry page with stand-in objects
+  (`tests/unit/node/xr_scene.test.ts`, `scene_raycast.test.ts`, `webxr_scene_mode.test.ts`,
+  `xr_session_panel_scene.test.ts`, `quest_entry.test.ts`), and `tests/mock-webxr-scene.spec.ts`
+  runs scene mode on the iwer Quest 3 emulator with an emulated room
+  ([Checklist F](../testing/DEVICE_TESTING.md#checklist-f--meta-quest-3-scene-scanner-webxr-questhtml)).
 - **Automated.** `?ar=webxr&mock=webxr` installs the iwer emulation runtime
   (`src/test/webxr-emulation.ts`), and the `mock-webxr-*` and `mock-xr-world` specs run on it in
-  headless Chromium.
+  headless Chromium. `&mockscene=room` adds a room for scene mode: iwer gives planes and meshes only
+  from a synthetic environment module (`@iwer/sem`, not installed here), so the emulation installs a
+  stand-in for one.
 
 ## Entry points and files
 
 | What | Where |
 |---|---|
 | WebXR entry | `/webxr.html`, the entry Checklist B uses. It forwards to `/?ar=webxr` |
-| Direct | `/?ar=webxr`, with any other parameter the scanner reads (`debug`, `project`, `world`) |
+| Quest entry (scene mode) | `/quest.html`, the entry Checklist F uses. It forwards to `/?ar=webxr&xrscene=on` |
+| Direct | `/?ar=webxr`, with any other parameter the scanner reads (`debug`, `project`, `world`, `xrscene`, `xrdepth`, `xrcam`) |
 | Headset world editor | `xr-world.html?world=<slug>`, `src/viewer/xr-world.ts` |
-| Provider | `src/ar/webxr.ts` (session features in `start()`) |
+| Provider | `src/ar/webxr.ts`; the session features by mode in `src/ar/xr-session-features.ts` |
+| Room structure | `src/ar/xr-scene.ts` (WebXR planes and meshes), `src/spatial/scene-raycast.ts` (placing a detection on it) |
+| Headset panel | `src/ar/xr-session-panel.ts`, `src/ar/xr-panel-layout.ts` |
 | Runtime anchors and frame epochs | `src/ar/anchors.ts`, `src/ar/frame-epoch.ts` |
-| Emulation runtime | `src/test/webxr-emulation.ts` (`?mock=webxr`) |
+| Emulation runtime | `src/test/webxr-emulation.ts` (`?mock=webxr`, and `&mockscene=room` for a room) |
 
 ## Build
 
@@ -82,8 +107,10 @@ bundle that [DEPLOY.md](../operations/DEPLOY.md) serves. A device needs nothing 
 
 1. On the box: `npm start`, or the systemd units in [DEPLOY.md](../operations/DEPLOY.md).
 2. Android: put the device on the tailnet, run `npm run qr -- "/webxr.html"` on the box and scan
-   the code. Quest: type `https://<host>:5173/webxr.html` into the Quest Browser.
-3. The page forwards into the scanner. Tap **Start AR** and grant the camera.
+   the code. Quest: type `https://<host>:5173/quest.html` into the Quest Browser for scene mode
+   (run Space Setup in the room first), or `/webxr.html` for phone mode.
+3. The page forwards into the scanner (on `/quest.html`, after **Allow camera and start**). Tap
+   **Start AR** and grant the camera.
 
 For the headset editor, open `https://<host>:5173/xr-world.html?world=<slug>` in the Quest Browser
 and press Enter VR.
@@ -99,6 +126,8 @@ On a device:
 - [Procedure 6](../testing/DEVICE_TESTING.md#procedure-6--webxr-runtimes-resets-tracking-loss-and-anchors-dx6)
   (DX6): resets, tracking loss and anchors, on a Chrome ARCore phone and on a Quest. Steps 7 to 13
   wait for WP-17b.
+- [Checklist F](../testing/DEVICE_TESTING.md#checklist-f--meta-quest-3-scene-scanner-webxr-questhtml):
+  the Quest 3 scene scanner, from `/quest.html`.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#quest-headset-edit-a-place): the Quest headset
   editor steps.
 - Steps 1 and 2 of Checklist B can be driven remotely over MCP
@@ -121,4 +150,9 @@ refuses the session.
   case (`src/ar/webxr.ts`).
 - The build asks for `anchors` and makes none yet. Of these browsers only the Quest Browser
   documents persistent anchors, as a small device-local cache.
+- Scene mode: which features Quest Browser grants, the label strings it reports, whether it gives
+  meshes at all, whether `initiateRoomCapture()` ends or hides the session, and whether the
+  companion camera stream is the passthrough camera, are not known: Checklist F records each. On a
+  headset with no measured camera model the captured frame is posed by the eyes, so the scene tier
+  casts from the eyes' field of view with the video's aspect.
 - The Android app's WebView has no WebXR AR ([android-arcore.md](android-arcore.md)).

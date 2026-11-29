@@ -49,8 +49,11 @@
  *                                frame, plus that same box's pose and size in
  *                                the project frame when the frame above says a
  *                                length can be converted at all
- *   mesh_objects                 the VLM detections gltf.ts recorded during
- *                                capture: label, world position, confidence
+ *   mesh_objects                 the detections gltf.ts recorded during
+ *                                capture: label, world position, confidence,
+ *                                and each object's facts in ci.objects names
+ *                                (see "Capture-time detections"); Memory's
+ *                                promote stage does not read them yet
  *   location                     where on Earth the whole thing sits
  */
 import type { Context, Hono } from 'hono'
@@ -67,8 +70,10 @@ import type {
 } from '../src/world/types.ts'
 import { type DetectObjectRecord, parseDetectRecords } from '../src/world/detect-objects.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
+import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/object-facts.ts'
 import * as fs from 'node:fs/promises'
 import { isNotFound, readBytes } from './fs_util.ts'
+import { MEASURED_BOX_BASES, readSidecarDetections, type SidecarDetection } from './world/sidecar_detections.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -616,71 +621,69 @@ function spatialFrame(
 
 // ── Capture-time detections (the mesh side) ───────────────────────────────────
 //
-// A second, older population of Things: the VLM detections the capture session
+// A second, older population of Things: the detections the capture session
 // resolved into world space, which src/export/gltf.ts writes into the upload
-// sidecar `<base>.json` as `detections: [{ label, confidence, worldPos }]`.
+// sidecar `<base>.json` as `detections: [{ label, confidence, worldPos, ... }]`.
 // They are deliberately NOT merged into `objects` above — that is
 // splat_analyzer's output in the splat frame, a different producer with a
 // different contract (see src/world/detect-objects.ts), and fusing the two
 // would produce one list whose entries mean two different things.
 //
-// Those three fields are all the sidecar carries. The GLB's detection boxes are
-// not read here and must not be: gltf.ts sizes each one from a 2D bbox fraction
-// times hard-coded constants, and writes no `dimensions` for it. The box is a
-// flagged placeholder, not a measurement, so there is no extent to forward.
+// NOTE: Companion Memory's `promote.observation` stage reads only `payload.objects`
+// today (ObservationPromoteStage in CI-Server); `mesh_objects` lands whole in the
+// event's metadata and becomes no sighting. Everything below is carried so that a
+// Memory-side reader can use it without another change here.
 //
-// The parse is a few lines rather than an import because main.ts's sibling
-// reader (`detectionsFromMeta`, for thing-correspondence) lives in the module
-// that imports *this* one — importing it back would be a cycle. Both read the
-// same producer's shape; gltf.ts is where that shape is defined.
+// From 0.2.2 a sidecar entry also carries the object's facts in Memory's names
+// (src/shared/object-facts.ts): each entry ships them snake_case, as ci.objects
+// names its columns (factsToMemoryProperties), with `facts_source` saying which
+// came from the vision model ('vision': an estimate), a scene box ('measured') or
+// a person ('user'). It also carries who made it (`origin`) and who chose its
+// label (`label_source`), so Memory can rank a person's answer over the model's.
+//
+// The GLB's detection boxes are not read here and must not be: gltf.ts sizes an
+// estimated box from a 2D bbox fraction or from the box at the hit distance, and
+// those sizes are invented. The one extent that is forwarded is a measured one: an
+// `obb` whose basis is a scene volume or a scene mesh (a Space Setup table, a
+// labelled room mesh), which the AR runtime measured. Its full side lengths go as
+// `extent_m` and its orientation as `rotation`; an estimated `obb` is never sent.
+//
+// The sidecar is read by server/world/sidecar_detections.ts, the reader thing
+// correspondence uses too, so the two can no longer disagree on what an entry is.
 
-interface MeshDetectionRecord {
-  label: string
-  worldPos: Vec3
-  confidence: number | null
-}
-
-function parseMeshDetections(value: unknown): MeshDetectionRecord[] {
-  if (!Array.isArray(value)) return []
-  const out: MeshDetectionRecord[] = []
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue
-    const record = item as Record<string, unknown>
-    const label = typeof record['label'] === 'string' ? record['label'].trim() : ''
-    const pos = record['worldPos']
-    if (!label || !pos || typeof pos !== 'object') continue
-    const p = pos as Record<string, unknown>
-    if (typeof p['x'] !== 'number' || typeof p['y'] !== 'number' || typeof p['z'] !== 'number') continue
-    out.push({
-      label,
-      worldPos: { x: p['x'], y: p['y'], z: p['z'] },
-      confidence: typeof record['confidence'] === 'number' ? record['confidence'] : null,
-    })
-  }
-  return out
-}
-
-/** One capture-time detection on the wire. */
-function meshObjectWire(d: MeshDetectionRecord) {
+/** One capture-time detection on the wire. Only what the sidecar carried: nothing is defaulted. */
+function meshObjectWire(d: SidecarDetection) {
+  const measured = d.obb && MEASURED_BOX_BASES.has(d.obb.basis) ? d.obb : null
   return {
-    label: d.label,
+    label: d.label.trim(),
     world_pos: d.worldPos,
     ...(d.confidence !== null ? { confidence: d.confidence } : {}),
+    ...(d.objectId ? { object_id: d.objectId } : {}),
+    ...(d.description ? { description: d.description } : {}),
+    // name, category, brand, ..., length_mm, mass_g: Memory's column names (`name` is facts.name).
+    ...(d.facts ? factsToMemoryProperties(d.facts) : {}),
+    ...(d.facts && d.factSources ? { facts_source: factSourcesToMemory(d.factSources) } : {}),
+    ...(d.labelSource ? { label_source: d.labelSource } : {}),
+    ...(d.origin ? { origin: d.origin } : {}),
+    ...(measured ? { extent_m: measured.size, rotation: measured.rotation } : {}),
   }
 }
 
 /** Frame of reference for `mesh_objects`, on the same terms as `object_extents`. */
-function meshObjectProvenance(scan: ScanManifest) {
+function meshObjectProvenance(scan: ScanManifest, hasExtents: boolean) {
   return {
-    source: 'capture sidecar <base>.json (VLM detections resolved to world space during the walkthrough)',
+    source: 'capture sidecar <base>.json (detections resolved to world space during the walkthrough)',
     frame: 'scan_world',
     units: 'm',
     convention:
       'world_pos is the detection centroid in the scan world frame — the same frame localToWorld '
-      + 'places on Earth. These are points, not volumes: the sidecar carries no extent. The GLB '
-      + 'draws its detection boxes as flagged placeholders sized from a 2D bounding-box fraction, '
-      + 'so they are not forwarded here. confidence is the detector score.',
-    has_extents: false,
+      + 'places on Earth. Most entries are points, not volumes. extent_m (full side lengths along the '
+      + 'box\'s own axes, metres) and rotation (xyzw, scan world frame) appear only on an object whose '
+      + 'box the AR runtime measured (a scene volume or mesh); the GLB\'s estimated boxes are sized from '
+      + 'a 2D bounding box and are never forwarded. length_mm, width_mm, height_mm, mass_g and the other '
+      + 'facts are in ci.objects units; facts_source says whether each is a vision estimate, measured, '
+      + 'or a person\'s. confidence is the detector score.',
+    has_extents: hasExtents,
     calibration_method: scan.calibrationMethod ?? null,
     calibration_status: scan.calibrationStatus ?? null,
   }
@@ -944,14 +947,16 @@ export async function pushScanToMemory(
   const objects = detections.filter((d) => d.label).map((d) => eventObject(d, fit))
   const extentCount = objects.filter((o) => 'extent_m' in o).length
 
-  // 5. The capture-time VLM detections from the upload sidecar — the other
+  // 5. The capture-time detections from the upload sidecar — the other
   //    population of Things, each with a real world position and its own
-  //    confidence, which until now reached Memory only as a count.
-  let meshDetections: MeshDetectionRecord[] = []
+  //    confidence, which until now reached Memory only as a count. A label
+  //    that is only spaces is no label here.
+  let meshDetections: SidecarDetection[] = []
   try {
     const meta = JSON.parse(await readTextFile(`${deps.scansDir}/${base}.json`)) as Record<string, unknown>
-    meshDetections = parseMeshDetections(meta?.['detections'])
+    meshDetections = readSidecarDetections(meta?.['detections']).filter((d) => d.label.trim() !== '')
   } catch { /* no upload sidecar (or an older one without positions) */ }
+  const meshObjects = meshDetections.map(meshObjectWire)
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
   // the controller folds `payload` into event.metadata — so location travels in
@@ -1004,10 +1009,10 @@ export async function pushScanToMemory(
         : {}),
       // Capture-time detections: label + world position + confidence per Thing,
       // qualified by their own frame block for the same reason the splat boxes are.
-      ...(meshDetections.length
+      ...(meshObjects.length
         ? {
-          mesh_objects: meshDetections.map(meshObjectWire),
-          mesh_object_frame: meshObjectProvenance(scan),
+          mesh_objects: meshObjects,
+          mesh_object_frame: meshObjectProvenance(scan, meshObjects.some((o) => 'extent_m' in o)),
         }
         : {}),
       // Flat lat/lon mirrors the shape the (draft) unified capture spec uses,

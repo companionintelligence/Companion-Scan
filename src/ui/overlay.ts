@@ -22,6 +22,7 @@ import type { DetectionStore } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
 import { categoryColor, categoryTextColor } from './category-color.ts'
 import { pipelineDrewRecently } from './frame-loop.ts'
+import { detectionSourceNote } from './detection-facts.ts'
 
 declare const XR8: {
   addCameraPipelineModule(mod: object): void
@@ -134,7 +135,13 @@ export class AROverlay {
     }
 
     for (const [key, det] of dets) {
-      if (this.pinMap.has(key)) continue
+      const pinned = this.pinMap.get(key)
+      if (pinned) {
+        // A relabel, here or in the drawer, shows on the pin the object already has.
+        const shown = pinned.querySelector<HTMLElement>('.ar-pin-label')
+        if (shown && shown.textContent !== det.label) shown.textContent = det.label
+        continue
+      }
 
       const color = categoryColor(det.label)
       const textColor = categoryTextColor(det.label)
@@ -163,12 +170,14 @@ export class AROverlay {
       dot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${color};flex-shrink:0;box-shadow:0 0 8px ${color};`
 
       const labelSpan = document.createElement('span')
+      labelSpan.className = 'ar-pin-label'
       labelSpan.style.cssText = 'color:#fff;font-weight:700;letter-spacing:0.01em;'
       labelSpan.textContent = det.label
 
       const confSpan = document.createElement('span')
       confSpan.style.cssText = 'color:rgba(255,255,255,0.45);font-size:11px;'
-      confSpan.textContent = `${Math.round(det.confidence * 100)}%`
+      // A tag placed by hand, or an object of the room setup, has no model confidence: it says where it came from.
+      confSpan.textContent = detectionSourceNote(det) ?? `${Math.round(det.confidence * 100)}%`
 
       const distSpan = document.createElement('span')
       distSpan.className = 'ar-pin-dist'

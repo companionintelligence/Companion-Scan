@@ -165,6 +165,10 @@ export async function composeWorldExport(
         label: thing.canonicalLabel,
         observationCount,
         scanIds,
+        // What its observations say it is (server/thing_match.ts merges them): Companion Memory's names and units, with
+        // where each fact came from. A person's edits stay patches in the world, as the label's do.
+        ...(thing.description ? { description: thing.description } : {}),
+        ...(thing.facts ? { facts: thing.facts, factSources: thing.factSources ?? {} } : {}),
       })
     scene.addChild(node)
     thingCount += 1

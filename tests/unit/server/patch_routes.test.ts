@@ -891,6 +891,104 @@ test('a world file the previous build wrote still loads, replays and undoes: pat
   }
 })
 
+// ─── What a person says an object is (0.2.2) ─────────────────────────────────
+
+test('POST /worlds/:slug/patches stores facts, a description, an object added by hand, and clears of category and notes', async (t) => {
+  const server = await startServer()
+  try {
+    const { filename } = await uploaded(server, 'facts.glb', phoneMetadata())
+    const row = rowOf(await readWorld(server), filename)
+    const tokens = await tokensOf(server)
+    const post = (body: Record<string, unknown>) => server.post(`/worlds/${SLUG}/patches`, body, tokens.editor)
+    const log = async (): Promise<EditPatch[]> => (await server.get(`/worlds/${SLUG}/patches`)).json<EditPatch[]>()
+    const sofa = `${row.scanId}:sofa_001:lod`
+
+    await t.test('facts are stored as the editor checks them, and a description trimmed', async () => {
+      const reply = await post({
+        scope: 'object', scanId: row.scanId, targetId: sofa,
+        facts: { massG: 45000, colors: ['Grey', 'grey'], lengthMm: null, materials: ['fabric'], unknown: 'x' },
+        description: '  Grey three-seat sofa  ',
+      })
+      assertEquals(reply.status, 200, reply.text)
+      const patch = reply.json<{ patch: EditPatch }>().patch
+      assertEquals(patch.facts, { colors: ['grey'], materials: ['fabric'], lengthMm: null, massG: 45000 })
+      assertEquals(patch.description, 'Grey three-seat sofa')
+      assertEquals((await log()).at(-1), patch, 'and the log holds it as answered')
+    })
+
+    await t.test('a fact or description that is not one is a 400 with the reason, and nothing is stored', async () => {
+      const before = (await log()).length
+      for (const [body, message] of [
+        [{ facts: { massG: 0 } }, /facts\.massG must be a number above 0/],
+        [{ facts: { condition: 'shiny' } }, /facts\.condition must be one of/],
+        [{ facts: { colors: 'grey' } }, /facts\.colors must be a list of words/],
+        [{ facts: [1, 2] }, /facts must be an object/],
+        [{ description: 'x'.repeat(501) }, /at most 500 characters/],
+        [{ description: 42 }, /description must be text/],
+      ] as Array<[Record<string, unknown>, RegExp]>) {
+        const reply = await post({ scope: 'object', scanId: row.scanId, targetId: sofa, ...body })
+        assertEquals(reply.status, 400, `${JSON.stringify(body).slice(0, 60)}: ${reply.text}`)
+        assert(message.test(reply.json<{ error: string }>().error), reply.json<{ error: string }>().error)
+      }
+      assertEquals((await log()).length, before)
+    })
+
+    await t.test('null clears category, notes and description, and an empty text leaves them', async () => {
+      const set = await post({ scope: 'object', scanId: row.scanId, targetId: sofa, category: 'sofa', notes: 'by the window' })
+      assertEquals([set.json<{ patch: EditPatch }>().patch.category, set.json<{ patch: EditPatch }>().patch.notes], ['sofa', 'by the window'])
+      const cleared = (await post({ scope: 'object', scanId: row.scanId, targetId: sofa, category: null, notes: null, description: null })).json<{ patch: EditPatch }>().patch
+      assertEquals([cleared.category, cleared.notes, cleared.description], [null, null, null])
+      const raw = (await fs.readFile(`${server.worldsDir}/${SLUG}.json`, 'utf8'))
+      const stored = (JSON.parse(raw) as WorldProject).editPatches.find((p) => p.patchId === cleared.patchId)!
+      assertEquals([stored.category, stored.notes, stored.description], [null, null, null], 'the clears reach the world file as null')
+      const untouched = (await post({ scope: 'object', scanId: row.scanId, targetId: sofa, category: '', notes: '', label: 'couch' })).json<{ patch: EditPatch }>().patch
+      assertEquals(['category' in untouched, 'notes' in untouched], [false, false])
+    })
+
+    await t.test('an object added by hand is stored with its create record, once, however often the request is sent', async () => {
+      const mug = `${row.scanId}:user-6c1f0b2e`
+      const body = {
+        scope: 'object', scanId: row.scanId, targetId: mug, label: 'mug', transform: { position: { x: 1.2, y: 0.8, z: -0.6 } },
+        create: { kind: 'object', origin: 'user', placedFrom: 'editor-map' }, facts: { colors: ['white'] },
+      }
+      const first = await post(body)
+      assertEquals(first.status, 200, first.text)
+      const patch = first.json<{ patch: EditPatch }>().patch
+      assertEquals(patch.create, { kind: 'object', origin: 'user', placedFrom: 'editor-map' })
+      assertEquals(patch.transform, { position: { x: 1.2, y: 0.8, z: -0.6 } })
+      assertEquals([patch.label, patch.facts], ['mug', { colors: ['white'] }])
+      const before = (await log()).length
+      const again = await post(body)
+      assertEquals(again.status, 200, again.text)
+      assertEquals(again.json<{ duplicate: boolean; patch: EditPatch }>().duplicate, true)
+      assertEquals(again.json<{ patch: EditPatch }>().patch.patchId, patch.patchId)
+      assertEquals((await log()).length, before, 'the replay added nothing')
+      const hide = await post({ scope: 'object', scanId: row.scanId, targetId: mug, visible: false })
+      assertEquals(hide.status, 200, 'and it is removed like any object')
+    })
+
+    await t.test('an object added by hand with no label, no position, another scan\'s id or an id of the wrong kind is a 400', async () => {
+      const before = (await log()).length
+      const base = { scope: 'object', scanId: row.scanId, targetId: `${row.scanId}:user-1`, label: 'mug', transform: { position: { x: 0, y: 0, z: 0 } }, create: { kind: 'object', origin: 'user' } }
+      for (const [over, message] of [
+        [{ label: ' ' }, /needs a label/],
+        [{ transform: undefined }, /transform\.position/],
+        [{ scanId: 'scan-nowhere', targetId: 'scan-nowhere:user-1' }, /scanId of a scan in this world/],
+        [{ targetId: `${row.scanId}:mug_001:lod` }, /:user-<id>/],
+        [{ scope: 'layer' }, /scope object or thing/],
+        [{ create: { kind: 'object', origin: 'vision' } }, /origin: "user"/],
+      ] as Array<[Record<string, unknown>, RegExp]>) {
+        const reply = await post({ ...base, ...over })
+        assertEquals(reply.status, 400, `${JSON.stringify(over)}: ${reply.text}`)
+        assert(message.test(reply.json<{ error: string }>().error), reply.json<{ error: string }>().error)
+      }
+      assertEquals((await log()).length, before)
+    })
+  } finally {
+    await server.stop()
+  }
+})
+
 test('metadata too long to read is not read: the scan is stored, flagged, and placed by GPS or the grid, and the server stays quick', async () => {
   const server = await startServer()
   try {

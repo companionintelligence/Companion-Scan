@@ -7,11 +7,15 @@
  *   /scans/<base>.floor-plan.json           the plan: walls, room outline, area
  *   /scans/<base>.floor-plan.svg            the plan drawn, shown as the section's preview
  *
- * Not a scene layer. The plan is a 2D drawing, in the capture's AR session frame once the job has fitted the cloud to
- * the keyframes' AR poses (its manifest's `units` and `frame` say so), and nothing draws it in the 3D scene yet. So it
- * adds no row to the Scene layers list and no switch to the View menu: a `floor` row that drew nothing would be the
- * checkbox that switches nothing (F-19). It is shown the way the other job outputs in the Layers tab are, in its own
- * section (viewer.html, `#floor-plan-section`).
+ * The plan is drawn one of two ways, and the manifest's `tool` says which: `'floor-plan-worker'` from the LingBot-Map
+ * points, fitted to the capture's AR poses, and `'scene-planes'` from the room planes the AR runtime reported (Quest
+ * Space Setup, WebXR plane detection, ARCore planes), which are in the scan's frame and in metres already.
+ *
+ * Not a scene layer. The plan is a 2D drawing, in the capture's AR session frame (its manifest's `units` and `frame`
+ * say so), and nothing draws it in the 3D scene. So it adds no row to the Scene layers list and no switch to the View
+ * menu: a `floor` row that drew nothing would be the checkbox that switches nothing (F-19). It is shown the way the
+ * other job outputs in the Layers tab are, in its own section (viewer.html, `#floor-plan-section`), and its walls are
+ * drawn on the schematic map (./schematic-map.ts) when the scan has no wall planes of its own.
  *
  * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses.
  */
@@ -81,11 +85,29 @@ export interface FloorPlanPanelView {
   planVersion: string | null
 }
 
+/** The tool that drew a plan: the manifest's `tool`, read as text so a tool this build does not know is still read. */
+export function floorPlanTool(manifest: Pick<FloorPlanManifest, 'tool'> | null | undefined): string | null {
+  const tool: unknown = manifest?.tool
+  return typeof tool === 'string' ? tool : null
+}
+
 /**
- * The status line of a plan that is there, by the units its manifest names. Says what the numbers are, and what they
- * are not. A plan with no `units` was drawn before the fit to the capture existed: its numbers are the cloud's.
+ * The status line of a plan that is there, by the tool that drew it and the units its manifest names. Says what the
+ * numbers are, and what they are not. A plan with no `units` was drawn before the fit to the capture existed: its
+ * numbers are the cloud's.
  */
-export function floorPlanReadyText(units: FloorPlanUnits | undefined): string {
+export function floorPlanReadyText(units: FloorPlanUnits | undefined, tool: string | null = null): string {
+  if (tool === 'scene-planes') {
+    const where = 'Floor plan ready. Drawn from the room planes the AR runtime reported (walls, floor, doors and windows)'
+    switch (units) {
+      case 'm':
+        return `${where}, in metres. Not surveyed.`
+      case 'm-estimated':
+        return `${where}, in approximate metres. Not surveyed.`
+      default:
+        return `${where}, in that AR session's own units, which are not known to be metres. Not surveyed.`
+    }
+  }
   const fitted = 'Floor plan ready. Derived from the LingBot-Map points, fitted to the capture\'s AR poses for scale and up'
   switch (units) {
     case 'm':
@@ -134,7 +156,7 @@ export function floorPlanStatsText(manifest: FloorPlanManifest): string {
 export function floorPlanPanelView(read: ArtifactRead<FloorPlanManifest>): FloorPlanPanelView {
   if (read.state === 'not-run') {
     return {
-      status: 'No floor plan for this scan yet. Generate one once the scan has a LingBot-Map reconstruction: the plan is drawn from its points.',
+      status: 'No floor plan for this scan yet. Generate one: a scan with room planes (Space Setup on a Quest, or ARCore planes) gets one from its walls and floor, and a scan with a LingBot-Map reconstruction from its points.',
       stats: '',
       planVersion: null,
     }
@@ -145,7 +167,7 @@ export function floorPlanPanelView(read: ArtifactRead<FloorPlanManifest>): Floor
   const manifest = read.value
   if (manifest.status === 'ok') {
     return {
-      status: floorPlanReadyText(manifest.units),
+      status: floorPlanReadyText(manifest.units, floorPlanTool(manifest)),
       stats: floorPlanStatsText(manifest),
       planVersion: manifest.createdAt || 'ok',
     }

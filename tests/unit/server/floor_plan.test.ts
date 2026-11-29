@@ -635,8 +635,8 @@ test('the real worker refuses a cloud that is not a PLY with exit 2, which the j
 
 // ── The job's rules ─────────────────────────────────────────────────────────
 
-test('floor-plan reads a scan, is queued by request and by a reconstruction, and is deduped per scan', () => {
-  assertEquals(WORLD_JOB_RULES['floor-plan'], { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' })
+test('floor-plan reads a scan, is queued by request, by a reconstruction and by an upload with scene planes, and is deduped per scan', () => {
+  assertEquals(WORLD_JOB_RULES['floor-plan'], { needsScan: true, startedBy: ['jobs-api', 'chain', 'upload'], dedupe: 'target' })
   assert(REQUESTABLE_JOB_TYPES.has('floor-plan'))
   assertFalse(REQUEST_ONLY_JOB_TYPES.includes('floor-plan'), 'a reconstruction queues it too')
   assert(jobRequiresScan('floor-plan'), 'the editor asks for a selected scan before it sends one')
