@@ -96,8 +96,9 @@ changes listed in `mobile/ios/SplatKit/VENDORED.md`), MLX Swift with what it bun
 Swift Numerics, all permissive. Their texts are in `mobile/ios/SplatKit/Licenses/`. The mobile
 bundle carries them as `THIRD-PARTY-NOTICES-IOS.txt`, which the iOS app shows under Legal notices;
 the generator stops when `mobile/ios/SplatKit/Package.resolved` pins a package it does not name.
-No model weights are included, and nothing under the DINOv3 License
-(`mobile/ios/SplatKit/NOTICE`).
+The macOS desktop app carries the same code as its splat solver (`scan-splat-solve`, "Solve on
+this Mac"), and lists it in its `THIRD-PARTY-NOTICES.txt`. No model weights are included, and
+nothing under the DINOv3 License (`mobile/ios/SplatKit/NOTICE`).
 
 The Quest app (`meta/`) has no web bundle, and its APK carries no notices. After its build,
 `node scripts/native/third-party-notices.mjs --shell quest` writes them from

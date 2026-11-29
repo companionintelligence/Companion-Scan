@@ -3,7 +3,8 @@
 Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app is the
 Place Scan Editor and viewer. It connects to the Scan server whose https address the
 person sets in it (the editor asks for one when none is set); it does not run the Scan
-server, and it cannot capture.
+server, and it cannot capture. On a Mac with Apple silicon it can also train a splat of
+a captured scan itself ([Solve on this Mac](#solve-on-this-mac)).
 
 ```sh
 npm ci                      # in the repo root, once
@@ -61,6 +62,71 @@ app never loads the 8th Wall engine, and its bundle leaves it out.
 A build can name a default server with `VITE_API_BASE` in the parent environment;
 an address saved in the app overrides it. Release builds set none. Do not ship a
 developer's private LAN address in a public release.
+
+## Solve on this Mac
+
+On a Mac with Apple silicon and macOS 15 or later, the editor can train a 3D Gaussian splat
+from a scan's captured session on the Mac's GPU: **Layers → Splat tools → On this Mac →
+Solve on this Mac**. The scan's camera frames must be on the server (a capture with the
+camera stream on), posed by the capture.
+
+1. The editor reads the scan's frame list (`GET /worlds/:slug/frames/:scanId?limit=2000`),
+   takes one tracking epoch and at most 600 frames spread evenly
+   (`src/viewer/mac-splat-plan.ts`), and downloads each keyframe
+   (`GET /sessions/:id/keyframes/:file`). A frame the server no longer holds is left out.
+2. It hands them to the app through eight commands of the app's own
+   (`src-tauri/src/splat_solve.rs`). The page sends numbers and JPEG bytes, which the app
+   checks (`src-tauri/src/splat_input.rs`); the app names every file, under
+   `~/Library/Caches/computer.ci.scan.desktop/splat-solve/`, and runs only the solver beside
+   it, `scan-splat-solve`. Only `capabilities/splat-solve.json` (macOS, the main window)
+   grants those commands.
+3. The solver (`mobile/ios/SplatKit`, the solve the iPhone app runs) reads the folder with
+   the server's rules for pose and lens, tracks points through the images (a server session
+   has no ARKit feature points), refines the poses (bundle adjustment), builds multi-view
+   stereo depth, trains, and writes a PLY and an SPZ. The editor shows its progress, and
+   **Cancel** stops it.
+4. The editor draws the splat in the scan's own frame, without the far background shell, and
+   **Save .spz…** and **Save .ply…** write a copy, shell included, where you choose in the
+   system's save panel. Nothing is uploaded: no server route takes a splat.
+
+The frames are deleted as soon as the solve succeeds. The splat is deleted when you discard
+it, when another solve starts, when you leave the editor page (changing the Scan server, or
+**Scan a Place**), when the app quits, and at the next launch. Switching Places keeps it.
+
+What it takes and refuses:
+
+- Each frame needs a pose from capture, and `fx` and `fy` (the iPhone and Quest apps) or a
+  measured field of view (web captures: the editor says the focal length is estimated, which
+  can blur the splat). A session whose frames all report the 60 degree placeholder is refused,
+  as are video and photo uploads, which have no capture poses.
+- 12 usable frames at least. Frames of another tracking epoch or picture size are left out.
+- A capture not measured in metres (8th Wall responsive scale) solves, with a warning.
+- An Intel Mac, or macOS before 15, says why it cannot.
+- If other apps load the GPU heavily, macOS may stop one of the solver's command buffers
+  ("Impacting Interactivity"); the solve fails with that message, and can be started again.
+
+**How far it has run.** On 2026-11-29, on an M2 Max with a synthetic 60-frame capture at
+480 x 360: about 10 seconds on a quiet GPU (up to 55 with the machine busy), 26 to 27 dB held-out
+PSNR with exact poses and with field of view alone, about 26 dB with the poses jittered by 1 cm
+and 0.5 degrees (19.6 dB without the image tracks), and opaque Gaussians a median 6 mm from the
+true surfaces. A debug build of the app solved, cancelled, discarded, survived a reload mid-solve
+and cleared up after a crash, through its own commands. **Not tried:** a real capture, hundreds of
+frames at 1280 px, the save panel, the installed app against a Scan server over HTTPS, an Intel Mac
+or macOS 12 to 14.
+
+**Tests.** `npm run test:mac-splat` (in `verify`), `npx playwright test --project=chromium-mock
+mock-mac-splat`, `npm run test:native --prefix desktop`, `cargo test` in `src-tauri`, and the
+solver's own tests on a Mac (`mobile/ios/SplatKit/VENDORED.md`, *Building and testing*).
+
+**Building.** On macOS, `npm run build` also runs `scripts/native/build-splat-solver.mjs`
+(`tauri.macos.conf.json`), which builds the solver with Xcode into `src-tauri/binaries/`:
+`Contents/MacOS/scan-splat-solve` and two resource bundles in `Contents/Resources`, about
+23 MB in the app, signed ad-hoc with the hardened runtime. It needs Xcode with the Metal toolchain
+(`xcodebuild -downloadComponent MetalToolchain` once). The solver is Apple silicon only, so a
+universal app carries it for its arm64 half; building the universal app has not been tried since
+the solver was added. For `npm run dev`, build it once:
+`node ../scripts/native/build-splat-solver.mjs`. The solver also runs by itself on a server's
+session folder: `scan-splat-solve --session scans/sessions/<id> --out <empty folder>`.
 
 ## Companion Account sign-in
 
