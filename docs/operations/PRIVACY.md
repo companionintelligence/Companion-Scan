@@ -52,7 +52,27 @@ backups and never sent anywhere. Nothing in the app deletes it; removing the app
 section 10). The Android plugin can keep the pose and
 heading of one origin anchor in `scan-origin-anchor.json` in the app's files directory (`mobile/README.md`), which is left out of
 backup too; nothing in the scanner asks it to yet. The scanner has no analytics, advertising or crash-reporting library: none is in `package.json`, the
-Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`).
+Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`,
+`mobile/ios/SplatKit/Package.swift`).
+
+**The iOS app's "Make a splat on this iPhone" sends nothing** (`mobile/ios/SplatKit`, ARKit capture and 3D Gaussian splat
+training on the phone). No code in the package makes a network request or reads the location, and no server route takes a
+splat. What it keeps on the phone:
+
+- the captured frames, in memory only, while capturing and while the person looks the capture over;
+- from the start of training, one recovery copy of the frames with their poses and camera settings, in
+  `Application Support/SplatSolve/pending/`, left out of iCloud and device backups. It is deleted when training finishes or the
+  person stops and discards it. It stays when training fails or the app is ended mid-training, and the splat screen then
+  offers to train it again or discard it. A phone without room for it trains without one (`SplatSolver.swift`,
+  `PendingCapture.swift`);
+- during training, temporary files (depth maps with small colour pictures) in the app's temporary folder. A run iOS ends can
+  leave them there until the splat screen is next opened;
+- each finished splat in `Documents/splats/<id>/`, left out of backups too: the PLY and SPZ, a picture of the model and its
+  camera pose, the processing log, and a record of counts, size and bounds (`SplatStore.swift`). A splat is a 3D picture of
+  what the camera saw, so it can show people, screens and papers, as a photograph can.
+
+A splat leaves the phone only when the person shares it, as PLY and SPZ, through iOS's share sheet. The editor shows it by
+reading it from the phone's own files (`src/viewer/solved-splat.ts`).
 
 ## 3. Camera frames and consent
 
@@ -184,6 +204,9 @@ once what is in it has been handed over.
 
 - **iOS world maps** (section 2) are not reached by any deletion here, deleting a Place included: they are files on the
   phone, the server holds no copy, and the app never deletes one (section 10).
+- **Splats made on an iPhone** (section 2) are not reached by any deletion here either: they are files on the phone, and the
+  server holds no copy. The splat screen deletes them one at a time, and discards an unfinished capture; removing the app
+  removes them all. A copy the person shared is theirs.
 - **A walk that never exported anything** (the stream ran, the page ended, no autosave or export happened) streamed frames that
   name no scan. Nothing deletes them but the retention setting, `DELETE /sessions/:id`, and "Delete frames this phone sent" (for the
   sessions that phone remembers). This is audit W4-4, still open: one session per scan is not built.
@@ -233,10 +256,13 @@ queued, when uploads lag), and the server refuses a session past 2 GiB (`KEYFRAM
 pauses while the page is hidden. These are limits, not measurements of need: how few frames registration actually requires is
 an open question (DX9).
 
+The iOS splat capture keeps at most 600 frames at 1080 px on the long edge on an iPhone with 8 GB of memory (400 with 6 GB,
+250 at 960 px below that) and skips blurred and badly exposed ones (`SolveSettings.swift`). Its LiDAR depth is off.
+
 ## 7. Third parties
 
-The camera frames themselves go to your Scan server, and by default to no other host: the server runs LingBot-Map, COLMAP, Brush and
-the other jobs as local tools, and no server module sends a keyframe elsewhere unless the owner sets up PhysAg3D (below). The app does
+The camera frames themselves go to your Scan server (the iOS splat capture's go nowhere, section 2), and by default to no other
+host: the server runs LingBot-Map, COLMAP, Brush and the other jobs as local tools, and no server module sends a keyframe elsewhere unless the owner sets up PhysAg3D (below). The app does
 contact other services, and the brief for this note said there are none. That is not so:
 
 | Service | What it receives | When | Code |
@@ -305,10 +331,12 @@ tracking: there is no code that does either.
   is green and the row says "Sending frames".
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
   it has not been seen on a device with this build (see below).
+- The iOS splat capture shows the live camera full screen while it captures, with the number of frames it has.
 - The iOS camera prompt (`NSCameraUsageDescription`) reads "Scan uses the camera to record the walkthrough of a room." It does not
   say that photos can be sent to a Scan server. **Decision:** change it before submission to something like "Scan uses the
   camera to record the walkthrough of a room. If you allow it, photos from the camera are also sent to your Scan server to build
-  3D models." It is not edited here because it changes the shipped iOS app.
+  3D models." It is not edited here because it changes the shipped iOS app. The splat capture asks with the same words, which
+  speak only of a room, so the new words should cover it too.
 
 ## 9. Store answers (DRAFT, after section 1)
 
@@ -323,7 +351,13 @@ the developer hosts):
 | Other data: the Place names, addresses and notes | Yes | Yes | No | App functionality |
 | Identifiers, usage data, diagnostics, contacts | No | | | |
 
-`PrivacyInfo.xcprivacy` is drafted (`mobile/ios/App/App/`, in the Xcode project's Resources) with no collected data types and an empty list of required-reason API declarations; the draft's comment lists what the owner must decide (`mobile/README.md`, Not done).
+The iOS splat capture adds nothing to these answers: what it captures and makes stays on the phone unless the person shares it
+(section 2).
+
+`PrivacyInfo.xcprivacy` is drafted (`mobile/ios/App/App/`, in the Xcode project's Resources) with no collected data types. Its
+required-reason API declarations are those of the on-device splat solve (system boot time 35F9.1, file timestamps C617.1,
+disk space E174.1); Xcode's privacy report on an archive may name more. The draft's comment lists what the owner must decide
+(`mobile/README.md`, Not done).
 
 **Google Play Data safety:** the same rows. Data shared with third parties: precise location (Nominatim, to look up an address),
 and the approximate map area (CARTO). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a

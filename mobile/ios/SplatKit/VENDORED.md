@@ -59,5 +59,5 @@ TEST_RUNNER_SPLATKIT_E2E=1 xcodebuild test -scheme SplatKit-Package -destination
   -derivedDataPath <dir> -only-testing:SplatSolveTests/SplatSolveEndToEndTests   # trains a synthetic capture
 ```
 
-No CI job runs these: the macOS runners have no Metal GPU. The app's Xcode project builds the package
-for iOS (the mobile-build workflow).
+No CI job runs these tests. The mobile-build workflow builds the package for the iOS Simulator, as
+part of the app.

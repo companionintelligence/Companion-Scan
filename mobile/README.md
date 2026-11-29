@@ -38,6 +38,8 @@ The release APK's libraries, transitive ones included, are pinned in `android/ap
 
 `ios/App/CapApp-SPM` is the local Swift package the Xcode project depends on. It is committed, taken from the Capacitor 8 SPM template, and `cap sync` updates it. Without it, `cap sync` falls back to CocoaPods and fails on the missing Podfile.
 
+The Xcode project also depends on `ios/SplatKit`, the on-device splat solve (see *Splats on the iPhone*). It makes the iOS build need Xcode with a Swift 6.3 toolchain (mlx-swift 0.33.0's manifest) and the Metal Toolchain, a separate Xcode component (`xcodebuild -downloadComponent MetalToolchain`). `cap sync` writes the app's iOS version into `CapApp-SPM/Package.swift`, and `.iOS(.v18)` needs that manifest's tools version at 6.0, which `experimental.ios.spm.swiftToolsVersion` in `capacitor.config.ts` sets.
+
 The Android debug build is `./gradlew assembleDebug` from `android/`. It needs JDK 21, and the Android SDK with platform 36 and build-tools 36.0.0 (`ANDROID_HOME` set).
 
 ## Icons and launch screens
@@ -51,14 +53,15 @@ The app icon and both launch screens are drawn from `scripts/icon-source/scan-re
 | Bundle id, Android applicationId | `com.companionintelligence.scan` | Provisional. An Android id is permanent once uploaded. |
 | Display name | Scan | |
 | Devices | iPhone only (`TARGETED_DEVICE_FAMILY = 1`) | First review is iPhone-only. |
-| iOS minimum | 16.4 | The shipped bundle contains class static blocks, which Safari supports from 16.4. |
+| iOS minimum | 18.0 | The on-device splat solve (`ios/SplatKit`, from Splatelier) needs iOS 18. The web bundle needs only 16.4, for its class static blocks, which was the minimum until the solve was added. |
+| iOS entitlements | `com.apple.developer.kernel.increased-memory-limit` (`ios/App/App/App.entitlements`) | A splat capture and its training hold more memory than iOS allows an app by default. Signing needs a profile that may carry it; no device build with it has been signed yet. |
 | Orientation | Portrait only, both platforms | The native camera is fitted to the portrait overlay rect. iOS: `ScanBridgeViewController`. Android: `screenOrientation="portrait"`. |
 | AR runtime | Native (ARKit or ARCore) first, then 8th Wall, then WebXR | See *Native AR capture*. The web runtimes are the fallback when a native session cannot start. |
 | Transport | HTTPS only | `androidScheme: https`, `server.cleartext: false`, `CapacitorHttp` off, `allowMixedContent: false`. There is no remote `url`. |
 | Zoom | On, both platforms | WCAG 1.4.4. Capacitor defaults this to off. |
 | PWA | Off in this build | `VITE_DISABLE_PWA` drops the service worker, the manifest and the link to it. See `pwaSwitch()` in `vite.config.ts`. |
 | Sentry | None | The web code has no Sentry SDK. |
-| Plugins | Capacitor core, App, Browser, and the local `ScanAR` plugin (ARKit on iOS, ARCore on Android) | App and Browser carry Companion Account sign-in from the browser sheet back to the app. `ScanAR` carries the native AR session; see *Native AR capture*. |
+| Plugins | Capacitor core, App, Browser, and the local `ScanAR` plugin (ARKit on iOS, ARCore on Android) | App and Browser carry Companion Account sign-in from the browser sheet back to the app. `ScanAR` carries the native AR session; see *Native AR capture*. On iOS it also opens the splat capture; see *Splats on the iPhone*. |
 | URL scheme | `com.companionintelligence.scan://auth` | Where a shell sign-in ends. Registered in `Info.plist` (`CFBundleURLTypes`) and `AndroidManifest.xml` (an intent filter). Must match `SHELL_RETURN_URL` in `server/portal_auth.ts`. |
 | iOS purpose strings | Camera, location when in use, motion | The code asks for these. No microphone: every `getUserMedia` call sets `audio: false`. No photo-library key: the file input uses the system picker. |
 | Android permissions | `CAMERA`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | Device motion needs no Android permission. ARCore is optional (`com.google.ar.core` meta-data `optional`), so the app installs on phones without it. |
@@ -96,7 +99,7 @@ The shell runs AR natively, with ARKit on iOS and ARCore on Android, through the
 
 **The plugin.** Native code: `ios/App/App/ScanARPlugin.swift` and `android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java`, with the GL frame loop in `ScanARRenderer.java`. The JavaScript shape is in `src/ar/native-bridge.ts`.
 
-- `capabilities()` returns `platform`, `engine`, `supported`, `depth`, and a `reason` when unsupported. iOS adds `worldMap`, true when the platform keeps world maps. Android adds `checking`, true while ARCore is still checking the device, so the page asks again. Android also adds `installable`, true when ARCore can run here but is missing or too old. `supported` stays false then, and `start()` would ask Google Play to install it.
+- `capabilities()` returns `platform`, `engine`, `supported`, `depth`, and a `reason` when unsupported. iOS adds `worldMap`, true when the platform keeps world maps, and `splatSolve`, true on an iPhone that can train a splat (*Splats on the iPhone*). Android adds `checking`, true while ARCore is still checking the device, so the page asks again. Android also adds `installable`, true when ARCore can run here but is missing or too old. `supported` stays false then, and `start()` would ask Google Play to install it.
 - `start({ depth, hitGrid, worldMap })` returns `rect` (CSS pixels, where the overlay canvas goes) and `cameraAspect`.
   - `worldMap` is iOS only: the name of a saved map. The reply's `worldMap` says whether it was `loaded`, `missing` or `unreadable`.
   - On both platforms, the same options answer with the running session, and a new `hitGrid` is applied to it. A different `depth`, or on iOS a different `worldMap`, starts the session again.
@@ -153,6 +156,23 @@ The camera-frame consent words do not mention depth, so giving such a build to o
 - **Registration.** `color-frame` for ARKit when the two grids have one shape; `unverified` for ARCore, whose depth image is registered to its GPU texture, which the plugin does not map to the camera image. Neither has been checked on a device.
 - **Server** (`server/keyframe_depth.ts`, `server/wp-a-keyframes.ts`). A valid part is written as `kf-NNNNN.depth` beside the JPEG, counted in `KEYFRAME_SESSION_MAX_BYTES`, and described by `depth` on the frame's `keyframes.jsonl` line. A part that is invalid, that inflates to another size than its grid, or that does not fit the budget is dropped, the colour keyframe is kept, and the line says why in `depthDropped`. Deleting the session, its scan, or letting retention purge it removes the depth files (`tests/unit/server/keyframe_depth.test.ts`, `tests/unit/server/keyframe_routes.test.ts`).
 
+## Splats on the iPhone
+
+The iOS app can make a 3D Gaussian splat on the phone, with nothing sent anywhere. The start screen shows "Make a splat on this iPhone" when `ScanAR.capabilities()` says `splatSolve`, which needs an A14 chip or newer (iPhone 12 or later). It opens a full-screen native flow:
+
+1. A guided ARKit capture: a live preview of what has been covered, exposure and white balance locked after a second, blurred and badly lit frames skipped.
+2. A check of the capture: how many frames, from how many places. Too few is refused.
+3. Bundle adjustment, multi-view stereo and splat training on the phone's GPU, with progress, a picture of the model, the thermal state and cancel, and the screen kept awake. A solve pauses while the app is not on screen, because iOS allows no GPU work then.
+4. A PLY and an SPZ in `Documents/splats/<id>/`. The editor shows the splat from there (`viewer.html?solvedSplat=<id>`), and the share sheet takes the files out.
+
+What stays on the phone, and for how long: [PRIVACY.md](../docs/operations/PRIVACY.md), section 2.
+
+- **Code.** `ios/SplatKit`, a local Swift package: the trainer and capture of [Splatelier](https://github.com/shuta-ochiai/Splatelier) (Apache-2.0), vendored with a few marked changes (`ios/SplatKit/VENDORED.md`), and `SplatSolve`, the flow on top of them. The package also declares macOS 15, so a Mac app can reuse it.
+- **Plugin.** `openSplatSolve()` resolves once the screen is up, and is refused while a scan or the geo view runs, as ARKit runs one session at a time (`openGeoView` is refused while the splat screen is open). The `splatSolveClosed` event carries `{ splatId }` when a splat was made or picked, and nothing otherwise. `closeSplatSolve()` closes the screen; a training it stops keeps its capture, to be trained later. `listSplats()` lists the splats on the phone, and `shareSplat({ id })` opens the share sheet with the PLY and the SPZ. The web side is `src/ar/splat-solve.ts` and `src/viewer/solved-splat.ts`.
+- **Limits.** The frame count, frame size and number of Gaussians follow the phone's memory (`ios/SplatKit/Sources/SplatSolve/Core/SolveSettings.swift`).
+- **Verification.** Compiled for iOS devices and the Simulator. The package's tests and a solve of a synthetic capture ran on a Mac's GPU on 2026-11-29. **Nothing of it has run on an iPhone**: the capture, the screens, the share sheet, background pauses, heat and the memory limits are untried.
+- **Tests.** `npm run test:splat-solve` at the repo root, `tests/mock-splat-solve.spec.ts` (Chromium with a stand-in plugin), and the package's own tests on a Mac (`ios/SplatKit/VENDORED.md`, *Building and testing*).
+
 ## Publishing
 
 **GitHub pre-release (Android).** `.github/workflows/native-release.yml`, run by hand with a tag, builds the release APK with the desktop installers and publishes them together; see [Releases](../docs/targets/README.md#releases) in the device-target docs. Its `android_signing` input picks the key: `auto` uses the release key when the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are all set, and a throwaway key generated in the job and never stored when none of them is. With only some of them set, `auto` stops and names the missing ones rather than fall back to a throwaway key: a misnamed secret would otherwise put out an APK that everyone must uninstall, losing their scans, before the first one signed with the release key. `keystore` and `throwaway` force one, and `skip` publishes an unsigned APK. The APK's name says which. Android updates an app only with a build signed by the same key, so every APK signed with a throwaway key needs the previous one uninstalled first.
@@ -186,11 +206,12 @@ The bundle is `app/build/outputs/bundle/release/app-release.aab`.
 
 - AR capture on a real phone: camera, motion and location prompts, the 8th Wall SLAM start, GLB export, and the sign-in return on Android.
 - The store gates in PR #244: the measurement step, and the owner's sign-off on the XR Engine licence (see *xr.js licence* above) before any store binary.
-- `PrivacyInfo.xcprivacy` is drafted with no collected data types, and the draft's comment lists what the owner must decide. The privacy policy and the App Privacy and Play data-safety answers are still open. Location goes to OpenStreetMap Nominatim, and captures go to the Scan server. If the Scan server names a map tile host (`MAP_TILE_SOURCE`) other than itself, the map asks that host for tiles once the person allows it on the device; the host sees the phone's IP address, and each tile address carries the tile's position, so it learns roughly where the map is looking.
+- `PrivacyInfo.xcprivacy` is drafted with no collected data types (its required-reason APIs are the splat solve's), and the draft's comment lists what the owner must decide. The privacy policy and the App Privacy and Play data-safety answers are still open. Location goes to OpenStreetMap Nominatim, and captures go to the Scan server. If the Scan server names a map tile host (`MAP_TILE_SOURCE`) other than itself, the map asks that host for tiles once the person allows it on the device; the host sees the phone's IP address, and each tile address carries the tile's position, so it learns roughly where the map is looking.
 - Companion Account sign-in against the real Portal, and on Android. Both are unverified (see *Companion Account sign-in*).
 - Keychain or Keystore storage for the shell's session token. It is in `localStorage` for now.
 - The ARCore disclosure (Android): the Legal notices view shows Google's sentence and links, word for word from Google's page (checked 2026-11-16, page last updated 2024-10-31). It has had no legal review, has never been seen on a device, and Google's rules ask that it be prominent, so whether to show it before the first AR session is the owner's call. The notices file is generated once for both shells, so on iOS its text still carries the Android-only sentence until it is split.
 - A 1024 px vector master for the app icon (see *Icons and launch screens*).
 - `ScanAR` on a device. An ARKit iPhone has not run it: a development-signed build is on one iPhone, untested, and the simulator job compiles the Swift, but ARKit behaviour is only verified on a phone. An ARCore Android phone has not run a session either (the build passes).
+- The splat solve on an iPhone: capture, training, heat, memory and the signed entitlement (*Splats on the iPhone*). The editor shows a splat, but no server route stores one, so it cannot be added to a Place.
 - Depth on a phone: the opt-in upload (*Depth in keyframes*) is tested against a stand-in plugin only. Serving it, using it in a reconstruction, a confidence map, and ARCore's registration of depth to the camera image are not built.
 - Restoring a saved origin in a later session. v1 does not do it: ARCore's frame does not carry over between sessions, and no cloud anchor is used. A restore needs its frame verified on a device first.
