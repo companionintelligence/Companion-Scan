@@ -105,14 +105,18 @@ What it takes and refuses:
 - If other apps load the GPU heavily, macOS may stop one of the solver's command buffers
   ("Impacting Interactivity"); the solve fails with that message, and can be started again.
 
-**How far it has run.** On 2026-11-29, on an M2 Max with a synthetic 60-frame capture at
+**How far it has run.** On 2026-11-29, on an M2 Max with synthetic captures. 60 frames at
 480 x 360: about 10 seconds on a quiet GPU (up to 55 with the machine busy), 26 to 27 dB held-out
 PSNR with exact poses and with field of view alone, about 26 dB with the poses jittered by 1 cm
 and 0.5 degrees (19.6 dB without the image tracks), and opaque Gaussians a median 6 mm from the
-true surfaces. A debug build of the app solved, cancelled, discarded, survived a reload mid-solve
-and cleared up after a crash, through its own commands. **Not tried:** a real capture, hundreds of
-frames at 1280 px, the save panel, the installed app against a Scan server over HTTPS, an Intel Mac
-or macOS 12 to 14.
+true surfaces. 300 frames at 1440 x 1080, solved at 1080 x 810: 47 seconds with other apps on the
+GPU, 34 dB held-out PSNR, 4.5 GB peak memory footprint. A first try of it crashed partway on an
+array MLX had failed to compute, most likely after a stopped GPU command; the solver now ends with
+MLX's message instead (tried with an injected failure). A debug build of the app solved,
+cancelled, discarded, survived a reload mid-solve and cleared up after a crash, through its own
+commands.
+**Not tried:** a real capture, more than 300 frames, the save panel, the installed app against a
+Scan server over HTTPS, an Intel Mac or macOS 12 to 14.
 
 **Tests.** `npm run test:mac-splat` (in `verify`), `npx playwright test --project=chromium-mock
 mock-mac-splat`, `npm run test:native --prefix desktop`, `cargo test` in `src-tauri`, and the
