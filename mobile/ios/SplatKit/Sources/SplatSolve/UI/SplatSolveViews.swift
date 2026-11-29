@@ -27,6 +27,7 @@ private struct Card<Content: View>: View {
 }
 
 private struct PrimaryButton: View {
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     let symbol: String
     let action: () -> Void
@@ -36,7 +37,8 @@ private struct PrimaryButton: View {
         }
         .buttonStyle(.borderedProminent)
         .tint(SplatTheme.accent)
-        .foregroundStyle(SplatTheme.onAccent)
+        // The dark label is for the mint fill; a disabled button has a dim one, where it cannot be read.
+        .foregroundStyle(isEnabled ? SplatTheme.onAccent : SplatTheme.text.opacity(0.6))
         .controlSize(.large)
     }
 }
