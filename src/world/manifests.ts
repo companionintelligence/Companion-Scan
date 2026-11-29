@@ -607,6 +607,11 @@ export interface RefinedPoseUse {
 export type PoseRefineIntrinsicsPolicy =
   /** Every frame reported fx and fy: the lens is held. */
   | 'calibrated'
+  /**
+   * Every frame reported its own fx and fy from a camera that refocuses, and they differ more than one held lens
+   * allows: their median is the start, the focal length is solved and the principal point (their median) is held.
+   */
+  | 'reported'
   /** Only a vertical field of view: the focal length is a starting value and is solved. The principal point is the centre. */
   | 'fov-derived'
   /** No frame reported a lens: COLMAP's usual guess is the starting value and the focal length is solved. */

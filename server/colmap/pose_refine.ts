@@ -33,9 +33,12 @@
  *
  * ## The lens
  *
- *  - **calibrated**: every frame reported `fx` and `fy` (the Quest app does). COLMAP is given a pinhole with both, and
- *    the principal point, and holds them. The trainer reads each frame's own report, so a session whose reports differ
- *    from their median by more than {@link DEFAULT_MAX_FOCAL_SPREAD} is skipped.
+ *  - **calibrated**: every frame reported `fx` and `fy` (the Quest and iOS apps do). COLMAP is given a pinhole with
+ *    both, and the principal point, and holds them. The trainer reads each frame's own report, so a session whose reports
+ *    differ from their median by more than {@link DEFAULT_MAX_FOCAL_SPREAD} is not held: it is skipped, unless
+ *  - **reported**: every one of those frames says its lens is its own (`intrinsics.perFrame`, the iOS app, whose camera
+ *    refocuses) and they differ by at most {@link DEFAULT_MAX_REFOCUS_SPREAD}. The median is the start, the focal length
+ *    is solved and bounded as below, the median principal point is held, and the refined set carries the solved lens.
  *  - **fov-derived**: only a vertical field of view (the web scanner). `deriveIntrinsics` turns it into a focal length,
  *    which is a starting value and is solved; the principal point is the image centre and is held; a solved focal
  *    length more than {@link DEFAULT_MAX_FOCAL_CHANGE} away from the start refuses the run.
@@ -183,6 +186,14 @@ export const DEFAULT_MAX_SIZE_STD_ERROR = 0.01
  */
 export const DEFAULT_MAX_FOCAL_SPREAD = 0.01
 
+/**
+ * For a camera that reports each frame's own lens as it refocuses: the most those may differ from their median, as a
+ * fraction of the focal length, before the session is skipped as zoomed. **Adopted, not measured (ADR 0005 rule 5):**
+ * a phone's focus moves its focal length by a few percent between close and far; a zoom moves it far more.
+ * **Revisit when** recorded iPhone sessions give their spread.
+ */
+export const DEFAULT_MAX_REFOCUS_SPREAD = 0.05
+
 /** COLMAP's own default focal length for a camera nothing is known about, times the longer image side. */
 const UNKNOWN_LENS_FOCAL_FACTOR = 1.2
 
@@ -329,7 +340,7 @@ export function planPoseRefine(
     const { fx, fy } = record.intrinsics ?? {}
     return finite(fx) && fx > 0 && finite(fy) && fy > 0
   })
-  const policy: PoseRefineIntrinsicsPolicy = derived.params ? (reportedFocal ? 'calibrated' : 'fov-derived') : 'unknown'
+  let policy: PoseRefineIntrinsicsPolicy = derived.params ? (reportedFocal ? 'calibrated' : 'fov-derived') : 'unknown'
   let params: [number, number, number, number] = derived.params ??
     [UNKNOWN_LENS_FOCAL_FACTOR * Math.max(session.width, session.height), session.width / 2, session.height / 2, 0]
   if (policy === 'calibrated') {
@@ -339,7 +350,12 @@ export function planPoseRefine(
     const spread = Math.max(...lenses.map((l) =>
       Math.max(Math.abs(l.flX / fx - 1), Math.abs(l.flY / fy - 1), Math.abs(l.cx - cx) / fx, Math.abs(l.cy - cy) / fy)
     ))
-    if (!(spread <= DEFAULT_MAX_FOCAL_SPREAD)) {
+    if (spread <= DEFAULT_MAX_FOCAL_SPREAD) {
+      params = [fx, fy, cx, cy]
+    } else if (spread <= DEFAULT_MAX_REFOCUS_SPREAD && kept.every((record) => record.intrinsics?.perFrame === true)) {
+      // `params` stays the prior from the reports: their median focal length and principal point.
+      policy = 'reported'
+    } else {
       return {
         ...skip(
           `the keyframes report lenses that differ by ${(spread * 100).toFixed(1)}% of the focal length, and refinement ` +
@@ -349,7 +365,6 @@ export function planPoseRefine(
         units,
       }
     }
-    params = [fx, fy, cx, cy]
   }
   return {
     ok: true,
@@ -619,11 +634,11 @@ export function evaluateRefinement(input: RefinementInput): RefinementEvaluation
   if (lens.policy !== 'calibrated') {
     const solvedFocal = lens.solvedFocalPx
     if (solvedFocal === null || !(solvedFocal > 0)) return refuse('focal-implausible', 'The solved model has no usable focal length.')
-    if (lens.policy === 'fov-derived' && Math.abs(solvedFocal / lens.startFocalPx - 1) > thresholds.maxFocalChange) {
+    if (lens.policy !== 'unknown' && Math.abs(solvedFocal / lens.startFocalPx - 1) > thresholds.maxFocalChange) {
       return refuse(
         'focal-implausible',
         `The solved focal length is ${solvedFocal.toFixed(0)} px against ${lens.startFocalPx.toFixed(0)} px from the reported ` +
-          `field of view, more than ${Math.round(thresholds.maxFocalChange * 100)}% apart.`,
+          `${lens.policy === 'reported' ? 'lenses' : 'field of view'}, more than ${Math.round(thresholds.maxFocalChange * 100)}% apart.`,
       )
     }
   }
