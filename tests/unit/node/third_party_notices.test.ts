@@ -21,6 +21,8 @@ import {
   TEXTS_DIR,
   androidLicenceTexts,
   bundleNotices,
+  iosNotices,
+  SPLATKIT_DIR,
   componentsWithoutText,
   licenceFiles,
   linkedCrates,
@@ -279,6 +281,38 @@ test('every supplied licence text is on file, says where it came from, and carri
     assert.ok(supplied[`rust:${crate}`], `${crate}, which ships no licence file on Windows, macOS or Linux`)
   }
   assert.ok(supplied['npm:onnxruntime-web'])
+})
+
+// ── The iOS app's splat solve (mobile/ios/SplatKit) ────────────────────────────
+
+test('the iOS notices name every Swift package the app pins, at its version, each with its licence text', () => {
+  const pinsOf = (path: string) => (JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as { pins: Array<{ identity: string; state: { version: string } }> }).pins
+  const pins = pinsOf('mobile/ios/SplatKit/Package.resolved')
+  const notices = iosNotices() as Generated
+  assert.deepEqual(componentsWithoutText(notices), [])
+  const versions = notices.components.map((c) => c.version)
+  for (const pin of pins) assert.ok(versions.includes(pin.state.version), `${pin.identity} ${pin.state.version}`)
+  // The app resolves the same versions as the package on its own, besides Capacitor.
+  const app = pinsOf('mobile/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+  for (const pin of app.filter((p) => p.identity !== 'capacitor-swift-pm')) {
+    assert.equal(pin.state.version, pins.find((p) => p.identity === pin.identity)?.state.version, pin.identity)
+  }
+  const text = renderNotices(notices, '0.0.0')
+  assert.match(text, /== Code in the iOS app only \(from mobile\/ios\/SplatKit and its Package\.resolved\) ==/)
+  assert.match(text, /Copyright \(c\) 2024 Rahul Goel/)
+  assert.throws(() => iosNotices({ resolved: { pins: [...pins, { identity: 'new-package', state: { version: '1.0.0' } }] } }),
+    /pins new-package, which IOS_COMPONENTS/)
+})
+
+test('SplatKit carries no model weights, and nothing under the DINOv3 License', () => {
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === '.build' || entry.name === '.swiftpm') return []
+    const path = join(dir, entry.name)
+    return entry.isDirectory() ? [path, ...walk(path)] : [path]
+  })
+  const files = walk(SPLATKIT_DIR as string)
+  assert.deepEqual(files.filter((path) => /\.(safetensors|mlpackage|mlmodel|mlmodelc|mlmodelkey|gguf|onnx|pt|pth|bin)$/i.test(path)), [])
+  assert.deepEqual(files.filter((path) => /dinov3/i.test(path)), [], 'no DINOv3 licence text or weights')
 })
 
 test('a component left without a licence text is named, so the notices are not made', () => {
