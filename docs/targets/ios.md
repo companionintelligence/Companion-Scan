@@ -18,9 +18,15 @@ is [mobile/README.md](../../mobile/README.md).
   phone without ARKit starts on 8th Wall (`public/xr.js`, bundled unmodified). A native session
   that fails to start hands the same canvas to 8th Wall, then WebXR. `?ar=webxr` and `?ar=8thwall`
   keep their web runtimes.
-- `ScanAR` hands the page camera frames (`captureFrame`, a portrait JPEG with pose and
-  projection), exact hit tests (`hitTest`), pose, feature-point and hit-grid events, and LiDAR depth
-  on a phone that has it.
+- `ScanAR` hands the page camera frames (`captureFrame`, a portrait JPEG with pose, projection,
+  lens, exposure and a motion-blur estimate), exact hit tests (`hitTest`), pose, feature-point and
+  hit-grid events, and LiDAR depth on a phone that has it.
+- **Capture for reconstruction** ([mobile/README.md](../../mobile/README.md#keyframes-on-ios)).
+  Exposure and white balance lock a second after tracking turns normal, with the shutter near
+  1/250 s. Keyframes are encoded once at the upload size and carry the lens, exposure and blur; a
+  frame blurred past 3 px waits for a sharper one, for at most 4 tries or 1.5 s; and a session's
+  first 300 keyframes are 0.15 m or 10° apart. The lock and the blur estimate follow Splatelier's
+  approach (Apache-2.0), reimplemented. Compiled; not run on a device.
 - **World maps** (ADR 0010). `saveWorldMap({ name })` keeps an ARKit world map on the phone, under
   the Place's slug from `?world=`, and `start({ worldMap })` relocalizes into it. A named session
   autosaves every minute, when the app goes to the background, when ARKit is interrupted, and on
@@ -108,8 +114,8 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
 ## Test
 
 - [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) in
-  DEVICE_TESTING.md, rows 1 to 10: the camera fit, tracking, a wall hit test, backgrounding, world
-  map save and restore, and LiDAR depth. Use an iPhone with LiDAR for the depth rows and one without
+  DEVICE_TESTING.md, rows 1 to 13: the camera fit, tracking, a wall hit test, backgrounding, world
+  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder and the blur gate. Use an iPhone with LiDAR for the depth rows and one without
   for the rest.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs

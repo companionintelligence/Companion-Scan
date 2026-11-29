@@ -86,13 +86,17 @@ camera a few centimetres the wrong way passes it. On the rendered room this happ
 
 | Recorded | Policy | What COLMAP may change |
 |---|---|---|
-| `fx` and `fy` on every frame (the Quest app) | `calibrated` | nothing: a pinhole with both focal lengths |
+| `fx` and `fy` on every frame (the Quest and iOS apps) | `calibrated` | nothing: a pinhole with both focal lengths |
+| the same, `perFrame` on each, 1% to 5% apart (an iPhone refocusing) | `reported` | focal length, from the median; the median principal point is held |
 | `fovYDeg` only (the web scanner) | `fov-derived` | focal length |
 | nothing, or the runtime's 60 degree placeholder | `unknown` | focal length, from COLMAP's usual guess |
 
 A calibrated session whose frames report an `fx`, `fy` or principal point more than 1% of the focal length from the
-median is skipped: one lens is solved, and the trainer reads each frame's own (`pose_refine.test.ts`, "calibrated
-frames that report different lenses are skipped").
+median is not held to one lens: the trainer reads each frame's own (`pose_refine.test.ts`, "calibrated frames that
+report different lenses are skipped"). It is skipped, unless every frame marks its lens as its own (`perFrame`, the
+iOS app) and they are within 5%: then the focal length is solved as above and the refined set carries it
+(`pose_refine.test.ts`, "a refocusing phone's lenses that differ a few percent are solved from their median"). Both
+bounds are adopted, not measured.
 
 The principal point and lens distortion are never solved: distortion is held at 0 because the splat dataset is a
 pinhole. A field of view that was never measured on a device (Aura) falls under `fov-derived`, and the 35% bound is
