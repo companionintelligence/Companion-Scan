@@ -41,6 +41,8 @@ import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
 
 export interface KeyframeStreamerOptions {
+  // These three and pollIntervalMs default to DENSE_KEYFRAME_CADENCE, not to the values below, where the runtime
+  // encodes its own keyframes (the native iOS app). One given here wins over both.
   /** Min time between keyframes (default 1200 ms) */
   minIntervalMs?: number
   /** Translation that triggers a keyframe (default 0.30 m) */
@@ -99,18 +101,20 @@ type StreamerState = 'idle' | 'starting' | 'active' | 'stopping'
 
 /**
  * The spacing and rate where the runtime encodes its own keyframes (the native iOS app), against 0.30 m, 20° and one
- * per 1.2 s elsewhere. A portrait ARKit frame is about 53° wide, so neighbours 10° apart keep about 80% overlap (20°:
- * about 60%), and 0.15 m of sideways motion keeps 85% at 1 m. Nothing on the server runs per uploaded keyframe: the
- * route writes the JPEG and its line. The detectors that take seconds a photo run on captures (`/infer`), and the
- * panoptic job reads at most 64 frames of a session.
+ * per 1.2 s elsewhere. A portrait ARKit frame is roughly 53° wide (computed, not measured here), so neighbours 10°
+ * apart keep about 80% overlap (20°: about 60%), and 0.15 m of sideways motion keeps 85% at 1 m. Nothing on the server
+ * runs per uploaded keyframe: the route writes the JPEG and its line. The detectors that take seconds a photo run on
+ * captures (`/infer`), and the panoptic job reads at most 64 frames of a session.
  */
 export const DENSE_KEYFRAME_CADENCE = { minDistanceM: 0.15, minRotationDeg: 10, minIntervalMs: 450, pollIntervalMs: 250 } as const
 
 /**
  * How many keyframes of a session are taken at the dense cadence; after them the standard spacing and rate apply again,
- * so a long walk does not run into the server's 2000 frames a session. At about 140 kB a frame, 300 are about 42 MB of
- * its 2 GiB budget, and pose-refine matches about 4,000 pairs of them (server/register/pair_list.ts, at most 20,000).
- * 300 is also the frame cap of Splatelier's on-device training.
+ * so a long walk does not run into the server's 2000 frames a session. A 960 x 1280 JPEG at this quality is a few
+ * hundred kB (160 to 360 kB for clean photos through ImageIO, the iOS encoder; more with sensor noise), so 300 are of
+ * the order of 100 MB of the session's 2 GiB, and a link too slow for two a second skips frames (the 3-frame queue).
+ * pose-refine matches about 4,000 pairs of 300 (server/register/pair_list.ts, at most 20,000). 300 is also the frame
+ * cap of Splatelier's capture.
  */
 export const DENSE_KEYFRAMES_PER_SESSION = 300
 
