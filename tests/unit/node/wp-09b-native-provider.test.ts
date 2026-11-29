@@ -112,12 +112,16 @@ const ABSENT_WHILE_NATIVE_RUNS: Record<string, string> = {
 
 /**
  * What a native session gives on one platform and not the other, by what the plugin's capabilities say. The fake plugin of
- * `native()` answers as the iOS plugin does, so these are absent there, and present with the capability that names them.
+ * `native()` names none of these capabilities, so they are absent there, and present with the capability that names them.
  */
 const GIVEN_WHERE_THE_PLUGIN_SAYS: Record<string, { capability: string; why: string }> = {
   sceneGraph: {
     capability: 'planes',
     why: "ARCore's planes, which the Android plugin sends as `planes` events and announces in capabilities(); the iOS plugin sends none",
+  },
+  captureKeyframe: {
+    capability: 'keyframeJpeg',
+    why: 'keyframes the plugin resizes and encodes itself, with the lens, exposure and motion blur; the iOS plugin announces it in capabilities() and the Android plugin does not',
   },
 }
 

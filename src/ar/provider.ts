@@ -1,5 +1,6 @@
 import type * as THREE from 'three'
 import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
+import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 import type { DepthRegistration, DepthSource } from '../shared/keyframe-depth.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import type { PreflightVerdict } from './preflight.ts'
@@ -54,6 +55,35 @@ export interface RawDepth {
 export interface CaptureRequest {
   /** Return the frame's depth map too, where the runtime has one. A runtime without depth ignores it. */
   depth?: boolean
+}
+
+/** What a runtime that encodes its own keyframes is asked for: the size and quality they are uploaded at. */
+export interface KeyframeRequest extends CaptureRequest {
+  /** The JPEG's long edge is at most this, in pixels. */
+  maxLongEdgePx: number
+  /** JPEG quality, 0 to 1. */
+  quality: number
+}
+
+/** A camera frame the runtime resized and encoded itself, once, ready to upload as it is. */
+export interface EncodedKeyframe {
+  jpeg: Uint8Array
+  /** The JPEG's size, in pixels. */
+  width: number
+  height: number
+  /** The camera image's size before the resize. */
+  sourceWidth: number
+  sourceHeight: number
+  /** As RawFrame's. */
+  pose: Pose
+  timestamp: number
+  epoch?: number
+  depth?: RawDepth
+  /** The lens of this frame in the JPEG's pixels, as the runtime measured it. */
+  intrinsics?: CameraIntrinsics
+  exposure?: KeyframeExposure
+  /** The motion blur the runtime estimates the picture has, in its pixels. Absent without an estimate. */
+  motionBlurPx?: number
 }
 
 /** Result of a hit-test at normalised screen coords */
@@ -146,6 +176,13 @@ export interface ARProvider {
    * `timeoutMs`, so the UI can recover instead of waiting forever.
    */
   captureFrame(timeoutMs?: number, request?: CaptureRequest): Promise<RawFrame>
+
+  /**
+   * Optional. A frame for a keyframe, resized and encoded by the runtime, with what it measured of the camera. Only the
+   * native iOS runtime has it. The keyframe streamer (src/capture/keyframes.ts) then uploads the JPEG as it is, holds
+   * back a blurred one and takes frames more densely. Without it, the streamer encodes captureFrame()'s pixels.
+   */
+  captureKeyframe?(request: KeyframeRequest, timeoutMs?: number): Promise<EncodedKeyframe>
 
   /**
    * Camera frames, each with the pose and projection it goes with, at up to `options.maxHz`: the feed the printed-marker
