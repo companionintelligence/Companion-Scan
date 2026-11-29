@@ -33,6 +33,29 @@ final class SplatSolveCoreTests: XCTestCase {
         XCTAssertEqual(eight.iterations(frameCount: 300), CaptureTraining.recommendedIterations(frameCount: 300, mvs: true))
     }
 
+    func testHighQualityNeedsTheMemoryAndTrainsLonger() {
+        XCTAssertNil(SolveSettings.high(physicalMemory: 8_000_000_000))
+        XCTAssertEqual(SolveSettings.forDevice(physicalMemory: 8_000_000_000, quality: .high),
+                       SolveSettings.forDevice(physicalMemory: 8_000_000_000), "falls back to standard without the memory")
+        let phone = SolveSettings.forDevice(physicalMemory: 11_800_000_000, quality: .high)
+        XCTAssertEqual(phone.targetMaxDim, 1440)
+        XCTAssertEqual(phone.gaussianCap, 600_000)
+        let standard = CaptureTraining.recommendedIterations(frameCount: 300, mvs: true)
+        XCTAssertGreaterThan(phone.iterations(frameCount: 300), standard)
+        XCTAssertEqual(phone.trainingViewCap(frameCount: 300), 180)
+        XCTAssertEqual(phone.finalResample?.num, 1)
+        #if os(macOS)
+        let mac = SolveSettings.forDevice(physicalMemory: 96_000_000_000, quality: .high)
+        XCTAssertEqual(mac.targetMaxDim, 1920)
+        XCTAssertEqual(mac.trainingViewCap(frameCount: 300), 0, "every view")
+        XCTAssertEqual(mac.fineResample.num, mac.fineResample.den, "full resolution")
+        XCTAssertGreaterThanOrEqual(mac.iterations(frameCount: 300), 12_000)
+        #endif
+        let plain = SolveSettings.forDevice(physicalMemory: 8_000_000_000)
+        XCTAssertNil(plain.trainingViewCap(frameCount: 300))
+        XCTAssertNil(plain.finalResample)
+    }
+
     func testProgressReadsTheTrainerLog() {
         var progress = SolveProgress(iterations: 1000, now: 0)
         XCTAssertEqual(progress.stage, .reading)

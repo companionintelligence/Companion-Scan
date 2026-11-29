@@ -83,6 +83,7 @@ private struct StartScreen: View {
                         Card { Label(SplatSolveSupport.unsupportedReason, systemImage: "exclamationmark.triangle.fill").font(.footnote) }
                     }
                     if let pending = model.pendingCapture { pendingCard(pending) }
+                    if model.supportsHighQuality { qualityPicker }
                     if model.screen == .requestingCamera {
                         ProgressView("Waiting for the camera…").frame(maxWidth: .infinity)
                     } else {
@@ -108,6 +109,20 @@ private struct StartScreen: View {
             }
         } message: {
             Text("Its files are removed from this iPhone. This cannot be undone.")
+        }
+    }
+
+    private var qualityPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Quality", selection: $model.quality) {
+                Text("Standard").tag(SplatQuality.standard)
+                Text("High").tag(SplatQuality.high)
+            }
+            .pickerStyle(.segmented)
+            Text(model.quality == .high
+                 ? "High keeps sharper photos and trains longer. It takes several times as long and the iPhone gets warm."
+                 : "Standard trains quickly.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

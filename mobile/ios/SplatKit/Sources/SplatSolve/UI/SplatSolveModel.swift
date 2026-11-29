@@ -56,7 +56,12 @@ final class SplatSolveModel: ObservableObject {
     /// The flow is over. Late results of a solve it cancelled are then ignored, so the recovery copy stays.
     private var tornDown = false
 
-    var settings: SolveSettings { configuration.settings }
+    /// High where this iPhone has the memory for it; chosen on the start screen, before the capture.
+    let supportsHighQuality = SolveSettings.high() != nil
+    @Published var quality: SplatQuality = SolveSettings.high() == nil ? .standard : .high
+    var settings: SolveSettings {
+        quality == .high ? SolveSettings.high() ?? configuration.settings : configuration.settings
+    }
     var store: SplatStore { configuration.store }
     var frameCount: Int { capturedScene?.frames.count ?? 0 }
 

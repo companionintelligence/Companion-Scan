@@ -451,7 +451,7 @@ const INGEST_MAX_PHOTOS_COUNT = Number(process.env.INGEST_MAX_PHOTOS_COUNT ?? ''
 // grandchild. ingest-photos.mjs runs neither tool. Killing the whole process group is a follow-up.
 const DEFAULT_INGEST_TIMEOUT_MS = 30 * 60 * 1000
 // Caps for the routes with no ingest cap of their own (each takes an env override). A scan GLB is the
-// largest. A keyframe or reference photo is one JPEG frame; the phone sends 1280px at quality 0.8.
+// largest. A keyframe or reference photo is one JPEG frame; the iOS app sends 1920px at 0.9, others 1280px at 0.8.
 // A summary is a text file.
 const UPLOAD_MAX_SCAN_BYTES = Number(process.env.UPLOAD_MAX_SCAN_BYTES ?? '') || 300_000_000
 const UPLOAD_MAX_FRAME_BYTES = Number(process.env.UPLOAD_MAX_FRAME_BYTES ?? '') || 12_000_000

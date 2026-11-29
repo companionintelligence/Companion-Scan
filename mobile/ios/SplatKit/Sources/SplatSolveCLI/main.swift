@@ -2,8 +2,9 @@
 // the Scan server stores them), a PLY and an SPZ out, and progress as JSON lines on stdout. The pipeline is SplatSolve's,
 // the one the iPhone runs (SplatSolver); this file reads arguments and signals, and reports.
 //
-//   scan-splat-solve --session <folder> --out <empty folder> [--iterations N] [--max-frames N] [--max-dimension N]
-//                    [--gaussians N] [--holdout N] [--no-image-tracks] [--exit-with-parent]
+//   scan-splat-solve --session <folder> --out <empty folder> [--quality standard|high] [--iterations N]
+//                    [--max-frames N] [--max-dimension N] [--gaussians N] [--holdout N] [--no-image-tracks]
+//                    [--exit-with-parent]
 //   scan-splat-solve --check
 //
 // A server session has no ARKit feature points, so the command tracks points through the images for bundle adjustment
@@ -82,6 +83,7 @@ struct Options {
     var maxFrames: Int?
     var maxDimension: Int?
     var gaussians: Int?
+    var quality = SplatQuality.standard
     var holdout = 0
     var exitWithParent = false
     var check = false
@@ -110,6 +112,9 @@ func parseOptions(_ arguments: [String]) -> Options {
         case "--max-frames": options.maxFrames = count(argument, CaptureSummary.minimumFrames...SessionFolder.maxRecords)
         case "--max-dimension": options.maxDimension = count(argument, 64...4096)
         case "--gaussians": options.gaussians = count(argument, 1000...2_000_000)
+        case "--quality":
+            guard let quality = SplatQuality(rawValue: value(argument)) else { fail("usage", "--quality takes standard or high", exitCode: 2) }
+            options.quality = quality
         case "--holdout": options.holdout = count(argument, 2...1000)
         case "--exit-with-parent": options.exitWithParent = true
         case "--check": options.check = true
@@ -298,7 +303,7 @@ if options.exitWithParent {
     parentWatch = watch
 }
 
-var settings = SolveSettings.forDevice()
+var settings = SolveSettings.forDevice(quality: options.quality)
 if let maxFrames = options.maxFrames { settings.maxFrames = maxFrames }
 if let maxDimension = options.maxDimension { settings.targetMaxDim = maxDimension }
 if let gaussians = options.gaussians { settings.gaussianCap = gaussians }

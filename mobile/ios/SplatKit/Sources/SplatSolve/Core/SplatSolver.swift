@@ -119,7 +119,8 @@ public final class SplatSolver: @unchecked Sendable {
 
         let log = SolveLog(url: pending.root.appendingPathComponent("solve.log"))
         defer { log.close() }
-        log.write("=== solve of \(frameCount) frames, \(iterations) iterations, \(settings.gaussianCap) Gaussians at most, "
+        log.write("=== solve of \(frameCount) frames, \(settings.quality.rawValue) quality, \(iterations) iterations, "
+            + "\(settings.gaussianCap) Gaussians at most, "
             + "recovery copy: \(dataset != nil ? "saved" : "none") ===")
 
         var progress = SolveProgress(iterations: iterations)
@@ -149,7 +150,10 @@ public final class SplatSolver: @unchecked Sendable {
                     iterations: iterations,
                     strategy: CaptureTraining.AppPreset.strategy(iterations: iterations, cap: cap),
                     evalHoldoutEvery: evalHoldoutEvery,
+                    trainingViewCap: settings.trainingViewCap(frameCount: frameCount),
                     maxInitGaussians: CaptureTraining.AppPreset.initialGaussianCap(cap: cap),
+                    fineResample: settings.fineResample,
+                    finalResample: settings.finalResample,
                     outputPLY: store.url(id, "ply"),
                     thumbnailPNG: store.url(id, "png"),
                     onThermalThrottle: events.thermal,
