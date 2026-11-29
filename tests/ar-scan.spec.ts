@@ -709,6 +709,7 @@ test.describe('Scan review edit export flow', () => {
     await expect(page.locator('#panel-export-glb-btn')).toBeVisible()
     await expect(page.locator('#panel-export-summary-btn')).toBeVisible()
     await expect(page.locator('#panel-clear-session-btn')).toBeVisible()
+    await expect(page.locator('#panel-end-scan-btn')).toBeVisible()
     // The live-stream button is removed unless live view is built in (VITE_ENABLE_WEBRTC_LIVE), like the editor's.
     if (await page.locator('#panel-stream-btn').count() > 0) await expect(page.locator('#panel-stream-btn')).toBeVisible()
   })

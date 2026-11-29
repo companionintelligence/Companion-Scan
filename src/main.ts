@@ -1944,6 +1944,41 @@ async function main() {
   // dead zone and abort the whole teardown — losing the keyframe-session finalize.
   let rtc: RtcBroadcaster | null = null
 
+  // "End scan", at the top of the Review & Export panel: the way back to the start screen once a scan runs, which the
+  // native shells otherwise lack (no reload, no back). It finalizes a running keyframe stream, stops the AR session
+  // and reloads the page. The scan stays saved on the device; Clear session is what erases it.
+  let endingScan = false
+  const endScanBtn = document.createElement('button')
+  endScanBtn.id = 'panel-end-scan-btn'
+  endScanBtn.className = 'panel-btn-ghost'
+  endScanBtn.textContent = 'End scan'
+  document.getElementById('panel-footer')?.prepend(endScanBtn)
+  endScanBtn.addEventListener('click', async () => {
+    if (endingScan || !confirm('End this scan and go back to the start? What you scanned stays on this device.')) return
+    endingScan = true
+    endScanBtn.disabled = true
+    endScanBtn.textContent = 'Ending…'
+    try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
+    try { if (autoCapture.enabled) autoCapture.disable() } catch (e) { console.warn('[end scan] autoCapture', e) }
+    try {
+      if (kfStreamer.active) {
+        // Bounded, so a server that does not answer cannot hold the screen: after 10 s the reload drops what is unsent.
+        await Promise.race([
+          kfStreamer.stop({
+            glbFilename: currentSessionGlbFilename,
+            pointCount: pointCloud.count,
+            detectionCount: store.currentRunDetections().size,
+            poseCount: poseHistory.length,
+            qualitySummary: currentQualitySummary(),
+          }),
+          new Promise((resolve) => setTimeout(resolve, 10_000)),
+        ])
+      }
+    } catch (e) { console.warn('[end scan] keyframes', e) }
+    try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
+    window.location.reload()
+  })
+
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
   window.addEventListener('pagehide', () => {
@@ -1968,7 +2003,7 @@ async function main() {
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (hasUnsavedData()) {
+    if (!endingScan && hasUnsavedData()) {
       e.preventDefault()
       e.returnValue = 'Leave scan? Unsaved progress will be lost.'
       return 'Leave scan? Unsaved progress will be lost.'

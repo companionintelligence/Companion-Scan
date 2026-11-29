@@ -90,6 +90,7 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
       },
       async stop() {
         counters.stopped += 1
+        sessionStorage.setItem('fake-scanar-stopped', '1')
         if (poseTimer) clearInterval(poseTimer)
         if (pointsTimer) clearInterval(pointsTimer)
         poseTimer = null
@@ -158,6 +159,17 @@ test.describe('native AR runtime', () => {
       expect(canvasBox.width).toBeLessThanOrEqual(viewport.width + 1)
       expect(canvasBox.height).toBeLessThanOrEqual(viewport.height + 1)
     }
+  })
+
+  test('End scan stops the native session and returns to the start screen', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    page.on('dialog', (dialog) => void dialog.accept())
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await page.locator('#finish-scan-btn').click()
+    await expect(page.locator('#side-panel')).toHaveClass(/open/)
+    await page.locator('#panel-end-scan-btn').click()
+    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+    expect(await page.evaluate(() => sessionStorage.getItem('fake-scanar-stopped'))).toBe('1')
   })
 
   test('a native session that cannot start hands over to the web runtime', async ({ page }) => {
