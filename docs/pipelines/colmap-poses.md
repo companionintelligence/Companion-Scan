@@ -64,6 +64,14 @@ Two consequences to know:
   units. Metres come only from `splat-align` (Umeyama fit against a
   calibrated scan) — see [`splat-align.md`](splat-align.md).
 
+## The lens
+
+A session whose keyframes report `fx` and `fy` (the iOS and Quest apps) starts COLMAP from them
+(`--ImageReader.camera_params`: the median focal length and principal point, in the frames' own pixels), through the
+same prior a joint solve gives each session (`colmap_sessions.ts`). A session that reports only a field of view (the web
+scanner) or nothing starts from COLMAP's own guess. The mapper refines the focal length either way
+(`colmap_poses.test.ts`, "a session that reports its lens starts COLMAP from it").
+
 ## Running it
 
 Auto-chained — `splat-train` runs it when a session has no poses, so normally
@@ -121,6 +129,12 @@ phone: that is `runColmapJointPoses` in
 [`server/colmap/colmap_joint.ts`](../../server/colmap/colmap_joint.ts), which writes to a
 work directory of its own and never into a session. It is described in
 [`place-register.md`](place-register.md#slice-2-building-blocks).
+
+## Sessions that already have poses
+
+This stage solves a session from nothing, in a frame of COLMAP's own. A session
+streamed with capture poses can instead have them tightened and kept in the
+capture's frame: [`pose-refine.md`](pose-refine.md).
 
 ## When it legitimately cannot solve
 

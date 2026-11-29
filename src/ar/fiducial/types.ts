@@ -28,6 +28,7 @@
  * Wall's default "responsive" scale one session unit is not a metre; see
  * `FusedTagPose.sessionUnitsPerMetre`.
  */
+import type { CameraIntrinsics } from '../../shared/camera-intrinsics.ts'
 import type { Pose } from '../provider.ts'
 import type { Vec3 } from '../../world/types.ts'
 
@@ -169,16 +170,8 @@ export interface FiducialDetection {
   level: number
 }
 
-/** Pinhole intrinsics in the image-pixel convention above. No lens distortion is modelled. */
-export interface CameraIntrinsics {
-  fx: number
-  fy: number
-  cx: number
-  cy: number
-  /** Size of the image these are for, in pixels. */
-  width: number
-  height: number
-}
+/** Pinhole intrinsics in the image-pixel convention above. Declared in `src/shared/camera-intrinsics.ts`, which the server can read. */
+export type { CameraIntrinsics }
 
 /**
  * A rectangle in IMAGE pixels: where the projection's clip square [-1, 1] x [-1, 1] lies on the

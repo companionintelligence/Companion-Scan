@@ -183,6 +183,10 @@ Larger bets that are not yet scoped for delivery.
   intrinsics, add confidence-aware reconstruction, and replace the semantic
   placeholder with a normalized room model. See the [mobile room-scan parity
   review](audits/2026-11-27-mobile-room-scan-parity.md).
+- **Refined capture poses on devices** — the `pose-refine` job ([how it
+  works](pipelines/pose-refine.md)) has run on a rendered room only. Refine
+  recorded phone and headset sessions, set its thresholds from them, and compare
+  held-out renders of splats trained with and without it.
 - **One-click world export** — a labelled button in the editor that downloads the
   `.world.glb` `export-world` already writes (see Shipped), instead of fetching it by URL.
 

@@ -23,6 +23,7 @@ import { safeSlug } from '../../../server/scan_id.ts'
 import { writeCaseSource } from '../../../server/physag3d/asset_files.ts'
 import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
 import * as fs from 'node:fs/promises'
+import { deflateSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { type SpawnedCommand, spawnCommand } from '../../../server/subprocess.ts'
@@ -1104,6 +1105,44 @@ test('the frames a walk streamed after its last export go with that scan, throug
     assertFalse(await exists(`${server.dirs.sessions}/${exported}`), 'the session the export was made from went')
     assertFalse(await exists(`${server.dirs.sessions}/${trailing}`), 'and so did the one that carried on after it')
     for (const id of [elsewhere, never, odd]) assert(await exists(`${server.dirs.sessions}/${id}`), `${id} is not this scan's`)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a keyframe\'s depth part is stored beside it by the real route, a bad one costs only the depth, and deleting the session removes it', async () => {
+  const server = await startServer()
+  try {
+    const opened = await server.request('POST', '/sessions', {})
+    assertEquals(opened.status, 201, opened.text)
+    const sessionId = opened.json<{ sessionId: string }>().sessionId
+    const grid = deflateSync(new Uint8Array(4 * 3 * 2).fill(7))
+    const depthMeta = {
+      schema: 1, width: 4, height: 3, unit: 'millimetre', type: 'uint16le', encoding: 'deflate', invalid: 0,
+      intrinsics: { fx: 10, fy: 10, cx: 4, cy: 3, width: 8, height: 6 }, registration: 'unverified', source: 'arcore',
+    }
+    const send = async (index: number, part: Uint8Array) => {
+      const form = new FormData()
+      form.append('image', new Blob([new Uint8Array(100)], { type: 'image/jpeg' }), `kf-${index}.jpg`)
+      form.append('meta', JSON.stringify({ index }))
+      form.append('depth', new Blob([new Uint8Array(part)]), `kf-${index}.depth`)
+      form.append('depthMeta', JSON.stringify(depthMeta))
+      const reply = await server.form(`/sessions/${sessionId}/keyframes`, form)
+      assertEquals(reply.status, 200, reply.text)
+    }
+    await send(0, grid)
+    await send(1, new Uint8Array(10))
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    assert(await exists(`${dir}/kf-00000.depth`))
+    assertFalse(await exists(`${dir}/kf-00001.depth`))
+    assert(await exists(`${dir}/kf-00001.jpg`))
+    const lines = (await fs.readFile(`${dir}/keyframes.jsonl`, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+    assertEquals(lines[0].depth, { ...depthMeta, file: 'kf-00000.depth', bytes: grid.byteLength })
+    assertEquals(lines[1].depthDropped, 'bad-compression')
+    // No route serves a depth file.
+    assertEquals((await server.request('GET', `/sessions/${sessionId}/keyframes/kf-00000.depth`)).status, 400)
+    assertEquals((await server.request('DELETE', `/sessions/${sessionId}`)).status, 200)
+    assertFalse(await exists(dir))
   } finally {
     await server.stop()
   }

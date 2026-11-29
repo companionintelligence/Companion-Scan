@@ -2,11 +2,12 @@
  * The floor plan in the Spatial Editor, against the test box's server (PR #273's spec, ported).
  *
  * What this covers:
- *   1. The server serves the three floor-plan files through the scan artifact allowlist, with their types, the drawing
- *      under a policy that lets it run nothing, and turns away other suffixes and traversal.
+ *   1. The server serves the four floor-plan files through the scan artifact allowlist, with their types, the two
+ *      drawings under a policy that lets them run nothing, and turns away other suffixes and traversal.
  *   2. POST /worlds/:slug/jobs accepts `floor-plan` (202, and the job it returns is one).
- *   3. The Layers tab's Floor plan section, for the selected scan: the status, the numbers, the drawing and the two
- *      downloads, as viewer.ts renders them (not a copy of that code in the test).
+ *   3. The Layers tab's Floor plan section, for the selected scan: the status, the numbers, the drawing and the three
+ *      downloads, as the page renders them (viewer.ts, and floor-plan-dxf-link.ts for the DXF; not a copy of that code
+ *      in the test).
  *   4. Generate posts a floor-plan job for the selected scan.
  *
  * Fixture: scripts/make-splat-fixture.mjs writes a synthetic 4 x 3 plan for the `splat-fixture` scan in the schema
@@ -49,16 +50,17 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     test.skip(!fixtureReady, 'Fixture missing: run npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
   })
 
-  test('the server serves the manifest, the plan and the drawing, with their types', async ({ request }) => {
+  test('the server serves the manifest, the plan and the two drawings, with their types', async ({ request }) => {
     const manifest = await request.get(apiPath(`/scans/${SCAN_BASE}.floor-plan.manifest.json`))
     expect(manifest.ok(), 'manifest 200').toBeTruthy()
     expect(manifest.headers()['content-type']).toContain('application/json')
-    const body = await manifest.json() as { status: string; areaM2?: number; wallCount?: number; planPath?: string; svgPath?: string; disclaimer?: string; units?: string }
+    const body = await manifest.json() as { status: string; areaM2?: number; wallCount?: number; planPath?: string; svgPath?: string; dxfPath?: string; disclaimer?: string; units?: string }
     expect(body.status).toBe('ok')
     expect(body.areaM2).toBe(12)
     expect(body.wallCount).toBe(4)
     expect(body.planPath).toBe(`${SCAN_BASE}.floor-plan.json`)
     expect(body.svgPath).toBe(`${SCAN_BASE}.floor-plan.svg`)
+    expect(body.dxfPath).toBe(`${SCAN_BASE}.floor-plan.dxf`)
     expect(body.disclaimer).toContain('metres, from the capture\'s AR tracking')
     expect(body.units).toBe('m')
 
@@ -75,6 +77,12 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     expect(svg.headers()['content-type']).toContain('image/svg+xml')
     expect(svg.headers()['content-security-policy']).toContain('default-src \'none\'')
     expect(await svg.text()).toContain('<svg xmlns="http://www.w3.org/2000/svg"')
+
+    const dxf = await request.get(apiPath(`/scans/${SCAN_BASE}.floor-plan.dxf`))
+    expect(dxf.ok(), 'dxf 200').toBeTruthy()
+    expect(dxf.headers()['content-type']).toContain('image/vnd.dxf')
+    expect(dxf.headers()['content-security-policy']).toBe(svg.headers()['content-security-policy'])
+    expect(await dxf.text()).toContain('SECTION')
   })
 
   test('the artifact route turns away other suffixes and traversal', async ({ request }) => {
@@ -125,8 +133,12 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
 
     const svgLink = page.locator('#floor-plan-download-svg')
     const jsonLink = page.locator('#floor-plan-download-json')
+    const dxfLink = page.locator('#floor-plan-download-dxf')
     await expect(svgLink).toBeVisible()
     await expect(jsonLink).toBeVisible()
+    await expect(dxfLink).toBeVisible()
+    expect(await dxfLink.getAttribute('href')).toContain(`${SCAN_BASE}.floor-plan.dxf?v=`)
+    expect(await dxfLink.getAttribute('download')).toBe(`${scanName}.floor-plan.dxf`)
     expect(await svgLink.getAttribute('href')).toContain(`${SCAN_BASE}.floor-plan.svg`)
     expect(await svgLink.getAttribute('download')).toBe(`${scanName}.floor-plan.svg`)
     expect(await jsonLink.getAttribute('href')).toContain(`${SCAN_BASE}.floor-plan.json`)

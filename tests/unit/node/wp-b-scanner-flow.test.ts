@@ -194,11 +194,12 @@ test('the tripod sheet buttons meet the 44 px target, and the sheet takes and re
 
 test('an edit in progress survives a re-render of the side panel, and only within its own session', () => {
   const panel = read('src/ui/panel.ts')
-  assert.match(panel, /private _editing: \{ startedAt: number; key: string; label: string; description: string \} \| null = null/)
+  assert.match(panel, /private _editing: \{ startedAt: number; key: string; label: string; description: string; facts\?: DetectionFactsText \} \| null = null/)
   // A draft is dropped when its session changed (a load), or its object is gone.
   assert.match(panel, /this\._editing\.startedAt !== this\.store\.startedAt \|\| !dets\.has\(this\._editing\.key\)/)
   assert.match(panel, /const draft = this\._editing\?\.key === key \? this\._editing : null/)
   assert.match(panel, /card\.dataset\['editing'\] = 'true'/)
-  assert.match(panel, /labelInput\.addEventListener\('input', keepDraft\)/)
+  // Everything typed, the facts fields too, is kept in the draft as it is typed (the form's onChange).
+  assert.match(panel, /onChange: \(values\) => \{\s*if \(this\._editing\?\.key !== key\) return\s*this\._editing\.label = values\.label\s*this\._editing\.description = values\.description\s*this\._editing\.facts = values\.facts/)
   assert.match(panel, /\[data-focus-id\]/, 'focus goes back to the control that had it, not always the label')
 })

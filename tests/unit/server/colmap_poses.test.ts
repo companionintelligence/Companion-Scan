@@ -1111,3 +1111,46 @@ test('the whole run condemns a capture that never left the spot', async () => {
     await fs.rm(dir, { recursive: true })
   }
 })
+
+/** A JPEG header for a `width` x `height` baseline image, as far as `readJpegDimensions` reads it. */
+function jpegHeader(width: number, height: number): Uint8Array {
+  return new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x01, 0x01, 0x11, 0x00])
+}
+
+/** The feature_extractor call of a solve over 4 frames whose keyframes.jsonl records carry `intrinsics`. */
+async function extractionArgs(intrinsics: (i: number) => Record<string, unknown>): Promise<string[]> {
+  const dir = await makeTempDir()
+  const sessionDir = `${dir}/sess-photo-lens`
+  await fs.mkdir(sessionDir)
+  const lines: string[] = []
+  for (let i = 0; i < 4; i++) {
+    const file = `kf-${String(i).padStart(5, '0')}.jpg`
+    await fs.writeFile(`${sessionDir}/${file}`, jpegHeader(960, 1280))
+    lines.push(JSON.stringify({ index: i, file, intrinsics: intrinsics(i) }))
+  }
+  await fs.writeFile(`${sessionDir}/keyframes.jsonl`, lines.join('\n') + '\n')
+  let seen: string[] = []
+  try {
+    await runColmapPoses({
+      sessionDir,
+      colmapBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        if (args[0] === 'feature_extractor') seen = args
+        return { code: 1, stderr: 'stop after extraction' }
+      },
+    })
+    return seen
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+}
+
+test('a session that reports its lens starts COLMAP from it; one that reports only a field of view does not', async () => {
+  const measured = await extractionArgs((i) => ({ width: 960, height: 1280, fovYDeg: 67, fx: 965 + i, fy: 966 + i, cx: 481, cy: 639, perFrame: true }))
+  // f,cx,cy,k: the median focal length and principal point, in the pixels of the uploaded frames.
+  assertEquals(measured[measured.indexOf('--ImageReader.camera_params') + 1], '967.5,481,639,0')
+  assertEquals(measured[measured.indexOf('--ImageReader.single_camera') + 1], '1')
+
+  const fovOnly = await extractionArgs(() => ({ width: 960, height: 1280, fovYDeg: 67 }))
+  assert(!fovOnly.includes('--ImageReader.camera_params'), 'a web session keeps COLMAP\'s own starting guess')
+})

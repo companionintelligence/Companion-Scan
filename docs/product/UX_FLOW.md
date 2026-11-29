@@ -331,13 +331,21 @@ The everyday user must understand there are **four distinct capture pipelines**,
   Detection bounds start hidden.
 - **Viewport HUD:**
   - bottom right: Reset, Cloud, Labels, Bounds, and Save Tags, which posts every unsaved tag and note;
-  - top: the compass, the scale bar, **Measure** and the coordinate readout;
+  - top: the compass, the scale bar, **Measure**, **Area and angles** and the coordinate readout;
   - the info line;
   - the floating inspector, on an object click.
 - **Measure** (`#btn-measure`) draws a line between two clicks on scan geometry and labels its length with an `m`. The `m` is real only on GLB scan geometry (`src/viewer/measure.ts`):
   - LingBot-Map clouds have no recovered scale;
   - a splat cannot be clicked;
   - the splat renderer's quad at the origin can be.
+- **Area and angles** (`#btn-measure-area`, `src/viewer/measure-area-tool.ts`). Never on together with Measure (`tests/unit/node/measure_area_tool.test.ts`).
+  - Click the corners in order, then click point 1 again, press Enter or use **Close shape**. Backspace takes a point back; Escape clears, then leaves (`tests/unit/node/measure_area_tool.test.ts`).
+  - The panel gives area, perimeter, each edge and interior angle, and how far the points are from their best-fit plane (`tests/unit/node/measure_area.test.ts`).
+  - An outline that crosses itself, lies on one line or repeats a point gets no area and says why (same test).
+  - "m" appears only when every point is on a scan that records a metre unit. Otherwise it reads "units" with the reason, so it can differ from Measure on the same scan (`tests/unit/node/measure_area_tool.test.ts`).
+  - A point on an object moved or resized in the editor, saved or not, reads "units" too (same test).
+  - Hidden things, both tools' overlays, the gizmo, the splat renderer's quad, the placed-object markers, the alignment check preview and the RGB frames are not picked; a splat still cannot be (same test).
+  - When the Floor plan section has loaded a plan, its room areas are listed, read only (`tests/mock-measure-area.spec.ts`).
 
 **How placement works (verified):**
 - **The declared frame.** Every world file declares `{ type:'ENU_Y_UP', units:'meters', axes:{x:'east', y:'up', z:'north'} }`, anchored at `originGeoPose`: the GPS fix of a located scan, taken when the world file was made (`inferWorldOrigin`, newest upload first), not the Place's landmark.
@@ -420,7 +428,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - the panel shows the selected scan's latest SenseNova job: queued, running, failed, skipped (with the runtime hint), or completed with its result and the names of its output files;
   - the files stay on the server, which has no route to open them from the editor yet.
 - **Floor plan** (Layers, `#floor-plan-section`): the selected scan's plan from its LingBot-Map points.
-  - `#btn-floor-plan` "Generate floor plan", and "Download SVG" and "Download JSON" once there is a plan;
+  - `#btn-floor-plan` "Generate floor plan", and "Download SVG" and "Download JSON" once there is a plan, with "Download DXF" when the plan has one (`tests/mock-floor-plan.spec.ts`);
   - the walls, rooms, area and ceiling height, in the point cloud's own units, and the drawing as a preview;
   - a skip says why and what fixes it (no LingBot-Map cloud yet, no numpy), and a read that fails says the answer is not known.
 - **Placed objects** (Layers): what panoptic-lift placed in the scan, with firm and unsure markers.
@@ -444,7 +452,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 | `semantic-pass` | ⚠ | `semantic-report`; job list only |
 | `depth-reconstruct` | ⚠ | `depth-plan`; job list only |
 | `lingbot-map-reconstruct` | ✅ | `lingbot-map.manifest.json` + `.point-cloud.ply` + `.poses.json` + `.lingbot.glb`; **Layers → LingBot-Map** |
-| `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, two downloads) |
+| `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + `.dxf` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, three downloads) |
 | `splat-train` | ✅ | `.splat.ply` (+ `.compressed.ply` + manifest); **Splat tools**: "Trained splat ready — N gaussians", toggle, Download .ply |
 | `splat-detect` | ✅ | `.interactions.json` (+ manifest); **Splat tools → Detect objects**; 3D boxes and their captions in the viewport |
 | `splat-finish` | ✅ | `.sog` + `.compressed.ply` (+ manifest); auto-chains after `splat-train` unless `SPLAT_FINISH_AUTO=0`; Download .sog |

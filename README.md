@@ -311,7 +311,7 @@ graph TD
 | **Offline recovery** | Queue writes when disconnected and export scene geometry as GLB. |
 
 
-- **AR scanning** — the 8th Wall XR Engine's SLAM tracks the environment and accumulates a colourised point cloud in real time. The engine is Niantic Spatial's proprietary binary (`public/xr.js`), free to use but not open source; see [NOTICE.md](NOTICE.md). WebXR (`/webxr.html`) and, in the phone apps, the native ARKit or ARCore session (`ScanAR`) are the other runtimes; see [Device targets](#device-targets).
+- **AR scanning** — the 8th Wall XR Engine's SLAM tracks the environment, and the scanner accumulates a point cloud in real time. Each live point is a position (x, y, z) with no camera colour (`tests/unit/node/frame_epoch_eighthwall.test.ts`); the colour in an exported GLB comes from each point's height, blue at the lowest to red at the highest (`tests/unit/node/glb_provenance.test.ts`). The engine is Niantic Spatial's proprietary binary (`public/xr.js`), free to use but not open source; see [NOTICE.md](NOTICE.md). WebXR (`/webxr.html`) and, in the phone apps, the native ARKit or ARCore session (`ScanAR`) are the other runtimes; see [Device targets](#device-targets).
 - **Engine-agnostic inference** — object detection runs through the local API server, whose engine is chosen by `INFERENCE_MODE`: `ollama` (default, runs whatever `OLLAMA_MODEL` names — `qwen3-vl:4b` by default, with the context window pinned by `OLLAMA_NUM_CTX`), `onnx` (bundled `LiquidAI/LFM2.5-VL-1.6B-ONNX` via `onnxruntime-node`), or `mock` (deterministic colour-blob CV engine for CI/tests). An on-device WebGPU path also exists — opt-in, offered wherever the browser exposes `navigator.gpu` (see [Inference](#inference) below). `npm run eval:cv` / `npm run bench:models` score `/infer` output against ground truth from a corpus selected by `CV_CORPUS`: `real` (default, `test-data/real/`) is human-verified photographs — the only fixture that can tell a working vision model from a fabricating one, so it's what `bench:models` uses to rank candidates; `synthetic` (`test-data/cv/`) is the generated colour-rectangle corpus, a regression fixture for the *mock* engine only — scoring a real model against it warns loudly instead of reporting a silent 0%. As of this writing the real corpus is scaffolded but has **0 photographs** (a manual/physical step, not yet done — see `docs/factory/06-detection-ground-truth/`), so `bench:models` cannot rank models until it is populated.
 - **3D object pins** — detected objects are placed at their SLAM-resolved world positions as live 3D labels tracking the scene.
 - **Onboarding Overlay** — 2-step interactive overlay guiding users through permission prompts and walking speed. Its second step lists this install's setup status (see [First-run setup status and settings](#first-run-setup-status-and-settings)). Bypasses automatically on CI/mocks and replays on help button click.
@@ -322,10 +322,10 @@ graph TD
 - **Grouped Action Rail** — Vertically stacks and groups navigation links separate from live scanning tools with a visual divider line, while keeping direct DOM hierarchy for E2E testing compliance.
 - **Session persistence** — every scan is saved to IndexedDB; browse, reload, edit, or delete past sessions from the history drawer.
 - **GLTF export** — exports the full scan (point cloud + camera path + labelled boxes) as a `.glb` file, saved locally and uploaded to the server.
-- **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and strict role enforcement is available with `WORLD_STRICT_AUTH=1`.
+- **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation) on the `/worlds/<slug>` routes.
 - **Processing queue foundation** — world jobs cover ingest, layer extraction, alignment, point merging, semantic passes, depth reconstruction, splat training, and world export; the local coordinator validates inputs and records artifacts while heavier Open3D/CV/splat workers remain pluggable.
 - **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob (single-flight, crash-recovering): quantization + Draco + point-cloud LODs (`.opt.glb`, `.lodN.glb`, `.manifest.json`), roughly halving file size.
-- **Keyframe streaming** — ☁ button streams pose+intrinsics-tagged keyframes to the server while you walk: reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`.
+- **Keyframe streaming** — ☁ button streams pose+intrinsics-tagged keyframes to the server while you walk: reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
 - **Live geometry to desktop** — the WebRTC live stream also carries point-cloud deltas, detections, and camera pose; the desktop editor shows the scan growing in real time.
 - **Companion Scan Spatial Editor** — `/editor` places scans in a shared ENU Place frame with transform gizmos, semantic tagging, layer toggles, guided processing, and progressive LOD-first loading (Draco-aware).
 - **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, keyframes, patches, jobs, summaries, and project writes.
@@ -487,7 +487,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OLLAMA_NUM_CTX` | `8192` | Context window for each Ollama call. Values above 131072 are clamped; invalid values fall back to 8192. | Not set by the Hub. |
 | `CI_SERVER_URL` | unset (memory push inert) | Companion Memory API base, for example `http://host:8642/api`. | Written after the user connects Companion Memory in the Hub. |
 | `CI_SERVER_TOKEN` | unset (memory push inert) | Companion Memory API key, sent as `x-api-key`. No route or screen shows it. | Written after the user connects Companion Memory in the Hub. |
-| `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". | The app form's sign-in switch (default off). |
+| `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". With an `OIDC_ISSUER_URL`, this also turns on [strict world authorisation](#strict-world-authorisation). | The app form's sign-in switch (default off). |
 | `OIDC_ISSUER_URL` | unset | CI-Portal base URL. Sign-in stays off while it is empty. The sign-in endpoints are discovered from it. | From the Hub's Companion cloud URL (`hub_integration.oidc`). |
 | `OIDC_CLIENT_ID` | `ci-web-xr-scan` | Must match the CI-Portal client registration. Do not rename it. | Not set by the Hub. |
 | `APP_BASE_URL` | taken from the request | Public origin used to build the sign-in redirect. Set it when a proxy does not forward the host. | Set by the Hub when the app is exposed (to confirm for this app). |
@@ -502,7 +502,27 @@ The sign-in endpoints (authorize, token, userinfo and JWKS) are not set by hand.
 
 Sign-in is off unless `PORTAL_OIDC_ENABLED` is on. The first-run control starts it at `/authenticate/oidc?redirect=/`, which returns to the scanner after CI-Portal. A direct visit to `/authenticate/oidc` lands in the world editor instead. When sign-in is off, the only sign-in route registered is `/authenticate/status`. A native shell starts the same sign-in with `shell=1` and a PKCE challenge, and gets its session from `POST /authenticate/shell/exchange`; see [mobile/README.md](mobile/README.md#companion-account-sign-in). The desktop app sends `shell=desktop` instead, and the server hands its code back at `computer.ci.scan.desktop://auth` rather than the phone app's scheme. CI-Portal only ever redirects to the Scan server's own `/authenticate/oidc/callback`, so neither app scheme is registered with the Portal.
 
-Once sign-in is on, the API needs a Companion session. The session comes as the browser cookie, as a `Bearer` token from the app, or as a `token` query parameter for media and sockets. The data, write and compute routes (scans, sessions, projects, uploads, ingest, inference, jobs, events) answer `401` without one, and `/health`, `/authenticate/*` and the app bundle stay open. World writes need that world's token. `SCAN_REQUIRE_AUTH=1` applies the same gate with sign-in off, and then no request gets in. A public Scan needs sign-in on.
+Once sign-in is on, the API needs a Companion session. The session comes as the browser cookie, as a `Bearer` token from the app, or as a `token` query parameter for media and sockets. The data, write and compute routes (scans, sessions, projects, uploads, ingest, inference, jobs, events) answer `401` without one, and `/health`, `/authenticate/*` and the app bundle stay open. The reads of one world's record stay open too, and writes through the `/worlds/<slug>` routes need that world's token (below). `SCAN_REQUIRE_AUTH=1` applies the same session gate with sign-in off, and then no request gets through it. A public Scan needs sign-in on.
+
+#### Strict world authorisation
+
+**Turning sign-in on also turns on strict world authorisation.** Sign-in is on when `PORTAL_OIDC_ENABLED` is on and `OIDC_ISSUER_URL` is set, and no flag turns strict mode off while it is (`server/wp-a-auth.ts`, `tests/unit/server/wp-a-auth.test.ts`). With sign-in off, `WORLD_STRICT_AUTH=1` turns strict mode on by itself, and `SCAN_REQUIRE_AUTH=1` turns it on together with the session gate. Only the value `1` turns either flag on.
+
+A world token is the token in one of a world's share links (owner, editor, commenter, viewer or scanner), sent as `?token=` or `Authorization: Bearer`. A Companion session is not a world token. In strict mode:
+
+| Request on one world (`/worlds/<slug>…`) | What it needs |
+|---|---|
+| `GET` of the record, `/patches`, `/comments`, `/jobs` | Nothing, even with sign-in on. The record holds the world's name, location, scans, Things and comments. Its share tokens are blanked for a caller with no token. |
+| `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
+| `POST /comments` | A commenter token or higher |
+| `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
+
+So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
+
+**Strict mode covers only the `/worlds/<slug>` routes.** The Place (`/projects`), scan, session and `/process-scan` routes never ask for a world token, and some of them change or delete a world. Among other things, a caller they admit can rename a Place (`PUT /projects/:id`), delete a scan, which takes it out of its world (`DELETE /scans/:filename`), delete a Place that has no scans left, together with its world file (`DELETE /projects/:id`), and queue a job into a Place's world (`POST /process-scan`) even though `POST /worlds/<slug>/jobs` refuses that caller (`tests/unit/server/server_core_world_access.test.ts`). Who they admit:
+
+- **Sign-in on:** any account on the allowlist, with its session and no world token.
+- **Sign-in off, `WORLD_STRICT_AUTH=1` alone:** anyone who can reach the server, with no credential. They can also create worlds (`POST /worlds`). This flag does not protect a shared server: turn sign-in on.
 
 ---
 
@@ -575,7 +595,7 @@ Once sign-in is on, the API needs a Companion session. The session comes as the 
 │   ├── export/                    #   gltf.ts, summary.ts
 │   ├── ui/                        #   overlay.ts, panel.ts, history.ts
 │   ├── viewer/                     #   editor + layers: viewer.ts, editor.ts, assets.ts,
-│   │                               #     geomap.ts, lingbot-map.ts, livefeed.ts, measure.ts,
+│   │                               #     geomap.ts, lingbot-map.ts, livefeed.ts, measure.ts, measure-area*.ts,
 │   │                               #     splat-toolbox.ts, splat-viewer.ts, splat-layer.ts,
 │   │                               #     splat-detect-layer.ts, xr-world.ts (headset editor)
 │   ├── world/                      #   types.ts (WorldProject/ScanManifest/LayerManifest/EditPatch),
@@ -606,7 +626,8 @@ Once sign-in is on, the API needs a Companion session. The session comes as the 
 │                               #   product/, targets/ (one page per device target), testing/
 ├── video/                     # Self-contained marketing/capture tool (own package.json)
 ├── subsystems/4d-capture/     # Off-box 4D person reconstruction (ADR 0006; own package.json)
-└── subsystems/osmo-ble/       # Self-contained BLE gimbal-control subsystem (own package.json)
+├── subsystems/osmo-ble/       # Self-contained BLE gimbal-control subsystem (own package.json)
+└── subsystems/scan-assist/    # Read-only MCP server over one Place, off by default (own package.json)
 ```
 
 The server's unit suite lives under `tests/unit/server/`. It ran on Deno until wave 18, as
@@ -705,6 +726,8 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/` |
 | `GET` | `/scans` | Returns JSON array of `{ filename, size, uploadedAt }` |
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs) |
+| `GET` | `/scans/:filename/capture-review` | Read-only review of what is recorded about one scan: findings `{code, severity, evidence, suggestion}`, with missing evidence reported as unavailable. Behind the Companion session guard, when it is on, like the rest of `/scans`. See [docs/architecture.md](docs/architecture.md#capture-review) |
+| `GET` | `/worlds/:slug/assist`, `/worlds/:slug/assist/scans/:scanId` | Only with `SCAN_ASSIST=1` (off by default): one Place, read-only, to its viewer token, for the [scan assist MCP server](subsystems/scan-assist/README.md). What it returns may reach a hosted model. |
 | `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and prunes world manifests |
 | `POST` | `/ingest-video` | Video-upload → session scan (no `.glb` on disk) |
 | `GET` | `/sessions` | Lists sessions |
@@ -723,7 +746,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/client-logs` | Ingests client-side log batches |
 | `GET` | `/projects` | Lists projects |
 
-By default, world reads are open for local/Tailscale development and world member tokens are redacted from manifests. Invalid tokens are rejected. Set `WORLD_STRICT_AUTH=1` to require capability tokens for protected world actions such as share-link generation, edit patches, and processing jobs.
+By default (sign-in off, neither strict flag set) world routes are open for local/Tailscale development. Invalid tokens are rejected, and a world's record never shows another member's token except to its owner. Sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` requires world tokens for protected actions on the `/worlds/<slug>` routes, such as share-link generation, edit patches and queued jobs. The Place and scan routes never ask for one: see [Strict world authorisation](#strict-world-authorisation).
 
 ---
 
@@ -792,7 +815,9 @@ The job invokes `scripts/lingbot_map_worker.py` as a subprocess and writes three
 
 All three are served read-only at `/sessions/<id>/<artifact>`. The desktop editor consumes them via the world-job artifact metadata. If LingBot-Map / torch is not installed, or the checkpoint is missing, the worker writes a `skipped` manifest with a `remediation` hint and the world job completes with that message rather than failing — so the UI explains *why* no reconstruction was produced.
 
-A reconstruction that succeeds queues a `floor-plan` job (`FLOORPLAN_AUTO=0` turns that off): `scripts/floor_plan_worker.py`, on the same interpreter and needing only its numpy, draws a 2D plan from the point cloud, as `<base>.floor-plan.json` and `.svg` beside the scan, shown in the editor's Layers → Floor plan section. The cloud is first fitted to the capture's own AR poses, which sets its scale and which way is up, so the plan is in metres when the capture's AR runtime measured in metres; a capture with no AR poses gets no plan. It is derived, not survey-grade. See [docs/pipelines/splat-toolbox.md](docs/pipelines/splat-toolbox.md#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu).
+A reconstruction that succeeds queues a `floor-plan` job (`FLOORPLAN_AUTO=0` turns that off): `scripts/floor_plan_worker.py`, on the same interpreter and needing only its numpy, draws a 2D plan from the point cloud, as `<base>.floor-plan.json`, `.svg` and `.dxf` (for CAD tools; `tests/unit/server/floor_plan_server.test.ts`) beside the scan, shown in the editor's Layers → Floor plan section. The cloud is first fitted to the capture's own AR poses, which sets its scale and which way is up, so the plan is in metres when the capture's AR runtime measured in metres; a capture with no AR poses gets no plan. It is derived, not survey-grade. See [docs/pipelines/splat-toolbox.md](docs/pipelines/splat-toolbox.md#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu).
+
+The same section of the editor that shows the LingBot-Map points downloads them, and the live cloud the phone recorded, as LAS files. They are estimated, not surveyed, and each records whether its coordinates are in metres (`tests/unit/server/point_cloud_las.test.ts`). See [docs/pipelines/lingbot-map.md](docs/pipelines/lingbot-map.md#las-download).
 
 See [docs/pipelines/lingbot-map.md](docs/pipelines/lingbot-map.md) for the full architecture diagram, UI walkthrough with screenshots, test setup, and CC-BY clip provenance.
 

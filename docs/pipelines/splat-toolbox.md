@@ -33,7 +33,7 @@ stay in `scans/sessions/<id>/`.
 | **Finish** | [@playcanvas/splat-transform](https://github.com/playcanvas/splat-transform) | `splat-finish` world job (auto-chained after train) | `<base>.sog` + `<base>.compressed.ply` (+ manifest) |
 | **Align** | Umeyama 7-DoF similarity fit (pure TS) | `splat-align` world job (**queued explicitly**) | `<base>.splat-align.manifest.json` — the metric scale |
 | **Detect** | [splat_analyzer](#detect--splat_analyzer) + OWLv2 | `splat-detect` world job | `<base>.interactions.json` (+ manifest) |
-| **Floor plan** | [`scripts/floor_plan_worker.py`](#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu) (numpy, CPU) | `floor-plan` world job (auto-chained after `lingbot-map-reconstruct`) | `<base>.floor-plan.json` + `.svg` (+ manifest), fitted to the capture's AR poses: metres when they were |
+| **Floor plan** | [`scripts/floor_plan_worker.py`](#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu) (numpy, CPU) | `floor-plan` world job (auto-chained after `lingbot-map-reconstruct`) | `<base>.floor-plan.json` + `.svg` + `.dxf` (+ manifest), fitted to the capture's AR poses: metres when they were |
 | **Ingest video** | ffmpeg (+ adaptive fps + blur gate) | `scripts/ingest-video.mjs` / `POST /ingest-video` | keyframe session (pose-less) |
 | **Ingest photos** | sharp/jimp (+ EXIF ordering + blur gate) | `scripts/ingest-photos.mjs` / `POST /ingest-photos` | keyframe session(s) (pose-less) |
 
@@ -202,7 +202,9 @@ Two quality gates run automatically:
   and frames under `--min-sharpness` (default 60, env `INGEST_MIN_SHARPNESS`,
   0 disables) are dropped. Survivors are re-indexed so `kf-NNNNN.jpg` stays
   contiguous; the count lands in `session.json` as `droppedBlurry`. If the gate
-  would drop *every* frame, it keeps them all instead.
+  would drop *every* frame, it keeps them all instead. Live-captured keyframes
+  do not pass through ingest; `splat-train` has an opt-in filter for them
+  (`SPLAT_TRAIN_MIN_SHARPNESS`, [`splat-train.md`](splat-train.md)).
 
 **When:** you have a video instead of a live AR scan, or you want a
 non-interactive capture path.
@@ -274,16 +276,56 @@ CLI (an npm devDependency, run via node) on a scan's trained
   (`inputBytes`/`sogBytes`/`compressedBytes`), timing.
 
 The viewer's splat layer **prefers the finished artifacts** (`.sog`, then
-`.compressed.ply`) and gracefully falls back to the raw `.splat.ply`; the Splat
-Toolbox shows the compressed sizes and a **Download .sog** link next to the
-existing Download .ply.
+`.compressed.ply`); the Splat Toolbox shows the compressed sizes and a
+**Download .sog** link next to the existing Download .ply.
+
+**Load policy** (`src/viewer/splat-layer.ts`, `src/viewer/splat-budget.ts`;
+tests `tests/unit/node/wp-splat-load-policy.test.ts`):
+
+- A desktop falls back to the raw `.splat.ply` when the finished artifacts fail.
+  A phone (coarse primary pointer, tablets included) does not: it is given the
+  raw file only when the finish manifest says there is nothing else.
+- Each artifact is checked against a byte and splat budget before it is
+  requested, from the manifest sizes. Phone: 100 MiB and 1.5M gaussians.
+  Desktop: 1 GiB and 8M. These numbers are provisional and unmeasured.
+- A refused artifact is listed with a reason (`over-byte-budget`,
+  `over-splat-budget`, `size-unknown`) in the layer's `refused`. When another
+  artifact was requested and failed, the thrown `SplatLoadError` carries the
+  list.
+- When every artifact is refused, nothing is drawn and the Splat Toolbox says
+  so: the file, its byte or gaussian count against the limit, and how to get a
+  smaller one. It does not report the splat as ready, count it as View content
+  or offer a download, and there is no "load anyway"
+  (`tests/mock-splat-refused.spec.ts`). The refusal is not cached, so the next
+  selection reads the manifests again.
+- The rest of the editor agrees once the scan has been selected: a splat-only
+  scan's row says the splat is not shown, Map Quality keeps the Photoreal tier
+  but says it is not shown, and the View menu says a splat was not loaded (same
+  spec). A raw-only refusal names the last `splat-finish` run's reason when it
+  was skipped or failed (`tests/unit/node/wp-splat-load-policy.test.ts`).
+- At SH degree 2, the trainer default, a raw `.splat.ply` of more than about
+  640,000 gaussians is over the phone byte limit (at the default 1M cap it is
+  estimated at 164 MB). A phone draws nothing for such a scan unless
+  `splat-finish` has produced a smaller file.
+- A 401 or 403 ends the chain, for a 4D frame too.
+- The 4D person sequence has no budget yet.
+- Trained and 4D splats are not raycast, so a tap does not run Spark's
+  per-gaussian ray test. What a tap picks or measures is unchanged: the editor
+  and the measure tool already discarded splat hits
+  (`tests/unit/node/wp-splat-raycast.test.ts`).
+
+**SOG version:** `tests/unit/server/splat_finish_sog_version.test.ts` runs the
+installed splat-transform and fails when the SOG meta version it writes is not
+one listed for the locked Spark (version 2 for Spark 2.1.0). splat-transform
+3.11.0 added `--sog-version`; earlier releases have no such option.
 
 **When:** automatically — every successful `splat-train` auto-enqueues a
 `splat-finish` for the same scan (kill switch: `SPLAT_FINISH_AUTO=0`). Or
 manually re-run it after tuning, via the job queue.
 
 **How**
-- **Editor:** Processing Queue → **Splat finish (compress)**.
+- **Editor:** select the scan, then in the **Project** tab open **Advanced queue**,
+  choose **Splat finish (compress)** and press **Queue Job**.
 - **curl:**
   ```sh
   curl -X POST $BASE/worlds/default/jobs \
@@ -421,14 +463,104 @@ deleted:
   longest walls' lengths, a grid and a scale bar of one metre (or one unit),
   a north-arrow placeholder (the plan is not geo-referenced) and the
   disclaimer. Served under a policy that lets it run nothing.
+- `<base>.floor-plan.dxf`: the same drawing for CAD tools
+  (**The DXF**, below; optional). Served as `image/vnd.dxf` under the SVG's headers
+  (`tests/unit/server/floor_plan_server.test.ts`).
 - `<base>.floor-plan.manifest.json`: `status` (`ok`/`skipped`/`error`),
-  `areaM2`, `wallCount`, `roomCount`, `ceilingHeightM`, `disclaimer`, `units`,
-  `frame`, `alignment` (paired keyframes, scale, the two residuals), params
+  `planPath`, `svgPath`, `dxfPath` or `dxfSkippedReason`, `areaM2`, `wallCount`, `roomCount`,
+  `ceilingHeightM`, `disclaimer`, `units`, `frame`, `alignment` (paired keyframes, scale, the two residuals), the
+  openings and room name or why there are none (above), params
   and timing (`FloorPlanManifest`, `src/world/manifests.ts`). This is what the
   editor and report tooling read.
 
+**Openings and a room name** are estimates added after the worker's run, from
+what the capture's detectors saw (`server/floor_plan_openings.ts` reads;
+`src/shared/floor_plan_openings.ts` has the geometry and the limits;
+`tests/unit/server/floor_plan_openings.test.ts` covers what follows).
+
+- **Frame.** The plan is drawn in the AR session frame the keyframe poses are
+  in: plan `x` is AR x and plan `y` is AR −z. A ray from a keyframe's pose and
+  lens therefore meets the fitted walls without a further alignment. The same
+  test file draws a room from a tilted LingBot-frame cloud with the real worker
+  and finds a door and a window where they are, to within 0.2.
+- **Which detections place an opening.** Only `panoptic-scan`'s door and window
+  segments (`panoptic.segments.json`): they alone are kept with a keyframe and
+  an outline. The live `/infer` engines, Grounding DINO among them, keep no
+  record of the frame they saw; what survives in the scan's sidecar is a label
+  and a position, which cannot size an opening. `panoptic-scan` is not part of
+  the automatic chain, so run it and then **Generate floor plan** again.
+- **How.** The box's centre ray picks the nearest wall; its extent along that
+  wall and its height are those of the upright rectangle on the wall whose
+  picture the box bounds, so a phone held looking down or up does not widen it.
+  Wall segments on one line count as one wall, since the fit breaks a wall at a
+  doorway. Outlines of one kind that overlap are one opening.
+- **On the wall or not.** The views of each end of an opening are solved for how
+  far out from the wall's line the outlined thing is. More than 0.25 either way
+  is rejected (`off-plane`): something standing in front of the wall, or seen
+  through a gap in it, slides along the wall as the camera moves. Views whose
+  rays differ by less than about 11° cannot tell, and are rejected too
+  (`no-baseline`), so the camera has to have moved sideways past the opening.
+- **Rejected:** also an opening seen on fewer than two keyframes; extents that
+  scatter; widths outside
+  0.4–2.5 (door) or 0.25–4 (window); a door that does not reach down to the
+  floor or up to 1.4; a window centred under 0.6; scores under 0.5; and
+  keyframes from another tracking stretch than most (`epoch`, `arRunId`).
+  These limits are written in metres, applied in the plan's units, and are not
+  measured error rates.
+- **Output.** The plan JSON gains `openings: [{kind, wall, offset, width, x1,
+  y1, x2, y2, confidence, supportingFrames, widthTruncated?, estimate}]`.
+  `wall` indexes `walls` (the longest segment on that line) and `offset` runs
+  from its (x1, y1), so it can be negative where the wall was broken.
+  `confidence` says how well the views agree; it is not a probability. The SVG
+  draws a door dashed and a window as a double line, each labelled "estimate";
+  the DXF puts them on layer `OPENINGS`. The manifest carries the same list and
+  `openingsEvidence` (how many outlines were used, and why the rest were not).
+- **Room name.** Objects with a position inside the room outline (the scan
+  sidecar's detections and `panoptic-lift`'s) may suggest `bedroom`,
+  `kitchen`, `bathroom`, `living room`, `dining room` or `office`, as
+  `rooms[].suggestedName {name, confidence, objects, estimate}`, drawn as
+  "possibly … (estimate)". A lone weak object or a tie suggests nothing.
+- **When there is nothing to add,** the plan files are exactly what the worker
+  wrote, and the manifest says why (`openingsSkippedReason`,
+  `roomNameSkippedReason`). A `FLOORPLAN_WORKER` copy that cannot redraw a plan
+  (`--from-plan`) keeps its first drawings; the JSON and manifest still have the
+  estimates, and `estimatesDrawingSkippedReason` says so.
+
+Run on synthetic captures only: no real panoptic output has been through it.
+
+**The DXF** is ASCII, R12 (`AC1009`), written by the worker itself with no
+library. `tests/unit/python/test_floor_plan_dxf.py` parses it back and checks
+what the first three points below say.
+
+- **Axes**, the same picture as the SVG: DXF X is the plan JSON's `x` (right in
+  the SVG), DXF Y is the plan JSON's `y` (up the page in the SVG), Z is 0. One
+  drawing unit is one plan unit; nothing is offset, scaled or turned. The plan
+  is not geo-referenced, so +Y is not north, and the DXF draws no north arrow.
+- **Layers:** `WALLS` (a `LINE` per wall), `ROOMS` (a closed `POLYLINE` per
+  outline, and a suggested room name), `DIMENSIONS` (the lengths the SVG labels:
+  the four longest walls), `NOTES`, and `OPENINGS` where the plan has openings.
+- **Units:** `NOTES` says "derived, not survey-grade" and what a drawing unit
+  is. Lengths carry "m" and `$INSUNITS` is 6 (metres) only for `m` and
+  `m-estimated`, the latter noted as approximate; for `session` and `cloud`,
+  `$INSUNITS` is 0 (unitless). R12 defines no units variable of its own, so a
+  tool may ignore `$INSUNITS`: read the note before measuring.
+- Not opened in a CAD program yet: only the test's own reader has parsed it.
+- **Optional:** a missing DXF does not fail the run. A `FLOORPLAN_WORKER` copy
+  from before it refuses `--out-dxf` (argparse's "unrecognized arguments", exit
+  2) and is run once more without the flag; a worker that exits 0 without
+  writing the file is taken as it is; and the shipped worker says on stderr when
+  it cannot write one. Each gives an `ok` plan with no `dxfPath`, the reason in
+  `dxfSkippedReason`, and no DXF left from an earlier run. Any other failure is
+  still an `error`, including a worker that refuses the flag in some other way
+  (`tests/unit/server/floor_plan.test.ts`,
+  `tests/unit/server/floor_plan_server.test.ts`,
+  `tests/unit/python/test_floor_plan_dxf.py`).
+
 **In the editor:** Layers → **Floor plan** shows the selected scan's numbers,
-with their unit, the drawing, **Download SVG** and **Download JSON**, and
+with their unit, the drawing, **Download SVG**, **Download JSON** and
+**Download DXF** (only for a plan whose manifest names a DXF: one drawn before
+the worker wrote it, or by a run that wrote none, has none;
+`tests/unit/server/floor_plan_layer.test.ts`), and
 **Generate floor plan**, which queues the job. It is a section of the Layers
 tab, not a scene layer: nothing draws the plan in the 3D scene yet, so it adds
 no Scene layers row and no View menu switch.
@@ -452,7 +584,7 @@ jobs API.
   ```sh
   "${LINGBOT_MAP_PYTHON:-python3}" scripts/floor_plan_worker.py \
     --ply scans/sessions/<sess>/lingbot-map.point-cloud.ply \
-    --out-json plan.json --out-svg plan.svg
+    --out-json plan.json --out-svg plan.svg --out-dxf plan.dxf
   ```
 
 **Env:** `LINGBOT_MAP_PYTHON` (the interpreter; it needs numpy, which the
@@ -463,12 +595,16 @@ of the script), `FLOORPLAN_TIMEOUT_MS` (default 600000). No cloud, a cloud its
 LingBot run judged degenerate, a capture the cloud cannot be fitted to, an
 interpreter that is not found, a missing worker or an interpreter without
 numpy → a `skipped` manifest with the fix; a worker crash, a timeout or a run
-that wrote no plan → an `error` manifest with the stderr tail. A failed run
+that wrote no plan (the JSON and SVG) → an `error` manifest with the stderr tail. A failed run
 leaves the plan files already there; its manifest records the failure, as
 splat-detect's does. `GET /capabilities` lists the stage as `floor-plan`, on
 the `lingbot-map-python` row.
 
-**Limits:** one outline per scan; a capture with no AR poses gets no plan; the
+**Limits:** openings and room names are estimates, tried on synthetic captures
+only; something within 0.25 of a wall that a detector calls a door or window is
+reported as one; a window seen through an open passage onto a farther wall is
+not reported; an outline cut off by the frame of a phone held at a tilt to one
+side can read wide; one outline per scan; a capture with no AR poses gets no plan; the
 units are metres only when the capture's AR runtime measured in metres, as
 its calibration or, with none, its keyframes record it; an uncalibrated
 capture from before the keyframe stamp, or from the Quest app, which sends

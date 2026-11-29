@@ -6,6 +6,8 @@ browser: **iPhone Safari** runs the 8th Wall SLAM scanner; **Android Chrome** ru
 native WebXR scanner. The Scan shells (the iOS and Android apps) start on a third, the
 phone's own ARKit or ARCore session through the `ScanAR` plugin, and fall back to 8th Wall,
 then WebXR, when it cannot start: Checklist D for the iOS app, Checklist E for the Android app.
+A Meta Quest 3 runs the WebXR scanner in scene mode, on the room the headset already knows,
+from `/quest.html`: Checklist F.
 
 ## Prerequisites
 
@@ -19,6 +21,8 @@ then WebXR, when it cannot start: Checklist D for the iOS app, Checklist E for t
   npm run qr -- "/?project=default"               # scanner / uploader entry
   npm run qr -- "/webxr.html"                     # WebXR entry (Android)
   ```
+
+  On a Quest 3, type the address into the Quest Browser instead: `https://<host>:5173/quest.html`.
 
 - To see the phone's console on the box, start the server with `CLIENT_LOGS_BROADCAST=1`, run
   `npm run logs:watch`, and load pages with `?debug=remote` appended. Without that setting
@@ -307,6 +311,9 @@ menu on the Mac and use the console. The commands below run there.
 | 8 | `await Capacitor.Plugins.ScanAR.saveWorldMap({ name: '../x' })` | Rejects: "A world map name may only use letters, digits, dashes and underscores" |
 | 9 | On a LiDAR phone, quit the app and relaunch, then run `await Capacitor.Plugins.ScanAR.start({ depth: true, hitGrid: 20 })` and `await Capacitor.Plugins.ScanAR.captureFrame({ depth: true })` | The start resolves, and the result has a `depth` payload with `width`, `height` and `metersBase64` |
 | 10 | With row 6's session running, background the app, wait 10 s, return, then open Xcode → Devices and Simulators → the app → Download Container | `AppData/Library/Application Support/ScanWorldMaps/room-7.worldmap` exists: the autosave ran when the app went to the background |
+| 11 | Start the scanner, wait 3 s after tracking reads NORMAL, then run `(await Capacitor.Plugins.ScanAR.captureFrame({ depth: false, maxLongEdge: 1280, jpegQuality: 0.8 })).exposure`. Glance at a bright window for 2 s. Then walk into a much darker room, stay 10 s, and run it again. Background the app, return, and run it at once and after 3 s | `locked: true` and `whiteBalanceLocked: true`, with `durationS` 0.004 or less in a lit room. Exposure and colour do not drift while locked, nor with the glance. The darker room relocks after about 5 s (a visible step, then `locked: true` again). Just after the return it reads `locked: false`, and `true` after 3 s |
+| 12 | Same call, standing still, then while turning quickly | `width` 960, `height` 1280, `intrinsics` with `fx` near `fy`, `cx` near 480 and `cy` near 640; `motionBlurPx` under 1 standing still and well over 3 in a quick turn. Save the `jpegBase64` and check it is upright and sharp |
+| 13 | Turn **Camera frames** on and stream a walk around a room, once in good light and once with the lights low | The server's `keyframes.jsonl` lines carry `fx`, `fy`, `cx`, `cy`, `perFrame`, `exposure` and `motionBlurPx`; most `motionBlurPx` are 3 or less in good light; in low light frames still arrive, with `[keyframes] no sharp frame in 4 tries` lines in the console. Record the number of frames, bytes per frame and any skipped count |
 
 Rows 5–10 test the plugin directly. In the app, the native session takes its
 map name from the page's `?world=` Place (never `default`), so these rows are
@@ -334,7 +341,7 @@ run there.
 | # | Step | Expected result |
 |---|------|-----------------|
 | 1 | Launch the app | The start screen appears, with no location prompt: the app asks for location when the Place picker opens (row 4). The first-run Server row names the Scan server, or "None set" when the build named none |
-| 2 | Before AR starts: `await Capacitor.Plugins.ScanAR.capabilities()` | `platform` is `android`, `engine` is `arcore`, `supported` is true and `checking` is false. `depth` says whether the device has the ARCore depth API. Right after launch `checking` can still be true: ask again a second later, as the page does |
+| 2 | Before AR starts: `await Capacitor.Plugins.ScanAR.capabilities()` | `platform` is `android`, `engine` is `arcore`, `supported` is true and `checking` is false. `depth` says whether the device has the ARCore depth API, and `planes` is true (row 14). Right after launch `checking` can still be true: ask again a second later, as the page does |
 | 3 | Read the status line before AR starts | It reads "ARCore ready", which says only that the native runtime was chosen |
 | 4 | Tap Walk the room, pick or create a Place, confirm, and allow the camera | Android asks for location as the Place picker opens, and the list then puts the Places within 100 m first. It asks for the camera when the session starts. The camera shows behind the web view, fitted whole (contain fit), with the HUD on top. The console shows `[native-ar] trackingStatus:` lines and no `[native-ar] the native session did not start; using the web runtime:` warning |
 | 5 | Walk slowly around the room | The overlay moves with the phone and the HUD tracking reads NORMAL. The point cloud and the hit samples grow |
@@ -346,10 +353,48 @@ run there.
 | 11 | On a Scan server with sign-in on (`PORTAL_OIDC_ENABLED`), tap Sign in with Companion Account | Custom Tabs opens the server's sign-in. After CI-Portal, Android returns to the app on `com.companionintelligence.scan://auth`, the tab closes and the Sign-in row reads "Signed in." Skip it on a server with sign-in off |
 | 12 | Install the 8th Wall build over the app (`scan-android-8thwall-debug.apk`, or `npm run build:8thwall` in `mobile/` and Gradle) and repeat rows 3 to 5 | The status line reads "8th Wall ready", and no `[native-ar] trackingStatus:` line appears. `[8thwall] Camera status:` lines say whether the start got past `hasStream` to `hasVideo`, then `[8thwall] trackingStatus:` reads NORMAL. Press Start again if it stalls at `hasStream` (on a Beam Pro in Chrome, about 2 starts in 8 reach video) |
 | 13 | On a device without ARCore, or with Google Play Services for AR uninstalled: launch, read `capabilities()` and the status line, then start AR | `supported` is false, and `reason` says why: "This device does not support ARCore." or "ARCore is not installed. Install or update Google Play Services for AR." Where ARCore can run but is missing, `installable` is true and the status line reads "ARCore is not installed, using 8th Wall". The scanner runs on 8th Wall |
+| 14 | Planes. With AR running, in the console: `await Capacitor.Plugins.ScanAR.addListener('planes', (e) => console.log(e.planes.length, JSON.stringify(e.planes.map((p) => [p.id, p.type, p.polygon.length])), e.subsumed ?? []))`, then walk the floor and pass a wall and a table | One line at most every second, and only while a plane grows or a new one appears. Each plane has an `arplane-<n>` id that stays the same from line to line, a `type` of `HORIZONTAL_UPWARD_FACING`, `HORIZONTAL_DOWNWARD_FACING` or `VERTICAL`, and at most 64 outline vertices. When two floor planes merge, the one taken over is named once in `subsumed` and is not listed again. Write down how many seconds pass before the floor's first line, and whether a table top comes up as its own upward plane |
 
-Rows 2, 6, 8 and 9 test the plugin directly. An install signed with the same key keeps the app's
+Rows 2, 6, 8, 9 and 14 test the plugin directly. An install signed with the same key keeps the app's
 scans; one signed with another key needs the app uninstalled first, which deletes them. Not run on
 a device yet.
+
+The scanner turns row 14's planes into the scan's room structure (`src/ar/native-scene.ts`): a vertical plane is a
+wall, a downward one the ceiling, an upward one the floor when it lies within 15 cm of the lowest upward plane, and any
+other upward plane a raised surface with no tag. Planes alone cannot see the object itself, so a detection is placed on
+them (`src/spatial/scene-raycast.ts`) only when ARCore's hit test and feature points miss it, and they ride in the
+scan's upload as its `sceneGraph`. Nothing about them has run on a device.
+
+## Checklist F — Meta Quest 3 scene scanner (WebXR, `/quest.html`)
+
+The web scanner in scene mode: the WebXR session asks for the room the headset already knows from Space Setup
+(`plane-detection` and `mesh-detection`) and requires nothing (`src/ar/xr-session-features.ts`). Walls, floor, ceiling,
+doors and windows arrive as planes; Space Setup furniture and the room mesh as meshes; furniture meshes are also the
+scan's scene objects (`src/ar/xr-scene.ts`). Quest Browser draws no `dom-overlay`, so the in-session panel is the HUD
+(`src/ar/xr-session-panel.ts`). None of this has run on a headset: every row below is to be recorded, and a result
+that differs from the expected one is a finding to write down, not a reason to stop.
+
+Before the run: on the Quest, run Space Setup (Settings, Physical space, Space Setup) in the test room, and mark at least
+the walls, the floor, one table and one couch. Put the Quest on the tailnet. Load pages with `?debug=remote` and run
+`npm run logs:watch` on the box (server with `CLIENT_LOGS_BROADCAST=1`); for the page's own console, use
+`chrome://inspect/#devices` with the headset on USB in developer mode.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 1 | In the Quest Browser open `https://<host>:5173/quest.html?debug=remote` | "WebXR AR is available." and an enabled **Allow camera and start** button. If it says immersive-ar is not supported, write down the browser version (`chrome://version`) |
+| 2 | Tap **Allow camera and start** and answer the browser's prompt | The prompt appears here, outside the immersive session. Allowed: the page opens `/?ar=webxr&xrscene=on&debug=remote`. Refused: it names the error and offers **Start without the camera**. Write down which prompt appeared and its wording |
+| 3 | Tap **Start AR** (`#start-ar-btn`) | Passthrough shows and the panel appears about 0.75 m ahead. The console has one `[webxr] session:` line: `mode scene`, what was asked for (`required []`, optional `local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay`) and what was `granted`. Write down the granted list exactly: whether `plane-detection`, `mesh-detection`, `hit-test`, `anchors` and `dom-overlay` are in it |
+| 4 | Look around for 5 s | The panel's Room line counts planes, meshes and objects, and the console has `[webxr] scene: <n> planes, <m> meshes, <k> volumes`. Each label the headset reports is logged once as `[webxr] scene label "<raw>" → <tag>`: write every raw string down with its casing. Write down how long after Start AR the first count was above zero, and whether a `global mesh` is listed |
+| 5 | Read the panel's Camera line | `Camera: on (REC)` in red while the companion camera stream runs; `Camera: off, so nothing can be captured` if it was refused or never opened. If it reads off after step 2 allowed the camera, write down that the in-session request did not reuse the answer |
+| 6 | If the panel offers **Set up room**, press it (trigger or pinch) | The headset's own Space Setup opens. Finish it and return: write down whether the session ended or was hidden, whether a `[webxr] frame discontinuity` line followed, and whether `[webxr] scene: room setup finished` was logged. It is offered once per session and never starts by itself. Not offered: write that down (the browser has no `initiateRoomCapture`) |
+| 7 | Stand 2 m from the Space Setup table and press **Capture**, then the couch | Each detection is placed by the scene tier: a table or desk label on the table takes the table's measured box, a sofa or couch label the couch's. In the editor later, those objects sit on the furniture with their size and are not placeholders. Write down where the others landed |
+| 8 | Press **Add tag**, press **Next** until the label reads `lamp`, aim the ray at the floor and pull the trigger | A dot follows the ray on the room and the card reads `Aiming at: floor`. The trigger places the tag: the card says `Placed: lamp`, and the scan gains a user object there. A trigger on the card presses its buttons and never places a tag. With a controller, a thumbstick flick up or down also steps the label. **Done** goes back |
+| 9 | Press **Export** | The page's own export runs, as **Export GLB** would. Upload the scan and open it in the editor: the floor and walls are there as planes, the furniture as scene objects |
+| 10 | Survey, in a new tab: `/quest.html?debug=remote&xrdepth=on&xrcam=on`, then steps 2 and 3 | The `[webxr] session:` line lists `depth-sensing` and `camera-access` among what was asked for, and the depth usage and format when depth was granted. Write down the granted list. These two flags change nothing else the scanner does |
+
+Record in the results: the headset (Quest 3 or 3S), Horizon OS and Quest Browser versions, the granted feature list of
+step 3, every raw label of step 4, and steps 6 to 9 as pass or fail with what was seen. Nothing in this checklist has run
+on a Quest; the iwer emulator runs the same code against an emulated room in `tests/mock-webxr-scene.spec.ts`.
 
 ## Results matrix
 
@@ -1145,9 +1190,10 @@ the page saw, and nothing moves that reference: not a loss, not a frame shift. S
 where AR was started, and judge a loss by the change in `Δ` across it. A new reference needs a new
 page: close the tab.
 
-**What steps 7 to 13 need.** The build creates no anchor and does not write the features the
-session granted (`enabledFeatures`): that, and every readout about an anchor, comes with WP-17b and
-is marked *(after WP-17b)*. The wiring alone is not enough for these steps: they need a DX6 kit in
+**What steps 7 to 13 need.** The build creates no anchor: every readout about an anchor comes with
+WP-17b and is marked *(after WP-17b)*. The features the session granted are written once, when it
+starts, as the console's `[webxr] session:` line (its `granted` list is the session's
+`enabledFeatures`). The wiring alone is not enough for these steps: they need a DX6 kit in
 the build. That is a line for each anchor event, with the time, the anchor's identity, whether it is
 in `trackedAnchors` and whether its pose is null, whether the viewer pose is null or emulated, how
 many resets have fired and whether the last had a `transform`, the page's visibility, and how many
@@ -1158,13 +1204,16 @@ browser refuses (the build treats a refusal as "no" and keeps no name). Until WP
 to 13 cannot be run. Where the build's names differ from the ones below, the build's own
 names win and this page is changed to match. The other features a Quest may grant
 (`plane-detection`, `depth-sensing`, `light-estimation`, `camera-access`) are not asked for by the
-build, so no run of it can say whether they are granted: that survey needs a switch that asks for
-them, and is not part of this procedure.
+build in phone mode, the mode this procedure runs (`/webxr.html`), so no run of it can say whether
+they are granted. Scene mode (`/quest.html`, Checklist F) is the switch that asks: `plane-detection`
+and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` and `camera-access` under
+`?xrcam=on`, never `light-estimation`, and its `[webxr] session:` line says what was granted. That
+survey is Checklist F's, not this procedure's.
 
 | Step | Action | Write down | Pass when |
 |---|---|---|---|
 | 1 | Features, at the desk and before AR. In the page's console run `[typeof self.XRAnchor, typeof self.XRAnchor?.prototype.requestPersistentHandle, typeof self.XRSession?.prototype.restorePersistentAnchor]`. Do not tap **Start AR** yet | The three answers | The phone answers `function`, `undefined`, `undefined` and the headset `function`, `function`, `function`: the build assumes only a Quest can keep an anchor. Anything else is a finding: write it up before going on |
-| 2 | Unplug. Stand on a taped mark A, facing the marked direction, tap **Start AR** (`#start-ar-btn`) there, grant the camera and choose a scratch Place if the app asks. Leave the calibration card open through step 5 (step 7 is where you calibrate): its `Tracking` line is on screen only while it is. Do not move until the pose readout shows a pose: that first pose is the one `Δ` is read from. Then hold still for 60 s | Every `frame discontinuity` line; `Δ` at the end of the 60 s; any prompt beyond the camera; the features the session granted (`enabledFeatures`: the build asks for `hit-test`, `dom-overlay`, `local-floor` and `anchors`) *(after WP-17b)* | No line in the 60 s. A line here is the epoch rule firing on nothing: write down its `cause` and size. `anchors` is among the granted features on both *(after WP-17b)*; anything else is a finding |
+| 2 | Unplug. Stand on a taped mark A, facing the marked direction, tap **Start AR** (`#start-ar-btn`) there, grant the camera and choose a scratch Place if the app asks. Leave the calibration card open through step 5 (step 7 is where you calibrate): its `Tracking` line is on screen only while it is. Do not move until the pose readout shows a pose: that first pose is the one `Δ` is read from. Then hold still for 60 s | Every `frame discontinuity` line; `Δ` at the end of the 60 s; any prompt beyond the camera; the features the session granted (the `[webxr] session:` line's `granted` list: the build asks for `hit-test`, `dom-overlay`, `local-floor` and `anchors`) | No line in the 60 s. A line here is the epoch rule firing on nothing: write down its `cause` and size. `anchors` is among the granted features on both; anything else is a finding |
 | 3 | Losses, on A, facing the marked direction. Phone: for each loss read `Δ` (all of it) and write it down, then cover the camera with a hand for 3 s, then 10 s, then 30 s, twice each with 20 s of normal tracking between; then switch to another app for 10 s and come back. After each, hold the phone where it was (a stand is better than a hand), wait until the card's tracking line reads `Tracking NORMAL`, and read `Δ` again. Quest: the same with the headset off for 10 s, and again for as long as it takes to go to sleep, put back on at A facing the same way | For each loss: its lines in order (status, `cause`, `degradedMs` or `hiddenMs`, whether a `reset` had a `transform`); `Δ` before and after; and the change, which is the distance between the two readings' x, y and z and the difference of their yaws. If the session ends instead of resuming, write that down as the result, close the tab and start AR on A again for the next loss | Every loss leaves at least one line, or the change is within 10 cm and 5°. These are this step's own figures (adopted: Procedure 1's targets for a whole walk, used here for one loss). A loss that leaves no line and a larger change is invisible to the one-scan-one-frame rule on that runtime: **fail**; write down how long it lasted |
 | 4 | Close the tab and open the page again, so that `Δ` starts again: stand on A facing the marked direction and tap **Start AR** there. Walk 10 minutes through three rooms, back to A with the same facing every 2 to 3 minutes, holding the phone as for a scan | `Δ` distance and yaw at each return; the lines by `cause` for the whole walk; how many were `reset`, and how many of those had a `transform` | Record only: Procedure 1 judges `Δ` (targets of 10 cm and 5°, not thresholds), and the counts are the result. No `reset` line at all is a result, not a fault: say so |
 | 5 | Quest only: standing on A, read `Δ`, long-press the Meta button to recenter, and read `Δ` again | The `reset` line and whether `transform` was there; `Δ` before and after; where the `anchors` entry sits before and after, against the physical mark *(after WP-17b)* | Record only: there is no figure to adopt a pass line from |

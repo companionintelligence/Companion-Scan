@@ -25,6 +25,16 @@
  * copy of the envelope — see
  * docs/factory/foundation-updates/0005-shared-manifest-envelope.md.
  */
+import type { ScaleKind } from './scale-mode.ts'
+
+/** Who made an object: the vision model, a person by hand, or the runtime's scene (a Space Setup volume). */
+export type ObjectOrigin = 'vision' | 'user' | 'scene'
+
+/** Whether an object's box was measured (from the scene) or estimated from its 2D box. */
+export type ObjectBoxBasis = 'scene-volume' | 'scene-mesh' | 'bbox-at-distance' | 'manual'
+
+/** The AR runtime that reported a scene's planes, meshes and volumes. */
+export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr'
 
 export interface PipelineManifestBase {
   schemaVersion: number
@@ -216,22 +226,39 @@ export interface PanopticLiftManifest extends PipelineManifestBase {
 }
 
 /**
- * floor_plan.ts's manifest — a 2D plan (walls, a room outline, area) drawn from a scan's LingBot-Map point cloud by
- * scripts/floor_plan_worker.py. `<base>.floor-plan.manifest.json`, beside `<base>.floor-plan.json` (the plan) and
- * `<base>.floor-plan.svg` (the plan drawn).
+ * floor_plan.ts's manifest — a 2D plan (walls, a room outline, area). `<base>.floor-plan.manifest.json`, beside
+ * `<base>.floor-plan.json` (the plan, FloorPlanFile), `<base>.floor-plan.svg` (the plan drawn) and, where the worker wrote
+ * one, `<base>.floor-plan.dxf` (the same drawing for CAD tools). Two tools draw one:
  *
- * The plan is drawn in the capture's AR session frame: the driver fits the LingBot-Map cloud to the keyframes' AR
- * poses first, which sets its scale and which way is up (`fitCloudToSession` in server/floor_plan.ts). `units` says
- * what the numbers are in. `areaM2`, `ceilingHeightM` and the plan's `lengthM` keep their names for every unit:
- * they are metres only when `units` is `'m'` or `'m-estimated'`. `disclaimer` is the plan file's own qualification,
- * carried here so a reader of the manifest alone has it.
+ *   - `'floor-plan-worker'`: scripts/floor_plan_worker.py, from a scan's LingBot-Map point cloud. The driver fits the
+ *     cloud to the keyframes' AR poses first, which sets its scale and which way is up (`fitCloudToSession` in
+ *     server/floor_plan.ts). `params` and `alignment` say how.
+ *   - `'scene-planes'`: `floorPlanFromScenePlanes` in server/floor_plan.ts, from the floor, wall, door and window planes
+ *     the AR runtime reported (the upload sidecar's `sceneGraph`), with every object of the scan on it. Always in
+ *     metres: a runtime's planes are. `scene` says what it was drawn from; there is no worker, so no `params`.
+ *
+ * Both are drawn in the capture's AR session frame (`frame: 'scan'`). `units` says what the numbers are in.
+ * `areaM2`, `ceilingHeightM` and the plan's `lengthM` keep their names for every unit: they are metres only when
+ * `units` is `'m'` or `'m-estimated'`. `disclaimer` is the plan file's own qualification, carried here so a reader of
+ * the manifest alone has it.
  */
 export interface FloorPlanManifest extends PipelineManifestBase {
-  tool: 'floor-plan-worker'
+  tool: 'floor-plan-worker' | 'scene-planes'
   /** Basename of the landed plan JSON (relative to SCANS_DIR), when 'ok'. */
   planPath?: string
   /** Basename of the landed plan SVG (relative to SCANS_DIR), when 'ok'. */
   svgPath?: string
+  /**
+   * Basename of the landed plan DXF (relative to SCANS_DIR), when 'ok'. ASCII R12, one drawing unit per plan unit,
+   * X and Y as the plan JSON's. Absent when the run wrote none (`dxfSkippedReason` says why), and from a plan drawn
+   * before the worker wrote one.
+   */
+  dxfPath?: string
+  /**
+   * Why an 'ok' plan has no DXF: the worker wrote none, or is a copy from before the DXF that does not accept
+   * `--out-dxf`. The DXF is optional, so this is not a failure of the run.
+   */
+  dxfSkippedReason?: string
   /** Total area of the closed room outlines, in `units` squared. */
   areaM2?: number
   /** Wall segments the worker kept. */
@@ -249,14 +276,146 @@ export interface FloorPlanManifest extends PipelineManifestBase {
   units?: FloorPlanUnits
   /** The frame the plan is drawn in, when 'ok': `'scan'` is the capture's AR session frame, Y up. */
   frame?: 'scan' | 'cloud'
-  /** How the cloud was fitted to the capture, when 'ok'. */
+  /** How the cloud was fitted to the capture, when 'ok' ('floor-plan-worker'). */
   alignment?: FloorPlanAlignment
-  params: {
+  /**
+   * Doors and windows estimated from the keyframes' detections (server/floor_plan_openings.ts), the same list as the
+   * plan JSON's `openings`. Present only when there is at least one: otherwise `openingsSkippedReason` says why, and the
+   * plan files are what the worker drew.
+   */
+  openings?: FloorPlanEstimatedOpening[]
+  /** Why an 'ok' plan names no opening. */
+  openingsSkippedReason?: string
+  /** What the openings were derived from, when there were door or window sightings with a pose to use. */
+  openingsEvidence?: FloorPlanOpeningsEvidence
+  /** A name for the room suggested by the objects inside its outline: the plan JSON's `rooms[0].suggestedName`. */
+  roomName?: FloorPlanRoomName
+  /** Why an 'ok' plan suggests no room name. */
+  roomNameSkippedReason?: string
+  /** What the openings and room name are, in words. Present when the plan has either. */
+  estimatesNote?: string
+  /** Why the SVG or DXF does not show the openings and room name the plan JSON has. Not a failure of the run. */
+  estimatesDrawingSkippedReason?: string
+  /** The worker run's parameters ('floor-plan-worker'). A 'scene-planes' plan runs no worker and has none. */
+  params?: {
     python: string
     workerPath: string
     /** Shortest wall segment kept, in `units`. */
     minWallM: number
   }
+  /** What a 'scene-planes' plan was drawn from. */
+  scene?: FloorPlanSceneInput
+}
+
+/** The scene a 'scene-planes' plan was drawn from: the runtime, and how many of each thing it gave the plan. */
+export interface FloorPlanSceneInput {
+  /** The runtime the scan's sidecar names; absent when it names none this build knows. */
+  source?: SceneSource
+  /** Planes in the sidecar's sceneGraph, of any label. */
+  planeCount: number
+  floorPlanes: number
+  wallPlanes: number
+  /** Door and window planes. */
+  openings: number
+  /** Objects drawn: the scan's detections, and scene volumes no detection stands for. */
+  objects: number
+}
+
+/**
+ * The plan itself, `<base>.floor-plan.json`, as both tools write it (FloorPlanManifest says which). Plan coordinates
+ * are (u, v) = (x, −z) of the scan frame when `frame` is `'scan'` and `upAxis` is `'y'`: looking down at the floor,
+ * right-handed, so the plan is not a mirror image of the room, and back to the scan frame is (x, y, z) = (u, floorZ, −v).
+ * The worker's field names are kept for both tools: a wall's `x1`, `y1`, `x2`, `y2` are plan u and v, and `floorZ` and
+ * `ceilingZ` are heights on the up axis (y for a scan-frame plan).
+ */
+export interface FloorPlanFile {
+  schemaVersion: 1
+  tool: 'floor-plan-worker' | 'scene-planes'
+  disclaimer: string
+  units: FloorPlanUnits
+  frame: 'scan' | 'cloud'
+  upAxis: 'x' | 'y' | 'z'
+  /** The worker's occupancy-grid cell. A 'scene-planes' plan has no grid. */
+  gridCellM?: number
+  /** Height of the floor on the up axis. */
+  floorZ: number
+  /** Height of the ceiling on the up axis. Null in a 'scene-planes' plan with no ceiling plane and no wall to read it from. */
+  ceilingZ: number | null
+  /** Floor to ceiling. Null when the ceiling is not known. */
+  ceilingHeightM: number | null
+  /** Total area of `rooms`. */
+  areaM2: number
+  /** Total perimeter of `rooms`. */
+  perimeterM: number
+  wallCount: number
+  walls: FloorPlanWall[]
+  rooms: FloorPlanRoom[]
+  /** The worker's cloud: all its points, and those in the wall band. */
+  pointCount?: number
+  bandPointCount?: number
+  params?: { minWallM: number }
+  /** 'scene-planes': the runtime that reported the planes. */
+  source?: SceneSource
+  /** 'scene-planes': doors and windows, each a segment along its wall. */
+  openings?: FloorPlanOpening[]
+  /** 'scene-planes': the scan's objects (its detections, and scene volumes no detection stands for). */
+  objects?: FloorPlanObject[]
+}
+
+/** One wall: a segment in plan coordinates and its length. A 'scene-planes' wall also names its plane and its height range. */
+export interface FloorPlanWall {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  lengthM: number
+  planeId?: string
+  /** Bottom and top of the wall plane on the up axis. */
+  bottomZ?: number
+  topZ?: number
+}
+
+/** One room outline, closed, in plan coordinates. `'scene-plane'`: the floor plane's own outline. */
+export interface FloorPlanRoom {
+  polygon: Array<[number, number]>
+  areaM2: number
+  method: 'rectilinear' | 'convex-hull' | 'scene-plane'
+  planeId?: string
+}
+
+/** A door or window plane, as a segment in plan coordinates like a wall, with the height range it spans. */
+export interface FloorPlanOpening {
+  /** `'door'` or `'window'`. A string for the same reason as FloorPlanEstimatedOpening.kind. */
+  kind: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  widthM: number
+  bottomZ: number
+  topZ: number
+  planeId: string
+  /** Index into `walls` of the wall it is in, when one is within a few centimetres and turned the same way. */
+  wallIndex?: number
+}
+
+/** One object on the plan: its plan point, what it is called, and its footprint when it has a box. */
+export interface FloorPlanObject {
+  /** The GLB node's objectId; a scene volume no detection stands for has none. */
+  objectId?: string
+  label: string
+  /** The object's specific name (its `name` fact), when it has one. */
+  name?: string
+  u: number
+  v: number
+  /** Height of the object's position on the up axis. */
+  z: number
+  origin?: ObjectOrigin
+  sceneObjectId?: string
+  /** The four corners of its box seen from above, in plan coordinates, when it has a box. */
+  footprint?: Array<[number, number]>
+  /** Whether that box was measured ('scene-volume', 'scene-mesh') or estimated ('bbox-at-distance', 'manual'). */
+  footprintBasis?: ObjectBoxBasis
 }
 
 /**
@@ -269,6 +428,116 @@ export interface FloorPlanManifest extends PipelineManifestBase {
  */
 export type FloorPlanUnits = 'm' | 'm-estimated' | 'session' | 'cloud'
 
+/**
+ * One door or window of a floor plan, estimated from camera detections projected onto the plan's walls
+ * (src/shared/floor_plan_openings.ts). Not measured. Lengths and coordinates are in the plan's `units`.
+ */
+export interface FloorPlanEstimatedOpening {
+  /**
+   * What it is, one of `OpeningKind` (src/shared/floor_plan_openings.ts). A string here because this module is held
+   * free of the DOM's global names, one of which is also a kind of opening (tests/unit/node/wp-s0-frame-schema.test.ts).
+   */
+  kind: string
+  /** Index in the plan's `walls` of the longest wall segment on the opening's line. */
+  wall: number
+  /**
+   * From that segment's (x1, y1), along it, to the opening's near end. Negative, or past the segment's length, when the
+   * wall fit broke the wall at the opening or stopped short of it.
+   */
+  offset: number
+  width: number
+  /** The opening's two ends in plan coordinates. */
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  /** 0 to 1. How well the sightings agree and how often a keyframe that had it in view named it; not a probability. */
+  confidence: number
+  /** The keyframe files whose detections support it. */
+  supportingFrames: string[]
+  /** One end was never inside a picture, so the opening may be wider than `width`. Absent otherwise. */
+  widthTruncated?: boolean
+  estimate: true
+}
+
+export type FloorPlanRoomNameValue = 'bedroom' | 'kitchen' | 'bathroom' | 'living room' | 'dining room' | 'office'
+
+/** A room name suggested by the objects inside the room outline. A suggestion, not a statement of what the room is. */
+export interface FloorPlanRoomName {
+  name: FloorPlanRoomNameValue
+  /** 0 to 1; not a probability. */
+  confidence: number
+  /** The labels that pointed to it. */
+  objects: string[]
+  estimate: true
+}
+
+/** The door and window detections a floor plan's openings were derived from. */
+export interface FloorPlanOpeningsEvidence {
+  /** The one producer whose detections are kept with a keyframe and an outline: panoptic-scan's segments. */
+  source: 'panoptic-segments'
+  /** Door and window outlines in the session's segments. */
+  sightings: number
+  /** Those that support a reported opening. */
+  used: number
+  /** The rest, by why. */
+  rejected: Record<string, number>
+}
+
+/**
+ * Which stored point cloud a LAS download is made from. `'lingbot-map'`: the session's LingBot-Map reconstruction
+ * (`lingbot-map.point-cloud.ply`). `'live'`: the cloud the phone accumulated while scanning, the `point-cloud` node of
+ * the scan's own GLB (src/export/gltf.ts).
+ */
+export type PointCloudSource = 'lingbot-map' | 'live'
+
+/**
+ * What a LAS download says about itself, as JSON in a variable length record (server/point_cloud_las.ts writes it, under
+ * user id `companion-scan`, record 1). Not a sidecar: the file is made on request and nothing is stored. LAS has no
+ * field for units, so this is where a file says what its numbers are.
+ */
+export interface PointCloudLasProvenance {
+  schemaVersion: 1
+  scanId: string
+  sessionId?: string
+  source: PointCloudSource
+  /** Basename of the file the points were read from. */
+  sourceFile: string
+  estimate: 'estimated, not surveyed'
+  /**
+   * What one unit of these coordinates is worth, as a `ScaleKind`. `'arbitrary'` for a cloud left in LingBot-Map's own
+   * units; `'unrecorded'` when neither the calibration nor the keyframes say.
+   */
+  scaleKind: ScaleKind | 'unrecorded'
+  /** The same four answers a floor plan gives. */
+  units: FloorPlanUnits
+  /** True only for `units` `'m'`. An estimate of metres is not counted. */
+  metric: boolean
+  /** `scaleKind` and `units` in a sentence. */
+  unitsNote: string
+  /** `'scan'`: the capture's AR session frame, turned to Z up. `'cloud'`: LingBot-Map's own frame, as stored. */
+  frame: 'scan' | 'cloud'
+  /** How the file's axes relate to the frame. */
+  axes: string
+  /** `'camera'`: from the photographs. `'height-ramp'`: the scanner's blue-to-red colouring by height, not a photograph. */
+  colour: 'camera' | 'height-ramp' | 'none'
+  pointCount: number
+  /** Points left out because a coordinate was not finite. */
+  droppedPoints: number
+  /** The fit that put a LingBot-Map cloud into the capture's AR session frame, when it was fitted. */
+  alignment?: FloorPlanAlignment
+  /** Why a LingBot-Map cloud was left in its own frame. */
+  alignmentSkippedReason?: string
+  /**
+   * `'live'` only. `ScanQualitySummary.frameShifts` and `.mixedEpochs` as the sidecar holds them
+   * (server/frame_epoch_fields.ts), each left out when not recorded, which does not mean there were none.
+   */
+  frameShifts?: number
+  mixedEpochs?: boolean
+  /** `'live'` only: set when the points may not share one frame. `units` and `metric` say nothing about that. */
+  frameNote?: string
+}
+
 /** The similarity fit that put a LingBot-Map cloud into its capture's AR session frame (server/floor_plan.ts). */
 export interface FloorPlanAlignment {
   /** Keyframes posed by both LingBot-Map and the AR runtime, paired by file name. */
@@ -279,6 +548,31 @@ export interface FloorPlanAlignment {
   residual: number
   /** RMS angle between each fitted LingBot-Map camera and its AR camera, in degrees. */
   orientationResidualDeg: number
+}
+
+/**
+ * What the opt-in sharpness filter did while building a splat training dataset
+ * (`SPLAT_TRAIN_MIN_SHARPNESS`, server/splat/splat_frame_selection.ts). Sharpness
+ * is the variance of the Laplacian, as photo and video ingest measure it.
+ */
+export interface SplatBlurFilterRecord {
+  /** The threshold in force: a frame under it counts as blurred. */
+  minSharpness: number
+  /** The fewest measured frames the filter was allowed to leave. */
+  minFrames: number
+  /** Posed, readable keyframes the filter was offered. */
+  offeredFrames: number
+  /** Left out of the dataset. */
+  droppedFrames: Array<{ file: string; reason: 'blurred'; sharpness: number }>
+  /**
+   * Blurred but used anyway: `coverage`, the sharpest blurred frame of a view that
+   * had none measured at or over the threshold; `min-frames`, held back to reach `minFrames`.
+   */
+  keptBlurredFrames: Array<{ file: string; reason: 'coverage' | 'min-frames'; sharpness: number }>
+  /** Could not be measured, so used as they are. They cover no view and do not count toward `minFrames`. */
+  unmeasuredFrames: string[]
+  /** Why nothing was filtered: an ingested session, or no frame could be measured. */
+  skippedReason?: string
 }
 
 /** splat_train.ts's manifest — the Brush CLI driver. */
@@ -293,6 +587,10 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   gaussianCount?: number
   /** Frames fed to the trainer. */
   frameCount?: number
+  /** Present when the sharpness filter was on for this run's dataset. */
+  blurFilter?: SplatBlurFilterRecord
+  /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
+  refinedPoses?: RefinedPoseUse
   params: {
     brushBin: string
     device: string
@@ -301,6 +599,113 @@ export interface SplatTrainManifest extends PipelineManifestBase {
     maxResolution: number
     evalEvery: number
   }
+}
+
+/** Whether a run that asked for refined poses got them. `reason` says why not. */
+export interface RefinedPoseUse {
+  used: boolean
+  /** Dataset frames that were given a refined pose. The rest kept their recorded one. */
+  frames: number
+  reason?: string
+}
+
+/** Where the lens of a refinement came from, and so what COLMAP was allowed to change. */
+export type PoseRefineIntrinsicsPolicy =
+  /** Every frame reported fx and fy: the lens is held. */
+  | 'calibrated'
+  /**
+   * Every frame reported its own fx and fy from a camera that refocuses, and they differ more than one held lens
+   * allows: their median is the start, the focal length is solved and the principal point (their median) is held.
+   */
+  | 'reported'
+  /** Only a vertical field of view: the focal length is a starting value and is solved. The principal point is the centre. */
+  | 'fov-derived'
+  /** No frame reported a lens: COLMAP's usual guess is the starting value and the focal length is solved. */
+  | 'unknown'
+
+export type PoseRefineRefusal =
+  | 'too-few-points'
+  | 'too-few-frames'
+  /** The bundle adjustment diverged, or what it settled on does not explain the pictures. */
+  | 'reprojection-too-high'
+  /** The fit of the solved camera centres back to the recorded ones (`fitWithTrim`) refused; `fitReason` says how. */
+  | 'fit-refused'
+  | 'low-inlier-share'
+  | 'focal-implausible'
+  /** The recorded camera positions are too close together, for their noise, to fix the size of the model. */
+  | 'size-undetermined'
+
+/** What a refinement measured. A number is null when the run was refused before it could be measured. */
+export interface PoseRefineMetrics {
+  /** Posed frames given to COLMAP. */
+  offered: number
+  /** Of those, frames with enough triangulated observations for COLMAP to have said where they were. */
+  observed: number
+  /** Frames within the inlier gate and the turn limit of their recorded pose. */
+  inliers: number
+  /** `inliers / offered`. */
+  inlierShare: number
+  /** Triangulated points in the final model. */
+  pointCount: number
+  meanReprojectionPx: number | null
+  /** RMS gap of the frames the size and shift were fitted from, in the session's own units. */
+  fitRms: number | null
+  /** Frames the fit left out. */
+  fitTrimmed: number | null
+  /** The standard error of the fitted size, as a fraction (`fitUncertainty`, server/register/sfm_fit.ts). */
+  sizeStdError: number | null
+  /** How far the inlier frames moved from their recorded position, session units. */
+  medianMove: number | null
+  maxMove: number | null
+  medianTurnDeg: number | null
+}
+
+export interface PoseRefineThresholds {
+  /** A solved camera farther than this from its recorded position is not an inlier, session units (metres when metric). */
+  inlierGateM: number
+  /** Least share of the offered frames that must be inliers. */
+  minInlierShare: number
+  minFrames: number
+  minFrameObservations: number
+  minPoints3D: number
+  /** A solved camera turned more than this from its recorded orientation is not an inlier. */
+  maxTurnDeg: number
+  /** The mean reprojection error of the final model's points may not be above this, pixels. */
+  maxMeanReprojectionPx: number
+  /** For a lens that was solved from a reported field of view: the most the focal length may change, as a fraction. */
+  maxFocalChange: number
+  /** The most the standard error of the fitted size may be, as a fraction. */
+  maxSizeStdError: number
+}
+
+/**
+ * pose_refine.ts's manifest: capture poses refined with COLMAP and aligned back to the capture's own frame.
+ *
+ * `status` says whether the tool ran; `decision` says whether its answer is believed. A refused run is `status: 'ok'`
+ * with `decision: 'refused'`: the recorded poses stay the only ones.
+ */
+export interface PoseRefineManifest extends PipelineManifestBase {
+  tool: 'colmap'
+  sessionDir: string
+  decision?: 'accepted' | 'refused'
+  refusal?: { reason: PoseRefineRefusal; fitReason?: string; message: string }
+  /** Basename of the refined poses (relative to the session dir). Present only when accepted. */
+  posesPath?: string
+  pointCloudPath?: string
+  /** The tracking epoch whose frames were refined. */
+  epoch?: number
+  /** What the recorded poses' unit is worth (`ScaleKind`), or `unstated` when no frame says. */
+  units?: 'metric' | 'estimated-metric' | 'unstated' | 'arbitrary'
+  intrinsics?: { policy: PoseRefineIntrinsicsPolicy; startFocalPx: number; solvedFocalPx: number | null }
+  frames?: { records: number; offered: number; otherEpoch: number; unposed: number; unreadable: number; otherSize: number }
+  matching?: { pairCount: number }
+  /** A hash of every keyframe record and every keyframe's bytes, as solved. */
+  inputFingerprint?: string
+  metrics?: PoseRefineMetrics
+  /** Offered frames that keep their recorded pose, and why. Empty or absent when refused: then every frame does. */
+  keptRaw?: Array<{ file: string; reason: 'not-triangulated' | 'moved-too-far' | 'turned-too-far' }>
+  thresholds: PoseRefineThresholds
+  params: { colmapBin: string; featureType: string; matcherType: string; maxImageSize: number }
 }
 
 /**

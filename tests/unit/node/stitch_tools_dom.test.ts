@@ -698,8 +698,11 @@ test('selecting something that is not a whole scan hands the gizmo back as it wa
   assert.equal(r.tools.blocksScale(), false)
   lod.position.x += 0.5
   assert.equal(r.tools.unsavedCount(), 1, 'an object dragged and not saved is unsaved too')
+  assert.equal(r.tools.isUnsaved(lod), true)
+  assert.equal(r.tools.isUnsaved(r.roots.get('scan-a')!), false, 'the object moved, not its scan')
   r.tools.markSaved(lod)
   assert.equal(r.tools.unsavedCount(), 0)
+  assert.equal(r.tools.isUnsaved(lod), false)
   r.tools.detach()
   assert.equal(r.gizmo.object, undefined)
 })

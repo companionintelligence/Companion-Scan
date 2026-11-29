@@ -90,7 +90,8 @@ one dome from one spot gives nothing, and five domes from five spots give a room
   station**, about 90 for a five-station room; 15° is 11 columns, ≈ 22 per station.
   - One catch specific to the scanner-app capture mode (where the phone records its own poses
     rather than the gimbal triggering the shutter): the app only emits a keyframe every 20° of
-    rotation, so a grid stepped finer than that will not produce one keyframe per position.
+    rotation (10° in the iOS app, for a session's first 300 frames), so a grid stepped finer than
+    that will not produce one keyframe per position.
   - The measured 36/36 capture actually used coarser steps — about 7 usable frames per station,
     ~30° apart — and still registered every frame. It was a fully textured simulated room. In a
     real room with plain walls, take the extra frames; they cost seconds.

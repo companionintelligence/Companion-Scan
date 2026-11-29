@@ -1,6 +1,7 @@
 import type { CheckedBy, FitSummary, TapEvidence } from './calibration-evidence.ts'
 import type { ScaleKind, ScaleMode } from './scale-mode.ts'
 import type { CaptureGuidanceCode } from '../shared/capture-guidance.ts'
+import type { ObjectBoxBasis, SceneSource } from './manifests.ts'
 
 export type LayerType =
   | 'points'
@@ -38,6 +39,13 @@ export type WorldJobType =
   | 'thing-correspondence'
   | 'lingbot-map-reconstruct'
   | 'colmap-poses'
+  /**
+   * Refine a session's recorded poses with COLMAP (triangulate from them, bundle adjust, fit back to the capture frame)
+   * and write them beside the recorded ones, which are never changed. Accepted only past an inlier gate and share;
+   * `splat-train` uses them only when asked (`payload.useRefinedPoses`). CPU; skipped without COLMAP.
+   * See server/colmap/pose_refine.ts.
+   */
+  | 'pose-refine'
   | 'splat-train'
   | 'splat-align'
   | 'splat-detect'
@@ -921,12 +929,30 @@ export interface GeoreferenceOrigin {
   /** Degrees, WGS84, in [-180, 180]. */
   lng: number
   /**
-   * Ellipsoidal height of the origin, metres, or null when it is not known. Never a phone's
-   * `coords.altitude`, which is above mean sea level on iOS and above the ellipsoid on Android.
+   * Height of the origin above the WGS-84 ellipsoid, metres, or null when no ellipsoidal height is known. A height
+   * above a geoid is never written here: it is {@link ProjectGeoreference.orthometricHeight}, so a reader of this
+   * field always has an ellipsoidal height or nothing. Never a phone's `coords.altitude`, which is above mean sea
+   * level on iOS and above the ellipsoid on Android.
    */
   altitudeM: number | null
   /** Horizontal accuracy, metres, as R68: the radius that holds the true position 68% of the time. */
   accuracyM: number
+}
+
+/**
+ * What a georeference's height is measured from. `'ellipsoid'`: the WGS-84 ellipsoid, and the height is
+ * `origin.altitudeM`. `'orthometric'`: a named geoid model, and the height is `orthometricHeight`. `'unknown'`:
+ * the record has no height. The two kinds differ by the geoid undulation, up to about a hundred metres, and
+ * nothing in this repository converts one into the other.
+ */
+export type GeoreferenceHeightDatum = 'ellipsoid' | 'orthometric' | 'unknown'
+
+/** A height above a geoid, which means nothing without the name of the geoid model it was taken against. */
+export interface GeoreferenceOrthometricHeight {
+  /** Metres above the geoid, positive up. */
+  heightM: number
+  /** The geoid model, with its year or version: `'EGM2008'`, `'EGM96'`, `'GEOID18'`. */
+  geoidModel: string
 }
 
 /**
@@ -942,10 +968,15 @@ export interface GeoreferenceOrigin {
 export interface ProjectGeoreference {
   origin: GeoreferenceOrigin
   /**
-   * What `origin.altitudeM` is measured from: `'ellipsoid'` (WGS84), or `'unknown'` when there is no height
-   * or its datum was not recorded.
+   * What the record's height is measured from, and where it is: see {@link GeoreferenceHeightDatum}. A height is
+   * optional, and one that is given always says its datum.
    */
-  heightDatum: 'ellipsoid' | 'unknown'
+  heightDatum: GeoreferenceHeightDatum
+  /**
+   * The origin's height above a named geoid model. Present exactly when `heightDatum` is `'orthometric'`, and then
+   * `origin.altitudeM` is null.
+   */
+  orthometricHeight?: GeoreferenceOrthometricHeight
   /** TRUE bearing of the Place frame's +Z axis: degrees clockwise from true north, in [0, 360). */
   bearingDeg: number
   /** One standard deviation of `bearingDeg`, degrees. */
@@ -1017,6 +1048,10 @@ export interface FrameObservation {
   }
   depthUrl?: string
   semanticMaskUrl?: string
+  /** The stretch of tracking the pose is in (src/shared/keyframe-epoch.ts): frames of different epochs are not in one frame. */
+  epoch?: number
+  /** Whether the record carried a whole pose. A frame without one is reported at the origin, unturned. */
+  posed?: boolean
 }
 
 export interface ScanQualitySummary {
@@ -1094,6 +1129,14 @@ export interface EditPatchProvenance {
   method?: 'sfm'
 }
 
+/** What an EditPatch that adds an object by hand records about it (see EditPatch.create). */
+export interface EditPatchCreate {
+  kind: 'object'
+  origin: 'user'
+  /** Where it was placed: on a scanned surface (3D view), on the schematic map, or in AR on the scanner. */
+  placedFrom?: 'editor-3d' | 'editor-map' | 'scanner'
+}
+
 export interface EditPatch {
   patchId: string
   worldId: string
@@ -1112,8 +1155,21 @@ export interface EditPatch {
   transform?: TransformPatch
   /** `null` is an explicit clear: the target falls back to its AI label. Absent keeps the current label. */
   label?: string | null
-  category?: string
-  notes?: string
+  /** The editor's semantic tag. `null` clears it (back to the tag the scan gave); absent or '' keeps the current one. */
+  category?: string | null
+  /** A person's note. `null` clears it; absent or '' keeps the current one. */
+  notes?: string | null
+  /** A person's description. `null` clears it back to the vision model's. Absent keeps the current one. */
+  description?: string | null
+  /** A person's edit to the object's facts: each value sets that field, `null` clears it. Absent keys are untouched. */
+  facts?: ObjectFactsPatch
+  /**
+   * Set on the patch that adds an object by hand (scope 'object' or 'thing'). For scope 'object' the new object's
+   * id is `targetId` (the editor makes one like `<scanId>:user-<uuid>`), it sits at `transform.position` in the
+   * scan frame and is called `label`. Later patches on the same targetId edit it like any other object, and
+   * `visible: false` removes it.
+   */
+  create?: EditPatchCreate
   visible?: boolean
   actorId?: string
   /** Fallback object id for thing-scoped patches if correspondence changes. */
@@ -1339,6 +1395,160 @@ export interface WorldJob {
   updatedAt: string
 }
 
+// ─── Object facts: what a thing is made of, how big and heavy it is ─────────
+//
+// Every scanned object (WorldDetection, its GLB node and sidecar entry, ThingObservation, Thing) can carry the
+// physical facts Companion Memory keeps on a physical Thing (ci.objects; GraphQL ItemType and POST /v1/things use
+// these camelCase names). Units are Memory's canonical ones: millimetres, grams, millilitres. Every field is
+// optional: absent means unknown. The vision model's words arrive as RawObjectFacts (`attributes` on the /infer
+// reply) and src/shared/object-facts.ts normalises them; a person's edit arrives as an EditPatch `facts`.
+// ADR 0001: this extends the existing thing lineage; it is not a parallel object type.
+
+/** Memory's `condition` CHECK values (ci.objects.condition). */
+export type ObjectCondition = 'new' | 'like_new' | 'good' | 'fair' | 'poor' | 'broken' | 'n/a'
+
+export interface ObjectFacts {
+  /** A specific name ("grey fabric sofa"). The detection's `label` stays the general category noun used for matching. */
+  name?: string
+  /** Memory's broad category ("furniture", "electronics", "appliance", ...). Not the editor's semantic tag. */
+  category?: string
+  subcategory?: string
+  brand?: string
+  model?: string
+  condition?: ObjectCondition
+  /** Lowercase colour words, dominant first, at most 12. */
+  colors?: string[]
+  /** Dominant colour as lowercase `#rrggbb`. */
+  colorHex?: string
+  /** Lowercase material words, at most 12. */
+  materials?: string[]
+  /** Material → fraction in (0, 1], summing to at most 1. Keys also appear in `materials`. */
+  composition?: Record<string, number>
+  /** Longest horizontal extent, mm. */
+  lengthMm?: number
+  /** Shorter horizontal extent, mm. */
+  widthMm?: number
+  /** Vertical extent, mm. */
+  heightMm?: number
+  /** As-owned mass, grams. */
+  massG?: number
+  /** Capacity (what it holds), millilitres; not the box volume. */
+  volumeMl?: number
+  /** Estimated current value in `currency` (Memory: currentValue). */
+  estimatedValue?: number
+  /** ISO 4217 code; Memory defaults to USD. */
+  currency?: string
+}
+
+export type ObjectFactKey = keyof ObjectFacts
+
+/**
+ * Where a fact's value came from. Precedence when values meet: 'user' (a person typed it) over 'measured' (a
+ * scene box or a measurement) over 'vision' (the vision model's estimate).
+ */
+export type FactSource = 'vision' | 'measured' | 'user'
+
+export type ObjectFactSources = Partial<Record<ObjectFactKey, FactSource>>
+
+/** A person's edit to facts: a value sets the field (source 'user'); `null` clears it. Absent keys are untouched. */
+export type ObjectFactsPatch = { [K in ObjectFactKey]?: ObjectFacts[K] | null }
+
+/** Who chose the label shown now. */
+export type LabelSource = 'vision' | 'user' | 'scene'
+
+/** How an object's 3D position was found. */
+export type ObjectPlacement =
+  | 'scene-volume' | 'scene-mesh' | 'scene-plane' | 'depth' | 'hit-test' | 'point-cloud' | 'fallback' | 'manual'
+
+/** An oriented box in the scan frame. `basis` says whether it was measured (scene) or estimated from the 2D box. */
+export interface ObjectBox {
+  center: Vec3
+  rotation: Quat
+  /** Full side lengths along the box's own x, y, z, metres. */
+  size: Vec3
+  basis: ObjectBoxBasis
+}
+
+// ─── Scene structure: planes, meshes and volumes from the runtime ───────────
+//
+// What the AR runtime knows about the room (WebXR plane-detection and mesh-detection on Quest Browser, ARCore
+// planes in the Android app, Meta OpenXR planes, bounding boxes and room mesh in the Unity Quest app), in the scan
+// frame: the frame of WorldDetection.worldPos and of the GLB scene root. It rides in the upload sidecar as
+// `sceneGraph` (no meshes' vertices: those stay in the GLB) and as GLB nodes whose userData `type` is 'xr_plane' or
+// 'xr_mesh' and which never carry a `label` key (the editor treats any node with `label` as a detection).
+// A bounded scene object (a Space Setup table, couch, bed...) is exported as a detection with origin 'scene'.
+
+export interface ScenePose {
+  position: Vec3
+  rotation: Quat
+}
+
+export interface ScenePlane {
+  id: string
+  /** A SEMANTIC_TAGS word (wall, floor, ceiling, table, sofa, door, window, ...) from normalizeSceneLabel(), or null. */
+  semanticLabel: string | null
+  /** The runtime's own string or classification name, unchanged. */
+  rawSemanticLabel: string | null
+  orientation: 'horizontal' | 'vertical' | null
+  /** The plane's pose in the scan frame. Its local +Y is the plane normal; `polygon` is in its local x, z. */
+  pose: ScenePose
+  /** Outline in plane-local x, z, metres, in the runtime's order. */
+  polygon: Array<[number, number]>
+  /** The same outline in the scan frame, [x, y, z] metres. */
+  outline: Array<[number, number, number]>
+  areaM2: number
+  source: SceneSource
+  /** The runtime's change time (WebXR lastChangedTime), when it reports one. */
+  lastChangedTime?: number
+  epoch?: number
+}
+
+export interface SceneMesh {
+  id: string
+  semanticLabel: string | null
+  rawSemanticLabel: string | null
+  pose: ScenePose
+  /** Axis-aligned bounds of the vertices in the mesh's own frame, metres. */
+  boundsLocal: { min: Vec3; max: Vec3 }
+  vertexCount: number
+  triangleCount: number
+  /** Name of the GLB node that holds the geometry, when it was exported. */
+  glbNode?: string
+  source: SceneSource
+  epoch?: number
+}
+
+/** A bounded object the runtime knows (a Space Setup volume, or a labelled non-room mesh). */
+export interface SceneVolume {
+  id: string
+  semanticLabel: string | null
+  rawSemanticLabel: string | null
+  /** Box centre and orientation in the scan frame. */
+  center: Vec3
+  rotation: Quat
+  /** Full side lengths along the box's own x, y (up), z, metres. */
+  size: Vec3
+  source: SceneSource
+  epoch?: number
+}
+
+/** The scene summary a scan's upload sidecar carries as `sceneGraph`. */
+export interface SceneGraphSummary {
+  version: 1
+  source: SceneSource
+  /** The reference space the scene was read in ('local-floor' for WebXR, the runtime's world otherwise). */
+  referenceSpace?: string
+  /** Features the session was granted (WebXR enabledFeatures, or the Unity build's OpenXR features). */
+  enabledFeatures?: string[]
+  /** Height of the floor plane in the scan frame, metres, when one was found. */
+  floorY: number | null
+  ceilingY: number | null
+  planes: ScenePlane[]
+  meshes: SceneMesh[]
+  volumes: SceneVolume[]
+  roomSetup?: { offered: boolean; started: boolean }
+}
+
 export interface DetectionObservation {
   observationId: string
   sessionId: string
@@ -1350,6 +1560,8 @@ export interface DetectionObservation {
   worldRot: Quat
   captureTimestamp: number
   captureIndex?: number
+  /** The facts the vision model gave at this sighting, normalised. */
+  facts?: ObjectFacts
 }
 
 export type ThingChangeKind = 'new' | 'matched' | 'moved' | 'removed' | 'ambiguous'
@@ -1370,6 +1582,11 @@ export interface Thing {
   updatedAt: string
   origin: 'matcher' | 'user'
   changeKind?: ThingChangeKind
+  /** The best description its observations carry (the vision model's, unless a person wrote one). */
+  description?: string
+  /** Facts merged from its observations (see mergeFacts in src/shared/object-facts.ts); a person's edits are EditPatches on top. */
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
 }
 
 export interface ThingObservation {
@@ -1386,6 +1603,9 @@ export interface ThingObservation {
   worldPos: Vec3
   observedAt: string | null
   origin: 'matcher' | 'user'
+  description?: string
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
 }
 
 export interface WorldProject {
@@ -1429,12 +1649,28 @@ export type {
   ColmapPosesManifest,
   SplatAlignManifest,
   SplatTrainManifest,
+  SplatBlurFilterRecord,
   SplatDetectManifest,
   PanopticScanManifest,
   PanopticLiftManifest,
   SplatFinishManifest,
   SplatFinishSizes,
   FloorPlanAlignment,
+  FloorPlanEstimatedOpening,
+  FloorPlanFile,
   FloorPlanManifest,
+  ObjectBoxBasis,
+  ObjectOrigin,
+  SceneSource,
+  FloorPlanObject,
+  FloorPlanOpening,
+  FloorPlanOpeningsEvidence,
+  FloorPlanRoom,
+  FloorPlanRoomName,
+  FloorPlanRoomNameValue,
+  FloorPlanSceneInput,
   FloorPlanUnits,
+  FloorPlanWall,
+  PointCloudLasProvenance,
+  PointCloudSource,
 } from './manifests.ts'

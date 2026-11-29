@@ -28,9 +28,17 @@
  * on a controller's trigger or a hand's pinch. And the viewer pose and the view's projection are the eyes', not the
  * camera's that `getUserMedia` opens: with a measured camera model (./xr-camera-model.ts, `?camoffset=`, `?camfov=`)
  * a frame carries the camera's pose and field of view instead. With none, it keeps the eyes', and the panel says so.
+ * Either way a captured image is the companion video's, so on a headset its aspect is the video's, and with a camera
+ * model a point on it is already where the capture camera's ray goes (no window cover-crop).
+ *
+ * Scene mode (`?xrscene=on`, which /quest.html sets; ./xr-session-features.ts) asks for the room the headset already
+ * knows: `plane-detection` and `mesh-detection` (Quest Space Setup), with nothing required. What the browser grants is
+ * logged once as a `[webxr] session:` line, in either mode. The planes and meshes are read inside the XR frames (at most
+ * every 100 ms) into `sceneGraph` (./xr-scene.ts), which outlives the session so an export after leaving AR still has
+ * the room; when the session has no `hit-test`, the point cloud is filled from them instead of from the probe grid.
  */
 import * as THREE from 'three'
-import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame } from './provider'
+import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame, SceneCapability } from './provider'
 import { collectBurst } from './hit-burst.ts'
 import type { TrackingStatus } from './tracking-quality'
 import {
@@ -43,7 +51,7 @@ import {
 import type { ScaleKind, ScaleMode } from '../world/scale-mode'
 import { DEFAULT_GRID_SIZE, DEFAULT_INTERVAL_MS as SCAN_INTERVAL_MS } from './scanner.ts'
 import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } from '../spatial/resolver.ts'
-import { ANCHORS_FEATURE, createWebXRAnchors, type AnchorCapability, type WebXRAnchors } from './anchors.ts'
+import { createWebXRAnchors, type AnchorCapability, type WebXRAnchors } from './anchors.ts'
 import { forwardAnchorEvents } from './anchor-epochs.ts'
 import { projectionAspect, projectionFovYDeg } from '../shared/pose-math.ts'
 import { VIDEO_UNSEEN, frozenForMs, lookAtVideo, type VideoLiveness } from '../capture/video-liveness.ts'
@@ -58,7 +66,10 @@ import {
 } from './provider-plumbing.ts'
 import { unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
 import { XrSessionPanel, shouldShowSessionPanel } from './xr-session-panel.ts'
+import type { PanelCameraState } from './xr-panel-layout.ts'
 import { cameraPoseFromViewer, describeCameraModel, readCameraModel, type XrCameraModel } from './xr-camera-model.ts'
+import { describeGrantedFeatures, xrSessionInit, xrSessionModeFrom } from './xr-session-features.ts'
+import { createWebXRScene, type WebXRScene } from './xr-scene.ts'
 
 /** The page's localStorage, or null where reading it throws (a private window, some WebViews). */
 function pageStorage(): Storage | null {
@@ -119,6 +130,12 @@ export function statusOfViewerPose(viewerPose: XRViewerPose | null | undefined):
 const MAX_RECENT_HIT_POINTS = Math.ceil(
   (SCAN_INTERVAL_MS / 1000) * MAX_XR_FPS * HIT_GRID_N * HIT_GRID_N,
 )
+
+/**
+ * The most scene points handed to the point cloud in one frame, when the session has no hit-test: a room's planes and
+ * meshes arrive over a few frames rather than in one, and never past the room left in the buffer.
+ */
+const SCENE_POINTS_PER_FRAME = 240
 
 export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private session: XRSession | null = null
@@ -193,6 +210,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private cameraModel: XrCameraModel | null = null
   /** A viewer pose with more than one view: a headset, whose views are the eyes and not the camera. */
   private _headMounted = false
+  /**
+   * The room structure of the last session that was granted it (./xr-scene.ts). It is kept when that session ends, so
+   * an export made after leaving AR still has the room, and replaced when the next session starts.
+   */
+  private sceneTracker: WebXRScene | null = null
+  /** Which reference space `refSpace` is: 'local-floor', or 'local' where the runtime has no floor. */
+  private refSpaceType: 'local-floor' | 'local' | null = null
 
   async start(canvas: HTMLCanvasElement): Promise<void> {
     if (!navigator.xr) throw new Error('WebXR not available')
@@ -202,25 +226,26 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // through that window, so requestSession() then rejects with
     // "SecurityError: ... requires user activation". Request the XR session
     // first, and set up the companion camera stream after.
-    const session = await navigator.xr.requestSession('immersive-ar', {
-      requiredFeatures: ['hit-test'],
-      // local-floor isn't implicitly granted on every runtime (ARCore-backed
-      // Chrome in particular) — omitting it here made Three.js's own internal
-      // reference-space request in renderer.xr.setSession() below throw
-      // NotSupportedError even though this provider's own fallback logic
-      // (session.requestReferenceSpace in setUpSession) never got a chance
-      // to run. Listing it as optional, not required, keeps runtimes that
-      // truly lack floor-relative tracking working via the 'local' fallback.
-      optionalFeatures: ['dom-overlay', 'local-floor', ANCHORS_FEATURE],
-      // 'anchors' is optional on purpose: a browser that does not know it ignores it (WebXR Device API), so a session
-      // without anchors starts exactly as before. Whether it was granted is read back in createWebXRAnchors().
-      // Without an explicit root the dom-overlay feature never activates and
-      // the entire HTML UI is invisible inside the immersive session
-      // (HelloXR on iOS, Quest browser).
-      domOverlay: { root: document.body },
-    })
+    //
+    // What is asked for depends on the mode the address chose (./xr-session-features.ts). In phone mode `hit-test` is
+    // required and `dom-overlay`, `local-floor` and `anchors` are optional, as always: local-floor isn't implicitly
+    // granted on every runtime (ARCore-backed Chrome in particular), and requiring it made Three.js's own
+    // reference-space request in renderer.xr.setSession() below throw NotSupportedError; optional, a runtime that
+    // truly lacks floor-relative tracking works through the 'local' fallback. 'anchors' is optional on purpose: a
+    // browser that does not know it ignores it (WebXR Device API), and whether it was granted is read back in
+    // createWebXRAnchors(). Without an explicit dom-overlay root the feature never activates and the entire HTML UI
+    // is invisible inside the immersive session (HelloXR on iOS, Quest browser). Scene mode requires nothing.
+    const mode = xrSessionModeFrom(globalThis.location?.search ?? '')
+    const init = xrSessionInit(mode, document.body)
+    const session = await navigator.xr.requestSession('immersive-ar', init as XRSessionInit)
     this.session = session
+    console.log(`[webxr] session: ${describeGrantedFeatures(mode, init, session)}`)
     this.anchorTracker = createWebXRAnchors(session)
+    // A new session is a new room frame: the last session's scene, kept for its export, gives way to this one's.
+    this.sceneTracker?.dispose()
+    this.sceneTracker = mode.scene
+      ? createWebXRScene(session, { referenceSpace: () => this.refSpaceType ?? undefined })
+      : null
     // What an anchor reports (a step, a handle given up) is a frame discontinuity, and the tracker numbers it like any other, or
     // adds it to the one it belongs to. The capability drops these listeners itself when the session ends.
     if (this.anchorTracker) {
@@ -297,6 +322,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
         this.xrPanel = new XrSessionPanel(this.scene, session, {
           refSpace: () => this.refSpace,
           describePose: () => describeCameraModel(this.cameraModel, this._headMounted),
+          sceneGraph: () => this.sceneGraph ?? null,
+          camera: (timeMs) => this.companionCameraState(timeMs),
         })
         console.log('[webxr] no dom-overlay: the in-session panel takes the HUD\'s place')
       } catch (e) {
@@ -304,14 +331,17 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       }
     }
 
+    let refSpaceType: 'local-floor' | 'local' = 'local-floor'
     const [localFloor, viewer] = await Promise.all([
-      session.requestReferenceSpace('local-floor').catch(() =>
-        session.requestReferenceSpace('local'),
-      ),
+      session.requestReferenceSpace('local-floor').catch(() => {
+        refSpaceType = 'local'
+        return session.requestReferenceSpace('local')
+      }),
       session.requestReferenceSpace('viewer'),
     ])
     this.liveSession()
     this.refSpace = localFloor
+    this.refSpaceType = refSpaceType
     this.viewerSpace = viewer
     this._watchOrigin(session, [localFloor, viewer])
 
@@ -322,6 +352,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // frame loop's output.
     if (typeof session.requestHitTestSource !== 'function') {
       console.warn('[webxr] hit-test unavailable — feature points disabled')
+      this.hitTestGridState = 'failed'
+    } else if (Array.isArray(session.enabledFeatures) && !session.enabledFeatures.includes('hit-test')) {
+      // Only scene mode can get here: phone mode requires hit-test. 36 requests the browser will refuse are not made.
+      console.warn('[webxr] hit-test not granted — feature points come from the scene, if there is one')
       this.hitTestGridState = 'failed'
     }
 
@@ -364,6 +398,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       // Anchors make and read themselves inside this frame (the runtime refuses to create one in any other). What they report is
       // a discontinuity too, so it comes before this frame's probe hits and its capture are stamped with an epoch.
       self.anchorTracker?.onFrame(frame, refSpace, time)
+      // The planes and meshes can only be read inside the frame too, and are stamped with the epoch as it now stands.
+      self.sceneTracker?.onFrame(frame, refSpace, time, self._epochs.epoch)
       if (viewerPose) {
         const { position: p, orientation: q } = viewerPose.transform
         self.latestPose = {
@@ -417,6 +453,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
           const { x, y, z } = pose.transform.position
           self.pushHitPoint(x, y, z)
         }
+      }
+
+      // A session with no hit-test (scene mode on a browser that refuses it) still fills the point cloud: from the
+      // planes and meshes, each once per change, and never past the room left in the buffer before the next drain.
+      if (self.hitTestGridState === 'failed' && self.sceneTracker && refSpace) {
+        const room = Math.min(SCENE_POINTS_PER_FRAME, MAX_RECENT_HIT_POINTS - self._hitCount)
+        if (room > 0) for (const p of self.sceneTracker.samplePoints(room)) self.pushHitPoint(p.x, p.y, p.z)
       }
 
       // The frame's pose and its probe hits are all in; whoever listens for a discontinuity
@@ -521,6 +564,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     for (const source of this.hitTestSources) source.cancel()
     this.anchorTracker?.dispose()
     this.anchorTracker = null
+    // Kept, not disposed: what the session saw of the room is still the scan's until the next session starts.
+    this.sceneTracker?.end()
     const renderer = this.renderer
     // start() creates a fresh WebGLRenderer against the same canvas/context
     // on every call (getContext() returns the same WebGL2RenderingContext for
@@ -554,6 +599,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._sessionVisibility.reset()
     this.videoStream = null
     this.viewerSpace = null
+    this.refSpaceType = null
     this.renderer = null
     this.scene = null
     this.decalCamera = null
@@ -580,6 +626,25 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    */
   get anchors(): AnchorCapability | undefined {
     return this.anchorTracker?.usable ? this.anchorTracker : undefined
+  }
+
+  /**
+   * The room as the browser knows it: there in scene mode when the browser granted 'plane-detection' or
+   * 'mesh-detection', or cannot say (no enabledFeatures), until a frame shows the API is missing. Undefined otherwise.
+   * It stays after the session ends, holding what that session saw, until the next session starts.
+   */
+  get sceneGraph(): SceneCapability | undefined {
+    return this.sceneTracker?.usable ? this.sceneTracker : undefined
+  }
+
+  /**
+   * The companion camera stream as the headset panel's REC line says it: `live` while its video advances, `stalled`
+   * once it has stood still past the capture refusal margin, `off` when there is no stream (it was refused or never
+   * opened). `timeMs` is the XR frame clock the liveness is kept on.
+   */
+  private companionCameraState(timeMs: number): PanelCameraState {
+    if (!this.videoStream || !this.videoEl || this.videoEl.readyState < 2) return 'off'
+    return frozenForMs(this._videoLiveness, timeMs) >= VIDEO_STALL_THRESHOLD_MS ? 'stalled' : 'live'
   }
 
   /**
@@ -903,6 +968,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._hitCount = 0
     this._hitWrite = 0
     this.anchorTracker?.rebaseLocated()
+    // The scene's points that were dropped with the hits belong to the new epoch's cloud too.
+    this.sceneTracker?.resample()
     console.warn(`[webxr] frame discontinuity ${shift.epoch}: ${shift.cause}`, JSON.stringify(shift))
   }
 
@@ -956,14 +1023,20 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
 
   /**
    * The field of view a captured frame was taken with. On a phone, the view's: its one view is the camera. On a headset
-   * with a camera model, the camera's, and the aspect of the image the companion stream gives; with none, the eyes'.
+   * with a camera model that gives one, the camera's; with none, the eyes', which the panel says is not the camera's.
    */
   getCameraFovY(): number {
     return this._headMounted && this.cameraModel?.fovYDeg != null ? this.cameraModel.fovYDeg : this._fovY
   }
 
+  /**
+   * The aspect of a captured frame. On a phone, the view's: the image is cover-cropped to the window the view covers
+   * (imagePointToHitTestPoint). On a headset, the companion video's whenever it has a size: a frame is that video's
+   * image, whatever the eyes' views are, so a box's fractions are fractions of it, and the scene tier's rays
+   * (src/spatial/scene-raycast.ts) spread across it.
+   */
   getCameraAspect(): number {
-    if (this._headMounted && this.cameraModel?.fovYDeg != null) {
+    if (this._headMounted) {
       const w = this.videoEl?.videoWidth ?? 0
       const h = this.videoEl?.videoHeight ?? 0
       if (w > 0 && h > 0) return w / h
@@ -997,10 +1070,14 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * WebXR's projection describes the whole viewport (see `getCameraAspect()`), so a
+   * On a phone WebXR's projection describes the whole viewport (see `getCameraAspect()`), so a
    * point on the captured frame is placed by the window cover-crop. That is the
    * mapping the resolver uses for a provider with no contract, kept here as this
    * provider's own.
+   *
+   * On a headset with a camera model the capture camera (its pose, `getCameraFovY()` and the video's aspect) describes
+   * the image itself, and the 2D window has nothing to do with it: the point is its own. Without a model the frame is
+   * posed by the eyes, and the window mapping stays, as before.
    */
   imagePointToHitTestPoint(
     x: number,
@@ -1008,6 +1085,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     imageSize: ViewSize | undefined,
     viewportSize: ViewSize | undefined,
   ): { x: number; y: number } {
+    if (this._headMounted && this.cameraModel) return { x, y }
     return imagePointToViewportPoint(x, y, imageSize, viewportSize)
   }
 

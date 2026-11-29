@@ -25,6 +25,9 @@ export interface StubImage {
   t: number[]
   cam: number
   name: string
+  /** 2D points tied to a 3D point, and 2D points tied to none. Both 0 by default. */
+  observations?: number
+  untriangulated?: number
 }
 
 export function encodeImagesBin(entries: StubImage[]): Uint8Array {
@@ -33,7 +36,8 @@ export function encodeImagesBin(entries: StubImage[]): Uint8Array {
   const parts: Uint8Array[] = [head]
   for (const e of entries) {
     const nameBytes = new TextEncoder().encode(e.name)
-    const buf = new Uint8Array(4 + 32 + 24 + 4 + nameBytes.length + 1 + 8)
+    const points = (e.observations ?? 0) + (e.untriangulated ?? 0)
+    const buf = new Uint8Array(4 + 32 + 24 + 4 + nameBytes.length + 1 + 8 + points * 24)
     const dv = new DataView(buf.buffer)
     let o = 0
     dv.setInt32(o, e.id, true); o += 4
@@ -42,7 +46,11 @@ export function encodeImagesBin(entries: StubImage[]): Uint8Array {
     dv.setInt32(o, e.cam, true); o += 4
     buf.set(nameBytes, o); o += nameBytes.length
     buf[o] = 0; o += 1
-    dv.setBigUint64(o, 0n, true)
+    dv.setBigUint64(o, BigInt(points), true); o += 8
+    for (let p = 0; p < points; p++) {
+      dv.setBigUint64(o + 16, p < (e.observations ?? 0) ? BigInt(p + 1) : 0xffffffffffffffffn, true)
+      o += 24
+    }
     parts.push(buf)
   }
   return concat(parts)

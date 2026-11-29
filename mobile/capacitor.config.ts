@@ -39,6 +39,13 @@ const config: CapacitorConfig = {
     // No HTTP bridge: fetch and XHR go straight to the WebView, so the HTTPS-only rule holds.
     CapacitorHttp: { enabled: false },
   },
+  experimental: {
+    ios: {
+      // `cap sync` writes the Xcode project's iOS 18 into ios/App/CapApp-SPM/Package.swift, and
+      // SwiftPM knows .iOS(.v18) only from tools version 6.0.
+      spm: { swiftToolsVersion: '6.0' },
+    },
+  },
 };
 
 export default config;

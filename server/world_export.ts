@@ -12,6 +12,8 @@
  *   - scene extras `{ worldId, frame: 'place', exportedAt, scanCount,
  *     thingCount, missingScans, axes, georeference }`. `georeference` is where
  *     the Place is on Earth (src/world/georef.ts `georeferenceBlock`: the origin,
+ *     its height with what it is measured from (`origin.altitudeM` is ellipsoidal
+ *     or null; a geoid height is `orthometricHeight`, with its model),
  *     the TRUE bearing of the Place frame's +Z, how sure each is, who set it and
  *     whether a person confirmed it, and the convention in words) or an explicit
  *     `null`: a Place with no georeference says so, and a consumer must not read
@@ -32,7 +34,8 @@
  *   - with `includeGeoPose` (off by default, an export asks for it) the scene
  *     extras also carry `geopose`: the Place's origin and heading as an OGC
  *     GeoPose Basic-Quaternion, with its accuracy and provenance beside it
- *     (`toGeoPoseBasicQuaternion`).
+ *     (`toGeoPoseBasicQuaternion`). `geopose.meta.hSource` is `'ellipsoid'` only
+ *     when the record has an ellipsoidal height; otherwise `h` is a nominal 0.
  *
  * A scan whose GLB is not supplied is never dropped silently: its scanId is
  * listed in `missingScans`, written to the scene extras, and warned about.
@@ -165,6 +168,10 @@ export async function composeWorldExport(
         label: thing.canonicalLabel,
         observationCount,
         scanIds,
+        // What its observations say it is (server/thing_match.ts merges them): Companion Memory's names and units, with
+        // where each fact came from. A person's edits stay patches in the world, as the label's do.
+        ...(thing.description ? { description: thing.description } : {}),
+        ...(thing.facts ? { facts: thing.facts, factSources: thing.factSources ?? {} } : {}),
       })
     scene.addChild(node)
     thingCount += 1

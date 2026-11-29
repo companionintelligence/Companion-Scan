@@ -510,6 +510,16 @@ routing `viewer.ts:225` region). The world is metric ENU, so measurements are
 ground-truth against `expected.json` in tests. The Measure button ships in every build;
 the test hook `window.__measureTool` is set only in a dev build or under `?mock=editor`.
 
+#### Area and angle tool
+
+The polygon button beside the distance tool (`#btn-measure-area`, `src/viewer/measure-area-tool.ts`) measures a shape.
+Click its corners in order and close it on point 1, with Enter or with **Close shape**
+(`tests/unit/node/measure_area_tool.test.ts`). The panel then lists the area on the best-fit plane, the perimeter, edge
+lengths, interior angles and the out-of-plane distance, and refuses an area for an outline that crosses itself (`tests/unit/node/measure_area.test.ts`). It writes "m" only where the scan records a metre
+unit; the seeded test homes record none, so there it reads "units" (`tests/mock-measure-area.spec.ts`). It reads
+"units" as well for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
+A loaded floor plan's room areas are listed under the numbers, read only (`tests/mock-measure-area.spec.ts`).
+
 ### 10.2 Left drawer — Place and Scan management
 
 - **Project** = current Place details, global/GIS anchor, Area structure, sharing

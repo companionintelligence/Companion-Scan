@@ -21,6 +21,7 @@ export const SCAN_REQUIRED_JOB_TYPES: readonly WorldJobType[] = [
   'depth-reconstruct',
   'lingbot-map-reconstruct',
   'colmap-poses',
+  'pose-refine',
   'splat-train',
   'splat-align',
   'splat-detect',

@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "splat-solve",
+  "description": "Solve on this Mac (macOS only): the app's own commands for handing a scan's camera frames to the bundled solver, following it, and saving the splat through the system's save panel",
+  "windows": ["main"],
+  "platforms": ["macOS"],
+  "permissions": [
+    "allow-splat-solve-status",
+    "allow-splat-solve-begin",
+    "allow-splat-solve-frame",
+    "allow-splat-solve-run",
+    "allow-splat-solve-cancel",
+    "allow-splat-solve-output",
+    "allow-splat-solve-save",
+    "allow-splat-solve-discard"
+  ]
+}

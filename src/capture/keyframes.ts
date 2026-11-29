@@ -7,6 +7,18 @@
  * minIntervalMs).  Each frame is downscaled to maxLongEdgePx, encoded as
  * JPEG, and uploaded with its SLAM pose + camera intrinsics + timestamp —
  * the inputs a dense-reconstruction backend (photogrammetry / splats) needs.
+ * Opt-in and off by default (`depth`), the frame's depth map goes with it
+ * (./keyframe-depth.ts); a frame is sent without one rather than not sent.
+ *
+ * Where the runtime encodes its own keyframes (ARProvider.captureKeyframe: the
+ * native iOS app), the JPEG is uploaded as it comes, encoded once, and the meta
+ * also carries the frame's measured lens (fx, fy, cx, cy in the uploaded
+ * pixels), its exposure and its estimated motion blur. A frame blurred by more
+ * than `maxMotionBlurPx` is not sent at once: the move that asked for it stays
+ * unspent and the next poll takes another, until one is sharp enough or
+ * MOTION_BLUR_TRIES (or MOTION_BLUR_WAIT_MS) are used up, when the least
+ * blurred of them goes, so a dim room or an unsteady hand never stops the
+ * stream. Keyframes are also closer together there (DENSE_KEYFRAME_CADENCE).
  *
  * Mobile-budget guardrails:
  *   - bounded queue: capture is SKIPPED (not buffered) when uploads lag,
@@ -15,7 +27,9 @@
  *   - single upload in flight, retry with backoff, offline pause
  *   - streaming pauses while the page is hidden (battery)
  */
-import type { ARProvider, Pose } from '../ar/provider'
+import type { ARProvider, EncodedKeyframe, Pose, RawFrame } from '../ar/provider'
+import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
+import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 import { trackingIsUsable } from '../ar/tracking-quality.ts'
 import { epochOf } from '../ar/frame-epoch.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
@@ -23,8 +37,12 @@ import { apiUrl } from '../shared/api-base.ts'
 import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge } from './frame-image.ts'
+import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
+import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
 
 export interface KeyframeStreamerOptions {
+  // These three and pollIntervalMs default to DENSE_KEYFRAME_CADENCE, not to the values below, where the runtime
+  // encodes its own keyframes (the native iOS app). One given here wins over both.
   /** Min time between keyframes (default 1200 ms) */
   minIntervalMs?: number
   /** Translation that triggers a keyframe (default 0.30 m) */
@@ -40,6 +58,11 @@ export interface KeyframeStreamerOptions {
   /** Pose poll cadence (default 350 ms) */
   pollIntervalMs?: number
   /**
+   * The most estimated motion blur, in pixels of the JPEG, a keyframe is sent with at once (default
+   * MAX_MOTION_BLUR_PX). Only a runtime that estimates it (ARProvider.captureKeyframe) is gated.
+   */
+  maxMotionBlurPx?: number
+  /**
    * Whether capturing is held. While it is true no keyframe is taken: the re-anchor flow (src/ar/reanchor-flow.ts) holds
    * recording while it asks what to do about a frame shift, so the scan it ends has no frame from after the shift.
    * Default: never.
@@ -52,6 +75,11 @@ export interface KeyframeStreamerOptions {
    * Default: none.
    */
   runId?: () => string | null
+  /**
+   * Ask the provider for each keyframe's depth map and upload it with the frame, where the provider has one.
+   * Default: KEYFRAME_DEPTH_ENABLED (./keyframe-depth-feature.ts), false unless a build turns it on.
+   */
+  depth?: boolean
 }
 
 export interface StreamerStatus {
@@ -71,9 +99,58 @@ export interface StreamerStatus {
  */
 type StreamerState = 'idle' | 'starting' | 'active' | 'stopping'
 
+/**
+ * The spacing and rate where the runtime encodes its own keyframes (the native iOS app), against 0.30 m, 20° and one
+ * per 1.2 s elsewhere. A portrait ARKit frame is roughly 53° wide (computed, not measured here), so neighbours 10°
+ * apart keep about 80% overlap (20°: about 60%), and 0.15 m of sideways motion keeps 85% at 1 m. Nothing on the server
+ * runs per uploaded keyframe: the route writes the JPEG and its line. The detectors that take seconds a photo run on
+ * captures (`/infer`), and the panoptic job reads at most 64 frames of a session.
+ */
+export const DENSE_KEYFRAME_CADENCE = { minDistanceM: 0.15, minRotationDeg: 10, minIntervalMs: 450, pollIntervalMs: 250 } as const
+
+/**
+ * How many keyframes of a session are taken at the dense cadence; after them the standard spacing and rate apply again,
+ * so a long walk does not run into the server's 2000 frames a session. A 960 x 1280 JPEG at this quality is a few
+ * hundred kB (160 to 360 kB for clean photos through ImageIO, the iOS encoder; more with sensor noise), so 300 are of
+ * the order of 100 MB of the session's 2 GiB, and a link too slow for two a second skips frames (the 3-frame queue).
+ * pose-refine matches about 4,000 pairs of 300 (server/register/pair_list.ts, at most 20,000). 300 is also the frame
+ * cap of Splatelier's capture.
+ */
+export const DENSE_KEYFRAMES_PER_SESSION = 300
+
+/** The motion blur, pixels of the uploaded JPEG, above which a keyframe waits for a sharper one (Splatelier drops over about 3). */
+export const MAX_MOTION_BLUR_PX = 3
+/** The most frames taken for one move before the least blurred of them is sent. */
+export const MOTION_BLUR_TRIES = 4
+/** ...or the longest the wait lasts from its first blurred frame, in ms. */
+export const MOTION_BLUR_WAIT_MS = 1500
+
+/** One captured frame, encoded and ready to queue once the blur gate lets it through. Its index is given when it is queued. */
+interface TakenKeyframe {
+  blob: Blob
+  meta: Record<string, unknown>
+  depth?: EncodedKeyframeDepth
+  sessionId: string
+  motionBlurPx?: number
+}
+
+/** The JPEG of a frame and what is known of its picture. */
+interface Picture {
+  blob: Blob
+  width: number
+  height: number
+  sourceWidth: number
+  sourceHeight: number
+  lens?: CameraIntrinsics
+  exposure?: KeyframeExposure
+  motionBlurPx?: number
+}
+
 interface QueuedKeyframe {
   blob: Blob
   meta: Record<string, unknown>
+  /** The depth map of the same frame, when there is one to send. */
+  depth?: EncodedKeyframeDepth
   /** The session this frame was captured for. It is uploaded there and nowhere else. */
   sessionId: string
 }
@@ -101,8 +178,10 @@ const DEFAULTS: Required<KeyframeStreamerOptions> = {
   maxLongEdgePx: FRAME_JPEG_MAX_LONG_EDGE_PX,
   jpegQuality: FRAME_JPEG_QUALITY,
   pollIntervalMs: 350,
+  maxMotionBlurPx: MAX_MOTION_BLUR_PX,
   hold: () => false,
   runId: () => null,
+  depth: KEYFRAME_DEPTH_ENABLED,
 }
 
 const OFFLINE_RETRY_MS = 10_000
@@ -137,6 +216,10 @@ function scaleModeNow(provider: Pick<ARProvider, 'scaleMode'>): ScaleMode | unde
 
 export class KeyframeStreamer {
   private _opts: Required<KeyframeStreamerOptions>
+  /** The options the caller gave, which win over the dense cadence. */
+  private _given: KeyframeStreamerOptions
+  /** The least blurred frame of the move waiting for a sharp one, and since when. */
+  private _blurred: { best: TakenKeyframe; tries: number; since: number } | null = null
   private _state: StreamerState = 'idle'
   /** The start or stop in flight. Each transition queues behind the one before it. */
   private _transition: Promise<void> | null = null
@@ -184,6 +267,7 @@ export class KeyframeStreamer {
 
   constructor(provider: ARProvider, opts: KeyframeStreamerOptions = {}) {
     this.provider = provider
+    this._given = opts
     this._opts = { ...DEFAULTS, ...opts }
     document.addEventListener('visibilitychange', () => {
       this._hidden = document.visibilityState === 'hidden'
@@ -219,6 +303,7 @@ export class KeyframeStreamer {
   abandon(finalize?: FinalizeSessionPayload): Promise<void> {
     this._halted = true
     this._queue = []
+    this._blurred = null
     this._inflight?.abort()
     return this._serialize(async () => {
       await this._closeSession(finalize, false)
@@ -310,11 +395,14 @@ export class KeyframeStreamer {
     this._failed = 0
     this._lastPose = null
     this._lastKeyframeMs = 0
+    this._blurred = null
     this._state = 'active'
     // Clear the old handle before it is overwritten. Overwriting it alone left
     // its interval polling after stop().
     if (this._pollHandle !== null) clearInterval(this._pollHandle)
-    this._pollHandle = setInterval(() => void this._tick(), this._opts.pollIntervalMs)
+    const pollMs = this._given.pollIntervalMs ??
+      (this.provider.captureKeyframe ? DENSE_KEYFRAME_CADENCE.pollIntervalMs : this._opts.pollIntervalMs)
+    this._pollHandle = setInterval(() => void this._tick(), pollMs)
     this._emit()
     this._callListener('onSessionId', () => this.onSessionId?.(sessionId))
     console.log(`[keyframes] streaming to ${sessionId}`)
@@ -339,7 +427,9 @@ export class KeyframeStreamer {
     }
     // Whatever did not drain belongs to the session being closed. It is dropped
     // here, not uploaded into the next session under an index that session also uses.
+    // So is a frame still waiting for a sharper one.
     this._queue = []
+    this._blurred = null
 
     const sessionId = this._sessionId
     this._sessionId = null
@@ -372,16 +462,26 @@ export class KeyframeStreamer {
   // ── Keyframe trigger ────────────────────────────────────────────────────────
 
   private async _tick(): Promise<void> {
-    if (this._state !== 'active' || this._capturing || this._hidden || this._halted || this._opts.hold()) return
+    if (this._state !== 'active' || this._capturing || this._hidden || this._halted) return
+    // A held recording takes no frame, and one waiting for a sharper frame belongs to the stretch before the hold.
+    if (this._opts.hold()) {
+      this._blurred = null
+      return
+    }
     // isTracking() latches on the first pose, so on its own it cannot say that
     // tracking has degraded. The runtime's live status can. It fails open for
     // UNKNOWN, which WebXR reports until its first frame.
     if (!this.provider.isTracking() || !trackingIsUsable(this.provider.trackingStatus())) return
-    if (performance.now() - this._lastKeyframeMs < this._opts.minIntervalMs) return
+    const cadence = this._cadence()
+    if (performance.now() - this._lastKeyframeMs < cadence.minIntervalMs) return
     if (Date.now() < this._offlineUntil) return
 
     const pose = this.provider.getPose()
-    if (this._lastPose && !this._exceedsDelta(this._lastPose, pose)) return
+    if (this._lastPose && !this._exceedsDelta(this._lastPose, pose, cadence)) {
+      // The move that was waiting for a sharp frame was undone.
+      this._blurred = null
+      return
+    }
 
     // Backpressure: skip the keyframe entirely when uploads are behind.
     if (this._queue.length >= this._opts.maxQueue) {
@@ -393,13 +493,23 @@ export class KeyframeStreamer {
     const sessionId = this._sessionId
     if (!sessionId) return
     this._capturing = true
-    this._lastKeyframeMs = performance.now()
+    const before = { ms: this._lastKeyframeMs, pose: this._lastPose }
+    const startedAt = performance.now()
+    this._lastKeyframeMs = startedAt
     this._lastPose = pose
     try {
-      const kf = await this._captureKeyframe(sessionId)
+      const taken = await this._captureKeyframe(sessionId)
       // The session may have closed, or been replaced, while the frame was encoding. Or consent may have been withdrawn.
       if (this._state !== 'active' || this._sessionId !== sessionId || this._halted) return
-      this._queue.push(kf)
+      const send = this._gateMotionBlur(taken, startedAt)
+      if (!send) {
+        // Not sent, and the move is not spent: the next poll takes another.
+        this._lastKeyframeMs = before.ms
+        this._lastPose = before.pose
+        return
+      }
+      const { blob, meta, depth } = send
+      this._queue.push({ blob, meta: { index: this._index++, ...meta }, sessionId, ...(depth ? { depth } : {}) })
       this._emit()
       void this._pump()
     } catch (e) {
@@ -409,22 +519,70 @@ export class KeyframeStreamer {
     }
   }
 
-  private _exceedsDelta(a: Pose, b: Pose): boolean {
+  /**
+   * The spacing and rate in force: the dense cadence for a session's first DENSE_KEYFRAMES_PER_SESSION frames where
+   * the runtime encodes its own keyframes, otherwise the standard one. An option the caller gave wins.
+   */
+  private _cadence(): { minDistanceM: number; minRotationDeg: number; minIntervalMs: number } {
+    const dense = this.provider.captureKeyframe !== undefined && this._index < DENSE_KEYFRAMES_PER_SESSION
+    const base = dense ? DENSE_KEYFRAME_CADENCE : this._opts
+    return {
+      minDistanceM: this._given.minDistanceM ?? base.minDistanceM,
+      minRotationDeg: this._given.minRotationDeg ?? base.minRotationDeg,
+      minIntervalMs: this._given.minIntervalMs ?? base.minIntervalMs,
+    }
+  }
+
+  /**
+   * What to send of `taken`, or null to wait for a sharper frame. A frame with no blur estimate, or one within the
+   * limit, goes at once. A blurred one is waited out: the least blurred of the move's tries goes once there have been
+   * MOTION_BLUR_TRIES of them or MOTION_BLUR_WAIT_MS since the first.
+   */
+  private _gateMotionBlur(taken: TakenKeyframe, now: number): TakenKeyframe | null {
+    const blur = taken.motionBlurPx
+    if (blur === undefined || blur <= this._opts.maxMotionBlurPx) {
+      this._blurred = null
+      return taken
+    }
+    // A wait left from long ago (the queue was full, or tracking lost) starts afresh, so an old frame is not sent.
+    const wait = this._blurred && now - this._blurred.since < 2 * MOTION_BLUR_WAIT_MS ? this._blurred : null
+    const best = wait && wait.best.motionBlurPx! <= blur ? wait.best : taken
+    const tries = (wait?.tries ?? 0) + 1
+    const since = wait?.since ?? now
+    if (tries < MOTION_BLUR_TRIES && now - since < MOTION_BLUR_WAIT_MS) {
+      this._blurred = { best, tries, since }
+      return null
+    }
+    this._blurred = null
+    console.log(`[keyframes] no sharp frame in ${tries} tries; sending one with ${best.motionBlurPx!.toFixed(1)} px of motion blur`)
+    return best
+  }
+
+  private _exceedsDelta(a: Pose, b: Pose, cadence: { minDistanceM: number; minRotationDeg: number }): boolean {
     const dx = b.position.x - a.position.x
     const dy = b.position.y - a.position.y
     const dz = b.position.z - a.position.z
-    if (Math.sqrt(dx * dx + dy * dy + dz * dz) >= this._opts.minDistanceM) return true
+    if (Math.sqrt(dx * dx + dy * dy + dz * dz) >= cadence.minDistanceM) return true
 
     // The full turn between the two orientations (src/shared/pose-math.ts): the same angle the old 2·acos(|q1·q2|)
     // gave for unit quaternions, without its loss of precision near zero or its 90 degrees for a zero quaternion.
-    return rotationAngleDeg(a.rotation, b.rotation) >= this._opts.minRotationDeg
+    return rotationAngleDeg(a.rotation, b.rotation) >= cadence.minRotationDeg
   }
 
   // ── Capture + encode ────────────────────────────────────────────────────────
 
-  private async _captureKeyframe(sessionId: string): Promise<QueuedKeyframe> {
-    const frame = await this.provider.captureFrame()
-    const { pixels, width, height, pose, timestamp } = frame
+  private async _captureKeyframe(sessionId: string): Promise<TakenKeyframe> {
+    const encoder = this.provider.captureKeyframe
+    const frame: RawFrame | EncodedKeyframe = encoder
+      ? await encoder.call(this.provider, {
+        maxLongEdgePx: this._opts.maxLongEdgePx,
+        quality: this._opts.jpegQuality,
+        depth: this._opts.depth,
+      })
+      : this._opts.depth
+        ? await this.provider.captureFrame(undefined, { depth: true })
+        : await this.provider.captureFrame()
+    const { pose, timestamp } = frame
     // The epoch the provider stamped on the frame with its pose, not the one it is in by
     // the time the JPEG has been encoded: a discontinuity in between would otherwise label
     // a frame from the old coordinate frame with the new one. Read before any await.
@@ -436,17 +594,40 @@ export class KeyframeStreamer {
     // And so is the unit the pose is in, which 8th Wall's absolute scale changes while tracking settles.
     const scaleMode = scaleModeNow(this.provider)
 
-    // The size the JPEG is encoded at, which the intrinsics below describe.
-    const { width: w, height: h } = fitLongEdge(width, height, this._opts.maxLongEdgePx)
+    const picture: Picture = 'jpeg' in frame
+      ? {
+        blob: new Blob([frame.jpeg as unknown as BlobPart], { type: 'image/jpeg' }),
+        width: frame.width,
+        height: frame.height,
+        sourceWidth: frame.sourceWidth,
+        sourceHeight: frame.sourceHeight,
+        lens: frame.intrinsics,
+        exposure: frame.exposure,
+        motionBlurPx: frame.motionBlurPx,
+      }
+      : {
+        // The size the JPEG is encoded at, which the intrinsics below describe.
+        ...fitLongEdge(frame.width, frame.height, this._opts.maxLongEdgePx),
+        sourceWidth: frame.width,
+        sourceHeight: frame.height,
+        // The one frame encoder (./frame-image.ts), in one pass: a keyframe is never re-encoded smaller.
+        blob: await encodeFrameJpeg(frame.pixels, frame.width, frame.height, {
+          maxLongEdgePx: this._opts.maxLongEdgePx,
+          quality: this._opts.jpegQuality,
+        }),
+      }
+    const { width: w, height: h, lens, exposure, motionBlurPx } = picture
 
-    // The one frame encoder (./frame-image.ts), in one pass: a keyframe is never re-encoded smaller.
-    const blob = await encodeFrameJpeg(pixels, width, height, {
-      maxLongEdgePx: this._opts.maxLongEdgePx,
-      quality: this._opts.jpegQuality,
-    })
+    let depth: EncodedKeyframeDepth | undefined
+    if (this._opts.depth && frame.depth) {
+      try {
+        depth = await encodeKeyframeDepth(frame.depth, { width: w, height: h })
+      } catch (e) {
+        console.warn('[keyframes] depth not sent with this frame:', e)
+      }
+    }
 
     const meta = {
-      index: this._index++,
       timestamp,
       capturedAt: Date.now(),
       pose,
@@ -465,11 +646,22 @@ export class KeyframeStreamer {
         aspect: this.provider.getCameraAspect(),
         width: w,
         height: h,
-        sourceWidth: width,
-        sourceHeight: height,
+        sourceWidth: picture.sourceWidth,
+        sourceHeight: picture.sourceHeight,
+        // The runtime's own lens for this frame, in the uploaded pixels. `perFrame`: a phone refocuses as it walks, so
+        // it moves a little from frame to frame (server/colmap/pose_refine.ts reads it).
+        ...(lens ? { fx: lens.fx, fy: lens.fy, cx: lens.cx, cy: lens.cy, perFrame: true } : {}),
       },
+      ...(exposure ? { exposure } : {}),
+      ...(motionBlurPx !== undefined ? { motionBlurPx } : {}),
     }
-    return { blob, meta, sessionId }
+    return {
+      blob: picture.blob,
+      meta,
+      sessionId,
+      ...(depth ? { depth } : {}),
+      ...(motionBlurPx !== undefined ? { motionBlurPx } : {}),
+    }
   }
 
   // ── Upload worker (single in-flight) ────────────────────────────────────────
@@ -517,6 +709,10 @@ export class KeyframeStreamer {
         const form = new FormData()
         form.append('image', kf.blob, `kf-${kf.meta['index']}.jpg`)
         form.append('meta', JSON.stringify(kf.meta))
+        if (kf.depth) {
+          form.append('depth', kf.depth.blob, `kf-${kf.meta['index']}.depth`)
+          form.append('depthMeta', JSON.stringify(kf.depth.meta))
+        }
         const resp = await fetch(apiUrl(`/sessions/${kf.sessionId}/keyframes`), {
           method: 'POST',
           body: form,
@@ -530,6 +726,15 @@ export class KeyframeStreamer {
         // skips the retry loop: re-POSTing only queues another copy.
         if (isQueuedOffline(resp)) return false
         if (resp.ok) return true
+        // Too large with its depth: the whole request may be past the server's per-keyframe cap
+        // (UPLOAD_MAX_FRAME_BYTES), so the colour frame goes again at once, alone. That is not one of the
+        // attempts, so a 413 on the last of them still sends it. It happens once: the depth is gone.
+        if (resp.status === 413 && kf.depth) {
+          console.warn('[keyframes] the server refused the frame with its depth as too large; sending it without')
+          delete kf.depth
+          attempt--
+          continue
+        }
         if (!keyframeUploadRetryable(resp.status)) return false
       } catch { /* network error or timeout — retry */ } finally {
         clearTimeout(timeout)

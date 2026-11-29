@@ -34,13 +34,19 @@
  *   - `fl_x`/`fl_y` are derived per-frame from the recorded `fovYDeg`
  *     (or `fx`/`fy` when the client supplied them) scaled to the real pixels.
  *
- * The module is pure and Node-runnable so it can be unit-tested without spawning
- * Brush. It does no network I/O.
+ * The module is Node-runnable so it can be unit-tested without spawning Brush.
+ * It does no network I/O.
+ *
+ * `SPLAT_TRAIN_MIN_SHARPNESS` (off by default) leaves blurred live-captured
+ * keyframes out of the dataset: splat_frame_selection.ts.
  */
 
 import { resolve } from 'node:path'
 import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
+import type { SplatBlurFilterRecord } from '../../src/world/types.ts'
+import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
+import { blurFilterSettings, filterSessionFrames } from './splat_frame_selection.ts'
 
 export interface KeyframeRecord {
   index?: number
@@ -61,13 +67,24 @@ export interface KeyframeRecord {
     fy?: number
     cx?: number
     cy?: number
+    /** True when fx, fy, cx and cy are this frame's own and move with the camera's focus (the iOS app). */
+    perFrame?: boolean
   } | null
+  /** What the picture was taken with and its estimated motion blur, from a runtime that measures them (the iOS app). */
+  exposure?: KeyframeExposure
+  motionBlurPx?: number
   /**
    * The unit the pose is in, as the scale mode of the runtime that posed it (src/world/scale-mode.ts), which the scanner
    * stamps on each frame (src/capture/keyframes.ts). Whatever the client sent: read it through `asScaleMode`. Absent on a
    * frame from before the stamp, and from a client that sends none (a photo or video ingest, the Quest app).
    */
   scaleMode?: unknown
+  /**
+   * The stretch of tracking the pose is in, and the AR run it was taken in, as the scanner stamps them
+   * (src/capture/keyframes.ts). Frames that differ in either are not in one coordinate frame.
+   */
+  epoch?: unknown
+  arRunId?: unknown
 }
 
 export interface NerfstudioFrame {
@@ -144,6 +161,29 @@ export interface BuildDatasetOptions {
    * does not change a single intrinsic.
    */
   cameraModel?: NerfstudioCameraModel
+  /**
+   * Leave out keyframes whose sharpness (variance of the Laplacian) is under
+   * this, as far as coverage and `minFrames` allow. Falls back to env
+   * SPLAT_TRAIN_MIN_SHARPNESS; unset or 0 means every frame is used.
+   */
+  minSharpness?: number
+  /** The sharpness filter's frame floor. Falls back to env SPLAT_TRAIN_MIN_FRAMES, then 30. */
+  minFrames?: number
+  /**
+   * Refined poses to use in place of the recorded ones, for the frames they cover (`loadRefinedPoses`,
+   * server/colmap/pose_refine.ts). Absent, the default, trains on the recorded poses.
+   */
+  refinedPoses?: RefinedDatasetPoses
+}
+
+/** Poses refined with COLMAP and brought back into the capture's own frame, so they mix with recorded ones. */
+export interface RefinedDatasetPoses {
+  /** Row-major 4×4 camera-to-world (OpenGL), by keyframe file. */
+  poses: ReadonlyMap<string, number[][]>
+  /** The lens they were solved with, when it is not the recorded one. Used for frames of its size. */
+  camera: { fx: number; fy: number; cx: number; cy: number; width: number; height: number } | null
+  /** The cloud triangulated with them, in the same frame, or null. */
+  seedCloudPath: string | null
 }
 
 export interface BuildDatasetResult {
@@ -155,6 +195,8 @@ export interface BuildDatasetResult {
   seedPlyPath?: string
   /** Frames that were dropped because the image was missing or unreadable. */
   droppedFrames: number
+  /** What the sharpness filter did. Absent when it is off. Its drops are not in `droppedFrames`. */
+  blurFilter?: SplatBlurFilterRecord
   /**
    * Where the poses in `transforms.json` came from, split by kind.
    *
@@ -170,6 +212,8 @@ export interface BuildDatasetResult {
    * `fromSolver === 0` makes the whole frame metric.
    */
   posedFrames: { fromCapture: number; fromSolver: number }
+  /** Of the `fromCapture` frames, those given a refined pose ({@link BuildDatasetOptions.refinedPoses}). They are in the capture's frame. */
+  refinedFrames: number
 }
 
 const KEYFRAME_FILE_RE = /^kf-\d{5}\.jpg$/
@@ -229,11 +273,12 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // it applies whether a given frame's pose came from capture or from the
   // solver. Null on any session solved before colmap-poses emitted it.
   const solvedCamera = await readSolvedCamera(sessionDir)
-  const frames: NerfstudioFrame[] = []
+  // Refined poses bring their own lens (or hold the recorded one), so the `colmap-poses` lens is not mixed in with them.
+  const refined = opts.refinedPoses
+  // `viewPose` is the pose before refinement, which is what the sharpness filter groups views by.
+  let posed: Array<{ file: string; fromSolver: boolean; refined: boolean; viewPose: number[][]; frame: NerfstudioFrame }> = []
   let dropped = 0
   let droppedNoPose = 0
-  let fromCapture = 0
-  let fromSolver = 0
   for (const rec of records) {
     const file = rec.file
     if (!file || !KEYFRAME_FILE_RE.test(file)) {
@@ -243,7 +288,9 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
 
     let transform: number[][]
     let poseFromSolver = false
+    let better: number[][] | undefined
     if (recordHasPose(rec)) {
+      better = refined?.poses.get(file)
       transform = poseToMatrix(rec.pose ?? {})
     } else {
       if (solvedPoses === undefined) solvedPoses = await readSolvedPoses(sessionDir)
@@ -282,27 +329,34 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     // no producer until colmap-poses started emitting a `camera` block. Spread
     // second so the solved values win, and keep the record's own width/height
     // out of the way by taking the solver's, which is what its cx/cy are in.
+    const lens = refined
+      ? (refined.camera && refined.camera.width === w && refined.camera.height === h ? refined.camera : null)
+      : solvedCamera
     const intr = deriveIntrinsics(
-      solvedCamera ? { ...(rec.intrinsics ?? {}), ...solvedCamera } : (rec.intrinsics ?? {}),
+      lens ? { ...(rec.intrinsics ?? {}), ...lens } : (rec.intrinsics ?? {}),
       w,
       h,
     )
 
-    if (poseFromSolver) fromSolver++
-    else fromCapture++
-    frames.push({
-      file_path: `images/${file}`,
-      transform_matrix: transform,
-      fl_x: intr.flX,
-      fl_y: intr.flY,
-      cx: intr.cx,
-      cy: intr.cy,
-      w,
-      h,
+    posed.push({
+      file,
+      fromSolver: poseFromSolver,
+      refined: better !== undefined,
+      viewPose: transform,
+      frame: {
+        file_path: `images/${file}`,
+        transform_matrix: better ?? transform,
+        fl_x: intr.flX,
+        fl_y: intr.flY,
+        cx: intr.cx,
+        cy: intr.cy,
+        w,
+        h,
+      },
     })
   }
 
-  if (frames.length === 0) {
+  if (posed.length === 0) {
     if (droppedNoPose > 0) {
       throw new Error(
         'no camera poses: keyframe records carry no pose, and neither ' +
@@ -314,18 +368,52 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     throw new Error('no usable keyframes (all images missing/unreadable)')
   }
 
+  // Opt-in sharpness filter, over the frames that are otherwise usable. It
+  // never empties the dataset, so the checks above still hold after it.
+  // It runs on the poses before refinement, so asking for refined poses changes
+  // where the kept frames stand and never which frames are kept: a frame left
+  // out as blurred stays out, refined pose or not.
+  let blurFilter: SplatBlurFilterRecord | undefined
+  const settings = blurFilterSettings(opts)
+  if (settings) {
+    const filtered = await filterSessionFrames(
+      sessionDir,
+      posed.map((p) => ({ file: p.file, transform: p.viewPose })),
+      settings,
+    )
+    blurFilter = filtered.record
+    const leftOut = posed.filter((_, i) => !filtered.keep[i])
+    posed = posed.filter((_, i) => filtered.keep[i])
+    // Take the dropped images out of images/ too, so the directory holds what
+    // transforms.json names. Two records can share a file: keep it if either does.
+    const used = new Set(posed.map((p) => p.file))
+    for (const { file } of leftOut) {
+      if (!used.has(file)) await fs.rm(`${imagesDir}/${file}`, { force: true })
+    }
+  }
+  const frames = posed.map((p) => p.frame)
+  const fromSolver = posed.filter((p) => p.fromSolver).length
+  const fromCapture = posed.length - fromSolver
+  // Counted after the filter: these are dataset frames.
+  const refinedFrames = posed.filter((p) => p.refined).length
+
   // Seed the splat init from whichever solver produced a sparse cloud —
   // Brush's PLY importer accepts a plain xyz(+rgb) cloud as SfM init. Ordered
   // to match POSE_SOURCES so the cloud comes from the same solver as the poses
   // it is expressed in: mixing a COLMAP cloud with LingBot poses (or vice
   // versa) would seed the splat in a different world frame than the cameras.
+  // With refined poses in use, the one cloud in their frame is the one triangulated with them: the solver clouds below
+  // are in their solvers' own frames.
   let seedPlyPath: string | undefined
-  for (const cloud of SEED_CLOUDS) {
+  const clouds = refinedFrames > 0
+    ? (refined?.seedCloudPath ? [refined.seedCloudPath] : [])
+    : SEED_CLOUDS.map((cloud) => `${sessionDir}/${cloud}`)
+  for (const cloud of clouds) {
     // A LingBot cloud its own run judged collapsed is not a seed (F33). The
     // file is still on disk, so the verdict has to be honoured here.
-    if (cloud === 'lingbot-map.point-cloud.ply' && (await lingBotCloudCollapsed(sessionDir))) continue
+    if (cloud.endsWith('/lingbot-map.point-cloud.ply') && (await lingBotCloudCollapsed(sessionDir))) continue
     try {
-      const plyBytes = await readBytes(`${sessionDir}/${cloud}`)
+      const plyBytes = await readBytes(cloud)
       seedPlyPath = `${datasetDir}/sparse_pc.ply`
       await fs.writeFile(seedPlyPath, plyBytes)
       break
@@ -357,7 +445,9 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     frameCount: frames.length,
     seedPlyPath,
     droppedFrames: dropped,
+    ...(blurFilter ? { blurFilter } : {}),
     posedFrames: { fromCapture, fromSolver },
+    refinedFrames,
   }
 }
 

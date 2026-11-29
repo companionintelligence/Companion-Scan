@@ -30,6 +30,8 @@ export interface FakePlugin extends ScanARPlugin {
   started: number
   stopped: number
   captures: number
+  /** The options of each captureFrame call, in order. */
+  captureOptions: Array<{ depth: boolean }>
   hitCalls: Array<{ x: number; y: number }>
   nextFrame: () => Promise<NativeFrame>
   nextHit: NativeHitSample
@@ -57,6 +59,7 @@ export function fakePlugin(): FakePlugin {
     started: 0,
     stopped: 0,
     captures: 0,
+    captureOptions: [],
     hitCalls: [],
     startFails: null,
     startOptions: [],
@@ -88,7 +91,8 @@ export function fakePlugin(): FakePlugin {
     async stop() {
       plugin.stopped += 1
     },
-    async captureFrame() {
+    async captureFrame(options: { depth: boolean }) {
+      plugin.captureOptions.push(options)
       plugin.captures += 1
       return plugin.nextFrame()
     },

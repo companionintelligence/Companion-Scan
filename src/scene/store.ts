@@ -31,9 +31,11 @@
  * every view and export that would put it under this page's calibration.
  */
 import type { WorldDetection } from '../spatial/resolver'
+import type { ObjectFactsPatch } from '../world/types'
 // Explicit .ts extension so Node's ESM loader can resolve this when detection_store.test.ts
 // imports the store directly — the same reason src/shared/test-homes.ts:10 carries one.
 import { SCAN_DB_NAME } from '../shared/storage-keys.ts'
+import { applyFactsPatch, cleanFactsPatch, isFactsEmpty } from '../shared/object-facts.ts'
 import { isServerSessionId, newLocalSessionId } from '../shared/session-id.ts'
 import { newArRunId } from '../shared/ar-run-id.ts'
 import { quotaStatus as sharedQuotaStatus } from '../shared/storage-quota.ts'
@@ -85,6 +87,60 @@ function stableDetectionKey(det: Pick<WorldDetection, 'label' | 'worldPos'>): st
   return `${det.label}-${det.worldPos.x.toFixed(2)}-${det.worldPos.y.toFixed(2)}-${det.worldPos.z.toFixed(2)}`
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
+}
+
+/** A person's edit to one detection: the scanner's edit form (src/ui/detection-edit-form.ts) builds it. */
+export interface DetectionEdit {
+  label?: string
+  description?: string
+  /** Each value sets that fact, `null` clears it; keys left out are untouched (EditPatch.facts' shape). */
+  facts?: ObjectFactsPatch
+}
+
+/**
+ * `det` with a person's edit applied, or null when the facts in it fail the validation the server applies to the
+ * same field (cleanFactsPatch). What a person changes is marked theirs, so no later capture replaces it
+ * (mergeDetections in src/spatial/resolver.ts):
+ *
+ *  - a new label sets `labelSource: 'user'`. The vision model's label is kept as `aiLabel` (the first relabel of a
+ *    detection the model made records it), which is what later captures are matched by. An empty label is no change;
+ *  - a new description sets `descriptionSource: 'user'`;
+ *  - each fact in `facts` is set with the source 'user', and each `null` removes the fact and its source.
+ *
+ * A field the edit leaves out, or gives its current value, is left as it was, source and all.
+ */
+export function editedDetection<T extends WorldDetection>(det: T, edit: DetectionEdit): T | null {
+  const next: T = { ...det }
+  if (typeof edit.label === 'string') {
+    const label = edit.label.trim()
+    if (label !== '' && label !== det.label) {
+      if (next.aiLabel === undefined && (det.origin ?? 'vision') === 'vision' && det.labelSource !== 'user') next.aiLabel = det.label
+      next.label = label
+      next.labelSource = 'user'
+    }
+  }
+  if (typeof edit.description === 'string' && edit.description !== det.description) {
+    next.description = edit.description
+    next.descriptionSource = 'user'
+  }
+  if (edit.facts !== undefined) {
+    const { patch, problem } = cleanFactsPatch(edit.facts)
+    if (problem) {
+      console.warn(`[store] edit refused: ${problem}`)
+      return null
+    }
+    if (patch) {
+      const applied = applyFactsPatch({ facts: det.facts ?? {}, sources: det.factSources ?? {} }, patch)
+      if (isFactsEmpty(applied.facts)) {
+        delete next.facts
+        delete next.factSources
+      } else {
+        next.facts = applied.facts
+        next.factSources = applied.sources
+      }
+    }
+  }
+  return next
 }
 
 /**
@@ -270,6 +326,8 @@ export class DetectionStore {
   private _selected: Set<string> = new Set()
   private _captures: Map<string, CaptureRecord> = new Map()
   private listeners: Set<ChangeListener> = new Set()
+  /** Told of each detection a person deleted (removeDetection). See onDetectionRemoved. */
+  private readonly removedListeners = new Set<(key: string, det: StoredDetection) => void>()
   private db: IDBDatabase | null = null
   /** Fixed at construction. A read-only store writes nothing: see the constructor. */
   private readonly readOnly: boolean
@@ -507,6 +565,11 @@ export class DetectionStore {
     return this._detections
   }
 
+  /** The one detection under `key` in the live record, of whichever run, or undefined. */
+  getDetection(key: string): StoredDetection | undefined {
+    return this._detections.get(key)
+  }
+
   get selected(): Set<string> {
     return this._selected
   }
@@ -686,14 +749,101 @@ export class DetectionStore {
     return this._detections.get(slot)?.arRunId === runId ? slot : key
   }
 
-  /** Patch an existing detection's mutable fields (label, description). Resolves false when refused. */
-  async updateDetection(key: string, patch: Partial<Pick<StoredDetection, 'label' | 'description'>>): Promise<boolean> {
+  /**
+   * A person's edit to one detection: its label, its description and its facts (see editedDetection for what each
+   * records). Resolves false when refused: a read-only or superseded store, no such key, or facts that fail validation.
+   */
+  async updateDetection(key: string, patch: DetectionEdit): Promise<boolean> {
     if (!this.writable) return false
     const det = this._detections.get(key)
     if (!det) return false
-    this._detections.set(key, { ...det, ...patch })
+    const next = editedDetection(det, patch)
+    if (!next) return false
+    this._detections.set(key, next)
     this.notify()
     return this.persist()
+  }
+
+  /**
+   * Add one detection that no capture's merge produced: a tag a person placed by hand, or an object the runtime's scene
+   * knows (src/scene/scene-objects.ts). It goes into this run's frame like a capture's (stamped with the run), under the
+   * run's slot for `key` (see upsert), with `thumbnailDataUrl` when there is one. Starts a session when none is live,
+   * as a capture does. Resolves the key it is stored under, or false when refused: a read-only or superseded store, an
+   * empty key, or a save that was refused.
+   */
+  async addDetection(key: string, det: WorldDetection, thumbnailDataUrl?: string): Promise<string | false> {
+    if (!this.writable || !key) return false
+    if (!this.ensureLiveSession()) return false
+    const run = this._arRunId
+    const target = run === null ? key : this.slotFor(key, run)
+    this._detections.set(target, {
+      ...det,
+      ...(run !== null ? { arRunId: run } : {}),
+      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
+    })
+    this.notify()
+    return (await this.persist()) ? target : false
+  }
+
+  /**
+   * Delete one detection a person chose to delete, and its key from the capture records that name it: those of the
+   * live session taken in the detection's run (a key names a detection only inside its run, CaptureRecord.detectionKeys).
+   * The capture records and their frames stay. The detection's removal listeners hear of it (onDetectionRemoved); a Clear
+   * or an erase is not a removal of one detection and tells them nothing. Resolves false when refused (a read-only or
+   * superseded store) or when no detection is under `key`.
+   */
+  async removeDetection(key: string): Promise<boolean> {
+    return this.deleteDetection(key, true)
+  }
+
+  /**
+   * Delete one detection a room setup made redundant: a record of the scene's own, which no person edited, of an object
+   * the setup took away or gave to another record (src/scene/scene-objects.ts). As removeDetection, except that no
+   * removal listener hears of it, because no person deleted it. Resolves false when refused or when no detection is under
+   * `key`.
+   */
+  async dropDetection(key: string): Promise<boolean> {
+    return this.deleteDetection(key, false)
+  }
+
+  private async deleteDetection(key: string, byPerson: boolean): Promise<boolean> {
+    if (!this.writable) return false
+    const det = this._detections.get(key)
+    if (!det) return false
+    this._detections.delete(key)
+    this._selected.delete(key)
+    const named: Array<{ record: CaptureRecord; before: string[] }> = []
+    for (const record of this._captures.values()) {
+      if (record.sessionId !== this._sessionId || record.arRunId !== det.arRunId) continue
+      if (!record.detectionKeys.includes(key)) continue
+      named.push({ record, before: record.detectionKeys })
+      record.detectionKeys = record.detectionKeys.filter((k) => k !== key)
+    }
+    for (const listener of byPerson ? [...this.removedListeners] : []) {
+      try {
+        listener(key, det)
+      } catch (err) {
+        console.warn('[store] a listener failed after a detection was removed:', err)
+      }
+    }
+    this.notify()
+    const saved = await this.persist()
+    for (const { record, before } of named) {
+      // A capture row another tab owns is not written over: that record keeps naming the key, as the row does.
+      if (!(await this.persistCapture(record))) record.detectionKeys = before
+    }
+    return saved
+  }
+
+  /**
+   * Call `listener` with the key and the detection each time removeDetection deletes one (a person's Delete). Returns
+   * the function that stops it. The scene's objects use it, so one a person deleted is not added back.
+   */
+  onDetectionRemoved(listener: (key: string, det: StoredDetection) => void): () => void {
+    this.removedListeners.add(listener)
+    return () => {
+      this.removedListeners.delete(listener)
+    }
   }
 
   /** Toggle visual selection for a detection key */

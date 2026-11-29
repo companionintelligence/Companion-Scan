@@ -5,11 +5,22 @@
  * and nothing can be pressed. This panel is drawn in the session itself, world-locked in front of where it began. It
  * shows the scanner's own status and offers its own controls, and a controller's trigger or a hand's pinch (WebXR's
  * `select`) on a button presses the matching control on the page: `#stream-btn` to start or stop the scan,
- * `#capture-btn` to capture, and the keyframe consent dialog's own answers when that question is open. So consent, busy
- * guards and streaming stay exactly the scanner's (ADR 0001); the panel adds no path of its own. It reads the consent
- * question's words from the open dialog itself, so it shows what the page would, and imports none of the consent
- * modules, which only `main.ts` may (tests/unit/node/wp-15b-keyframe-controller.test.ts). A squeeze brings the card
- * back in front.
+ * `#capture-btn` to capture, `#panel-export-glb-btn` to export, and the keyframe consent dialog's own answers when that
+ * question is open. So consent, busy guards, streaming and the export stay exactly the scanner's (ADR 0001); the panel
+ * adds no path of its own for them. A control it presses is marked as pressed from the headset while its click runs
+ * (pressedByXrPanel), so the export does not stop at a confirm() the page cannot show inside the session. It reads the
+ * consent question's words from the open dialog itself, so it shows what the page would, and imports none of the
+ * consent modules, which only `main.ts` may (tests/unit/node/wp-15b-keyframe-controller.test.ts). A squeeze brings the
+ * card back in front.
+ *
+ * With the room the headset knows (the provider's `sceneGraph`, ./xr-scene.ts) it also:
+ *  - counts its planes, meshes and objects, and says whether the camera is recording;
+ *  - offers Set up room while the runtime can run its room setup, and calls `startRoomSetup()` on the press (the only
+ *    way it is ever started: never on its own);
+ *  - offers Add tag: the card then names a label from the headset editor's short list (LABEL_CHOICES, which Previous,
+ *    Next and a thumbstick flick cycle), a dot shows where the pointer ray meets the room, and a trigger or a pinch aimed
+ *    at the room places that label there. The panel only says so (`dispatchAddManualTag`, src/shared/scan-events.ts);
+ *    src/main.ts adds the tag to the scan, as it adds one the page's own Add tag places.
  *
  * It shows when the session was granted no `dom-overlay`; `?xrpanel=on` or `?xrpanel=off` overrides that. Under `?mock=`
  * its state is on `window.__xrSessionPanel` for the Playwright spec (tests/mock-webxr-session-panel.spec.ts).
@@ -17,16 +28,23 @@
 import * as THREE from 'three'
 import {
   buttonAt,
+  cameraLine,
   PANEL_PX,
   PANEL_SIZE_M,
   panelButtons,
   panelLines,
   panelPlacement,
   panelPointToWorld,
+  panelTextArea,
   rayPanelHit,
 } from './xr-panel-layout.ts'
-import type { PanelAction, PanelButton, PanelPlacement, PanelState } from './xr-panel-layout.ts'
+import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelScene, PanelState } from './xr-panel-layout.ts'
+import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
+import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
+import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
+import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
+import { LABEL_CHOICES, cycleLabel, thumbstickStep, type StickLatch } from '../viewer/xr-world-model.ts'
 
 /** Whether a session gets the panel: no `dom-overlay`, unless the address says otherwise. */
 export function shouldShowSessionPanel(session: Pick<XRSession, 'domOverlayState'>, search: string): boolean {
@@ -36,24 +54,52 @@ export function shouldShowSessionPanel(session: Pick<XRSession, 'domOverlayState
   return !session.domOverlayState
 }
 
-/** The page element each action presses. */
-const ACTION_TARGET: Record<PanelAction, string> = {
+/** The page element each page action presses. The other actions are the panel's own. */
+const ACTION_TARGET: Partial<Record<PanelAction, string>> = {
   'toggle-scan': 'stream-btn',
   capture: 'capture-btn',
   'consent-allow': 'keyframe-consent-allow',
   'consent-decline': 'keyframe-consent-decline',
+  export: 'panel-export-glb-btn',
+}
+
+/**
+ * The mark (`data-xr-panel-press`) a page control carries while the panel presses it: from just before its click() to
+ * just after, so every click handler sees it until its first await. The press was made inside the immersive session,
+ * where the page is not shown, so a handler must not ask a question the page draws itself: a `window.confirm()` can be
+ * neither seen nor answered there (the export's low-quality question in src/main.ts).
+ */
+const PANEL_PRESS_KEY = 'xrPanelPress'
+
+/** Whether `control` is being pressed by the headset panel now, read inside one of its click handlers. */
+export function pressedByXrPanel(control: Element | null | undefined): boolean {
+  return (control as HTMLElement | null | undefined)?.dataset?.[PANEL_PRESS_KEY] === 'true'
 }
 
 /** How often the panel re-reads the page's state, in ms. Untuned: a status changes at most a few times a second. */
 const READ_EVERY_MS = 200
 /** How long a pointer ray is drawn when it misses the card, in metres. */
 const RAY_LENGTH_M = 1.5
+/**
+ * How often the aim of Add tag is cast into the room, in ms (a cast tests every triangle of the room mesh, so not every
+ * frame), and how often the room it is cast against is read again.
+ */
+const AIM_EVERY_MS = 100
+const SCENE_SNAPSHOT_EVERY_MS = 1_000
+/** How long a note of the panel's own stays on the card, in ms. */
+const NOTE_MS = 4_000
+/** The dot that shows where Add tag would place, metres. */
+const AIM_DOT_RADIUS_M = 0.025
 
 export interface SessionPanelOptions {
   /** The session's reference space, read each time: the provider sets it after the session starts. */
   refSpace: () => XRReferenceSpace | null
   /** What a keyframe's pose is, for the panel's last line. */
   describePose: () => string
+  /** The room the runtime knows, read each time, or null where there is none. Omitted: none. */
+  sceneGraph?: () => SceneCapability | null
+  /** The companion camera stream at an XR frame time (ms). Omitted: no camera line. */
+  camera?: (timeMs: number) => PanelCameraState
   doc?: Document
 }
 
@@ -64,6 +110,10 @@ export interface SessionPanelTestState {
   state: PanelState
   buttons: Array<PanelButton & { world: { x: number; y: number; z: number } | null }>
   pressed: PanelAction[]
+  /** The tags Add tag has placed, as it dispatched them. */
+  tags: AddManualTagDetail[]
+  /** Where the Add tag ray meets the room now, or null. */
+  aim: { x: number; y: number; z: number } | null
 }
 
 declare global {
@@ -81,16 +131,32 @@ export class XrSessionPanel {
   private readonly ctx: CanvasRenderingContext2D | null
   private readonly texture: THREE.CanvasTexture
   private readonly mesh: THREE.Mesh
+  private readonly aimDot: THREE.Mesh
   private readonly rays = new Map<XRInputSource, THREE.Line>()
+  private readonly sticks = new Map<XRInputSource, StickLatch>()
   private placement: PanelPlacement | null = null
   private recenter = false
   private state: PanelState
   private drawnKey = ''
   private hover: PanelAction | null = null
   private lastReadMs = -Infinity
+  private lastFrameMs = 0
   private readonly pressed: PanelAction[] = []
+  private readonly tagsPlaced: AddManualTagDetail[] = []
   private readonly removeListeners: Array<() => void> = []
   private readonly testHook: boolean
+  /** Add tag: on, the label it places, the input that last aimed, and where its ray meets the room. */
+  private tagging = false
+  private tagLabel: string = LABEL_CHOICES[0]!
+  private aimSource: XRInputSource | null = null
+  private aim: SceneRayHit | null = null
+  private lastAimMs = -Infinity
+  /** The room as last read for aiming, and the one lookup its meshes are read through (a stable function keeps the raycast's cache). */
+  private snapshot: SceneGraphSummary | null = null
+  private snapshotAtMs = -Infinity
+  private readonly meshLookup = (id: string): SceneMeshGeometry | null => this.opts.sceneGraph?.()?.meshGeometry(id) ?? null
+  private roomSetup: 'asked' | 'started' | 'refused' | null = null
+  private note: { text: string; untilMs: number } | null = null
 
   // Plain fields, not parameter properties: Node runs this file by stripping its types, in the unit tests that load the
   // provider, and stripping cannot express a parameter property.
@@ -119,6 +185,14 @@ export class XrSessionPanel {
     this.mesh.renderOrder = 1000
     this.mesh.visible = false
     this.scene.add(this.mesh)
+    this.aimDot = new THREE.Mesh(
+      new THREE.SphereGeometry(AIM_DOT_RADIUS_M, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffc857, depthTest: false, depthWrite: false }),
+    )
+    this.aimDot.name = 'xr session panel aim'
+    this.aimDot.renderOrder = 1002
+    this.aimDot.visible = false
+    this.scene.add(this.aimDot)
     this.state = this.readState()
     this.testHook = new URLSearchParams(globalThis.location?.search ?? '').has('mock')
 
@@ -135,6 +209,7 @@ export class XrSessionPanel {
 
   /** Once per XR frame, before the scene is rendered. */
   onFrame(frame: XRFrame, viewerPose: XRViewerPose | null | undefined, timeMs: number): void {
+    this.lastFrameMs = timeMs
     const refSpace = this.opts.refSpace()
     if (viewerPose && (!this.placement || this.recenter)) {
       const { position: p, orientation: q } = viewerPose.transform
@@ -144,11 +219,13 @@ export class XrSessionPanel {
       this.mesh.rotation.set(0, this.placement.yaw, 0)
       this.mesh.visible = true
     }
+    if (this.note && timeMs >= this.note.untilMs) this.note = null
+    if (this.tagging) this.readSticks()
     if (timeMs - this.lastReadMs >= READ_EVERY_MS) {
       this.lastReadMs = timeMs
       this.state = this.readState()
     }
-    this.hover = refSpace ? this.updateRays(frame, refSpace) : null
+    this.hover = refSpace ? this.updateRays(frame, refSpace, timeMs) : null
     this.draw()
     this.publish()
   }
@@ -164,6 +241,9 @@ export class XrSessionPanel {
     this.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
     ;(this.mesh.material as THREE.Material).dispose()
+    this.scene.remove(this.aimDot)
+    this.aimDot.geometry.dispose()
+    ;(this.aimDot.material as THREE.Material).dispose()
     this.texture.dispose()
     if (this.testHook && typeof window !== 'undefined') delete window.__xrSessionPanel
   }
@@ -173,8 +253,9 @@ export class XrSessionPanel {
     const doc = this.doc
     const stream = doc.getElementById('stream-btn')
     const capture = doc.getElementById('capture-btn') as HTMLButtonElement | null
-    const allow = doc.getElementById(ACTION_TARGET['consent-allow'])
-    const decline = doc.getElementById(ACTION_TARGET['consent-decline'])
+    const allow = doc.getElementById(ACTION_TARGET['consent-allow']!)
+    const decline = doc.getElementById(ACTION_TARGET['consent-decline']!)
+    const exportButton = doc.getElementById(ACTION_TARGET.export!) as HTMLButtonElement | null
     // The consent question as its dialog shows it: the heading, then every paragraph (src/ui/shell-dialog.ts).
     const dialog = allow?.isConnected ? allow.closest('dialog') : null
     const question = dialog
@@ -184,8 +265,11 @@ export class XrSessionPanel {
       : []
     const status = (doc.getElementById('status-text')?.textContent ?? '').split('\n')[0]!.replace(/^[•\s]+/, '').trim()
     const sent = Number.parseInt(doc.getElementById('stream-count')?.textContent ?? '', 10)
+    const sceneGraph = this.opts.sceneGraph?.() ?? null
+    const camera = this.opts.camera?.(this.lastFrameMs)
+    const mode: PanelState['mode'] = dialog ? 'consent' : this.tagging ? 'tag' : 'scan'
     return {
-      mode: dialog ? 'consent' : 'scan',
+      mode,
       streaming: stream?.classList.contains('active') ?? false,
       sent: Number.isFinite(sent) ? sent : 0,
       captureBusy: capture?.disabled ?? false,
@@ -194,7 +278,25 @@ export class XrSessionPanel {
       consent: question,
       consentAllow: allow?.textContent?.trim() || 'Allow',
       consentDecline: decline?.textContent?.trim() || 'Not now',
+      ...(sceneGraph ? { scene: this.sceneState(sceneGraph) } : {}),
+      ...(camera ? { camera } : {}),
+      ...(exportButton
+        ? { exportButton: { ready: !exportButton.disabled, busy: /exporting/i.test(exportButton.textContent ?? '') } }
+        : {}),
+      ...(this.tagging ? { tag: { label: this.tagLabel, aim: this.aim ? this.aimWords(this.aim) : null } } : {}),
+      ...(this.note ? { note: this.note.text } : {}),
     }
+  }
+
+  private sceneState(sceneGraph: SceneCapability): PanelScene {
+    const counts = sceneGraph.counts()
+    const roomSetup = this.roomSetup === 'started' ? 'started' : sceneGraph.roomSetupAvailable ? 'offered' : 'none'
+    return { planes: counts.planes, meshes: counts.meshes, volumes: counts.volumes, roomSetup }
+  }
+
+  /** What the Add tag ray is on, in the card's words. */
+  private aimWords(hit: SceneRayHit): string {
+    return hit.tag ?? (hit.kind === 'plane' ? 'a surface' : 'an object')
   }
 
   /** The ray of an input source in the reference space, or null. */
@@ -214,10 +316,30 @@ export class XrSessionPanel {
     return { button: buttonAt(hit.u * PANEL_PX.width, hit.v * PANEL_PX.height, panelButtons(this.state)), distance: hit.distance }
   }
 
-  /** Draws a pointer ray per input and returns the button one of them is on. */
-  private updateRays(frame: XRFrame, refSpace: XRReferenceSpace): PanelAction | null {
+  /** The room as last read, read again when it is older than SCENE_SNAPSHOT_EVERY_MS. Null without a scene. */
+  private roomSnapshot(timeMs: number): SceneGraphSummary | null {
+    const sceneGraph = this.opts.sceneGraph?.() ?? null
+    if (!sceneGraph) return null
+    if (!this.snapshot || timeMs - this.snapshotAtMs >= SCENE_SNAPSHOT_EVERY_MS) {
+      this.snapshot = sceneGraph.snapshot()
+      this.snapshotAtMs = timeMs
+    }
+    return this.snapshot
+  }
+
+  /** Where a ray meets the room, or null. */
+  private castIntoRoom(origin: THREE.Vector3, direction: THREE.Vector3, timeMs: number): SceneRayHit | null {
+    const room = this.roomSnapshot(timeMs)
+    if (!room) return null
+    return castSceneRay(room, { x: origin.x, y: origin.y, z: origin.z }, { x: direction.x, y: direction.y, z: direction.z }, this.meshLookup)
+  }
+
+  /** Draws a pointer ray per input and returns the button one of them is on. In tag mode, also aims at the room. */
+  private updateRays(frame: XRFrame, refSpace: XRReferenceSpace, timeMs: number): PanelAction | null {
     let hovered: PanelAction | null = null
     const seen = new Set<XRInputSource>()
+    const aimer = this.tagging ? this.aimingSource() : null
+    let aimed = false
     for (const source of this.session.inputSources) {
       if (source.targetRayMode !== 'tracked-pointer') continue
       seen.add(source)
@@ -236,8 +358,17 @@ export class XrSessionPanel {
       if (!ray) continue
       const hit = this.buttonHit(ray.origin, ray.direction)
       if (hit?.button) hovered = hit.button.action
+      let length = hit ? hit.distance : RAY_LENGTH_M
+      if (source === aimer && !hit) {
+        // Off the card, in tag mode: the ray goes on to the room, cast a few times a second rather than every frame.
+        aimed = true
+        if (timeMs - this.lastAimMs >= AIM_EVERY_MS) {
+          this.lastAimMs = timeMs
+          this.aim = this.castIntoRoom(ray.origin, ray.direction, timeMs)
+        }
+        if (this.aim) length = this.aim.distance
+      }
       // The line's two points, moved in place: nothing is allocated for it per frame.
-      const length = hit ? hit.distance : RAY_LENGTH_M
       const points = line.geometry.getAttribute('position') as THREE.BufferAttribute
       points.setXYZ(0, ray.origin.x, ray.origin.y, ray.origin.z)
       points.setXYZ(1, ray.origin.x + ray.direction.x * length, ray.origin.y + ray.direction.y * length, ray.origin.z + ray.direction.z * length)
@@ -249,11 +380,33 @@ export class XrSessionPanel {
       line.geometry.dispose()
       ;(line.material as THREE.Material).dispose()
       this.rays.delete(source)
+      this.sticks.delete(source)
     }
+    if (!aimed) this.aim = null
+    this.aimDot.visible = this.tagging && this.aim !== null
+    if (this.aim) this.aimDot.position.set(this.aim.point.x, this.aim.point.y, this.aim.point.z)
     return hovered
   }
 
-  /** A trigger or a pinch: press the page control under the ray. One `select` is one press, wherever it fires. */
+  /** The input Add tag aims with: the one that pressed last, else the right hand's, else the first. */
+  private aimingSource(): XRInputSource | null {
+    const pointers = [...this.session.inputSources].filter((s) => s.targetRayMode === 'tracked-pointer')
+    if (this.aimSource && pointers.includes(this.aimSource)) return this.aimSource
+    return pointers.find((s) => s.handedness === 'right') ?? pointers[0] ?? null
+  }
+
+  /** A thumbstick flick up or down steps the label, once per push (the headset editor's rule). */
+  private readSticks(): void {
+    for (const source of this.session.inputSources) {
+      const axes = source.gamepad?.axes
+      if (!axes || axes.length < 4) continue
+      const { step, latch } = thumbstickStep(axes[3] ?? 0, this.sticks.get(source) ?? 'neutral')
+      this.sticks.set(source, latch)
+      if (step !== 0) this.tagLabel = cycleLabel(this.tagLabel, step)
+    }
+  }
+
+  /** A trigger or a pinch: press the page control under the ray, or in tag mode place the tag where the ray meets the room. */
   private onSelect(event: XRInputSourceEvent): void {
     const refSpace = this.opts.refSpace()
     if (!refSpace) return
@@ -267,13 +420,81 @@ export class XrSessionPanel {
     if (!ray) return
     // Read the page now, not at the last tick: the buttons a press finds are the ones on screen.
     this.state = this.readState()
-    const action = this.buttonHit(ray.origin, ray.direction)?.button?.action
-    if (!action) return
-    const target = this.doc.getElementById(ACTION_TARGET[action]) as HTMLButtonElement | null
-    if (!target || target.disabled) return
+    const onCard = this.buttonHit(ray.origin, ray.direction)
+    const action = onCard?.button?.action
+    if (action) {
+      this.press(action, event.inputSource)
+      return
+    }
+    if (!onCard && this.state.mode === 'tag') this.placeTag(ray.origin, ray.direction, event.inputSource)
+  }
+
+  /** One button press. Page actions press the page's control; the panel's own are done here. */
+  private press(action: PanelAction, source: XRInputSource): void {
+    const target = ACTION_TARGET[action]
+    if (target) {
+      const control = this.doc.getElementById(target) as HTMLButtonElement | null
+      if (!control || control.disabled) return
+      this.pressed.push(action)
+      control.dataset[PANEL_PRESS_KEY] = 'true'
+      try {
+        control.click()
+      } finally {
+        delete control.dataset[PANEL_PRESS_KEY]
+      }
+      console.log(`[webxr] panel: ${action}`)
+      return
+    }
     this.pressed.push(action)
-    target.click()
     console.log(`[webxr] panel: ${action}`)
+    if (action === 'room-setup') this.startRoomSetup()
+    else if (action === 'add-tag') {
+      this.tagging = true
+      this.aimSource = source
+    } else if (action === 'tag-prev') this.tagLabel = cycleLabel(this.tagLabel, -1)
+    else if (action === 'tag-next') this.tagLabel = cycleLabel(this.tagLabel, 1)
+    else if (action === 'tag-done') {
+      this.tagging = false
+      this.aim = null
+      this.aimDot.visible = false
+    }
+    this.state = this.readState()
+  }
+
+  private startRoomSetup(): void {
+    const sceneGraph = this.opts.sceneGraph?.() ?? null
+    if (!sceneGraph?.roomSetupAvailable || this.roomSetup === 'asked') return
+    this.roomSetup = 'asked'
+    void sceneGraph.startRoomSetup().then((started) => {
+      this.roomSetup = started ? 'started' : 'refused'
+      this.say(started ? 'Room setup started: follow the headset, then come back here' : 'Room setup is not available here')
+      // The room it gave is read again on the next aim, not a second later.
+      this.snapshot = null
+    })
+  }
+
+  /** Places the tag mode's label where the ray meets the room, or says that it meets nothing. */
+  private placeTag(origin: THREE.Vector3, direction: THREE.Vector3, source: XRInputSource): void {
+    this.aimSource = source
+    const hit = this.castIntoRoom(origin, direction, this.lastFrameMs)
+    if (!hit) {
+      this.say('Nothing there to tag: aim at the floor, a wall or furniture')
+      return
+    }
+    const detail: AddManualTagDetail = {
+      worldPos: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+      label: this.tagLabel,
+      sceneObjectId: hit.objectId ?? hit.targetId,
+    }
+    this.tagsPlaced.push(detail)
+    dispatchAddManualTag(detail)
+    console.log(`[webxr] panel: tag "${detail.label}" placed on ${hit.kind} ${hit.targetId}`)
+    this.say(`Placed: ${detail.label}`)
+  }
+
+  private say(text: string): void {
+    this.note = { text, untilMs: this.lastFrameMs + NOTE_MS }
+    this.state = this.readState()
   }
 
   private draw(): void {
@@ -281,10 +502,11 @@ export class XrSessionPanel {
     if (!ctx) return
     const buttons = panelButtons(this.state)
     const lines = panelLines(this.state)
-    const key = JSON.stringify([lines, buttons.map((b) => b.label), this.hover])
+    const key = JSON.stringify([lines, buttons.map((b) => [b.label, b.enabled !== false]), this.hover])
     if (key === this.drawnKey) return
     this.drawnKey = key
     const { width: W, height: H } = PANEL_PX
+    const area = panelTextArea(this.state)
     ctx.clearRect(0, 0, W, H)
     ctx.fillStyle = 'rgba(4, 22, 32, 0.88)'
     roundRect(ctx, 0, 0, W, H, 36)
@@ -292,25 +514,28 @@ export class XrSessionPanel {
     ctx.fillStyle = '#c5e8dc'
     ctx.font = '600 40px Manrope, system-ui, sans-serif'
     ctx.textBaseline = 'top'
-    ctx.fillText(this.state.mode === 'consent' ? lines[0] ?? '' : 'Companion Scan', 40, 32)
-    ctx.fillStyle = '#ffffff'
-    ctx.font = '400 28px Manrope, system-ui, sans-serif'
-    let y = 96
-    const body = this.state.mode === 'consent' ? lines.slice(1) : lines
+    const titled = this.state.mode === 'consent' || this.state.mode === 'tag'
+    ctx.fillText(titled ? lines[0] ?? '' : 'Companion Scan', 40, 32)
+    ctx.font = `400 ${area.fontPx}px Manrope, system-ui, sans-serif`
+    let y = area.top
+    const body = titled ? lines.slice(1) : lines
     for (const line of body) {
+      // The REC line is red, as a recording light is.
+      ctx.fillStyle = this.state.camera && line === cameraLine(this.state.camera) && this.state.camera === 'live' ? '#ff6b6b' : '#ffffff'
       for (const wrapped of wrap(ctx, line, W - 80)) {
-        if (y > PANEL_PX.height - 190) break
+        if (y + area.fontPx > area.bottom) break
         ctx.fillText(wrapped, 40, y)
-        y += 36
+        y += area.lineHeight
       }
     }
     for (const button of buttons) {
-      const hot = this.hover === button.action
-      ctx.fillStyle = hot ? '#0e8a7b' : '#0a6358'
+      const enabled = button.enabled !== false
+      const hot = enabled && this.hover === button.action
+      ctx.fillStyle = !enabled ? '#26413f' : hot ? '#0e8a7b' : '#0a6358'
       roundRect(ctx, button.x, button.y, button.w, button.h, 24)
       ctx.fill()
-      ctx.fillStyle = '#ffffff'
-      ctx.font = '600 38px Manrope, system-ui, sans-serif'
+      ctx.fillStyle = enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
+      ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'
       ctx.fillText(button.label, button.x + button.w / 2, button.y + button.h / 2)
@@ -332,6 +557,8 @@ export class XrSessionPanel {
         world: placement ? panelPointToWorld(b.x + b.w / 2, b.y + b.h / 2, placement) : null,
       })),
       pressed: [...this.pressed],
+      tags: this.tagsPlaced.map((t) => ({ ...t, worldPos: { ...t.worldPos } })),
+      aim: this.aim ? { ...this.aim.point } : null,
     }
   }
 }

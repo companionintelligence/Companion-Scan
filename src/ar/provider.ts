@@ -1,9 +1,13 @@
 import type * as THREE from 'three'
+import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
+import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
+import type { DepthRegistration, DepthSource } from '../shared/keyframe-depth.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import type { PreflightVerdict } from './preflight.ts'
 import type { AnchorCapability } from './anchors.ts'
 import type { FrameDiscontinuity, TrackingDiagnostics } from './frame-epoch.ts'
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
+import type { SceneGraphSummary } from '../world/types.ts'
 import type { CameraFrame, CameraFrameOptions, CameraFrameSubscription } from './camera-frame-feed.ts'
 
 /** 6-DoF camera pose from the AR runtime */
@@ -28,6 +32,58 @@ export interface RawFrame {
    * provider with no epoch signal, which reads as epoch 0.
    */
   epoch?: number
+  /**
+   * The depth map measured for this same frame, when the caller asked for it (`CaptureRequest.depth`) and the runtime
+   * could give one. Absent from a web runtime, from a device with no depth, and from a frame ARCore had none for yet.
+   */
+  depth?: RawDepth
+}
+
+/** A depth map of one captured frame, in the frame's own orientation. */
+export interface RawDepth {
+  width: number
+  height: number
+  /** Metres, row-major. Zero or a non-finite number where there is no depth. */
+  meters: Float32Array
+  /** The colour camera's pinhole, from the frame's projection, in the pixels of the frame (`RawFrame.width` x `height`). */
+  intrinsics: CameraIntrinsics
+  registration: DepthRegistration
+  source?: DepthSource
+}
+
+/** What a caller wants with a captured frame, beyond its pixels and pose. */
+export interface CaptureRequest {
+  /** Return the frame's depth map too, where the runtime has one. A runtime without depth ignores it. */
+  depth?: boolean
+}
+
+/** What a runtime that encodes its own keyframes is asked for: the size and quality they are uploaded at. */
+export interface KeyframeRequest extends CaptureRequest {
+  /** The JPEG's long edge is at most this, in pixels. */
+  maxLongEdgePx: number
+  /** JPEG quality, 0 to 1. */
+  quality: number
+}
+
+/** A camera frame the runtime resized and encoded itself, once, ready to upload as it is. */
+export interface EncodedKeyframe {
+  jpeg: Uint8Array
+  /** The JPEG's size, in pixels. */
+  width: number
+  height: number
+  /** The camera image's size before the resize. */
+  sourceWidth: number
+  sourceHeight: number
+  /** As RawFrame's. */
+  pose: Pose
+  timestamp: number
+  epoch?: number
+  depth?: RawDepth
+  /** The lens of this frame in the JPEG's pixels, as the runtime measured it. */
+  intrinsics?: CameraIntrinsics
+  exposure?: KeyframeExposure
+  /** The motion blur the runtime estimates the picture has, in its pixels. Absent without an estimate. */
+  motionBlurPx?: number
 }
 
 /** Result of a hit-test at normalised screen coords */
@@ -70,6 +126,34 @@ export interface HitBurst {
  */
 export type BurstFrameListener = (frame: HitBurstFrame, elapsedMs: number) => void
 
+/** Triangle geometry of one scene mesh, in the scan frame, for the GLB export and for raycasts. */
+export interface SceneMeshGeometry {
+  /** x, y, z per vertex, scan frame, metres. */
+  positions: Float32Array
+  /** Three vertex indices per triangle. */
+  indices: Uint32Array
+}
+
+/**
+ * Room structure from the AR runtime, in the scan frame (the frame of `getPose()` and of WorldDetection.worldPos).
+ * Records keep stable ids while the runtime reports them; records it stops reporting stay in the snapshot (the
+ * scan keeps what was seen). Built only when the runtime granted it; see ARProvider.sceneGraph. The WebXR one is
+ * src/ar/xr-scene.ts, ARCore's src/ar/native-scene.ts.
+ */
+export interface SceneCapability {
+  /** The scene as it stands: planes, meshes (without vertices) and volumes. Cheap to call; returns a fresh copy. */
+  snapshot(): SceneGraphSummary
+  /** Geometry of one mesh by SceneMesh.id, or null when it has none (or it was too large to keep). */
+  meshGeometry(id: string): SceneMeshGeometry | null
+  counts(): { planes: number; meshes: number; volumes: number }
+  /** True when the runtime can run its room setup now (Quest Space Setup through `initiateRoomCapture`, once per session). */
+  readonly roomSetupAvailable: boolean
+  /** Runs the runtime's room setup. Resolves true when it started; false when not available or refused. Never throws. */
+  startRoomSetup(): Promise<boolean>
+  /** Called after any plane, mesh or volume was added, changed or removed. Returns an unsubscribe. */
+  onChange(listener: () => void): () => void
+}
+
 /**
  * Thin abstraction over 8th Wall, WebXR and the native ARKit / ARCore session so the rest of the app
  * doesn't care which AR runtime is active.
@@ -91,7 +175,14 @@ export interface ARProvider {
    * Rejects if another capture is already pending or if no frame arrives before
    * `timeoutMs`, so the UI can recover instead of waiting forever.
    */
-  captureFrame(timeoutMs?: number): Promise<RawFrame>
+  captureFrame(timeoutMs?: number, request?: CaptureRequest): Promise<RawFrame>
+
+  /**
+   * Optional. A frame for a keyframe, resized and encoded by the runtime, with what it measured of the camera. Only the
+   * native iOS runtime has it. The keyframe streamer (src/capture/keyframes.ts) then uploads the JPEG as it is, holds
+   * back a blurred one and takes frames more densely. Without it, the streamer encodes captureFrame()'s pixels.
+   */
+  captureKeyframe?(request: KeyframeRequest, timeoutMs?: number): Promise<EncodedKeyframe>
 
   /**
    * Camera frames, each with the pose and projection it goes with, at up to `options.maxHz`: the feed the printed-marker
@@ -245,6 +336,13 @@ export interface ARProvider {
    * Place frame. See src/ar/anchors.ts, and `tryCreateAnchor` there for the call that cannot stall or throw.
    */
   readonly anchors?: AnchorCapability
+
+  /**
+   * The runtime's knowledge of the room (planes, meshes, bounded volumes with their semantic labels), where this
+   * runtime gives it: `WebXRProvider` when the browser granted 'plane-detection' or 'mesh-detection' (Quest Browser
+   * reads Space Setup), the native ARCore provider (planes). Undefined everywhere else. See SceneCapability.
+   */
+  readonly sceneGraph?: SceneCapability
 
   /**
    * Subscribe to this runtime's own preflight verdict — "did AR actually start

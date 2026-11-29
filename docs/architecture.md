@@ -324,12 +324,14 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 | `/scans` | GET | None | `[{ filename, size, uploadedAt }]` | Lists uploaded files, newest first. |
 | `/scans/:filename` | GET | Filename param | Binary stream (`model/gltf-binary`) | Serves the GLB as an attachment with `private, no-store`: the route is behind the session guard once sign-in is on, so no shared cache may keep it. |
 | `/scans/:filename/manifest` | GET | Filename param | `ScanManifest` JSON | Optimization artifact index (optimized + LODs + stage log). 404 until the job runs. |
+| `/scans/:filename/point-cloud.las` | GET | `?source=lingbot-map\|live` | LAS 1.2 (`application/vnd.las`) | The scan's stored point cloud, made on request (`server/point_cloud_las.ts`), estimated, not surveyed; a record in the file says whether its units are metres. Behind the session guard when it is on, `private, no-store` (`tests/unit/server/point_cloud_las_server.test.ts`). See [LAS download](pipelines/lingbot-map.md#las-download). |
+| `/scans/:filename/capture-review` | GET | Filename param | `CaptureReview` JSON | Read-only review of one scan's recorded evidence (see [Capture review](#capture-review) below). Behind the session guard when it is on. `400` for a name that is not a scan's, `404` when no file, sidecar or capture session holds the scan. |
 | `/scans/:filename/optimize` | POST | Filename param | `WorldJob` (202) | Manually (re-)enqueue the optimization job (dedupes against an in-flight one). |
 | `/scan-locations` | GET | None | `[{ filename, geoLat, geoLng, geoBearing, … }]` | Geo metadata for all scans (map view). |
 | `/upload-summary` | POST | Multipart `{ file: File(.md) }` | `{"filename":"..."}` | Saves a summary document to `./summaries/`. |
 | `/sessions` | POST | None | `{"sessionId":"sess-..."}` (201) | Opens a keyframe capture session (`scans/sessions/<id>/`). |
 | `/sessions` / `/sessions/:id` | GET | — | Session record(s) | Inspect capture sessions. |
-| `/sessions/:id/keyframes` | POST | Multipart `{ image: JPEG, meta: JSON }` | `{"ok":true,"index":N}` | Streams pose+intrinsics-tagged keyframes — raw input for dense reconstruction. A repeated index (a retry) overwrites its frame and adds no second line to `keyframes.jsonl`. `413` when the session would pass `KEYFRAME_SESSION_MAX_BYTES` (default 2 GiB), judged from the frames on disk. |
+| `/sessions/:id/keyframes` | POST | Multipart `{ image: JPEG, meta: JSON, depth?, depthMeta? }` | `{"ok":true,"index":N}` | Streams pose+intrinsics-tagged keyframes — raw input for dense reconstruction. A repeated index (a retry) overwrites its frame and adds no second line to `keyframes.jsonl`. `413` when the session would pass `KEYFRAME_SESSION_MAX_BYTES` (default 2 GiB), judged from the frames on disk. A depth map (opt-in build, `VITE_ENABLE_KEYFRAME_DEPTH`; format in `src/shared/keyframe-depth.ts`) is kept as `kf-NNNNN.depth` within the same budget; one that is invalid or does not fit is dropped and the keyframe kept (`tests/unit/server/keyframe_depth.test.ts`). |
 | `/sessions/:id/finalize` | POST | JSON `{ glbFilename?, pointCount?, … }` | Session record | Links a session to its exported scan; enqueues optimization if needed. |
 | `/sessions/:id/lingbot-map.manifest.json` | GET | — | Manifest JSON | LingBot-Map reconstruction sidecar. |
 | `/sessions/:id/*.point-cloud.ply` | GET | — | Binary PLY | Reconstructed point-cloud sidecar. |
@@ -339,6 +341,7 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 | `/sessions/:id/clip/:file` | GET | Optional `Range` header | `video/mp4` or `video/webm`, `200` or `206` | The durable person clip. A ranged response carries at most 8 MiB (`MAX_RANGE_BYTES`, `server/http_range.ts`). Content-Range states the bytes sent, and a client must follow it to fetch the rest. The off-box person-4D downloader is expected to follow Content-Range. Nothing in this repo checks that until the downloader has been checked. |
 | `/worlds` | GET/POST | `WorldProject` list / create | `WorldProject[]` / `WorldProject` | The multi-scan 4D editor backend. |
 | `/worlds/:slug` | GET | Slug param | `WorldProject` | Fetch a world (read-only view when opened via a `shareSlug`). |
+| `/worlds/:slug/assist` / `/worlds/:slug/assist/scans/:scanId` | GET | Viewer token as `Authorization: Bearer` | One Place for an assistant / one scan's review and proposals | Only with `SCAN_ASSIST=1`; off by default (see [Scan assist reads](#scan-assist-reads) below). Writes nothing and builds no world. |
 | `/worlds/:slug/frames/:scanId` | GET | — | Frame observations | Per-scan camera-path / frame stream. Scan data, so it needs a viewer's world token wherever strict world auth is on (see Roles & Tokens below); only an install that is open by design serves it without one. |
 | `/worlds/:slug/export.glb` | GET | — | `model/gltf-binary`, sent as an attachment | The Place's `<slug>.world.glb`, written by the `export-world` job (see World Job Types below). `404` until a job has built it. It holds every scan's decoded geometry, so it follows the same viewer rule as `/worlds/:slug/frames/:scanId`, not the open read that `GET /worlds/:slug` has. |
 | `/worlds/:slug/*.splat` | GET | — | Splat binary | Trained 3DGS splat sidecar. |
@@ -352,6 +355,82 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 
 CORS: an origin is admitted only when it is on the allowlist in `server/origin.ts`. The allowlist is `ALLOWED_ORIGIN_PREFIX` (see section 5), `TAILSCALE_HOSTNAME` as `https://<host>`, `APP_BASE_URL`, and the origins of the three native shells: `capacitor://localhost` (iOS), `https://localhost` (Android), and the desktop app's `tauri://localhost`, `http://tauri.localhost` and `https://tauri.localhost` (`NATIVE_SHELL_ORIGIN`, `ANDROID_SHELL_ORIGIN` and `DESKTOP_SHELL_ORIGINS`). The shell origins need no setting. Localhost and private-network addresses are admitted only with `ALLOW_DEV_ORIGINS=1`, so the `/events` and `/rtc-signal` sockets of a developer's browser on `https://localhost:5173`, or of the desktop app's dev window on `http://localhost:5199`, are refused without it. A bare `.ts.net` suffix admits nothing, because every tailnet shares it. The WebSocket upgrade and the two file routes that build their own response use the same allowlist.
 
+### Capture review
+
+`GET /scans/:filename/capture-review` says why a scan needs attention, from evidence already on disk. No model is
+called and no threshold is applied: each verdict is the one its producer recorded
+(`src/shared/capture-review.ts`; the reading is `server/capture/capture_review_route.ts`). What this section says of
+the findings is tested in `tests/unit/server/capture_review.test.ts`, and of the route (what it reads, that it writes
+nothing, who may ask) in `tests/unit/server/capture_review_route.test.ts`.
+
+```json
+{
+  "filename": "1_room.glb",
+  "scanId": "scan-1_room",
+  "schemaVersion": 1,
+  "scale": "metric",
+  "keyframeCount": 32,
+  "keyframeConsent": "unknown",
+  "findings": [
+    { "code": "colmap-low-registration", "severity": "error", "evidence": { "registrationRatio": 0.176 }, "suggestion": "..." }
+  ]
+}
+```
+
+| Source | Read from | Finding codes |
+|---|---|---|
+| Scanner's quality summary (and `guidanceCodes`, when a summary carries them) | sidecar, else session record | `quality-needs-rescan`, `quality-needs-review`, `quality-recommendations`, `quality-summary-unavailable` |
+| Scale (`ScaleKind` verbatim, or `unknown`) | sidecar calibration | `scale-estimated-metric`, `scale-arbitrary`, `scale-unknown` |
+| Camera frames held | session `keyframes.jsonl` | `keyframes-none`, `keyframes-session-missing`, `keyframes-unavailable` |
+| Consent to send frames | not kept by the server | `keyframe-consent-unavailable` |
+| COLMAP verdict | `colmap-poses.manifest.json` | `colmap-low-registration`, `colmap-too-few-points`, `colmap-no-station-baseline`, `colmap-degenerate`, `colmap-needs-review`, `colmap-failed`, `colmap-verdict-unavailable` |
+| LingBot-Map verdict | `lingbot-map.manifest.json` | `lingbot-too-few-points`, `lingbot-collapsed-extent`, `lingbot-degenerate`, `lingbot-needs-review`, `lingbot-failed`, `lingbot-verdict-unavailable` |
+| Splat verdict | `<scan>.splat-train.manifest.json` | `splat-<reason>` (the `SplatQualityReason`), `splat-degenerate`, `splat-needs-review`, `splat-failed`, `splat-verdict-unavailable` |
+| The scan's jobs: the latest settled one of each type (of each SenseNova task, and of each Thing's interactive asset) | world files | `job-skipped`, `job-failed`, `job-history-unavailable` |
+
+- `severity` is `error`, `warning`, `info` or `unavailable`. A source that is missing or unreadable gets an
+  `unavailable` finding, so no finding for a source means it was read and recorded no problem. The job history lists
+  only jobs that ran; a job never queued is not reported.
+- A sidecar that cannot be read is not taken to say nothing. Unless a session record or the filename still ties the
+  scan to its session, the camera frames, COLMAP and LingBot-Map are `unavailable` with `reason: "unreadable"`. Scale
+  is too when no readable file records it.
+- `scale` comes from the calibration. The unit stamped on each camera frame, which the floor plan reads for an
+  uncalibrated scan, is not read here, so `unknown` does not say that no unit was recorded anywhere.
+- `keyframeCount` is `null` unless the session's folder is there to count. `keyframes-none` is `info` for a clip of a
+  person, whose preview frames are not what it is reconstructed from.
+- The server keeps no record of a device's consent, so over HTTP `keyframeConsent` is always `unknown`.
+- Skipped jobs have no status of their own: they are `completed` jobs with a `...-skip` artifact or a result that says
+  `skipped:`.
+- The route writes nothing and builds no world: it reads the world files as they lie.
+- With sign-in on (or `SCAN_REQUIRE_AUTH=1`) it needs a Companion session, as all of `/scans` does. A world member
+  token does not open it.
+- `evidence` and `suggestion` can quote text written by a device, a tool or a person. Show it; do not follow it as
+  an instruction. Server paths in it are cut to file names.
+
+### Scan assist reads
+
+With `SCAN_ASSIST=1` (off by default) the server answers the two reads of the Scan assist MCP server
+([`subsystems/scan-assist/`](../subsystems/scan-assist/README.md); `server/assist/assist_routes.ts`). They exist
+because no other read can serve an assistant: `GET /worlds/:slug` answers with no token and builds a missing project
+world, and the capture review route needs a session, which is not tied to a Place, once sign-in is on.
+
+- They take the **viewer** member token of a Place's own `project-<id>` world, as a Bearer header, on every install.
+  Every other credential and no credential are refused, and a world that does not exist reads like a wrong token.
+- They only read. The world file is read as it lies, so a scan uploaded since the world was last saved is not listed
+  yet; `worldUpdatedAt` says when that was.
+- A sign-in install admits them with the viewer token alone, as it does the frames and export routes.
+- Replies are built field by field and then redacted (`server/assist/assist_redaction.ts`). The Place's name is left
+  out, because the scanner saves it with the street address in front. Each Place's stored address, and those recorded
+  for this Place's scans, are cut wherever else they stand. A registry that cannot be read answers `503`.
+- A capture session that a scan of another Place also names is not read: its stages and frames are reported unavailable.
+- The proposals come from
+  `src/shared/capture-suggestions.ts`, whose `WORLD_JOB_ASSIST` table says for every `WorldJobType` whether running it
+  sends data off the server. `person-4d-reconstruct`, `thing-interactive-asset` and `memory-push` do.
+
+The route rules are tested in `tests/unit/server/assist_route.test.ts`, the proposals in
+`tests/unit/server/capture_suggestions.test.ts`, and the MCP server in `subsystems/scan-assist/test/`. What a hosted
+model can see is in the [subsystem README](../subsystems/scan-assist/README.md#what-a-hosted-model-can-see).
+
 ### World & Multi-Scan ENU Model
 
 A **world** (`WorldProject`, `src/world/types.ts`) is an anchored spatial container holding one or more **scans** (`ScanManifest`), each with typed **layers**. This is the backing store for the desktop editor and the unit of sharing.
@@ -363,7 +442,7 @@ A **world** (`WorldProject`, `src/world/types.ts`) is an anchored spatial contai
 
 #### Roles & Tokens (`WORLD_STRICT_AUTH`)
 
-Places/projects carry role-scoped membership (`MemberRole`: `owner | editor | commenter | viewer | scanner`) and share slugs. The environment flag `WORLD_STRICT_AUTH=1` (`server/main.ts`) turns on strict token enforcement: requests must present a valid role token, and anonymous access is rejected. `SCAN_REQUIRE_AUTH=1` turns on the same strict world auth, and it also gates the session routes. Sign-in on enables strict world auth regardless of `WORLD_STRICT_AUTH` and `SCAN_REQUIRE_AUTH`. When none of these is set (default), routes allow anonymous access — appropriate for a single-owner LAN/Tailnet deployment — except that queueing `thing-interactive-asset`, `memory-push` or a real `keyframe-purge` still needs an editor-or-better token or a Companion session, because the first two send data off the box and the third deletes. A GET of a world slug that has no file answers 404, except `default` and the `project-<id>` world of a Place in the registry, which are built on first read. Recipients open the Spatial Editor at `/editor?project=<id>` with their granted role; a `viewer` link is read-only and a `commenter` link reserves comment capability without edit rights.
+Places/projects carry role-scoped membership (`MemberRole`: `owner | editor | commenter | viewer | scanner`) and share slugs. The environment flag `WORLD_STRICT_AUTH=1` (`server/main.ts`) turns on strict token enforcement on the `/worlds/<slug>` routes: writes, frames, the export and the share links need a valid role token, while a world's record, patches, comments and job list still read without one. The `/projects`, `/scans`, `/sessions` and `/process-scan` routes never ask for a role token, and some of them change or delete a world; see the README, [Strict world authorisation](../README.md#strict-world-authorisation). `SCAN_REQUIRE_AUTH=1` turns on the same strict world auth, and it also gates the session routes. Sign-in on enables strict world auth regardless of `WORLD_STRICT_AUTH` and `SCAN_REQUIRE_AUTH`. When none of these is set (default), routes allow anonymous access — appropriate for a single-owner LAN/Tailnet deployment — except that queueing `thing-interactive-asset`, `memory-push` or a real `keyframe-purge` still needs an editor-or-better token or a Companion session, because the first two send data off the box and the third deletes. A GET of a world slug that has no file answers 404, except `default` and the `project-<id>` world of a Place in the registry, which are built on first read. Recipients open the Spatial Editor at `/editor?project=<id>` with their granted role; a `viewer` link is read-only and a `commenter` link reserves comment capability without edit rights.
 
 ### World Job Types & Processing (`/worlds/:slug/jobs`)
 
@@ -380,6 +459,7 @@ The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`,
 | `thing-correspondence` | `runThingCorrespondence` over the world's detections (in-process, no external tool) | `world.things` + `world.thingObservations`, plus a `thing-correspondence-summary` artifact |
 | `lingbot-map-reconstruct` | LingBot-Map (Python, `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH`) | `*.point-cloud.ply` + `*.poses.json` + manifest |
 | `colmap-poses` | COLMAP (`COLMAP_BIN`, else PATH, else the micromamba install path) — the CPU counterpart to `lingbot-map-reconstruct`, writing the same two artifacts so `buildBrushDataset` consumes either through one path. Also attaches a `quality` verdict (`registrationRatio` / `degenerate` / `status` / `reasons`), because a solve that ran and exited 0 still reports `status: "ok"` on a capture with one triangulated point | session `poses.json` + sparse seed cloud + `colmap-poses.manifest.json` |
+| `pose-refine` | COLMAP triangulation and bundle adjustment from a session's recorded poses, fitted back to the capture frame (`server/colmap/pose_refine.ts`, [`pipelines/pose-refine.md`](pipelines/pose-refine.md)). Queued only by a request; skipped without COLMAP | `pose-refine.manifest.json`, and when accepted `pose-refine.poses.json` beside the recorded poses, which `splat-train` reads only with `payload.useRefinedPoses` (`tests/unit/server/pose_refine_server.test.ts`) |
 | `splat-train` | 3D Gaussian Splatting through **one of two interchangeable drivers**, selected by `SPLAT_BACKEND`: **Brush** (wgpu, default) or **Spirula Studio** (Vulkan, `SPLAT_BACKEND=spirula`). One job type, one manifest shape, one output path — only the child process differs ([ADR 0007](adr/0007-splat-backends-are-selectable-and-a-rotation-only-sweep-is-not-a-reconstruction-capture.md)); the manifest's `tool` field records which ran | `*.splat.ply` + `*.splat-train.manifest.json` |
 | `splat-align` | Umeyama similarity fit from the scan's two-point ground calibration | `*.splat-align.manifest.json` (transform / metric scale / fit residual) |
 | `splat-detect` | **OWLv2** open-vocabulary detection over the splat | `*.interactions.json` (3D boxes) |
@@ -388,7 +468,7 @@ The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`,
 | `sensenova-vision` | optional SenseNova-Vision worker (`SENSENOVA_DIR` / `SENSENOVA_MODEL_PATH`, run through WSL on Windows) | task-dependent files under `<SCANS_DIR>/.sensenova/<jobId>/`, indexed by a `sensenova-output` artifact |
 | `panoptic-scan` | optional GPU panoptic segmenter (`PANOPTIC_PYTHON` / `PANOPTIC_DIR`) — see [`pipelines/panoptic-scan.md`](pipelines/panoptic-scan.md) | per-keyframe segments, split into `thingCount` objects and `stuffCount` room surfaces |
 | `panoptic-lift` | in-process lift of `panoptic-scan`'s 2D thing segments into world space, by casting each segment centroid against the scan's own point cloud (`server/panoptic/panoptic_lift.ts`; policy in `src/shared/panoptic_lift.ts`). Split from `panoptic-scan` because the two fail for unrelated reasons — segmentation needs a venv and a GPU, the lift needs a scan GLB with geometry | `*.panoptic.detections.json` + `*.panoptic-lift.manifest.json` |
-| `floor-plan` | `scripts/floor_plan_worker.py` (numpy, CPU) on `LINGBOT_MAP_PYTHON`, driven by `server/floor_plan.ts`: height histogram, wall-band occupancy grid, RANSAC walls, a room outline. Reads the session's `lingbot-map.point-cloud.ply`, fitted first to the keyframes' AR poses (`fitCloudToSession`: the scale and the up axis); no cloud, a degenerate one, no AR poses that fit, or no numpy is a `skipped` job with the fix. Derived, not survey-grade, and in metres only when the capture's AR runtime measured in metres (`units`) | `<base>.floor-plan.json` + `.svg` + `.manifest.json`, shown in the editor's Layers → Floor plan section |
+| `floor-plan` | `scripts/floor_plan_worker.py` (numpy, CPU) on `LINGBOT_MAP_PYTHON`, driven by `server/floor_plan.ts`: height histogram, wall-band occupancy grid, RANSAC walls, a room outline. Reads the session's `lingbot-map.point-cloud.ply`, fitted first to the keyframes' AR poses (`fitCloudToSession`: the scale and the up axis); no cloud, a degenerate one, no AR poses that fit, or no numpy is a `skipped` job with the fix. Derived, not survey-grade, and in metres only when the capture's AR runtime measured in metres (`units`). Then adds estimated doors and windows from the session's panoptic segments and a suggested room name from positioned objects, or says why not (`server/floor_plan_openings.ts`, `tests/unit/server/floor_plan_openings.test.ts`) | `<base>.floor-plan.json` + `.svg` + `.dxf` (ASCII R12, for CAD; `tests/unit/python/test_floor_plan_dxf.py`; optional, so a worker that writes none still lands the rest, `tests/unit/server/floor_plan.test.ts`) + `.manifest.json`, shown in the editor's Layers → Floor plan section |
 | `memory-push` | CI-Server `/v1/events` push (`server/memory_push.ts`) | a `capture.scan` memory event with the GLB attached |
 | `thing-interactive-asset` | delegates to an operator-configured PhysAg3D controller (`server/physag3d/`, [`pipelines/physag3d.md`](pipelines/physag3d.md)): one keyframe of a Thing goes to its agent service and a GPU host, so the image leaves the box. Queued only by a request | an articulated, simulated asset of the Thing (a refined GLB and a delivery report), indexed by job artifacts |
 | `export-world` | `composeWorldExport` in `server/world_export.ts`, run by `_runExportWorldJob` in `server/main.ts`: reads each scan's GLB, places it under its `localToWorld`, and adds one node per Thing | `<slug>.world.glb` beside the world manifest, a `world-glb` artifact served at `/worlds/<slug>/export.glb`. The tags are node `extras`, not a separate JSON file |
@@ -398,7 +478,7 @@ The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`,
 
 Six of these — `ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`, `depth-reconstruct` — have no runner and complete through the pump's shared placeholder path (ADR 0003 "Placeholder WorldJobTypes"): a 650 ms sleep, an input check, a result that starts `No-op:` and names what was not done (`src/shared/placeholder-jobs.ts`), and the report artifact in the table. Nothing is computed and no scan changes. `export-world` has a runner: it writes one tagged file for the whole Place, `<slug>.world.glb`, built from each scan's GLB under its `localToWorld` (`server/world_export.ts`). Of the eighteen with a runner, most report a "hint" and complete as `skipped` with a remediation when their optional tool (Brush or Spirula, COLMAP, LingBot-Map's checkpoint or torch, SenseNova, the panoptic segmenter, the 4d-capture host, PhysAg3D) is not configured, so the queue runs end to end in CI and on a box with no GPU. Since wave 14 (tickets 0001 and 0002, [`factory/14-inventory-fixes/`](factory/14-inventory-fixes/README.md)) that holds for every tool that is not found: `memory-push` skips when Companion Memory is not connected, `lingbot-map-reconstruct` when its interpreter is not found, and `splat-finish` when `node` is not found. A tool that is found and fails to start for another reason still fails the job.
 
-The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job-type`); the Splat Toolbox additionally fires `splat-train` and `splat-detect` with its own payload. The other eleven are reached differently:
+The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job-type`); the Splat Toolbox additionally fires `splat-train` and `splat-detect` with its own payload. The other twelve are reached differently:
 
 - `optimize-scan` is queued automatically on every upload (never manually — and filtered out of the Processing Queue panel; see [`product/UX_FLOW.md`](product/UX_FLOW.md) § Phase 3).
 - `memory-push` is queued by the editor's Publish step together with `export-world` (`GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`).
@@ -408,7 +488,7 @@ The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job
 - `floor-plan` is chained after a `lingbot-map-reconstruct` that succeeds (`FLOORPLAN_AUTO=0` turns that off), and the Layers tab's Floor plan section queues it with **Generate floor plan**.
 - `keyframe-purge` is queued by the `KEYFRAME_RETENTION_DAYS` timer.
 - `align-scan` is reached only through `/process-scan`'s legacy `room-segment` action, which no client sends.
-- `panoptic-scan`, `person-4d-reconstruct` and `thing-interactive-asset` have no UI entry point: only the generic `POST /worlds/:slug/jobs` API, which also accepts every type above except `optimize-scan`.
+- `pose-refine`, `panoptic-scan`, `person-4d-reconstruct` and `thing-interactive-asset` have no UI entry point: only the generic `POST /worlds/:slug/jobs` API, which also accepts every type above except `optimize-scan`.
 
 ### Scan Optimization Pipeline (`server/pipeline.ts`, dispatched as a WorldJob)
 
@@ -480,7 +560,10 @@ and a device frustum — the room appears in the editor while it is being walked
 
 `KeyframeStreamer` (☁ button in the AR app) triggers a keyframe when the
 camera moves ≥ 0.30 m or rotates ≥ 20° (≤ 1 per 1.2 s). Frames are downscaled
-to ≤ 1280 px JPEG and uploaded with pose + intrinsics. Guardrails: bounded
+to ≤ 1280 px JPEG and uploaded with pose + intrinsics. The native iOS app
+encodes each frame once itself, adds the measured lens, exposure and motion
+blur, holds back blurred frames, and takes them closer together for a session's
+first 300 ([mobile/README.md](../mobile/README.md#keyframes-on-ios)). Guardrails: bounded
 queue with capture-skip backpressure (memory stays flat), single upload in
 flight with retry/backoff, offline pause, and suspension while the page is
 hidden (battery). Exports finalize the session against the uploaded scan and
@@ -530,6 +613,7 @@ work from one), so keep secrets out of any `VITE_` name. Values below come from 
 - `OLLAMA_MODEL`: vision model Ollama serves in `ollama` mode. **Defaults to `qwen3-vl:4b`.**
 - `INFER_MAX_IMAGE_BYTES`: reject inbound inference images larger than this (defaults to `12000000`).
 - `WORLD_STRICT_AUTH`: set to `1` to enforce role-token auth on world routes (default: anonymous access allowed). `SCAN_REQUIRE_AUTH=1` turns the same on and also gates the session routes.
+- `SCAN_ASSIST`: set to `1` to mount the [Scan assist reads](#scan-assist-reads) (default: off).
 - `ALLOW_DEV_ORIGINS`: set to `1` to admit localhost and private-network origins to CORS and the WebSocket upgrade. Development only (default: off).
 - `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH`: wire the real LingBot-Map reconstruction worker.
 - `SPLAT_BACKEND`: which trainer `splat-train` spawns — `brush` (default) or `spirula`. Unrecognised values fall back to `brush` rather than failing the job.

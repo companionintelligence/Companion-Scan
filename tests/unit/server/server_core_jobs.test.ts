@@ -150,7 +150,12 @@ function glb(padTo = 0): Uint8Array<ArrayBuffer> {
 async function seedFrames(dirs: { scansDir: string; sessionsDir: string }): Promise<void> {
   await fs.mkdir(`${dirs.sessionsDir}/${FRAMES_SESSION}`, { recursive: true })
   await fs.writeFile(`${dirs.sessionsDir}/${FRAMES_SESSION}/session.json`, JSON.stringify({ sessionId: FRAMES_SESSION }))
-  const lines = Array.from({ length: 600 }, (_, i) => JSON.stringify({ index: i, file: `kf-${String(i).padStart(5, '0')}.jpg`, timestamp: i }))
+  // Frame 0 carries a whole pose and a later tracking epoch, frame 1 half a pose, the rest none.
+  const extra: Record<number, object> = {
+    0: { epoch: 2, pose: { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } },
+    1: { epoch: -1, pose: { position: { x: 1, y: 2, z: 3 } } },
+  }
+  const lines = Array.from({ length: 600 }, (_, i) => JSON.stringify({ index: i, file: `kf-${String(i).padStart(5, '0')}.jpg`, timestamp: i, ...extra[i] }))
   await fs.writeFile(`${dirs.sessionsDir}/${FRAMES_SESSION}/keyframes.jsonl`, lines.join('\n') + '\n')
   await fs.writeFile(`${dirs.scansDir}/${FRAMES_SCAN}`, glb())
   await fs.writeFile(`${dirs.scansDir}/${FRAMES_SCAN.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: FRAMES_SESSION, name: 'Frames' }))
@@ -191,6 +196,11 @@ test('jobs over HTTP, an install open by design', async (t) => {
       assertEquals(await count('?limit=10'), 10)
       assertEquals(await count('?limit=0'), 1)
       assertEquals(await count('?limit=99999'), 600, 'capped at 2000, and this session has 600')
+    })
+
+    await t.test('a frame says whether its pose is whole, and which tracking epoch it is in', async () => {
+      const reply = (await server.get(`/worlds/default/frames/${frames.scanId}?limit=3`)).json<{ frames: Array<{ posed: boolean; epoch: number }> }>()
+      assertEquals(reply.frames.map((frame) => [frame.posed, frame.epoch]), [[true, 2], [false, 0], [false, 0]])
     })
 
     await t.test('F-24: the three types fail by name without a scan', async () => {

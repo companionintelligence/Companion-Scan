@@ -19,6 +19,7 @@ import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { serveFetch } from './http_server.ts'
+import { assertEquals as assertDeepEquals } from './assert.ts'
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assertion failed: ${msg}`)
@@ -1080,6 +1081,77 @@ test('push: capture-time detections ship with their world positions and their ow
     assertEquals(meshFrame.frame, 'scan_world', 'a different frame from the splat boxes, and it says so')
     assertEquals(meshFrame.has_extents, false)
     assert(String(meshFrame.convention).includes('points, not volumes'), 'the convention says what these are not')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+/** A 0.2.2 sidecar: a Space Setup table adopted as an object, and a chair a person relabelled and weighed. */
+const FACTS_SIDECAR = {
+  detections: [
+    {
+      label: 'table', objectId: 'table_001', worldPos: { x: 1, y: 0.4, z: -2 }, confidence: 0.9, description: 'oak dining table',
+      origin: 'scene', labelSource: 'scene', placement: 'scene-volume', sceneObjectId: 'volume-1',
+      facts: { name: 'oak table', category: 'furniture', lengthMm: 1600, widthMm: 900, heightMm: 750, colorHex: '#8b5a2b', estimatedValue: 300, currency: 'USD' },
+      factSources: { name: 'vision', category: 'measured', lengthMm: 'measured', widthMm: 'measured', heightMm: 'measured', colorHex: 'vision', estimatedValue: 'vision', currency: 'vision' },
+      obb: { center: { x: 1, y: 0.375, z: -2 }, rotation: { x: 0, y: 0.7071, z: 0, w: 0.7071 }, size: { x: 1.6, y: 0.75, z: 0.9 }, basis: 'scene-volume' },
+    },
+    {
+      label: "Gran's chair", objectId: 'Gran_s_chair_002', worldPos: { x: 0, y: 0.45, z: -1 }, confidence: 0.7, aiLabel: 'chair',
+      labelSource: 'user', origin: 'vision', placement: 'hit-test', facts: { massG: 7000, colors: ['blue'] }, factSources: { massG: 'user', colors: 'vision' },
+      // Estimated from the 2D box at the hit distance: never sent as an extent.
+      obb: { center: { x: 0, y: 0.45, z: -1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: 0.6, y: 0.9, z: 0.6 }, basis: 'bbox-at-distance' },
+    },
+  ],
+}
+
+test('push: capture-time detections carry their facts in Memory\'s names, who made them, and only a measured box', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    const [table, chair] = payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>
+    assertEquals(result.meshObjectCount, 2)
+    assertDeepEquals(table, {
+      label: 'table',
+      world_pos: { x: 1, y: 0.4, z: -2 },
+      confidence: 0.9,
+      object_id: 'table_001',
+      description: 'oak dining table',
+      // ci.objects column names, canonical units.
+      name: 'oak table',
+      category: 'furniture',
+      color_hex: '#8b5a2b',
+      length_mm: 1600,
+      width_mm: 900,
+      height_mm: 750,
+      current_value: 300,
+      currency: 'USD',
+      facts_source: {
+        name: 'vision', category: 'measured', color_hex: 'vision', length_mm: 'measured', width_mm: 'measured', height_mm: 'measured',
+        current_value: 'vision', currency: 'vision',
+      },
+      label_source: 'scene',
+      origin: 'scene',
+      // The box the AR runtime measured.
+      extent_m: { x: 1.6, y: 0.75, z: 0.9 },
+      rotation: { x: 0, y: 0.7071, z: 0, w: 0.7071 },
+    })
+    assertDeepEquals(chair, {
+      label: "Gran's chair",
+      world_pos: { x: 0, y: 0.45, z: -1 },
+      confidence: 0.7,
+      object_id: 'Gran_s_chair_002',
+      colors: ['blue'],
+      mass_g: 7000,
+      facts_source: { colors: 'vision', mass_g: 'user' },
+      label_source: 'user',
+      origin: 'vision',
+    }, 'an estimated box ships no extent and no rotation')
+    const frame = payloadOf(srv.seen).mesh_object_frame as Record<string, unknown>
+    assertEquals(frame.has_extents, true, 'one object has a measured extent, and the frame block says so')
+    assert(String(frame.convention).includes('facts_source'), 'the convention says what the facts are')
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })

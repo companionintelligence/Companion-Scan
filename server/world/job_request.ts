@@ -57,6 +57,8 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   // Reconstruction. An ingest queues the first stage; each stage's success queues the next where there is one.
   'lingbot-map-reconstruct': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target' },
   'colmap-poses': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target' },
+  // Request-only: refined poses are used only by a trainer that is asked for them, so nothing queues it unasked.
+  'pose-refine': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
   'splat-train': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
   'splat-align': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
   'splat-detect': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
@@ -65,8 +67,9 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   'panoptic-scan': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
   // After a panoptic-scan that found objects, and after a splat-align when segments are on disk.
   'panoptic-lift': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
-  // After a lingbot-map-reconstruct that succeeded (FLOORPLAN_AUTO=0 turns that off), and the editor's Generate button.
-  'floor-plan': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
+  // After a lingbot-map-reconstruct that succeeded, on an upload whose sidecar has floor or wall planes (FLOORPLAN_AUTO=0
+  // turns both off), and the editor's Generate button.
+  'floor-plan': { needsScan: true, startedBy: ['jobs-api', 'chain', 'upload'], dedupe: 'target' },
   // Delegates to the off-box 4d-capture service (ADR 0006). Request-only: a take is complete when a person says so.
   'person-4d-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
   // Sends a keyframe to the PhysAg3D agent service. Request-only, and needs a credential on an open install.
@@ -102,13 +105,16 @@ export function jobNeedsScan(type: WorldJobType): boolean {
  * The key two waiting jobs share when they are the same job, or undefined when a job has nothing to be the same as
  * (ADR 0003: a job with no target is never deduped). A whole-world type is one per world; a keyframe purge is one per
  * world for a real pass and one for a dry run, so a dry run never stands in for the purge that deletes (FN-148).
+ * A `splat-train` that asks for refined poses is likewise not the one that does not.
  */
 export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>): string | undefined {
   const rule = WORLD_JOB_RULES[job.type]
   if (!rule || rule.dedupe === 'target') {
     // The scan, or the file for a job with no scan (worldJobTarget, ADR 0003 "Dedupe").
     const target = worldJobTarget(job)
-    return target === undefined ? undefined : `target:${target}`
+    if (target === undefined) return undefined
+    // A training on refined poses is not the training on recorded ones that may already be waiting for this scan.
+    return job.type === 'splat-train' && job.payload?.['useRefinedPoses'] === true ? `target:${target}:refined` : `target:${target}`
   }
   if (job.type === 'keyframe-purge') return job.payload?.['dryRun'] === false ? 'world:purge' : 'world:purge-dry-run'
   return 'world'

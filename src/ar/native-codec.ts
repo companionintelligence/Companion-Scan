@@ -4,6 +4,8 @@
  * shapes the scanner uses. No DOM and no Capacitor, so Node tests every branch.
  */
 import type { Pose } from './provider.ts'
+import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
+import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import { REASON_RELOCALIZING } from './frame-epoch.ts'
 
@@ -144,4 +146,37 @@ export function trackingReasonFromNative(state: string): string | undefined {
     default:
       return undefined
   }
+}
+
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * The lens a native frame names (NativeFrame.intrinsics) for its `width` x `height` JPEG, or undefined when it names
+ * none that can be one: a focal length that is not positive, or a principal point outside the picture.
+ */
+export function intrinsicsFromNative(value: unknown, width: number, height: number): CameraIntrinsics | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { fx, fy, cx, cy } = value as Record<string, unknown>
+  if (!finite(fx) || !finite(fy) || !finite(cx) || !finite(cy)) return undefined
+  if (!(fx > 0 && fy > 0 && cx > 0 && cx < width && cy > 0 && cy < height)) return undefined
+  return { fx, fy, cx, cy, width, height }
+}
+
+/** The exposure a native frame names, with only the fields that read as what they are, or undefined without its time. */
+export function exposureFromNative(value: unknown): KeyframeExposure | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { durationS, iso, offsetEv, locked, whiteBalanceLocked } = value as Record<string, unknown>
+  if (!finite(durationS) || !(durationS > 0)) return undefined
+  return {
+    durationS,
+    ...(finite(iso) && iso > 0 ? { iso } : {}),
+    ...(finite(offsetEv) ? { offsetEv } : {}),
+    ...(typeof locked === 'boolean' ? { locked } : {}),
+    ...(typeof whiteBalanceLocked === 'boolean' ? { whiteBalanceLocked } : {}),
+  }
+}
+
+/** A native frame's motion blur in pixels, or undefined for none: the gate then lets the frame through. */
+export function motionBlurFromNative(value: unknown): number | undefined {
+  return finite(value) && value >= 0 ? value : undefined
 }

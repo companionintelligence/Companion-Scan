@@ -35,16 +35,26 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
  * The GL side of the ScanAR plugin. It owns the frame loop: session.update() runs here, the camera
- * image is drawn full-bleed behind the WebView, and pose, points, and hit samples are sent as events.
- * Captures and hit tests are queued onto this thread with GLSurfaceView.queueEvent(), so they see
- * the same frame the loop last produced and never race session.update().
+ * image is drawn full-bleed behind the WebView, and pose, points, hit samples and planes are sent as
+ * events. Captures and hit tests are queued onto this thread with GLSurfaceView.queueEvent(), so they
+ * see the same frame the loop last produced and never race session.update().
+ *
+ * Planes (the `planes` event, src/ar/native-bridge.ts NativePlanesEvent): every plane ARCore tracks and
+ * no other plane has taken over, with an id that stays for the plane's life in the session, its type,
+ * its centre pose and its outline in its own x, z. Sent at most once a second, and only after a frame
+ * reported a plane added or changed (ScanARPlanes). A plane taken over by another is named once in
+ * `subsumed`, so the web side drops it; one that is only paused is left out, and the web side keeps it.
  */
 class ScanARRenderer implements GLSurfaceView.Renderer {
 
@@ -117,6 +127,14 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     private volatile double[] originPose;
     /** True while a camera failure is being reported, so it is reported once rather than on every frame. */
     private boolean cameraFailureReported;
+    /** The id each plane is sent with. Touched on the GL thread only; a new session has a new renderer. */
+    private final Map<Plane, String> planeIds = new HashMap<>();
+    /** Planes already named in `subsumed`, so each is named once. */
+    private final Set<Plane> subsumedSent = new HashSet<>();
+    private int nextPlaneId = 1;
+    /** A frame reported a plane added or changed since the last planes event. */
+    private boolean planesDirty;
+    private long lastPlanesMs;
 
     ScanARRenderer(ScanARPlugin plugin, GLSurfaceView view, Session session, boolean depthEnabled, int hitGrid,
                    int sensorOrientation, int viewWidth, int viewHeight) {
@@ -216,6 +234,14 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         if (now - lastHitsMs >= HITS_INTERVAL_MS) {
             lastHitsMs = now;
             plugin.emit("hits", hitsEvent(frame));
+        }
+        if (!planesDirty && !frame.getUpdatedTrackables(Plane.class).isEmpty()) {
+            planesDirty = true;
+        }
+        if (ScanARPlanes.due(planesDirty, now, lastPlanesMs)) {
+            lastPlanesMs = now;
+            planesDirty = false;
+            plugin.emit("planes", planesEvent(frame));
         }
     }
 
@@ -444,6 +470,58 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
                 cloud.release();
             }
         }
+    }
+
+    /**
+     * Every plane ARCore tracks and no other plane has taken over, and the ids of those taken over since the last event.
+     * The centre pose is in the world frame of the pose events; its +Y is the plane's normal, and the outline is in its x, z.
+     */
+    private JSObject planesEvent(Frame frame) {
+        JSONArray planes = new JSONArray();
+        JSONArray subsumed = new JSONArray();
+        for (Plane plane : session.getAllTrackables(Plane.class)) {
+            String id = planeIds.get(plane);
+            if (plane.getSubsumedBy() != null) {
+                if (id != null && subsumedSent.add(plane)) {
+                    subsumed.put(id);
+                }
+                continue;
+            }
+            if (plane.getTrackingState() != TrackingState.TRACKING || planes.length() >= ScanARPlanes.MAX_PLANES) {
+                continue;
+            }
+            if (id == null) {
+                id = ScanARPlanes.idFor(nextPlaneId++);
+                planeIds.put(plane, id);
+            }
+            FloatBuffer outline = plane.getPolygon().duplicate();
+            float[] xz = new float[outline.remaining()];
+            outline.get(xz);
+            Pose centre = plane.getCenterPose();
+            JSONArray position = new JSONArray();
+            putNumber(position, centre.tx());
+            putNumber(position, centre.ty());
+            putNumber(position, centre.tz());
+            JSONArray rotation = new JSONArray();
+            putNumber(rotation, centre.qx());
+            putNumber(rotation, centre.qy());
+            putNumber(rotation, centre.qz());
+            putNumber(rotation, centre.qw());
+            JSObject entry = new JSObject();
+            entry.put("id", id);
+            entry.put("type", plane.getType().name());
+            entry.put("position", position);
+            entry.put("rotation", rotation);
+            entry.put("polygon", toJson(ScanARPlanes.limitPolygon(xz, ScanARPlanes.MAX_POLYGON_VERTICES)));
+            planes.put(entry);
+        }
+        JSObject event = new JSObject();
+        event.put("timestamp", frame.getTimestamp() / 1e9);
+        event.put("planes", planes);
+        if (subsumed.length() > 0) {
+            event.put("subsumed", subsumed);
+        }
+        return event;
     }
 
     private JSObject hitsEvent(Frame frame) {

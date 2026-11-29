@@ -22,6 +22,7 @@ test('WORLD_STRICT_AUTH=1 still makes world writes strict', () => {
 
 test('sign-in on is strict, whatever the flags say', () => {
   assertEquals(worldStrictAuthOn(env({}), true), true)
+  assertEquals(worldStrictAuthOn(env({ WORLD_STRICT_AUTH: '0', SCAN_REQUIRE_AUTH: '0' }), true), true)
 })
 
 test('only the value 1 turns a flag on', () => {

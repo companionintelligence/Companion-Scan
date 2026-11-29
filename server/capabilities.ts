@@ -813,6 +813,11 @@ export function assessPipelines(
       requires: ['colmap'],
     },
     {
+      id: 'pose-refine',
+      label: 'Refine capture poses with COLMAP (CPU)',
+      requires: ['colmap'],
+    },
+    {
       id: 'splat-train',
       label: 'Splat training — Brush',
       requires: ['brush'],
