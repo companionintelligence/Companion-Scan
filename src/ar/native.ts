@@ -47,16 +47,21 @@
  *       The Android plugin has one origin anchor, `setOriginAnchor()` and `getOriginAnchor()` (native-bridge.ts): a single ARCore
  *       anchor that a new placement replaces, read back on request, with no events. This provider does not call them, and they
  *       are not the capability this member would be.
+ *   sceneGraph
+ *       ARCore's planes, where the plugin says it sends them (`capabilities().planes`: the Android plugin), as
+ *       ./native-scene.ts. Absent on iOS, whose plugin sends none. Kept when the session stops, for an export after it, until
+ *       the next native start; the web runtime's after a hand-over.
  *
  * NONE OF THIS HAS RUN ON A DEVICE (ADR 0009): the plugin's behaviour is what native-bridge.ts documents and the two native
  * sources show, and tests/unit/node/wp-09b-native-provider.test.ts runs it against a fake plugin.
  */
 import * as THREE from 'three'
-import type { ARProvider, CaptureRequest, HitResult, Pose, RawDepth, RawFrame } from './provider'
+import type { ARProvider, CaptureRequest, HitResult, Pose, RawDepth, RawFrame, SceneCapability } from './provider'
 import { KEYFRAME_DEPTH_ENABLED } from '../capture/keyframe-depth-feature.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
 import type { AnchorCapability } from './anchors'
+import { NativeScene } from './native-scene.ts'
 import type { TrackingStatus } from './tracking-quality'
 import { FrameEpochTracker, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
 import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict } from './preflight.ts'
@@ -80,6 +85,7 @@ import {
   type NativeHitSample,
   type NativeHitsEvent,
   type NativeListenerHandle,
+  type NativePlanesEvent,
   type NativePointsEvent,
   type NativePoseEvent,
   type NativeRect,
@@ -367,6 +373,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** Whether the platform keeps world maps, from the plugin's capabilities. False until the native session starts. */
   private worldMapSupported = false
   private worldMapResult: WorldMapState | null = null
+  /** ARCore's planes (./native-scene.ts), where the plugin sends them. Kept after a stop until the next native start. */
+  private nativeScene: NativeScene | null = null
 
   constructor(options: NativeARProviderOptions = {}) {
     this.plugin = options.plugin !== undefined ? options.plugin : scanARPlugin()
@@ -470,6 +478,14 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // then read as "none was asked for", so 'unsupported' says what happened instead.
     const capabilities = await plugin.capabilities().catch(() => null)
     this.worldMapSupported = capabilities?.worldMap === true
+    // Planes come only after start(), so listening here, between the capabilities and the start, misses none. A new
+    // session's planes are in a new frame: the last session's, kept for its export, go.
+    this.nativeScene = null
+    if (capabilities?.planes === true) {
+      const scene = new NativeScene()
+      this.nativeScene = scene
+      this.handles.push(await plugin.addListener('planes', (e) => this.onPlanes(scene, e)))
+    }
     const sendMap = this.worldMapName !== null && this.worldMapSupported
     // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
     // altogether, so depth is asked for only where the device says it has it.
@@ -657,6 +673,12 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       const p = { x: event.points[i], y: event.points[i + 1], z: event.points[i + 2] }
       if (Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) this.pendingPoints.push(p)
     }
+  }
+
+  /** A `planes` event, recorded in the epoch of the frame it was read in. */
+  private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
+    if (!this.nativeRunning || this.nativeScene !== scene) return
+    scene.onPlanes(event, this.epochAt(frameClockMs(event?.timestamp)))
   }
 
   private onHits(event: NativeHitsEvent): void {
@@ -974,6 +996,15 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** Runtime anchors: the web runtime's when it has them (WebXR, where the browser grants the feature), otherwise none. */
   get anchors(): AnchorCapability | undefined {
     return this.delegate?.anchors
+  }
+
+  /**
+   * The room as ARCore knows it: its planes, where the plugin sends them (Android). Undefined on iOS. Kept after the native
+   * session stops, until the next native start. The web runtime's after a hand-over.
+   */
+  get sceneGraph(): SceneCapability | undefined {
+    if (this.delegate) return this.delegate.sceneGraph
+    return this.nativeScene ?? undefined
   }
 
   /**

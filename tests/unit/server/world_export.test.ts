@@ -459,6 +459,21 @@ test('composeWorldExport: a Thing with no observation rows falls back to its fir
   const node = nodeNamed(await readOutput(result.bytes), 'lamp-aaaaaa')
   assertEquals(node.getExtras()['observationCount'], 0)
   assertEquals(node.getExtras()['scanIds'], ['scan-a', 'scan-b'])
+  assertEquals('facts' in node.getExtras(), false, 'a Thing with no facts carries none')
+})
+
+test('composeWorldExport: a Thing carries the description and facts its observations gave it, with their sources', async () => {
+  const lamp = {
+    ...thing('thing-bbbbbbbbbbbb', 'lamp', { x: 1, y: 0, z: 1 }, 'scan-a', 'scan-a'),
+    description: 'brass floor lamp',
+    facts: { name: 'reading lamp', heightMm: 1500, materials: ['brass'] },
+    factSources: { name: 'user' as const, heightMm: 'measured' as const, materials: 'vision' as const },
+  }
+  const result = await composeWorldExport(makeWorld({ things: [lamp], thingObservations: [], scans: [] }), new Map(), { exportedAt: EXPORTED_AT })
+  const extras = nodeNamed(await readOutput(result.bytes), 'lamp-bbbbbb').getExtras()
+  assertEquals(extras['description'], 'brass floor lamp')
+  assertEquals(extras['facts'], { name: 'reading lamp', heightMm: 1500, materials: ['brass'] })
+  assertEquals(extras['factSources'], { name: 'user', heightMm: 'measured', materials: 'vision' })
 })
 
 // ── The optimizer's real output shape ───────────────────────────────────────

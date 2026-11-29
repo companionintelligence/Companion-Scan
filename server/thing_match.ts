@@ -1,6 +1,9 @@
 import { identityMatrix, transformPoint } from '../src/world/geo.ts'
 import { isInPlaceFrame, type PlaceFrameFacts } from '../src/world/frame-generations.ts'
-import type { ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
+import { type FactsWithSources, isFactsEmpty, mergeFacts, OBJECT_FACT_KEYS, sourcesFor } from '../src/shared/object-facts.ts'
+import type {
+  ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject,
+} from '../src/world/types.ts'
 import { CORE_LABELS, normalizeDetections } from './prompt.ts'
 
 export const THING_MATCH_RADIUS_M = 0.75
@@ -54,6 +57,14 @@ export interface DetectionLike {
   confidence?: number | null
   worldPos: Vec3
   observedAt?: string | null
+  /**
+   * The vision model's label when a person relabelled the object on the phone. Matching uses it, so a relabel ("Gran's
+   * chair") does not file the object as a new kind of Thing; the observation keeps `label`, the name the person gave.
+   */
+  aiLabel?: string
+  description?: string
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
 }
 
 export interface ThingMatchResult {
@@ -164,21 +175,38 @@ export function thingCandidates<T extends Pick<Thing, 'canonicalLabel' | 'positi
   return legacy === canonical ? [] : near.filter(thing => thing.canonicalLabel === legacy)
 }
 
+/** One sidecar detection as thingLikesForScan takes it (server/world/sidecar_detections.ts reads them). */
+export interface ScanDetectionInput {
+  label: string
+  confidence?: number | null
+  worldPos: Vec3
+  /** The GLB node's objectId, when the sidecar names it. */
+  objectId?: string
+  aiLabel?: string
+  description?: string
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
+}
+
 /**
  * One scan's detections, ready for correspondence. Each position arrives in the scan's own
  * session frame, so it goes through the scan's localToWorld into the Place frame. Without
  * this, two sessions with different origins compared raw coordinates: the same object could
  * duplicate and unrelated objects could merge. A scan with no localToWorld (an older world)
  * keeps its session frame, the same as before.
+ *
+ * The targetId is the editor's id for the GLB node, `${scanId}:<node name>:lod`. A sidecar from 0.2.2 on names the node
+ * (`objectId`); an older one does not, and the name is rebuilt as src/export/gltf.ts numbers its boxes, which holds only
+ * while the sidecar lists every box in the GLB's order.
  */
 export function thingLikesForScan(
   scan: { scanId: string; sessionId: string | null; capturedAt?: string | null; localToWorld?: number[] | null },
-  withPositions: ReadonlyArray<{ label: string; confidence?: number | null; worldPos: Vec3 }>,
+  withPositions: ReadonlyArray<ScanDetectionInput>,
 ): DetectionLike[] {
   const matrix = scan.localToWorld && scan.localToWorld.length === 16 ? scan.localToWorld : identityMatrix()
   return withPositions.map((detection, index) => {
     const safeName = detection.label.replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+/, '') || 'Object'
-    const name = `${safeName}_${String(index + 1).padStart(3, '0')}`
+    const name = detection.objectId ?? `${safeName}_${String(index + 1).padStart(3, '0')}`
     return {
       scanId: scan.scanId,
       sessionId: scan.sessionId,
@@ -187,8 +215,66 @@ export function thingLikesForScan(
       confidence: detection.confidence,
       worldPos: transformPoint(matrix, detection.worldPos),
       observedAt: scan.capturedAt,
+      ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
+      ...(detection.description ? { description: detection.description } : {}),
+      ...(detection.facts && !isFactsEmpty(detection.facts)
+        ? { facts: detection.facts, factSources: detection.factSources ?? sourcesFor(detection.facts, 'vision') }
+        : {}),
     }
   })
+}
+
+/** Only the facts a person gave (source 'user'), with their sources. */
+function userFactsOf(facts: ObjectFacts | undefined, sources: ObjectFactSources | undefined): FactsWithSources {
+  const out: FactsWithSources = { facts: {}, sources: {} }
+  if (!facts || !sources) return out
+  for (const key of OBJECT_FACT_KEYS) {
+    if (sources[key] !== 'user' || facts[key] === undefined) continue
+    ;(out.facts as Record<string, unknown>)[key] = facts[key]
+    out.sources[key] = 'user'
+  }
+  return out
+}
+
+/**
+ * A Thing's facts from its observations: mergeFacts over them from the least confident to the most, so at equal rank
+ * the more confident observation's value replaces (a later sighting at equal confidence replaces an earlier one), and
+ * a measured or a person's value is never replaced by a vision estimate. Then what a person gave the Thing before
+ * (`previous`, its 'user' facts) is laid under them: a re-run never loses it, and a person's value an observation
+ * carries now wins over it. Undefined when there are no facts at all.
+ */
+export function mergeThingFacts(
+  observations: ReadonlyArray<Pick<ThingObservation, 'facts' | 'factSources' | 'confidence' | 'observedAt' | 'observationId'>>,
+  previous?: Pick<Thing, 'facts' | 'factSources'>,
+): FactsWithSources | undefined {
+  const ordered = [...observations].sort((a, b) =>
+    (a.confidence ?? 0) - (b.confidence ?? 0)
+    || (a.observedAt ?? '').localeCompare(b.observedAt ?? '')
+    || a.observationId.localeCompare(b.observationId))
+  let merged: FactsWithSources = { facts: {}, sources: {} }
+  for (const observation of ordered) {
+    if (!observation.facts || isFactsEmpty(observation.facts)) continue
+    const incoming = { facts: observation.facts, sources: observation.factSources ?? sourcesFor(observation.facts, 'vision') }
+    merged = mergeFacts(merged, incoming, true)
+  }
+  merged = mergeFacts(merged, userFactsOf(previous?.facts, previous?.factSources), false)
+  return isFactsEmpty(merged.facts) ? undefined : merged
+}
+
+/** The description of the most confident observation that has one (the latest, at equal confidence). */
+function bestDescription(
+  observations: ReadonlyArray<Pick<ThingObservation, 'description' | 'confidence' | 'observedAt'>>,
+): string | undefined {
+  let best: Pick<ThingObservation, 'description' | 'confidence' | 'observedAt'> | undefined
+  for (const observation of observations) {
+    if (!observation.description) continue
+    if (!best
+      || (observation.confidence ?? 0) > (best.confidence ?? 0)
+      || ((observation.confidence ?? 0) === (best.confidence ?? 0) && (observation.observedAt ?? '') >= (best.observedAt ?? ''))) {
+      best = observation
+    }
+  }
+  return best?.description
 }
 
 export function runThingCorrespondence(
@@ -201,11 +287,13 @@ export function runThingCorrespondence(
   const artifacts: ThingMatchResult['artifacts'] = []
 
   for (const detection of detections) {
-    const canonical = normalizeThingLabel(detection.label)
+    // What kind of thing it is: the vision model's label when a person relabelled it, so the relabel does not split it.
+    const kindLabel = detection.aiLabel || detection.label
+    const canonical = normalizeThingLabel(kindLabel)
     const naturalKey = `${detection.scanId}:${detection.targetId}`
     const existingObservation = observations.get(naturalKey)
     const existingThing = existingObservation ? things.get(existingObservation.thingId) : null
-    let thing = existingThing ?? uniqueCandidate([...things.values()], detection.label, detection.worldPos)
+    let thing = existingThing ?? uniqueCandidate([...things.values()], kindLabel, detection.worldPos)
 
     if (!thing) {
       if (things.size >= MAX_THINGS_PER_WORLD) throw new Error(`World has more than ${MAX_THINGS_PER_WORLD} things`)
@@ -232,6 +320,13 @@ export function runThingCorrespondence(
     }
 
     const observationId = existingObservation?.observationId ?? `thing-obs-${crypto.randomUUID()}`
+    // The sighting's facts as its scan's sidecar gives them, with what a person gave the old row laid under them, so a
+    // re-run against a sidecar that lost a person's value (an older export of the same walk) does not lose it.
+    const facts = mergeFacts(
+      { facts: detection.facts ?? {}, sources: detection.factSources ?? {} },
+      userFactsOf(existingObservation?.facts, existingObservation?.factSources),
+    )
+    const description = detection.description ?? existingObservation?.description
     const observation: ThingObservation = {
       observationId,
       thingId: thing.thingId,
@@ -244,14 +339,35 @@ export function runThingCorrespondence(
       worldPos: detection.worldPos,
       observedAt: detection.observedAt ?? null,
       origin: existingObservation?.origin ?? 'matcher',
+      ...(description ? { description } : {}),
+      ...(!isFactsEmpty(facts.facts) ? { facts: facts.facts, factSources: facts.sources } : {}),
     }
     observations.set(naturalKey, observation)
     if (!thing.observationIds.includes(observationId)) thing.observationIds.push(observationId)
   }
 
+  // Each Thing's facts and description, from all of its observations (this run's and the ones kept from before).
+  const byThing = new Map<string, ThingObservation[]>()
+  for (const observation of observations.values()) {
+    const bucket = byThing.get(observation.thingId)
+    if (bucket) bucket.push(observation)
+    else byThing.set(observation.thingId, [observation])
+  }
+  for (const thing of things.values()) {
+    const seen = byThing.get(thing.thingId) ?? []
+    const merged = mergeThingFacts(seen, thing)
+    if (merged) {
+      thing.facts = merged.facts
+      thing.factSources = merged.sources
+    }
+    const description = bestDescription(seen)
+    if (description) thing.description = description
+  }
+
   for (const detection of detections) {
-    const canonical = normalizeThingLabel(detection.label)
-    const matches = thingCandidates([...things.values()], detection.label, detection.worldPos)
+    const kindLabel = detection.aiLabel || detection.label
+    const canonical = normalizeThingLabel(kindLabel)
+    const matches = thingCandidates([...things.values()], kindLabel, detection.worldPos)
     if (matches.length > 1) {
       artifacts.push({
         type: 'thing-ambiguity',

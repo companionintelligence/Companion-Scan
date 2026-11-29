@@ -3,13 +3,15 @@
  * stored in IndexedDB without needing to re-scan the room.
  *
  * Each session card can be expanded to show its detections, which can be
- * individually selected/deselected and have their label/description edited.
+ * individually selected/deselected, have their label, description and facts
+ * edited, and be deleted.
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import { icon } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
 import { categoryColor } from './category-color.ts'
 import { buildDetectionEditForm } from './detection-edit-form.ts'
+import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 
 /** Delete's title on a read-only page (MAIN10-5). The delete is refused there, so the control says where to do it. */
 const READ_ONLY_DELETE_TITLE = 'The scan is open in another tab, so sessions can be deleted only from there.'
@@ -351,8 +353,18 @@ export class SessionHistory {
 
     const coordEl = document.createElement('div')
     coordEl.style.cssText = 'color:rgba(255,255,255,0.3);font-size:10px;font-family:monospace;margin-top:1px;'
-    coordEl.textContent = `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ${conf}%`
+    coordEl.textContent = `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ${detectionSourceNote(det) ?? `${conf}%`}`
     info.append(labelEl, coordEl)
+
+    // Its name, size, mass, colours and materials, as far as they are known (./detection-facts.ts).
+    const factsText = detectionFactsLine(det)
+    if (factsText) {
+      const factsEl = document.createElement('div')
+      factsEl.className = 'detection-facts'
+      factsEl.style.cssText = 'color:rgba(255,255,255,0.55);font-size:11px;line-height:1.35;margin-top:2px;'
+      factsEl.textContent = factsText
+      info.append(factsEl)
+    }
 
     // A position is in the frame of the run that found the object. The ones an earlier run saved stay listed
     // here, and are not drawn in the AR view, counted, or exported: this note is why (DetectionStore.isCurrentRun).
@@ -396,14 +408,23 @@ export class SessionHistory {
       // The panel's form (./detection-edit-form.ts), here as a popover over the row.
       const form = buildDetectionEditForm({
         initial: { label: det.label, description: det.description },
-        stored: { label: det.label, description: det.description },
+        stored: { label: det.label, description: det.description, facts: det.facts },
         onSave: async (text) => {
           editForm.style.display = 'none'
           await this.store.updateDetection(key, text)
           labelEl.textContent = text.label
+          // The row is drawn again from what was saved, so its facts line and its next edit start from it.
+          const saved = this.store.getDetection(key)
+          if (saved) row.replaceWith(this._buildDetectionRow(key, saved, _sessionId, isActive))
         },
         onCancel: () => {
           editForm.style.display = 'none'
+        },
+        // A read-only page deletes nothing (MAIN10-5), so it offers no Delete.
+        onDelete: this.readOnly ? undefined : async () => {
+          if (!confirm(DELETE_TAG_CONFIRM)) return
+          editForm.style.display = 'none'
+          if (await this.store.removeDetection(key)) row.remove()
         },
       })
       const editForm = form.element

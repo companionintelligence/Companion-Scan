@@ -67,8 +67,9 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   'panoptic-scan': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
   // After a panoptic-scan that found objects, and after a splat-align when segments are on disk.
   'panoptic-lift': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
-  // After a lingbot-map-reconstruct that succeeded (FLOORPLAN_AUTO=0 turns that off), and the editor's Generate button.
-  'floor-plan': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
+  // After a lingbot-map-reconstruct that succeeded, on an upload whose sidecar has floor or wall planes (FLOORPLAN_AUTO=0
+  // turns both off), and the editor's Generate button.
+  'floor-plan': { needsScan: true, startedBy: ['jobs-api', 'chain', 'upload'], dedupe: 'target' },
   // Delegates to the off-box 4d-capture service (ADR 0006). Request-only: a take is complete when a person says so.
   'person-4d-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
   // Sends a keyframe to the PhysAg3D agent service. Request-only, and needs a credential on an open install.

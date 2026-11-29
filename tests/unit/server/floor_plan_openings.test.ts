@@ -38,7 +38,7 @@ import {
   suggestRoomName,
   wallFaces,
 } from '../../../src/shared/floor_plan_openings.ts'
-import type { FloorPlanOpening } from '../../../src/world/types.ts'
+import type { FloorPlanEstimatedOpening } from '../../../src/world/types.ts'
 import { jpegHeader } from './colmap_model_fixtures.ts'
 import { type CapturedCamera, floorPlanPython, lookQuat, ROOM, writeCapturedRoom } from './floor_plan_fixtures.ts'
 import * as fs from 'node:fs/promises'
@@ -153,11 +153,11 @@ const near = (actual: number, expected: number, tolerance: number, what: string)
   assert(Math.abs(actual - expected) <= tolerance, `${what}: ${actual}, expected ${expected} within ${tolerance}`)
 
 /** The door and window where they are, in plan coordinates (x, -z). */
-function assertDoorAndWindow(openings: FloorPlanOpening[], plan: OpeningPlan, tolerance: number) {
+function assertDoorAndWindow(openings: FloorPlanEstimatedOpening[], plan: OpeningPlan, tolerance: number) {
   assertEquals(openings.map((o) => o.kind).sort(), ['door', 'window'], JSON.stringify(openings))
   const door = openings.find((o) => o.kind === 'door')!
   const window_ = openings.find((o) => o.kind === 'window')!
-  const ends = (o: FloorPlanOpening, axis: 'x' | 'y') => [o[`${axis}1`], o[`${axis}2`]].sort((a, b) => a - b)
+  const ends = (o: FloorPlanEstimatedOpening, axis: 'x' | 'y') => [o[`${axis}1`], o[`${axis}2`]].sort((a, b) => a - b)
   near(ends(door, 'x')[0]!, 0.6, tolerance, 'door from x')
   near(ends(door, 'x')[1]!, 1.5, tolerance, 'door to x')
   near(door.y1, 0, tolerance, 'door on the z = 0 wall')

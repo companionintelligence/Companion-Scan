@@ -6,6 +6,7 @@ import type { PreflightVerdict } from './preflight.ts'
 import type { AnchorCapability } from './anchors.ts'
 import type { FrameDiscontinuity, TrackingDiagnostics } from './frame-epoch.ts'
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
+import type { SceneGraphSummary } from '../world/types.ts'
 import type { CameraFrame, CameraFrameOptions, CameraFrameSubscription } from './camera-frame-feed.ts'
 
 /** 6-DoF camera pose from the AR runtime */
@@ -94,6 +95,34 @@ export interface HitBurst {
  * listener that throws is ignored.
  */
 export type BurstFrameListener = (frame: HitBurstFrame, elapsedMs: number) => void
+
+/** Triangle geometry of one scene mesh, in the scan frame, for the GLB export and for raycasts. */
+export interface SceneMeshGeometry {
+  /** x, y, z per vertex, scan frame, metres. */
+  positions: Float32Array
+  /** Three vertex indices per triangle. */
+  indices: Uint32Array
+}
+
+/**
+ * Room structure from the AR runtime, in the scan frame (the frame of `getPose()` and of WorldDetection.worldPos).
+ * Records keep stable ids while the runtime reports them; records it stops reporting stay in the snapshot (the
+ * scan keeps what was seen). Built only when the runtime granted it; see ARProvider.sceneGraph. The WebXR one is
+ * src/ar/xr-scene.ts, ARCore's src/ar/native-scene.ts.
+ */
+export interface SceneCapability {
+  /** The scene as it stands: planes, meshes (without vertices) and volumes. Cheap to call; returns a fresh copy. */
+  snapshot(): SceneGraphSummary
+  /** Geometry of one mesh by SceneMesh.id, or null when it has none (or it was too large to keep). */
+  meshGeometry(id: string): SceneMeshGeometry | null
+  counts(): { planes: number; meshes: number; volumes: number }
+  /** True when the runtime can run its room setup now (Quest Space Setup through `initiateRoomCapture`, once per session). */
+  readonly roomSetupAvailable: boolean
+  /** Runs the runtime's room setup. Resolves true when it started; false when not available or refused. Never throws. */
+  startRoomSetup(): Promise<boolean>
+  /** Called after any plane, mesh or volume was added, changed or removed. Returns an unsubscribe. */
+  onChange(listener: () => void): () => void
+}
 
 /**
  * Thin abstraction over 8th Wall, WebXR and the native ARKit / ARCore session so the rest of the app
@@ -270,6 +299,13 @@ export interface ARProvider {
    * Place frame. See src/ar/anchors.ts, and `tryCreateAnchor` there for the call that cannot stall or throw.
    */
   readonly anchors?: AnchorCapability
+
+  /**
+   * The runtime's knowledge of the room (planes, meshes, bounded volumes with their semantic labels), where this
+   * runtime gives it: `WebXRProvider` when the browser granted 'plane-detection' or 'mesh-detection' (Quest Browser
+   * reads Space Setup), the native ARCore provider (planes). Undefined everywhere else. See SceneCapability.
+   */
+  readonly sceneGraph?: SceneCapability
 
   /**
    * Subscribe to this runtime's own preflight verdict — "did AR actually start

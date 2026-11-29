@@ -15,18 +15,18 @@ import { androidVersionCode, appVersions, iosBuildNumber, versionProblems } from
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-test('the desktop, Android and iOS apps are all 0.2.1, written the same in all seven places', () => {
+test('the desktop, Android and iOS apps are all 0.2.2, written the same in all seven places', () => {
   const versions = appVersions()
   assert.equal(Object.keys(versions).length, 7)
-  for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.1', file)
-  assert.equal(androidVersionCode(), 3, 'versionCode rises with each release: 2 was 0.2.0, 1 was the scaffold')
-  assert.equal(iosBuildNumber(), 3, 'the iOS build number is the Android versionCode, so one bump raises both')
+  for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.2', file)
+  assert.equal(androidVersionCode(), 4, 'versionCode rises with each release: 3 was 0.2.1, 2 was 0.2.0, 1 was the scaffold')
+  assert.equal(iosBuildNumber(), 4, 'the iOS build number is the Android versionCode, so one bump raises both')
   assert.deepEqual(versionProblems(), [])
 })
 
 test('a release tag must be v and the apps\' version, with no suffix the MSI installer would refuse', () => {
-  assert.deepEqual(versionProblems('v0.2.1'), [])
-  assert.match(versionProblems('v0.2.2').join(), /does not match the apps' version 0\.2\.1/)
+  assert.deepEqual(versionProblems('v0.2.2'), [])
+  assert.match(versionProblems('v0.2.3').join(), /does not match the apps' version 0\.2\.2/)
   assert.match(versionProblems('0.2.0').join(), /is not v and a plain x\.y\.z version/)
   assert.match(versionProblems('v0.2.0-alpha.1').join(), /is not v and a plain x\.y\.z version/)
 })

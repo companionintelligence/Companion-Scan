@@ -20,8 +20,9 @@
  * imported by a test without starting the server. Node-API-free (ADR 0002); the rules themselves live in
  * src/world/scan-placement.ts so the editor applies the same ones before it asks.
  */
+import { cleanFactsPatch } from '../../src/shared/object-facts.ts'
 import { checkPlacementMatrix, checkTransformMatrix } from '../../src/world/scan-placement.ts'
-import type { EditPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
+import type { EditPatch, EditPatchCreate, ObjectFactsPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
 
 export { checkPlacementMatrix, checkTransformMatrix }
 
@@ -89,6 +90,113 @@ export function patchProblem(
     return 'A whole scan is moved with a scan patch, not an object patch.'
   }
   return null
+}
+
+/** Longest description a person may give an object, in characters. */
+export const MAX_DESCRIPTION_CHARS = 500
+
+/** Where a person may say a hand-made object was placed from (EditPatchCreate.placedFrom). */
+const PLACED_FROM: ReadonlySet<string> = new Set(['editor-3d', 'editor-map', 'scanner'])
+
+/** The id part of a hand-made object's targetId (`<scanId>:user-<id>`): letters, digits, `_` and `-`, at most 64. */
+const USER_OBJECT_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+/** The fields of a patch body that say what an object is, once checked (see patchFieldsProblem). */
+export interface CleanPatchFields {
+  category?: string | null
+  notes?: string | null
+  description?: string | null
+  facts?: ObjectFactsPatch
+  create?: EditPatchCreate
+}
+
+/** A non-empty text, null for an explicit null (a clear), undefined for anything else: '' and a missing key leave the value as it is. */
+function textOrClear(value: unknown): string | null | undefined {
+  if (value === null) return null
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/**
+ * The fields of a POST /worlds/:slug/patches body that say what an object is: `category`, `notes`, `description`,
+ * `facts` and `create`, checked, or the problem the route answers 400 with.
+ *
+ *   - `category` and `notes`: text sets it, `null` clears it (as `label` always could), '' or a missing key leaves it.
+ *   - `description`: text of at most MAX_DESCRIPTION_CHARS (trimmed), or `null`, which clears it back to the vision
+ *     model's. '' leaves it as it is, as for the other texts.
+ *   - `facts`: cleanFactsPatch (src/shared/object-facts.ts), the check the editor runs before it sends: a value sets a
+ *     fact, `null` clears it, an unknown key is dropped, a bad value is the problem.
+ *   - `create`: `{kind: 'object', origin: 'user', placedFrom?}` adds an object by hand. It needs `transform.position`
+ *     and a non-empty `label`, and is a scope 'object' or 'thing' patch. For scope 'object' the new object is in a scan
+ *     of this world, `scanId`, and `targetId` is `<scanId>:user-<id>`; for scope 'thing' `targetId` must not name a
+ *     Thing the world already has.
+ */
+export function patchFieldsProblem(
+  body: Record<string, unknown>,
+  context: {
+    scope: EditPatch['scope']
+    targetId: string
+    scans: ReadonlyArray<Pick<ScanManifest, 'scanId'>>
+    thingIds?: ReadonlySet<string>
+  },
+): { ok: true; fields: CleanPatchFields } | { ok: false; problem: string } {
+  const fields: CleanPatchFields = {}
+  const category = textOrClear(body['category'])
+  if (category !== undefined) fields.category = category
+  const notes = textOrClear(body['notes'])
+  if (notes !== undefined) fields.notes = notes
+
+  const description = body['description']
+  if (description === null) {
+    fields.description = null
+  } else if (description !== undefined) {
+    if (typeof description !== 'string') return { ok: false, problem: 'description must be text, or null to clear it' }
+    const trimmed = description.trim()
+    if (trimmed.length > MAX_DESCRIPTION_CHARS) {
+      return { ok: false, problem: `description must be at most ${MAX_DESCRIPTION_CHARS} characters` }
+    }
+    if (trimmed) fields.description = trimmed
+  }
+
+  const facts = cleanFactsPatch(body['facts'])
+  if (facts.problem) return { ok: false, problem: facts.problem }
+  if (facts.patch) fields.facts = facts.patch
+
+  const create = body['create']
+  if (create !== undefined && create !== null) {
+    if (typeof create !== 'object' || Array.isArray(create)) return { ok: false, problem: 'create must be an object' }
+    const asked = create as Record<string, unknown>
+    if (asked['kind'] !== 'object' || asked['origin'] !== 'user') {
+      return { ok: false, problem: 'create must be {kind: "object", origin: "user"}' }
+    }
+    const placedFrom = asked['placedFrom']
+    if (placedFrom !== undefined && (typeof placedFrom !== 'string' || !PLACED_FROM.has(placedFrom))) {
+      return { ok: false, problem: `create.placedFrom must be one of ${[...PLACED_FROM].join(', ')}` }
+    }
+    if (context.scope !== 'object' && context.scope !== 'thing') {
+      return { ok: false, problem: 'An object is added with a scope object or thing patch' }
+    }
+    const label = body['label']
+    if (typeof label !== 'string' || label.trim() === '') return { ok: false, problem: 'An object added by hand needs a label' }
+    const transform = body['transform']
+    const position = transform && typeof transform === 'object' ? (transform as Record<string, unknown>)['position'] : undefined
+    if (!position || typeof position !== 'object') {
+      return { ok: false, problem: 'An object added by hand needs transform.position, where it is' }
+    }
+    if (context.scope === 'object') {
+      const scanId = body['scanId']
+      if (typeof scanId !== 'string' || !context.scans.some((scan) => scan.scanId === scanId)) {
+        return { ok: false, problem: 'An object added by hand needs the scanId of a scan in this world' }
+      }
+      const prefix = `${scanId}:user-`
+      if (!context.targetId.startsWith(prefix) || !USER_OBJECT_ID.test(context.targetId.slice(prefix.length))) {
+        return { ok: false, problem: `An object added by hand has the targetId ${prefix}<id>, the id of letters, digits, _ or -` }
+      }
+    } else if (context.thingIds?.has(context.targetId)) {
+      return { ok: false, problem: 'That Thing already exists: a new one needs a targetId of its own' }
+    }
+    fields.create = { kind: 'object', origin: 'user', ...(typeof placedFrom === 'string' ? { placedFrom: placedFrom as EditPatchCreate['placedFrom'] } : {}) }
+  }
+  return { ok: true, fields }
 }
 
 /** `text` as a JSON object, or null when it is not JSON or is JSON of another kind (a `null`, a list, a number). */

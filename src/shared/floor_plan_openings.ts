@@ -27,7 +27,7 @@
  * is an estimate and says so.
  */
 import { cameraRay, type LiftCamera } from './panoptic_lift.ts'
-import type { FloorPlanOpening, FloorPlanRoomName, FloorPlanRoomNameValue } from '../world/manifests.ts'
+import type { FloorPlanEstimatedOpening, FloorPlanRoomName, FloorPlanRoomNameValue } from '../world/manifests.ts'
 
 // ── What an opening is ───────────────────────────────────────────────────────
 
@@ -149,7 +149,7 @@ export type OpeningRejection =
   | 'overlapped'
 
 export interface OpeningsResult {
-  openings: FloorPlanOpening[]
+  openings: FloorPlanEstimatedOpening[]
   /** Sightings that support a reported opening. */
   used: number
   /** Sightings not used, by reason. */
@@ -586,7 +586,7 @@ export function deriveOpenings(
     else placed.push(result)
   }
 
-  const candidates: Array<{ opening: FloorPlanOpening; face: number; extent: Extent; sightings: number }> = []
+  const candidates: Array<{ opening: FloorPlanEstimatedOpening; face: number; extent: Extent; sightings: number }> = []
   for (let faceIndex = 0; faceIndex < faces.length; faceIndex++) {
     const face = faces[faceIndex]!
     for (const kind of ['door', 'window'] as const) {

@@ -46,11 +46,24 @@
  *                        [--transform <16 numbers> --up-axis y --units m|m-estimated|session]
  *   floor_plan_worker.py --from-plan <plan json> --out-svg <p> [--out-dxf <p>]
  *   exit 0 plan written · 2 bad input · 3 numpy missing. Deterministic, CPU only. It writes no manifest.
+ *
+ * A second way to draw the plan needs no cloud and no worker: `floorPlanFromScenePlanes`, from the planes the AR runtime
+ * reported (WebXR plane-detection and Space Setup on Quest, ARCore planes, Meta OpenXR planes in the Unity app), which
+ * the upload sidecar carries as `sceneGraph` (SceneGraphSummary in src/world/types.ts). The room is the floor plane's
+ * outline, a wall is the extent of a wall plane along the floor, doors and windows are their own planes, and every
+ * object of the scan is put on the plan at its position, with its box's footprint when it has one. It writes the same
+ * three files, `tool: 'scene-planes'`, in metres and in the scan frame: plan (u, v) = (x, −z), the worker's axes.
+ * `_runFloorPlanJob` (server/main.ts) takes this way whenever the sidecar has a floor or a wall plane.
  */
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
-import type { FloorPlanAlignment, FloorPlanManifest, FloorPlanUnits, ScanManifest } from '../src/world/types.ts'
+import type {
+  FloorPlanAlignment, FloorPlanFile, FloorPlanManifest, FloorPlanObject, FloorPlanOpening, FloorPlanRoom, FloorPlanUnits,
+  FloorPlanWall, ObjectBox, Quat, ScanManifest, SceneSource, Vec3,
+} from '../src/world/types.ts'
+import { renderFloorPlanSvg } from './floor_plan_svg.ts'
+import { readObjectBox, readQuat, readSidecarDetections, readVec3, type SidecarDetection } from './world/sidecar_detections.ts'
 import { asScaleMode, type ScaleKind, scaleKindOfMode } from '../src/world/scale-mode.ts'
 import { displayPathOf, locateTool, runnerToolLookup, toolSkip } from './exec_probe.ts'
 import { ESTIMATES_NOTE, type PlanEstimates, planTextWithEstimates, readPlanEstimates } from './floor_plan_openings.ts'
@@ -780,4 +793,479 @@ function _finish(
   log: string,
 ): Promise<FloorPlanResult> {
   return finishRun(manifestPath, manifest, exitCode, log, 'floor-plan')
+}
+
+// ── The plan from scene planes ────────────────────────────────────────────────
+
+/** What a scene-plane plan says it is. */
+export const SCENE_PLAN_DISCLAIMER = "derived, not survey-grade; metres, from the AR runtime's scene planes"
+
+/**
+ * The most planes, points per outline, outline points in all, volumes and objects read from one sidecar: a room has
+ * tens of planes of tens of points. A plane that would take the outline points past MAX_SCENE_OUTLINE_POINTS is left
+ * out, and the detections read are the first MAX_PLAN_OBJECTS entries, as the planes and volumes are the first of
+ * theirs. Adopted, not measured.
+ */
+const MAX_SCENE_PLANES = 2000
+const MAX_OUTLINE_POINTS = 4096
+const MAX_SCENE_OUTLINE_POINTS = 65_536
+const MAX_SCENE_VOLUMES = 1000
+const MAX_PLAN_OBJECTS = 1000
+/**
+ * The farthest a scene coordinate may be from the scan's origin, and the largest a box may be, in metres. A room is tens
+ * of metres, so a value past this is a broken or a hostile sidecar's, and the point, plane, volume, box or detection it
+ * belongs to is left out of the plan: one far-off value would otherwise stretch the plan, and the grid its drawing
+ * lays over it, without bound. Adopted, not measured.
+ */
+const MAX_SCENE_COORD_M = 1000
+
+/** A wall or an opening shorter than this along the floor is a sliver the runtime reported, not a wall. */
+const MIN_SEGMENT_M = 0.05
+/** A floor outline with less area than this is not a room. */
+const MIN_ROOM_AREA_M2 = 0.05
+/** How far an opening may sit from its wall, and how far it may be turned from it, to be counted in it. */
+const OPENING_WALL_DISTANCE_M = 0.15
+const OPENING_WALL_COS = Math.cos(15 * Math.PI / 180)
+/** A plane whose normal is more upright than this is horizontal, whatever its label says. */
+const VERTICAL_PLANE_MIN_HORIZONTAL = 0.5
+
+const SCENE_SOURCES: ReadonlySet<string> = new Set<SceneSource>(['webxr', 'arcore', 'arkit', 'meta-openxr'])
+
+/** One plane of the sidecar's sceneGraph, checked, with its outline in the scan frame. */
+export interface ScenePlaneInput {
+  id: string
+  /** The editor's tag (wall, floor, ceiling, door, window, table, ...), or null. */
+  label: string | null
+  position: Vec3
+  rotation: Quat
+  /** The outline in the scan frame: the plane's own `outline`, else its `polygon` carried through its pose. */
+  outline: Vec3[]
+}
+
+export interface SceneVolumeInput {
+  id: string
+  label: string | null
+  center: Vec3
+  rotation: Quat
+  size: Vec3
+}
+
+/** What a scene-plane plan is drawn from: the sidecar's planes and volumes, its heights, and its detections. */
+export interface ScenePlanSource {
+  /** The runtime the sidecar names; absent when it names none it is known to be. */
+  source?: SceneSource
+  floorY: number | null
+  ceilingY: number | null
+  planes: ScenePlaneInput[]
+  volumes: SceneVolumeInput[]
+  detections: SidecarDetection[]
+}
+
+const round3 = (n: number) => Math.round(n * 1000) / 1000
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+/** Whether each coordinate of `p` is within MAX_SCENE_COORD_M of zero. A NaN or an infinity is not. */
+const inRoom = (p: Vec3): boolean =>
+  Math.abs(p.x) <= MAX_SCENE_COORD_M && Math.abs(p.y) <= MAX_SCENE_COORD_M && Math.abs(p.z) <= MAX_SCENE_COORD_M
+
+/** `v` turned by the unit quaternion `q`. */
+function rotate(q: Quat, v: Vec3): Vec3 {
+  const len = Math.hypot(q.x, q.y, q.z, q.w) || 1
+  const x = q.x / len
+  const y = q.y / len
+  const z = q.z / len
+  const w = q.w / len
+  // v' = v + 2w (q × v) + 2 q × (q × v)
+  const cx = y * v.z - z * v.y
+  const cy = z * v.x - x * v.z
+  const cz = x * v.y - y * v.x
+  return {
+    x: v.x + 2 * (w * cx + y * cz - z * cy),
+    y: v.y + 2 * (w * cy + z * cx - x * cz),
+    z: v.z + 2 * (w * cz + x * cy - y * cx),
+  }
+}
+
+/** A scan-frame point on the plan: (u, v) = (x, −z), to the millimetre (and never −0). */
+export function planPointOf(p: { x: number; z: number }): [number, number] {
+  return [round3(p.x) + 0, round3(-p.z) + 0]
+}
+
+/**
+ * A plane's outline as scan-frame points: its `outline`, else its `polygon` (plane-local x, z) through its pose. A point
+ * farther out than MAX_SCENE_COORD_M is left out, as one that is not three numbers is.
+ */
+function outlineOfPlane(record: Record<string, unknown>, position: Vec3, rotation: Quat): Vec3[] {
+  const fromOutline: Vec3[] = []
+  if (Array.isArray(record['outline'])) {
+    for (const p of (record['outline'] as unknown[]).slice(0, MAX_OUTLINE_POINTS)) {
+      if (Array.isArray(p) && p.length === 3 && p.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+        const point = { x: p[0] as number, y: p[1] as number, z: p[2] as number }
+        if (inRoom(point)) fromOutline.push(point)
+      }
+    }
+  }
+  if (fromOutline.length >= 3) return fromOutline
+  const fromPolygon: Vec3[] = []
+  if (Array.isArray(record['polygon'])) {
+    for (const p of (record['polygon'] as unknown[]).slice(0, MAX_OUTLINE_POINTS)) {
+      if (Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+        const local = rotate(rotation, { x: p[0] as number, y: 0, z: p[1] as number })
+        const point = { x: position.x + local.x, y: position.y + local.y, z: position.z + local.z }
+        if (inRoom(point)) fromPolygon.push(point)
+      }
+    }
+  }
+  return fromPolygon
+}
+
+/**
+ * The detections a plan draws: the sidecar's first MAX_PLAN_OBJECTS entries, read as every server reader reads them
+ * (readSidecarDetections), less any whose position is farther out than MAX_SCENE_COORD_M. A box that is out of range
+ * is left out on its own, and its detection is drawn as a dot.
+ */
+function planDetections(value: unknown): SidecarDetection[] {
+  const detections: SidecarDetection[] = []
+  for (const detection of readSidecarDetections(Array.isArray(value) ? value.slice(0, MAX_PLAN_OBJECTS) : value)) {
+    if (!inRoom(detection.worldPos)) continue
+    if (detection.obb && !(inRoom(detection.obb.center) && inRoom(detection.obb.size))) delete detection.obb
+    detections.push(detection)
+  }
+  return detections
+}
+
+function sceneLabelOf(record: Record<string, unknown>): string | null {
+  const label = record['semanticLabel']
+  return typeof label === 'string' && label.trim() ? label.trim().toLowerCase() : null
+}
+
+/**
+ * The sidecar's scene, read and checked, when it has a floor or a wall plane to draw a plan from; null otherwise
+ * (no `sceneGraph`, or one with no room structure). A plane with no usable pose or fewer than three outline points is
+ * left out, as is one past the outline points in all (MAX_SCENE_OUTLINE_POINTS); so is a volume with no positive size.
+ * So is anything farther out, or larger, than MAX_SCENE_COORD_M: a plane posed there, an outline point, a volume, a
+ * detection (planDetections), and a floor or ceiling height.
+ */
+export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSource | null {
+  const graph = sidecar['sceneGraph']
+  if (!graph || typeof graph !== 'object' || Array.isArray(graph)) return null
+  const g = graph as Record<string, unknown>
+  const planes: ScenePlaneInput[] = []
+  let outlinePoints = 0
+  for (const item of Array.isArray(g['planes']) ? (g['planes'] as unknown[]).slice(0, MAX_SCENE_PLANES) : []) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const pose = record['pose'] && typeof record['pose'] === 'object' ? record['pose'] as Record<string, unknown> : {}
+    const position = readVec3(pose['position'])
+    const rotation = readQuat(pose['rotation'])
+    if (!position || !rotation || !inRoom(position)) continue
+    const outline = outlineOfPlane(record, position, rotation)
+    if (outline.length < 3 || outlinePoints + outline.length > MAX_SCENE_OUTLINE_POINTS) continue
+    outlinePoints += outline.length
+    const id = typeof record['id'] === 'string' && record['id'] ? record['id'].slice(0, 128) : `plane-${planes.length + 1}`
+    planes.push({ id, label: sceneLabelOf(record), position, rotation, outline })
+  }
+  if (!planes.some((plane) => plane.label === 'floor' || plane.label === 'wall')) return null
+  const volumes: SceneVolumeInput[] = []
+  for (const item of Array.isArray(g['volumes']) ? (g['volumes'] as unknown[]).slice(0, MAX_SCENE_VOLUMES) : []) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const box = readObjectBox({ center: record['center'], rotation: record['rotation'], size: record['size'], basis: 'scene-volume' })
+    if (!box || !inRoom(box.center) || !inRoom(box.size)) continue
+    const id = typeof record['id'] === 'string' && record['id'] ? record['id'].slice(0, 128) : `volume-${volumes.length + 1}`
+    volumes.push({ id, label: sceneLabelOf(record), center: box.center, rotation: box.rotation, size: box.size })
+  }
+  const source = typeof g['source'] === 'string' && SCENE_SOURCES.has(g['source']) ? g['source'] as SceneSource : undefined
+  const height = (value: unknown) => (typeof value === 'number' && Math.abs(value) <= MAX_SCENE_COORD_M ? value : null)
+  return {
+    ...(source ? { source } : {}),
+    floorY: height(g['floorY']),
+    ceilingY: height(g['ceilingY']),
+    planes,
+    volumes,
+    detections: planDetections(sidecar['detections']),
+  }
+}
+
+/** Area and perimeter of a closed plan polygon. */
+function polygonMeasures(polygon: Array<[number, number]>): { area: number; perimeter: number } {
+  let twice = 0
+  let perimeter = 0
+  for (let i = 0; i < polygon.length; i++) {
+    const [u1, v1] = polygon[i]!
+    const [u2, v2] = polygon[(i + 1) % polygon.length]!
+    twice += u1 * v2 - u2 * v1
+    perimeter += Math.hypot(u2 - u1, v2 - v1)
+  }
+  return { area: Math.abs(twice) / 2, perimeter }
+}
+
+/**
+ * A vertical plane's footprint on the floor: the segment between its outline's extreme points along the plane's
+ * horizontal axis (the axis in the plane, square to the normal and to up), and the height range of the outline. Null
+ * for a plane that lies flat, whatever its label, and for a sliver.
+ */
+function verticalSegment(plane: ScenePlaneInput): { a: [number, number]; b: [number, number]; length: number; bottom: number; top: number } | null {
+  const normal = rotate(plane.rotation, { x: 0, y: 1, z: 0 })
+  const horizontal = Math.hypot(normal.x, normal.z)
+  if (horizontal < VERTICAL_PLANE_MIN_HORIZONTAL) return null
+  // Along the wall: square to the normal's horizontal part.
+  const dx = normal.z / horizontal
+  const dz = -normal.x / horizontal
+  let tMin = Infinity
+  let tMax = -Infinity
+  let bottom = Infinity
+  let top = -Infinity
+  for (const p of plane.outline) {
+    const t = (p.x - plane.position.x) * dx + (p.z - plane.position.z) * dz
+    tMin = Math.min(tMin, t)
+    tMax = Math.max(tMax, t)
+    bottom = Math.min(bottom, p.y)
+    top = Math.max(top, p.y)
+  }
+  const length = tMax - tMin
+  if (!(length >= MIN_SEGMENT_M)) return null
+  const end = (t: number) => planPointOf({ x: plane.position.x + dx * t, z: plane.position.z + dz * t })
+  return { a: end(tMin), b: end(tMax), length, bottom, top }
+}
+
+/** The four corners of a box seen from above, in plan coordinates, in order around it. */
+export function boxFootprint(box: Pick<ObjectBox, 'center' | 'rotation' | 'size'>): Array<[number, number]> {
+  const ax = rotate(box.rotation, { x: box.size.x / 2, y: 0, z: 0 })
+  const az = rotate(box.rotation, { x: 0, y: 0, z: box.size.z / 2 })
+  const corner = (sx: number, sz: number) => planPointOf({
+    x: box.center.x + sx * ax.x + sz * az.x,
+    z: box.center.z + sx * ax.z + sz * az.z,
+  })
+  return [corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1)]
+}
+
+/** The index of the wall an opening is in: turned the same way, a few centimetres off its line, and within its length. */
+function wallOfOpening(walls: FloorPlanWall[], a: [number, number], b: [number, number]): number | undefined {
+  const ou = b[0] - a[0]
+  const ov = b[1] - a[1]
+  const oLen = Math.hypot(ou, ov)
+  const mid: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  let best: { index: number; distance: number } | undefined
+  walls.forEach((wall, index) => {
+    const wu = wall.x2 - wall.x1
+    const wv = wall.y2 - wall.y1
+    const wLen = Math.hypot(wu, wv)
+    if (wLen === 0 || oLen === 0) return
+    if (Math.abs((ou * wu + ov * wv) / (oLen * wLen)) < OPENING_WALL_COS) return
+    const t = ((mid[0] - wall.x1) * wu + (mid[1] - wall.y1) * wv) / (wLen * wLen)
+    if (t < -0.05 || t > 1.05) return
+    const distance = Math.abs((mid[0] - wall.x1) * wv - (mid[1] - wall.y1) * wu) / wLen
+    if (distance <= OPENING_WALL_DISTANCE_M && (!best || distance < best.distance)) best = { index, distance }
+  })
+  return best?.index
+}
+
+/**
+ * The plan of a scene, in the FloorPlanFile shape the worker writes, plus `openings` and `objects`. Pure.
+ *
+ *   - rooms: each floor plane's outline;
+ *   - walls: each wall plane as a segment (verticalSegment);
+ *   - openings: each door and window plane the same way, with the wall it is in;
+ *   - floorZ: the sceneGraph's floorY, else the lowest floor plane; ceilingZ: its ceilingY, else the ceiling planes'
+ *     mean height, else unknown (a wall plane is not read for it: ARCore reports only the part of a wall it tracked);
+ *   - objects: every detection at its plan point, with its box's footprint, and every scene volume no detection was
+ *     adopted onto (`sceneObjectId`).
+ */
+export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
+  const rooms: FloorPlanRoom[] = []
+  const walls: FloorPlanWall[] = []
+  const openingPlanes: Array<{ plane: ScenePlaneInput; kind: 'door' | 'window' }> = []
+  let perimeter = 0
+  for (const plane of scene.planes) {
+    if (plane.label === 'floor') {
+      const polygon = plane.outline.map(planPointOf)
+      const measures = polygonMeasures(polygon)
+      if (measures.area < MIN_ROOM_AREA_M2) continue
+      rooms.push({ polygon, areaM2: round2(measures.area), method: 'scene-plane', planeId: plane.id })
+      perimeter += measures.perimeter
+    } else if (plane.label === 'wall') {
+      const segment = verticalSegment(plane)
+      if (!segment) continue
+      walls.push({
+        x1: segment.a[0], y1: segment.a[1], x2: segment.b[0], y2: segment.b[1],
+        lengthM: round3(segment.length), planeId: plane.id, bottomZ: round3(segment.bottom), topZ: round3(segment.top),
+      })
+    } else if (plane.label === 'door' || plane.label === 'window') {
+      openingPlanes.push({ plane, kind: plane.label })
+    }
+  }
+  const openings: FloorPlanOpening[] = []
+  for (const { plane, kind } of openingPlanes) {
+    const segment = verticalSegment(plane)
+    if (!segment) continue
+    const wallIndex = wallOfOpening(walls, segment.a, segment.b)
+    openings.push({
+      kind, x1: segment.a[0], y1: segment.a[1], x2: segment.b[0], y2: segment.b[1], widthM: round3(segment.length),
+      bottomZ: round3(segment.bottom), topZ: round3(segment.top), planeId: plane.id,
+      ...(wallIndex !== undefined ? { wallIndex } : {}),
+    })
+  }
+
+  const floorHeights = scene.planes.filter((plane) => plane.label === 'floor').map((plane) => plane.position.y)
+  const ceilingHeights = scene.planes.filter((plane) => plane.label === 'ceiling').map((plane) => plane.position.y)
+  const floorZ = scene.floorY ?? (floorHeights.length > 0 ? Math.min(...floorHeights) : walls.length > 0 ? Math.min(...walls.map((w) => w.bottomZ!)) : 0)
+  const ceilingZ = scene.ceilingY ?? (ceilingHeights.length > 0 ? ceilingHeights.reduce((s, y) => s + y, 0) / ceilingHeights.length : null)
+
+  const objects: FloorPlanObject[] = []
+  const adopted = new Set<string>()
+  for (const detection of scene.detections) {
+    if (objects.length >= MAX_PLAN_OBJECTS) break
+    if (detection.sceneObjectId) adopted.add(detection.sceneObjectId)
+    const [u, v] = planPointOf(detection.worldPos)
+    const name = detection.facts?.name
+    objects.push({
+      ...(detection.objectId ? { objectId: detection.objectId } : {}),
+      label: detection.label.trim() || 'object',
+      ...(name ? { name } : {}),
+      u, v, z: round3(detection.worldPos.y),
+      ...(detection.origin ? { origin: detection.origin } : {}),
+      ...(detection.sceneObjectId ? { sceneObjectId: detection.sceneObjectId } : {}),
+      ...(detection.obb ? { footprint: boxFootprint(detection.obb), footprintBasis: detection.obb.basis } : {}),
+    })
+  }
+  for (const volume of scene.volumes) {
+    if (objects.length >= MAX_PLAN_OBJECTS) break
+    if (adopted.has(volume.id)) continue
+    const [u, v] = planPointOf(volume.center)
+    objects.push({
+      label: volume.label ?? 'object', u, v, z: round3(volume.center.y), origin: 'scene', sceneObjectId: volume.id,
+      footprint: boxFootprint(volume), footprintBasis: 'scene-volume',
+    })
+  }
+
+  const areaM2 = round2(rooms.reduce((sum, room) => sum + room.areaM2, 0))
+  return {
+    schemaVersion: 1,
+    tool: 'scene-planes',
+    disclaimer: SCENE_PLAN_DISCLAIMER,
+    units: 'm',
+    frame: 'scan',
+    upAxis: 'y',
+    floorZ: round3(floorZ),
+    ceilingZ: ceilingZ === null ? null : round3(ceilingZ),
+    ceilingHeightM: ceilingZ === null ? null : round3(ceilingZ - floorZ),
+    areaM2,
+    perimeterM: round2(perimeter),
+    wallCount: walls.length,
+    walls,
+    rooms,
+    ...(scene.source ? { source: scene.source } : {}),
+    openings,
+    objects,
+  }
+}
+
+export interface ScenePlanRunOptions {
+  /** The scan's upload sidecar, parsed. */
+  sidecar: Record<string, unknown>
+  /** Where the plan JSON lands (<SCANS>/<base>.floor-plan.json). */
+  outputJsonPath: string
+  /** Where the plan SVG lands (<SCANS>/<base>.floor-plan.svg). */
+  outputSvgPath: string
+  /** Where the manifest is written (defaults next to outputJsonPath). */
+  manifestPath?: string
+  provenance?: { sessionId?: string; scanId?: string }
+}
+
+/** Writes `text` to `path` through a temp file beside it, so a reader never finds half a file. */
+async function writeWhole(path: string, text: string): Promise<void> {
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`
+  try {
+    await fs.writeFile(tmp, text)
+    await fs.rename(tmp, path)
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => {})
+    throw err
+  }
+}
+
+/**
+ * The floor plan of a scan from its scene planes (see the header): `<base>.floor-plan.json`, `.svg` and the manifest,
+ * `tool: 'scene-planes'`. A sidecar with no floor or wall plane is a skip that says so, and writes no plan.
+ */
+export async function floorPlanFromScenePlanes(opts: ScenePlanRunOptions): Promise<FloorPlanResult> {
+  const started = Date.now()
+  const manifestPath = opts.manifestPath
+    ?? opts.outputJsonPath.replace(/\.floor-plan\.json$/, '') + '.floor-plan.manifest.json'
+  const baseManifest: FloorPlanManifest = {
+    schemaVersion: 1,
+    tool: 'scene-planes',
+    status: 'error',
+    createdAt: new Date().toISOString(),
+    sessionId: opts.provenance?.sessionId,
+    scanId: opts.provenance?.scanId,
+  }
+  const scene = scenePlanSource(opts.sidecar)
+  if (!scene) {
+    return _finish(manifestPath, {
+      ...baseManifest,
+      status: 'skipped',
+      skippedReason: 'the scan has no floor or wall plane from the AR runtime',
+      remediation: 'Scan with plane detection on (Quest: run Space Setup; Android: move the phone slowly over the floor and walls), then export again.',
+    }, 0, 'floor-plan (scene planes): no floor or wall plane')
+  }
+  const plan = buildScenePlan(scene)
+  try {
+    // Drawn before either file is written, so a plan that cannot be drawn leaves the last plan's two files as they were.
+    const svg = renderFloorPlanSvg(plan)
+    await writeWhole(opts.outputJsonPath, `${JSON.stringify(plan, null, 2)}\n`)
+    await writeWhole(opts.outputSvgPath, `${svg}\n`)
+  } catch (err) {
+    return _finish(manifestPath, {
+      ...baseManifest,
+      status: 'error',
+      error: `the scene-plane floor plan could not be written: ${err instanceof Error ? err.message : String(err)}`,
+      timing: { elapsedMs: Date.now() - started },
+    }, 3, String(err))
+  }
+  const manifest: FloorPlanManifest = {
+    ...baseManifest,
+    status: 'ok',
+    planPath: baseName(opts.outputJsonPath),
+    svgPath: baseName(opts.outputSvgPath),
+    areaM2: plan.areaM2,
+    wallCount: plan.wallCount,
+    roomCount: plan.rooms.length,
+    ...(plan.ceilingHeightM !== null ? { ceilingHeightM: plan.ceilingHeightM } : {}),
+    disclaimer: plan.disclaimer,
+    units: 'm',
+    frame: 'scan',
+    scene: {
+      ...(scene.source ? { source: scene.source } : {}),
+      planeCount: scene.planes.length,
+      floorPlanes: scene.planes.filter((p) => p.label === 'floor').length,
+      wallPlanes: scene.planes.filter((p) => p.label === 'wall').length,
+      openings: plan.openings?.length ?? 0,
+      objects: plan.objects?.length ?? 0,
+    },
+    timing: { elapsedMs: Date.now() - started },
+  }
+  await writeRunnerManifest(manifestPath, manifest, 'floor-plan')
+  return {
+    status: 'ok',
+    manifest,
+    planJsonPath: opts.outputJsonPath,
+    planSvgPath: opts.outputSvgPath,
+    areaM2: plan.areaM2,
+    wallCount: plan.wallCount,
+    log: '',
+    exitCode: 0,
+  }
+}
+
+/** Whether an upload sidecar's text has a floor or a wall plane: the uploads that queue a scene-plane floor plan. */
+export function sidecarHasRoomPlanes(text: string | null | undefined): boolean {
+  if (!text) return false
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && scenePlanSource(parsed as Record<string, unknown>) !== null
+  } catch {
+    return false
+  }
 }

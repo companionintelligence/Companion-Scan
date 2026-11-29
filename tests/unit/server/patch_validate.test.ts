@@ -24,11 +24,13 @@ import {
 } from '../../../src/world/scan-placement.ts'
 import {
   MAX_CHECKED_METADATA_CHARS,
+  MAX_DESCRIPTION_CHARS,
   PlacementRefused,
   cleanTransform,
   namesAScanRoot,
   parseJsonObject,
   parseRevertRequest,
+  patchFieldsProblem,
   patchProblem,
   patchTransformProblem,
   rejectedTransformField,
@@ -853,3 +855,80 @@ test('with no usable calibration an unmoved scan\'s first placement is the one i
   }
 })
 
+
+// ─── What a patch says an object is (0.2.2) ─────────────────────────────────
+
+const SCANS = [{ scanId: 'scan-kitchen' }, { scanId: 'scan-hall' }]
+const fieldsOf = (body: Record<string, unknown>, scope: EditPatch['scope'] = 'object', targetId = 'scan-kitchen:chair_001:lod', thingIds?: Set<string>) =>
+  patchFieldsProblem(body, { scope, targetId, scans: SCANS, thingIds })
+
+test('patchFieldsProblem: category and notes are set by text, cleared by null, and left alone by \'\' or nothing', () => {
+  assertEquals(fieldsOf({ category: 'chair', notes: 'wobbly leg' }), { ok: true, fields: { category: 'chair', notes: 'wobbly leg' } })
+  assertEquals(fieldsOf({ category: null, notes: null }), { ok: true, fields: { category: null, notes: null } })
+  assertEquals(fieldsOf({ category: '', notes: '' }), { ok: true, fields: {} })
+  assertEquals(fieldsOf({ category: 7, notes: ['x'] }), { ok: true, fields: {} }, 'anything else is ignored, as objectKey always did')
+})
+
+test('patchFieldsProblem: a description is trimmed text of at most 500 characters, or null to clear it', () => {
+  assertEquals(fieldsOf({ description: '  Grey sofa, three cushions  ' }), { ok: true, fields: { description: 'Grey sofa, three cushions' } })
+  assertEquals(fieldsOf({ description: null }), { ok: true, fields: { description: null } })
+  assertEquals(fieldsOf({ description: '   ' }), { ok: true, fields: {} }, 'nothing written leaves it as it is')
+  assertEquals(fieldsOf({ description: 'x'.repeat(MAX_DESCRIPTION_CHARS) }).ok, true)
+  assertEquals(fieldsOf({ description: 'x'.repeat(MAX_DESCRIPTION_CHARS + 1) }), { ok: false, problem: 'description must be at most 500 characters' })
+  assertEquals(fieldsOf({ description: 12 }), { ok: false, problem: 'description must be text, or null to clear it' })
+})
+
+test('patchFieldsProblem: facts are checked as the editor checks them, null clears one, and a bad value is the problem', () => {
+  assertEquals(fieldsOf({ facts: { massG: 12000, colors: ['Grey', 'grey', 'black'], condition: 'good', lengthMm: null, unknown: 1 } }), {
+    ok: true,
+    fields: { facts: { colors: ['grey', 'black'], condition: 'good', lengthMm: null, massG: 12000 } },
+  })
+  assertEquals(fieldsOf({ facts: { massG: -1 } }), { ok: false, problem: 'facts.massG must be a number above 0 and at most 1000000000' })
+  assertEquals(fieldsOf({ facts: { condition: 'shiny' } }).ok, false)
+  assertEquals(fieldsOf({ facts: { composition: { wood: 0.8, metal: 0.4 } } }).ok, false, 'fractions over 1')
+  assertEquals(fieldsOf({ facts: 'heavy' }), { ok: false, problem: 'facts must be an object' })
+  assertEquals(fieldsOf({ facts: {} }), { ok: true, fields: {} }, 'an empty edit adds nothing')
+})
+
+const CREATE = { kind: 'object', origin: 'user', placedFrom: 'editor-3d' }
+const createBody = (over: Record<string, unknown> = {}) => ({
+  scanId: 'scan-kitchen', label: 'mug', transform: { position: { x: 1, y: 0.8, z: -2 } }, create: CREATE, ...over,
+})
+
+test('patchFieldsProblem: an object added by hand is kept as the create record, with nothing else of the request', () => {
+  assertEquals(fieldsOf(createBody({ create: { ...CREATE, extra: 'x' } }), 'object', 'scan-kitchen:user-3f9c2a'), {
+    ok: true,
+    fields: { create: { kind: 'object', origin: 'user', placedFrom: 'editor-3d' } },
+  })
+  assertEquals(fieldsOf(createBody({ create: { kind: 'object', origin: 'user' } }), 'object', 'scan-kitchen:user-a_b-9'), {
+    ok: true,
+    fields: { create: { kind: 'object', origin: 'user' } },
+  })
+})
+
+test('patchFieldsProblem: an object added by hand needs a label, a position, a scan of this world and its own kind of id', () => {
+  const problem = (body: Record<string, unknown>, targetId = 'scan-kitchen:user-1', scope: EditPatch['scope'] = 'object') => {
+    const result = fieldsOf(body, scope, targetId)
+    return result.ok ? '' : result.problem
+  }
+  assertStringIncludes(problem(createBody({ label: '  ' })), 'needs a label')
+  assertStringIncludes(problem(createBody({ label: undefined })), 'needs a label')
+  assertStringIncludes(problem(createBody({ transform: { matrix: [1] } })), 'transform.position')
+  assertStringIncludes(problem(createBody({ transform: undefined })), 'transform.position')
+  assertStringIncludes(problem(createBody({ scanId: 'scan-elsewhere' }), 'scan-elsewhere:user-1'), 'scanId of a scan in this world')
+  assertStringIncludes(problem(createBody(), 'scan-hall:user-1'), 'scan-kitchen:user-<id>')
+  assertStringIncludes(problem(createBody(), 'scan-kitchen:chair_001:lod'), 'scan-kitchen:user-<id>')
+  assertStringIncludes(problem(createBody(), 'scan-kitchen:user-'), 'scan-kitchen:user-<id>')
+  assertStringIncludes(problem(createBody(), 'scan-kitchen:user-a/b'), 'scan-kitchen:user-<id>')
+  assertStringIncludes(problem(createBody(), 'scan-kitchen', 'scan'), 'scope object or thing')
+  assertStringIncludes(problem(createBody({ create: { kind: 'thing', origin: 'user' } })), 'kind: "object"')
+  assertStringIncludes(problem(createBody({ create: { kind: 'object', origin: 'vision' } })), 'origin: "user"')
+  assertStringIncludes(problem(createBody({ create: { ...CREATE, placedFrom: 'phone' } })), 'create.placedFrom')
+  assertStringIncludes(problem(createBody({ create: 'yes' })), 'create must be an object')
+})
+
+test('patchFieldsProblem: a Thing added by hand must not take the id of a Thing the world has', () => {
+  const things = new Set(['thing-1'])
+  assertEquals(fieldsOf(createBody(), 'thing', 'thing-user-9', things).ok, true)
+  assertEquals(fieldsOf(createBody(), 'thing', 'thing-1', things), { ok: false, problem: 'That Thing already exists: a new one needs a targetId of its own' })
+})

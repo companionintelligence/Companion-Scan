@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Companion Scan — Quest</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#041620" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <style>
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+      html, body {
+        width: 100%;
+        height: 100%;
+        background:
+          radial-gradient(circle at 50% 32%, rgba(114,221,212,0.16), transparent 34%),
+          linear-gradient(180deg, #061c28 0%, #041620 100%);
+        color: #eff0f0;
+        font-family: 'Avenir Next', 'Avenir', 'Helvetica Neue', 'Segoe UI', sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+      }
+
+      body { display: grid; place-items: center; padding: 24px; }
+
+      .panel {
+        max-width: 420px;
+        text-align: center;
+      }
+
+      .mark {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 16px;
+        border: 1px solid rgba(239,240,240,0.38);
+        border-radius: 50%;
+        box-shadow: 0 0 34px rgba(114,221,212,0.24);
+        position: relative;
+      }
+      .mark::before { content: ''; position: absolute; inset: 9px; border: 1px solid rgba(239,240,240,0.32); border-radius: 50%; }
+      .mark::after { content: ''; position: absolute; width: 18px; height: 18px; right: 7px; top: 18px; background: #72ddd4; border-radius: 50%; }
+
+      .eyebrow {
+        color: #72ddd4;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        margin-bottom: 7px;
+      }
+
+      .title { font-size: 17px; font-weight: 800; margin-bottom: 10px; }
+
+      .status {
+        font-size: 13px;
+        line-height: 1.6;
+        color: rgba(248,250,252,0.62);
+        margin-bottom: 22px;
+      }
+      .status strong { color: #eff0f0; }
+
+      .actions { display: flex; flex-direction: column; gap: 10px; }
+
+      .btn {
+        display: block;
+        width: 100%;
+        padding: 13px 18px;
+        border-radius: 999px;
+        border: 1px solid rgba(239,240,240,0.18);
+        background: linear-gradient(180deg, rgba(26,45,46,0.9), rgba(8,20,21,0.94));
+        color: #eff0f0;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+        cursor: pointer;
+        transition: border-color 0.2s, box-shadow 0.2s;
+      }
+      .btn:hover, .btn:active {
+        border-color: rgba(114,221,212,0.42);
+        box-shadow: 0 0 0 5px rgba(114,221,212,0.06);
+      }
+      .btn.primary {
+        background: rgba(114,221,212,0.16);
+        border-color: rgba(114,221,212,0.5);
+        color: #72ddd4;
+      }
+      .btn:disabled { opacity: 0.45; cursor: default; }
+      .btn.subtle { font-weight: 600; color: rgba(248,250,252,0.62); }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main class="panel" aria-label="Companion Scan Quest scene mode">
+      <div class="mark" aria-hidden="true"></div>
+      <div class="eyebrow">Companion Intelligence</div>
+      <div class="title">Quest Scene Scanner</div>
+      <p class="status" id="xr-status">Checking WebXR support…</p>
+      <nav class="actions">
+        <button class="btn primary" id="btn-start" type="button" disabled>Allow camera and start</button>
+        <a class="btn subtle" id="btn-skip-camera" href="/?ar=webxr&amp;xrscene=on" hidden>Start without the camera</a>
+        <a class="btn subtle" href="/webxr.html">WebXR scanner (phone mode)</a>
+        <a class="btn subtle" href="/viewer.html">Desktop 3D Viewer</a>
+      </nav>
+    </main>
+
+    <script>
+      // The headset's entry to the scanner in scene mode (src/ar/xr-session-features.ts): the WebXR session asks for the
+      // room the headset already knows (plane-detection and mesh-detection: Quest Space Setup) and requires nothing.
+      //
+      // The camera is asked for here, by a tap, and the stream is stopped at once. Inside the immersive session the
+      // browser's permission prompt may not be answerable, and the session request cannot wait for it either: it needs the
+      // tap's user activation (src/ar/webxr.ts start()). Asked here first, the scanner's own camera request in the session
+      // finds the answer already given.
+      //
+      // The rest of the query is carried into the scanner, as /webxr.html does (debug, project, world, mock, camera model);
+      // `ar` and `xrscene` are set last, so this entry always wins.
+      const statusEl = document.getElementById('xr-status')
+      const startBtn = document.getElementById('btn-start')
+      const skipLink = document.getElementById('btn-skip-camera')
+
+      function scannerUrl() {
+        const params = new URLSearchParams(location.search)
+        params.set('ar', 'webxr')
+        params.set('xrscene', 'on')
+        return '/?' + params.toString()
+      }
+      skipLink.href = scannerUrl()
+
+      /** The status line: a bold lead and plain text after it, both as text, never markup. */
+      function say(lead, rest) {
+        statusEl.textContent = ''
+        const strong = document.createElement('strong')
+        strong.textContent = lead
+        statusEl.appendChild(strong)
+        if (rest) statusEl.appendChild(document.createTextNode(' ' + rest))
+      }
+
+      async function allowCameraThenStart() {
+        startBtn.disabled = true
+        say('Asking for the camera…', 'Answer the browser\'s prompt.')
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+          // Only the answer was wanted: the scanner opens its own stream once the session has started.
+          stream.getTracks().forEach((track) => track.stop())
+          say('Camera allowed.', 'Opening the scanner…')
+          location.assign(scannerUrl())
+        } catch (e) {
+          const name = e && e.name ? e.name : 'Error'
+          say('The camera was not allowed (' + name + ').', 'The scanner can still map the room, but it cannot photograph objects to tag them. Allow the camera in the browser\'s site settings and try again, or start without it.')
+          startBtn.disabled = false
+          skipLink.hidden = false
+        }
+      }
+
+      async function detect() {
+        let supported = false
+        if (navigator.xr) {
+          try {
+            supported = await navigator.xr.isSessionSupported('immersive-ar')
+          } catch { /* not supported */ }
+        }
+        if (!supported) {
+          say('WebXR immersive-ar is not supported here.', 'Open this page in the Meta Quest Browser on a Quest 3, or use the WebXR scanner on a phone.')
+          startBtn.hidden = true
+          return
+        }
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+          say('WebXR AR is available, and this browser offers no camera.', 'The scanner can map the room without one.')
+          startBtn.hidden = true
+          skipLink.hidden = false
+          return
+        }
+        say('WebXR AR is available.', 'Tap Allow camera and start: the camera is asked for here, before the immersive session, so its prompt can be answered.')
+        startBtn.disabled = false
+        startBtn.addEventListener('click', allowCameraThenStart)
+      }
+      detect()
+    </script>
+  </body>
+</html>

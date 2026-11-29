@@ -28,7 +28,7 @@ import {
   type PlanWall,
   suggestRoomName,
 } from '../src/shared/floor_plan_openings.ts'
-import type { FloorPlanOpening, FloorPlanOpeningsEvidence, FloorPlanRoomName } from '../src/world/types.ts'
+import type { FloorPlanEstimatedOpening, FloorPlanOpeningsEvidence, FloorPlanRoomName } from '../src/world/types.ts'
 import { readBytes } from './fs_util.ts'
 import { type RawPanopticFrame, splitPanopticSegments } from './panoptic/panoptic_segments.ts'
 import {
@@ -56,7 +56,7 @@ export interface PlanEstimateInputs {
 }
 
 export interface PlanEstimates {
-  openings: FloorPlanOpening[]
+  openings: FloorPlanEstimatedOpening[]
   openingsSkippedReason?: string
   openingsEvidence?: FloorPlanOpeningsEvidence
   /** One entry per room of the plan, in order; null where no name is suggested. */
