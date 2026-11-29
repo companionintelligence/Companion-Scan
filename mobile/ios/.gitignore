@@ -5,6 +5,10 @@ App/App/public
 DerivedData
 xcuserdata
 
+# The SplatKit package built on its own (swift build, xcodebuild).
+SplatKit/.build/
+SplatKit/.swiftpm/
+
 # Cordova plugins for Capacitor
 capacitor-cordova-ios-plugins
 
