@@ -234,6 +234,21 @@ test('a cancel stops the downloads and tells the app', async () => {
   assert.deepEqual(f.calls.filter((c) => c.command === 'splat_solve_cancel').map((c) => c.args), [{ job: 'job-1' }])
   assert.ok(f.calls.filter((c) => c.command === 'splat_solve_frame').length < 12)
   assert.ok(!f.calls.some((c) => c.command === 'splat_solve_run'))
+  assert.ok(f.calls.some((c) => c.command === 'splat_solve_discard'))
+})
+
+test('an abort that comes as the solve finishes still discards its splat', async () => {
+  const controller = new AbortController()
+  const f = fake()
+  const invoke = f.core.invoke
+  f.core.invoke = async (command, args, options) => {
+    const result = await invoke(command, args, options)
+    if (command === 'splat_solve_run') controller.abort()
+    return result
+  }
+  await assert.rejects(run(f, { signal: controller.signal }).done, MacSolveCancelled)
+  assert.ok(f.calls.some((c) => c.command === 'splat_solve_discard'))
+  assert.ok(!f.calls.some((c) => c.command === 'splat_solve_output'))
 })
 
 test('a response is read only up to the limit it is given', async () => {
@@ -275,7 +290,7 @@ test('a running solve can be cancelled from any scan, and a finished one is offe
     progress: { phase: 'solving' as const, stage: 'training', label: 'Training', fraction: 0.5 },
   }
   const here = macSplatView(running, { available: true }, scan)
-  assert.deepEqual([here.status, here.cancel, here.solveEnabled, here.warnings], ['Training…', true, false, ['w']])
+  assert.deepEqual([here.status, here.cancel, here.solveEnabled, here.solveHidden, here.warnings], ['Training…', true, false, true, ['w']])
   assert.equal(here.progress, 0.15 + 0.85 * 0.5)
   assert.match(macSplatView(running, { available: true }, { ...scan, scanId: 's2' }).status, /Solving Kitchen: 57%/)
   assert.equal(overallProgress({ phase: 'frames', done: 30, total: 60 }), 0.075)

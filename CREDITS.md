@@ -36,9 +36,9 @@ The frameworks and libraries that define how this repository is built.
 |  | [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki) | MIT | Draws the share-link QR codes, vendored in `src/third-party/qrcodegen/` |
 |  | [Tauri](https://tauri.app) | MIT or Apache-2.0 | The desktop app's shell |
 |  | [Capacitor](https://capacitorjs.com) | MIT | The Android and iOS apps' shell |
-|  | [Splatelier](https://github.com/shuta-ochiai/Splatelier) | Apache-2.0 | The capture and 3D Gaussian splat trainer the iOS app runs on the phone, vendored in `mobile/ios/SplatKit` |
-|  | [MLX Swift](https://github.com/ml-explore/mlx-swift) | MIT | The array library that trains the splats on the iPhone's GPU |
-|  | [spz-swift](https://github.com/scier/spz-swift) | MIT | Writes the splats as SPZ on the iPhone |
+|  | [Splatelier](https://github.com/shuta-ochiai/Splatelier) | Apache-2.0 | The capture and 3D Gaussian splat trainer the iOS app runs on the phone and the macOS app on the Mac, vendored in `mobile/ios/SplatKit` |
+|  | [MLX Swift](https://github.com/ml-explore/mlx-swift) | MIT | The array library that trains the splats on the iPhone's or Mac's GPU |
+|  | [spz-swift](https://github.com/scier/spz-swift) | MIT | Writes the splats as SPZ on the iPhone and the Mac |
 
 ## 3. Build and tooling
 

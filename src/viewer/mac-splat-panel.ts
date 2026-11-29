@@ -59,6 +59,8 @@ export interface MacSplatView {
   warnings: string[]
   solveLabel: string
   solveEnabled: boolean
+  /** While a solve runs there is only Cancel. */
+  solveHidden: boolean
   cancel: boolean
   /** The result's controls: show, save and discard. */
   result: boolean
@@ -96,7 +98,7 @@ export function resultText(result: MacSolveResult): string {
 export function macSplatView(state: MacSplatState, availability: MacSolveAvailability | null, scan: MacSplatScan | null): MacSplatView {
   const view: MacSplatView = {
     hidden: availability === null, status: IDLE_TEXT, progress: null, warnings: [], solveLabel: 'Solve on this Mac',
-    solveEnabled: false, cancel: false, result: false, showChecked: true,
+    solveEnabled: false, solveHidden: false, cancel: false, result: false, showChecked: true,
   }
   if (availability && !availability.available) {
     view.status = availability.reason ?? 'This Mac cannot solve splats.'
@@ -109,6 +111,7 @@ export function macSplatView(state: MacSplatState, availability: MacSolveAvailab
         : `Solving ${state.name}: ${Math.round(overallProgress(state.progress) * 100)}%.`
     view.progress = overallProgress(state.progress)
     view.warnings = here ? state.warnings : []
+    view.solveHidden = true
     view.cancel = !state.cancelling
     return view
   }
@@ -172,9 +175,13 @@ export function createMacSplatPanel(doc: Document, host: MacSplatHost, core: Tau
     if (solve) {
       solve.textContent = view.solveLabel
       solve.disabled = !view.solveEnabled
+      solve.hidden = view.solveHidden
     }
     const cancel = element<HTMLButtonElement>(doc, 'btn-mac-splat-cancel')
-    if (cancel) cancel.hidden = !view.cancel
+    if (cancel) {
+      cancel.hidden = !view.cancel
+      cancel.style.flex = view.solveHidden ? '1' : ''
+    }
     const result = element(doc, 'mac-splat-result')
     if (result) result.hidden = !view.result
     const show = element<HTMLInputElement>(doc, 'mac-splat-show')

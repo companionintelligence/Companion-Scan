@@ -270,7 +270,7 @@ export function runnerToolLookups(
       pathName: 'colmap',
       // The sudo-less micromamba env docs/operations/COLMAP_SETUP.md creates, which is not on PATH unless activated.
       fallbacks: [`${home}/.local/micromamba/envs/colmap/bin/colmap`],
-      remediation: 'Install COLMAP (`brew install colmap` / `apt install colmap`) or set COLMAP_BIN.',
+      remediation: 'Install COLMAP 3.13.x (docs/operations/COLMAP_SETUP.md; apt gives 3.12 and 4.x drops a flag used here) or set COLMAP_BIN.',
     },
     brush: {
       id: 'brush',

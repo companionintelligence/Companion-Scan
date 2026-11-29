@@ -51,6 +51,10 @@ public final class SplatSolver: @unchecked Sendable {
     /// For measuring quality: leave every Nth view out of training and log its PSNR and SSIM afterwards. 0, the
     /// default, trains on every view.
     public var evalHoldoutEvery = 0
+    /// For a program that can end itself: called on `queue` with the first MLX error, before MLX carries on to arrays
+    /// it never computed, which crashes when one is read. It must not return. Without it, the error is thrown when the
+    /// solve's work returns, if it gets that far.
+    public var onMLXError: (@Sendable (String) -> Never)?
 
     private let lock = NSLock()
     private var running = false
@@ -132,24 +136,27 @@ public final class SplatSolver: @unchecked Sendable {
         var finished = false
         defer { if !finished { try? store.delete(id: id) } }
 
-        // An MLX error (a failed GPU command, out of memory) becomes a thrown error rather than ending the app.
+        // An MLX error (a failed GPU command, out of memory) becomes a thrown error rather than ending the app, unless
+        // MLX goes on to read an array it never computed first, which crashes (see onMLXError).
         try withError {
-            try SolveGate.checkpoint()
-            let geometry = CaptureTraining.prepareGeometry(scene: scene, log: note)
-            try SolveGate.checkpoint()
-            let cap = settings.gaussianCap
-            _ = try CaptureTraining.train(
-                geometry: geometry,
-                iterations: iterations,
-                strategy: CaptureTraining.AppPreset.strategy(iterations: iterations, cap: cap),
-                evalHoldoutEvery: evalHoldoutEvery,
-                maxInitGaussians: CaptureTraining.AppPreset.initialGaussianCap(cap: cap),
-                outputPLY: store.url(id, "ply"),
-                thumbnailPNG: store.url(id, "png"),
-                onThermalThrottle: events.thermal,
-                onPreview: events.preview,
-                log: note
-            )
+            try reportingMLXErrors {
+                try SolveGate.checkpoint()
+                let geometry = CaptureTraining.prepareGeometry(scene: scene, log: note)
+                try SolveGate.checkpoint()
+                let cap = settings.gaussianCap
+                _ = try CaptureTraining.train(
+                    geometry: geometry,
+                    iterations: iterations,
+                    strategy: CaptureTraining.AppPreset.strategy(iterations: iterations, cap: cap),
+                    evalHoldoutEvery: evalHoldoutEvery,
+                    maxInitGaussians: CaptureTraining.AppPreset.initialGaussianCap(cap: cap),
+                    outputPLY: store.url(id, "ply"),
+                    thumbnailPNG: store.url(id, "png"),
+                    onThermalThrottle: events.thermal,
+                    onPreview: events.preview,
+                    log: note
+                )
+            }
         }
         MLX.Memory.clearCache()
 
@@ -165,6 +172,11 @@ public final class SplatSolver: @unchecked Sendable {
         dataset?.retire()
         pending.remove()
         return record
+    }
+
+    private func reportingMLXErrors<R>(_ body: () throws -> R) throws -> R {
+        guard let onMLXError else { return try body() }
+        return try withErrorHandler({ onMLXError($0) }, body)
     }
 
     static func freeBytes(at url: URL) -> Int64? {

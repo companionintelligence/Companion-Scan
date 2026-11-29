@@ -32,6 +32,8 @@ tmp/
 temp/
 .cache/
 .runtime/
+# Coverage an instrumented binary writes where it runs; it holds local build paths.
+*.profraw
 
 # Logs
 *.log
@@ -117,3 +119,6 @@ tests/fixtures/lingbot-map/*.mov
 # Tailscale hostname, which vite.config.ts resolveHostname() derives per box.
 # Copy .claude/launch.json.example and fill in your own hostname.
 .claude/launch.json
+
+# LLVM coverage profiles, written by instrumented builds
+*.profraw

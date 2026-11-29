@@ -68,6 +68,11 @@ func fail(_ code: String, _ message: String, exitCode: Int32) -> Never {
     exit(exitCode)
 }
 
+/// MLX ends an error's text with the source file that raised it, a path on the machine that built the solver.
+func readable(_ error: Any) -> String {
+    "\(error)".replacingOccurrences(of: " at /.*:[0-9]+$", with: "", options: .regularExpression)
+}
+
 // MARK: - Arguments
 
 struct Options {
@@ -134,7 +139,7 @@ func unsupportedReason() -> String? {
             probe.eval()
         }
     } catch {
-        return "The GPU could not run the solver: \(error)"
+        return "The GPU could not run the solver: \(readable(error))"
     }
     return nil
 }
@@ -145,6 +150,7 @@ func unsupportedReason() -> String? {
 final class Stopper: @unchecked Sendable {
     private let lock = NSLock()
     private var stopping = false
+    private let ending = NSLock()
     private var solver: SplatSolver?
     var work: URL?
     var logCopy: (() -> Void)?
@@ -179,16 +185,35 @@ final class Stopper: @unchecked Sendable {
         }
     }
 
-    /// Removes the working folder and reports the stop.
+    /// Reports the stop and ends the process.
     func finish() -> Never {
+        end(130) { reporter.emit("cancelled") }
+    }
+
+    /// Ends a solve that cannot go on, from any thread, once: keeps its log, removes the working folder, reports, and ends
+    /// the process without running the libraries' exit handlers, since the solve may still be running on its queue (a
+    /// stop that outlived its grace, an MLX error inside the solve).
+    func end(_ status: Int32, report: () -> Void) -> Never {
+        // Never unlocked: a second caller waits here until the process is gone.
+        ending.lock()
         logCopy?()
         if let work { try? FileManager.default.removeItem(at: work) }
-        reporter.emit("cancelled")
-        exit(130)
+        report()
+        _exit(status)
     }
 }
 
 let stopper = Stopper()
+
+/// An MLX error (a GPU command that failed, such as one macOS stops when other apps load the GPU, or an allocation)
+/// ends the solve with its message: MLX would otherwise carry on, and crash reading an array it never computed.
+let gpuFailed: @Sendable (String) -> Never = { message in
+    if stopper.isStopping { stopper.finish() }
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    stopper.end(1) {
+        reporter.emit("error", ["code": "solve-failed", "message": "The GPU could not finish the solve: \(readable(message))"])
+    }
+}
 
 let signalQueue = DispatchQueue(label: "splat-solve.signals")
 let signalSources: [DispatchSourceSignal] = [SIGINT, SIGTERM].map { number in
@@ -295,6 +320,7 @@ let solver = SplatSolver(
     settings: settings)
 solver.iterationsOverride = options.iterations
 solver.evalHoldoutEvery = options.holdout
+solver.onMLXError = gpuFailed
 stopper.attach(solver)
 // A failed or stopped solve leaves its log behind; the working folder goes.
 let logDestination = out.appendingPathComponent("solve.log")
@@ -317,14 +343,16 @@ let summary: CaptureSummary
 var tracks = ImageFeatureTracks.Summary()
 do {
     (loaded, summary) = try SplatSolver.queue.sync {
-        var loaded = try SessionFolder.load(session, maxFrames: settings.maxFrames, maxDimension: settings.targetMaxDim)
-        let summary = CaptureSummary.of(loaded.scene)
-        // A server session has no ARKit feature points, so bundle adjustment gets tracks from the images instead.
-        if options.imageTracks && summary.refusal == nil {
-            let tracked = ImageFeatureTracks.adding(to: loaded.scene)
-            (loaded.scene, tracks) = (tracked.scene, tracked.summary)
+        try withErrorHandler({ gpuFailed($0) }) {
+            var loaded = try SessionFolder.load(session, maxFrames: settings.maxFrames, maxDimension: settings.targetMaxDim)
+            let summary = CaptureSummary.of(loaded.scene)
+            // A server session has no ARKit feature points, so bundle adjustment gets tracks from the images instead.
+            if options.imageTracks && summary.refusal == nil {
+                let tracked = ImageFeatureTracks.adding(to: loaded.scene)
+                (loaded.scene, tracks) = (tracked.scene, tracked.summary)
+            }
+            return (loaded, summary)
         }
-        return (loaded, summary)
     }
 } catch let failure as SessionFolder.Failure {
     abandon(failure.code, failure.description, exitCode: 2)
@@ -439,7 +467,7 @@ solver.solve(scene: loaded.scene, resumed: false, events: events) { result in
         }
     case .failure(let error):
         if error is SolveGate.Cancelled || stopper.isStopping { stopper.finish() }
-        abandon("solve-failed", "\(error)", exitCode: 1)
+        abandon("solve-failed", readable(error), exitCode: 1)
     }
 }
 
