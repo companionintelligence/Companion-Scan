@@ -29,6 +29,8 @@ public final class SplatSolveViewController: UIViewController {
     private let configuration: SplatSolveConfiguration
     private var completion: ((SplatSolveOutcome) -> Void)?
     private var model: SplatSolveModel?
+    /// The flow is dismissing itself, so its disappearance is not one from outside.
+    private var leaving = false
 
     public init(configuration: SplatSolveConfiguration = SplatSolveConfiguration(), completion: @escaping (SplatSolveOutcome) -> Void) {
         self.configuration = configuration
@@ -61,20 +63,28 @@ public final class SplatSolveViewController: UIViewController {
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         // Dismissed from outside (the presenter went away): stop, and say so.
-        if isBeingDismissed { finishOutside() }
+        if isBeingDismissed && !leaving { finishOutside() }
     }
 
     /// Closes the flow: whatever runs is stopped, and a started solve keeps its frames for later.
     public func close(completion done: (() -> Void)? = nil) {
         model?.tearDown()
-        dismiss(animated: true) { [self] in
+        dismissFlow { [self] in
             call(.closed)
             done?()
         }
     }
 
     private func leave(with outcome: SplatSolveOutcome) {
-        dismiss(animated: true) { [self] in call(outcome) }
+        dismissFlow { [self] in call(outcome) }
+    }
+
+    /// Dismisses from the presenter, so that a sheet or dialog over the flow goes with it. `dismiss` on the flow itself
+    /// would dismiss only that, and leave the finished flow on screen: a solve can end while its stop dialog is up.
+    private func dismissFlow(then done: @escaping () -> Void) {
+        leaving = true
+        guard let presenter = presentingViewController else { return done() }
+        presenter.dismiss(animated: true, completion: done)
     }
 
     private func finishOutside() {

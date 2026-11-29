@@ -36,6 +36,11 @@ extension ScanARPlugin {
                 call.reject("The app has no view controller to show the splat capture from.")
                 return
             }
+            // UIKit would refuse to present over another screen, and never say so.
+            guard presenter.presentedViewController == nil else {
+                call.reject("Close what is open over the app before making a splat.")
+                return
+            }
             let controller = SplatSolveViewController { [weak self] outcome in
                 self?.splatSolve = nil
                 var data: [String: Any] = [:]
