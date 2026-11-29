@@ -560,7 +560,10 @@ and a device frustum — the room appears in the editor while it is being walked
 
 `KeyframeStreamer` (☁ button in the AR app) triggers a keyframe when the
 camera moves ≥ 0.30 m or rotates ≥ 20° (≤ 1 per 1.2 s). Frames are downscaled
-to ≤ 1280 px JPEG and uploaded with pose + intrinsics. Guardrails: bounded
+to ≤ 1280 px JPEG and uploaded with pose + intrinsics. The native iOS app
+encodes each frame once itself, adds the measured lens, exposure and motion
+blur, holds back blurred frames, and takes them closer together for a session's
+first 300 ([mobile/README.md](../mobile/README.md#keyframes-on-ios)). Guardrails: bounded
 queue with capture-skip backpressure (memory stays flat), single upload in
 flight with retry/backoff, offline pause, and suspension while the page is
 hidden (battery). Exports finalize the session against the uploaded scan and

@@ -7,6 +7,7 @@
  * browser (or a shell without the plugin) reports "no native layer" rather than failing.
  */
 import { isNativeShell } from '../shared/api-base.ts'
+import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 
 export interface NativeListenerHandle {
   remove(): Promise<void>
@@ -35,6 +36,11 @@ export interface NativeARCapabilities {
   installable?: boolean
   /** True when the native layer sends `planes` events (the Android plugin: ARCore's planes). Absent on iOS, which sends none. */
   planes?: boolean
+  /**
+   * True when captureFrame() resizes and encodes to the `maxLongEdge` and `jpegQuality` it is given, and says the
+   * frame's lens, exposure and motion blur (the iOS plugin). Absent on Android, which ignores them.
+   */
+  keyframeJpeg?: boolean
 }
 
 /** A rectangle in CSS pixels, relative to the WebView. */
@@ -92,6 +98,24 @@ export interface NativeFrame {
   /** Perspective projection for the overlay rect, 16 numbers, column-major. */
   projection: number[]
   depth?: NativeDepthPayload
+  // The rest is the iOS plugin's alone (`capabilities().keyframeJpeg`). Read it through ./native-codec.ts.
+  /** The camera image's size before any resize, in display orientation. */
+  sourceWidth?: number
+  sourceHeight?: number
+  /** The camera's pinhole in the pixels of this JPEG, from ARKit's `camera.intrinsics`, which refocusing moves. */
+  intrinsics?: { fx: number; fy: number; cx: number; cy: number }
+  exposure?: KeyframeExposure
+  /** The motion blur estimated from the camera's motion over the exposure, in pixels of this JPEG. Absent without a motion to estimate it from. */
+  motionBlurPx?: number
+}
+
+/** What captureFrame() is asked for. */
+export interface NativeCaptureOptions {
+  depth: boolean
+  /** Resize so the JPEG's long edge is at most this, in pixels. Only a plugin whose capabilities say `keyframeJpeg`. */
+  maxLongEdge?: number
+  /** JPEG quality, 0 to 1, with `maxLongEdge`. */
+  jpegQuality?: number
 }
 
 export interface NativePoseEvent {
@@ -195,7 +219,7 @@ export interface ScanARPlugin {
   capabilities(): Promise<NativeARCapabilities>
   start(options: { depth: boolean; hitGrid: number; worldMap?: string }): Promise<NativeStartResult>
   stop(): Promise<void>
-  captureFrame(options: { depth: boolean }): Promise<NativeFrame>
+  captureFrame(options: NativeCaptureOptions): Promise<NativeFrame>
   /** A single hit test at normalised (0..1) coordinates of the overlay rect. */
   hitTest(options: { x: number; y: number }): Promise<NativeHitSample>
   /**

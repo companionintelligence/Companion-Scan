@@ -224,6 +224,45 @@ test('calibrated frames that report different lenses are skipped: one is held, a
   assertStringIncludes(zoomed.skippedReason, 'differ by 7.7% of the focal length')
 })
 
+test("a refocusing phone's lenses that differ a few percent are solved from their median, not skipped", async () => {
+  await withSession(async ({ sessionDir, run }) => {
+    // The iOS app's records: each frame's own fx and fy, 3% apart across the walk, marked perFrame.
+    const jsonl = `${sessionDir}/keyframes.jsonl`
+    const records = new TextDecoder().decode(await readBytes(jsonl)).trim().split('\n').map((line) => JSON.parse(line))
+    records.forEach((record, i) => {
+      record.intrinsics.fx = record.intrinsics.fy = i % 2 === 0 ? 512 : 528
+    })
+    await fs.writeFile(jsonl, records.map((record) => JSON.stringify(record)).join('\n') + '\n')
+    const { fake, result } = await run({ focalPx: 523 })
+    assertEquals(result.manifest.intrinsics, { policy: 'reported', startFocalPx: 520, solvedFocalPx: 523 }, result.manifest.skippedReason)
+    assertEquals(result.manifest.decision, 'accepted')
+    assertEquals(argOf(fake.calls[0]!, '--ImageReader.camera_model'), 'SIMPLE_RADIAL')
+    assertEquals(argOf(fake.calls[0]!, '--ImageReader.camera_params'), '520,321,239,0')
+    for (const call of fake.calls.filter((c) => c[0] === 'bundle_adjuster')) assertEquals(argOf(call, '--BundleAdjustment.refine_focal_length'), '1')
+    const loaded = await loadRefinedPoses(sessionDir)
+    assert(loaded.ok)
+    assertEquals(loaded.set.camera?.fx, 523, 'the trainer takes the one solved lens')
+  }, { intrinsics: { fx: FOCAL, fy: FOCAL, cx: 321, cy: 239, perFrame: true } })
+})
+
+test('a refocusing phone is still held where it held still, and a zoom is still skipped', () => {
+  const pose = { position: { x: 0, y: 1.5, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }
+  const plan = (oddFx: number, perFrame = true) => {
+    const records = Array.from({ length: 10 }, (_, i) => ({
+      file: fileOf(i), index: i, pose, intrinsics: { fx: i === 9 ? oddFx : 520, fy: 520, cx: 320, cy: 240, width: 640, height: 480, perFrame },
+    }))
+    return planPoseRefine(SESSION, records, new Map(records.map((r) => [r.file, { width: 640, height: 480 }])))
+  }
+  const steady = plan(523)
+  assert(steady.ok)
+  assertEquals([steady.policy, steady.cameraModel], ['calibrated', 'PINHOLE'])
+  const breathing = plan(536)
+  assert(breathing.ok)
+  assertEquals(breathing.policy, 'reported')
+  assert(!plan(560).ok, '7.7% apart is a zoom, whatever the records say')
+  assert(!plan(536, false).ok, 'a camera that does not say its lens moves is held to one lens')
+})
+
 // ─── A bad solve ─────────────────────────────────────────────────────────────
 
 test('a bad solve is refused, records why, and leaves no refined pose, not even an earlier one', async () => {

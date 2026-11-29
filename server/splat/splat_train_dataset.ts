@@ -45,6 +45,7 @@ import { resolve } from 'node:path'
 import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
 import type { SplatBlurFilterRecord } from '../../src/world/types.ts'
+import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
 import { blurFilterSettings, filterSessionFrames } from './splat_frame_selection.ts'
 
 export interface KeyframeRecord {
@@ -66,7 +67,12 @@ export interface KeyframeRecord {
     fy?: number
     cx?: number
     cy?: number
+    /** True when fx, fy, cx and cy are this frame's own and move with the camera's focus (the iOS app). */
+    perFrame?: boolean
   } | null
+  /** What the picture was taken with and its estimated motion blur, from a runtime that measures them (the iOS app). */
+  exposure?: KeyframeExposure
+  motionBlurPx?: number
   /**
    * The unit the pose is in, as the scale mode of the runtime that posed it (src/world/scale-mode.ts), which the scanner
    * stamps on each frame (src/capture/keyframes.ts). Whatever the client sent: read it through `asScaleMode`. Absent on a
