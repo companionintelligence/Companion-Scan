@@ -228,14 +228,16 @@ final class SessionFolderTests: XCTestCase {
     }
 
     /// Writes the synthetic capture as a server session for an end-to-end run of scan-splat-solve:
-    ///   TEST_RUNNER_SPLATKIT_SESSION_DIR=<folder> [TEST_RUNNER_SPLATKIT_SESSION_FRAMES=60] [TEST_RUNNER_SPLATKIT_SESSION_LENS=fov]
+    ///   TEST_RUNNER_SPLATKIT_SESSION_DIR=<folder> [TEST_RUNNER_SPLATKIT_SESSION_FRAMES=60] [TEST_RUNNER_SPLATKIT_SESSION_SCALE=1]
+    ///   [TEST_RUNNER_SPLATKIT_SESSION_LENS=fov]
     ///   xcodebuild test … -only-testing:SplatSolveTests/SessionFolderTests/testExportASyntheticSession
     func testExportASyntheticSession() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let destination = environment["SPLATKIT_SESSION_DIR"] else { throw XCTSkip("set SPLATKIT_SESSION_DIR") }
         let frames = environment["SPLATKIT_SESSION_FRAMES"].flatMap(Int.init) ?? 60
+        let scale = environment["SPLATKIT_SESSION_SCALE"].flatMap(Int.init) ?? 1
         let lens: SyntheticSession.Lens = environment["SPLATKIT_SESSION_LENS"] == "fov" ? .fieldOfView : .reported
         let folder = URL(fileURLWithPath: destination, isDirectory: true)
-        try SyntheticSession.write(SyntheticCapture.scene(frameCount: frames), to: folder, lens: lens)
+        try SyntheticSession.write(SyntheticCapture.scene(frameCount: frames, scale: scale), to: folder, lens: lens)
     }
 }

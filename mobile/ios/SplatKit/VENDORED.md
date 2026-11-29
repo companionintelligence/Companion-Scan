@@ -56,7 +56,9 @@ commits.
 the Scan server stores it and runs `SplatSolver`, the flow the iPhone runs. Two things are specific
 to server sessions, which have none of ARKit's feature points: `SessionFolder` reads the folder with
 the server's rules for pose and lens, and `ImageFeatureTracks` tracks points through the images for
-bundle adjustment, in place of ARKit's.
+bundle adjustment, in place of ARKit's. The command also ends at the first MLX error with that
+error's message (`SplatSolver.onMLXError`): MLX reports a failed GPU command and carries on, and
+the trainer then reads an array that was never computed, which crashes.
 
 ## Building and testing
 
@@ -71,9 +73,13 @@ TEST_RUNNER_SPLATKIT_E2E=1 xcodebuild test -scheme SplatKit-Package -destination
 # The synthetic capture as a server session, and the command on it:
 TEST_RUNNER_SPLATKIT_SESSION_DIR=<session> xcodebuild test -scheme SplatKit-Package -destination 'platform=macOS' \
   -derivedDataPath <dir> -only-testing:SplatSolveTests/SessionFolderTests/testExportASyntheticSession
-xcodebuild -scheme scan-splat-solve -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath <dir> build
+xcodebuild -scheme scan-splat-solve -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath <dir> \
+  CLANG_COVERAGE_MAPPING=NO CLANG_ENABLE_CODE_COVERAGE=NO build
 <dir>/Build/Products/Release/scan-splat-solve --session <session> --out <empty folder> --holdout 8
 ```
+
+The two coverage settings matter: the scheme Xcode makes gathers coverage, and an instrumented
+command writes a `default.profraw`, with local build paths in it, into the folder it runs in.
 
 No CI job runs these tests. The mobile-build workflow builds the package for the iOS Simulator, as
 part of the app; the desktop-build workflow builds the solver for the Mac app.

@@ -74,6 +74,20 @@ splat. What it keeps on the phone:
 A splat leaves the phone only when the person shares it, as PLY and SPZ, through iOS's share sheet. The editor shows it by
 reading it from the phone's own files (`src/viewer/solved-splat.ts`).
 
+**The macOS desktop app's "Solve on this Mac" downloads a scan's camera frames and sends nothing** (`desktop/src-tauri/src/splat_solve.rs`,
+`mobile/ios/SplatKit`). When the person asks, the editor reads the scan's frame list and downloads its keyframes from their Scan
+server with the same requests the editor already makes (`GET /worlds/:slug/frames/:scanId`, `GET /sessions/:id/keyframes/:file`;
+`src/viewer/mac-splat-solve.ts`), and the app trains a splat on the Mac's GPU. No server route takes the result. On the Mac:
+
+- the frames, their poses and lens, the solver's working copy of them and its log, in the app's cache folder
+  (`~/Library/Caches/computer.ci.scan.desktop/splat-solve/`, which Time Machine leaves out). The frames are deleted as soon as
+  the solve succeeds, and with everything else of it when it fails or is cancelled;
+- the finished splat, there too, until the person discards it, starts another solve, leaves the editor page or quits the app, or
+  at the next launch, which empties the folder (a crash or a forced quit can leave it, frames included, until then);
+- a copy where the person chooses, when they save it as PLY or SPZ.
+
+A splat is a 3D picture of what the camera saw, so a saved one can show people, screens and papers, as a photograph can.
+
 ## 3. Camera frames and consent
 
 A camera frame is a photograph of the inside of a home. It can show people, screens and papers.
@@ -207,6 +221,8 @@ once what is in it has been handed over.
 - **Splats made on an iPhone** (section 2) are not reached by any deletion here either: they are files on the phone, and the
   server holds no copy. The splat screen deletes them one at a time, and discards an unfinished capture; removing the app
   removes them all. A copy the person shared is theirs.
+- **A solve on a Mac** (section 2) is not reached by a deletion on the server: frames downloaded before it stay on the Mac until
+  the solve ends, and a splat made from them stays until the app removes it. A saved copy is the person's.
 - **A walk that never exported anything** (the stream ran, the page ended, no autosave or export happened) streamed frames that
   name no scan. Nothing deletes them but the retention setting, `DELETE /sessions/:id`, and "Delete frames this phone sent" (for the
   sessions that phone remembers). This is audit W4-4, still open: one session per scan is not built.

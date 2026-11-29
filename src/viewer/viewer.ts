@@ -1969,6 +1969,8 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
       console.warn('[viewer] panoptic layer attach failed:', e)
     })
   }
+  // A splat solved on this Mac moves to the new root.
+  attachMacSplat(scan.scanId)
   renderItemsPanel()
   // The hidden list names an object by its label, which only a loaded scan has.
   renderHiddenObjects()

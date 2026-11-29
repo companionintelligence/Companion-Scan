@@ -227,9 +227,11 @@ export async function runMacSolve(options: MacSolveOptions): Promise<MacSolveRes
       seconds: count(summary.seconds),
     }
   } catch (error) {
-    // An abort cancels the app's job too, so whatever failed after it is the cancel.
-    if (signal.aborted) throw new MacSolveCancelled()
+    // The job goes whatever happened: after an abort its cancel has stopped a running solve, and the discard also
+    // removes a splat that finished just as the abort came.
     if (job) void core.invoke('splat_solve_discard', { job }).catch(() => {})
+    // Whatever failed after an abort is the cancel.
+    if (signal.aborted) throw new MacSolveCancelled()
     if (error instanceof MacSolveRefusal) throw error
     throw new Error(short(error))
   } finally {

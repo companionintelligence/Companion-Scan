@@ -226,7 +226,10 @@ pub async fn splat_solve_status(solver: State<'_, Solver>) -> Result<Status, Sol
     let status = tauri::async_runtime::spawn_blocking(check_solver)
         .await
         .map_err(|e| error("solve-failed", e.to_string()))?;
-    *lock(&solver.status) = Some(status.clone());
+    // Only a yes is kept: a busy GPU can fail the check once, and the next page asks again.
+    if status.available {
+        *lock(&solver.status) = Some(status.clone());
+    }
     Ok(status)
 }
 
