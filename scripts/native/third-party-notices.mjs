@@ -822,6 +822,7 @@ export const IOS_COMPONENTS = [
   { name: 'VkSplat (tile sort, followed)', licence: 'Apache-2.0', source: 'https://github.com/harry7557558/vksplat', file: 'LICENSE' },
   { name: 'libSGM (semi-global matching, followed)', licence: 'Apache-2.0', source: 'https://github.com/fixstars/libSGM', file: 'LICENSE' },
   { name: 'PPISP (per-frame gains, followed)', licence: 'Apache-2.0', source: 'https://github.com/nv-tlabs/ppisp', file: 'LICENSE' },
+  { name: 'COLMAP (radial distortion model and binary format, followed)', licence: 'BSD-3-Clause', source: 'https://github.com/colmap/colmap', file: 'Licenses/colmap.txt' },
   { name: 'mlx-swift', pin: 'mlx-swift', licence: 'MIT', source: 'https://github.com/ml-explore/mlx-swift', file: 'Licenses/mlx-swift.txt' },
   { name: 'MLX (in mlx-swift)', licence: 'MIT', source: 'https://github.com/ml-explore/mlx', file: 'Licenses/mlx.txt' },
   { name: 'MLX C (in mlx-swift)', licence: 'MIT', source: 'https://github.com/ml-explore/mlx-c', file: 'Licenses/mlx-c.txt' },

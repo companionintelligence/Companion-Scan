@@ -18,7 +18,7 @@ The vendored code ports or follows these projects:
   harry7557558/vksplat            Apache-2.0    the tile and depth sort key, tile coverage
   fixstars/libSGM                 Apache-2.0    SIMD-group splitting of SGM and its penalty ratio
   nv-tlabs/ppisp                  Apache-2.0    per-frame exposure and white balance gains
-  colmap/colmap                   BSD-3-Clause  the radial distortion model and binary format
+  colmap/colmap                   BSD-3-Clause  the radial distortion model and binary format (Licenses/colmap.txt)
 
 The Metal kernels in Sources/Trainer/Resources/Slang are generated from Splatelier's Slang sources by
 the Slang compiler (https://github.com/shader-slang/slang).
