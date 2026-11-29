@@ -115,8 +115,8 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
 
 - [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) in
   DEVICE_TESTING.md, rows 1 to 13: the camera fit, tracking, a wall hit test, backgrounding, world
-  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder and the blur gate. Use an iPhone with LiDAR for the depth rows and one without
-  for the rest.
+  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder and the blur gate. Use
+  an iPhone with LiDAR for the depth rows and one without for the rest.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
