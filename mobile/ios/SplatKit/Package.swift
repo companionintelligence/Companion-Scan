@@ -2,8 +2,10 @@
 
 // SplatKit: on-device 3D Gaussian splat capture and training for Companion Scan.
 //
-// Trainer and Capture are vendored from Splatelier (Apache-2.0). The package builds for iOS and
-// macOS, so a Mac app can reuse the same trainer.
+// Trainer and Capture are vendored from Splatelier (Apache-2.0); VENDORED.md names the upstream
+// commit and every change. SplatSolve is Companion Scan's own flow on top of them. The package
+// builds for iOS and macOS, so a Mac app can reuse the same trainer; the capture screens in
+// SplatSolve are iOS only (ARKit).
 
 import PackageDescription
 
@@ -16,6 +18,7 @@ let package = Package(
     products: [
         .library(name: "Trainer", targets: ["Trainer"]),
         .library(name: "Capture", targets: ["Capture"]),
+        .library(name: "SplatSolve", targets: ["SplatSolve"]),
     ],
     dependencies: [
         // Pinned to the versions upstream resolved at the vendored commit.
@@ -51,6 +54,26 @@ let package = Package(
                 "Trainer",
                 .product(name: "MLX", package: "mlx-swift"),
             ]
+        ),
+        .target(
+            name: "SplatSolve",
+            dependencies: [
+                "Trainer",
+                "Capture",
+                .product(name: "MLX", package: "mlx-swift"),
+            ],
+            // Swift 5 language mode: the capture and training types are not Sendable, and the flow
+            // passes them between its own serial queue and the main actor, as upstream's app does.
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "SplatSolveTests",
+            dependencies: [
+                "SplatSolve", "Trainer", "Capture",
+                .product(name: "MLX", package: "mlx-swift"),
+                .product(name: "spz", package: "spz-swift"),
+            ],
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ],
     swiftLanguageModes: [.v6]
