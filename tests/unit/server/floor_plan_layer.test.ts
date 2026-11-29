@@ -5,6 +5,9 @@
  *
  * And where the section sits: in the Layers tab, as a tool of its own, while the View menu keeps its six layers. The
  * plan is not scene geometry, so it is not a seventh layer (the module's header says why).
+ *
+ * And the DXF download (src/viewer/floor-plan-dxf-link.ts): it follows the JSON download, and is offered only when the
+ * plan's manifest names a DXF.
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 
@@ -19,6 +22,11 @@ import {
   floorPlanSvgUrl,
   readFloorPlanManifest,
 } from '../../../src/viewer/floor-plan-layer.ts'
+import {
+  type DownloadLink,
+  floorPlanDxfFollower,
+  floorPlanSiblings,
+} from '../../../src/viewer/floor-plan-dxf-link.ts'
 import type { FloorPlanManifest, ScanManifest } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -157,9 +165,92 @@ test('the section is a tool in the Layers tab, and the View menu keeps its six l
   const layersTab = html.slice(html.indexOf('id="tab-layers"'), html.indexOf('id="tab-edit"'))
   const section = layersTab.slice(layersTab.indexOf('id="floor-plan-section"'))
   assert(layersTab.includes('<details class="layer-tool" id="floor-plan-section">'), 'a layer-tool section in the Layers tab')
-  for (const id of ['floor-plan-status', 'floor-plan-stats', 'floor-plan-preview-img', 'btn-floor-plan', 'floor-plan-download-svg', 'floor-plan-download-json']) {
+  for (const id of ['floor-plan-status', 'floor-plan-stats', 'floor-plan-preview-img', 'btn-floor-plan', 'floor-plan-download-svg', 'floor-plan-download-json', 'floor-plan-download-dxf']) {
     assert(section.includes(`id="${id}"`), `#${id} is in the section`)
   }
+  const layer = await fs.readFile(new URL('../../../src/viewer/floor-plan-layer.ts', import.meta.url), 'utf8')
+  assert(layer.includes("\nimport './floor-plan-dxf-link.ts'\n"), 'the layer viewer.ts imports starts the DXF link')
   const viewLayers = [...html.matchAll(/data-view-layer="([a-zA-Z]+)"/g)].map((m) => m[1])
   assertEquals(viewLayers, ['cameraTrail', 'scannedImages', 'detectedObjects', 'hitPoints', 'planes', 'splats'])
+})
+
+/** An `<a>` as the follower sees one. */
+function link(hidden = true, attributes: Record<string, string> = {}): DownloadLink & { attributes: Record<string, string> } {
+  return {
+    hidden,
+    attributes,
+    getAttribute(name) {
+      return this.attributes[name] ?? null
+    },
+    setAttribute(name, value) {
+      this.attributes[name] = value
+    },
+  }
+}
+
+/** The JSON download as viewer.ts sets it for `scan`, with an access token on the URL. */
+const shownPlan = (version = '2026-11-24T10:00:00.000Z') =>
+  link(false, { href: `${floorPlanJsonUrl(scan, version)}&token=t0k`, download: floorPlanDownloadName(scan, 'json') })
+
+const dxfManifest = (over: Partial<FloorPlanManifest> = {}) =>
+  manifest({ dxfPath: '1700000000000_kitchen #2.floor-plan.dxf', ...over })
+
+test('the DXF and the manifest are the JSON\'s neighbours, with its version and token kept', () => {
+  assertEquals(floorPlanSiblings(`${floorPlanJsonUrl(scan, 'v1')}&token=t0k`), {
+    dxf: '/scans/1700000000000_kitchen%20%232.floor-plan.dxf?v=v1&token=t0k',
+    manifest: '/scans/1700000000000_kitchen%20%232.floor-plan.manifest.json?v=v1&token=t0k',
+  })
+  assertEquals(floorPlanSiblings(floorPlanJsonUrl(scan))?.manifest, floorPlanManifestUrl(scan))
+  assertEquals(floorPlanSiblings('#'), null)
+  assertEquals(floorPlanSiblings('/scans/a.floor-plan.manifest.json'), null)
+})
+
+test('a shown plan whose manifest names a DXF offers it, under the scan\'s name', async () => {
+  const asked: string[] = []
+  const dxf = link()
+  await floorPlanDxfFollower(shownPlan(), dxf, (url) => {
+    asked.push(url)
+    return Promise.resolve(json(dxfManifest()))
+  })()
+  assertEquals(dxf.hidden, false)
+  assertEquals(dxf.attributes['href'], '/scans/1700000000000_kitchen%20%232.floor-plan.dxf?v=2026-11-24T10%3A00%3A00.000Z&token=t0k')
+  assertEquals(dxf.attributes['download'], 'Kitchen.floor-plan.dxf')
+  assertEquals(asked.length, 1)
+  assertStringIncludes(asked[0]!, '.floor-plan.manifest.json?v=')
+})
+
+test('no DXF link for a plan with no DXF, a run that is not ok, an unreadable manifest, or a hidden plan', async () => {
+  const cases: Array<[string, () => Promise<Response>]> = [
+    ['an older plan', answer(json(manifest()))],
+    ['a plan whose worker wrote no DXF', answer(json(manifest({ dxfSkippedReason: 'the floor-plan worker wrote no DXF' })))],
+    ['a failed run', answer(json(dxfManifest({ status: 'error' })))],
+    ['no manifest', answer(json({ error: 'Splat artifact not found' }, 404))],
+    ['no answer', () => Promise.reject(new Error('offline'))],
+  ]
+  for (const [what, fetcher] of cases) {
+    const dxf = link(false)
+    await floorPlanDxfFollower(shownPlan(), dxf, fetcher)()
+    assertEquals(dxf.hidden, true, what)
+  }
+  const dxf = link(false)
+  await floorPlanDxfFollower(link(true, shownPlan().attributes), dxf, () => {
+    throw new Error('a hidden plan is not read')
+  })()
+  assertEquals(dxf.hidden, true)
+})
+
+test('a read that a later change overtook does not put the last plan\'s DXF back', async () => {
+  const jsonLink = shownPlan('first')
+  const dxf = link()
+  let release: (response: Response) => void = () => {}
+  const follow = floorPlanDxfFollower(jsonLink, dxf, () => new Promise<Response>((resolve) => (release = resolve)))
+  const first = follow()
+  const answerFirst = release
+  // Another scan is picked before the first answer: viewer.ts hides the downloads.
+  jsonLink.hidden = true
+  await follow()
+  answerFirst(json(dxfManifest()))
+  await first
+  assertEquals(dxf.hidden, true)
+  assertEquals(dxf.attributes['href'], undefined)
 })

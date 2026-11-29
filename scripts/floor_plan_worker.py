@@ -6,7 +6,8 @@ first: the layout src/shared/lingbot_map_ply.ts documents, which COLMAP's
 seed cloud shares), estimates floor/ceiling heights from a height histogram,
 rasterises the wall band into a 2D occupancy grid, fits dominant wall
 segments with a seeded RANSAC, snaps near-rectilinear walls to the dominant
-frame, closes a room polygon where possible, and emits a JSON plan + an SVG.
+frame, closes a room polygon where possible, and emits a JSON plan, an SVG and,
+when asked, the same plan as a DXF for CAD tools.
 
 Everything is deterministic (fixed RNG seed, no timestamps in outputs) so the
 driver tests can re-run it and diff. Output is derived, not survey-grade.
@@ -31,19 +32,40 @@ first two.
 The plan view is drawn looking down the up axis, right-handed (the horizontal
 pair a, b with a x b = up), so it is not a mirror image of the room.
 
+DXF (--out-dxf): ASCII, R12 (AC1009), written by hand (no library). One drawing
+unit is one unit of the plan, and no offset or rotation is applied: DXF X is the
+plan JSON's x (to the right in the SVG), DXF Y is the plan JSON's y (up the page
+in the SVG; the SVG itself counts y downwards, so it flips), Z is 0. Layers:
+WALLS (one LINE per wall), ROOMS (one closed POLYLINE per outline), DIMENSIONS
+(the lengths the SVG labels) and NOTES (what the numbers are: not survey-grade,
+the units, the axes). $INSUNITS says metres (6) only for `m` and `m-estimated`
+and unitless (0) otherwise. R12 itself defines no units variable, so a tool may
+skip it; the NOTES text is the statement a person reads. The DXF is optional: it
+is written after the JSON and SVG, and one that cannot be written is said on
+stderr and fails nothing.
+
+Openings and room names. The job driver may add to the plan JSON `openings` (doors and windows estimated from camera
+detections: kind, ends, width, confidence) and a room's `suggestedName`, and then asks for the drawings again with
+--from-plan, which reads that JSON, writes no JSON and needs no point cloud. They are drawn with the word "estimate":
+openings on the walls (DXF layer OPENINGS), a room name inside its outline. A plan without them draws as before.
+
 Exit codes (server/floor_plan.ts reads them):
-  0  plan written
+  0  plan written (with or without the DXF asked for)
   2  bad input: an unreadable PLY, too few points, or a bad --transform
   3  numpy is not installed for this interpreter: the job is skipped, not failed
 
 Usage:
   floor_plan_worker.py --ply cloud.ply --out-json plan.json --out-svg plan.svg
+                       [--out-dxf plan.dxf]
                        [--transform m00,m01,...,m33] [--units m|m-estimated|session|cloud]
                        [--min-wall-m 0.5] [--grid-cell-m 0.02] [--up-axis auto]
+  floor_plan_worker.py --from-plan plan.json --out-svg plan.svg [--out-dxf plan.dxf]
 """
 import argparse
+import contextlib
 import json
 import math
+import os
 import sys
 
 try:
@@ -416,11 +438,84 @@ def close_room(walls, theta0, cells_m):
     return None, None
 
 
+# ── What both drawings label ──────────────────────────────────────────────────
+
+def labelled_walls(walls):
+    """The walls the SVG and the DXF write a length on: the four longest."""
+    return sorted(walls, key=lambda w: -w["lengthM"])[:4]
+
+
+def dimension_text(wall, units):
+    """A wall's length as both drawings write it: "m" only when the units are metres (METRIC_UNITS)."""
+    suffix = " m" if units in METRIC_UNITS else ""
+    return f'{wall["lengthM"]:.2f}{suffix}'
+
+
+def label_angle(wall):
+    """The rotation of a wall's label as SVG counts it (degrees, clockwise), turned so the text is not upside down."""
+    ang = math.degrees(math.atan2(wall["y1"] - wall["y2"], wall["x2"] - wall["x1"]))  # y down, as SVG
+    if ang > 90 or ang < -90:
+        ang += 180
+    return ang
+
+
+# ── Estimates: openings and room names ────────────────────────────────────────
+
+# The only kinds and names drawn (src/shared/floor_plan_openings.ts). Anything else in a plan is not written out, so the
+# drawings hold numbers and this module's fixed words only.
+OPENING_KINDS = ("door", "window")
+ROOM_NAMES = ("bedroom", "kitchen", "bathroom", "living room", "dining room", "office")
+ESTIMATES_NOTE = "Openings and room names are estimates from camera detections, not measured."
+
+
+def _finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def drawable_openings(openings):
+    """The openings that have a known kind and finite ends, width and confidence."""
+    return [o for o in openings or []
+            if isinstance(o, dict) and o.get("kind") in OPENING_KINDS
+            and all(_finite(o.get(k)) for k in ("x1", "y1", "x2", "y2", "width", "confidence"))]
+
+
+def opening_text(opening, units):
+    suffix = " m" if units in METRIC_UNITS else ""
+    return f'{opening["kind"]} ~{opening["width"]:.2f}{suffix} (estimate {opening["confidence"] * 100:.0f}%)'
+
+
+def room_name_text(room):
+    """The label of a room's suggested name, or None. Worded as a possibility, never as what the room is."""
+    suggested = room.get("suggestedName")
+    if not isinstance(suggested, dict) or suggested.get("name") not in ROOM_NAMES:
+        return None
+    if not _finite(suggested.get("confidence")):
+        return None
+    return f'possibly {suggested["name"]} (estimate {suggested["confidence"] * 100:.0f}%)'
+
+
+def room_label_point(room):
+    """Where a room's name goes: the mean of its outline's corners."""
+    xs = [p[0] for p in room["polygon"]]
+    ys = [p[1] for p in room["polygon"]]
+    return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def drawing_bounds(walls, rooms, openings=()):
+    """Drawing bounds: everything drawable, else a 1-unit placeholder square."""
+    xs = [w["x1"] for w in walls] + [w["x2"] for w in walls] + [p[0] for r in rooms for p in r["polygon"]] + \
+        [o["x1"] for o in openings] + [o["x2"] for o in openings]
+    ys = [w["y1"] for w in walls] + [w["y2"] for w in walls] + [p[1] for r in rooms for p in r["polygon"]] + \
+        [o["y1"] for o in openings] + [o["y2"] for o in openings]
+    if xs and ys:
+        return (min(xs) - 0.3, min(ys) - 0.3), (max(xs) + 0.3, max(ys) + 0.3)
+    return (0.0, 0.0), (1.0, 1.0)
+
+
 # ── SVG rendering ─────────────────────────────────────────────────────────────
 
-def render_svg(walls, rooms, bounds, units="cloud"):
+def render_svg(walls, rooms, bounds, units="cloud", openings=()):
     metric = units in METRIC_UNITS
-    unit_suffix = " m" if metric else ""
     scale = 100.0  # px per unit of the plan
     pad = 60.0
     (u0, v0), (u1, v1) = bounds
@@ -459,16 +554,43 @@ def render_svg(walls, rooms, bounds, units="cloud"):
         parts.append(f'<line x1="{X(w["x1"]):.1f}" y1="{Y(w["y1"]):.1f}" '
                      f'x2="{X(w["x2"]):.1f}" y2="{Y(w["y2"]):.1f}" '
                      f'stroke="#23262b" stroke-width="6" stroke-linecap="round"/>')
-    # Dimension labels on the longest walls. "m" only when the units are metres (METRIC_UNITS).
-    for w in sorted(walls, key=lambda w: -w["lengthM"])[:4]:
+    # Dimension labels on the longest walls.
+    for w in labelled_walls(walls):
         mx = (X(w["x1"]) + X(w["x2"])) / 2
         my = (Y(w["y1"]) + Y(w["y2"])) / 2
-        ang = math.degrees(math.atan2(Y(w["y2"]) - Y(w["y1"]), X(w["x2"]) - X(w["x1"])))
-        if ang > 90 or ang < -90:
-            ang += 180
+        ang = label_angle(w)
         parts.append(f'<text class="dimension" x="{mx:.1f}" y="{my - 10:.1f}" font-size="15" fill="#37414b" '
                      f'text-anchor="middle" transform="rotate({ang:.1f} {mx:.1f} {my:.1f})">'
-                     f'{w["lengthM"]:.2f}{unit_suffix}</text>')
+                     f'{dimension_text(w, units)}</text>')
+    # Openings: the wall stroke is cleared, then a door is drawn dashed and a window as a double line.
+    openings = drawable_openings(openings)
+    for o in openings:
+        ends = f'x1="{X(o["x1"]):.1f}" y1="{Y(o["y1"]):.1f}" x2="{X(o["x2"]):.1f}" y2="{Y(o["y2"]):.1f}"'
+        parts.append(f'<line {ends} stroke="#fbfbf8" stroke-width="8"/>')
+        if o["kind"] == "door":
+            parts.append(f'<line class="opening opening-door" {ends} stroke="#a4561b" stroke-width="4" '
+                         f'stroke-dasharray="9 6"/>')
+        else:
+            parts.append(f'<line class="opening opening-window" {ends} stroke="#2a6fb0" stroke-width="7"/>')
+            parts.append(f'<line {ends} stroke="#fbfbf8" stroke-width="2.5"/>')
+        mx = (X(o["x1"]) + X(o["x2"])) / 2
+        my = (Y(o["y1"]) + Y(o["y2"])) / 2
+        ang = label_angle(o)
+        parts.append(f'<text class="opening-label" x="{mx:.1f}" y="{my + 20:.1f}" font-size="12" fill="#6b4a2f" '
+                     f'text-anchor="middle" transform="rotate({ang:.1f} {mx:.1f} {my:.1f})">'
+                     f'{opening_text(o, units)}</text>')
+    named = False
+    for room in rooms:
+        text = room_name_text(room)
+        if text is None:
+            continue
+        named = True
+        cx, cy = room_label_point(room)
+        parts.append(f'<text class="room-name" x="{X(cx):.1f}" y="{Y(cy):.1f}" font-size="14" fill="#1f5c45" '
+                     f'text-anchor="middle">{text}</text>')
+    if openings or named:
+        parts.append(f'<text class="estimates-note" x="{w_px - 12:.1f}" y="{h_px - 28:.1f}" font-size="11" '
+                     f'fill="#6b4a2f" text-anchor="end">{ESTIMATES_NOTE}</text>')
     # North arrow placeholder (orientation is unreferenced until geo-aligned)
     nx, ny = w_px - 34, 44
     parts.append(f'<g stroke="#37414b" fill="#37414b">'
@@ -488,13 +610,202 @@ def render_svg(walls, rooms, bounds, units="cloud"):
     return "\n".join(parts)
 
 
+# ── DXF rendering ─────────────────────────────────────────────────────────────
+
+# (name, AutoCAD colour index). Layer 0 is the one every DXF has.
+DXF_LAYERS = (("0", 7), ("WALLS", 7), ("ROOMS", 3), ("DIMENSIONS", 5), ("NOTES", 8))
+DXF_UNIT_NOTES = {
+    "m": "Drawing units: metres (1 drawing unit = 1 m)",
+    "m-estimated": "Drawing units: approximate metres (1 drawing unit = about 1 m)",
+    "session": "Drawing units: AR session units, not known to be metres",
+    "cloud": "Drawing units: point cloud units, not known to be metres",
+}
+DXF_AXES_NOTE = "Axes: +X right and +Y up the page, as in the SVG, looking down. Not geo-referenced: +Y is not north."
+# $INSUNITS: 0 unitless, 6 metres.
+DXF_INSUNITS_UNITLESS, DXF_INSUNITS_METRES = 0, 6
+# Text sizes in plan units, matching the SVG at its 100 px per unit: a 15 px label, 10 px off its wall.
+DXF_LABEL_HEIGHT = 0.15
+DXF_LABEL_OFFSET = 0.10
+DXF_NOTE_HEIGHT = 0.11
+DXF_NOTE_PITCH = 0.2
+# Roughly how wide a character of the STANDARD text style is, as a share of its height: for the drawing's extents only.
+DXF_CHAR_ASPECT = 0.8
+
+
+def _dxf_number(value):
+    # Adding 0.0 turns a negative zero into zero.
+    return f"{round(float(value), 6) + 0.0:.6f}"
+
+
+def _dxf_point(x, y, first_code=10):
+    """The group codes of one point: x at `first_code`, y ten above it, z (always 0) twenty above."""
+    return [(first_code, _dxf_number(x)), (first_code + 10, _dxf_number(y)), (first_code + 20, _dxf_number(0.0))]
+
+
+def _dxf_text(layer, x, y, height, text, rotation=None):
+    """A TEXT entity. With a `rotation` it is centred on (x, y); without, it starts there and runs level."""
+    pairs = [(0, "TEXT"), (8, layer), *_dxf_point(x, y), (40, _dxf_number(height)), (1, text), (7, "STANDARD")]
+    if rotation is not None:
+        # 72 = 1 centres the text on the second alignment point.
+        pairs += [(50, _dxf_number(rotation)), (72, 1), *_dxf_point(x, y, first_code=11)]
+    return pairs
+
+
+def render_dxf(walls, rooms, bounds, units="cloud", openings=()):
+    """The plan as an ASCII R12 DXF (see the module docstring for its layers, axes and units).
+
+    `walls`, `rooms`, `bounds` and `openings` are what render_svg takes. Only numbers and this module's fixed text are written,
+    so the file is plain ASCII.
+    """
+    entities = []
+    extent = []  # every point something is drawn at, for $EXTMIN and $EXTMAX
+
+    for w in walls:
+        entities += [(0, "LINE"), (8, "WALLS"), *_dxf_point(w["x1"], w["y1"]),
+                     *_dxf_point(w["x2"], w["y2"], first_code=11)]
+        extent += [(w["x1"], w["y1"]), (w["x2"], w["y2"])]
+
+    for room in rooms:
+        # R12 has no LWPOLYLINE: a POLYLINE, its VERTEX list and a SEQEND. 66 says vertices follow, 70 = 1 closes it.
+        entities += [(0, "POLYLINE"), (8, "ROOMS"), (66, 1), *_dxf_point(0.0, 0.0), (70, 1)]
+        for x, y in room["polygon"]:
+            entities += [(0, "VERTEX"), (8, "ROOMS"), *_dxf_point(x, y)]
+            extent.append((x, y))
+        entities += [(0, "SEQEND"), (8, "ROOMS")]
+
+    for w in labelled_walls(walls):
+        # DXF counts angles counter-clockwise, SVG clockwise.
+        rotation = (-label_angle(w)) % 360.0
+        theta = math.radians(rotation)
+        x = (w["x1"] + w["x2"]) / 2 - math.sin(theta) * DXF_LABEL_OFFSET
+        y = (w["y1"] + w["y2"]) / 2 + math.cos(theta) * DXF_LABEL_OFFSET
+        text = dimension_text(w, units)
+        entities += _dxf_text("DIMENSIONS", x, y, DXF_LABEL_HEIGHT, text, rotation)
+        half = len(text) * DXF_LABEL_HEIGHT * DXF_CHAR_ASPECT / 2
+        extent += [(x - half, y - half), (x + half, y + half)]
+
+    openings = drawable_openings(openings)
+    for o in openings:
+        entities += [(0, "LINE"), (8, "OPENINGS"), *_dxf_point(o["x1"], o["y1"]),
+                     *_dxf_point(o["x2"], o["y2"], first_code=11)]
+        rotation = (-label_angle(o)) % 360.0
+        theta = math.radians(rotation)
+        # Below the line, where the wall's own length label is not.
+        x = (o["x1"] + o["x2"]) / 2 + math.sin(theta) * 2 * DXF_LABEL_OFFSET
+        y = (o["y1"] + o["y2"]) / 2 - math.cos(theta) * 2 * DXF_LABEL_OFFSET
+        text = opening_text(o, units)
+        entities += _dxf_text("OPENINGS", x, y, DXF_NOTE_HEIGHT, text, rotation)
+        half = len(text) * DXF_NOTE_HEIGHT * DXF_CHAR_ASPECT / 2
+        extent += [(o["x1"], o["y1"]), (o["x2"], o["y2"]), (x - half, y - half), (x + half, y + half)]
+
+    named = False
+    for room in rooms:
+        text = room_name_text(room)
+        if text is None:
+            continue
+        named = True
+        cx, cy = room_label_point(room)
+        entities += _dxf_text("ROOMS", cx, cy, DXF_LABEL_HEIGHT, text, 0.0)
+        half = len(text) * DXF_LABEL_HEIGHT * DXF_CHAR_ASPECT / 2
+        extent += [(cx - half, cy), (cx + half, cy + DXF_LABEL_HEIGHT)]
+
+    (u0, v0), _ = bounds
+    notes = ["Companion Scan floor plan", DISCLAIMERS[units], DXF_UNIT_NOTES[units], DXF_AXES_NOTE]
+    if openings or named:
+        notes.append(ESTIMATES_NOTE)
+    # The OPENINGS layer is in the table only when something is drawn on it.
+    layers = DXF_LAYERS + ((("OPENINGS", 6),) if openings else ())
+    for i, note in enumerate(notes):
+        y = v0 - DXF_NOTE_PITCH * (i + 1)
+        entities += _dxf_text("NOTES", u0, y, DXF_NOTE_HEIGHT, note)
+        extent += [(u0, y), (u0 + len(note) * DXF_NOTE_HEIGHT * DXF_CHAR_ASPECT, y + DXF_NOTE_HEIGHT)]
+
+    xs, ys = [p[0] for p in extent], [p[1] for p in extent]
+    insunits = DXF_INSUNITS_METRES if units in METRIC_UNITS else DXF_INSUNITS_UNITLESS
+    pairs = [
+        (0, "SECTION"), (2, "HEADER"),
+        (9, "$ACADVER"), (1, "AC1009"),
+        (9, "$INSBASE"), *_dxf_point(0.0, 0.0),
+        (9, "$EXTMIN"), *_dxf_point(min(xs), min(ys)),
+        (9, "$EXTMAX"), *_dxf_point(max(xs), max(ys)),
+        (9, "$INSUNITS"), (70, insunits),
+        (0, "ENDSEC"),
+        (0, "SECTION"), (2, "TABLES"),
+        (0, "TABLE"), (2, "LTYPE"), (70, 1),
+        (0, "LTYPE"), (2, "CONTINUOUS"), (70, 0), (3, "Solid line"), (72, 65), (73, 0), (40, _dxf_number(0.0)),
+        (0, "ENDTAB"),
+        (0, "TABLE"), (2, "LAYER"), (70, len(layers)),
+    ]
+    for name, colour in layers:
+        pairs += [(0, "LAYER"), (2, name), (70, 0), (62, colour), (6, "CONTINUOUS")]
+    pairs += [
+        (0, "ENDTAB"),
+        (0, "TABLE"), (2, "STYLE"), (70, 1),
+        (0, "STYLE"), (2, "STANDARD"), (70, 0), (40, _dxf_number(0.0)), (41, _dxf_number(1.0)),
+        (50, _dxf_number(0.0)), (71, 0), (42, _dxf_number(DXF_LABEL_HEIGHT)), (3, "txt"), (4, ""),
+        (0, "ENDTAB"),
+        (0, "ENDSEC"),
+        (0, "SECTION"), (2, "BLOCKS"), (0, "ENDSEC"),
+        (0, "SECTION"), (2, "ENTITIES"),
+        *entities,
+        (0, "ENDSEC"),
+        (0, "EOF"),
+    ]
+    # A DXF is pairs of lines: the group code, right-aligned in three columns, then its value.
+    return "".join(f"{code:>3}\n{value}\n" for code, value in pairs)
+
+
+def write_dxf(path, walls, rooms, bounds, units, openings=()):
+    """The plan's DXF at `path`, an extra beside the JSON and SVG.
+
+    One that cannot be written is said on stderr, which server/floor_plan.ts puts in the manifest, and fails nothing.
+    No part of a drawing is left behind.
+    """
+    opened = False
+    try:
+        dxf = render_dxf(walls, rooms, bounds, units, openings)
+        # ASCII, with the newlines as written on every platform.
+        with open(path, "w", encoding="ascii", newline="") as f:
+            opened = True
+            f.write(dxf)
+    except (OSError, ValueError) as exc:
+        if opened:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+        print(f"floor-plan: DXF not written: {exc}", file=sys.stderr)
+
+
+# ── Drawing a plan again ──────────────────────────────────────────────────────
+
+def draw_from_plan(plan_path, out_svg, out_dxf):
+    """The SVG (and DXF) of a plan JSON this worker wrote, with the openings and room names added to it since."""
+    try:
+        with open(plan_path, encoding="utf-8") as f:
+            plan = json.load(f)
+        units = plan["units"] if plan.get("units") in DISCLAIMERS else "cloud"
+        walls, rooms = plan["walls"], plan["rooms"]
+        openings = drawable_openings(plan.get("openings"))
+        bounds = drawing_bounds(walls, rooms, openings)
+        svg = render_svg(walls, rooms, bounds, units, openings)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ZeroDivisionError) as exc:
+        print(f"floor-plan: cannot draw the plan: {exc!r}", file=sys.stderr)
+        sys.exit(EXIT_BAD_INPUT)
+    with open(out_svg, "w") as f:
+        f.write(svg)
+        f.write("\n")
+    if out_dxf:
+        write_dxf(out_dxf, walls, rooms, bounds, units, openings)
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
     ap = argparse.ArgumentParser(description="Floor-plan extraction from a LingBot-Map point cloud")
-    ap.add_argument("--ply", required=True, help="binary-LE PLY (float x/y/z first)")
-    ap.add_argument("--out-json", required=True)
+    ap.add_argument("--ply", help="binary-LE PLY (float x/y/z first); required without --from-plan")
+    ap.add_argument("--out-json", help="required without --from-plan")
+    ap.add_argument("--from-plan", default=None, help="draw this plan JSON again instead of reading a point cloud")
     ap.add_argument("--out-svg", required=True)
+    ap.add_argument("--out-dxf", default=None, help="also write the plan as an ASCII R12 DXF")
     ap.add_argument("--min-wall-m", type=float, default=0.5)
     ap.add_argument("--grid-cell-m", type=float, default=0.02)
     ap.add_argument("--up-axis", choices=["auto", "x", "y", "z"], default="auto")
@@ -503,6 +814,11 @@ def main():
     ap.add_argument("--units", choices=sorted(DISCLAIMERS), default="cloud",
                     help="what one unit of the (transformed) cloud is worth")
     args = ap.parse_args()
+    if args.from_plan is not None:
+        draw_from_plan(args.from_plan, args.out_svg, args.out_dxf)
+        return
+    if args.ply is None or args.out_json is None:
+        ap.error("--ply and --out-json are required without --from-plan")
 
     try:
         xyz = read_lingbot_ply(args.ply)
@@ -583,15 +899,7 @@ def main():
         "params": {"minWallM": args.min_wall_m},
     }
 
-    # SVG bounds: everything drawable, else a 1-unit placeholder square.
-    xs = [w["x1"] for w in walls_out] + [w["x2"] for w in walls_out] + \
-        [p[0] for r in rooms_out for p in r["polygon"]]
-    ys = [w["y1"] for w in walls_out] + [w["y2"] for w in walls_out] + \
-        [p[1] for r in rooms_out for p in r["polygon"]]
-    if xs and ys:
-        bounds = ((min(xs) - 0.3, min(ys) - 0.3), (max(xs) + 0.3, max(ys) + 0.3))
-    else:
-        bounds = ((0.0, 0.0), (1.0, 1.0))
+    bounds = drawing_bounds(walls_out, rooms_out)
     svg = render_svg(walls_out, rooms_out, bounds, args.units)
 
     with open(args.out_json, "w") as f:
@@ -600,6 +908,8 @@ def main():
     with open(args.out_svg, "w") as f:
         f.write(svg)
         f.write("\n")
+    if args.out_dxf:
+        write_dxf(args.out_dxf, walls_out, rooms_out, bounds, args.units)
     print(f"floor-plan: {len(walls_out)} walls, area {area}, ceiling {plan['ceilingHeightM']} (units: {args.units})")
 
 

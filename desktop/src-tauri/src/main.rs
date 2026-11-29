@@ -5,6 +5,12 @@
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::{Manager, Runtime, Url};
 
+// "Solve on this Mac": macOS only. The checks on what it takes from the page also compile into the tests everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod splat_input;
+#[cfg(target_os = "macos")]
+mod splat_solve;
+
 /// True for a page of the app itself: the bundle (tauri://localhost on macOS and Linux,
 /// http(s)://tauri.localhost on Windows), the dev server in a debug build, and the blank and
 /// blob pages a webview uses on its own.
@@ -40,7 +46,7 @@ fn external_links<R: Runtime>() -> TauriPlugin<R> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Registered first, so a second launch hands over and quits before anything else starts.
         // A Companion Account sign-in ends in the browser at computer.ci.scan.desktop://auth?code=…
         // On Windows and Linux that link starts a second copy of the app; the deep-link feature
@@ -57,6 +63,9 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(external_links())
         .setup(|_app| {
+            // A solve's frames left by a crash, or a quit during one, go at the next launch.
+            #[cfg(target_os = "macos")]
+            splat_solve::purge(_app.handle());
             // The installers register the URL scheme (NSIS, MSI, deb and rpm; Info.plist on macOS).
             // A debug run from the source tree was never installed, so it registers itself for the
             // current user instead.
@@ -66,9 +75,17 @@ fn main() {
                 _app.deep_link().register_all()?;
             }
             Ok(())
-        })
+        });
+    // Windows and Linux run as before.
+    #[cfg(not(target_os = "macos"))]
+    builder
         .run(tauri::generate_context!())
         .expect("error while running Companion Scan");
+    #[cfg(target_os = "macos")]
+    splat_solve::register(builder)
+        .build(tauri::generate_context!())
+        .expect("error while running Companion Scan")
+        .run(splat_solve::on_run_event);
 }
 
 #[cfg(test)]

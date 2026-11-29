@@ -43,6 +43,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | File | Purpose |
 |------|---------|
 | `splat_train_dataset.ts` | Session → Nerfstudio `transforms.json` converter (pure, unit-tested). Reads `keyframes.jsonl` + `kf-*.jpg`, derives per-frame intrinsics, builds c2w matrices, links images, seeds init from a LingBot-Map point cloud when present. |
+| `server/splat/splat_frame_selection.ts` | The opt-in sharpness filter of that dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
 | `server/splat/splat_train.ts` | Server-side driver that builds the dataset, spawns `brush-cli`, locates the exported `.ply`, lands it, and writes a `splat-train` manifest (mirrors `server/lingbot-map/lingbot_map.ts`). |
 | `src/viewer/splat-layer.ts` | Viewer loader that discovers a scan's splat manifest and loads the served `.ply` into a SparkJS `SplatMesh` under the selected scan. |
 | `scripts/make-splat-fixture.mjs` | Synthesises a valid 3DGS `.ply` + manifest fixture for the integration test (Brush can't run in CI). |
@@ -60,6 +61,8 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | `BRUSH_TRAIN_ITERS` | `15000` | Total training iterations. |
 | `BRUSH_SH_DEGREE` | `2` | Spherical-harmonic degree of the splats. |
 | `BRUSH_MAX_RES` | `1280` | Max image resolution loaded into training. |
+| `SPLAT_TRAIN_MIN_SHARPNESS` | *(unset: off)* | Server, both backends. Leaves keyframes under this sharpness out of the training dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
+| `SPLAT_TRAIN_MIN_FRAMES` | `30` | Server, both backends. The sharpness filter's frame floor; it also never leaves less than half. Read only when the filter is on. |
 
 See [Backends](#backends) for `SPLAT_BACKEND` and the `SPIRULA_*` variables.
 
@@ -149,6 +152,10 @@ Both write the same format, so `buildBrushDataset` reads either through one
 path (ADR 0001); COLMAP is tried first because it is the one that can run
 anywhere. See [`colmap-poses.md`](colmap-poses.md).
 
+A session that has capture poses trains on them. To train on poses a `pose-refine`
+job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
+It is off by default. See [`pose-refine.md`](pose-refine.md).
+
 **A live scanner session needs no solver at all.** All 17 keyframes of
 `sess-a7e2f642` carry a capture-time `pose`, so `buildBrushDataset` never
 raises "no camera poses" and COLMAP is never spawned. A missing COLMAP is
@@ -189,6 +196,84 @@ Convention notes baked in from the spike:
   referenced from `transforms.json` (`ply_file_path`). Brush's PLY importer
   accepts a plain xyz(+rgb) cloud as SfM init; otherwise Brush random-inits
   inside the camera frustums.
+
+## Blurred keyframes (opt-in)
+
+Photo and video ingest drop blurred frames as they write a session
+([`splat-toolbox.md`](splat-toolbox.md), "Blur gate"). Live-captured keyframes
+reach the dataset builder unfiltered. Set a sharpness threshold and the builder
+leaves blurred ones out, for both backends:
+
+```bash
+SPLAT_TRAIN_MIN_SHARPNESS=60   # unset or 0 (the default): every frame is used
+SPLAT_TRAIN_MIN_FRAMES=30      # the filter's frame floor (default 30)
+```
+
+Sharpness is ingest's own measure, the variance of the Laplacian on a grayscale
+copy no longer than 640 px (`frameSharpness`, `scripts/ingest-quality.mjs`).
+**60 is ingest's default and has not been calibrated on live keyframes.** A
+plain wall scores low even when it is in focus, so read
+`blurFilter.droppedFrames` on a real run before relying on a threshold. No A/B has measured what the filter does
+to splat quality.
+
+A frame under the threshold is left out unless one of these needs it:
+
+- **Coverage.** Frames are grouped by where the camera stood (1 m cells across
+  the floor, 2 m high) and which way it looked (level, up or down in 45° heading
+  sectors, with one group straight up and one straight down). A group with no
+  frame measured at or over the threshold keeps its sharpest blurred one, so no
+  direction loses all its measured views. A solved pose frame has no metres;
+  there the cells group by its own units.
+- **Number.** The dataset keeps at least `SPLAT_TRAIN_MIN_FRAMES` of the measured
+  frames and at least half of them. So a session no larger than the floor loses
+  nothing.
+
+A frame that cannot be decoded (a truncated JPEG with a readable header, for
+one) is used as it is and listed in `unmeasuredFrames`. It counts toward neither
+rule, because the trainer may not be able to load it either.
+
+A session whose frames came through video or photo ingest is not filtered again.
+That is `source` `video-ingest` or `photo-ingest`, and also a station capture
+uploaded as photos (`POST /ingest-photos` with `stations`), whose `source` reads
+`station-dome`: it is known by the `droppedBlurry` count ingest left in
+`session.json`. A station capture of live keyframes
+(`POST /sessions/:id/station-capture`) has no such count and is filtered.
+
+The session's own files are never
+changed: only `transforms.json` and the dataset's `images/` differ. The COLMAP
+or LingBot-Map solve and the seed cloud still use every frame.
+
+With `payload.useRefinedPoses` too ([`pose-refine.md`](pose-refine.md)), the
+filter chooses first, from the poses before refinement, so the same frames are
+kept with or without it. A frame left out as blurred stays out; a kept frame that
+has a refined pose trains on it. The manifest then has `blurFilter` and
+`refinedPoses`, and `refinedPoses.frames` counts dataset frames only
+(`splat_blur_filter.test.ts`, "refined poses move the kept frames";
+`pose_refine.test.ts`, "both on").
+
+When the switch is on, the `splat-train` manifest has a `blurFilter` block
+(`SplatBlurFilterRecord`, `src/world/manifests.ts`), and `frameCount` counts the
+frames the trainer was given:
+
+```json
+"blurFilter": {
+  "minSharpness": 60,
+  "minFrames": 100,
+  "offeredFrames": 200,
+  "droppedFrames": [{ "file": "kf-00012.jpg", "reason": "blurred", "sharpness": 18.4 }],
+  "keptBlurredFrames": [{ "file": "kf-00031.jpg", "reason": "coverage", "sharpness": 41.2 }],
+  "unmeasuredFrames": []
+}
+```
+
+`minFrames` there is the floor that applied to this run. `skippedReason` appears
+in the block when nothing was filtered: an ingested session, or no frame could be
+measured (a host with no working image decoder).
+
+The switch, the grouping, the floor, the undecodable frame, both kinds of station
+capture and the manifest block are covered by
+`tests/unit/server/splat_blur_filter.test.ts`, on synthetic sharp and blurred
+JPEGs. It has not been run through a real trainer.
 
 ## Brush invocation
 
@@ -536,11 +621,11 @@ second RX 7900 XTX in ~6 minutes) loaded in the Spatial Editor:
 ![Real trained splat rendering in the viewer](splat-train/screenshots/viewer-real-splat-loaded.png)
 
 The Trained Splat layer panel for a scan with a completed run, and the
-processing-queue entry that launches one:
+**Advanced queue** entry that launches one:
 
 ![Trained Splat layer panel](splat-train/screenshots/viewer-trained-splat-panel.png)
 
-![Processing queue with splat-train selected](splat-train/screenshots/viewer-queue-splat-train.png)
+![Advanced queue with splat-train selected](splat-train/screenshots/viewer-queue-splat-train.png)
 
 (The `viewer-splat-panel*.png` shots are captured automatically by
 `tests/mock-splat-train.spec.ts` on every run with the synthetic fixture.)

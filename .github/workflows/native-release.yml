@@ -155,6 +155,11 @@ jobs:
           npm ci --prefix desktop
       - name: Check shell config
         run: npm run test:native --prefix desktop
+      # The macOS app's splat solver (scripts/native/build-splat-solver.mjs) is built with xcodebuild, which needs the
+      # Metal compiler. Xcode 26 ships it as a separate component, which the runner image does not always have.
+      - name: Metal Toolchain, if the image lacks it
+        if: runner.os == 'macOS'
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build installers
         run: npm run build --prefix desktop -- ${{ matrix.tauri-args }}
       - name: Collect the installers under their release names

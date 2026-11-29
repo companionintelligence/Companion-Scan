@@ -35,6 +35,15 @@ export const QUALITY_TIER_BLURBS: Record<QualityTier, string> = {
   photoreal: 'Trained Gaussian splat — photoreal detail.',
 }
 
+/**
+ * The badge subtitle. A trained splat the load budget refused still makes the Photoreal tier, which is about what has
+ * been built, but the subtitle must not read as if it were on screen.
+ */
+export function qualityBlurb(tier: QualityTier, splatNotShown: boolean): string {
+  if (tier === 'photoreal' && splatNotShown) return 'Trained Gaussian splat — not shown here. See Splat tools.'
+  return QUALITY_TIER_BLURBS[tier]
+}
+
 export interface QualityArtifacts {
   /** LingBot-Map reconstruction manifest exists and status is `ok`. */
   reconstructedOk: boolean

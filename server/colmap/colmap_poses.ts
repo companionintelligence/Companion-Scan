@@ -68,7 +68,9 @@ import type { ScanReviewStatus } from '../../src/world/types.ts'
 // translation column of `cameraToWorld` is NOT the camera centre, and reading
 // it directly gives a plausible, wrong answer.
 import { viewpointsFromKeyframes, type Viewpoint } from '../capture/known_distance.ts'
-import { openCvW2cToC2w, readKeyframes } from '../splat/splat_train_dataset.ts'
+import { openCvW2cToC2w, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
+// The camera prior a joint solve gives each session, from its keyframe records.
+import { cameraParamsArg, deriveSessionCameraPrior } from './colmap_sessions.ts'
 import { sfmCentresFromPoses, type Vec3Tuple } from '../splat/splat_align.ts'
 // A solve over several sessions keys its frames by `<sessionId>/kf-NNNNN.jpg`; `cameraCentres` and
 // `measureSessionBaseline` take an option for that layout and nothing else here knows about it.
@@ -807,13 +809,14 @@ export function featureExtractorArgs(
   database: string,
   imagePath: string,
   reader: string[],
+  cameraModel = 'SIMPLE_RADIAL',
 ): string[] {
   return [
     'feature_extractor',
     '--database_path', database,
     '--image_path', imagePath,
     ...reader,
-    '--ImageReader.camera_model', 'SIMPLE_RADIAL',
+    '--ImageReader.camera_model', cameraModel,
     '--FeatureExtraction.type', params.featureType,
     '--FeatureExtraction.use_gpu', USE_GPU,
     // `max_image_size` lives under SiftExtraction, NOT FeatureExtraction —
@@ -892,6 +895,28 @@ export function growMapperArgs(database: string, imagePath: string, inputPath: s
     '--Mapper.abs_pose_min_num_inliers', '12',
     '--Mapper.min_num_matches', '12',
   ]
+}
+
+/**
+ * The `--ImageReader.camera_params` of one session whose keyframes report their lens as fx and fy (the iOS and Quest
+ * apps), from the same prior a joint solve uses. Nothing where they report only a field of view (the web scanner) or no
+ * lens: COLMAP then starts from its own guess, as before. The mapper refines the focal length either way.
+ */
+async function reportedLensArgs(sessionDir: string, frameName: string): Promise<string[]> {
+  const records = (await readKeyframes(sessionDir)).filter((record) => {
+    const { fx, fy } = record.intrinsics ?? {}
+    return typeof fx === 'number' && fx > 0 && typeof fy === 'number' && fy > 0
+  })
+  if (records.length === 0) return []
+  let size: ReturnType<typeof readJpegDimensions> = null
+  try {
+    size = readJpegDimensions(await readBytes(`${sessionDir}/${frameName}`))
+  } catch {
+    // Unreadable here, unreadable to COLMAP too: it says why.
+  }
+  if (!size) return []
+  const params = cameraParamsArg(deriveSessionCameraPrior('', records, { width: size.w, height: size.h }))
+  return params ? ['--ImageReader.camera_params', params] : []
 }
 
 export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<ColmapPosesResult> {
@@ -1023,7 +1048,8 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
 
   // One camera for every image: one session is one phone. A solve over several sessions gives each folder its own
   // (`runColmapJointPoses`), which is why the reader options are the part the caller chooses.
-  let err = await step('feature_extractor', featureExtractorArgs(params, db, imagesDir, ['--ImageReader.single_camera', '1']))
+  const reader = ['--ImageReader.single_camera', '1', ...await reportedLensArgs(sessionDir, frameNames[0]!)]
+  let err = await step('feature_extractor', featureExtractorArgs(params, db, imagesDir, reader))
   if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
 
   err = await step('exhaustive_matcher', exhaustiveMatcherArgs(params, db))

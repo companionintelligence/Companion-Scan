@@ -15,6 +15,7 @@ import {
   panelLines,
   panelPlacement,
   panelPointToWorld,
+  panelTextArea,
   rayPanelHit,
 } from '../../../src/ar/xr-panel-layout.ts'
 import type { PanelState } from '../../../src/ar/xr-panel-layout.ts'
@@ -87,4 +88,71 @@ test('the card\'s words: the scan\'s state, the scanner\'s status and what a key
   assert.equal(panelLines({ ...SCAN, streaming: true, sent: 12 })[0], 'Scanning: 12 frames sent')
   const question = ['Send camera frames?', 'While you scan, …', 'Server: scan.example']
   assert.deepEqual(panelLines({ ...SCAN, mode: 'consent', consent: question }), question)
+})
+
+// ─── The room, the export and Add tag (the WP-2B headset panel) ────────────
+
+const ROOM: PanelState = {
+  ...SCAN,
+  scene: { planes: 6, meshes: 1, volumes: 3, roomSetup: 'offered' },
+  camera: 'live',
+  exportButton: { ready: true, busy: false },
+}
+
+/** No two buttons overlap, and each is inside the card. */
+function laidOut(buttons: ReturnType<typeof panelButtons>): boolean {
+  const inside = buttons.every((b) => b.x >= 0 && b.y >= 0 && b.x + b.w <= PANEL_PX.width && b.y + b.h <= PANEL_PX.height)
+  const apart = buttons.every((a, i) => buttons.every((b, j) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y))
+  return inside && apart
+}
+
+test('with a room and an Export button, a second row offers Set up room, Export and Add tag above the scan\'s two', () => {
+  const buttons = panelButtons(ROOM)
+  assert.deepEqual(buttons.map((b) => [b.action, b.label]), [
+    ['room-setup', 'Set up room'], ['export', 'Export'], ['add-tag', 'Add tag'],
+    ['toggle-scan', 'Start scan'], ['capture', 'Capture'],
+  ])
+  assert.ok(laidOut(buttons))
+  assert.ok(buttons[0]!.y < buttons[3]!.y, 'the extra row is above the scan row')
+  // A ray still finds each one.
+  const placement = panelPlacement({ position: { x: 0, y: 1.6, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } })
+  for (const button of buttons) {
+    const target = panelPointToWorld(button.x + button.w / 2, button.y + button.h / 2, placement)
+    const d = { x: target.x, y: target.y - 1.3, z: target.z }
+    const len = Math.hypot(d.x, d.y, d.z)
+    const hit = rayPanelHit({ x: 0, y: 1.3, z: 0 }, { x: d.x / len, y: d.y / len, z: d.z / len }, placement)
+    assert.equal(hit && buttonAt(hit.u * PANEL_PX.width, hit.v * PANEL_PX.height, buttons)?.action, button.action)
+  }
+  // Once room setup has been asked for it is not offered again; an Export with nothing to export is there but dim.
+  const later = panelButtons({ ...ROOM, scene: { ...ROOM.scene!, roomSetup: 'started' }, exportButton: { ready: false, busy: false } })
+  assert.deepEqual(later.map((b) => b.action), ['export', 'add-tag', 'toggle-scan', 'capture'])
+  assert.equal(later[0]!.enabled, false)
+  assert.equal(panelButtons({ ...ROOM, exportButton: { ready: true, busy: true } })[1]!.label, 'Exporting…')
+  // Export alone, on a headset session with no room: one extra button.
+  assert.deepEqual(panelButtons({ ...SCAN, exportButton: { ready: true, busy: false } }).map((b) => b.action), ['export', 'toggle-scan', 'capture'])
+})
+
+test('the card says whether the camera records and what the room holds, and the lines fit above the buttons', () => {
+  const lines = panelLines(ROOM)
+  assert.deepEqual(lines, ['Not scanning', 'Tracking', 'pose: the eyes, no camera model set', 'Camera: on (REC)', 'Room: 6 planes, 1 mesh, 3 objects'])
+  assert.equal(panelLines({ ...ROOM, camera: 'off' })[3], 'Camera: off, so nothing can be captured')
+  assert.equal(panelLines({ ...ROOM, camera: 'stalled' })[3], 'Camera: stalled, restart the scan')
+  assert.equal(panelLines({ ...ROOM, scene: { planes: 1, meshes: 0, volumes: 1, roomSetup: 'started' } })[4], 'Room: 1 plane, 0 meshes, 1 object (room setup started)')
+  assert.equal(panelLines({ ...ROOM, note: 'Placed: chair' }).at(-1), 'Placed: chair')
+  const area = panelTextArea(ROOM)
+  const highest = Math.min(...panelButtons(ROOM).map((b) => b.y))
+  assert.ok(area.bottom < highest && area.top < area.bottom)
+  // Seven lines of the two-row card fit between the title and the buttons.
+  assert.ok(area.top + 6 * area.lineHeight + area.fontPx <= area.bottom, JSON.stringify(area))
+  assert.deepEqual(panelTextArea(SCAN), { top: 96, bottom: PANEL_PX.height - 40 - 120 - 12, lineHeight: 36, fontPx: 28 }, 'the one-row card as before')
+})
+
+test('tag mode: the label a press places, what the ray is on, and Previous, Next and Done', () => {
+  const tagging: PanelState = { ...ROOM, mode: 'tag', tag: { label: 'sofa', aim: 'floor' } }
+  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-done', 'Done']])
+  assert.ok(laidOut(panelButtons(tagging)))
+  assert.deepEqual(panelLines(tagging), ['Add tag: sofa', 'Aiming at: floor', 'Pull the trigger or pinch to place it there'])
+  assert.equal(panelLines({ ...tagging, tag: { label: 'sofa', aim: null } })[1], 'Aim at the floor, a wall or a piece of furniture')
+  // The consent question wins over everything.
+  assert.deepEqual(panelButtons({ ...ROOM, mode: 'consent' }).map((b) => b.action), ['consent-allow', 'consent-decline'])
 })

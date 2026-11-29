@@ -27,7 +27,7 @@
  */
 import { engineInBundle } from '../ar/engine-state.ts'
 import { buildForcedRuntime } from '../ar/runtime-select.ts'
-import { isAndroidShell, isDesktopShell } from '../shared/api-base.ts'
+import { isAndroidShell, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The XR Engine's notice, word for word from the header Niantic ships at the top of public/xr.js. */
@@ -80,6 +80,8 @@ export const APP_NOTICE = {
 /** Where each bundle keeps its notices files (written by scripts/native/build-web.mjs). */
 export const NOTICES_FILE = '/THIRD-PARTY-NOTICES.txt'
 export const LICENSE_FILE = '/LICENSE.txt'
+/** What only the iOS app compiles in, for its on-device splat solve (mobile/ios/SplatKit). */
+export const IOS_NOTICES_FILE = '/THIRD-PARTY-NOTICES-IOS.txt'
 
 /** A section of the view: a heading, paragraphs, and links. */
 export interface LegalSection {
@@ -177,10 +179,12 @@ function fileDisclosure(doc: Document, label: string, path: string): HTMLElement
  * Opens the legal notices in a dialog. In the desktop app, and in the Android app's WebXR-only build, the
  * engine notice is left out, as is the engine. The ARCore notice is shown in the Android app alone, which is
  * the one shell that carries ARCore; the WebXR-only build carries the library too, though it never starts a session.
+ * The iOS app also shows the licences of its on-device splat solve.
  */
 export function openLegalNotices(
   engineBundled = engineInBundle(isDesktopShell(), buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),
   arcoreBundled = isAndroidShell(),
+  splatSolveBundled = isCapacitorShell() && !isAndroidShell(),
 ): HTMLDialogElement {
   const doc = document
   const body: Node[] = []
@@ -209,6 +213,7 @@ export function openLegalNotices(
   }
   body.push(
     fileDisclosure(doc, 'Show third-party licences', NOTICES_FILE),
+    ...(splatSolveBundled ? [fileDisclosure(doc, 'Show the licences of the splat solve', IOS_NOTICES_FILE)] : []),
     fileDisclosure(doc, 'Show the Companion Scan licence', LICENSE_FILE),
   )
   return openShellDialog('Legal notices', body)

@@ -47,6 +47,24 @@ export async function floorPlanPython(): Promise<{ path: string; numpy: boolean 
   return { path: found.path, numpy: await runs(found.path, ['-c', 'import numpy']) }
 }
 
+/**
+ * A copy of the floor-plan worker from before it wrote a DXF, as a FLOORPLAN_WORKER override may still be: argparse
+ * takes the options of that time only, so `--out-dxf` ends it with exit 2 and "unrecognized arguments" before it does
+ * anything. It writes a small fixed plan, so it needs no numpy.
+ */
+export const PRE_DXF_WORKER = `import argparse
+import json
+
+ap = argparse.ArgumentParser()
+for option in ("--ply", "--out-json", "--out-svg", "--min-wall-m", "--up-axis", "--transform", "--units"):
+    ap.add_argument(option)
+args = ap.parse_args()
+with open(args.out_json, "w") as f:
+    json.dump({"areaM2": 12, "ceilingHeightM": 2.5, "walls": [{}, {}, {}, {}], "rooms": [{}], "disclaimer": "stand-in"}, f)
+with open(args.out_svg, "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+`
+
 // ── A captured room: the AR frame, LingBot's frame, and the cameras in both ──────────────────────────────────────
 
 export type Mat3 = number[][]
@@ -132,7 +150,26 @@ function quatMatrix(q: Quat): Mat3 {
   ]
 }
 
+/** One camera of a capture: where it is in the AR frame and which way it faces. Its lens is 480 x 640. */
+export interface CapturedCamera {
+  position: Vec3
+  /** The point it looks at, level-horizoned. */
+  lookAt: Vec3
+  /** Vertical field of view, degrees. */
+  fovYDeg: number
+}
+
+/** A camera's AR pose rotation (x, y, z, w) from where it looks: yaw about Y, then pitch about its own X. */
+export function lookQuat(position: Vec3, lookAt: Vec3): [number, number, number, number] {
+  const [dx, dy, dz] = [lookAt[0] - position[0], lookAt[1] - position[1], lookAt[2] - position[2]]
+  const yaw = Math.atan2(-dx, -dz)
+  const pitch = Math.atan2(dy, Math.hypot(dx, dz))
+  return quatMul([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)])
+}
+
 export interface CapturedRoomOptions {
+  /** The keyframes' cameras, in place of the loop or line: one keyframe each, with its `fovYDeg` recorded. */
+  cameras?: CapturedCamera[]
   /** The room in the AR frame, Y up: x in [0, width], z in [0, depth], floor at y = 0. Defaults to ROOM. */
   room?: { width: number; depth: number; height: number }
   /** How LingBot's frame sits against the AR one. Defaults to LINGBOT_TILTED. */
@@ -160,7 +197,7 @@ export interface CapturedRoomOptions {
 export async function writeCapturedRoom(dir: string, opts: CapturedRoomOptions = {}): Promise<{ points: number }> {
   const room = opts.room ?? ROOM
   const frame = opts.frame ?? LINGBOT_TILTED
-  const n = opts.frames ?? 8
+  const n = opts.cameras?.length ?? opts.frames ?? 8
   const write = { cloud: true, poses: true, keyframes: true, ...opts.write }
   const toLingbot = (p: Vec3): Vec3 => {
     const r = apply3(frame.rotation, p)
@@ -172,12 +209,17 @@ export async function writeCapturedRoom(dir: string, opts: CapturedRoomOptions =
   const lingbotFrames: Array<{ file: string; cameraToWorld: number[][] }> = []
   for (let k = 0; k < n; k++) {
     const u = k / n
-    const position: Vec3 = opts.path === 'line'
+    const camera = opts.cameras?.[k]
+    const position: Vec3 = camera
+      ? camera.position
+      : opts.path === 'line'
       ? [room.width / 2 + 0.05 * Math.sin(7 * k), 1.4, 0.5 + (room.depth - 1) * (k / Math.max(1, n - 1))]
       : [room.width / 2 + 0.3 * room.width * Math.cos(2 * Math.PI * u), 1.4, room.depth / 2 + 0.3 * room.depth * Math.sin(2 * Math.PI * u)]
     const yaw = opts.path === 'line' ? Math.PI + 0.6 * Math.sin(3 * k) : 2 * Math.PI * u
     const pitch = -0.15 - 0.05 * Math.cos(5 * k)
-    const q = quatMul([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)])
+    const q = camera
+      ? lookQuat(camera.position, camera.lookAt)
+      : quatMul([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)])
     const file = `kf-${String(k).padStart(5, '0')}.jpg`
     const scaleMode = typeof opts.scaleMode === 'function' ? (opts.scaleMode as (index: number) => unknown)(k) : opts.scaleMode
     poseLines.push(JSON.stringify({
@@ -190,6 +232,7 @@ export async function writeCapturedRoom(dir: string, opts: CapturedRoomOptions =
         },
       }),
       ...(scaleMode === undefined ? {} : { scaleMode }),
+      ...(camera ? { intrinsics: { fovYDeg: camera.fovYDeg, width: 480, height: 640 } } : {}),
     }))
     // The same camera in LingBot's frame (OpenGL axes), then as LingBot writes it: OpenCV world-to-camera.
     const rLb = mul3(frame.rotation, quatMatrix(q))

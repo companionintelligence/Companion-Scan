@@ -479,7 +479,8 @@ function importsOf(file: string): string[] {
     const specifier = match[1]!
     found.push(resolve(dirname(file), /\.[a-z]+$/.test(specifier) ? specifier : `${specifier}.ts`))
   }
-  return found
+  // One edge per module: a file may both import from and re-export from it.
+  return [...new Set(found)]
 }
 
 /** Every module reachable from `start`, `start` included, and whether a cycle runs through any of them. */

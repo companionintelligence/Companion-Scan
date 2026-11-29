@@ -1265,14 +1265,18 @@ test('the plugin is registered under the name the web side looks it up by, and a
     assert.match(java, new RegExp(`@PluginMethod\\s+public void ${method}\\(PluginCall call\\)`), `Android implements ${method}`)
   }
   const listened = [...new Set([...provider.matchAll(/plugin\.addListener\('(\w+)'/g)].map((m) => m[1]!))].sort()
-  assert.deepEqual(listened, ['error', 'hits', 'points', 'pose', 'tracking'])
+  assert.deepEqual(listened, ['error', 'hits', 'planes', 'points', 'pose', 'tracking'])
   const iosEvents = new Set([...swift.matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
   const androidEvents = new Set([...read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java').matchAll(/plugin\.emit\("(\w+)"/g)].map((m) => m[1]!))
   for (const event of listened) {
-    assert.ok(iosEvents.has(event), `iOS sends ${event}`)
+    // `planes` is Android's alone: the provider listens for it only where capabilities() says the plugin sends it.
+    if (event !== 'planes') assert.ok(iosEvents.has(event), `iOS sends ${event}`)
     // Android reports a failure through ScanARPlugin.fail(), which emits `error`; every other event the renderer emits itself.
     assert.ok(androidEvents.has(event) || (event === 'error' && /void fail\(String message\)[\s\S]*?emit\("error"/.test(java)), `Android sends ${event}`)
   }
+  assert.ok(!iosEvents.has('planes'), 'were iOS to send planes, its capabilities would have to say so too')
+  assert.match(provider, /if \(capabilities\?\.planes === true\) \{/, 'the planes listener waits for the capability')
+  assert.match(java, /result\.put\("planes", true\);/, 'and the Android plugin announces it')
 })
 
 // Skipped while the shells are main's (ADR 0009, the ScanAR plugin): they register no ArSessionPlugin. The goal-integration

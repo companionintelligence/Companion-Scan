@@ -3,7 +3,7 @@
  * Supports:
  *   - Close button inside the panel header
  *   - Select / deselect individual detections (highlighted in AR overlay)
- *   - Inline edit of label + description
+ *   - Inline edit of label, description and facts, and Delete (./detection-edit-form.ts)
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { InferMode } from '../inference/router'
@@ -11,7 +11,8 @@ import { formatBytes, type ProvisioningStatus } from '../inference/model-provisi
 import { icon, iconLabel, type IconName } from './icons'
 import { previousRunPanelNote } from './previous-run'
 import { categoryColor, categoryTextColor } from './category-color.ts'
-import { buildDetectionEditForm } from './detection-edit-form.ts'
+import { buildDetectionEditForm, type DetectionFactsText } from './detection-edit-form.ts'
+import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 
 function fmtCoord(v: number): string { return v.toFixed(2) }
 
@@ -48,6 +49,12 @@ const EXPORT_LABELS: Record<ExportOutcome, string> = {
 /** Clear's title on a read-only page (MAIN10-5). The erase is refused there, so Clear says where to do it. */
 const READ_ONLY_CLEAR_TITLE = 'The scan is open in another tab. Erase it there.'
 
+/** The edit form's fact fields (./detection-edit-form.ts), by class: each gets a focus id, as the label field does. */
+const FACT_FIELD_CLASSES = [
+  'edit-name', 'edit-colors', 'edit-materials', 'edit-length', 'edit-width', 'edit-height', 'edit-length-unit',
+  'edit-mass', 'edit-mass-unit', 'edit-condition',
+] as const
+
 export class SidePanel {
   private panel: HTMLElement
   private content: HTMLElement
@@ -67,7 +74,7 @@ export class SidePanel {
    * a server session id keeps the start time, but a load or a new session changes it,
    * so a draft never reaches another session's object.
    */
-  private _editing: { startedAt: number; key: string; label: string; description: string } | null = null
+  private _editing: { startedAt: number; key: string; label: string; description: string; facts?: DetectionFactsText } | null = null
 
   get streamButton(): HTMLButtonElement | null { return this._streamBtn }
 
@@ -623,7 +630,8 @@ export class SidePanel {
 
     const confEl = document.createElement('span')
     confEl.style.cssText = `color:${categoryTextColor(det.label)};font-size:11px;`
-    confEl.textContent = `${conf}%`
+    // A tag placed by hand or an object from the room setup has no model confidence to show: it says where it came from.
+    confEl.textContent = detectionSourceNote(det) ?? `${conf}%`
 
     const editBtn = document.createElement('button')
     editBtn.textContent = '✏'
@@ -638,6 +646,13 @@ export class SidePanel {
     const desc = document.createElement('p')
     desc.style.cssText = 'color:rgba(255,255,255,0.5);font-size:12px;line-height:1.4;margin:0 0 5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;'
     desc.textContent = det.description
+
+    // Its name, size, mass, colours and materials, as far as they are known (./detection-facts.ts).
+    const factsText = detectionFactsLine(det)
+    const factsEl = document.createElement('p')
+    factsEl.className = 'detection-facts'
+    factsEl.style.cssText = 'color:rgba(255,255,255,0.68);font-size:11px;line-height:1.4;margin:0 0 5px;'
+    factsEl.textContent = factsText
 
     const posBadge = document.createElement('div')
     posBadge.style.cssText = `
@@ -659,8 +674,10 @@ export class SidePanel {
     // A draft typed before a re-render reopens here, with what was typed.
     const draft = this._editing?.key === key ? this._editing : null
     const form = buildDetectionEditForm({
-      initial: draft ? { label: draft.label, description: draft.description } : { label: det.label, description: det.description },
-      stored: { label: det.label, description: det.description },
+      initial: draft
+        ? { label: draft.label, description: draft.description, facts: draft.facts }
+        : { label: det.label, description: det.description },
+      stored: { label: det.label, description: det.description, facts: det.facts },
       onSave: async (text) => {
         editForm.style.display = 'none'
         this._editing = null
@@ -670,6 +687,20 @@ export class SidePanel {
         editForm.style.display = 'none'
         this._editing = null
       },
+      // A read-only page deletes nothing (MAIN10-5), so it offers no Delete.
+      onDelete: this.readOnly ? undefined : async () => {
+        if (!confirm(DELETE_TAG_CONFIRM)) return
+        editForm.style.display = 'none'
+        this._editing = null
+        await this.store.removeDetection(key)
+      },
+      // Everything typed lives in SidePanel state as well as in the form, so a re-render keeps it.
+      onChange: (values) => {
+        if (this._editing?.key !== key) return
+        this._editing.label = values.label
+        this._editing.description = values.description
+        this._editing.facts = values.facts
+      },
     })
     const editForm = form.element
     const { labelInput, descInput } = form
@@ -678,28 +709,24 @@ export class SidePanel {
     descInput.dataset['focusId'] = `${key}:desc`
     form.saveBtn.dataset['focusId'] = `${key}:save`
     form.cancelBtn.dataset['focusId'] = `${key}:cancel`
-    if (draft) card.dataset['editing'] = 'true'
-    // The typed text lives in SidePanel state as well as in this node, so a re-render keeps it.
-    const keepDraft = () => {
-      if (this._editing?.key === key) {
-        this._editing.label = labelInput.value
-        this._editing.description = descInput.value
-      }
+    if (form.deleteBtn) form.deleteBtn.dataset['focusId'] = `${key}:delete`
+    // The facts fields too, so a capture that rebuilds the list mid-typing puts the person back where they were.
+    for (const field of FACT_FIELD_CLASSES) {
+      const el = editForm.querySelector<HTMLElement>(`.${field}`)
+      if (el) el.dataset['focusId'] = `${key}:${field}`
     }
-    labelInput.addEventListener('input', keepDraft)
-    descInput.addEventListener('input', keepDraft)
+    if (draft) card.dataset['editing'] = 'true'
 
     editBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       const show = editForm.style.display === 'none'
       editForm.style.display = show ? 'block' : 'none'
-      this._editing = show
-        ? { startedAt: this.store.startedAt, key, label: labelInput.value, description: descInput.value }
-        : null
+      this._editing = show ? { startedAt: this.store.startedAt, key, ...form.values() } : null
       if (show) labelInput.focus()
     })
 
-    info.append(row1, desc, posBadge, editForm)
+    if (factsText) info.append(row1, desc, factsEl, posBadge, editForm)
+    else info.append(row1, desc, posBadge, editForm)
 
     // Confidence ring / select indicator on right
     const ring = document.createElement('div')

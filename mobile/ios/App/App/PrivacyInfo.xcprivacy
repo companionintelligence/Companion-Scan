@@ -10,6 +10,12 @@
           server), and the account token (Companion Account sign-in);
         - run Xcode's privacy report on an archive, to see which required-reason APIs the app and its SDKs use,
           and add their reasons to NSPrivacyAccessedAPITypes.
+
+        The reasons below are for the on-device splat solve (mobile/ios/SplatKit) and the MLX it links
+        statically, which ships no manifest of its own:
+        - system boot time (35F9.1): MLX's metal-cpp binds NSProcessInfo.systemUptime;
+        - file timestamps (C617.1): sizes and dates of the splats and the unfinished capture in the app's folders;
+        - disk space (E174.1): whether there is room to save a capture before training.
     -->
     <key>NSPrivacyTracking</key>
     <false/>
@@ -18,6 +24,31 @@
     <key>NSPrivacyCollectedDataTypes</key>
     <array/>
     <key>NSPrivacyAccessedAPITypes</key>
-    <array/>
+    <array>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>35F9.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>C617.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>E174.1</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

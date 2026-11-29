@@ -21,7 +21,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -40,6 +40,9 @@ import {
   type AnchorCapability,
 } from '../../../src/ar/anchors.ts'
 import { formatPoseDelta, poseDelta } from '../../../src/capture/pose-delta.ts'
+import { describeGrantedFeatures, xrSessionInit, xrSessionModeFrom } from '../../../src/ar/xr-session-features.ts'
+import { cameraLine, panelButtons, panelLines, sceneLine, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
+import { LABEL_CHOICES } from '../../../src/viewer/xr-world-model.ts'
 import { PROBE_KEYS } from '../../../src/capture/probe-log.ts'
 import { FRAME_JUMP_TRANSLATION_M, FRAME_LOG_MAX, describeTracking } from '../../../src/ar/frame-epoch.ts'
 import { asScaleMode } from '../../../src/world/scale-mode.ts'
@@ -441,18 +444,24 @@ test('Procedure 6 holds the persistent-anchor cap at the build\'s own, and marks
   for (const row of rows) {
     const step = Number(/^\| (\d+) \|/.exec(row)![1])
     const marked = /after WP-17b/.test(row)
-    // Steps 7 to 13 are about an anchor, which the build does not make yet. Steps 2 and 5 are run today and also carry one anchor readout
-    // each, marked where it is. The others read only what the build writes now.
+    // Steps 7 to 13 are about an anchor, which the build does not make yet. Step 5 is run today and also carries one anchor readout,
+    // marked where it is. The others read only what the build writes now: step 2's granted features are its `[webxr] session:` line.
     if (step >= 7) assert.ok(marked, `step ${step} reads an anchor, which the build does not make yet, and is not marked "after WP-17b"`)
-    else if (step === 2 || step === 5) assert.ok(marked && /`enabledFeatures`|`anchors` entry/.test(row), `step ${step} carries an anchor readout, marked "after WP-17b" where it is`)
+    else if (step === 5) assert.ok(marked && /`anchors` entry/.test(row), `step ${step} carries an anchor readout, marked "after WP-17b" where it is`)
     else assert.equal(marked, false, `step ${step} is marked "after WP-17b" but reads what the build writes today`)
     // Every step says what to write down and what passes: a procedure that is not followed to a verdict is a story.
     assert.equal(row.split('|').length, 6, `step ${step} has an action, what to write down and a pass line`)
     assert.ok(/Pass|pass|fail|Record only|within|finding|Five kept|Restores|No line|Every loss|The phone answers|Nothing restores/.test(row.split('|')[4]!), `step ${step} has no pass line`)
   }
-  for (const marked of ['`anchors` entry', '`driftM`', '`driftDeg`', '`enabledFeatures`', 'Remember this spot on this headset']) {
+  for (const marked of ['`anchors` entry', '`driftM`', '`driftDeg`', 'Remember this spot on this headset']) {
     for (const chunk of chunks(body).filter((c) => c.includes(marked))) assert.ok(/after WP-17b/.test(chunk), `${marked} is an anchor readout and is not marked "after WP-17b" where it appears`)
   }
+  // The granted features are not an anchor readout any more: the build writes them, once, as the line the document names.
+  const webxr = read('src/ar/webxr.ts')
+  assert.match(webxr, /console\.log\(`\[webxr\] session: \$\{describeGrantedFeatures\(mode, init, session\)\}`\)/)
+  const line = describeGrantedFeatures(xrSessionModeFrom(''), xrSessionInit(xrSessionModeFrom('')), { enabledFeatures: ['hit-test', 'local-floor', 'anchors'] })
+  assert.match(line, /; granted \[hit-test, local-floor, anchors\]$/)
+  assert.ok(flat(body).includes("as the console's `[webxr] session:` line (its `granted` list is the session's `enabledFeatures`)"))
 })
 
 /** The rows of a procedure's numbered steps, each split into its cells: [step, action, write down, pass when]. */
@@ -516,13 +525,25 @@ test('Procedure 6 says that steps 7 to 13 need a DX6 kit, and the build has none
     'the outcome of every persistence request (`store-full` or `runtime-refused` when it failed)',
     'the error name of every anchor or persistence request the browser refuses (the build treats a refusal as "no" and keeps no name)',
     'Until WP-17b adds it, steps 7 to 13 cannot be run',
-    '(`plane-detection`, `depth-sensing`, `light-estimation`, `camera-access`) are not asked for by the build',
+    '(`plane-detection`, `depth-sensing`, `light-estimation`, `camera-access`) are not asked for by the build in phone mode',
+    'Scene mode (`/quest.html`, Checklist F) is the switch that asks: `plane-detection` and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` and `camera-access` under `?xrcam=on`, never `light-estimation`',
   ]) assert.ok(kit.includes(need), `the paragraph no longer says: ${need}`)
   // Step 10 is the one that cannot be run without the kit's switch, and says so in its own row.
   assert.ok(stepCells(PROC6)[9]![1]!.includes('Many anchors, made with the kit\'s switch: one short scan each with 1, 5, 20 and 50 anchors'))
-  // The features the build asks for are the four step 2 names, and none of the four the paragraph leaves out.
+  // The features the build asks for in phone mode are the four step 2 names, and none of the four the paragraph leaves out; scene mode
+  // asks for what the paragraph says it does, each flag adding its one feature.
+  const phone = xrSessionInit(xrSessionModeFrom('?ar=webxr'))
+  for (const left of ['plane-detection', 'depth-sensing', 'light-estimation', 'camera-access']) {
+    assert.ok(!phone.optionalFeatures.includes(left) && !phone.requiredFeatures.includes(left), `phone mode now asks for ${left}: the paragraph says it does not`)
+  }
+  const scene = xrSessionInit(xrSessionModeFrom('?xrscene=on'))
+  assert.ok(scene.optionalFeatures.includes('plane-detection') && scene.optionalFeatures.includes('mesh-detection'))
+  assert.ok(!scene.optionalFeatures.includes('depth-sensing') && !scene.optionalFeatures.includes('camera-access'))
+  const surveyed = xrSessionInit(xrSessionModeFrom('?xrscene=on&xrdepth=on&xrcam=on'))
+  assert.ok(surveyed.optionalFeatures.includes('depth-sensing') && surveyed.optionalFeatures.includes('camera-access') && surveyed.depthSensing)
+  assert.ok(!surveyed.optionalFeatures.includes('light-estimation'))
+  assert.deepEqual(xrSessionInit(xrSessionModeFrom('?xrdepth=on&xrcam=on')), phone, 'the two survey flags mean nothing outside scene mode')
   const webxr = read('src/ar/webxr.ts')
-  for (const left of ['plane-detection', 'depth-sensing', 'light-estimation', 'camera-access']) assert.ok(!webxr.includes(`'${left}'`), `webxr.ts now asks for ${left}: the paragraph says it does not`)
   // Nothing in the app makes, keeps or restores an anchor today: only src/ar/anchors.ts defines those calls.
   for (const file of ['src/main.ts', 'src/ar/project-calibration.ts', 'src/ar/webxr.ts', 'src/ar/eighthwall.ts']) {
     assert.doesNotMatch(read(file), /\btryCreateAnchor\(|\bpersistAnchor\(|\brestoreAnchors\(|\.createAnchor\(/, `${file} makes or keeps an anchor: steps 7 to 13 no longer wait for WP-17b`)
@@ -603,10 +624,14 @@ test('Procedure 6 steps that name a constant give the value the build has, and t
   const text = flat(section(PROC6))
   assert.ok(text.includes(`\`ANCHOR_REQUEST_TIMEOUT_MS\` (${ANCHOR_REQUEST_TIMEOUT_MS / 1000} s, adopted)`), 'the document and src/ar/anchors.ts disagree about the anchor request timeout')
   assert.ok(text.includes('over 2 s'), 'the 95th percentile line is judged against the same 2 s')
-  // Step 1 says the build asks for four features: they are the ones webxr.ts asks for, hit-test required and the rest optional.
+  // Step 2 says the build asks for four features: they are the ones webxr.ts asks for in phone mode (the mode /webxr.html opens),
+  // hit-test required and the rest optional, through the one init src/ar/xr-session-features.ts makes.
   const webxr = read('src/ar/webxr.ts')
-  assert.match(webxr, /requiredFeatures: \['hit-test'\]/)
-  assert.match(webxr, /optionalFeatures: \['dom-overlay', 'local-floor', ANCHORS_FEATURE\]/)
+  assert.match(webxr, /const mode = xrSessionModeFrom\(globalThis\.location\?\.search \?\? ''\)\n\s+const init = xrSessionInit\(mode, document\.body\)\n\s+const session = await navigator\.xr\.requestSession\('immersive-ar', init as XRSessionInit\)/)
+  const phone = xrSessionInit(xrSessionModeFrom('?ar=webxr&debug=remote,pose,probe'), {} as Element)
+  assert.deepEqual(phone.requiredFeatures, ['hit-test'])
+  assert.deepEqual(phone.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE])
+  assert.ok(phone.domOverlay, 'with the overlay root')
   assert.equal(ANCHORS_FEATURE, 'anchors')
   assert.ok(text.includes('the build asks for `hit-test`, `dom-overlay`, `local-floor` and `anchors`'))
   // "NOT_AVAILABLE means no viewer pose, LIMITED an emulated position": the one place the provider derives its status.
@@ -690,4 +715,77 @@ test('Procedures 3, 6 and 8 name only debug flags the build knows, and Procedure
   // Which pose goes with a frame's pixels is a hypothesis until Part D fits it: the document asks for the lag and claims none.
   assert.ok(flat(body).includes('is a hypothesis'))
   assert.doesNotMatch(body, /previous frame|one frame behind|frame behind|lags the pose/i)
+})
+
+// ── Checklist F and Checklist E row 14: the room structure ────────────────────────────────────
+// Checklist F (the Quest scene scanner) and the planes row of Checklist E arrived with the scene code they send a person to
+// (WP-2B). Each sentence that quotes a log line, a button, a card line or a number is held to the source that writes it.
+
+const CHECK_E = '## Checklist E — native ARCore (Scan Android app)'
+const CHECK_F = '## Checklist F — Meta Quest 3 scene scanner (WebXR, `/quest.html`)'
+
+test('Checklist F names what scene mode asks for and the lines the build writes, in the build\'s own words', () => {
+  const body = flat(section(CHECK_F))
+  const scene = xrSessionInit(xrSessionModeFrom('?ar=webxr&xrscene=on&debug=remote'))
+  assert.deepEqual(scene.requiredFeatures, [])
+  assert.ok(body.includes(`what was asked for (\`required []\`, optional \`${scene.optionalFeatures.join(', ')}\`)`), 'step 3 lists what the build asks for')
+  const surveyed = xrSessionInit(xrSessionModeFrom('?xrscene=on&xrdepth=on&xrcam=on'))
+  assert.deepEqual(surveyed.optionalFeatures.slice(-2), ['depth-sensing', 'camera-access'])
+  assert.ok(body.includes('lists `depth-sensing` and `camera-access` among what was asked for'))
+  const webxr = read('src/ar/webxr.ts')
+  const xrScene = read('src/ar/xr-scene.ts')
+  assert.ok(body.includes('one `[webxr] session:` line: `mode scene`') && webxr.includes('[webxr] session:'))
+  assert.match(describeGrantedFeatures(xrSessionModeFrom('?xrscene=on'), scene, { enabledFeatures: ['local-floor'] }), /^mode scene; /)
+  assert.ok(body.includes('`[webxr] scene: <n> planes, <m> meshes, <k> volumes`'))
+  assert.ok(xrScene.includes("this.log(`scene: ${planes} plane${planes === 1 ? '' : 's'}, ${meshes} mesh${meshes === 1 ? '' : 'es'}, ${volumes} volume${volumes === 1 ? '' : 's'}`)"))
+  assert.ok(body.includes('`[webxr] scene label "<raw>" → <tag>`') && xrScene.includes('this.log(`scene label "${raw}" → ${tag ?? \'no tag\'}`)'))
+  assert.ok(body.includes('`[webxr] scene: room setup finished`') && xrScene.includes("this.log('scene: room setup finished')"))
+  assert.ok(body.includes('`[webxr] frame discontinuity`') && webxr.includes('`[webxr] frame discontinuity ${shift.epoch}: ${shift.cause}`'))
+  assert.ok(existsSync(join(ROOT, 'tests/mock-webxr-scene.spec.ts')), 'the emulated run it names exists')
+})
+
+test('Checklist F quotes the entry page and the panel as they are', () => {
+  const body = flat(section(CHECK_F))
+  const quest = read('quest.html')
+  for (const words of ['Allow camera and start', 'Start without the camera']) {
+    assert.ok(quest.includes(words) && body.includes(`**${words}**`), words)
+  }
+  assert.ok(quest.includes("say('WebXR AR is available.'") && body.includes('"WebXR AR is available."'))
+  const room: PanelState = {
+    mode: 'scan', streaming: false, sent: 0, captureBusy: false, status: '', pose: '', consent: [], consentAllow: 'Allow', consentDecline: 'Not now',
+    scene: { planes: 6, meshes: 2, volumes: 2, roomSetup: 'offered' }, camera: 'live', exportButton: { ready: true, busy: false },
+  }
+  const labels = panelButtons(room).map((b) => b.label)
+  for (const label of ['Set up room', 'Export', 'Add tag', 'Capture']) assert.ok(labels.includes(label) && body.includes(`**${label}**`), label)
+  const tagging: PanelState = { ...room, mode: 'tag', tag: { label: 'lamp', aim: 'floor' }, note: 'Placed: lamp' }
+  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Done'])
+  assert.ok(body.includes('**Next**') && body.includes('**Done**'))
+  assert.ok(LABEL_CHOICES.includes('lamp'), 'the label step 8 asks for is on the headset\'s list')
+  assert.ok(panelLines(tagging).includes('Aiming at: floor') && body.includes('`Aiming at: floor`'))
+  assert.ok(panelLines(tagging).includes('Placed: lamp') && body.includes('`Placed: lamp`'))
+  assert.ok(read('src/ar/xr-session-panel.ts').includes('this.say(`Placed: ${detail.label}`)'))
+  assert.ok(body.includes(`\`${cameraLine('live')}\` in red`) && body.includes(`\`${cameraLine('off')}\``))
+  assert.ok(sceneLine(room.scene!).startsWith('Room: ') && body.includes("The panel's Room line counts planes, meshes and objects"))
+})
+
+test('Checklist E row 14 says what the Android plugin sends for planes, and row 2 that it says so', () => {
+  const rows = section(CHECK_E).split('\n').filter((line) => /^\| \d+ \|/.test(line))
+  const row14 = rows.find((line) => line.startsWith('| 14 |'))
+  assert.ok(row14, 'the planes row')
+  const rules = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlanes.java')
+  const renderer = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')
+  const plugin = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java')
+  assert.match(rules, /public static final long INTERVAL_MS = 1000;/)
+  assert.ok(row14.includes('One line at most every second'))
+  assert.match(rules, /public static final int MAX_POLYGON_VERTICES = 64;/)
+  assert.ok(row14.includes('at most 64 outline vertices'))
+  assert.match(rules, /return "arplane-" \+ n;/)
+  assert.ok(row14.includes('an `arplane-<n>` id'))
+  for (const type of ['HORIZONTAL_UPWARD_FACING', 'HORIZONTAL_DOWNWARD_FACING', 'VERTICAL']) assert.ok(row14.includes(`\`${type}\``), type)
+  assert.match(renderer, /entry\.put\("type", plane\.getType\(\)\.name\(\)\);/)
+  assert.match(renderer, /event\.put\("subsumed", subsumed\);/)
+  assert.ok(row14.includes('named once in `subsumed`'))
+  assert.match(renderer, /plugin\.emit\("planes", planesEvent\(frame\)\);/)
+  assert.match(plugin, /result\.put\("planes", true\);/)
+  assert.ok(rows.find((line) => line.startsWith('| 2 |'))!.includes('`planes` is true (row 14)'))
 })

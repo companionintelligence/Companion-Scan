@@ -63,6 +63,10 @@ import java.util.Arrays;
  * not granted", and the page then starts the web runtime. (On iOS there is no such step: ARKit asks for
  * the camera itself when the session runs, and a refusal arrives as the `error` event.)
  *
+ * Planes: plane finding is on (horizontal and vertical), and besides serving the hit tests the planes
+ * are sent to the page as `planes` events (ScanARRenderer), which capabilities() announces with
+ * `planes: true`. The web side turns them into the scan's room structure (src/ar/native-scene.ts).
+ *
  * Poses are display-oriented: pose events and captureFrame() send camera.getDisplayOrientedPose(),
  * whose +X and +Y are the right and the top of the portrait display, the same orientation as the
  * projection (getProjectionMatrix follows setDisplayGeometry) and the portrait JPEG. getPose() is the
@@ -165,6 +169,8 @@ public class ScanARPlugin extends Plugin {
         result.put("checking", stillChecking(availability));
         // start() would ask Google Play to install or update ARCore first. `supported` stays false until it is installed.
         result.put("installable", ScanARRules.installStep(availability) == ScanARRules.InstallStep.REQUEST_INSTALL);
+        // A running session sends its planes as `planes` events (ScanARRenderer); the iOS plugin sends none and says nothing.
+        result.put("planes", true);
         call.resolve(result);
     }
 

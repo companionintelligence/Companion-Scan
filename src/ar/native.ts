@@ -41,19 +41,31 @@
  *       Absent. The plugins give one JPEG still on request (`captureFrame`), not a stream of frames each with its pose and
  *       projection, which is what the printed-marker reader pairs (src/ar/camera-frame-feed.ts). A reader that asks is told
  *       `no-frame-feed`.
+ *   captureKeyframe
+ *       Where the plugin says it encodes its own keyframes (`capabilities().keyframeJpeg`: the iOS plugin): the JPEG at the
+ *       size asked for, with ARKit's lens, the exposure and the estimated motion blur. Absent on Android, whose frames the
+ *       streamer encodes from captureFrame()'s pixels. The web runtime's after a hand-over.
  *   anchors
  *       Absent. This member is the runtime anchors of src/ar/anchors.ts (AnchorCapability, the WebXR Anchors Module's shape: any
  *       number of handles, moved and lost events, release), and neither plugin offers that. The iOS plugin has no anchor method.
  *       The Android plugin has one origin anchor, `setOriginAnchor()` and `getOriginAnchor()` (native-bridge.ts): a single ARCore
  *       anchor that a new placement replaces, read back on request, with no events. This provider does not call them, and they
  *       are not the capability this member would be.
+ *   sceneGraph
+ *       ARCore's planes, where the plugin says it sends them (`capabilities().planes`: the Android plugin), as
+ *       ./native-scene.ts. Absent on iOS, whose plugin sends none. Kept when the session stops, for an export after it, until
+ *       the next native start; the web runtime's after a hand-over.
  *
  * NONE OF THIS HAS RUN ON A DEVICE (ADR 0009): the plugin's behaviour is what native-bridge.ts documents and the two native
  * sources show, and tests/unit/node/wp-09b-native-provider.test.ts runs it against a fake plugin.
  */
 import * as THREE from 'three'
-import type { ARProvider, HitResult, Pose, RawFrame } from './provider'
+import type { ARProvider, CaptureRequest, EncodedKeyframe, HitResult, KeyframeRequest, Pose, RawDepth, RawFrame, SceneCapability } from './provider'
+import { KEYFRAME_DEPTH_ENABLED } from '../capture/keyframe-depth-feature.ts'
+import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
+import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
 import type { AnchorCapability } from './anchors'
+import { NativeScene } from './native-scene.ts'
 import type { TrackingStatus } from './tracking-quality'
 import { FrameEpochTracker, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
 import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict } from './preflight.ts'
@@ -62,19 +74,25 @@ import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } f
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
 import {
   aspectFromProjection,
+  assertMatrix16,
   base64ToBytes,
   decodeFloat32Base64,
+  exposureFromNative,
   fovYDegFromProjection,
+  intrinsicsFromNative,
   isMatrix16,
+  motionBlurFromNative,
   poseFromTransform,
   trackingReasonFromNative,
   trackingStatusFromNative,
 } from './native-codec.ts'
 import {
   scanARPlugin,
+  type NativeFrame,
   type NativeHitSample,
   type NativeHitsEvent,
   type NativeListenerHandle,
+  type NativePlanesEvent,
   type NativePointsEvent,
   type NativePoseEvent,
   type NativeRect,
@@ -92,6 +110,8 @@ const DEFAULT_FOV_Y_DEG = 60
 /** Class on <html> while the native camera shows through the page. */
 const NATIVE_CLASS = 'native-ar'
 const NATIVE_STYLE_ID = 'native-ar-style'
+/** How far the depth grid's shape may be from the frame's and still be the same field of view. */
+const SAME_SHAPE_TOLERANCE = 0.01
 
 type Point3 = { x: number; y: number; z: number }
 
@@ -119,7 +139,11 @@ export interface NativeARProviderOptions {
   cancel?: (handle: unknown) => void
   /** Monotonic milliseconds. Defaults to performance.now(). */
   now?: () => number
-  /** Ask the native layer for depth as well (LiDAR, or ARCore's depth API). Defaults to false. */
+  /**
+   * Start the session with depth (LiDAR, or ARCore's depth API) where the device reports it, so that
+   * captureFrame() can return a frame's depth map when asked. A device without depth starts as usual. Defaults to
+   * KEYFRAME_DEPTH_ENABLED (../capture/keyframe-depth-feature.ts), which is false unless a build turns it on.
+   */
   depth?: boolean
   /**
    * A saved world map (iOS) to start from, so this session relocalizes into the coordinates of the scan that
@@ -253,6 +277,45 @@ function worldMapNameFromPage(): string | undefined {
 /** What a requested world map came to: the native start's state, or 'unsupported' where the platform keeps none. */
 export type WorldMapState = NativeWorldMapStart | 'unsupported'
 
+/**
+ * The depth map that came back with `frame`, as RawDepth. Throws when the payload, its size or the projection is not
+ * usable. The registration is claimed only for ARKit, and only when the two grids have one shape (DepthRegistration,
+ * ../shared/keyframe-depth.ts, says why).
+ *
+ * The plugins send a display-oriented projection that maps onto the frame, so the intrinsics are in the pixels of their
+ * portrait JPEG. A camera has square pixels, so an fx and fy that disagree (intrinsicsProblem) mean the projection and
+ * the frame are not of one shape, a landscape size with a portrait projection for one, and nothing is reported.
+ */
+function rawDepthOf(frame: NativeFrame, source: DepthSource | null): RawDepth {
+  const { width, height, metersBase64 } = frame.depth!
+  if (!depthDimensionsOk(width, height)) throw new Error(`a ${width} x ${height} depth map is not one a keyframe carries`)
+  // All 16 finite: intrinsicsFromProjection alone reads a missing principal-point term as a centred one.
+  assertMatrix16(frame.projection, 'projection')
+  const intrinsics = intrinsicsFromProjection(frame.projection, { width: frame.width, height: frame.height })
+  const problem = intrinsicsProblem(intrinsics)
+  if (problem) throw new Error(`the projection does not give the ${frame.width} x ${frame.height} frame its intrinsics (${problem})`)
+  const sameShape = Math.abs((width * frame.height) / (height * frame.width) - 1) <= SAME_SHAPE_TOLERANCE
+  return {
+    width,
+    height,
+    meters: decodeFloat32Base64(metersBase64, width * height),
+    intrinsics,
+    registration: source === 'arkit' && sameShape ? 'color-frame' : 'unverified',
+    ...(source ? { source } : {}),
+  }
+}
+
+/** The depth map of a frame as RawDepth, or undefined: one that cannot be read costs the depth and never the frame. */
+function depthIfReadable(frame: NativeFrame, source: DepthSource | null): RawDepth | undefined {
+  if (!frame.depth) return undefined
+  try {
+    return rawDepthOf(frame, source)
+  } catch (err) {
+    console.warn('[native-ar] dropped the depth map of a frame:', err instanceof Error ? err.message : String(err))
+    return undefined
+  }
+}
+
 /** A listener of discontinuities, and where it is subscribed: to this provider's own tracker, and to the web runtime once one has taken over. */
 interface DiscontinuitySubscription {
   listener: FrameDiscontinuityListener
@@ -288,12 +351,19 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
    */
   private stopping: Promise<void> | null = null
   private nativeRunning = false
+  /** Whether the running native session was started with depth: asked for, and reported by the device. */
+  private depthRunning = false
+  /** The runtime that measures the depth, from the plugin's capabilities. */
+  private depthSource: DepthSource | null = null
   private startedAt: number | null = null
   private renderer: NativeRenderer | null = null
   private scene: THREE.Scene | null = null
   private camera: THREE.PerspectiveCamera | null = null
   private frameHandle: unknown = null
   private captureInFlight = false
+  /** Whether the running plugin encodes keyframes itself (`capabilities().keyframeJpeg`). */
+  private keyframeJpeg = false
+  private keyframeInFlight = false
   private firstPoseAt: number | null = null
   /**
    * What the native layer reported through its `error` event before the first pose. A camera it cannot open (a refusal on iOS, a
@@ -324,6 +394,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** Whether the platform keeps world maps, from the plugin's capabilities. False until the native session starts. */
   private worldMapSupported = false
   private worldMapResult: WorldMapState | null = null
+  /** ARCore's planes (./native-scene.ts), where the plugin sends them. Kept after a stop until the next native start. */
+  private nativeScene: NativeScene | null = null
 
   constructor(options: NativeARProviderOptions = {}) {
     this.plugin = options.plugin !== undefined ? options.plugin : scanARPlugin()
@@ -333,7 +405,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.scheduleFrame = options.schedule ?? ((callback) => requestAnimationFrame(() => callback()))
     this.cancelFrame = options.cancel ?? ((handle) => cancelAnimationFrame(handle as number))
     this.now = options.now ?? (() => performance.now())
-    this.depth = options.depth ?? false
+    this.depth = options.depth ?? KEYFRAME_DEPTH_ENABLED
     this.worldMapName = options.worldMap !== undefined
       ? (worldMapNameFor(options.worldMap) ?? null)
       : (worldMapNameFromPage() ?? null)
@@ -427,12 +499,26 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // then read as "none was asked for", so 'unsupported' says what happened instead.
     const capabilities = await plugin.capabilities().catch(() => null)
     this.worldMapSupported = capabilities?.worldMap === true
+    this.keyframeJpeg = capabilities?.keyframeJpeg === true
+    // Planes come only after start(), so listening here, between the capabilities and the start, misses none. A new
+    // session's planes are in a new frame: the last session's, kept for its export, go.
+    this.nativeScene = null
+    if (capabilities?.planes === true) {
+      const scene = new NativeScene()
+      this.nativeScene = scene
+      this.handles.push(await plugin.addListener('planes', (e) => this.onPlanes(scene, e)))
+    }
     const sendMap = this.worldMapName !== null && this.worldMapSupported
+    // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
+    // altogether, so depth is asked for only where the device says it has it.
+    const depth = this.depth && capabilities?.depth === true
+    this.depthSource = capabilities?.engine === 'arkit' || capabilities?.engine === 'arcore' ? capabilities.engine : null
     const result = await plugin.start(
       sendMap
-        ? { depth: this.depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
-        : { depth: this.depth, hitGrid: HIT_GRID },
+        ? { depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
+        : { depth, hitGrid: HIT_GRID },
     )
+    this.depthRunning = depth
     if (this.worldMapName === null) this.worldMapResult = null
     else if (!this.worldMapSupported) this.worldMapResult = 'unsupported'
     else this.worldMapResult = result.worldMap ?? null
@@ -481,6 +567,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)))
     if (this.nativeRunning && this.plugin) await this.plugin.stop().catch(() => undefined)
     this.nativeRunning = false
+    this.depthRunning = false
+    this.keyframeJpeg = false
     this.worldMapResult = null
     // A later start is a new map: its first trustworthy frame begins a new epoch instead of being compared with this session's.
     this.epochs.noteSessionEnd()
@@ -610,6 +698,12 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     }
   }
 
+  /** A `planes` event, recorded in the epoch of the frame it was read in. */
+  private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
+    if (!this.nativeRunning || this.nativeScene !== scene) return
+    scene.onPlanes(event, this.epochAt(frameClockMs(event?.timestamp)))
+  }
+
   private onHits(event: NativeHitsEvent): void {
     if (!this.nativeRunning) return
     const { cols, rows, samples } = event
@@ -689,14 +783,17 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return { ...this.epochs.diagnostics(), status: this.tracking }
   }
 
-  async captureFrame(timeoutMs = 4000): Promise<RawFrame> {
+  async captureFrame(timeoutMs = 4000, request?: CaptureRequest): Promise<RawFrame> {
     if (this.delegate) return this.delegate.captureFrame(timeoutMs)
     if (!this.plugin || !this.nativeRunning) throw new Error('Native AR is not running')
     if (this.captureInFlight) throw new Error('Capture already pending')
     this.captureInFlight = true
+    // In the same call as the JPEG, so the two are of one camera frame.
+    const wantDepth = request?.depth === true && this.depthRunning
+    const source = this.depthSource
     try {
       const frame = await withTimeout(
-        this.plugin.captureFrame({ depth: false }),
+        this.plugin.captureFrame({ depth: wantDepth }),
         timeoutMs,
         'Timed out waiting for camera frame',
       )
@@ -704,6 +801,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       // label a frame of the old coordinate frame with the new one (RawFrame.epoch).
       const epoch = this.epochAt(frameClockMs(frame.timestamp))
       const pixels = await this.decodeJpeg(base64ToBytes(frame.jpegBase64), frame.width, frame.height)
+      const depth = wantDepth ? depthIfReadable(frame, source) : undefined
       return {
         pixels,
         width: frame.width,
@@ -711,9 +809,64 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
         pose: poseFromTransform(frame.transform),
         timestamp: frame.timestamp,
         epoch,
+        ...(depth ? { depth } : {}),
       }
     } finally {
       this.captureInFlight = false
+    }
+  }
+
+  /**
+   * Keyframes the native layer encodes itself, once, where it says it can (the iOS plugin). The web runtime's after a
+   * hand-over, which for 8th Wall and WebXR is none.
+   */
+  get captureKeyframe(): ARProvider['captureKeyframe'] {
+    const web = this.delegate
+    if (web) {
+      const forwarded = web.captureKeyframe
+      return forwarded ? forwarded.bind(web) : undefined
+    }
+    if (!this.keyframeJpeg || !this.nativeRunning) return undefined
+    return (request, timeoutMs) => this.captureEncodedKeyframe(request, timeoutMs)
+  }
+
+  private async captureEncodedKeyframe(request: KeyframeRequest, timeoutMs = 4000): Promise<EncodedKeyframe> {
+    if (!this.plugin || !this.nativeRunning) throw new Error('Native AR is not running')
+    // A flag of its own: a keyframe being taken never refuses the shutter's captureFrame(), and the plugin answers both.
+    if (this.keyframeInFlight) throw new Error('Keyframe capture already pending')
+    this.keyframeInFlight = true
+    const wantDepth = request.depth === true && this.depthRunning
+    const source = this.depthSource
+    try {
+      const frame = await withTimeout(
+        this.plugin.captureFrame({ depth: wantDepth, maxLongEdge: request.maxLongEdgePx, jpegQuality: request.quality }),
+        timeoutMs,
+        'Timed out waiting for camera frame',
+      )
+      const epoch = this.epochAt(frameClockMs(frame.timestamp))
+      const jpeg = base64ToBytes(frame.jpegBase64)
+      const { width, height } = frame
+      if (!(width > 0 && height > 0 && jpeg.byteLength > 0)) throw new Error('the native layer sent no keyframe picture')
+      const depth = wantDepth ? depthIfReadable(frame, source) : undefined
+      const intrinsics = intrinsicsFromNative(frame.intrinsics, width, height)
+      const exposure = exposureFromNative(frame.exposure)
+      const motionBlurPx = motionBlurFromNative(frame.motionBlurPx)
+      return {
+        jpeg,
+        width,
+        height,
+        sourceWidth: frame.sourceWidth ?? width,
+        sourceHeight: frame.sourceHeight ?? height,
+        pose: poseFromTransform(frame.transform),
+        timestamp: frame.timestamp,
+        epoch,
+        ...(depth ? { depth } : {}),
+        ...(intrinsics ? { intrinsics } : {}),
+        ...(exposure ? { exposure } : {}),
+        ...(motionBlurPx !== undefined ? { motionBlurPx } : {}),
+      }
+    } finally {
+      this.keyframeInFlight = false
     }
   }
 
@@ -912,6 +1065,15 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** Runtime anchors: the web runtime's when it has them (WebXR, where the browser grants the feature), otherwise none. */
   get anchors(): AnchorCapability | undefined {
     return this.delegate?.anchors
+  }
+
+  /**
+   * The room as ARCore knows it: its planes, where the plugin sends them (Android). Undefined on iOS. Kept after the native
+   * session stops, until the next native start. The web runtime's after a hand-over.
+   */
+  get sceneGraph(): SceneCapability | undefined {
+    if (this.delegate) return this.delegate.sceneGraph
+    return this.nativeScene ?? undefined
   }
 
   /**

@@ -1,6 +1,6 @@
 /**
- * The Docker image can build: every file under src/ that the server imports, directly or through
- * another file, is one the Dockerfile copies into the image.
+ * The Docker image can build: every file under src/ or scripts/ that the server imports, directly or
+ * through another file, is one the Dockerfile copies into the image.
  *
  * `node server/main.ts` stops with ERR_MODULE_NOT_FOUND at the first import the image does not hold,
  * when the container starts, and nothing else notices: publishing is workflow_dispatch-only, so a missing COPY line
@@ -10,8 +10,9 @@
  * `src/` the server reaches, so the list has to follow the imports. This follows them.
  *
  * Reads the Dockerfile, `.dockerignore` and the source; runs nothing. A file is followed through
- * every `import`, `export ... from` and `import()` with a relative `.ts` path, type-only imports
- * included: Node strips those at load, so the guard asks for more than the image needs, never less.
+ * every `import`, `export ... from` and `import()` with a relative `.ts` or `.mjs` path, type-only
+ * imports included: Node strips those at load, so the guard asks for more than the image needs, never
+ * less.
  *
  * Runs with `npm run test:wave` (the wp- prefix), or alone:
  *   node --experimental-strip-types --no-warnings --test tests/unit/node/wp-docker-server-imports.test.ts
@@ -70,13 +71,13 @@ function copiedPaths(dockerfile: string): { directories: string[]; files: string
   return { directories, files, rootGlobs }
 }
 
-/** The relative `.ts` paths a source file imports, resolved from the repo root. Comment lines are skipped. */
+/** The relative `.ts` and `.mjs` paths a source file imports, resolved from the repo root. Comment lines are skipped. */
 function relativeImports(path: string, text: string): string[] {
   const imports = new Set<string>()
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue
-    for (const match of line.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"\n]+\.ts)['"]/g)) {
+    for (const match of line.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"\n]+\.(?:ts|mjs))['"]/g)) {
       imports.add(normalize(join(dirname(path), match[1]!)).replaceAll('\\', '/'))
     }
   }
@@ -128,6 +129,7 @@ test('the guard sees what it is there to see: the map tile setting is reached fr
   for (const path of tsFiles('server')) for (const imported of relativeImports(path, readFromDisk(path)!)) reached.add(imported)
   assert.ok(reached.has('src/geo/tile-source.ts'), 'server/main.ts imports src/geo/tile-source.ts, the file the Docker build once missed')
   assert.ok(reached.has('src/world/types.ts'), 'and a file in a copied directory')
+  assert.ok(reached.has('scripts/ingest-quality.mjs'), 'and the .mjs the splat dataset builder measures sharpness with')
 
   const copied = copiedPaths(dockerfile)
   assert.ok(copied.files.includes('src/geo/tile-source.ts'), 'a single-file COPY is read')

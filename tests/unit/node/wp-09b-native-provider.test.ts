@@ -110,18 +110,46 @@ const ABSENT_WHILE_NATIVE_RUNS: Record<string, string> = {
   anchors: "the runtime anchors of src/ar/anchors.ts (AnchorCapability: handles, moved and lost events, release) are the WebXR Anchors Module's, and neither plugin offers them: the iOS plugin has no anchor method, and the Android plugin's setOriginAnchor and getOriginAnchor (native-bridge.ts) are one saved origin that this provider does not use",
 }
 
+/**
+ * What a native session gives on one platform and not the other, by what the plugin's capabilities say. The fake plugin of
+ * `native()` names none of these capabilities, so they are absent there, and present with the capability that names them.
+ */
+const GIVEN_WHERE_THE_PLUGIN_SAYS: Record<string, { capability: string; why: string }> = {
+  sceneGraph: {
+    capability: 'planes',
+    why: "ARCore's planes, which the Android plugin sends as `planes` events and announces in capabilities(); the iOS plugin sends none",
+  },
+  captureKeyframe: {
+    capability: 'keyframeJpeg',
+    why: 'keyframes the plugin resizes and encodes itself, with the lens, exposure and motion blur; the iOS plugin announces it in capabilities() and the Android plugin does not',
+  },
+}
+
 test('every optional member of ARProvider is either given by a running native session or listed as absent by design', async () => {
   const members = optionalMembers()
-  for (const known of ['getFrameEpoch', 'onFrameDiscontinuity', 'hitTestBurstAsync', 'scaleKind', 'scaleMode', 'scaleReady', 'anchors']) {
+  for (const known of ['getFrameEpoch', 'onFrameDiscontinuity', 'hitTestBurstAsync', 'scaleKind', 'scaleMode', 'scaleReady', 'anchors', 'sceneGraph']) {
     assert.ok(members.includes(known), `provider.ts declares ${known}: the parse of the interface is reading it`)
   }
-  for (const listed of Object.keys(ABSENT_WHILE_NATIVE_RUNS)) assert.ok(members.includes(listed), `${listed} is still an optional member`)
+  for (const listed of [...Object.keys(ABSENT_WHILE_NATIVE_RUNS), ...Object.keys(GIVEN_WHERE_THE_PLUGIN_SAYS)]) {
+    assert.ok(members.includes(listed), `${listed} is still an optional member`)
+  }
   const { provider } = await native()
   const bag = provider as unknown as Record<string, unknown>
-  const missing = members.filter((name) => !(name in ABSENT_WHILE_NATIVE_RUNS) && typeof bag[name] === 'undefined')
+  const decided = (name: string) => name in ABSENT_WHILE_NATIVE_RUNS || name in GIVEN_WHERE_THE_PLUGIN_SAYS
+  const missing = members.filter((name) => !decided(name) && typeof bag[name] === 'undefined')
   assert.deepEqual(missing, [], 'the native provider answers these, and the flows that read them are inert on a phone without them')
   for (const name of Object.keys(ABSENT_WHILE_NATIVE_RUNS)) {
     assert.equal(typeof bag[name], 'undefined', `${name} is absent while native runs, not a stub that answers for a runtime that cannot`)
+  }
+  for (const [name, { capability }] of Object.entries(GIVEN_WHERE_THE_PLUGIN_SAYS)) {
+    assert.equal(typeof bag[name], 'undefined', `${name} is absent where the plugin does not say ${capability}`)
+    const plugin = fakePlugin()
+    const ios = await plugin.capabilities()
+    plugin.capabilities = async () => ({ ...ios, platform: 'android', engine: 'arcore', [capability]: true })
+    const saying = new NativeARProvider(providerOptions(plugin))
+    await saying.start(fakeCanvas())
+    assert.notEqual(typeof (saying as unknown as Record<string, unknown>)[name], 'undefined', `${name} is there where the plugin says ${capability}`)
+    saying.stop()
   }
 })
 
@@ -164,7 +192,8 @@ test('every optional member a web runtime has, the wrapper has after a hand-over
   const members = optionalMembers()
   const calls: string[] = []
   const answers = new Map<string, unknown>()
-  const anchors = { tag: 'the delegate anchors' }
+  // The members that are objects, not methods: the runtime's own object is the wrapper's.
+  const objects: Record<string, object> = { anchors: { tag: 'the delegate anchors' }, sceneGraph: { tag: 'the delegate scene' } }
   const delegate: Record<string, unknown> = {
     ...webRuntime(),
     tag: 'delegate',
@@ -172,8 +201,8 @@ test('every optional member a web runtime has, the wrapper has after a hand-over
     marker() { return (this as { tag?: string }).tag },
   }
   for (const name of members) {
-    if (name === 'anchors') {
-      delegate[name] = anchors
+    if (name in objects) {
+      delegate[name] = objects[name]
       continue
     }
     const answer = { from: name }
@@ -188,8 +217,8 @@ test('every optional member a web runtime has, the wrapper has after a hand-over
   await provider.start(fakeCanvas())
   const wrapper = provider as unknown as Record<string, unknown>
   for (const name of members) {
-    if (name === 'anchors') {
-      assert.equal(wrapper[name], anchors, 'the runtime\'s anchors are the wrapper\'s')
+    if (name in objects) {
+      assert.equal(wrapper[name], objects[name], `the runtime's ${name} is the wrapper's`)
       continue
     }
     assert.equal(typeof wrapper[name], 'function', `${name} is forwarded`)
@@ -200,14 +229,14 @@ test('every optional member a web runtime has, the wrapper has after a hand-over
       assert.equal(answer, answers.get(name), `${name} answers what the runtime answered`)
     }
   }
-  assert.deepEqual(calls.sort(), members.filter((name) => name !== 'anchors').sort(), 'each call reached the web runtime, once')
+  assert.deepEqual(calls.sort(), members.filter((name) => !(name in objects)).sort(), 'each call reached the web runtime, once')
 })
 
 test('a member the web runtime does not have reads as absent through the wrapper, so the flows that decide by presence still decide', async () => {
   const { provider } = handingOverTo(webRuntime())
   await provider.start(fakeCanvas())
   const bag = provider as unknown as Record<string, unknown>
-  for (const name of ['getFrameEpoch', 'hitTestBurstAsync', 'scaleKind', 'scaleMode', 'scaleReady', 'anchors']) {
+  for (const name of ['getFrameEpoch', 'hitTestBurstAsync', 'scaleKind', 'scaleMode', 'scaleReady', 'anchors', 'sceneGraph']) {
     assert.equal(typeof bag[name], 'undefined', `${name}: the runtime gives none, so the wrapper gives none`)
   }
   // calibrationEpochField keys on the member being there: absent, never 0, "a record that says calibrated in epoch 0 makes a claim the runtime never made".

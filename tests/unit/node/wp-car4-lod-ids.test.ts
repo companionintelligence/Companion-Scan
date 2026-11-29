@@ -187,8 +187,9 @@ function boxKey(label: string, pos: Position): string {
 
 /**
  * The LOD id the server writes for each detection (server/main.ts, detectionLikesForWorld):
- * the safe label, an underscore and the one-based index among the entries that survive
- * detectionsFromMeta, which needs a non-empty label and a position. Keyed by label and position
+ * the entry's objectId (the GLB node name the exporter wrote), or else the safe label, an underscore and
+ * the one-based index among the entries that survive detectionsFromMeta, which needs a non-empty label
+ * and a position. Keyed by label and position
  * so each box can be matched to its entry. A copy of the rule, not a call: see the CAR5-3 tests.
  */
 function serverLodIds(scanId: string, metadata: UploadMetadata): Map<string, string> {
@@ -196,7 +197,7 @@ function serverLodIds(scanId: string, metadata: UploadMetadata): Map<string, str
   const withPositions = (metadata.detections ?? []).filter((d) => d.label && d.worldPos)
   withPositions.forEach((detection, index) => {
     const safeName = detection.label.replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+/, '') || 'Object'
-    const name = `${safeName}_${String(index + 1).padStart(3, '0')}`
+    const name = (detection as { objectId?: string }).objectId ?? `${safeName}_${String(index + 1).padStart(3, '0')}`
     ids.set(boxKey(detection.label, detection.worldPos), `${scanId}:${name}:lod`)
   })
   return ids
@@ -258,12 +259,17 @@ test('CAR5-3: server/main.ts keeps the numbering rule that serverLodIds() copies
 
   const parsed = functionSource(server, 'function detectionsFromMeta(')
   assert.ok(
-    parsed.includes("if (!label || !pos || typeof pos !== 'object') continue"),
-    'detectionsFromMeta no longer drops an entry with an empty label or no position',
+    parsed.includes('return readSidecarDetections(value).map((detection) => ({'),
+    'detectionsFromMeta no longer takes its entries, in order, from readSidecarDetections',
+  )
+  const sidecar = sourceOf('server/world/sidecar_detections.ts')
+  assert.ok(
+    functionSource(sidecar, 'export function readSidecarDetections(').includes('if (!label || !worldPos) continue'),
+    'readSidecarDetections no longer drops an entry with an empty label or no position',
   )
   assert.ok(
-    parsed.includes("if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number') continue"),
-    'detectionsFromMeta no longer drops an entry whose position is not a number',
+    functionSource(sidecar, 'export function readVec3(').includes("finite(v['x']) && finite(v['y']) && finite(v['z'])"),
+    'readVec3 no longer drops a position that is not three numbers',
   )
 
   // The numbering itself moved out of detectionLikesForWorld into thingLikesForScan
@@ -288,8 +294,8 @@ test('CAR5-3: server/main.ts keeps the numbering rule that serverLodIds() copies
   )
   assert.match(
     numbering,
-    /const name = `\$\{safeName\}_\$\{String\(index \+ 1\)\.padStart\(3, '0'\)\}`/,
-    'thingLikesForScan no longer names a box as the safe label, an underscore and the one-based index',
+    /const name = detection\.objectId \?\? `\$\{safeName\}_\$\{String\(index \+ 1\)\.padStart\(3, '0'\)\}`/,
+    'thingLikesForScan no longer names a box by its objectId, or the safe label, an underscore and the one-based index',
   )
   assert.match(
     numbering,

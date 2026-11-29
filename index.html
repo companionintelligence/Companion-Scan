@@ -463,6 +463,34 @@
       }
       #person-capture-btn.active #person-capture-count { display: flex; }
 
+      /* ── Tag button (a tag placed by hand) ── Placed by #scanner-action-rail, like the
+         Person circle above. Lit while the next tap on the camera view places a tag. */
+      #add-tag-btn {
+        pointer-events: all;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        border: 1px solid var(--ci-line);
+        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
+        color: var(--ci-text);
+        font-size: 16px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        backdrop-filter: blur(12px);
+        box-shadow: var(--ci-shadow);
+        transition: border-color 0.2s ease-out, background 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
+      }
+      #add-tag-btn:hover { border-color: rgba(114, 221, 212, 0.38); box-shadow: var(--ci-shadow), 0 0 0 5px rgba(114, 221, 212, 0.06); }
+      #add-tag-btn:active { background: rgba(255, 255, 255, 0.12); transform: scale(0.94); }
+      #add-tag-btn.active {
+        background: rgba(255, 209, 102, 0.25);
+        border-color: #ffd166;
+        color: #ffd166;
+      }
+      #add-tag-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
       /* ── Desktop viewer link ── */
       #viewer-link {
         pointer-events: all;
@@ -1870,6 +1898,10 @@
 
       #capture-note[hidden] { display: none; }
 
+      /* Why the splat card could not open (src/ar/splat-solve.ts). */
+      #start-splat-note { font-size: 12px; line-height: 1.5; text-align: center; color: var(--ci-muted); }
+      #start-splat-note[hidden] { display: none; }
+
       /* min-height stays comfortably over the 56px tap target mock-ftue
          asserts; the padding is what came down (was 16/18 with an 84px floor,
          measuring 92px per card — 303px of stack for three of them). */
@@ -3075,6 +3107,18 @@
           <svg class="start-alt-caret" width="14px" height="14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 9 7 7 7-7"/></svg>
         </button>
 
+        <!-- The iOS app's on-device splat solve (mobile/ios/SplatKit). Ships hidden and is unhidden by
+             src/ar/splat-solve.ts only in the iOS app on a phone that can train, so it costs no words
+             anywhere else. It needs no Scan server: nothing it captures leaves the phone. -->
+        <button id="start-splat-card" class="start-path" type="button" hidden aria-label="Make a splat on this iPhone — walk round it, and the phone trains a 3D splat. Nothing is uploaded.">
+          <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 4.4v9.2L12 21l-8-4.4V7.4z"/><path d="M4 7.4 12 12l8-4.6M12 12v9"/><circle cx="8" cy="13.5" r="0.9"/><circle cx="15.5" cy="15" r="0.9"/><circle cx="12" cy="7.5" r="0.9"/></svg></span>
+          <span class="start-path-copy">
+            <span class="start-path-title">Make a splat on this iPhone</span>
+            <span class="start-path-sub">Trained on the phone · nothing is uploaded</span>
+          </span>
+        </button>
+        <div id="start-splat-note" aria-live="polite" hidden></div>
+
         <a id="start-editor-card" class="start-path" href="/viewer.html" aria-label="Place Scan Editor. Explore and edit existing places.">
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5.5h16v13H4z"/><path d="M8 3.5v4M16 3.5v4M8 16.5h8M8 12.5h5"/></svg></span>
           <span class="start-path-copy">
@@ -3226,6 +3270,8 @@
         <a href="http://localhost:8787/" id="gimbal-link" hidden target="_blank" rel="noopener noreferrer" aria-label="Open Gimbal Control" title="Gimbal Control (Osmo Mobile 6 — subsystems/osmo-ble)"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2"/><path d="M12 3.4v2.4M12 18.2v2.4M3.4 12h2.4M18.2 12h2.4M6.2 6.2l1.7 1.7M16.1 16.1l1.7 1.7M6.2 17.8l1.7-1.7M16.1 7.9l1.7-1.7"/></svg><span class="rail-caption" aria-hidden="true">Gimbal</span></a>
         <div class="scanner-rail-divider" style="width:20px; height:1px; background:rgba(255,255,255,0.15); margin:4px 0; align-self:center; flex-shrink:0;"></div>
         <button id="panel-toggle" aria-label="Objects: detections" data-count=""><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3.4 8.4 4.3-8.4 4.3-8.4-4.3z"/><path d="m4.4 12 7.6 3.9 7.6-3.9"/><path d="m4.4 16.2 7.6 3.9 7.6-3.9"/></svg><span class="rail-caption" aria-hidden="true">Objects</span></button>
+        <!-- Tag an object by hand: the next tap on the camera view places it (src/ui/add-tag.ts). -->
+        <button id="add-tag-btn" aria-label="Tag: add a tag by hand" title="Tag an object: tap it on the camera view" aria-pressed="false"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.6 12.1V4.7a1.1 1.1 0 0 1 1.1-1.1h7.4l8.2 8.2a1.1 1.1 0 0 1 0 1.6l-6.6 6.6a1.1 1.1 0 0 1-1.6 0z"/><circle cx="8.2" cy="8.2" r="1.4"/></svg><span class="rail-caption" aria-hidden="true">Tag</span></button>
         <button id="stream-btn" aria-label="Stream: keyframes to server" title="Stream keyframes to server">
           <svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 18.5a4 4 0 0 1-.3-8A5.2 5.2 0 0 1 17 10.9a3.8 3.8 0 0 1 .3 7.6"/><path d="M12 21v-7.4M9.4 15.8 12 13.2l2.6 2.6"/></svg>
           <span id="stream-count"></span>

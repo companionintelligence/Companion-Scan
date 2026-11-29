@@ -12,18 +12,45 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
-import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, objectRenderable, type EditSaveState, type ViewMode } from './editor'
+import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isPermanentEditError, objectRenderable, type EditSaveState, type ViewMode } from './editor'
 import { mountObjectPanel, type ObjectPanel } from './object-panel'
+import {
+  applyObjectFields,
+  applyResolvedTag,
+  baseOf,
+  createUserObjectMarker,
+  editTargetPatches,
+  isEmptyObjectFields,
+  isUserObject,
+  objectFieldsBody,
+  objectHidden,
+  objectNodesOf,
+  PendingObjectFields,
+  resolveEditTarget,
+  setObjectHidden,
+  type ObjectFieldsPatch,
+} from './object-edits'
+import { mountDetailsPanel, type DetailsPanel } from './object-details-panel'
+import { describeObject } from './object-details'
+import { pictureHiddenNodes, scannedInView } from './object-picture'
+import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
+import { readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
+import { AddObjectTool, rayOnScanFloor } from './add-object-tool'
+import { promptObjectLabel } from './object-prompt'
+import { sceneNodeOf } from './scene-nodes'
+import { LABEL_CHOICES } from './xr-world-model'
+import { formatFactsSummary } from '../shared/object-facts'
 import { mountShareMenu, type ShareMenu } from './share-menu'
 import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
+import { installAreaMeasure } from './measure-area-tool'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatAlignmentStatus, type ScanSplatLayer } from './splat-layer'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer } from './splat-layer'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
   placementVerdictForRead,
@@ -34,7 +61,7 @@ import {
   type PlacementVerdict,
   type ScanPanopticLayer,
 } from './panoptic-layer'
-import type { ArtifactRead } from './artifact-read'
+import { readArtifact, type ArtifactRead } from './artifact-read'
 import { buildTrainJobRequest, buildDetectJobRequest } from './splat-toolbox'
 import {
   buildFloorPlanJobRequest,
@@ -44,7 +71,14 @@ import {
   floorPlanSvgUrl,
   readFloorPlanManifest,
 } from './floor-plan-layer'
-import { buildThingObservationIndex, resolveThingTagsForScan, type ResolvedThingTag } from '../shared/thing_tags'
+import { showPointCloudLasLinks } from './point-cloud-las-links'
+import {
+  buildThingObservationIndex,
+  resolveThingTagsForScan,
+  userObjectsForScan,
+  userObjectTargetId,
+  type ResolvedThingTag,
+} from '../shared/thing_tags'
 import { accessTokenFrom, addAccessToken, mediaUrl } from '../shared/access-token'
 import { PlacesPanel } from './places'
 import { escapeHtml } from './html'
@@ -55,7 +89,7 @@ import {
   jobProcessingLabel,
   QUALITY_TIERS,
   QUALITY_TIER_LABELS,
-  QUALITY_TIER_BLURBS,
+  qualityBlurb,
   type QualityTier,
 } from './quality-tier'
 import { readReconstructionQuality, reconstructionVerdictFor } from './reconstruction-quality'
@@ -94,6 +128,7 @@ import type {
   Project,
   ReviewComment,
   ScanManifest,
+  Vec3,
   WorldJob,
   WorldJobType,
   WorldProject,
@@ -118,6 +153,10 @@ import { senseNovaFilesLine, senseNovaSummary, worldExportLink } from './job-res
 import { jobRequiresScan } from '../world/job-types'
 import { requestRevert } from './patch-revert'
 import { createStitchTools, type StitchTools } from './stitch-tools'
+import { scanARPlugin } from '../ar/native-bridge.ts'
+import { findSolvedSplat, readSolvedSplat, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSummary } from './solved-splat.ts'
+import { createMacSplatPanel } from './mac-splat-panel.ts'
+import { isMacDesktopShell, tauriCore } from './mac-splat-solve.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -127,8 +166,9 @@ const PLACE_COMPOSER_ENABLED = import.meta.env?.VITE_ENABLE_PLACE_COMPOSER === '
 // (./editor-layout.ts, formerly inline in viewer.html).
 arrangeEditorLayout()
 registerPWA()
-// Inside a native shell: the Scan server entry in the Navigate menu, and a prompt when none is set.
-mountShellMenu()
+// Inside a native shell: the Scan server entry in the Navigate menu, and a prompt when none is set. A splat made on
+// the phone is shown without a server (./solved-splat.ts).
+mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
 void refreshAccountChip()
 
 interface Label3D {
@@ -155,6 +195,11 @@ interface Label3D {
    * `unsure` left all four unsure chips dark.
    */
   visibilityGate?: THREE.Object3D
+  /**
+   * The object whose label this chip reads (its edit target: the LOD of a detection). Set for the chips of a scan's
+   * own objects, so a rename, a revert or a details save rewrites the chip at once (refreshLabelFor).
+   */
+  target?: THREE.Object3D
 }
 
 interface InventoryItem {
@@ -169,6 +214,8 @@ interface InventoryItem {
   userLabel: string | null
   /** For a Thing, the observation's object id in this scan, the fallback target of a relabel. Null for a detection. */
   originTargetId: string | null
+  /** Who made it: the vision model (absent), a person by hand, or the runtime's room setup. */
+  origin?: 'user' | 'scene'
 }
 
 interface LoadedScan {
@@ -237,6 +284,8 @@ dracoLoader.setDecoderPath('/draco/')
 loader.setDRACOLoader(dracoLoader)
 const editor = new SceneEditor()
 const measure = new MeasureTool(() => scene, document.getElementById('viewport')!)
+/** The Add object tool: while on, a click on a scanned surface places a new object there (./add-object-tool.ts). */
+const addTool = new AddObjectTool(() => scene)
 /**
  * The test hooks' gate: a dev build (`import.meta.env.DEV` is a build-time constant, so a production bundle drops every
  * hook behind it) opened with `?mock=editor`. `__editorTest` below and `__stitchTest` (stitch-tools.ts) use the same.
@@ -279,6 +328,16 @@ const scanLoadChains = new Map<string, Promise<void>>()
 // Patch saves from the Edit panel. A failed save stays pending and the next save retries it.
 // initWorldScene() clears it, because the edits belong to the scene being replaced.
 const editSaves = new PendingSaves(showEditSaveState)
+/**
+ * The changed, unsaved fields of each object (label, tag, notes, description, facts), under its save key. A save posts
+ * only these (./object-edits.ts), so a tag chip no longer posts the label with it. Cleared with editSaves.
+ */
+const objectFields = new PendingObjectFields()
+/**
+ * Each scan's floor-plan file for the Room map, read when the map first draws the scan: the plan, or null when the
+ * scan has none. Dropped with the Place, and for a scan when its floor-plan job finishes.
+ */
+const floorPlanFiles = new Map<string, { plan: PlanFileData | null; loading: boolean }>()
 const globalLayerVisible = LAYER_ORDER.reduce((acc, type) => {
   acc[type] = !LAYERS_HIDDEN_BY_DEFAULT.has(type)
   return acc
@@ -313,6 +372,11 @@ let worldGen = 0
 let selectedTransformTarget: THREE.Object3D | null = null
 let selectedScanId: string | null = null
 let isTransformDragging = false
+/** "On this Mac" in the Splat tools, in the macOS desktop app only (./mac-splat-panel.ts). */
+let macSplatPanel: ReturnType<typeof createMacSplatPanel> | null = null
+/** The splat each scan solved on this Mac, drawn under the scan's root. */
+const macSplats = new Map<string, LoadedSplat>()
+const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
 function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'inTimeWindow'> | null | undefined): boolean {
@@ -327,6 +391,9 @@ const loadedSplats = new Map<string, LoadedSplat>()
 
 // Trained-splat sidecars attached per scan (splat-train job output).
 const scanSplatLayers = new Map<string, ScanSplatLayer>()
+// Scans whose trained splat the load budget refused the last time they were asked. No layer is kept for them, and the
+// scan row, Map Quality and the View menu must not read that as "there is no splat" (noteSplatRefusal).
+const refusedSplatScans = new Set<string>()
 let scanSplatVisible = false
 /**
  * The Spatial Editor panels. Each mounts once here and binds its own DOM and events. The viewer
@@ -348,6 +415,26 @@ const objectPanel: ObjectPanel = mountObjectPanel({
   // A typed value moves the object as a drag does: the readout, the HUD and the unsaved-move markers all follow.
   moved: () => transformControls?.dispatchEvent({ type: 'objectChange' }),
   setInspectorTitle: (name) => setText('inspector-title', name),
+})
+/** The Edit tab's Details section: the object's facts, description, Fill with AI and Delete (./object-details-panel.ts). */
+const detailsPanel: DetailsPanel = mountDetailsPanel({
+  selected: () => selectedTransformTarget ?? editor.selectedObject,
+  save: (obj, fields) => saveObjectFields(obj, fields),
+  picture: (obj) => objectPicture(obj),
+  describe: (image, label) => describeObject(image, label, withAccessToken('/infer')),
+  remove: (obj) => hideObject(obj, 'details-delete', 'Deleted'),
+})
+/** The Room map: the schematic map of the scans on screen, over the 3D view (./map-panel.ts). */
+const mapPanel: MapPanel = mountMapPanel({
+  inputs: (scope) => mapInputs(scope),
+  selectedId: () => {
+    const target = selectedTransformTarget
+    return target && target.userData['scope'] !== 'scan-root' ? stableObjectId(target) : null
+  },
+  preferredScanId: () => selectedScanId,
+  select: (scanId, objectId) => selectMapObject(scanId, objectId),
+  add: (scanId, position) => { void addUserObject(scanId, position, 'editor-map') },
+  opened: (scope) => { void ensureFloorPlanFiles(mapScans(scope).map((loaded) => loaded.manifest.scanId)) },
 })
 
 /**
@@ -496,6 +583,11 @@ function initRenderer(): void {
     const rect = canvas.getBoundingClientRect()
     const ndx = ((event.clientX - rect.left) / rect.width) * 2 - 1
     const ndy = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    // The Add object tool takes the click first: it places a new object on the surface clicked.
+    if (addTool.active) {
+      placeObjectAt(ndx, ndy)
+      return
+    }
     // Measure mode swallows clicks before selection
     if (measure.handleClick(ndx, ndy, camera)) return
     const obj = editor.pick(ndx, ndy, camera, transformControls?.getHelper() ?? null)
@@ -577,6 +669,9 @@ function resetScanOverlayPanels(): void {
   if (splatStats) splatStats.title = ''
   floorPlanPanelScanId = null
   showFloorPlanFiles(null)
+  showLasDownloads(null, 0)
+  // The Room map's plans are the Place's that was left.
+  floorPlanFiles.clear()
 }
 
 function initWorldScene(): void {
@@ -590,9 +685,11 @@ function initWorldScene(): void {
   // unsaved here was dropped on purpose. The Edit panel says so until the next save.
   if (editSaves.pendingCount > 0) droppedEdits = editSaves.pendingCount
   editSaves.clear()
+  objectFields.clear()
   showEditSaveState('idle')
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
+  refusedSplatScans.clear()
   scanDetectLayers.clear()
   lingbotOverlays.clear()
   // Overlay caches belong to the Place they were loaded for. A layer kept across the switch
@@ -605,6 +702,7 @@ function initWorldScene(): void {
   for (const loaded of loadedSplats.values()) disposeSplat(loaded)
   loadedSplats.clear()
   renderSplatList()
+  for (const scanId of [...macSplats.keys(), ...macSplatLoads.keys()]) removeMacSplat(scanId)
   clearShareLinks()
   resetScanOverlayPanels()
   selectedTransformTarget = null
@@ -642,6 +740,8 @@ function initWorldScene(): void {
   stitch?.reset()
 
   editor.setScene(scene)
+  setAddToolActive(false)
+  mapPanel.refresh({ fit: true })
 }
 
 // ─── Render loop ─────────────────────────────────────────────────────────────
@@ -1366,10 +1466,14 @@ function thingsListRow(row: CatalogueRow): HTMLElement {
   const where = catalogue.scanIds.length > 1
     ? `${catalogue.scanIds.length} scans`
     : (world?.scans.find(scan => scan.scanId === item.scanId)?.name ?? item.scanId)
+  // An object added by hand has no AI label: its row says it was added, and what it was first called if renamed since.
+  const provenance = item.origin === 'user'
+    ? (catalogue.userLabel ? `added as ${catalogue.aiLabel}` : 'added by hand')
+    : catalogue.userLabel ? `AI label: ${catalogue.aiLabel}` : item.origin === 'scene' ? 'room setup' : null
   const meta = [
     where,
     item.confidence == null ? null : `${Math.round(item.confidence * 100)}%`,
-    catalogue.userLabel ? `AI label: ${catalogue.aiLabel}` : null,
+    provenance,
   ].filter(Boolean).join(' · ')
   button.innerHTML = `<strong>${escHtml(displayLabel(catalogue))}</strong><span>${escHtml(meta)}</span>`
   button.addEventListener('click', () => focusItem(item))
@@ -1427,7 +1531,11 @@ async function saveCatalogueLabel(row: CatalogueRow, label: string | null, form:
     setCatalogueStatus(form, `Could not save: ${errorMessage(error)}`)
     return
   }
-  // Outside the try: a failure while redrawing is a bug, not a save that did not happen.
+  // Outside the try: a failure while redrawing is a bug, not a save that did not happen. The 3D chips, the Edit tab and
+  // the map show the relabel too, in every loaded scan the Thing was seen in.
+  for (const loaded of loadedScans.values()) reapplyObjectFields(loaded)
+  if (selectedTransformTarget) syncEditPanel(selectedTransformTarget, false)
+  mapPanel.refresh()
   renderCatalogue()
 }
 
@@ -1714,12 +1822,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
     // `fetch … responded with 404: Not Found` there tells them nothing — say what is
     // actually true and what produces the geometry.
     const missingGeometry = scan.status === 'processing' || /\b404\b/.test(message)
-    setScanStatus(
-      scan.scanId,
-      missingGeometry
-        ? 'No geometry yet — ingested, awaiting reconstruction. Run a reconstruct job for this scan.'
-        : `Error: ${message}`,
-    )
+    setScanStatus(scan.scanId, missingGeometry ? noGeometryStatus(scan.scanId) : `Error: ${message}`)
     throw error
   }
 }
@@ -1816,6 +1919,8 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
 
   applyMatrix(root, scan.localToWorld)
   upgradeSemanticMeshes(root, scan.scanId)
+  // Each object's own values, kept before any patch or edit changes them, so a clear can put them back.
+  for (const node of objectNodesOf(root)) baseOf(node)
   assignStableObjectIds(root, scan.scanId)
   applyStoredPatches(root, scan)
   // The matrix just applied is the one the server holds, unless the root this replaces had a move that was not saved.
@@ -1867,6 +1972,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   renderItemsPanel()
   // The hidden list names an object by its label, which only a loaded scan has.
   renderHiddenObjects()
+  mapPanel.refresh()
 }
 
 function removeLabelsForScan(scanId: string): void {
@@ -1934,62 +2040,122 @@ function assignStableObjectIds(root: THREE.Object3D, scanId: string): void {
   walk(root, '0')
 }
 
-function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
-  if (!world) return
-  const thingTags = resolveThingTagsForScan(
-    world.editPatches,
-    world.things ?? [],
-    buildThingObservationIndex(world.thingObservations ?? []),
+/**
+ * The world's patches as this scan replays them: a patch that named the scan by its file name is this scan's too, so
+ * thing_tags (which compares scan ids) reads it as one.
+ */
+function patchesForScan(scan: ScanManifest): EditPatch[] {
+  return (world?.editPatches ?? []).map((patch) => (patch.scanId === scan.filename ? { ...patch, scanId: scan.scanId } : patch))
+}
+
+/**
+ * The world's patches as one loaded scan's objects take them: patchesForScan, with each object patch under the id of
+ * the object it edits (editTargetPatches, ./object-edits.ts). An old patch that named the labelled node of an optimized
+ * GLB and a newer one that names its LOD then fold as one object's patches, in log order. With no root, the scan's
+ * patches as they are.
+ */
+function objectPatchesForScan(scan: ScanManifest, root: THREE.Object3D | null): EditPatch[] {
+  const patches = patchesForScan(scan)
+  if (!root) return patches
+  // One walk of the scan per object, however many patches name it.
+  const ids = new Map<string, string | null>()
+  return editTargetPatches(patches, scan.scanId, (targetId) => {
+    let id = ids.get(targetId)
+    if (id === undefined) {
+      const found = findObjectByTargetId(root, targetId)
+      id = found && found !== root ? stableObjectId(resolveEditTarget(found)) : null
+      ids.set(targetId, id)
+    }
+    return id
+  })
+}
+
+/**
+ * The patch log's labels, tags, notes, descriptions and facts for every object of one scan, resolved per object
+ * (object and thing patches, src/shared/thing_tags.ts, each object patch under its object's own id), and keyed by the
+ * object's node. Should a Thing's observation name another node of an object, both land on the object's node, and the
+ * fields under the object's own id win where both set one.
+ */
+function resolvedFieldsByNode(root: THREE.Object3D, scan: ScanManifest): Map<THREE.Object3D, ResolvedThingTag> {
+  const resolved = resolveThingTagsForScan(
+    objectPatchesForScan(scan, root),
+    world?.things ?? [],
+    buildThingObservationIndex(world?.thingObservations ?? []),
     scan.scanId,
   )
+  const byNode = new Map<THREE.Object3D, ResolvedThingTag>()
+  for (const [targetId, tag] of resolved) {
+    const found = findObjectByTargetId(root, targetId)
+    // A patch naming a scan root is not replayed: a whole scan is not relabelled.
+    if (!found || found === root) continue
+    const node = resolveEditTarget(found)
+    const earlier = byNode.get(node)
+    const own = node.userData['objectId'] === targetId
+    const [first, second] = own || !earlier ? [earlier, tag] : [tag, earlier]
+    byNode.set(node, {
+      ...first,
+      ...second,
+      ...(first?.facts || second?.facts ? { facts: { ...first?.facts, ...second?.facts } } : {}),
+    })
+  }
+  return byNode
+}
+
+function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
+  if (!world) return
+  const patches = patchesForScan(scan)
 
   // The scan's placement is the matrix the world holds with the moves that still count replayed over it. An undone move, and the record
   // of its undo, are not replayed (replayedScanPlacement): the record carries a placement the server may since have replaced.
   applyMatrix(root, replayedScanPlacement(world.editPatches, scan))
 
-  for (const patch of world.editPatches) {
+  // Objects people added by hand come first, so the patches that move, edit or delete them find them.
+  for (const spec of userObjectsForScan(patches, scan.scanId)) {
+    if (findObjectByTargetId(root, spec.targetId)) continue
+    const marker = createUserObjectMarker(spec)
+    root.add(marker)
+    baseOf(marker)
+  }
+
+  for (const patch of patches) {
     if (patch.scope === 'thing') continue
-    if (patch.scanId && patch.scanId !== scan.scanId && patch.scanId !== scan.filename) continue
+    if (patch.scanId && patch.scanId !== scan.scanId) continue
 
     if (patch.scope === 'scan' && (patch.targetId === scan.filename || patch.scanId === scan.scanId)) continue
 
     if (patch.scope !== 'object') continue
+    // The node the patch named. A move stays on it: the matrix is that node's own, saved while it was the node selected
+    // (an old patch named the labelled node of an optimized GLB, and the LOD inside it keeps its dequantization transform).
     const target = findObjectByTargetId(root, patch.targetId)
     if (!target) continue
 
     // A whole scan is placed by a scan patch, which the server checks as a placement (and the Edit panel's reset, undo and
     // nudges all go through). An object patch that names the scan root moves it round that check, so it is not replayed.
     if (patch.transform?.matrix && target !== root) applyMatrix(target, patch.transform.matrix)
-    if (patch.category) target.userData['tag'] = patch.category
-    if (patch.label !== undefined) setObjectLabel(target, patch.label)
-    if (patch.notes) target.userData['notes'] = patch.notes
-    // The patch state is kept on the node, so no visibility writer below shows a hidden object behind its back. Not on
-    // the scan root: its visibility is the scan's checkbox and the timeline, and a patch naming it is not replayed.
-    if (typeof patch.visible === 'boolean' && target !== root) {
-      target.userData['hidden'] = !patch.visible
-      target.visible = patch.visible
-    }
+    // The patch state is kept on the node, so no visibility writer below shows a hidden object behind its back, and on the
+    // object as a whole (its edit target). Not on the scan root: its visibility is the scan's checkbox and the timeline,
+    // and a patch naming it is not replayed.
+    if (typeof patch.visible === 'boolean' && target !== root) setObjectHidden(resolveEditTarget(target), !patch.visible)
   }
 
-  for (const [targetId, tag] of thingTags) {
-    const target = findObjectByTargetId(root, targetId)
-    if (!target) continue
-    if (tag.category) target.userData['tag'] = tag.category
-    if (tag.label) target.userData['label'] = tag.label
-    if (tag.notes) target.userData['notes'] = tag.notes
-  }
+  // The fields, each object's own (its scan's) values with what the log resolved to laid over them.
+  for (const [node, tag] of resolvedFieldsByNode(root, scan)) applyResolvedTag(node, tag)
 }
 
 /**
- * Show a relabel on a scene object. The label the GLB came with is kept under
- * `aiLabel` the first time, so a clear (null) can put it back.
+ * Lays the saved fields over every object of one loaded scan again, then the fields still waiting to be saved, after
+ * the world changed under it (a Things-tab relabel reaches every scan its Thing is in).
  */
-function setObjectLabel(target: THREE.Object3D, label: string | null): void {
-  const data = target.userData as Record<string, unknown>
-  if (!('aiLabel' in data)) data['aiLabel'] = data['label']
-  if (label) data['label'] = label
-  else if (typeof data['aiLabel'] === 'string') data['label'] = data['aiLabel']
-  else delete data['label']
+function reapplyObjectFields(loaded: LoadedScan): void {
+  if (!loaded.loaded) return
+  const resolved = resolvedFieldsByNode(loaded.root, loaded.manifest)
+  for (const node of objectNodesOf(loaded.root)) {
+    applyResolvedTag(node, resolved.get(node))
+    const staged = objectFields.get(objectFieldsKey(node))
+    if (staged) applyObjectFields(node, staged)
+    editor.syncFromUserData(node)
+    refreshLabelFor(node)
+  }
 }
 
 function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Object3D>> {
@@ -2003,7 +2169,12 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
     if (obj instanceof THREE.Points) {
       addLayerNode(layers, 'points', obj)
     } else if (obj instanceof THREE.Mesh) {
-      if (name.includes('floor')) addLayerNode(layers, 'floor', obj)
+      // The runtime's room planes are the Planes layer, its meshes the Meshes layer (./scene-nodes.ts). The marker of an
+      // object added by hand is an object's mesh, whatever its label says ("floor lamp").
+      const structure = sceneNodeOf(obj, root)
+      if (structure) addLayerNode(layers, structure.type === 'xr_plane' ? 'floor' : 'mesh', obj)
+      else if (isUserObject(obj)) addLayerNode(layers, 'mesh', obj)
+      else if (name.includes('floor')) addLayerNode(layers, 'floor', obj)
       else addLayerNode(layers, 'mesh', obj)
     } else if (obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
       if (name.includes('camera') || name.includes('path')) addLayerNode(layers, 'cameraPath', obj)
@@ -2303,37 +2474,45 @@ function buildDetectionBounds(
   // Bounds attach to the mesh, not the labelled node: after optimization the
   // mesh carries a dequantization transform, and a wire parented above it would
   // render in quantized space — a box in the wrong place, at the wrong scale.
-  for (const { node, mesh } of collectDetections(root)) {
-    const data = node.userData as Record<string, unknown>
+  for (const { node, mesh } of collectDetections(root)) addDetectionBounds(node, mesh, scanId, layers)
+}
 
-    const edges = new THREE.EdgesGeometry(mesh.geometry, 15)
-    const wire = new THREE.LineSegments(edges, boundEdgeMaterial.clone())
-    wire.name = `${node.name || data['label']} detection bounds`
-    wire.renderOrder = 2
-    wire.userData['scanId'] = scanId
-    wire.userData['layerType'] = 'detections'
-    mesh.add(wire)
-    detectionBoundsObjects.push(wire)
-    addLayerNode(layers, 'detections', wire)
+/** The bounds wire and sample points of one detection, on its mesh, in the Detected objects layer. */
+function addDetectionBounds(
+  node: THREE.Object3D,
+  mesh: THREE.Mesh,
+  scanId: string,
+  layers: Map<LayerType, Set<THREE.Object3D>>,
+): void {
+  const data = node.userData as Record<string, unknown>
 
-    const positionAttr = mesh.geometry.attributes['position']
-    if (positionAttr instanceof THREE.BufferAttribute) {
-      const step = Math.max(1, Math.floor(positionAttr.count / 200))
-      const verts: number[] = []
-      for (let i = 0; i < positionAttr.count; i += step) {
-        verts.push(positionAttr.getX(i), positionAttr.getY(i), positionAttr.getZ(i))
-      }
-      const geometry = new THREE.BufferGeometry()
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
-      const points = new THREE.Points(geometry, boundPointMaterial.clone())
-      points.name = `${node.name || data['label']} detection samples`
-      points.renderOrder = 2
-      points.userData['scanId'] = scanId
-      points.userData['layerType'] = 'detections'
-      mesh.add(points)
-      detectionBoundsObjects.push(points)
-      addLayerNode(layers, 'detections', points)
+  const edges = new THREE.EdgesGeometry(mesh.geometry, 15)
+  const wire = new THREE.LineSegments(edges, boundEdgeMaterial.clone())
+  wire.name = `${node.name || data['label']} detection bounds`
+  wire.renderOrder = 2
+  wire.userData['scanId'] = scanId
+  wire.userData['layerType'] = 'detections'
+  mesh.add(wire)
+  detectionBoundsObjects.push(wire)
+  addLayerNode(layers, 'detections', wire)
+
+  const positionAttr = mesh.geometry.attributes['position']
+  if (positionAttr instanceof THREE.BufferAttribute) {
+    const step = Math.max(1, Math.floor(positionAttr.count / 200))
+    const verts: number[] = []
+    for (let i = 0; i < positionAttr.count; i += step) {
+      verts.push(positionAttr.getX(i), positionAttr.getY(i), positionAttr.getZ(i))
     }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+    const points = new THREE.Points(geometry, boundPointMaterial.clone())
+    points.name = `${node.name || data['label']} detection samples`
+    points.renderOrder = 2
+    points.userData['scanId'] = scanId
+    points.userData['layerType'] = 'detections'
+    mesh.add(points)
+    detectionBoundsObjects.push(points)
+    addLayerNode(layers, 'detections', points)
   }
 }
 
@@ -2349,14 +2528,33 @@ function createSemanticLabels(root: THREE.Object3D, scanId: string): void {
     // level attaches asynchronously (assets.ts:18 resolves on a timer) their DOM
     // order — and so which pill painted on top — differed from run to run.
     if (hasLabelledAncestor(obj, root)) return
-    const label = String(data['label'])
-    const confidence = typeof data['confidence'] === 'number' ? ` ${Math.round(data['confidence'] * 100)}%` : ''
-    createLabel(`${label}${confidence}`, obj.getWorldPosition(new THREE.Vector3()), {
+    // The text is the object's node's (its LOD's, which the patches and the Edit tab change); the chip stays anchored
+    // on the labelled node, where it always was.
+    const target = resolveEditTarget(obj)
+    createLabel(chipText(target), obj.getWorldPosition(new THREE.Vector3()), {
       object: obj,
       scanId,
       layerType: 'labels',
+      target,
     })
   })
+}
+
+/** A chip's text: the object's label, and the vision model's confidence when it has one. */
+function chipText(target: THREE.Object3D): string {
+  const data = target.userData as Record<string, unknown>
+  const label = String(data['label'] ?? target.name)
+  const confidence = typeof data['confidence'] === 'number' ? ` ${Math.round(data['confidence'] * 100)}%` : ''
+  return `${label}${confidence}`
+}
+
+/** Rewrites the chips of one object after its label changed. */
+function refreshLabelFor(target: THREE.Object3D): void {
+  for (const label of labels) {
+    if (label.target !== target) continue
+    label.text = chipText(target)
+    label.el.textContent = label.text
+  }
 }
 
 // ─── Selection, inspector, and edit patches ──────────────────────────────────
@@ -2402,7 +2600,11 @@ function selectScan(scanId: string, focus: boolean, openEdit = true): void {
     const selectedInfo = document.getElementById('edit-selected-info')
     if (noSelection) noSelection.style.display = 'block'
     if (selectedInfo) selectedInfo.style.display = 'none'
+    detailsPanel.sync(null)
   }
+  // A map of the selected scan follows the selection to the scan picked here.
+  if (mapPanel.isOpen) void ensureFloorPlanFiles([scanId])
+  mapPanel.refresh()
   void refreshQualityPanel(scanId)
   void refreshLingBotMapPanel(scanId)
   void refreshFloorPlanPanel(scanId)
@@ -2444,7 +2646,7 @@ async function refreshQualityPanel(scanId: string): Promise<void> {
   renderQualityStepper(tier)
 
   const blurb = document.getElementById('quality-blurb')
-  if (blurb) blurb.textContent = QUALITY_TIER_BLURBS[tier]
+  if (blurb) blurb.textContent = qualityBlurb(tier, refusedSplatScans.has(scanId))
   const next = document.getElementById('quality-next')
   if (next) {
     next.textContent = nextStep ?? ''
@@ -2599,11 +2801,27 @@ if (TEST_HOOKS_ENABLED) {
     }
 }
 
+/** The section's LAS downloads for `scan`; `lingbotPoints` is 0 until a ready reconstruction has been loaded. */
+function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): void {
+  showPointCloudLasLinks(
+    {
+      lingbot: document.getElementById('lingbot-map-download-las') as HTMLAnchorElement | null,
+      live: document.getElementById('live-cloud-download-las') as HTMLAnchorElement | null,
+      note: document.getElementById('point-cloud-las-note'),
+    },
+    scan,
+    lingbotPoints,
+    (url) => mediaUrl(url, accessToken),
+  )
+}
+
 async function refreshLingBotMapPanel(scanId: string): Promise<void> {
   const status = document.getElementById('lingbot-map-status')
   const stats = document.getElementById('lingbot-map-stats')
   if (!status || !stats) return
   const scan = world?.scans.find(s => s.scanId === scanId)
+  // The live cloud is known from the scan's record; the LingBot-Map one only once it has been loaded, below.
+  showLasDownloads(scan ?? null, 0)
   if (!scan) {
     status.textContent = 'Select a scan to see its LingBot-Map reconstruction.'
     stats.textContent = ''
@@ -2650,6 +2868,8 @@ async function refreshLingBotMapPanel(scanId: string): Promise<void> {
     }
   }
   const m = overlay.manifest
+  // Not for a scan that was left while this loaded: its file must not be offered under another scan.
+  if (selectedScanId === scanId) showLasDownloads(scan, m.status === 'ok' ? overlay.pointCount : 0)
   if (m.status === 'ok') {
     status.textContent = `Reconstruction ready — ${overlay.pointCount.toLocaleString()} points, ${overlay.poseCount.toLocaleString()} poses.`
     stats.textContent = m.elapsedMs ? `Run took ${(m.elapsedMs / 1000).toFixed(1)}s on ${m.frameCount ?? '?'} frames.` : ''
@@ -2841,7 +3061,28 @@ function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
   return root
 }
 
+/** The scan row of a scan with no mesh to load. */
+function noGeometryStatus(scanId: string): string {
+  return refusedSplatScans.has(scanId)
+    ? 'Trained splat only, not shown here. See Splat tools under Layers.'
+    : 'No geometry yet — ingested, awaiting reconstruction. Run a reconstruct job for this scan.'
+}
+
+/** Record whether the load budget refused this scan's trained splat, and redo what the editor says elsewhere. */
+function noteSplatRefusal(scanId: string, refused: boolean): void {
+  if (refused === refusedSplatScans.has(scanId)) return
+  const before = noGeometryStatus(scanId)
+  if (refused) refusedSplatScans.add(scanId)
+  else refusedSplatScans.delete(scanId)
+  // Only a row that says there is no geometry changes: a loaded mesh, a load in progress or an error stays.
+  const row = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')
+  if (row?.textContent === before) row.textContent = noGeometryStatus(scanId)
+  if (selectedScanId === scanId) void refreshQualityPanel(scanId)
+}
+
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
+  attachMacSplat(scanId)
+  macSplatPanel?.render()
   const status = document.getElementById('splat-layer-status')
   const stats = document.getElementById('splat-layer-stats')
   const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
@@ -2850,10 +3091,11 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   // flight makes the result belong to the Place that was left.
   const gen = worldGen
   // One reset for every exit below. These elements are reused across scan
-  // selections, so an alignment tooltip left over from the previous scan would
-  // describe a splat that is no longer on screen; only the success branch
-  // writes it back.
+  // selections, so an alignment tooltip or a download link left over from the
+  // previous scan would describe a splat that is no longer on screen; only the
+  // success branch writes them back.
   stats.title = ''
+  setSplatDownloadLink(null)
   const scan = world?.scans.find(s => s.scanId === scanId)
   if (!scan) {
     status.textContent = 'Select a scan to see its trained Gaussian splat.'
@@ -2879,18 +3121,23 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         if (fetched) disposeScanSplatLayer(fetched)
         return
       }
+      noteSplatRefusal(scanId, fetched !== null && isSplatRefused(fetched))
       // No static splat is not the end of this panel: a person capture can have a 4D sequence and no static splat, and
       // the 4D person row can only drive a sequence that was attached below (F-19).
       if (fetched) {
         layer = fetched
-        scanSplatLayers.set(scanId, layer)
+        // A refused splat is not cached: there is no mesh to keep, and the next selection asks again, by when
+        // splat-finish or a retrain may have written one that fits.
+        if (!isSplatRefused(layer)) scanSplatLayers.set(scanId, layer)
         if (layer.loaded) layer.loaded.mesh.visible = scanSplatVisible
       }
     } catch (e) {
       if (gen !== worldGen) return
       console.error('[viewer] splat layer fetch failed:', e)
       status.textContent = `Failed to load trained splat: ${e instanceof Error ? e.message : String(e)}`
-      stats.textContent = ''
+      stats.textContent = e instanceof SplatLoadError
+        ? `Also not requested — ${e.refused.map(describeSplatRefusal).join('; ')}.`
+        : ''
       return
     }
   }
@@ -2920,7 +3167,9 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       const missing = fourD.missingFrames > 0 ? ` · ${fourD.missingFrames} frame(s) missing` : ''
       status.textContent =
         `4D person ready — ${fourD.frameCount} frames at ${fourD.fps}fps (${fourD.durationSec.toFixed(1)}s)${missing}.`
-      stats.textContent = globalLayerVisible.splat4d ? '' : 'Turn on 4D person under Scene layers to play it.'
+      const hint = globalLayerVisible.splat4d ? '' : 'Turn on 4D person under Scene layers to play it.'
+      const notShown = layer && isSplatRefused(layer) ? formatSplatRefusal(layer.refused).status : ''
+      stats.textContent = [hint, notShown].filter(Boolean).join(' ')
       return
     }
   } catch (e) {
@@ -2936,7 +3185,13 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   }
 
   const m = layer.manifest
-  if (m.status === 'ok') {
+  if (isSplatRefused(layer)) {
+    // The run is 'ok' but nothing is drawn: no "ready", and no download link (the reset above hid it).
+    const refusal = formatSplatRefusal(layer.refused, layer.finish)
+    status.textContent = refusal.status
+    stats.textContent = refusal.detail
+    if (toggle) toggle.checked = false
+  } else if (m.status === 'ok') {
     const sourceNote = layer.loadedSource === 'sog'
       ? ' (web-optimized .sog)'
       : layer.loadedSource === 'compressed-ply'
@@ -3422,11 +3677,13 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
   for (const loaded of loadedScans.values()) {
     if (!loaded.loaded || (item.scanId && loaded.manifest.scanId !== item.scanId)) continue
     const node = findObjectByTargetId(loaded.root, item.targetId)
-    if (!node) continue
-    node.userData['hidden'] = false
-    node.visible = true
+    if (!node || node === loaded.root) continue
+    setObjectHidden(resolveEditTarget(node), false)
   }
   applyLayerVisibility()
+  renderItemsPanel()
+  renderThingsPanel()
+  mapPanel.refresh()
   button.disabled = true
   const gen = worldGen
   void editSaves.save(visibilitySaveKey(item), () => postEditPatch(unhidePatch(item))).then((saved) => {
@@ -3520,6 +3777,9 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
     document.querySelectorAll('.scan-item').forEach(el => el.classList.remove('active'))
     scanItems.get(selectedScanId)?.classList.add('active')
   }
+  // The map rings the same selection.
+  mapPanel.refresh()
+  macSplatPanel?.render()
 }
 
 /**
@@ -3539,6 +3799,7 @@ function detachTransformTarget(): void {
 function clearSelection(): void {
   selectedTransformTarget = null
   selectedScanId = null
+  macSplatPanel?.render()
   editor.clearSelection()
   detachTransformTarget()
   hideInspectorOnly()
@@ -3546,9 +3807,11 @@ function clearSelection(): void {
   const selectedInfo = document.getElementById('edit-selected-info')!
   noSelection.style.display = 'block'
   selectedInfo.style.display = 'none'
+  detailsPanel.sync(null)
   renderSenseNovaPanel()
   renderJobTypeHint()
   renderItemsPanel()
+  mapPanel.refresh()
 }
 
 function showInspector(obj: THREE.Object3D): void {
@@ -3561,11 +3824,19 @@ function showInspector(obj: THREE.Object3D): void {
   const confColor = (data.confidence ?? 0) >= 0.8 ? '#66bb6a' : (data.confidence ?? 0) >= 0.5 ? '#ffa726' : '#ef9a9a'
   // The GLB exporter flags a box it could only place, not measure. GLTFLoader copies a node's extras into userData.
   const sizeLabel = obj.userData['dimensionsEstimated'] === true ? 'Estimated size' : 'Size'
+  // An object added by hand has no size of its own: its marker is only drawn.
+  const hasSize = obj.userData['dimensionsBasis'] !== 'marker'
+  const factsLine = formatFactsSummary(data.facts)
+  const origin = data.origin === 'user' ? 'added by hand' : data.origin === 'scene' ? 'room setup' : ''
 
   title.textContent = data.name || obj.name || scan?.manifest.name || '(unnamed)'
   body.innerHTML = [
     data.tag ? rowHtml('Category', `<span style="background:rgba(114,221,212,0.18);color:#72ddd4;padding:1px 6px;border-radius:4px;font-weight:700;">${escHtml(String(data.tag))}</span>`) : '',
-    data.aiLabel ? rowHtml('Label', escHtml(data.aiLabel)) : '',
+    data.label ? rowHtml('Label', escHtml(data.label)) : '',
+    // The vision model's word, when a person or the phone renamed the object.
+    data.aiLabel && data.aiLabel !== data.label ? rowHtml('AI label', escHtml(data.aiLabel)) : '',
+    origin ? rowHtml('Origin', escHtml(origin)) : '',
+    factsLine ? rowHtml('Facts', escHtml(factsLine)) : '',
     data.confidence !== undefined ? rowHtml('Conf', `<span class="inspector-confidence" style="background:${confColor}22;color:${confColor};">${Math.round(data.confidence * 100)}%</span>`) : '',
     // 'Scan' comes from the viewer's own loaded-scan registry — which file this
     // node was loaded from. 'Source' comes from the node's baked-in extras —
@@ -3576,7 +3847,7 @@ function showInspector(obj: THREE.Object3D): void {
     data.sourceScanIds?.length ? rowHtml('Source', escHtml(data.sourceScanIds.join(', '))) : '',
     data.captureIndex !== undefined ? rowHtml('Capture', `#${data.captureIndex}`) : '',
     rowHtml('World', `${transform.x.toFixed(2)}, ${transform.y.toFixed(2)}, ${transform.z.toFixed(2)}m`),
-    data.dimensions ? rowHtml(sizeLabel, `${data.dimensions.w} x ${data.dimensions.h} x ${data.dimensions.d}m`) : '',
+    data.dimensions && hasSize ? rowHtml(sizeLabel, `${data.dimensions.w} x ${data.dimensions.h} x ${data.dimensions.d}m`) : '',
     data.roomName ? rowHtml('Room', escHtml(data.roomName)) : '',
     data.floorName ? rowHtml('Floor', escHtml(data.floorName)) : '',
     data.description ? `<div style="font-size:10.5px;color:rgba(255,255,255,0.45);line-height:1.5;margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06);">${escHtml(data.description)}</div>` : '',
@@ -3611,6 +3882,7 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
   ].filter(Boolean).join('<br>')
   notesEl.value = tagInfo?.notes ?? data.notes ?? ''
   objectPanel.sync(obj, nameEl.textContent ?? '')
+  detailsPanel.sync(obj)
 
   const grid = document.getElementById('tag-grid')!
   const activeTag = tagInfo?.tag ?? data.tag
@@ -3701,8 +3973,67 @@ if (TEST_HOOKS_ENABLED) {
       selectScanRoot: (scanId: string) => { name: string } | null
       firstMeshVisible: (scanId: string) => boolean | null
       originDecal: (scanId: string) => { decal: boolean; arrow: boolean; north: boolean } | null
+      selectObject: (scanId: string, objectId: string) => boolean
+      objectState: (scanId: string, objectId: string) => Record<string, unknown> | null
+      mapSummary: () => Record<string, unknown> | null
+      mapPixelOf: (scanId: string, objectId: string) => { x: number; y: number } | null
+      mapPixelOfPoint: (u: number, v: number) => { x: number; y: number } | null
+      viewPixelOf: (scanId: string, x: number, y: number, z: number) => { x: number; y: number } | null
     }
   }).__editorTest = {
+    // Selects an object by its id through the map's own selection path.
+    selectObject(scanId: string, objectId: string) {
+      selectMapObject(scanId, objectId)
+      return selectedTransformTarget !== null && stableObjectId(selectedTransformTarget) === objectId
+    },
+    // An object's fields as its node holds them now: what the chips, the Edit tab and the map read.
+    objectState(scanId: string, objectId: string) {
+      const loaded = loadedScans.get(scanId)
+      const found = loaded?.loaded ? findObjectByTargetId(loaded.root, objectId) : null
+      if (!found) return null
+      const node = resolveEditTarget(found)
+      const ud = node.userData as Record<string, unknown>
+      return {
+        label: ud['label'], tag: ud['tag'], notes: ud['notes'], description: ud['description'],
+        descriptionSource: ud['descriptionSource'], facts: ud['facts'], factSources: ud['factSources'],
+        labelSource: ud['labelSource'], origin: ud['origin'], hidden: objectHidden(node),
+        chip: labels.find((label) => label.target === node)?.text ?? null,
+      }
+    },
+    // What the Room map drew last.
+    mapSummary() {
+      const model = mapPanel.model
+      if (!model) return null
+      return {
+        floors: model.floors.map((floor) => floor.source),
+        walls: model.walls.length,
+        openings: model.openings.map((opening) => opening.kind),
+        raised: model.raised.length,
+        objects: model.objects.map((object) => ({ id: object.id, scanId: object.scanId, label: object.label, origin: object.origin, footprint: !!object.footprint, measured: object.measured, factsLine: object.factsLine })),
+        notes: model.notes,
+      }
+    },
+    // Where an object's marker is drawn on the map, in page pixels.
+    mapPixelOf(scanId: string, objectId: string) {
+      const object = mapPanel.model?.objects.find((candidate) => candidate.scanId === scanId && candidate.id === objectId)
+      const at = object ? mapPanel.pixelOf(object.at) : null
+      const rect = document.getElementById('schematic-map-canvas')?.getBoundingClientRect()
+      return at && rect ? { x: rect.left + at.x, y: rect.top + at.y } : null
+    },
+    mapPixelOfPoint(u: number, v: number) {
+      const at = mapPanel.pixelOf({ u, v })
+      const rect = document.getElementById('schematic-map-canvas')?.getBoundingClientRect()
+      return at && rect ? { x: rect.left + at.x, y: rect.top + at.y } : null
+    },
+    // Where a point of a scan (its frame) is drawn in the 3D view, in page pixels.
+    viewPixelOf(scanId: string, x: number, y: number, z: number) {
+      const loaded = loadedScans.get(scanId)
+      if (!loaded?.loaded) return null
+      camera.updateMatrixWorld()
+      const ndc = loaded.root.localToWorld(new THREE.Vector3(x, y, z)).project(camera)
+      const rect = renderer.domElement.getBoundingClientRect()
+      return { x: rect.left + ((ndc.x + 1) / 2) * rect.width, y: rect.top + ((1 - ndc.y) / 2) * rect.height }
+    },
     selectFirstLod(scanId: string) {
       const loaded = loadedScans.get(scanId)
       if (!loaded) return null
@@ -3786,9 +4117,20 @@ if (TEST_HOOKS_ENABLED) {
   }
 }
 
-async function saveObjectSemanticPatch(obj: THREE.Object3D): Promise<void> {
+/** The save key of an object's fields: its stable id, so a reload of its scan (preview, then full GLB) keeps the key. */
+function objectFieldsKey(obj: THREE.Object3D): string {
+  return `fields:${stableObjectId(obj)}`
+}
+
+/**
+ * Posts what is staged for one object (objectFields): one patch with only the changed fields, against its Thing when
+ * one claims it, else against the object. Nothing staged, nothing posted: an earlier run took it.
+ */
+async function postObjectFields(obj: THREE.Object3D, key: string): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
-  const data = editor.getInspectorData(obj)
+  const staged = objectFields.get(key)
+  if (!staged || isEmptyObjectFields(staged)) return
+  const body = objectFieldsBody(staged)
   const scan = scanForObject(obj)
   const originTargetId = stableObjectId(obj)
   const thing = thingForTarget(originTargetId)
@@ -3797,25 +4139,315 @@ async function saveObjectSemanticPatch(obj: THREE.Object3D): Promise<void> {
     scanId: scan?.manifest.scanId,
     targetId: thing?.thingId ?? originTargetId,
     originTargetId: thing ? originTargetId : undefined,
-    label: data.aiLabel ?? data.name,
-    category: data.tag ? String(data.tag) : undefined,
-    notes: data.notes,
+    ...body,
   })
-}
-
-/** Save an object's tag and notes through the Edit panel's save queue. */
-function saveSemanticEdit(obj: THREE.Object3D): Promise<boolean> {
-  return editSaves.save(`semantic:${obj.uuid}`, () => saveObjectSemanticPatch(obj))
+  objectFields.settle(key, body)
 }
 
 /**
- * The object panel's Rename (./object-panel.ts). The name is shown as a relabel is, the GLB's own label kept under
- * `aiLabel` (setObjectLabel), and it is saved with the object's tag and notes, in the same patch and queue as they are.
+ * Changes an object's fields (label, semantic tag, notes, description, facts): shown at once, then saved through the
+ * Edit panel's save queue in one patch with only the fields changed since the last save. A `null` puts a field back
+ * to the scan's value. Resolves false when the save did not reach the server.
+ */
+function saveObjectFields(obj: THREE.Object3D, fields: ObjectFieldsPatch): Promise<boolean> {
+  if (obj.userData['scope'] === 'scan-root') return Promise.resolve(false)
+  const key = objectFieldsKey(obj)
+  applyObjectFields(obj, fields)
+  objectFields.stage(key, fields)
+  editor.syncFromUserData(obj, fields.category !== undefined ? true : undefined)
+  objectEdited(obj)
+  return editSaves.save(key, () => postObjectFields(obj, key))
+}
+
+/** Everything that shows an object's fields, after they changed: its chip, the inspector, the details, the lists, the map. */
+function objectEdited(obj: THREE.Object3D): void {
+  refreshLabelFor(obj)
+  if (selectedTransformTarget === obj) {
+    showInspector(obj)
+    const name = typeof obj.userData['label'] === 'string' ? obj.userData['label'] : obj.name
+    setText('edit-obj-name', name)
+    setText('inspector-title', name)
+  }
+  renderItemsPanel()
+  renderThingsPanel()
+  mapPanel.refresh()
+}
+
+/**
+ * The object panel's Rename (./object-panel.ts): a label patch for the object, with nothing else in it. Its scan's own
+ * label is kept (baseFields), so a clear can put it back.
  */
 function renameSelectedObject(obj: THREE.Object3D, name: string): Promise<boolean> {
-  setObjectLabel(obj, name)
   editor.renameObject(obj, name)
-  return saveSemanticEdit(obj)
+  return saveObjectFields(obj, { label: name })
+}
+
+// ─── The Room map, objects added by hand, and Fill with AI's picture ─────────
+
+/** The loaded scans the Room map draws: the selected scan, or (with none selected, or scope 'all') every scan shown. */
+function mapScans(scope: MapScope): LoadedScan[] {
+  if (scope === 'selected' && selectedScanId) {
+    const selected = loadedScans.get(selectedScanId)
+    if (selected?.loaded) return [selected]
+  }
+  return [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
+}
+
+/**
+ * What the Room map draws for each scan: its planes and objects (in its own frame), its placement in the world group
+ * when several scans are drawn (one scan is drawn in its own frame), and its floor-plan file once read.
+ */
+function mapInputs(scope: MapScope): SchematicScanInput[] {
+  const scans = mapScans(scope)
+  // Every scan drawn has its plan read, however it came to be drawn: a pick in another scan, a cleared selection that
+  // draws every scan, a scan loaded after the map opened. Each is read once, and the map is drawn again when it arrives.
+  void ensureFloorPlanFiles(scans.map((loaded) => loaded.manifest.scanId))
+  worldGroup?.updateMatrixWorld(true)
+  const fromGroup = new THREE.Matrix4().copy(worldGroup?.matrixWorld ?? new THREE.Matrix4()).invert()
+  return scans.map((loaded) => ({
+    scanId: loaded.manifest.scanId,
+    name: loaded.manifest.name || loaded.manifest.filename,
+    data: scanMapData(loaded.root),
+    ...(scans.length > 1 ? { toMap: new THREE.Matrix4().multiplyMatrices(fromGroup, loaded.root.matrixWorld).elements } : {}),
+    plan: floorPlanFiles.get(loaded.manifest.scanId)?.plan ?? null,
+  }))
+}
+
+/** Reads the floor-plan file of each of these scans for the Room map, once, and draws the map again when they arrive. */
+async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
+  const gen = worldGen
+  const wanted = scanIds.filter((scanId) => !floorPlanFiles.has(scanId))
+  if (wanted.length === 0) return
+  for (const scanId of wanted) floorPlanFiles.set(scanId, { plan: null, loading: true })
+  await Promise.all(wanted.map(async (scanId) => {
+    const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+    let plan: PlanFileData | null = null
+    if (scan) {
+      const manifest = await readFloorPlanManifest(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }))
+      if (manifest.state === 'found' && manifest.value.status === 'ok') {
+        const file = await readArtifact<unknown>(floorPlanJsonUrl(scan, manifest.value.createdAt || 'ok'), (url) => fetch(withAccessToken(url)))
+        if (file.state === 'found') plan = readFloorPlanFile(file.value)
+      }
+    }
+    if (gen === worldGen) floorPlanFiles.set(scanId, { plan, loading: false })
+  }))
+  if (gen === worldGen) mapPanel.refresh()
+}
+
+/** Selects the object a click on the map hit, as a pick in the 3D view selects it. */
+function selectMapObject(scanId: string, objectId: string): void {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded?.loaded) return
+  const found = findObjectByTargetId(loaded.root, objectId)
+  if (found && found !== loaded.root) selectEditableObject(resolveEditTarget(found))
+}
+
+/** Turns the Add object tool on or off. Measure is turned off while it is on: both take the next click. */
+function setAddToolActive(on: boolean): void {
+  addTool.setActive(on)
+  if (on && measure.active) {
+    measure.toggle()
+    document.getElementById('btn-measure')?.classList.remove('active')
+  }
+  const button = document.getElementById('btn-add-object')
+  button?.classList.toggle('active', on)
+  button?.setAttribute('aria-pressed', String(on))
+  if (on) updateHudInfo('Add object: click a scanned surface where the new object is. Esc cancels.')
+}
+
+/** A click of the Add object tool: the surface point under it, else the point on the selected (or only) scan's floor. */
+function placeObjectAt(ndx: number, ndy: number): void {
+  const hit = addTool.surfaceAt(ndx, ndy, camera, transformControls?.getHelper() ?? null)
+  const owner = hit ? scanForObject(hit.object) : null
+  let target: { scanId: string; position: Vec3 } | null = null
+  if (hit && owner?.loaded) {
+    const local = owner.root.worldToLocal(hit.point.clone())
+    target = { scanId: owner.manifest.scanId, position: { x: local.x, y: local.y, z: local.z } }
+  } else {
+    const scans = mapScans('selected')
+    const scan = scans.length === 1 ? scans[0] : undefined
+    if (scan) {
+      const floor = rayOnScanFloor(addTool.rayAt(ndx, ndy, camera), scan.root, scanMapData(scan.root).floorY ?? 0)
+      if (floor) target = { scanId: scan.manifest.scanId, position: { x: floor.x, y: floor.y, z: floor.z } }
+    }
+  }
+  if (!target) {
+    updateHudInfo('Nothing to place it on there. Click a scanned surface, or select a scan to place it on its floor.')
+    return
+  }
+  setAddToolActive(false)
+  void addUserObject(target.scanId, target.position, 'editor-3d')
+}
+
+/** A new id for an object added by hand. */
+function newObjectId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** The labels the new-object form offers: the editor's quick list (the headset's too), then the labels in this Place. */
+function newObjectSuggestions(): string[] {
+  return [...LABEL_CHOICES.filter((label) => label !== 'other'), ...labelOptions(catalogueRows().map((row) => row.catalogue))]
+}
+
+/**
+ * Adds an object by hand at a point of a scan (its frame): asks for its name, draws its marker at once and selects it,
+ * and saves a create patch (EditPatch.create: `targetId` `<scanId>:user-<uuid>`, `transform.position` in the scan
+ * frame). Replay draws it again from that patch on every load. A server that refuses it for good takes the marker back
+ * out and says why; a save that only failed stays pending and is sent again with the next save.
+ */
+async function addUserObject(scanId: string, position: Vec3, placedFrom: 'editor-3d' | 'editor-map'): Promise<void> {
+  const asked = loadedScans.get(scanId)
+  if (!asked?.loaded || !world) return
+  const gen = worldGen
+  const label = await promptObjectLabel({
+    where: `in ${asked.manifest.name || asked.manifest.filename}`,
+    suggestions: newObjectSuggestions(),
+  })
+  // The scan may have been loaded again (its full GLB after the preview) while the form was open.
+  const loaded = loadedScans.get(scanId)
+  if (!label || gen !== worldGen || !loaded?.loaded) return
+  const targetId = userObjectTargetId(scanId, newObjectId())
+  const marker = createUserObjectMarker({ targetId, scanId, label, position, placedFrom, patchId: '', createdAt: new Date().toISOString() })
+  loaded.root.add(marker)
+  adoptNewObject(loaded, marker)
+  selectEditableObject(marker)
+  const key = `create:${targetId}`
+  let failure: unknown = null
+  const saved = await editSaves.save(key, async () => {
+    try {
+      await postEditPatch({
+        scope: 'object',
+        scanId,
+        targetId,
+        label,
+        create: { kind: 'object', origin: 'user', placedFrom },
+        transform: { position: { x: position.x, y: position.y, z: position.z } },
+      })
+    } catch (error) {
+      failure = error
+      throw error
+    }
+  })
+  if (gen !== worldGen) return
+  if (saved) {
+    updateHudInfo(`Added ${label}.`)
+  } else if (isPermanentEditError(failure)) {
+    removeNewObject(loaded, marker)
+    // The refused create is not sent again, and it no longer counts as an unsaved change: the object is gone.
+    void editSaves.save(key, async () => {})
+    updateHudInfo(`The server did not take the new object: ${errorMessage(failure)}`)
+  }
+}
+
+/** True when `obj` is `root` or under it. */
+function isUnder(obj: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let node: THREE.Object3D | null = obj; node; node = node.parent) {
+    if (node === root) return true
+  }
+  return false
+}
+
+/** Puts an object added after its scan loaded where a loaded scan's objects are: a layer, its bounds, its chip, the lists, the map. */
+function adoptNewObject(loaded: LoadedScan, node: THREE.Mesh): void {
+  baseOf(node)
+  addLayerNode(loaded.layerNodes, 'mesh', node)
+  addDetectionBounds(node, node, loaded.manifest.scanId, loaded.layerNodes)
+  createLabel(chipText(node), node.getWorldPosition(new THREE.Vector3()), {
+    object: node,
+    scanId: loaded.manifest.scanId,
+    layerType: 'labels',
+    target: node,
+  })
+  editor.syncFromUserData(node)
+  applyLayerVisibility()
+  renderItemsPanel()
+  renderThingsPanel()
+  mapPanel.refresh()
+}
+
+/** Takes an object added in this session back out of the scene and of everything adoptNewObject put it in. */
+function removeNewObject(loaded: LoadedScan, node: THREE.Object3D): void {
+  if (selectedTransformTarget === node) clearSelection()
+  node.removeFromParent()
+  for (const nodes of loaded.layerNodes.values()) {
+    for (const member of [...nodes]) if (isUnder(member, node)) nodes.delete(member)
+  }
+  detectionBoundsObjects = detectionBoundsObjects.filter((obj) => !isUnder(obj, node))
+  labels = labels.filter((label) => {
+    if (label.target !== node) return true
+    label.el.remove()
+    return false
+  })
+  renderItemsPanel()
+  renderThingsPanel()
+  mapPanel.refresh()
+}
+
+/**
+ * Fill with AI's picture of an object: the crop the scanner kept with it, else a render of what was scanned around it in
+ * the 3D view. Null when there is neither.
+ */
+async function objectPicture(obj: THREE.Object3D): Promise<Blob | null> {
+  const thumbnail = obj.userData['thumbnailDataUrl']
+  if (typeof thumbnail === 'string' && thumbnail.startsWith('data:image/')) {
+    try {
+      return await (await fetch(thumbnail)).blob()
+    } catch {
+      // An unreadable data URL: a render of the object instead.
+    }
+  }
+  return renderObjectPicture(obj)
+}
+
+/**
+ * A JPEG of the 3D view framed on one object, seen from the direction the camera looks now, of what was scanned there
+ * (./object-picture.ts). The editor's own geometry is left out of the shot: every object's box, stock proxy or marker,
+ * this object's too, and the room's see-through planes and meshes, so the vision model is never shown a placeholder to
+ * describe. Null when nothing scanned is in the shot: a scan with no point cloud, splat or coloured mesh there.
+ */
+async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
+  if (!scene) return null
+  const box = new THREE.Box3().setFromObject(obj)
+  if (box.isEmpty()) return null
+  const center = box.getCenter(new THREE.Vector3())
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.15)
+  const canvas = renderer.domElement
+  const shot = new THREE.PerspectiveCamera(50, Math.max(0.1, canvas.width / Math.max(1, canvas.height)), 0.01, 500)
+  const direction = camera.getWorldDirection(new THREE.Vector3())
+  shot.position.copy(center).addScaledVector(direction, -(radius / Math.sin(THREE.MathUtils.degToRad(shot.fov / 2))) * 1.15)
+  shot.lookAt(center)
+  shot.updateMatrixWorld(true)
+  // The gizmo is not part of the object, and nothing the editor draws for the objects and the room is scanned. They are
+  // hidden for the shot only: the canvas is read in the same task as the render, before it is shown.
+  const roots = [...loadedScans.values()].filter((loaded) => loaded.loaded).map((loaded) => loaded.root)
+  const helper = transformControls?.getHelper()
+  const hidden = [...(helper ? [helper] : []), ...pictureHiddenNodes(roots)]
+  const wasVisible = hidden.map((node) => node.visible)
+  for (const node of hidden) node.visible = false
+  let dataUrl: string | null = null
+  try {
+    if (scannedInView(scene, shot, splatsAround(obj))) {
+      renderer.render(scene, shot)
+      dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+    }
+  } finally {
+    hidden.forEach((node, index) => { node.visible = wasVisible[index]! })
+  }
+  if (!dataUrl) return null
+  try {
+    return await (await fetch(dataUrl)).blob()
+  } catch {
+    return null
+  }
+}
+
+/** The splats drawn around an object: its scan's (the splat-train layer), and any splat loaded by hand. */
+function splatsAround(obj: THREE.Object3D): THREE.Object3D[] {
+  const scanId = scanForObject(obj)?.manifest.scanId
+  const own = scanId ? scanSplatLayers.get(scanId)?.loaded?.mesh : undefined
+  return [...(own ? [own] : []), ...[...loadedSplats.values()].map((splat) => splat.mesh)]
 }
 
 function thingForTarget(targetId: string) {
@@ -3825,7 +4457,18 @@ function thingForTarget(targetId: string) {
   return (world.things ?? []).find(thing => thing.thingId === observation.thingId) ?? null
 }
 
-async function postEditPatch(body: Partial<EditPatch> & { targetId: string; scope: EditPatch['scope'] }): Promise<void> {
+/**
+ * A patch body as the route takes it. `category` and `notes` take a `null` as a clear, as `label` does: the route keeps
+ * it (the server's EditPatch types widen to match).
+ */
+type PatchBody = Omit<Partial<EditPatch>, 'category' | 'notes'> & {
+  targetId: string
+  scope: EditPatch['scope']
+  category?: string | null
+  notes?: string | null
+}
+
+async function postEditPatch(body: PatchBody): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/patches`), {
@@ -3889,16 +4532,59 @@ function inventoryItems(scanId: string | null = null): InventoryItem[] {
 
   const observations = current.thingObservations ?? []
   // A relabel is a patch, so an item's user label is whatever the patches resolve
-  // to in its scan: the same answer applyStoredPatches() gives the 3D view.
+  // to in its scan: the same answer applyStoredPatches() gives the 3D view, from the
+  // same patches (each object patch under its object's own id when the scan is loaded).
   const observationIndex = buildThingObservationIndex(observations)
   const tagsByScan = new Map<string, Map<string, ResolvedThingTag>>()
   const userLabelIn = (targetScanId: string, targetId: string): string | null => {
     let tags = tagsByScan.get(targetScanId)
     if (!tags) {
-      tags = resolveThingTagsForScan(current.editPatches, current.things ?? [], observationIndex, targetScanId)
+      const scan = current.scans.find((candidate) => candidate.scanId === targetScanId)
+      const loaded = loadedScans.get(targetScanId)
+      const patches = scan ? objectPatchesForScan(scan, loaded?.loaded ? loaded.root : null) : current.editPatches
+      tags = resolveThingTagsForScan(patches, current.things ?? [], observationIndex, targetScanId)
       tagsByScan.set(targetScanId, tags)
     }
     return tags.get(targetId)?.label ?? null
+  }
+
+  /**
+   * The objects of the loaded scans, one per object node (its LOD, the node a pick and the patches name), hidden and
+   * deleted ones left out. `only` narrows them, e.g. to the objects added by hand.
+   */
+  const loadedObjectItems = (only: (node: THREE.Object3D) => boolean = () => true): InventoryItem[] => {
+    const records: InventoryItem[] = []
+    for (const [loadedScanId, loaded] of loadedScans) {
+      if (!loaded.loaded || (scanId && loadedScanId !== scanId)) continue
+      loaded.root.updateMatrixWorld(true)
+      for (const node of objectNodesOf(loaded.root)) {
+        if (!only(node) || objectHidden(node)) continue
+        const data = node.userData as Record<string, unknown>
+        // `label` can already carry a relabel from applyStoredPatches(); the scan's own label is kept under
+        // baseFields, so the row can show it under a relabel. The renderer can label an optimized proxy that no longer
+        // has a Mesh below it: it is still a real identified item (objectNodesOf follows createSemanticLabels' rule).
+        const label = typeof data['label'] === 'string' ? data['label'] : ''
+        if (!label) continue
+        const position = node.getWorldPosition(new THREE.Vector3())
+        const id = stableObjectId(node)
+        const own = baseOf(node).label ?? label
+        const relabel = userLabelIn(loadedScanId, id)
+        const origin = data['origin'] === 'user' || data['origin'] === 'scene' ? data['origin'] : undefined
+        records.push({
+          id,
+          label: own,
+          scanId: loadedScanId,
+          position: { x: position.x, y: position.y, z: position.z },
+          confidence: typeof data['confidence'] === 'number' ? data['confidence'] : null,
+          source: 'detection',
+          // An object added by hand was named by its create patch: that name is its own, not a relabel.
+          userLabel: relabel && relabel !== own ? relabel : null,
+          originTargetId: null,
+          ...(origin ? { origin } : {}),
+        })
+      }
+    }
+    return records
   }
 
   if (world.things.length > 0) {
@@ -3913,7 +4599,7 @@ function inventoryItems(scanId: string | null = null): InventoryItem[] {
       }
     }
 
-    return world.things
+    const things: InventoryItem[] = world.things
       .filter(thing => !scanId || observationsByThing.has(thing.thingId))
       .map(thing => {
         const observation = observationsByThing.get(thing.thingId)
@@ -3930,39 +4616,15 @@ function inventoryItems(scanId: string | null = null): InventoryItem[] {
           originTargetId: observation?.targetId ?? null,
         }
       })
+    // An object added by hand that no Thing claims is a row of its own: one added in the editor (the matcher reads the
+    // scans' own detections), or a tag placed with the scanner in a scan not matched yet. A tag the matcher took is
+    // its Thing's row.
+    return [...things, ...loadedObjectItems((node) => isUserObject(node) && !thingForTarget(stableObjectId(node)))]
   }
 
   // A correspondence job has not run yet. Surface the actual labelled nodes in
   // each loaded GLB rather than hiding the inventory behind that later step.
-  const records: InventoryItem[] = []
-  for (const [loadedScanId, loaded] of loadedScans) {
-    if (!loaded.loaded || (scanId && loadedScanId !== scanId)) continue
-    loaded.root.updateMatrixWorld(true)
-    loaded.root.traverse((node) => {
-      const data = node.userData as Record<string, unknown>
-      // `label` can already carry a relabel from applyStoredPatches(); `aiLabel`
-      // is what the GLB came with, so the row can show the AI label under a relabel.
-      const label = typeof data['label'] === 'string' ? data['label'] : ''
-      if (!label) return
-      // The renderer can label an optimized proxy that no longer has a Mesh
-      // below it. It is still a real identified item, so follow the same
-      // one-label-per-ancestor rule used by createSemanticLabels().
-      if (hasLabelledAncestor(node, loaded.root)) return
-      const position = node.getWorldPosition(new THREE.Vector3())
-      const id = String(data['objectId'] ?? node.uuid)
-      records.push({
-        id,
-        label: typeof data['aiLabel'] === 'string' ? data['aiLabel'] : label,
-        scanId: loadedScanId,
-        position: { x: position.x, y: position.y, z: position.z },
-        confidence: typeof data['confidence'] === 'number' ? data['confidence'] : null,
-        source: 'detection',
-        userLabel: userLabelIn(loadedScanId, id),
-        originTargetId: null,
-      })
-    })
-  }
-  return records
+  return loadedObjectItems()
 }
 
 interface OutlinerLocation {
@@ -4708,7 +5370,7 @@ function viewFacts(): ViewLayerFacts {
     withContent[type] = layerHasContent(type, content)
     if ((content.frames?.unreadable ?? 0) > 0) unreadableTypes[type] = true
   }
-  withContent.splat = scanSplatLayers.size > 0
+  withContent.splat = [...scanSplatLayers.values()].some(layer => layer.loaded)
 
   // A scan that has not finished loading is "loading", not "empty", for any layer its manifest says it carries.
   // A failed load is not loading: its scan row says what went wrong.
@@ -4725,7 +5387,8 @@ function viewFacts(): ViewLayerFacts {
     if (!entry.loaded || !entry.manifest.frameSetUrl || scanFrames.has(scanId)) continue
     for (const type of FRAME_LAYER_TYPES) pendingTypes[type] = true
   }
-  return { withContent, pendingTypes, unreadableTypes }
+  const withheldTypes: Partial<Record<LayerType, boolean>> = { splat: refusedSplatScans.size > 0 }
+  return { withContent, pendingTypes, unreadableTypes, withheldTypes }
 }
 
 // ─── Layer visibility ────────────────────────────────────────────────────────
@@ -5155,6 +5818,8 @@ function createLabel(
     scanId?: string
     layerType: LayerType
     visibilityGate?: THREE.Object3D
+    /** The object whose label the chip reads (Label3D.target). */
+    target?: THREE.Object3D
     /** Extra chip class, e.g. the amber treatment an unsure placement gets. */
     variant?: 'unsure'
     /** Native tooltip — provenance that would not fit in the chip. */
@@ -5462,26 +6127,34 @@ for (const tag of SEMANTIC_TAGS) {
   chip.dataset['tag'] = tag
   chip.addEventListener('click', () => {
     const obj = selectedTransformTarget ?? editor.selectedObject
-    if (!obj) return
-    editor.tagObject(obj, tag)
+    if (!obj || obj.userData['scope'] === 'scan-root') return
     tagGrid.querySelectorAll('.tag-chip').forEach(candidate => candidate.classList.remove('active'))
     chip.classList.add('active')
-    showInspector(obj)
-    // Dimmed until the save settles, so a tag that has not reached the server does not look kept.
+    // Dimmed until the save settles, so a tag that has not reached the server does not look kept. The patch carries
+    // the category alone: the label is not posted with it (it used to be, which froze it as a person's label).
     chip.classList.add('pending')
-    void saveSemanticEdit(obj).finally(() => chip.classList.remove('pending'))
+    void saveObjectFields(obj, { category: tag }).finally(() => chip.classList.remove('pending'))
   })
   tagGrid.appendChild(chip)
 }
 
+// "Scan's tag" puts the object's own tag back (a category clear).
+document.getElementById('edit-clear-tag')?.addEventListener('click', () => {
+  const obj = selectedTransformTarget ?? editor.selectedObject
+  if (!obj || obj.userData['scope'] === 'scan-root') return
+  void saveObjectFields(obj, { category: null }).then(() => {
+    if (obj === (selectedTransformTarget ?? editor.selectedObject)) syncEditPanel(obj, false)
+  })
+  syncEditPanel(obj, false)
+})
+
 document.getElementById('edit-save-notes')?.addEventListener('click', () => {
   const obj = selectedTransformTarget ?? editor.selectedObject
-  if (!obj) return
+  if (!obj || obj.userData['scope'] === 'scan-root') return
   const notes = (document.getElementById('edit-notes') as HTMLTextAreaElement).value
-  // A note on an untagged object is stored without a tag, so it claims no category.
-  editor.setNotes(obj, notes)
+  // A note on an untagged object is stored without a tag, so it claims no category. An emptied note is a clear.
   const gen = worldGen
-  void saveSemanticEdit(obj).then((saved) => {
+  void saveObjectFields(obj, { notes: notes.trim() ? notes : null }).then((saved) => {
     if (saved && gen === worldGen) flashButton('edit-save-notes', 'Saved')
   })
 })
@@ -5681,22 +6354,53 @@ document.getElementById('btn-livefeed')?.addEventListener('click', () => {
 document.getElementById('btn-measure')?.addEventListener('click', () => {
   const active = measure.toggle()
   document.getElementById('btn-measure')?.classList.toggle('active', active)
+  if (active) setAddToolActive(false)
   updateHudInfo(active ? 'Measure: click two points on the scan' : undefined)
 })
 
-// Hide the selected object and persist it as a visibility patch so the
-// edit survives reloads (applied by applyStoredPatches on every load).
-document.getElementById('edit-hide-object')?.addEventListener('click', () => {
-  const obj = editor.selectedObject
-  if (!obj) return
+// Area and angles (./measure-area-tool.ts), which wires its own button, panel, viewport clicks and keys.
+const areaMeasure = installAreaMeasure({
+  getScene: () => scene,
+  getCamera: () => camera,
+  getGizmo: () => transformControls,
+  scanOf: (scanId) => world?.scans.find((scan) => scan.scanId === scanId),
+  editPatches: () => world?.editPatches ?? [],
+  isUnsaved: (object) => stitch?.isUnsaved(object) ?? false,
+  testHooks: TEST_HOOKS_ENABLED,
+})
+// One viewport tool takes clicks at a time: area measuring and adding an object turn each other off.
+document.getElementById('btn-measure-area')?.addEventListener('click', () => {
+  if (areaMeasure.active) setAddToolActive(false)
+})
+
+// Add object: the next click on a scanned surface places a new object there (placeObjectAt).
+document.getElementById('btn-add-object')?.addEventListener('click', () => {
+  const on = !addTool.active
+  if (on && areaMeasure.active) document.getElementById('btn-measure-area')?.click()
+  setAddToolActive(on)
+  if (!on) updateHudInfo()
+})
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !addTool.active) return
+  setAddToolActive(false)
+  updateHudInfo()
+})
+// The Floor plan section's way to the Room map, drawn for the selected scan.
+document.getElementById('btn-floor-plan-map')?.addEventListener('click', () => mapPanel.open('selected'))
+
+/**
+ * Hide the object and persist it as a visibility patch so the edit survives reloads (applied by applyStoredPatches on
+ * every load). Delete in the Details section is the same patch: a deleted object comes back from the Hidden objects
+ * list, where Show posts `visible: true`.
+ */
+function hideObject(obj: THREE.Object3D, buttonId: string, done: string): void {
   // A whole scan's switch is its checkbox in the Scans list. A Hide patch on the scan root was never kept: every load sets
   // the root's visibility from that checkbox and the timeline, so it came back on the next redraw (F-20).
   if (obj.userData['scope'] === 'scan-root') {
-    flashButton('edit-hide-object', 'Untick the scan to hide it', 'error')
+    flashButton(buttonId, 'Untick the scan to hide it', 'error')
     return
   }
-  obj.userData['hidden'] = true
-  obj.visible = false
+  setObjectHidden(obj, true)
   const body = {
     targetId: stableObjectId(obj),
     scope: 'object' as const,
@@ -5706,10 +6410,17 @@ document.getElementById('edit-hide-object')?.addEventListener('click', () => {
   const gen = worldGen
   // One key per object for Hide and Show, so a Show pressed before this saved replaces it rather than racing it.
   void editSaves.save(visibilitySaveKey(body), () => postEditPatch(body)).then((saved) => {
-    if (saved && gen === worldGen) flashButton('edit-hide-object', 'Hidden')
+    if (saved && gen === worldGen) flashButton(buttonId, done)
   })
   clearSelection()
   applyLayerVisibility()
+  renderItemsPanel()
+  renderThingsPanel()
+}
+
+document.getElementById('edit-hide-object')?.addEventListener('click', () => {
+  const obj = editor.selectedObject
+  if (obj) hideObject(obj, 'edit-hide-object', 'Hidden')
 })
 
 function setTransformMode(mode: 'translate' | 'rotate' | 'scale'): void {
@@ -5760,6 +6471,11 @@ function connectServerEvents(): void {
         if (t === 'floor-plan' && (wj.status === 'completed' || wj.status === 'failed') && wj.scanId
           && selectedScanId === wj.scanId) {
           void refreshFloorPlanPanel(wj.scanId)
+        }
+        // The Room map reads the new plan the next time it draws that scan.
+        if (t === 'floor-plan' && wj.status === 'completed' && wj.scanId) {
+          floorPlanFiles.delete(wj.scanId)
+          if (mapPanel.isOpen) void ensureFloorPlanFiles([wj.scanId])
         }
         if ((t === 'splat-train' || t === 'splat-finish') && wj.status === 'completed' && wj.scanId) {
           const existing = scanSplatLayers.get(wj.scanId)
@@ -5898,10 +6614,137 @@ function initStitchTools(): void {
   })
 }
 
+// ─── A splat solved on this Mac (./mac-splat-panel.ts) ────────────────────────
+
+/**
+ * Draws the Mac's splat of a scan under the scan's root, in the capture's session frame, where its mesh, camera path
+ * and frames are. A root replaced by a later load takes it along (refreshSplatLayerPanel).
+ */
+function attachMacSplat(scanId: string): void {
+  const loaded = macSplats.get(scanId)
+  const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+  if (!loaded || !scan || !scene) return
+  const root = ensureScanRootInWorld(scan)
+  if (root && loaded.mesh.parent !== root) {
+    attachSparkRenderer(renderer, scene)
+    root.add(loaded.mesh)
+  }
+}
+
+async function showMacSplat(scanId: string, view: ArrayBuffer): Promise<void> {
+  if (macSplats.has(scanId)) {
+    attachMacSplat(scanId)
+    return
+  }
+  if (!world?.scans.some((scan) => scan.scanId === scanId)) return
+  let load = macSplatLoads.get(scanId)
+  if (!load) {
+    const gen = worldGen
+    const mine: Promise<void> = loadSplat({ kind: 'file', fileBytes: view.slice(0), fileName: 'mac-solve.spz' })
+      .then((loaded) => {
+        // Removed, or a Place switch, while it loaded.
+        if (gen !== worldGen || macSplatLoads.get(scanId) !== mine) return disposeSplat(loaded)
+        // The SPZ holds the capture's session frame turned half a turn about Y (SplatGeometry.spzFromARKit).
+        loaded.mesh.rotation.y = Math.PI
+        macSplats.set(scanId, loaded)
+        attachMacSplat(scanId)
+      })
+      .finally(() => {
+        if (macSplatLoads.get(scanId) === mine) macSplatLoads.delete(scanId)
+      })
+    load = mine
+    macSplatLoads.set(scanId, load)
+  }
+  await load
+}
+
+function removeMacSplat(scanId: string): void {
+  macSplatLoads.delete(scanId)
+  const loaded = macSplats.get(scanId)
+  if (loaded) disposeSplat(loaded)
+  macSplats.delete(scanId)
+}
+
+/** Mounts "On this Mac" in the Splat tools, in the macOS desktop app. */
+function mountMacSplatPanel(): void {
+  const core = tauriCore()
+  if (!core || !isMacDesktopShell()) return
+  macSplatPanel = createMacSplatPanel(document, {
+    currentScan: () => {
+      const scan = selectedScanId ? world?.scans.find((candidate) => candidate.scanId === selectedScanId) : undefined
+      if (!scan || !world) return null
+      return {
+        scanId: scan.scanId,
+        sessionId: scan.sessionId,
+        name: scan.name,
+        framesPath: `/worlds/${encodeURIComponent(world.shareSlug)}/frames/${encodeURIComponent(scan.scanId)}`,
+        ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),
+      }
+    },
+    serverFetch: (path, signal) => fetch(withAccessToken(path), { signal }),
+    showSplat: showMacSplat,
+    setSplatVisible: (scanId, visible) => {
+      const loaded = macSplats.get(scanId)
+      if (loaded) loaded.mesh.visible = visible
+    },
+    removeSplat: removeMacSplat,
+  }, core)
+}
+
+// ─── A splat made on this phone ──────────────────────────────────────────────
+
+/** The splat the iOS app made, alone: no world, grid or server, with a bar to go back or share it (./solved-splat.ts). */
+async function showSolvedSplat(id: string): Promise<void> {
+  document.body.classList.add('solved-splat')
+  const status = document.getElementById('solved-splat-status')!
+  const share = document.getElementById('solved-splat-share') as HTMLButtonElement
+  document.getElementById('solved-splat-bar')!.hidden = false
+  initWorldScene()
+  // The editor's grid and axes sit at the AR session's origin, which is where the phone started, not the floor.
+  if (groundGrid) groundGrid.visible = false
+  const axes = scene!.getObjectByName('World axes')
+  if (axes) axes.visible = false
+  onResize()
+  showLoading(true, 'Loading splat…')
+  try {
+    const plugin = scanARPlugin()
+    const splat = await findSolvedSplat(plugin, id)
+    const loaded = await loadSplat({ kind: 'file', ...(await readSolvedSplat(splat)) })
+    attachSparkRenderer(renderer, scene!)
+    scene!.add(loaded.mesh)
+    loadedSplats.set(loaded.id, loaded)
+    const view = solvedSplatCamera(splat)
+    camera.position.set(...view.position)
+    controls.target.set(...view.target)
+    controls.update()
+    status.textContent = solvedSplatSummary(splat)
+    if (plugin?.shareSplat) {
+      share.hidden = false
+      share.addEventListener('click', () => {
+        plugin.shareSplat?.({ id }).catch((error: unknown) => {
+          status.textContent = errorMessage(error)
+        })
+      })
+    }
+  } catch (error) {
+    console.error('[viewer] solved splat:', error)
+    status.textContent = `Could not show the splat: ${errorMessage(error)}`
+  } finally {
+    showLoading(false)
+  }
+}
+
 // ─── Boot ────────────────────────────────────────────────────────────────────
+
+const solvedSplatId = solvedSplatIdFrom(location.search)
 
 initRenderer()
 initStitchTools()
 startRenderLoop()
-void loadWorldProject()
-connectServerEvents()
+mountMacSplatPanel()
+if (solvedSplatId) {
+  void showSolvedSplat(solvedSplatId)
+} else {
+  void loadWorldProject()
+  connectServerEvents()
+}

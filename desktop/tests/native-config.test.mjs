@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { RESOURCE_BUNDLES, SOLVER, xcodebuildArguments } from '../../scripts/native/build-splat-solver.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(await readFile(path.join(here, '../src-tauri/tauri.conf.json'), 'utf8'));
@@ -64,7 +65,7 @@ const mainRs = await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8
 test('the Rust crates are pinned to published versions, tauri-build to the one Cargo.lock holds', async () => {
   const lock = await readFile(path.join(here, '../src-tauri/Cargo.lock'), 'utf8');
   const locked = (name) => lock.match(new RegExp(`name = "${name}"\r?\nversion = "([^"]+)"`))?.[1];
-  for (const name of ['tauri', 'tauri-build', 'tauri-plugin-deep-link', 'tauri-plugin-opener', 'tauri-plugin-single-instance']) {
+  for (const name of ['tauri', 'tauri-build', 'tauri-plugin-deep-link', 'tauri-plugin-opener', 'tauri-plugin-single-instance', 'serde', 'libc', 'rfd']) {
     const pinned = cargoToml.match(new RegExp(`^${name} = (?:\{ version = )?"=([^"]+)"`, 'm'))?.[1];
     assert.ok(pinned, `${name} is pinned with =`);
     assert.equal(locked(name), pinned, `${name}: Cargo.toml and Cargo.lock agree`);
@@ -81,4 +82,48 @@ test('sign-in comes back through the desktop app scheme, and the app opens only 
   assert.ok(capabilities.permissions.includes('deep-link:default'));
   const singleInstance = mainRs.indexOf('tauri_plugin_single_instance::init');
   assert.ok(singleInstance > 0 && singleInstance < mainRs.indexOf('tauri_plugin_deep_link::init'), 'single-instance is registered first');
+});
+
+// ── "Solve on this Mac" (macOS only) ──
+
+const mac = JSON.parse(await readFile(path.join(here, '../src-tauri/tauri.macos.conf.json'), 'utf8'));
+const solve = JSON.parse(await readFile(path.join(here, '../src-tauri/capabilities/splat-solve.json'), 'utf8'));
+const buildRs = await readFile(path.join(here, '../src-tauri/build.rs'), 'utf8');
+const solveRs = await readFile(path.join(here, '../src-tauri/src/splat_solve.rs'), 'utf8');
+
+test('the macOS app builds its splat solver and carries it with the two resource bundles it loads', () => {
+  assert.equal(mac.build.beforeBuildCommand, 'node ../scripts/native/build-web.mjs desktop && node ../scripts/native/build-splat-solver.mjs');
+  const files = mac.bundle.macOS.files;
+  assert.deepEqual(files, {
+    [`MacOS/${SOLVER}`]: `binaries/${SOLVER}`,
+    ...Object.fromEntries(RESOURCE_BUNDLES.map((name) => [`Resources/${name}`, `binaries/${name}`])),
+  });
+  assert.equal(mac.bundle.macOS.signingIdentity, undefined, 'the ad-hoc signing of tauri.conf.json stands');
+  assert.ok(xcodebuildArguments().includes('-onlyUsePackageVersionsFromResolvedFile'), 'the pinned packages');
+  assert.ok(xcodebuildArguments().includes('CLANG_ENABLE_CODE_COVERAGE=NO'), 'not an instrumented build');
+  // Windows and Linux builds read tauri.conf.json alone.
+  assert.equal(config.bundle.externalBin, undefined);
+  assert.equal(config.bundle.resources, undefined);
+  assert.deepEqual(config.app.security.capabilities, ['default']);
+});
+
+test('only the macOS window may call the splat commands, and it may call nothing else new', async () => {
+  assert.deepEqual(mac.app.security.capabilities, ['default', 'splat-solve']);
+  assert.deepEqual(solve.platforms, ['macOS']);
+  assert.deepEqual(solve.windows, ['main']);
+  assert.equal(solve.remote, undefined, 'the app\'s own pages only');
+  const commands = [...buildRs.matchAll(/"(splat_solve_[a-z]+)"/g)].map((m) => m[1]);
+  assert.equal(commands.length, 8);
+  assert.deepEqual(solve.permissions, commands.map((name) => `allow-${name.replaceAll('_', '-')}`));
+  const handled = solveRs.slice(solveRs.indexOf('generate_handler!['), solveRs.indexOf('])', solveRs.indexOf('generate_handler![')));
+  assert.deepEqual([...handled.matchAll(/\b(splat_solve_[a-z]+)/g)].map((m) => m[1]).sort(), [...commands].sort());
+  assert.deepEqual(capabilities.permissions.filter((p) => JSON.stringify(p).includes('splat')), [], 'nothing added to the default');
+  assert.doesNotMatch(cargoToml, /tauri-plugin-(shell|fs|dialog|process)/, 'no general file, process or dialog access for the page');
+});
+
+test('the commands are macOS only, and start only the bundled solver', () => {
+  assert.match(mainRs, /#\[cfg\(target_os = "macos"\)\]\nmod splat_solve;/);
+  assert.equal(solveRs.match(/Command::new\(/g).length, 2, 'the check and the solve');
+  assert.equal(solveRs.match(/Command::new\(path\)/g).length, 2, 'both run solver_path()\'s program');
+  assert.match(cargoToml, /\[target\.'cfg\(target_os = "macos"\)'\.dependencies\]\nlibc = "=[^"]+"\nrfd =/);
 });

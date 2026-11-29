@@ -277,6 +277,71 @@ The `.lingbot.glb` carries the reconstruction's point count + session id in
 the asset.extras `lingbotMap` block, so a re-loaded scene can re-attach
 provenance without re-fetching the manifest.
 
+## LAS download
+
+`GET /scans/<scan>.glb/point-cloud.las?source=lingbot-map|live` answers with a
+LAS 1.2 file of one of the scan's stored clouds (`lingbot-map` when no source is
+named). It is made on request by `server/point_cloud_las.ts`, with no library,
+and nothing is stored. It is under `/scans`, so the session guard covers it as it
+covers the scan itself, and the answer is not cached
+(`tests/unit/server/point_cloud_las_server.test.ts`). In the editor, the Layers
+tab's LingBot-Map section offers **Download LAS** once a reconstruction has loaded
+and **Download live-scan LAS** for a scan whose upload recorded points
+(`tests/unit/server/point_cloud_las_links.test.ts`,
+`tests/mock-point-cloud-las.spec.ts`).
+
+**The files are estimates, not a survey.** Each one says so, and says what its
+numbers are, in a variable length record (user id `companion-scan`, record 1,
+described `estimated, not surveyed`) holding a `PointCloudLasProvenance` as JSON
+(`src/world/manifests.ts`): the scan id, `scaleKind`, `units`, `metric`, the
+frame and axes, where the colour came from, and the point count. The header names
+the system identifier (`LingBot-Map estimate` or `AR tracking estimate`) and the
+generating software (`Companion Scan LAS export`). Read the record: LAS has no
+unit field, and the files carry no coordinate reference system.
+
+| `source` | Points | Colour |
+|----------|--------|--------|
+| `lingbot-map` | The session's `lingbot-map.point-cloud.ply`. A cloud the run judged degenerate is a 409, as on the PLY route. | The photographs', where the PLY has it. |
+| `live` | The cloud the phone accumulated while scanning: the `point-cloud` node of the scan's GLB, through its transform. A GLB built from a COLMAP solve has none (404). | The scanner's blue-to-red ramp by height, not camera colour. |
+
+**Units and axes** (`tests/unit/server/point_cloud_las.test.ts`):
+
+- A LingBot-Map cloud is fitted to the capture's AR poses first, with the floor
+  plan's own fit and unit rule (`fitCloudToSession`, `floorPlanScaleKind`).
+- `units` is `m` (and `metric` is true) only when the runtime that measured the
+  capture is metric by contract: a calibration's `scaleKind`, or, for an
+  uncalibrated scan, the weakest of its keyframes' stamps. `m-estimated`
+  (8th Wall absolute scale) and `session` are recorded as not metric.
+- A cloud in the AR session frame is turned from Y up to the Z up LAS readers
+  expect: `X = x`, `Y = -z`, `Z = y`. These are the floor plan DXF's X and Y.
+  The origin is where AR tracking started; nothing is moved into the Place's
+  frame or geo-referenced.
+- A LingBot-Map cloud that cannot be fitted (no AR poses, as in a photo or video
+  ingest) is written as stored: `units: "cloud"`, `metric: false`, no axis known
+  to be up, and `alignmentSkippedReason` saying why.
+
+**A live cloud may not be one frame.** The scanner keeps the points of every
+stretch of tracking in one cloud, and after an interruption the runtime may have
+moved its origin. A `live` file repeats the sidecar's `frameShifts` and
+`mixedEpochs`, each only when recorded. It adds a `frameNote` warning that the
+points may not share one frame when the sidecar says they are mixed, or records an
+interruption without saying whether they are
+(`tests/unit/server/point_cloud_las.test.ts`). `units` and `metric` describe the
+unit only, not whether the parts of the cloud agree.
+
+The stored step is a thousandth of one coordinate unit (1 mm only when the file
+is in metres). It is finer for a cloud under one unit across, and coarser when the
+integers would not otherwise fit in 32 bits (`tests/unit/server/las.test.ts`). It
+is the file's resolution, not the cloud's accuracy. Points with a coordinate that
+is not finite are left out and counted in `droppedPoints`.
+
+**Limits.** A `live` request is a 422 when the GLB's cloud declares more than
+1,000,000 points, four times the scanner's own cap, or its accessors declare more
+than 32,000,000 numbers in all (`tests/unit/server/point_cloud_las.test.ts`).
+A file is built whole, in memory, on the server's event loop
+(`server/point_cloud_las.ts`): other requests wait while it is built, which grows
+with the point count, and downloads made at once add up in memory.
+
 ## Skipping / error contract
 
 The Python worker is intentionally graceful: every run writes

@@ -264,6 +264,8 @@ export default defineConfig({
         scanner: path.resolve(process.cwd(), 'scanner.html'),
         viewer: path.resolve(process.cwd(), 'viewer.html'),
         webxr: path.resolve(process.cwd(), 'webxr.html'),
+        // The headset's entry: /webxr.html's probe, a camera prompt answered before the session, then scene mode.
+        quest: path.resolve(process.cwd(), 'quest.html'),
         locar: path.resolve(process.cwd(), 'locar.html'),
         locarViewer: path.resolve(process.cwd(), 'locar-viewer.html'),
         xrWorld: path.resolve(process.cwd(), 'xr-world.html'),

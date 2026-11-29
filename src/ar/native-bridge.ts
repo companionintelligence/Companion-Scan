@@ -7,6 +7,7 @@
  * browser (or a shell without the plugin) reports "no native layer" rather than failing.
  */
 import { isNativeShell } from '../shared/api-base.ts'
+import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 
 export interface NativeListenerHandle {
   remove(): Promise<void>
@@ -33,6 +34,46 @@ export interface NativeARCapabilities {
    * and the page's choice of runtime does not read it.
    */
   installable?: boolean
+  /** True when the native layer sends `planes` events (the Android plugin: ARCore's planes). Absent on iOS, which sends none. */
+  planes?: boolean
+  /**
+   * True when captureFrame() resizes and encodes to the `maxLongEdge` and `jpegQuality` it is given, and says the
+   * frame's lens, exposure and motion blur (the iOS plugin). Absent on Android, which ignores them.
+   */
+  keyframeJpeg?: boolean
+  /**
+   * True when this phone can capture and train a Gaussian splat on itself (openSplatSolve): the iOS app on an A14 chip or
+   * newer. Absent on Android.
+   */
+  splatSolve?: boolean
+}
+
+/**
+ * A splat the iOS app made on this phone (mobile/ios/SplatKit, SplatRecord), as ScanAR.listSplats() returns it. The files
+ * stay on the phone; load them with Capacitor.convertFileSrc. The paths can change when iOS moves the app's container, so
+ * ask again rather than keeping them.
+ */
+export interface NativeSplat {
+  /** One folder name under Documents/splats, for example "splat-20261129-081500". */
+  id: string
+  /** ISO 8601. */
+  createdAt: string
+  /** The splats as SPZ, Y up: what the editor loads. */
+  spzPath: string
+  /** The splats as a standard 3DGS PLY in the usual 3DGS axes (Y down). */
+  plyPath: string
+  /** Rows in the files, background splats included. */
+  gaussianCount: number
+  backgroundSplatCount: number
+  frameCount: number
+  iterations: number
+  durationSeconds: number
+  /** Bytes the splat's files take on the phone. */
+  sizeBytes: number
+  /** The foreground's centre and radius, and a position that saw it, in the SPZ's coordinates (metres, Y up). */
+  center: number[]
+  radius: number
+  viewFrom?: number[]
 }
 
 /** A rectangle in CSS pixels, relative to the WebView. */
@@ -90,6 +131,24 @@ export interface NativeFrame {
   /** Perspective projection for the overlay rect, 16 numbers, column-major. */
   projection: number[]
   depth?: NativeDepthPayload
+  // The rest is the iOS plugin's alone (`capabilities().keyframeJpeg`). Read it through ./native-codec.ts.
+  /** The camera image's size before any resize, in display orientation. */
+  sourceWidth?: number
+  sourceHeight?: number
+  /** The camera's pinhole in the pixels of this JPEG, from ARKit's `camera.intrinsics`, which refocusing moves. */
+  intrinsics?: { fx: number; fy: number; cx: number; cy: number }
+  exposure?: KeyframeExposure
+  /** The motion blur estimated from the camera's motion over the exposure, in pixels of this JPEG. Absent without a motion to estimate it from. */
+  motionBlurPx?: number
+}
+
+/** What captureFrame() is asked for. */
+export interface NativeCaptureOptions {
+  depth: boolean
+  /** Resize so the JPEG's long edge is at most this, in pixels. Only a plugin whose capabilities say `keyframeJpeg`. */
+  maxLongEdge?: number
+  /** JPEG quality, 0 to 1, with `maxLongEdge`. */
+  jpegQuality?: number
 }
 
 export interface NativePoseEvent {
@@ -137,6 +196,35 @@ export interface NativeHitsEvent {
 }
 
 /**
+ * One plane ARCore tracks, in the session's world frame (the frame of the pose events): the scan frame.
+ */
+export interface NativePlane {
+  /** Stable for the plane's life in the session ("arplane-<n>"). */
+  id: string
+  /** ARCore's Plane.Type name: HORIZONTAL_UPWARD_FACING, HORIZONTAL_DOWNWARD_FACING or VERTICAL. */
+  type: string
+  /** The plane's centre (Plane.getCenterPose()), metres, x, y, z. */
+  position: number[]
+  /** Its rotation, x, y, z, w. Local +Y is the plane's normal, and +X and +Z span its extent. */
+  rotation: number[]
+  /** The outline (Plane.getPolygon()), flat as x, z, x, z, ... in the plane's local x, z, metres. */
+  polygon: number[]
+}
+
+/**
+ * The planes ARCore tracks now (tracked and not merged into another), sent at most once a second and only when one changed.
+ * A plane that stops being tracked is left out without a word; one that another plane took over is named in `subsumed`,
+ * once, so the page can drop it: its area is the other plane's now. Android only (`capabilities().planes`).
+ */
+export interface NativePlanesEvent {
+  /** Seconds on the native layer's monotonic clock, as the pose events'. */
+  timestamp: number
+  planes: NativePlane[]
+  /** Ids of planes merged into another since the last event. */
+  subsumed?: string[]
+}
+
+/**
  * A change of tracking state that is not a pose: the session has stopped giving poses (ARKit interrupted, ARCore paused with the
  * app), which is the one thing a pose event cannot say. It carries no `timestamp`, so the page dates it by the last pose it saw.
  * Every other state arrives inside the next pose event's `tracking`.
@@ -164,7 +252,7 @@ export interface ScanARPlugin {
   capabilities(): Promise<NativeARCapabilities>
   start(options: { depth: boolean; hitGrid: number; worldMap?: string }): Promise<NativeStartResult>
   stop(): Promise<void>
-  captureFrame(options: { depth: boolean }): Promise<NativeFrame>
+  captureFrame(options: NativeCaptureOptions): Promise<NativeFrame>
   /** A single hit test at normalised (0..1) coordinates of the overlay rect. */
   hitTest(options: { x: number; y: number }): Promise<NativeHitSample>
   /**
@@ -191,13 +279,32 @@ export interface ScanARPlugin {
   openGeoView?(options: { places: Array<{ name: string; lat: number; lng: number }> }): Promise<{ shown: number }>
   /** Closes the geo view if it is open. iOS only, like openGeoView. */
   closeGeoView?(): Promise<void>
+  /**
+   * Opens the full-screen splat solve: guided capture and 3D Gaussian splat training on this phone (mobile/ios/SplatKit).
+   * iOS only (capabilities().splatSolve), and refused while a scan session or the geo view runs, because ARKit runs one
+   * session at a time. Resolves once it is shown; `splatSolveClosed` says when it closes.
+   */
+  openSplatSolve?(): Promise<void>
+  /** Closes the splat solve if it is open; a solve it was running keeps its captured frames. iOS only. */
+  closeSplatSolve?(): Promise<void>
+  /** The splats on this phone, newest first. iOS only. */
+  listSplats?(): Promise<{ splats: NativeSplat[] }>
+  /** Opens the system share sheet with one splat's PLY and SPZ. iOS only. */
+  shareSplat?(options: { id: string }): Promise<void>
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'tracking', listener: (e: NativeTrackingEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'error', listener: (e: NativeErrorEvent) => void): Promise<NativeListenerHandle>
+  /** ARCore's planes. Android only: listened to when `capabilities().planes` says the plugin sends them. */
+  addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>
   /** The geo view closed, by its Close button or by closeGeoView. iOS only, like openGeoView. */
   addListener(event: 'geoViewClosed', listener: () => void): Promise<NativeListenerHandle>
+  /**
+   * The splat solve closed. `splatId` is the splat to show, when the person made or picked one. iOS only. Kept until a
+   * listener takes it, so a reload of the page during a long solve does not lose it.
+   */
+  addListener(event: 'splatSolveClosed', listener: (e: { splatId?: string }) => void): Promise<NativeListenerHandle>
 }
 
 /** The ScanAR plugin, or null outside the native shell or when the shell has not registered it. */

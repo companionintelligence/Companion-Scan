@@ -1,0 +1,162 @@
+/**
+ * WP-2B: the WebXR scanner in scene mode (`?xrscene=on`, what /quest.html opens) on iwer's emulated Quest 3 with a room.
+ *
+ * `?mockscene=room` gives the emulator the room src/test/webxr-emulation.ts builds (a floor, a ceiling, four walls as
+ * planes, a couch and a table as labelled meshes), as iwer's own XRPlane and XRMesh objects in each frame: iwer fills
+ * `detectedPlanes` and `detectedMeshes` only from a synthetic environment, and this repo has no `@iwer/sem`. The session
+ * must ask for the room and require nothing, the provider must read it (the panel counts it), and the panel's Add tag
+ * must place a label where a controller's ray meets the floor. The panel's Export must export a sparse scan without
+ * the page's low-quality confirm(), which nobody in the headset can see or answer. The panel's state is on
+ * `window.__xrSessionPanel` under `?mock=`.
+ *
+ * Run: npx playwright test --project=chromium-mock mock-webxr-scene
+ */
+import { test, expect, type Page } from '@playwright/test'
+import { dismissPlacePicker } from './support/start-scan'
+
+type Vec3 = { x: number; y: number; z: number }
+interface PanelHook {
+  placed: boolean
+  state: {
+    mode: string
+    status?: string
+    scene?: { planes: number; meshes: number; volumes: number; roomSetup: string }
+    tag?: { label: string; aim: string | null }
+  }
+  buttons: Array<{ action: string; label: string; enabled?: boolean; world: Vec3 | null }>
+  pressed: string[]
+  tags: Array<{ worldPos: Vec3; label: string; sceneObjectId?: string }>
+  aim: Vec3 | null
+}
+
+/** Where the controller is held: right hand, a little below the eyes. */
+const HAND: Vec3 = { x: 0.15, y: 1.3, z: 0 }
+
+/** The quaternion that turns -Z, the way a controller points, towards `d`. */
+function aimAt(d: Vec3): { x: number; y: number; z: number; w: number } {
+  const len = Math.hypot(d.x, d.y, d.z)
+  const b = { x: d.x / len, y: d.y / len, z: d.z / len }
+  const q = { x: b.y, y: -b.x, z: 0, w: 1 - b.z }
+  const n = Math.hypot(q.x, q.y, q.z, q.w)
+  return { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n }
+}
+
+async function panel(page: Page): Promise<PanelHook | null> {
+  return page.evaluate(() => (window as never as { __xrSessionPanel?: PanelHook }).__xrSessionPanel ?? null)
+}
+
+/** Holds the right controller at HAND, pointing at `target`. */
+async function point(page: Page, target: Vec3): Promise<void> {
+  const q = aimAt({ x: target.x - HAND.x, y: target.y - HAND.y, z: target.z - HAND.z })
+  await page.evaluate(({ origin, q }) => {
+    const device = (window as never as { __iwerDevice: any }).__iwerDevice
+    device.primaryInputMode = 'controller'
+    device.controllers.right.position.set(origin.x, origin.y, origin.z)
+    device.controllers.right.quaternion.set(q.x, q.y, q.z, q.w)
+  }, { origin: HAND, q })
+}
+
+/** Pulls and lets go of the right trigger: one `select`. */
+async function pull(page: Page): Promise<void> {
+  await page.evaluate(() => (window as never as { __iwerDevice: any }).__iwerDevice.controllers.right.updateButtonValue('trigger', 1))
+  await page.waitForTimeout(300)
+  await page.evaluate(() => (window as never as { __iwerDevice: any }).__iwerDevice.controllers.right.updateButtonValue('trigger', 0))
+  await page.waitForTimeout(300)
+}
+
+async function pressButton(page: Page, action: string): Promise<void> {
+  const target = (await panel(page))?.buttons.find((b) => b.action === action)?.world
+  expect(target, `the panel has a ${action} button with a place in the room`).toBeTruthy()
+  await point(page, target!)
+  await page.waitForTimeout(200)
+  await pull(page)
+}
+
+test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
+  test.setTimeout(120_000)
+
+  test('the session asks for the room, the panel counts it, and Add tag places a label where the ray meets the floor', async ({ page }) => {
+    const lines: string[] = []
+    page.on('console', (message) => lines.push(message.text()))
+    await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room')
+    await expect.poll(() => page.evaluate(() => !!(window as never as { __iwerDevice?: unknown }).__iwerDevice), { timeout: 15_000 }).toBeTruthy()
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.click('#start-ar-btn')
+    await dismissPlacePicker(page)
+
+    // One line says what was asked for and what the emulated Quest granted: the room, and nothing required.
+    await expect.poll(() => lines.find((line) => line.startsWith('[webxr] session:')) ?? '', { timeout: 30_000 }).toContain('mode scene')
+    const session = lines.find((line) => line.startsWith('[webxr] session:'))!
+    expect(session).toContain('asked required [] optional [local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay]')
+    expect(session).toMatch(/granted \[[^\]]*plane-detection[^\]]*\]/)
+    expect(session).toMatch(/granted \[[^\]]*mesh-detection[^\]]*\]/)
+
+    // The panel counts the emulated room: six planes, the two meshes, and both meshes as objects. iwer has no room setup,
+    // so Set up room is not offered; Export is, dim while the scan has nothing to export.
+    await expect.poll(async () => (await panel(page))?.state.scene?.planes ?? 0, { timeout: 30_000 }).toBe(6)
+    await expect.poll(async () => (await panel(page))?.state.scene).toEqual({ planes: 6, meshes: 2, volumes: 2, roomSetup: 'none' })
+    expect(lines.some((line) => line.startsWith('[webxr] scene label "couch" → sofa'))).toBe(true)
+    const actions = (await panel(page))!.buttons.map((b) => b.action)
+    expect(actions).toEqual(['export', 'add-tag', 'toggle-scan', 'capture'])
+    expect((await panel(page))!.buttons.find((b) => b.action === 'export')).toMatchObject({ enabled: false })
+
+    // Add tag, one step along the short list, then the floor 1.5 m ahead.
+    await pressButton(page, 'add-tag')
+    await expect.poll(async () => (await panel(page))?.state.mode).toBe('tag')
+    const first = (await panel(page))!.state.tag!.label
+    await pressButton(page, 'tag-next')
+    await expect.poll(async () => (await panel(page))?.state.tag?.label).not.toBe(first)
+    const label = (await panel(page))!.state.tag!.label
+    await point(page, { x: 0.15, y: 0, z: -1.5 })
+    await expect.poll(async () => (await panel(page))?.state.tag?.aim, { timeout: 10_000 }).toBe('floor')
+    await pull(page)
+    await expect.poll(async () => (await panel(page))?.tags.length ?? 0).toBe(1)
+    const tag = (await panel(page))!.tags[0]!
+    expect(tag.label).toBe(label)
+    expect(tag.sceneObjectId).toMatch(/^plane-/)
+    expect(Math.abs(tag.worldPos.z + 1.5)).toBeLessThan(0.05)
+
+    // Done, and a trigger at the floor no longer tags.
+    await pressButton(page, 'tag-done')
+    await expect.poll(async () => (await panel(page))?.state.mode).toBe('scan')
+    await point(page, { x: 0.15, y: 0, z: -1.5 })
+    await page.waitForTimeout(200)
+    await pull(page)
+    expect((await panel(page))!.tags.length).toBe(1)
+  })
+})
+
+test.describe('WebXR scene mode: Export from the headset panel', () => {
+  test.setTimeout(120_000)
+  // The upload is answered here, and a service worker would send it past the route (see mock-export-outcome.spec.ts).
+  test.use({ serviceWorkers: 'block' })
+
+  test('a sparse scan is exported without a confirm() the headset cannot show, and the panel says it is sparse (review C3)', async ({ page }) => {
+    const dialogs: string[] = []
+    page.on('dialog', (dialog) => {
+      dialogs.push(`${dialog.type()}: ${dialog.message()}`)
+      void dialog.dismiss()
+    })
+    await page.route('**/upload-scan', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-headset.glb' }),
+    }))
+    await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room')
+    await expect.poll(() => page.evaluate(() => !!(window as never as { __iwerDevice?: unknown }).__iwerDevice), { timeout: 15_000 }).toBeTruthy()
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.click('#start-ar-btn')
+    await dismissPlacePicker(page)
+
+    // The room's couch and table are the scan's first objects, so the panel's Export comes on. Seconds in, the scan is
+    // sparse, and the page's own Export would ask "Export anyway?" first: a question nobody in the headset can see.
+    await expect.poll(async () => (await panel(page))?.buttons.find((b) => b.action === 'export')?.enabled, { timeout: 30_000 }).toBe(true)
+    await expect(page.locator('#verdict-chip')).toHaveText('Sparse', { timeout: 10_000 })
+    await pressButton(page, 'export')
+
+    await expect.poll(async () => (await panel(page))?.state.status ?? '', {
+      timeout: 45_000,
+      message: 'the export ran, and the line the panel shows says the scan is sparse',
+    }).toContain('Exported, but scan quality is low')
+    expect(dialogs, 'no dialog was raised').toEqual([])
+    expect((await panel(page))!.pressed).toContain('export')
+  })
+})

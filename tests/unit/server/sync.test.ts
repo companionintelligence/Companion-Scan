@@ -206,8 +206,25 @@ test('prompt.ts: root and src/inference/ copies match past their header comments
     stripHeader(inference),
     stripHeader(root),
     'prompt.ts and src/inference/prompt.ts have drifted — every export ' +
-      '(CORE_LABELS, SPATIAL_DETECTION_PROMPT, RawDetection, parseDetections, ' +
-      'normalizeDetections, and their private helpers) must stay identical ' +
-      'between the two copies; only the header doc-comment may differ.',
+      '(CORE_LABELS, SPATIAL_DETECTION_PROMPT, DESCRIBE_PROMPT, describePrompt, cleanLabelHint, RawObjectFacts, ' +
+      'RawDetection, parseDetections, normalizeDetections, parseDescription, and their private helpers) must stay ' +
+      'identical between the two copies; only the header doc-comment may differ.',
   )
+})
+
+test('prompt.ts: an /infer reply with attributes survives the client\'s second pass unchanged', async () => {
+  // The browser client runs normalizeDetections again on the array /infer returns (src/inference/server.ts), so an
+  // attribute the server copy keeps and the client copy dropped would never reach the scanner.
+  const server = await import('../../../server/prompt.ts')
+  const client = await import('../../../src/inference/prompt.ts')
+  const reply = server.parseDetections(JSON.stringify([
+    { label: 'sofa', bbox: [0.1, 0.2, 0.6, 0.7], confidence: 0.9, description: 'grey sofa', attributes: { name: 'grey sofa', colors: ['grey'], mass: '45 kg' } },
+    { label: 'lamp', bbox: [0.7, 0.1, 0.8, 0.5], confidence: 0.8, description: 'lamp' },
+  ]))
+  const again = client.normalizeDetections(JSON.parse(JSON.stringify(reply)))
+  assertEquals(again, reply)
+  assertEquals(again[0]?.attributes, { name: 'grey sofa', colors: ['grey'], mass: '45 kg' })
+  // A describe reply (one object, bbox [0, 0, 1, 1]) also survives it while its confidence is at the client's floor.
+  const described = server.parseDescription(JSON.stringify({ label: 'chair', confidence: 0.5, name: 'black chair' }))!
+  assertEquals(client.normalizeDetections([JSON.parse(JSON.stringify(described))]), [described])
 })

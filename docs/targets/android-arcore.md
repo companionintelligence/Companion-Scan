@@ -31,6 +31,18 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   (`captureFrame`), exact hit tests (`hitTest`), pose, feature-point and hit-grid events, and
   optional depth from the ARCore depth API. It has one origin anchor (`setOriginAnchor`,
   `getOriginAnchor`) that the page never calls.
+- **Planes.** ARCore's plane finding (horizontal and vertical) also feeds the scan's room
+  structure. `ScanARRenderer` sends a `planes` event at most once a second, and only after a plane
+  was added or changed (`ScanARPlanes`): every tracked plane that no other plane has taken over,
+  with an `arplane-<n>` id, its `Plane.Type`, its centre pose and its outline (at most 64
+  vertices), and the ids of planes merged into another since the last event. `capabilities()`
+  says `planes: true`, and the provider listens only then (the iOS plugin sends none). The web side
+  (`src/ar/native-scene.ts`) tags them by type and height (a vertical plane is a wall, a downward
+  one the ceiling, an upward one within 15 cm of the lowest the floor, any other upward one a raised
+  surface with no tag) and offers them as the provider's `sceneGraph`, the `sceneGraph` of the
+  scan's upload. Planes alone cannot see the object itself, so a detection is placed on them only
+  when ARCore's hit test and feature points miss it (`src/spatial/resolver.ts`). Not run on a device
+  ([Checklist E row 14](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app)).
 - Pausing the app stops the GL loop and pauses the ARCore session, which releases the camera.
   Resuming lets the next frame resume it.
 - The shell is portrait only, HTTPS only (no cleartext, no mixed content), and left out of Android
@@ -134,7 +146,9 @@ From [mobile/README.md](../../mobile/README.md#not-done) and [Not done yet](READ
   store build.
 - The ARCore disclosure has had no legal review and has not been seen on a device. Whether to show
   it before the first AR session is the owner's call.
-- The keyframe upload does not send the depth map yet (`FrameObservation.depthUrl`).
+- The keyframe upload sends ARCore depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
+  default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)), marked `unverified`
+  for registration. Not run on a device, and nothing reads the stored depth yet (`FrameObservation.depthUrl`).
 - A saved origin is not restored in a later session: the origin file is written, and nothing
   reads it back.
 - WebXR comes last in the fallback order, and the Android WebView has no WebXR AR

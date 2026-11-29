@@ -5,6 +5,12 @@
  * the wearer walks and turns, and a squeeze brings it back in front. It shows the scanner's own status and buttons that
  * press the scanner's own controls (./xr-session-panel.ts). Its canvas is PANEL_PX pixels and its card PANEL_SIZE_M
  * metres; a button is a rectangle in canvas pixels, and a ray finds one through the card's (u, v).
+ *
+ * With a scene (the room the headset knows, ./xr-scene.ts) or an Export button on the page, a second, lower row of
+ * buttons goes above the scan's two: Set up room, Export and Add tag, as far as each applies, and the card counts the
+ * room's planes, meshes and objects and says whether the camera is recording. Add tag puts the card in `tag` mode: it
+ * names the label a press will place, which Previous and Next cycle through the headset editor's short list, and a
+ * trigger or a pinch aimed at the room (not at the card) places it.
  */
 import type { Pose } from './provider.ts'
 import { rotateVector } from './xr-camera-model.ts'
@@ -17,7 +23,17 @@ export const PANEL_PX = { width: 880, height: 600 } as const
 export const PANEL_DISTANCE_M = 0.75
 export const PANEL_DROP_M = 0.2
 
-export type PanelAction = 'toggle-scan' | 'capture' | 'consent-allow' | 'consent-decline'
+export type PanelAction =
+  | 'toggle-scan'
+  | 'capture'
+  | 'consent-allow'
+  | 'consent-decline'
+  | 'room-setup'
+  | 'export'
+  | 'add-tag'
+  | 'tag-prev'
+  | 'tag-next'
+  | 'tag-done'
 
 export interface PanelButton {
   action: PanelAction
@@ -27,12 +43,32 @@ export interface PanelButton {
   y: number
   w: number
   h: number
+  /** False when a press would do nothing (the page's own control is disabled), so the button is drawn dim. */
+  enabled?: boolean
+}
+
+/** The companion camera stream, for the card's REC line. */
+export type PanelCameraState = 'live' | 'stalled' | 'off'
+
+/** The room the session knows, as the card counts it. */
+export interface PanelScene {
+  planes: number
+  meshes: number
+  volumes: number
+  /** `offered` while Set up room can be pressed, `started` once it was, `none` where the runtime has none. */
+  roomSetup: 'offered' | 'started' | 'none'
+}
+
+/** Tag mode: the label a press places, and what the pointer ray is on now (its tag, or null when it is on nothing). */
+export interface PanelTag {
+  label: string
+  aim: string | null
 }
 
 /** What the panel shows, read from the scanner's page by ./xr-session-panel.ts. */
 export interface PanelState {
-  /** `consent` while the scanner's "Send camera frames?" question is open; `scan` otherwise. */
-  mode: 'scan' | 'consent'
+  /** `consent` while the scanner's "Send camera frames?" question is open; `tag` while a tag is being placed; `scan` otherwise. */
+  mode: 'scan' | 'consent' | 'tag'
   /** Whether keyframes are being sent. */
   streaming: boolean
   /** Keyframes sent in this session, as the scanner counts them. */
@@ -48,25 +84,69 @@ export interface PanelState {
   /** The consent question's two answers, as the scanner words them. */
   consentAllow: string
   consentDecline: string
+  /** The room, when the session has a scene. Absent: no room line, no Set up room and no Add tag. */
+  scene?: PanelScene
+  /** The camera stream. Absent: no camera line. */
+  camera?: PanelCameraState
+  /** The page's Export button (`#panel-export-glb-btn`): absent when the page has none. */
+  exportButton?: { ready: boolean; busy: boolean }
+  /** In `tag` mode. */
+  tag?: PanelTag
+  /** A line the panel adds for a few seconds after an action of its own (room setup asked for, a tag placed). */
+  note?: string
 }
 
 const MARGIN = 40
 const BUTTON_H = 120
+/** The buttons are shorter when there are two rows, so the lines above keep their room. */
+const ROW_BUTTON_H = 100
+const ROW_GAP = 16
+
+/** A row of buttons across the card at `y`, each as wide as the row allows. */
+function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>>): PanelButton[] {
+  const w = (PANEL_PX.width - MARGIN * (buttons.length + 1)) / buttons.length
+  return buttons.map((b, k) => ({ ...b, x: MARGIN + k * (w + MARGIN), y, w, h }))
+}
+
+/** The scene and export buttons the scan mode offers above its own two, as far as each applies. */
+function extraButtons(state: PanelState): Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> {
+  const extras: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
+  if (state.scene?.roomSetup === 'offered') extras.push({ action: 'room-setup', label: 'Set up room' })
+  if (state.exportButton) {
+    extras.push({
+      action: 'export',
+      label: state.exportButton.busy ? 'Exporting…' : 'Export',
+      enabled: state.exportButton.ready && !state.exportButton.busy,
+    })
+  }
+  if (state.scene) extras.push({ action: 'add-tag', label: 'Add tag' })
+  return extras
+}
 
 /** The buttons for a state, laid out along the bottom of the card. */
 export function panelButtons(state: PanelState): PanelButton[] {
   const y = PANEL_PX.height - MARGIN - BUTTON_H
-  const w = (PANEL_PX.width - MARGIN * 3) / 2
   if (state.mode === 'consent') {
-    return [
-      { action: 'consent-allow', label: state.consentAllow, x: MARGIN, y, w, h: BUTTON_H },
-      { action: 'consent-decline', label: state.consentDecline, x: MARGIN * 2 + w, y, w, h: BUTTON_H },
-    ]
+    return row(y, BUTTON_H, [
+      { action: 'consent-allow', label: state.consentAllow },
+      { action: 'consent-decline', label: state.consentDecline },
+    ])
   }
-  return [
-    { action: 'toggle-scan', label: state.streaming ? 'Stop scan' : 'Start scan', x: MARGIN, y, w, h: BUTTON_H },
-    { action: 'capture', label: state.captureBusy ? 'Capturing…' : 'Capture', x: MARGIN * 2 + w, y, w, h: BUTTON_H },
+  if (state.mode === 'tag') {
+    return row(y, BUTTON_H, [
+      { action: 'tag-prev', label: 'Previous' },
+      { action: 'tag-next', label: 'Next' },
+      { action: 'tag-done', label: 'Done' },
+    ])
+  }
+  const scan: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = [
+    { action: 'toggle-scan', label: state.streaming ? 'Stop scan' : 'Start scan' },
+    { action: 'capture', label: state.captureBusy ? 'Capturing…' : 'Capture' },
   ]
+  const extras = extraButtons(state)
+  if (extras.length === 0) return row(y, BUTTON_H, scan)
+  const bottom = PANEL_PX.height - MARGIN - ROW_BUTTON_H
+  return [...row(bottom - ROW_GAP - ROW_BUTTON_H, ROW_BUTTON_H, extras), ...row(bottom, ROW_BUTTON_H, scan)]
 }
 
 /** The button under a canvas point, or null. */
@@ -74,14 +154,50 @@ export function buttonAt(px: number, py: number, buttons: readonly PanelButton[]
   return buttons.find((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) ?? null
 }
 
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/** The camera line: the REC light the person is owed while frames can be taken. */
+export function cameraLine(camera: PanelCameraState): string {
+  if (camera === 'live') return 'Camera: on (REC)'
+  if (camera === 'stalled') return 'Camera: stalled, restart the scan'
+  return 'Camera: off, so nothing can be captured'
+}
+
+/** The room line: what the runtime knows of the room. */
+export function sceneLine(scene: PanelScene): string {
+  const counts = `${plural(scene.planes, 'plane', 'planes')}, ${plural(scene.meshes, 'mesh', 'meshes')}, ${plural(scene.volumes, 'object', 'objects')}`
+  return `Room: ${counts}${scene.roomSetup === 'started' ? ' (room setup started)' : ''}`
+}
+
 /** The lines of text above the buttons. */
 export function panelLines(state: PanelState): string[] {
   if (state.mode === 'consent') return state.consent
+  const note = state.note ? [state.note] : []
+  if (state.mode === 'tag') {
+    const tag = state.tag ?? { label: '', aim: null }
+    return [
+      `Add tag: ${tag.label}`,
+      tag.aim ? `Aiming at: ${tag.aim}` : 'Aim at the floor, a wall or a piece of furniture',
+      'Pull the trigger or pinch to place it there',
+      ...note,
+    ]
+  }
   return [
     state.streaming ? `Scanning: ${state.sent} frame${state.sent === 1 ? '' : 's'} sent` : 'Not scanning',
     ...(state.status ? [state.status] : []),
     state.pose,
+    ...(state.camera ? [cameraLine(state.camera)] : []),
+    ...(state.scene ? [sceneLine(state.scene)] : []),
+    ...note,
   ]
+}
+
+/** Where the lines go: from `top` down to `bottom` (the top of the highest button, less a gap), at `lineHeight` apart. */
+export function panelTextArea(state: PanelState): { top: number; bottom: number; lineHeight: number; fontPx: number } {
+  const buttons = panelButtons(state)
+  const highest = buttons.length > 0 ? Math.min(...buttons.map((b) => b.y)) : PANEL_PX.height - MARGIN
+  const twoRows = new Set(buttons.map((b) => b.y)).size > 1
+  return { top: 96, bottom: highest - 12, lineHeight: twoRows ? 32 : 36, fontPx: twoRows ? 26 : 28 }
 }
 
 /** Where the card sits: its centre, and its turn about the vertical (the card's normal is (sin yaw, 0, cos yaw)). */

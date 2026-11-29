@@ -138,6 +138,41 @@ async function readModelImages(modelDir: string): Promise<ColmapImage[]> {
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
+// ─── Features and matches of one session ─────────────────────────────────────
+
+/**
+ * Features and matches of ONE session over a pair list, into `<workDir>/db.db`: the session's frames only, read where the
+ * session keeps them, with its own camera and prior, then `matches_importer` over `pairs`. The reference below maps from
+ * that database; the pose refinement (pose_refine.ts) triangulates from it with the capture's own poses. `label` names the
+ * run in each step's log line.
+ */
+export async function extractAndMatchSession(options: {
+  ctx: ColmapContext
+  workDir: string
+  session: SfmSessionInput
+  pairs: readonly ImagePair[]
+  label: string
+  /** The camera model COLMAP creates, when not `featureExtractorArgs`'s own; `session.prior.params` are in its order. */
+  cameraModel?: string
+}): Promise<{ ok: true; dbPath: string } | ColmapFailure> {
+  const { ctx, workDir, session, label } = options
+  const listPath = await writeImageList(workDir, session)
+  const db = `${workDir}/db.db`
+  const step = createStepRunner(ctx.spawn, ctx.bin, ctx.logs)
+
+  let err = await step(
+    `feature_extractor(${label})`,
+    featureExtractorArgs(ctx.params, db, ctx.imageRoot, jointReaderArgs(listPath, session.prior), options.cameraModel),
+  )
+  if (err) return failureOf(err)
+
+  const pairsPath = `${workDir}/pairs.txt`
+  await fs.writeFile(pairsPath, formatMatchList(options.pairs))
+  err = await step(`matches_importer(${label})`, matchesImporterArgs(ctx.params, db, pairsPath))
+  if (err) return failureOf(err)
+  return { ok: true, dbPath: db }
+}
+
 // ─── The reference ───────────────────────────────────────────────────────────
 
 /** The reference session was solved into a model. `dbPath` and `modelDir` are in the work directory: the caller publishes them or they go with it. */
@@ -196,26 +231,16 @@ export async function buildReferenceModel(options: BuildReferenceOptions): Promi
   const pairs = plan.kind === 'pairs' ? plan.pairs : []
   if (pairs.length === 0) return weak('No two of the reference photographs could be matched.')
 
-  const listPath = await writeImageList(workDir, session)
+  const matched = await extractAndMatchSession({ ctx, workDir, session, pairs, label: 'reference' })
+  if (!matched.ok) return matched
   const imagesDir = ctx.imageRoot
-  const db = `${workDir}/db.db`
+  const db = matched.dbPath
   const step = createStepRunner(ctx.spawn, ctx.bin, ctx.logs)
-
-  let err = await step(
-    'feature_extractor(reference)',
-    featureExtractorArgs(ctx.params, db, imagesDir, jointReaderArgs(listPath, session.prior)),
-  )
-  if (err) return failureOf(err)
-
-  const pairsPath = `${workDir}/pairs.txt`
-  await fs.writeFile(pairsPath, formatMatchList(pairs))
-  err = await step('matches_importer(reference)', matchesImporterArgs(ctx.params, db, pairsPath))
-  if (err) return failureOf(err)
 
   const sparse = `${workDir}/sparse`
   const grown = `${workDir}/sparse_grown`
   await fs.mkdir(sparse, { recursive: true })
-  err = await step('mapper(reference)', mapperArgs(db, imagesDir, sparse))
+  const err = await step('mapper(reference)', mapperArgs(db, imagesDir, sparse))
   if (err) return failureOf(err)
 
   const firstPass = (await listModels(sparse)).sort((a, b) => byName(a.dir, b.dir))
