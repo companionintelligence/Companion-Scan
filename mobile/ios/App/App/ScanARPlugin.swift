@@ -85,8 +85,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private let lockDelay: TimeInterval = 1.0
     /// The shutter a locked camera aims for, in seconds.
     private let lockedShutter: Double = 1.0 / 250.0
-    /// How far the metered light may drift from a locked exposure, in EV, before auto exposure meters again.
+    /// How far the metered light may drift from a locked exposure, in EV, and for how long, before auto exposure meters
+    /// again. The time keeps a glance at a window from undoing the lock; another room outlasts it.
     private let relockAboveEV: Float = 2.0
+    private let relockAfter: TimeInterval = 5.0
     /// A pose older than this before a frame says nothing of how fast the camera was moving then.
     private let motionWindow: TimeInterval = 0.1
     /// The depth assumed for the blur of sideways motion when ARKit has no feature points, in metres.
@@ -100,7 +102,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// True while exposure or white balance are locked by this plugin.
     private var cameraLocked = false
     private var lastDriftCheckAt: TimeInterval = 0
-    private var driftSeen = false
+    /// When the metered light was first seen past `relockAboveEV`, on the frames' clock.
+    private var driftSince: TimeInterval?
     /// The last two frames' poses, display-oriented, oldest first. The frames themselves are not kept: ARKit stops
     /// delivering them while they are held.
     private var recentPoses: [(timestamp: TimeInterval, transform: simd_float4x4)] = []
@@ -631,8 +634,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     // MARK: - Exposure and white balance
 
     /// Locks `lockDelay` after tracking reads normal. Once locked, looks once a second at how far the metered light is
-    /// from the locked exposure: two looks in a row past `relockAboveEV` (a walk into a much darker or brighter room)
-    /// give the camera back to auto, and the next normal frame schedules a new lock.
+    /// from the locked exposure: past `relockAboveEV` for `relockAfter` (a walk into a much darker or brighter room),
+    /// the camera goes back to auto, and the next normal frame schedules a new lock.
     private func updateCameraLock(for frame: ARFrame) {
         guard case .normal = frame.camera.trackingState else { return }
         guard cameraLocked else {
@@ -647,11 +650,16 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             cameraLocked = false
             return
         }
-        let drifted = abs(device.exposureTargetOffset) > relockAboveEV
-        if drifted && driftSeen {
+        guard abs(device.exposureTargetOffset) > relockAboveEV else {
+            driftSince = nil
+            return
+        }
+        guard let since = driftSince else {
+            driftSince = frame.timestamp
+            return
+        }
+        if frame.timestamp - since >= relockAfter {
             unlockCamera()
-        } else {
-            driftSeen = drifted
         }
     }
 
@@ -698,7 +706,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             device.whiteBalanceMode = .locked
             cameraLocked = true
         }
-        driftSeen = false
+        driftSince = nil
         lastDriftCheckAt = timestamp
     }
 
@@ -706,7 +714,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private func unlockCamera() {
         pendingLock?.cancel()
         pendingLock = nil
-        driftSeen = false
+        driftSince = nil
         guard cameraLocked, let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
         do {
             try device.lockForConfiguration()
