@@ -93,9 +93,10 @@ function wireAccountChip(doc: Document): void {
 /**
  * Adds the shell's entries to the Navigate menu, and asks for a server straight away
  * when none is set, since the editor can show nothing without one. Does nothing
- * outside a shell.
+ * outside a shell. `askForServer: false` is the view of a splat made on the phone
+ * (./solved-splat.ts), the one thing the editor shows without a server.
  */
-export function mountShellMenu(doc: Document = document): void {
+export function mountShellMenu(doc: Document = document, { askForServer = true }: { askForServer?: boolean } = {}): void {
   if (!isNativeShell()) return
   ensureShellStyles(doc)
   // The shells' WebViews have no WebXR, so the WebXR scanner would only explain that it cannot
@@ -117,5 +118,5 @@ export function mountShellMenu(doc: Document = document): void {
     )
   }
   wireAccountChip(doc)
-  if (!apiBase()) changeServer()
+  if (askForServer && !apiBase()) changeServer()
 }

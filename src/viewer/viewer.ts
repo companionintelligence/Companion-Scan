@@ -153,6 +153,8 @@ import { senseNovaFilesLine, senseNovaSummary, worldExportLink } from './job-res
 import { jobRequiresScan } from '../world/job-types'
 import { requestRevert } from './patch-revert'
 import { createStitchTools, type StitchTools } from './stitch-tools'
+import { scanARPlugin } from '../ar/native-bridge.ts'
+import { findSolvedSplat, readSolvedSplat, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSummary } from './solved-splat.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -162,8 +164,9 @@ const PLACE_COMPOSER_ENABLED = import.meta.env?.VITE_ENABLE_PLACE_COMPOSER === '
 // (./editor-layout.ts, formerly inline in viewer.html).
 arrangeEditorLayout()
 registerPWA()
-// Inside a native shell: the Scan server entry in the Navigate menu, and a prompt when none is set.
-mountShellMenu()
+// Inside a native shell: the Scan server entry in the Navigate menu, and a prompt when none is set. A splat made on
+// the phone is shown without a server (./solved-splat.ts).
+mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
 void refreshAccountChip()
 
 interface Label3D {
@@ -6599,10 +6602,59 @@ function initStitchTools(): void {
   })
 }
 
+// ─── A splat made on this phone ──────────────────────────────────────────────
+
+/** The splat the iOS app made, alone: no world, grid or server, with a bar to go back or share it (./solved-splat.ts). */
+async function showSolvedSplat(id: string): Promise<void> {
+  document.body.classList.add('solved-splat')
+  const status = document.getElementById('solved-splat-status')!
+  const share = document.getElementById('solved-splat-share') as HTMLButtonElement
+  document.getElementById('solved-splat-bar')!.hidden = false
+  initWorldScene()
+  // The editor's grid and axes sit at the AR session's origin, which is where the phone started, not the floor.
+  if (groundGrid) groundGrid.visible = false
+  const axes = scene!.getObjectByName('World axes')
+  if (axes) axes.visible = false
+  onResize()
+  showLoading(true, 'Loading splat…')
+  try {
+    const plugin = scanARPlugin()
+    const splat = await findSolvedSplat(plugin, id)
+    const loaded = await loadSplat({ kind: 'file', ...(await readSolvedSplat(splat)) })
+    attachSparkRenderer(renderer, scene!)
+    scene!.add(loaded.mesh)
+    loadedSplats.set(loaded.id, loaded)
+    const view = solvedSplatCamera(splat)
+    camera.position.set(...view.position)
+    controls.target.set(...view.target)
+    controls.update()
+    status.textContent = solvedSplatSummary(splat)
+    if (plugin?.shareSplat) {
+      share.hidden = false
+      share.addEventListener('click', () => {
+        plugin.shareSplat?.({ id }).catch((error: unknown) => {
+          status.textContent = errorMessage(error)
+        })
+      })
+    }
+  } catch (error) {
+    console.error('[viewer] solved splat:', error)
+    status.textContent = `Could not show the splat: ${errorMessage(error)}`
+  } finally {
+    showLoading(false)
+  }
+}
+
 // ─── Boot ────────────────────────────────────────────────────────────────────
+
+const solvedSplatId = solvedSplatIdFrom(location.search)
 
 initRenderer()
 initStitchTools()
 startRenderLoop()
-void loadWorldProject()
-connectServerEvents()
+if (solvedSplatId) {
+  void showSolvedSplat(solvedSplatId)
+} else {
+  void loadWorldProject()
+  connectServerEvents()
+}
