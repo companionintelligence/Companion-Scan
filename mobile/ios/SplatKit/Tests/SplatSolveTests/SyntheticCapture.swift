@@ -77,8 +77,9 @@ enum SyntheticCapture {
         return ([right, down, forward], viewmat)
     }
 
-    /// Frames on a 300° walk round the box at two heights.
-    static func scene(frameCount: Int = 40) -> CapturedScene {
+    /// Frames on a 300° walk round the box at two heights, each `scale` times `width` x `height` pixels.
+    static func scene(frameCount: Int = 40, scale: Int = 1) -> CapturedScene {
+        let width = Self.width * scale, height = Self.height * scale, focal = Self.focal * Float(scale)
         let target = SIMD3<Float>(0, -0.7, 0)
         // World points ARKit would track: corners and edges of the box, and points on the floor.
         var points: [SIMD3<Float>] = []
