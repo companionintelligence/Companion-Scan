@@ -1,6 +1,7 @@
 import type { CheckedBy, FitSummary, TapEvidence } from './calibration-evidence.ts'
 import type { ScaleKind, ScaleMode } from './scale-mode.ts'
 import type { CaptureGuidanceCode } from '../shared/capture-guidance.ts'
+import type { ObjectBoxBasis, SceneSource } from './manifests.ts'
 
 export type LayerType =
   | 'points'
@@ -1448,9 +1449,6 @@ export type ObjectFactSources = Partial<Record<ObjectFactKey, FactSource>>
 /** A person's edit to facts: a value sets the field (source 'user'); `null` clears it. Absent keys are untouched. */
 export type ObjectFactsPatch = { [K in ObjectFactKey]?: ObjectFacts[K] | null }
 
-/** Who made an object: the vision model, a person by hand, or the runtime's scene (a Space Setup volume). */
-export type ObjectOrigin = 'vision' | 'user' | 'scene'
-
 /** Who chose the label shown now. */
 export type LabelSource = 'vision' | 'user' | 'scene'
 
@@ -1464,7 +1462,7 @@ export interface ObjectBox {
   rotation: Quat
   /** Full side lengths along the box's own x, y, z, metres. */
   size: Vec3
-  basis: 'scene-volume' | 'scene-mesh' | 'bbox-at-distance' | 'manual'
+  basis: ObjectBoxBasis
 }
 
 // ─── Scene structure: planes, meshes and volumes from the runtime ───────────
@@ -1475,8 +1473,6 @@ export interface ObjectBox {
 // `sceneGraph` (no meshes' vertices: those stay in the GLB) and as GLB nodes whose userData `type` is 'xr_plane' or
 // 'xr_mesh' and which never carry a `label` key (the editor treats any node with `label` as a detection).
 // A bounded scene object (a Space Setup table, couch, bed...) is exported as a detection with origin 'scene'.
-
-export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr'
 
 export interface ScenePose {
   position: Vec3
@@ -1659,6 +1655,9 @@ export type {
   FloorPlanEstimatedOpening,
   FloorPlanFile,
   FloorPlanManifest,
+  ObjectBoxBasis,
+  ObjectOrigin,
+  SceneSource,
   FloorPlanObject,
   FloorPlanOpening,
   FloorPlanOpeningsEvidence,

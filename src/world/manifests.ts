@@ -24,12 +24,17 @@
  * Per ADR 0001: extend PipelineManifestBase rather than declaring another
  * copy of the envelope — see
  * docs/factory/foundation-updates/0005-shared-manifest-envelope.md.
- *
- * The one import is type-only, from ./types.ts (browser-safe; it re-exports this
- * file), for the scene and object words the floor-plan file shares with it.
  */
 import type { ScaleKind } from './scale-mode.ts'
-import type { ObjectBox, ObjectOrigin, SceneSource } from './types.ts'
+
+/** Who made an object: the vision model, a person by hand, or the runtime's scene (a Space Setup volume). */
+export type ObjectOrigin = 'vision' | 'user' | 'scene'
+
+/** Whether an object's box was measured (from the scene) or estimated from its 2D box. */
+export type ObjectBoxBasis = 'scene-volume' | 'scene-mesh' | 'bbox-at-distance' | 'manual'
+
+/** The AR runtime that reported a scene's planes, meshes and volumes. */
+export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr'
 
 export interface PipelineManifestBase {
   schemaVersion: number
@@ -380,7 +385,8 @@ export interface FloorPlanRoom {
 
 /** A door or window plane, as a segment in plan coordinates like a wall, with the height range it spans. */
 export interface FloorPlanOpening {
-  kind: 'door' | 'window'
+  /** `'door'` or `'window'`. A string for the same reason as FloorPlanEstimatedOpening.kind. */
+  kind: string
   x1: number
   y1: number
   x2: number
@@ -409,7 +415,7 @@ export interface FloorPlanObject {
   /** The four corners of its box seen from above, in plan coordinates, when it has a box. */
   footprint?: Array<[number, number]>
   /** Whether that box was measured ('scene-volume', 'scene-mesh') or estimated ('bbox-at-distance', 'manual'). */
-  footprintBasis?: ObjectBox['basis']
+  footprintBasis?: ObjectBoxBasis
 }
 
 /**
