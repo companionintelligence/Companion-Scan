@@ -11,6 +11,8 @@
  * the bundle (THIRD-PARTY-NOTICES.txt beside index.html), so each app carries its own notices.
  * A mobile build also writes THIRD-PARTY-NOTICES-IOS.txt (iosNotices): the code the iOS app alone
  * compiles in for its on-device splat solve, from mobile/ios/SplatKit and its Package.resolved.
+ * A macOS desktop build lists the same code in its THIRD-PARTY-NOTICES.txt, for the splat solver it
+ * carries (scripts/native/build-splat-solver.mjs).
  * The release workflow merges the JSON of every build into the release asset. The last form is the
  * Quest app's (meta/), which has no web bundle: run it after the app's build, and it writes the
  * notices to meta/build/third-party-notices/ (or <folder>) for a release to attach beside the APK.
@@ -518,6 +520,11 @@ export function componentsWithoutText(notices) {
   return notices.components.filter((c) => !c.texts?.length).map((c) => `${c.group} ${c.name}${c.version ? ` ${c.version}` : ''}`)
 }
 
+/** Whether a desktop build carries "Solve on this Mac" (tauri.macos.conf.json): the macOS app does, no other. */
+export function desktopCarriesSolver(targets) {
+  return targets.some((target) => target.endsWith('-apple-darwin'))
+}
+
 /**
  * Builds the notices for one bundle. `engineBundled` says whether it carries the XR Engine: the mobile bundle does,
  * unless it was built to run WebXR alone (scripts/native/build-web.mjs, bundlesEngine); the desktop bundle never does.
@@ -529,6 +536,7 @@ export function bundleNotices({ shell, bundledModules, targets = [], title, engi
   addNpmPackages(notices, bundledModules)
   if (shell === 'mobile') addAndroid(notices)
   if (shell === 'desktop') addRustCrates(notices, targets)
+  if (shell === 'desktop' && desktopCarriesSolver(targets)) addSplatKit(notices, 'macsolver')
   const json = notices.toJSON()
   const bare = componentsWithoutText(json)
   if (bare.length) {
@@ -807,11 +815,11 @@ export const IOS_NOTICES_NAME = 'THIRD-PARTY-NOTICES-IOS.txt'
 const UPSTREAM_SPLATELIER = '0.6.0 (commit 93e26aa)'
 
 /**
- * What the iOS app's splat solve compiles in. `pin` names a package of SplatKit/Package.resolved, whose version it takes;
- * the others are bundled inside a package or vendored. `file` is the text in mobile/ios/SplatKit (Licenses/, or LICENSE,
- * the Apache License 2.0). mobile/ios/SplatKit/NOTICE says the same.
+ * What the splat solve compiles in, in the iOS app and in the macOS app's solver. `pin` names a package of
+ * SplatKit/Package.resolved, whose version it takes; the others are bundled inside a package or vendored. `file` is the
+ * text in mobile/ios/SplatKit (Licenses/, or LICENSE, the Apache License 2.0). mobile/ios/SplatKit/NOTICE says the same.
  */
-export const IOS_COMPONENTS = [
+export const SPLATKIT_COMPONENTS = [
   { name: 'Splatelier (the trainer and capture, in mobile/ios/SplatKit)', version: UPSTREAM_SPLATELIER, licence: 'Apache-2.0', source: 'https://github.com/shuta-ochiai/Splatelier', file: 'LICENSE',
     note: 'Changed files are listed in mobile/ios/SplatKit/VENDORED.md.' },
   { name: 'FlexGlue (correspondence head, ported)', licence: 'MIT', source: 'https://github.com/cvg/FlexGlue', file: 'Licenses/FlexGlue.txt', note: 'No FlexGlue or DINOv3 model weights are included.' },
@@ -835,23 +843,28 @@ export const IOS_COMPONENTS = [
 ]
 
 /**
- * The notices of the iOS app's splat solve. Stops when SplatKit/Package.resolved pins a package IOS_COMPONENTS does not
- * name, so a new dependency cannot ship without its licence.
+ * Adds the splat solve's code to `notices` in `group`. Stops when SplatKit/Package.resolved pins a package
+ * SPLATKIT_COMPONENTS does not name, so a new dependency cannot ship without its licence.
  */
-export function iosNotices({ resolved = readJson(join(SPLATKIT_DIR, 'Package.resolved')) } = {}) {
+function addSplatKit(notices, group, { resolved = readJson(join(SPLATKIT_DIR, 'Package.resolved')) } = {}) {
   const pins = new Map(resolved.pins.map((pin) => [pin.identity, pin.state.version ?? pin.state.revision]))
-  const unknown = [...pins.keys()].filter((identity) => !IOS_COMPONENTS.some((c) => c.pin === identity))
+  const unknown = [...pins.keys()].filter((identity) => !SPLATKIT_COMPONENTS.some((c) => c.pin === identity))
   if (unknown.length) {
-    throw new Error(`mobile/ios/SplatKit/Package.resolved pins ${unknown.join(', ')}, which IOS_COMPONENTS in `
+    throw new Error(`mobile/ios/SplatKit/Package.resolved pins ${unknown.join(', ')}, which SPLATKIT_COMPONENTS in `
       + 'scripts/native/third-party-notices.mjs does not name. Check its licence, add its text to mobile/ios/SplatKit/Licenses and an entry here.')
   }
-  const notices = new Notices('iOS app, on-device splat solve')
-  for (const component of IOS_COMPONENTS) {
+  for (const component of SPLATKIT_COMPONENTS) {
     const version = component.pin ? pins.get(component.pin) : component.version
     if (component.pin && !version) throw new Error(`${component.pin} is not pinned in mobile/ios/SplatKit/Package.resolved`)
     const text = readFileSync(join(SPLATKIT_DIR, component.file), 'utf8').replace(/\r\n/g, '\n').trim()
-    notices.add({ group: 'ios', name: component.name, version, licence: component.licence, source: component.source, note: component.note }, [text])
+    notices.add({ group, name: component.name, version, licence: component.licence, source: component.source, note: component.note }, [text])
   }
+}
+
+/** The notices of the iOS app's splat solve alone (THIRD-PARTY-NOTICES-IOS.txt). */
+export function iosNotices(options = {}) {
+  const notices = new Notices('iOS app, on-device splat solve')
+  addSplatKit(notices, 'ios', options)
   const json = notices.toJSON()
   const bare = componentsWithoutText(json)
   if (bare.length) throw new Error(`no licence text for: ${bare.join('; ')}`)
@@ -865,6 +878,7 @@ const GROUPS = [
   ['rust', 'Rust crates linked into the desktop app (from desktop/src-tauri/Cargo.lock)'],
   ['quest', 'Libraries in the Quest app (from meta/app/gradle.lockfile)'],
   ['ios', 'Code in the iOS app only (from mobile/ios/SplatKit and its Package.resolved)'],
+  ['macsolver', 'Code in the macOS app\'s splat solver (from mobile/ios/SplatKit and its Package.resolved)'],
 ]
 
 /** The notices as the text file each bundle and each release carries. `product` is the app its first line names. */

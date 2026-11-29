@@ -22,6 +22,7 @@ import {
   androidLicenceTexts,
   bundleNotices,
   iosNotices,
+  desktopCarriesSolver,
   SPLATKIT_DIR,
   componentsWithoutText,
   licenceFiles,
@@ -301,7 +302,15 @@ test('the iOS notices name every Swift package the app pins, at its version, eac
   assert.match(text, /== Code in the iOS app only \(from mobile\/ios\/SplatKit and its Package\.resolved\) ==/)
   assert.match(text, /Copyright \(c\) 2024 Rahul Goel/)
   assert.throws(() => iosNotices({ resolved: { pins: [...pins, { identity: 'new-package', state: { version: '1.0.0' } }] } }),
-    /pins new-package, which IOS_COMPONENTS/)
+    /pins new-package, which SPLATKIT_COMPONENTS/)
+})
+
+test('only the macOS desktop app carries the splat solver, so only its notices list it', () => {
+  assert.equal(desktopCarriesSolver(rustTargets('universal-apple-darwin')), true)
+  assert.equal(desktopCarriesSolver(['aarch64-apple-darwin']), true)
+  assert.equal(desktopCarriesSolver(['x86_64-pc-windows-msvc']), false)
+  assert.equal(desktopCarriesSolver(['x86_64-unknown-linux-gnu']), false)
+  assert.equal(desktopCarriesSolver(['aarch64-apple-ios']), false)
 })
 
 test('SplatKit carries no model weights, and nothing under the DINOv3 License', () => {

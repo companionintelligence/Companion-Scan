@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "node ../scripts/native/build-web.mjs desktop && node ../scripts/native/build-splat-solver.mjs"
+  },
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        "splat-solve"
+      ]
+    }
+  },
+  "bundle": {
+    "macOS": {
+      "files": {
+        "MacOS/scan-splat-solve": "binaries/scan-splat-solve",
+        "Resources/SplatKit_Trainer.bundle": "binaries/SplatKit_Trainer.bundle",
+        "Resources/mlx-swift_Cmlx.bundle": "binaries/mlx-swift_Cmlx.bundle"
+      }
+    }
+  }
+}
