@@ -32,6 +32,8 @@ tmp/
 temp/
 .cache/
 .runtime/
+# Coverage an instrumented binary writes where it runs; it holds local build paths.
+*.profraw
 
 # Logs
 *.log
