@@ -820,7 +820,7 @@ export function featureExtractorArgs(
     '--FeatureExtraction.type', params.featureType,
     '--FeatureExtraction.use_gpu', USE_GPU,
     // `max_image_size` lives under SiftExtraction, NOT FeatureExtraction —
-    // COLMAP 3.12 moved the extractor-generic options (type, use_gpu,
+    // COLMAP 3.13 moved the extractor-generic options (type, use_gpu,
     // num_threads, gpu_index) to the `FeatureExtraction.*` prefix and left the
     // SIFT-specific ones behind. Getting this wrong is not a warning: COLMAP
     // aborts the whole step. Measured against the build this repo's own setup
@@ -828,8 +828,9 @@ export function featureExtractorArgs(
     //   E … option_manager.cc:976] Failed to parse options - unrecognised
     //   option '--FeatureExtraction.max_image_size'.  → exit 1, 40ms,
     // i.e. every colmap-poses run failed before extracting a single feature.
-    // `--SiftExtraction.max_image_size` is also the spelling every pre-3.12
-    // release accepts, so it is the compatible choice, not just the working one.
+    // So the server needs COLMAP 3.13.x: 3.12 (Ubuntu's apt package) lacks the
+    // FeatureExtraction.* and FeatureMatching.* options, and 4.x drops
+    // `--SiftExtraction.max_image_size`.
     '--SiftExtraction.max_image_size', String(params.maxImageSize),
   ]
 }

@@ -119,3 +119,6 @@ tests/fixtures/lingbot-map/*.mov
 # Tailscale hostname, which vite.config.ts resolveHostname() derives per box.
 # Copy .claude/launch.json.example and fill in your own hostname.
 .claude/launch.json
+
+# LLVM coverage profiles, written by instrumented builds
+*.profraw

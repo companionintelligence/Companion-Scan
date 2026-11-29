@@ -91,9 +91,9 @@ node scripts/scan-room.ts <session-id>
 
 ## Setup
 
-```bash
-brew install colmap     # or: apt install colmap
-```
+The server needs **COLMAP 3.13.x**: Ubuntu's apt package is 3.12, which lacks the `--FeatureExtraction.*` options the
+server passes, and 4.x drops `--SiftExtraction.max_image_size`. Build 3.13.0 from its tag, or install it from
+conda-forge ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md)).
 
 A missing binary is reported as a **skip** with a remediation, never a
 failure — the server keeps running and the UI explains what to install.
