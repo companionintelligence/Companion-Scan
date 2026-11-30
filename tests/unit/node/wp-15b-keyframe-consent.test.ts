@@ -251,26 +251,26 @@ test('a tap on Stream: stops what is running, ignores a transition, starts when 
 })
 
 test('a scan streams by itself only on a device that has agreed, in a Place, on the writer tab, with nothing already open', () => {
-  const base = { consent: 'granted', placeSelected: true, readOnly: false, streaming: false, transitioning: false } as const
+  const base = { consent: 'granted', readOnly: false, streaming: false, transitioning: false } as const
   assert.equal(shouldAutoStartStreaming(base), true)
   assert.equal(shouldAutoStartStreaming({ ...base, consent: 'unset' }), false, 'no yes, no stream (D15)')
   assert.equal(shouldAutoStartStreaming({ ...base, consent: 'withdrawn' }), false)
-  assert.equal(shouldAutoStartStreaming({ ...base, placeSelected: false }), false, 'default-on is for a scan in a Place')
   assert.equal(shouldAutoStartStreaming({ ...base, readOnly: true }), false, 'a read-only page starts nothing')
   assert.equal(shouldAutoStartStreaming({ ...base, streaming: true }), false)
   assert.equal(shouldAutoStartStreaming({ ...base, transitioning: true }), false)
 })
 
-test('the only inputs the default-on decision reads are the five it names, so nothing else can decide it', () => {
+test('the only inputs the default-on decision reads are the four it names, so nothing else can decide it', () => {
   assert.equal(shouldAutoStartStreaming.length, 1)
-  const everything = ['consent', 'placeSelected', 'readOnly', 'streaming', 'transitioning']
+  const everything = ['consent', 'readOnly', 'streaming', 'transitioning']
   const calls = everything.map((off) => {
-    const input: Record<string, unknown> = { consent: 'granted', placeSelected: true, readOnly: false, streaming: false, transitioning: false }
-    // Turn one condition the wrong way at a time: each must be able to stop it, and no sixth input is read.
-    input[off] = off === 'consent' ? 'unset' : off === 'placeSelected' ? false : true
+    const input: Record<string, unknown> = { consent: 'granted', readOnly: false, streaming: false, transitioning: false }
+    // Turn one condition the wrong way at a time: each must be able to stop it, and no fifth input is read.
+    input[off] = off === 'consent' ? 'unset' : true
     return shouldAutoStartStreaming(input as Parameters<typeof shouldAutoStartStreaming>[0])
   })
-  assert.deepEqual(calls, [false, false, false, false, false])
+  assert.deepEqual(calls, [false, false, false, false])
+  assert.equal(shouldAutoStartStreaming({ consent: 'granted', readOnly: false, streaming: false, transitioning: false }), true)
 })
 
 // ── The words ────────────────────────────────────────────────────────────────────────────────────

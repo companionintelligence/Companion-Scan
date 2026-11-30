@@ -320,7 +320,7 @@ test('F-44, FN-014: the Place picker reads the list through fetchPlaceList, and 
 test('FN-022: the live feed is wired before the calibration; the camera-frame default and the probe log stay after it', () => {
   const calibrate = at('await calibrateScan()')
   assert.ok(at('if (WEBRTC_LIVE_ENABLED) {') < calibrate, 'the broadcaster')
-  assert.ok(at('cameraFrames.autoStart(selectedProject !== null)') > calibrate, 'the default stream follows the Place the calibration settles')
+  assert.ok(at('cameraFrames.autoStart()') > calibrate, 'the default stream starts once the calibration is settled')
   assert.ok(at('installProbeLog({') > calibrate, 'a probe tap is never a point the frame was built from')
 })
 

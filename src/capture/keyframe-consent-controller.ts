@@ -7,7 +7,7 @@
  *
  *   - A tap on Stream asks first when this device has not agreed (`requestStart`), and starts when it has.
  *   - The switch in the panel is the same answer, kept: on asks and starts; off withdraws and stops (`setSwitch`).
- *   - A scan in a Place starts streaming by itself only when this device has agreed (`autoStart`, decision D15).
+ *   - A scan starts streaming by itself only when this device has agreed (`autoStart`, decision D15).
  *   - Withdrawal stops at once, from wherever it comes, including another tab (the consent's own subscription) and a
  *     different Scan server saved on the device: the stream is abandoned without a drain, and the service worker's queued
  *     frames are dropped (`halt`). It stops whatever else goes wrong while it does: a payload that cannot be read, a close
@@ -112,14 +112,13 @@ export class KeyframeConsentController {
   }
 
   /**
-   * A scan in a Place has begun: stream by default (D15), but only on a device that has agreed. Resolves whether it
-   * started. A device that has not agreed, or said no, starts nothing and is not asked: asking is the person's tap.
+   * A scan has begun: stream by default (D15), but only on a device that has agreed. Resolves whether it started. A
+   * device that has not agreed, or said no, starts nothing and is not asked: asking is the person's tap.
    */
-  autoStart(placeSelected: boolean): boolean {
+  autoStart(): boolean {
     const { consent, streamer, readOnly } = this.deps
     if (!shouldAutoStartStreaming({
       consent: consent.state,
-      placeSelected,
       readOnly,
       streaming: streamer.active,
       transitioning: streamer.isTransitioning,

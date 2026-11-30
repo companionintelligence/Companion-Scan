@@ -329,34 +329,32 @@ test('a failure while stopping is logged and does not leave the queue undropped'
   assert.equal(h.dropped(), 1, 'the worker is still told')
 })
 
-// ── A scan in a Place ────────────────────────────────────────────────────────────────────────────
+// ── A scan, in a Place or not ────────────────────────────────────────────────────────────────────────────
 
-test('a scan in a Place streams by itself on a device that has agreed, and on no other', async () => {
+test('a scan streams by itself on a device that has agreed, and on no other', async () => {
   const agreed = harness({ seed: 'granted' })
-  assert.equal(agreed.controller.autoStart(true), true)
+  assert.equal(agreed.controller.autoStart(), true)
   await Promise.resolve()
   assert.equal(agreed.streamer.starts, 1)
 
   for (const seed of [undefined, 'withdrawn'] as const) {
     const h = harness({ seed })
-    assert.equal(h.controller.autoStart(true), false, `a device that is ${seed ?? 'unset'} starts nothing`)
+    assert.equal(h.controller.autoStart(), false, `a device that is ${seed ?? 'unset'} starts nothing`)
     assert.equal(h.streamer.starts, 0)
     assert.equal(h.asked(), 0, 'and is not asked: asking is the person\'s tap')
   }
 })
 
-test('default-on is for a scan in a Place, on the writer tab, and never over a stream that is already open', () => {
-  const noPlace = harness({ seed: 'granted' })
-  assert.equal(noPlace.controller.autoStart(false), false)
+test('default-on is for the writer tab, and never over a stream that is already open', () => {
   const readOnly = harness({ seed: 'granted', readOnly: true })
-  assert.equal(readOnly.controller.autoStart(true), false)
+  assert.equal(readOnly.controller.autoStart(), false)
   const open = harness({ seed: 'granted' })
   open.streamer.active = true
-  assert.equal(open.controller.autoStart(true), false)
+  assert.equal(open.controller.autoStart(), false)
   const opening = harness({ seed: 'granted' })
   opening.streamer.isTransitioning = true
-  assert.equal(opening.controller.autoStart(true), false)
-  for (const h of [noPlace, readOnly, open, opening]) assert.equal(h.streamer.starts, 0)
+  assert.equal(opening.controller.autoStart(), false)
+  for (const h of [readOnly, open, opening]) assert.equal(h.streamer.starts, 0)
 })
 
 test('an automatic start that fails is logged and is not a crash', async (t) => {
@@ -365,7 +363,7 @@ test('an automatic start that fails is logged and is not a crash', async (t) => 
   h.streamer.start = async () => {
     throw new Error('offline')
   }
-  assert.equal(h.controller.autoStart(true), true)
+  assert.equal(h.controller.autoStart(), true)
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(warn.mock.calls.length, 1)
 })
@@ -491,11 +489,11 @@ test('source shape: the stream tap asks before it starts, and a tap that stops n
   assert.equal(calls, 1, 'one place in the scanner starts the stream directly, and it is behind requestStart')
 })
 
-test('source shape: the automatic start comes after calibration, on the Place the scan is in, and is the only default-on', () => {
+test('source shape: the automatic start comes after calibration, and is the only default-on', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   const calibrate = main.indexOf('await runProjectCalibration({')
-  const auto = main.indexOf('cameraFrames.autoStart(selectedProject !== null)')
-  assert.ok(calibrate > 0 && auto > calibrate, 'after the calibration, so a Place scan is one the person chose')
+  const auto = main.indexOf('cameraFrames.autoStart()')
+  assert.ok(calibrate > 0 && auto > calibrate, 'after the calibration')
   assert.equal([...main.matchAll(/cameraFrames\.autoStart\(/g)].length, 1)
   // The streamer itself is built with no automatic start of its own, and no rule about consent: whoever starts it has asked.
   const streamer = code(readFileSync(join(ROOT, 'src/capture/keyframes.ts'), 'utf8'))

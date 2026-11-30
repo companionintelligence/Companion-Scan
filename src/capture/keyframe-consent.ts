@@ -3,7 +3,8 @@
  *
  * A keyframe is a photograph, taken while someone walks through a room, with the phone's pose. The scanner
  * streams them (src/capture/keyframes.ts) so that reconstruction jobs can build a 3D model, and decision D15
- * makes that stream default-on for a scan in a Place, which is the prerequisite for server registration. A
+ * makes that stream default-on once the device has agreed: at first only for a scan in a Place (the prerequisite for
+ * server registration), and since 2026-11-29, by the owner's decision, for every scan. A
  * photograph of the inside of a home is personal data, and Apple (5.1.1) and Google Play ask for the person's
  * consent before it is collected, an easy way to withdraw it, and no feature held back for saying no.
  *
@@ -12,7 +13,7 @@
  *   - Sending frames needs this device's yes. The only thing that waits on it is sending frames. The scan, the
  *     export, the calibration, the editor and every other feature work the same with consent `unset` or
  *     `withdrawn`. Nothing in the app reads this to unlock or lock anything else (docs/operations/PRIVACY.md).
- *   - Default-on is conditional. A scan in a Place streams on its own only when consent is `granted`.
+ *   - Default-on is conditional. A scan streams on its own only when consent is `granted`.
  *     Otherwise nothing starts. A person can still tap Stream, and that tap asks first.
  *   - Stopping never needs consent. The tap that stops a stream, and withdrawal, always work.
  *   - Consent is per device and per browser profile (localStorage, `KEYFRAME_CONSENT_KEY`), and is for the words
@@ -281,18 +282,17 @@ export function streamTapAction(input: { consent: KeyframeConsentState; streamin
 }
 
 /**
- * Whether a scan starts streaming without a tap (D15): only on a device that has agreed, only for a scan in a Place,
- * never on a read-only page (another tab is the scanner), and never over a session that is already opening or open.
- * Anything else starts nothing. Nothing else in the scanner reads this.
+ * Whether a scan starts streaming without a tap (D15): only on a device that has agreed, in a Place or not, never on
+ * a read-only page (another tab is the scanner), and never over a session that is already opening or open. Anything
+ * else starts nothing. Nothing else in the scanner reads this.
  */
 export function shouldAutoStartStreaming(input: {
   consent: KeyframeConsentState
-  placeSelected: boolean
   readOnly: boolean
   streaming: boolean
   transitioning: boolean
 }): boolean {
-  return input.consent === 'granted' && input.placeSelected && !input.readOnly && !input.streaming && !input.transitioning
+  return input.consent === 'granted' && !input.readOnly && !input.streaming && !input.transitioning
 }
 
 // ── The sessions this device streamed to ────────────────────────────────────

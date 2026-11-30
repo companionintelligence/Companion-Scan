@@ -3,11 +3,11 @@
  *
  * The scanner streams pose-tagged camera photos to its Scan server so reconstruction jobs can build a model of the
  * room. A photograph of the inside of a home is personal data, so the stream asks first, stops at once when it is
- * turned off, and starts by itself only for a scan in a Place on a device that has already said yes. The rules are
+ * turned off, and starts by itself only on a device that has already said yes. The rules are
  * unit-tested without a browser (tests/unit/node/wp-15b-*.test.ts); what needs one is that the real page asks, that
  * a no sends nothing, that a yes starts the stream and is kept with the Scan server it was given for, that turning the
- * switch off in the side panel stops the requests, and that a scan outside a Place does not stream on its own even with
- * a yes on record.
+ * switch off in the side panel stops the requests, and that with a yes on record a scan streams on its own, a scan
+ * outside a Place included.
  *
  * The browser tests count the requests the page makes to the server's session routes, rather than trusting the
  * button's colour.
@@ -104,7 +104,7 @@ test.describe('sending camera frames', () => {
     expect(requests.frames(), 'not one more frame left the phone after it was turned off').toBe(sentAtStop)
   })
 
-  test('with a yes on record, a scan outside a Place does not stream on its own', async ({ page }) => {
+  test('with a yes on record, a scan outside a Place streams on its own', async ({ page }) => {
     // A yes is for the Scan server the dialog named, which here is the page's own: the record names it, as an Allow does.
     await page.addInitScript(([key, copyVersion]) => {
       window.localStorage.setItem(key as string, JSON.stringify({
@@ -116,10 +116,9 @@ test.describe('sending camera frames', () => {
     }, [KEYFRAME_CONSENT_KEY, KEYFRAME_CONSENT_COPY_VERSION])
     const requests = watchSessionRequests(page)
     await startArScan(page)
-    await page.waitForTimeout(3_000)
-    // startArScan skips the Place picker, so this scan is in no Place: default-on is for a scan in a Place.
-    expect(requests.opened()).toBe(0)
-    await expect(page.locator('#stream-btn')).not.toHaveClass(/active/)
+    // startArScan skips the Place picker, so this scan is in no Place: a yes on record is enough.
+    await expect.poll(() => requests.opened(), { timeout: 15_000 }).toBe(1)
+    await expect(page.locator('#stream-btn')).toHaveClass(/active/)
     await page.click('#panel-toggle')
     await expect(page.locator('#keyframe-consent-switch')).toHaveAttribute('aria-checked', 'true')
   })

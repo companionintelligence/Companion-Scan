@@ -106,9 +106,11 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   by default, and turning it on in a build other people use is a Decision (section 10). Depth is deleted with its frames:
   every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`).
 - **The default.** Streaming has always been **off** until a person taps Stream: that is the only start in the scanner
-  (`src/main.ts`, the `#stream-btn` handler). Decision D15 makes it **on by default for a scan in a Place**. That is
+  (`src/main.ts`, the `#stream-btn` handler). Decision D15 made it **on by default for a scan in a Place**, and on
+  2026-11-29 the owner extended that to **every scan**, in a Place or not. That is
   built as: on only when this device has agreed, otherwise off. A device that has not agreed, or has withdrawn, starts
-  nothing on its own and is not asked until the person taps Stream. A scan outside a Place does not start on its own either.
+  nothing on its own and is not asked until the person taps Stream. The consent words ("While you scan") did not change,
+  so their version was not raised: a yes given before now also starts streaming for scans outside a Place.
 - **Per device, and per Scan server.** The answer is kept on the device (`localStorage`, `companion-scan-keyframe-consent`)
   with the time, the version of the words it was given for and the Scan server the dialog named. A change to what is sent
   or why raises the version (`KEYFRAME_CONSENT_COPY_VERSION`) and everyone is asked again. A yes is for the server it was

@@ -1825,7 +1825,7 @@ async function main() {
   // ── Keyframe streaming — pose-tagged frames to the server during the scan ──
   const kfStreamer = keyframes
   // Sending camera frames needs this device's yes, and nothing else in the scanner does (src/capture/keyframe-consent.ts).
-  // A scan in a Place streams by default only once it has been given. It also owns the panel's "Camera frames" row.
+  // A scan streams by default only once it has been given. It also owns the panel's "Camera frames" row.
   const cameraFrames = mountKeyframeFrames({
     streamer: kfStreamer,
     footer: document.getElementById('panel-footer'),
@@ -2504,8 +2504,8 @@ async function main() {
 
   overlay.setStatus('Move the camera to start tracking…')
 
-  // A scan in a Place streams camera frames by default (D15), but only on a device that has agreed to it.
-  cameraFrames.autoStart(selectedProject !== null)
+  // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
+  cameraFrames.autoStart()
 
   overlay.setProgress(null)
 
