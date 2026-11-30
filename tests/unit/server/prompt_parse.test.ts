@@ -52,13 +52,38 @@ test('a reply in grid form keeps every object instead of coming back empty', () 
   assertEquals(out.map((d) => d.label), ['sofa', 'lamp'])
 })
 
-test('a box that mixes fractions with grid values is dropped, not pinned as a sliver', () => {
+test('a box with one axis in fractions and the other on the grid is read axis by axis, not pinned as a sliver', () => {
   const out = parseDetections(reply(
-    { label: 'table', bbox: [0.83, 444, 1.05, 829], confidence: 0.93, description: 'table' },
+    { label: 'table', bbox: [0.83, 444, 1.0, 829], confidence: 0.93, description: 'table' },
+    { label: 'sofa', bbox: [0.12, 0.3, 0.64, 0.72], confidence: 0.97, description: 'red sofa' },
+    { label: 'lamp', bbox: [219, 0.38, 594, 1.0], confidence: 0.9, description: 'lamp' },
+  ))
+  assertEquals(out.map((d) => d.label), ['table', 'sofa', 'lamp'])
+  assertEquals(out.find((d) => d.label === 'table')!.bbox, [0.83, 0.444, 1, 0.829], 'x in fractions, y on the grid')
+  assertEquals(out.find((d) => d.label === 'sofa')!.bbox, [0.12, 0.3, 0.64, 0.72])
+  assertEquals(out.find((d) => d.label === 'lamp')!.bbox, [0.219, 0.38, 0.594, 1], 'and the other way round')
+})
+
+test('a whole reply in qwen3.5\'s mixed form keeps every object (a Quest 3 frame came back empty before)', () => {
+  // The shape of qwen3.5:4b's reply to one Quest 3 frame on 2026-11-29: x in fractions, y on the grid, in every box.
+  // Read as one scale, each box was divided by 1000 into a sliver and dropped, and the capture found nothing.
+  const out = parseDetections(reply(
+    { label: 'sofa', bbox: [0.38, 219, 1.0, 594], confidence: 0.96, description: 'red sofa' },
+    { label: 'table', bbox: [0.17, 260, 0.38, 541], confidence: 0.94, description: 'side table' },
+    { label: 'tripod', bbox: [0.0, 210, 0.26, 725], confidence: 0.93, description: 'grey tripod' },
+    { label: 'window', bbox: [0, 0, 0.21, 298], confidence: 0.9, description: 'shuttered window' },
+  ))
+  assertEquals(out.map((d) => d.label), ['sofa', 'table', 'tripod', 'window'])
+  assertEquals(out[0]!.bbox, [0.38, 0.219, 1, 0.594])
+  assertEquals(out[3]!.bbox, [0, 0, 0.21, 0.298])
+})
+
+test('an axis of whole numbers beside a grid axis is on the grid too, so a sliver is still dropped', () => {
+  const out = parseDetections(reply(
+    { label: 'door', bbox: [0, 0, 1, 500], confidence: 0.9, description: 'door' },
     { label: 'sofa', bbox: [0.12, 0.3, 0.64, 0.72], confidence: 0.97, description: 'red sofa' },
   ))
   assertEquals(out.map((d) => d.label), ['sofa'])
-  assertEquals(out[0].bbox, [0.12, 0.3, 0.64, 0.72])
 })
 
 // ── Attributes ────────────────────────────────────────────────────────────────

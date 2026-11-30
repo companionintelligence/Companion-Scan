@@ -32,7 +32,15 @@
  *     the number isn't mistaken for a verdict on the model.
  *
  * Metrics: greedy IoU matching per image (same-label first), then
- *   precision, recall, mean IoU of matches, label accuracy.
+ *   precision, recall, mean IoU of matches, label accuracy. A ground-truth
+ *   detection's optional `acceptableLabels` (test-data/real/README.md §6)
+ *   lists the other labels that count as its label. Beside them, without
+ *   boxes: labelPrecision and labelRecall count a predicted label as right
+ *   when its image holds a ground-truth object of that label not yet claimed
+ *   (exact labels first, then acceptableLabels), so a hand-drawn box that is
+ *   off cannot hide a model that named what is there. Each image's
+ *   predictions are kept in the report (label, box, confidence; no
+ *   descriptions).
  * Writes <corpus dir>/report.json, beside whichever corpus ran.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
@@ -98,7 +106,28 @@ let fp = 0
 let fn = 0
 let labelHits = 0
 let iouSum = 0
+let namedRight = 0
+let namedPredicted = 0
+let namedTruth = 0
 const perImage = []
+
+/** Whether `label` names ground-truth detection `g`: its label, or one of its acceptableLabels. */
+const accepts = (g, label) => label === g.label || (Array.isArray(g.acceptableLabels) && g.acceptableLabels.includes(label))
+
+/** How many predicted labels name a ground-truth object of the image, each object claimed once (exact labels first). */
+function labelsNamed(predicted, truth) {
+  const claimed = new Set()
+  let named = 0
+  for (const exact of [true, false]) {
+    for (const p of predicted) {
+      if (p.named) continue
+      const gi = truth.findIndex((g, i) => !claimed.has(i) && (exact ? p.label === g.label : accepts(g, p.label)))
+      if (gi >= 0) { claimed.add(gi); p.named = true; named++ }
+    }
+  }
+  for (const p of predicted) delete p.named
+  return named
+}
 
 for (const entry of expected) {
   const bytes = readFileSync(join(cvDir, entry.file))
@@ -120,7 +149,7 @@ for (const entry of expected) {
   predicted.forEach((p, pi) => {
     entry.detections.forEach((g, gi) => {
       const overlap = iou(p.bbox, g.bbox)
-      if (overlap >= MATCH_IOU) pairs.push({ pi, gi, overlap, labelMatch: p.label === g.label })
+      if (overlap >= MATCH_IOU) pairs.push({ pi, gi, overlap, labelMatch: accepts(g, p.label) })
     })
   })
   pairs.sort((a, b) => (b.labelMatch - a.labelMatch) || (b.overlap - a.overlap))
@@ -143,6 +172,10 @@ for (const entry of expected) {
   fn += entry.detections.length - matched
   labelHits += labelsOk
   iouSum += imgIoU
+  const named = labelsNamed(predicted.map((p) => ({ label: p.label })), entry.detections)
+  namedRight += named
+  namedPredicted += predicted.length
+  namedTruth += entry.detections.length
 
   const flag = matched === entry.detections.length && predicted.length === matched ? '✓' : '~'
   console.log(`  ${flag} ${entry.file}: ${matched}/${entry.detections.length} matched, ${predicted.length} predicted (${ms}ms)`)
@@ -152,8 +185,10 @@ for (const entry of expected) {
     predicted: predicted.length,
     matched,
     labelsCorrect: labelsOk,
+    labelsNamed: named,
     meanIoU: matched ? +(imgIoU / matched).toFixed(4) : 0,
     ms,
+    predictions: predicted.map((p) => ({ label: p.label, bbox: p.bbox, confidence: p.confidence })),
   })
 }
 
@@ -173,6 +208,8 @@ const report = {
   recall: +recall.toFixed(4),
   meanIoU: +meanIoU.toFixed(4),
   labelAccuracy: +labelAccuracy.toFixed(4),
+  labelPrecision: +(namedRight / (namedPredicted || 1)).toFixed(4),
+  labelRecall: +(namedRight / (namedTruth || 1)).toFixed(4),
   ...(outOfDistribution && {
     outOfDistributionWarning:
       'Scored against the synthetic corpus with a non-mock engine. That corpus is palette-' +

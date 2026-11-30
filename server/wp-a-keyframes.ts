@@ -12,7 +12,9 @@
  * Writes are queued per session (`writeKeyframe`). Without the queue, two overlapping POSTs for one
  * session could both read the budget before either wrote, and both append a line for one index.
  *
- * A keyframe may come with a depth map (server/keyframe_depth.ts), kept beside it as `kf-NNNNN.depth` and counted
+ * A keyframe may come with a depth map, in one of two formats. The phone's grid (`depth` and `depthMeta`,
+ * server/keyframe_depth.ts) is kept beside it as `kf-NNNNN.depth`. A PNG a device measured with its own depth camera
+ * (`depth` and `meta.depth`, server/keyframe_sensor_depth.ts) is kept as `kf-NNNNN.sensor-depth.png`. Either counts
  * against the same budget. The colour frame comes first: a depth part that is bad, or that does not fit, is dropped
  * with its reason on the frame's line (`depthDropped`), and the frame is written. The depth file lives in the session
  * folder, so every removal of the session removes it.
@@ -24,16 +26,17 @@ import {
   KEYFRAME_DEPTH_FILE_RE,
   checkKeyframeDepth,
   depthFileName,
-  type CheckedDepth,
   type DepthUpload,
 } from './keyframe_depth.ts'
+import { SENSOR_DEPTH_FILE_RE, checkSensorDepth, sensorDepthFileName } from './keyframe_sensor_depth.ts'
 
 /** A session may hold this many bytes of keyframes when KEYFRAME_SESSION_MAX_BYTES is unset: 2 GiB. */
 export const KEYFRAME_SESSION_DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
 
 /**
  * The name of a keyframe file the server writes into a session: `kf-NNNNN.jpg` (POST /sessions/:id/keyframes). The
- * keyframe routes and the thing-interactive-asset job (server/physag3d/physag3d.ts) accept no other name.
+ * thing-interactive-asset job (server/physag3d/physag3d.ts) accepts no other name. The keyframe routes also serve the
+ * measured depth map beside a frame, `kf-NNNNN.sensor-depth.png` (SENSOR_DEPTH_FILE_RE).
  */
 export const KEYFRAME_FILE_RE = /^kf-\d{5}\.jpg$/
 
@@ -100,6 +103,42 @@ export async function keyframeRecorded(jsonlPath: string, name: string): Promise
   })
 }
 
+/**
+ * One upload's depth fields: the phone's (`depth` and `depthMeta`, as `FormData.get` answers them) or a measured depth
+ * map's (`depth` and `descriptor`, the frame's `meta.depth`).
+ */
+export interface KeyframeDepthUpload extends DepthUpload {
+  descriptor?: unknown
+}
+
+/** What happened to a frame's depth: the file kept beside it, or why it was dropped. */
+export type KeyframeDepthOutcome = { depth: string } | { depthDropped: string }
+
+/** A checked depth part: the file to keep and the record for the frame's line, or why it is dropped. */
+type CheckedUpload =
+  | { ok: true; name: string; bytes: Uint8Array; record: object }
+  | { ok: false; reason: string }
+
+/**
+ * The depth one upload brought, checked by the format it names: `depthMeta` names the phone's grid, and `meta.depth`
+ * without it a measured PNG. Null when it brought none. Never writes.
+ */
+async function checkUploadedDepth(frameName: string, upload: KeyframeDepthUpload | undefined): Promise<CheckedUpload | null> {
+  if (upload && (upload.meta ?? null) === null && upload.descriptor !== undefined) {
+    const part = upload.part ?? null
+    if (part === null) return { ok: false, reason: 'meta.depth came without a depth file' }
+    if (!(part instanceof Blob)) return { ok: false, reason: 'depth must be a file' }
+    const bytes = new Uint8Array(await part.arrayBuffer())
+    const checked = checkSensorDepth(upload.descriptor, bytes)
+    return checked.ok
+      ? { ok: true, name: sensorDepthFileName(frameName), bytes, record: checked.record }
+      : { ok: false, reason: checked.problem }
+  }
+  const checked = await checkKeyframeDepth(upload)
+  if (!checked?.ok) return checked
+  return { ok: true, name: depthFileName(frameName), bytes: checked.bytes, record: checked.meta }
+}
+
 /** One frame to write into a session: its file name, its bytes and the meta record the client sent. */
 export interface KeyframeWrite {
   /** The frame's file name, `kf-NNNNN.jpg`. */
@@ -110,8 +149,10 @@ export interface KeyframeWrite {
   maxBytes: number
   /** Matches the file names in the session that are keyframe files. */
   fileName: RegExp
-  /** The upload's depth fields, as `FormData.get` answers them. Absent, or both null, for a frame with no depth. */
-  depth?: DepthUpload
+  /** The upload's depth fields. Absent, or all empty, for a frame with no depth. */
+  depth?: KeyframeDepthUpload
+  /** Told, once the frame is written, what happened to the depth of an upload that brought any. */
+  onDepth?: (outcome: KeyframeDepthOutcome) => void
 }
 
 /**
@@ -161,14 +202,15 @@ export function queueKeyframeWrite<T>(sessionDir: string, critical: () => Promis
  */
 export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise<'written' | 'over-budget'> {
   return queueKeyframeWrite(sessionDir, async () => {
-    const depthName = depthFileName(frame.name)
-    const counted = new RegExp(`${frame.fileName.source}|${KEYFRAME_DEPTH_FILE_RE.source}`)
+    // Both names this frame's depth can have. A retry may bring the other format.
+    const depthNames = [depthFileName(frame.name), sensorDepthFileName(frame.name)]
+    const counted = new RegExp([frame.fileName, KEYFRAME_DEPTH_FILE_RE, SENSOR_DEPTH_FILE_RE].map((re) => re.source).join('|'))
     const sizes = await keyframeSizesIn(sessionDir, counted)
     // This write replaces or removes the depth file of its own index, so those bytes do not count.
-    const hadDepth = sizes.delete(depthName)
+    const earlierDepth = depthNames.filter((name) => sizes.delete(name))
     if (overKeyframeBudget(sizes, frame.name, frame.bytes.byteLength, frame.maxBytes)) return 'over-budget'
 
-    let depth: CheckedDepth | null = await checkKeyframeDepth(frame.depth)
+    let depth = await checkUploadedDepth(frame.name, frame.depth)
     if (depth?.ok && overKeyframeBudget(sizes, frame.name, frame.bytes.byteLength + depth.bytes.byteLength, frame.maxBytes)) {
       depth = { ok: false, reason: 'over-session-budget' }
     }
@@ -176,14 +218,17 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
     await fs.writeFile(`${sessionDir}/${frame.name}`, frame.bytes)
     if (depth?.ok) {
       try {
-        await fs.writeFile(`${sessionDir}/${depthName}`, depth.bytes)
+        await fs.writeFile(`${sessionDir}/${depth.name}`, depth.bytes)
       } catch (err) {
         console.warn('[session keyframe] a depth map could not be written:', err)
         depth = { ok: false, reason: 'write-failed' }
       }
     }
     // A depth file left from an earlier write of this index, or half written by this one, is not this frame's.
-    if (!depth?.ok && (hadDepth || depth !== null)) await fs.rm(`${sessionDir}/${depthName}`, { force: true })
+    if (depth !== null || earlierDepth.length > 0) {
+      const kept = depth?.ok ? depth.name : null
+      for (const name of depthNames) if (name !== kept) await fs.rm(`${sessionDir}/${name}`, { force: true })
+    }
     if (depth && !depth.ok) console.warn(`[session keyframe] depth not kept: ${depth.reason}`)
 
     // The two depth fields of a line are the server's: a client's `meta` cannot name a file.
@@ -191,7 +236,7 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
     const depthFields: Record<string, unknown> = depth === null
       ? {}
       : depth.ok
-        ? { depth: { ...depth.meta, file: depthName, bytes: depth.bytes.byteLength } }
+        ? { depth: { ...depth.record, file: depth.name, bytes: depth.bytes.byteLength } }
         : { depthDropped: depth.reason }
 
     // A repeated index (a retry) overwrites its frame. It adds no second line when the first one is
@@ -200,9 +245,10 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
     const repeated = sizes.has(frame.name)
     if (!repeated || !(await keyframeRecorded(jsonl, frame.name))) {
       await fs.appendFile(jsonl, JSON.stringify({ ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() }) + '\n')
-    } else if (hadDepth || depth !== null) {
+    } else if (depth !== null || earlierDepth.length > 0) {
       await rewriteDepthRecord(jsonl, frame.name, depthFields)
     }
+    if (depth) frame.onDepth?.(depth.ok ? { depth: depth.name } : { depthDropped: depth.reason })
     return 'written'
   })
 }
