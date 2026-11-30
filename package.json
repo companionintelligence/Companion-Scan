@@ -172,6 +172,7 @@
     "spec:install": "npm ci --prefix spec",
     "spec:gimbal": "node spec/quint/check-gimbal.mjs",
     "spec:world": "node spec/quint/check-world.mjs",
+    "spec:links": "node spec/quint/check-links.mjs",
     "spec:sign": "node spec/lemmascript/check-sign.mjs",
     "test:spec:gate": "node --experimental-strip-types --no-warnings --test tests/unit/node/spec_gate.test.ts"
   },

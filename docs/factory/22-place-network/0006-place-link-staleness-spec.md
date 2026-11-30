@@ -87,6 +87,11 @@ through a stale link.
 - Q: A `target` id from the planning catalogue? — OPEN. None is known for this entry, so it is left out.
 - Q: Can an answer pass through a linked Place the request cannot read? — OPEN, for whichever ticket wires linked answers
   into the localize route. The model does not include readability.
+- Q: Is the entry validated? — A (2026-11-30): `agentctl` is not installed on this PC. The entry was checked against
+  CI-Agent-Sync's `integrations/verification/specs.schema.json`: its required fields, enums and patterns hold, and every
+  artefact exists. Run `agentctl spec validate --repo .` where CI-Agent-Sync is installed before ticking that box.
+- Q: Was `--deep` run? — A (2026-11-30): no. Java 21 is installed, but Apalache 0.62.4 is not in `QUINT_HOME`, so no
+  depth is recorded yet. The gate's other 24 steps pass in PowerShell and in Git Bash, in 36 to 46 s.
 - Q: Does a re-measured link keep its `linkId` and gain a `revision`? — A: no, as 0007 pins it: the job mints a new id per
   proposal, and a stale link stays stale. That is why ids are used once here.
 
@@ -187,14 +192,14 @@ notes = "One model, placeLinkModel: three Places, generation ids minted once (fr
 
 ## Definition of Done
 
-- [ ] `npm run spec:links` passes on this PC (Windows, PowerShell), with `QUINT_HOME` set as `spec/README.md` says.
-- [ ] Each planted bug fails with its line, and each witness is observed.
+- [x] `npm run spec:links` passes on this PC (Windows, PowerShell), with `QUINT_HOME` set as `spec/README.md` says.
+- [x] Each planted bug fails with its line, and each witness is observed.
 - [ ] The entry validates (`agentctl spec validate --repo .`, where CI-Agent-Sync is installed). The CLAUDE.md table
   and `spec/README.md` list it.
 
 ## Tests
 
-- [ ] `spec/quint/check-links.mjs` mirrors `check-world.mjs` for one model. Its steps, in order:
+- [x] `spec/quint/check-links.mjs` mirrors `check-world.mjs` for one model. Its steps, in order:
   1. the pinned quint is there, `QUINT_HOME` is set, and `quint --version` prints 0.34.0;
   2. the model and the tests typecheck;
   3. `quint test --main placeLinksTest` passes, with the count and each test named;
@@ -205,7 +210,7 @@ notes = "One model, placeLinkModel: three Places, generation ids minted once (fr
   8. `--deep` runs Apalache, to a depth measured on the first green run and written beside the model, as the world
      gate records its depths.
   It ends with the verification line, in `check-world.mjs`'s format.
-- [ ] `npm run test:spec:gate` still passes: the gate helpers do not change.
+- [x] `npm run test:spec:gate` still passes: the gate helpers do not change.
 
 ```
 npm run spec:install
@@ -216,8 +221,8 @@ npm run test:spec:gate
 
 ## Acceptance Criteria
 
-- [ ] Given the model with every switch on, `quint run` finds no violation in 10,000 traces of 40 steps.
-- [ ] Given `placeLinksStaleCache`, `quint run` finds an answer through a link one of whose Places has a newer generation.
+- [x] Given the model with every switch on, `quint run` finds no violation in 10,000 traces of 40 steps.
+- [x] Given `placeLinksStaleCache`, `quint run` finds an answer through a link one of whose Places has a newer generation.
 - [ ] Given 0007's and 0008's replays as planned above, no action of the model needs a new name or a new pick.
 
 ## Risks / potential issues
@@ -231,7 +236,7 @@ npm run test:spec:gate
 
 ## Subtasks
 
-1. [ ] `placeLinks.qnt`: the model, its invariants, witnesses and planted bugs.
-2. [ ] `placeLinksTest.qnt`: the scenarios and the progress test.
-3. [ ] `check-links.mjs` and the `spec:links` script.
+1. [x] `placeLinks.qnt`: the model, its invariants, witnesses and planted bugs.
+2. [x] `placeLinksTest.qnt`: the scenarios and the progress test.
+3. [x] `check-links.mjs` and the `spec:links` script.
 4. [ ] The registry entry, the CLAUDE.md table, `spec/README.md`, and the atlas badge on landing.

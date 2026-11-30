@@ -211,3 +211,33 @@ requires = ["node"]
 check = ["node", "--test", "tests/unit/node/scanSpec.node.test.ts"]
 target = "SC-2"
 notes = "Literate Quint model in spec/scan/index.md plus executable Node tests over subsystems/osmo-ble/protocol/link_state.mjs."
+
+[[spec]]
+id = "place-link-staleness"
+title = "Place links: a new frame generation stales every link that names the old one, links are used only once a person accepts them, and no answer passes through a superseded generation"
+kind = "protocol"
+tool = "quint"
+status = "checked"
+gate = "advisory"
+artefacts = ["spec/quint/placeLinks.qnt", "spec/quint/placeLinksTest.qnt", "spec/quint/check-links.mjs"]
+covers = [
+  "server/wp-a-projects.ts",
+  "src/world/place-links.ts",
+  "server/world/place_link_write.ts",
+  "server/world/place_link_routes.ts",
+  "server/register/place_link.ts",
+  "src/world/place-network.ts",
+  "src/world/vps-maps.ts",
+  "server/vps/localize_answer.ts",
+  "server/agent_mcp/linked_places.ts",
+]
+docs = ["docs/adr/0018-place-network-and-visual-localization.md", "docs/adr/0011-frame-generations.md"]
+requires = ["node", "quint"]
+check = ["npm", "run", "--silent", "spec:links"]
+timeout_seconds = 300
+properties = [
+  "noAnswerThroughASupersededGeneration", "onlyPersonAcceptedLinksAreUsed", "aNewGenerationStalesItsLinks",
+  "aRetiredLinkNeverReturns", "acceptedOnlyByOwnersOfBoth", "aLinkWriteNeedsTheVersionItRead",
+  "relinkAfterANewGenerationTest (progress: staleness is never a dead end)",
+]
+notes = "One model, placeLinkModel: three Places, generation ids minted once (frameModel's rule, assumed), links stored on their from Place behind a compare-and-swap on placeLinksVersion, proposals as job artifacts, and the solve as reachability over accepted current links, with a cache keyed on every Place's versions and frame. Planted bugs: placeLinksWithoutGenerationCheck, placeLinksWithoutVersionCheck, placeLinksAppliedByTheJob, placeLinksStaleCache. Replays come with 0007 (links) and 0008 (the network). `node spec/quint/check-links.mjs --deep` adds Apalache (Java 21, port 8846)."
