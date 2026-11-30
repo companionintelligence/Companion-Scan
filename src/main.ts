@@ -56,7 +56,7 @@ import { bucket, resolveDetections, mergeDetections, mergeTargets } from './spat
 import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-objects'
 import { manualTagDetection, manualTagKey } from './scene/manual-tag'
 import { onAddManualTag } from './shared/scan-events'
-import { MAX_TAG_RANGE_M, mountAddTag, tagRefusalText } from './ui/add-tag'
+import { MAX_TAG_RANGE_M, mountAddTag, TAG_ARMED_TEXT, tagRefusalText } from './ui/add-tag'
 import {
   DetectionStore,
   type CaptureRecord,
@@ -699,6 +699,8 @@ async function main() {
   let autoSaveInFlight = false
   let autoSaveQueued = false
   let captureInFlight = false
+  // True while the person is tagging: the tag instruction stays on the status line.
+  let tagging = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
   // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
@@ -1405,6 +1407,8 @@ async function main() {
       overlay.setProgress(null)
       captureInFlight = false
       setCaptureBusy(false)
+      // A photo already being read when tagging started must not leave its words over the instruction.
+      if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
     }
   }
 
@@ -1650,7 +1654,10 @@ async function main() {
     place: (position, label) => addManualTag(position, label),
     say: (text) => overlay.setStatus(text, 'sticky'),
     // A photo taken mid-tag would write over the instruction.
-    onArmedChange: (armed) => { autoCapture.paused = armed },
+    onArmedChange: (armed) => {
+      tagging = armed
+      autoCapture.paused = armed
+    },
   })
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId).then((line) => overlay.setStatus(line, 'sticky'))
