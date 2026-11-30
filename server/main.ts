@@ -709,6 +709,8 @@ app.get('/health', (c) => c.json({
   model: engine.modelId,
   modelReady: modelLoaded,
   mode: engine.mode,
+  // How the Ollama model is kept from reasoning (server/inference.ts, OLLAMA_NO_THINK): `think-false` or `prefill`.
+  noThink: engine.mode === 'ollama' ? engine.noThinkMethod : null,
   engineLoadState: !engineLoadSettled ? 'loading' : modelLoaded ? 'ready' : 'failed',
   uptimeMs: Date.now() - SERVER_STARTED_AT,
   lastInferMs: engine.lastInferMs,

@@ -350,9 +350,13 @@ function normalizeAllBboxes(dets: RawDetection[]): RawDetection[] {
 /**
  * One box in whichever form the model used. The prompt asks for "bbox" as 0–1 fractions,
  * but Qwen-VL models often answer in their grounding format: "bbox_2d" or "box_2d", on a
- * 0–1000 grid. A box whose largest value is above 1.5 is read as that grid and divided by
- * 1000. Values above 1000 stay in pixels for normalizeAllBboxes. A sliver under 1% of the
- * frame is a misread, so it is dropped.
+ * 0–1000 grid. An axis whose larger value is above 1.5 is read as that grid and divided by
+ * 1000. The axes are read apart because qwen3.5 writes some boxes with x in fractions and y
+ * on the grid ([0.38, 219, 1.0, 594]; on a Quest 3 frame, 2026-11-29, every box of one
+ * reply, each on its object once read this way). An axis of whole numbers beside a grid
+ * axis ([0, 0, 1, 500]) is on the grid too: only a fraction such as 0.38 marks an axis as
+ * fractions. Values above 1000 stay in pixels for normalizeAllBboxes. A sliver under 1% of
+ * the frame is a misread, so it is dropped.
  */
 function coerceBox(d: Record<string, unknown>): [number, number, number, number] | null {
   const raw = Array.isArray(d['bbox']) ? d['bbox']
@@ -362,9 +366,18 @@ function coerceBox(d: Record<string, unknown>): [number, number, number, number]
   if (!raw || raw.length !== 4) return null
   const box = raw.map((v) => Number(v))
   if (box.some((v) => !Number.isFinite(v))) return null
-  const largest = Math.max(...box)
-  const s = largest > 1.5 && largest <= 1000 ? 1000 : 1
-  const [x1, y1, x2, y2] = box.map((v) => v / s) as [number, number, number, number]
+  let [x1, y1, x2, y2] = box as [number, number, number, number]
+  if (Math.max(...box) <= 1000) {
+    const xGrid = Math.max(x1, x2) > 1.5
+    const yGrid = Math.max(y1, y2) > 1.5
+    const fraction = (a: number, b: number) => !Number.isInteger(a) || !Number.isInteger(b)
+    const sx = xGrid || (yGrid && !fraction(x1, x2)) ? 1000 : 1
+    const sy = yGrid || (xGrid && !fraction(y1, y2)) ? 1000 : 1
+    x1 /= sx
+    x2 /= sx
+    y1 /= sy
+    y2 /= sy
+  }
   if (Math.abs(x2 - x1) < 0.01 || Math.abs(y2 - y1) < 0.01) return null
   return [x1, y1, x2, y2]
 }
