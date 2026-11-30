@@ -323,7 +323,9 @@ import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { runCommand } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
-import { type Stats, statSync } from 'node:fs'
+import { readFileSync, type Stats, statSync } from 'node:fs'
+import { agentCanRead, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
+import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 
 // An unguarded async callback anywhere below (there is no lint/type check that
 // catches this) throws an unhandled rejection, and Node's default is to
@@ -412,6 +414,20 @@ const KEYFRAME_SESSION_MAX_BYTES = Number(process.env.KEYFRAME_SESSION_MAX_BYTES
 // Strict world auth is on once sign-in is on, or when WORLD_STRICT_AUTH=1 or SCAN_REQUIRE_AUTH=1 asks
 // for it: a world write needs that world's token.
 const WORLD_STRICT_AUTH = worldStrictAuthOn((name) => process.env[name], portalAuthConfig().enabled)
+// The agent MCP server (server/agent_mcp/, docs/operations/AGENT_MCP.md): off unless AGENT_MCP=1, because what it
+// answers goes on to the agent's model provider. AGENT_MCP_PHOTOS=1 adds get_scan_photo, which hands an agent camera
+// frames. AGENT_MCP_URL_KEYS=1 takes a key in `?token=`, which ChatGPT needs, since it cannot send a header.
+const AGENT_MCP = process.env.AGENT_MCP === '1'
+const AGENT_MCP_PHOTOS = process.env.AGENT_MCP_PHOTOS === '1'
+const AGENT_MCP_URL_KEYS = process.env.AGENT_MCP_URL_KEYS === '1'
+// The version the agent MCP server reports in its initialize answer.
+const PACKAGE_VERSION = (() => {
+  try {
+    return String((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown }).version ?? '0.0.0')
+  } catch {
+    return '0.0.0'
+  }
+})()
 // /infer hardening knobs
 const INFER_MAX_IMAGE_BYTES = Number(process.env.INFER_MAX_IMAGE_BYTES ?? '') || 12_000_000
 // Thumbnail sample rate for a person clip. Low because the clip itself is the
@@ -6640,6 +6656,36 @@ function normaliseIntrinsics(value: unknown): FrameObservation['intrinsics'] {
     cx: asNumber(intrinsics['cx']) ?? undefined,
     cy: asNumber(intrinsics['cy']) ?? undefined,
   }
+}
+
+// The agent MCP server (server/agent_mcp/, docs/operations/AGENT_MCP.md): read-only tools an AI agent calls to answer
+// questions about the Places its key opens. Off unless AGENT_MCP=1, like the scan assist reads, because what it answers
+// goes on to the agent's model provider. The key is a Place's viewer token, in the Bearer header, several Places' keys
+// comma-separated; in `?token=` only with AGENT_MCP_URL_KEYS=1, for ChatGPT. Every answer is cut by the scan assist
+// redaction, so it needs the Places registry, which PROJECTS_FILE (declared further down) names, read per request.
+if (AGENT_MCP) {
+  app.all('/api/mcp', async (c) => {
+    const queryKey = c.req.query('token')
+    const tokens = agentMcpTokens(queryKey, c.req.header('authorization'), AGENT_MCP_URL_KEYS)
+    if (tokens.length === 0) {
+      return agentMcpUnauthorized(queryKey
+        ? 'A key in the URL is off on this server: send it as Authorization: Bearer, or set AGENT_MCP_URL_KEYS=1 for ChatGPT.'
+        : 'Companion Scan needs a key: open the Spatial Editor, then Share > Connect an AI agent, and copy the setup for your agent.')
+    }
+    const source = createFilePlaceSource({
+      worldsDir: WORLDS_DIR,
+      scansDir: SCANS_DIR,
+      findWorld,
+      sessionDir: resolveSessionDirFor,
+      canRead: async (world) => agentCanRead(world, tokens),
+      readPlaces: () => readRegistry(PROJECTS_FILE),
+      presentedTokens: tokens,
+    })
+    if ((await source.places()).length === 0) {
+      return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s view-only link token; it may have been changed since.')
+    }
+    return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, version: PACKAGE_VERSION })
+  })
 }
 
 app.get('/worlds', async (c) => {

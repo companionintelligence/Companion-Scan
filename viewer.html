@@ -1758,6 +1758,7 @@
       .share-entry { display: grid; gap: 2px; width: 100%; padding: 9px 10px; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; background: rgba(255,255,255,.03); color: var(--ci-paper); font: inherit; text-align: left; cursor: pointer; }
       .share-entry:hover:not(:disabled) { border-color: rgba(114,221,212,.4); background: rgba(114,221,212,.08); color: var(--ci-mint); }
       .share-entry:disabled { cursor: not-allowed; opacity: .6; }
+      a.share-entry { text-decoration: none; }
       .share-entry-label { font-size: 11px; font-weight: 800; }
       .share-entry-note { color: var(--ci-muted); font-size: 9.5px; font-weight: 600; line-height: 1.35; }
       .object-field { display: grid; gap: 4px; margin: 0 0 8px; color: var(--ci-muted); font-size: 10px; font-weight: 700; }
@@ -2771,6 +2772,10 @@
                   <span class="share-entry-label">Edit</span>
                   <small class="share-entry-note">Loading…</small>
                 </button>
+                <a class="share-entry" id="share-agents" href="/agents.html">
+                  <span class="share-entry-label">Connect an AI agent</span>
+                  <small class="share-entry-note">Let Claude, ChatGPT, Hermes or OpenClaw answer questions about this place.</small>
+                </a>
               </div>
             </div>
           </details>

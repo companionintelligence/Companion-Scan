@@ -1,0 +1,94 @@
+/**
+ * The setup snippets the "Connect an AI agent" page hands out (src/agents/agent-setup.ts): each one parses, carries
+ * the endpoint and the key where its client reads them, and says plainly whether it works on a tailnet.
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/agent_setup.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { AGENT_CLIENTS, agentSetup, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
+import { agentsPageHref } from '../../../src/viewer/share-menu.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const URL_ = 'https://scan-host.example.ts.net:5173/api/mcp'
+const KEY = 'viewer-1111aaaa-2222-3333-4444-555566667777,viewer-8888bbbb-9999-0000-1111-222233334444'
+const input = { url: URL_, key: KEY }
+
+test('Claude Code: one command with the URL and the Bearer header', () => {
+  const setup = agentSetup('claude-code', input)
+  assert.equal(setup.snippet, `claude mcp add --transport http --scope user companion-scan "${URL_}" --header "Authorization: Bearer ${KEY}"`)
+  assert.equal(setup.worksOnTailnet, true)
+})
+
+test('Claude Desktop: an mcpServers entry that runs the pinned bridge, with the key in env', () => {
+  const config = JSON.parse(agentSetup('claude-desktop', input).snippet) as { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> }
+  const entry = config.mcpServers['companion-scan']!
+  assert.equal(entry.command, 'npx')
+  assert.deepEqual(entry.args, ['-y', MCP_REMOTE_PACKAGE, URL_, '--header', 'Authorization:${AUTH_HEADER}'])
+  assert.equal(entry.env['AUTH_HEADER'], `Bearer ${KEY}`)
+  assert.match(MCP_REMOTE_PACKAGE, /^mcp-remote@\d+\.\d+\.\d+$/, 'pinned to an exact version')
+})
+
+test('ChatGPT: the key rides in the URL, and the page says it needs the public internet', () => {
+  const setup = agentSetup('chatgpt', input)
+  const url = new URL(setup.snippet)
+  assert.equal(url.origin + url.pathname, URL_)
+  assert.equal(url.searchParams.get('token'), KEY)
+  assert.equal(setup.worksOnTailnet, false)
+  assert.ok(setup.notes.some((n) => n.includes('public internet')))
+  assert.equal(urlWithKey(`${URL_}?a=1`, 'k'), `${URL_}?a=1&token=k`)
+})
+
+test('Hermes: an mcp_servers block like the one CI-Hermes writes for the Hub', () => {
+  const lines = agentSetup('hermes', input).snippet.split('\n')
+  assert.deepEqual(lines, [
+    'mcp_servers:',
+    '  companion_scan:',
+    `    url: "${URL_}"`,
+    '    headers:',
+    `      Authorization: "Bearer ${KEY}"`,
+    '    timeout: 180',
+    '    connect_timeout: 60',
+  ])
+})
+
+test('OpenClaw: an mcp.servers entry whose header names an environment variable, never the key', () => {
+  const setup = agentSetup('openclaw', input)
+  const config = JSON.parse(setup.snippet) as { mcp: { servers: Record<string, { url: string; transport: string; headers: Record<string, string> }> } }
+  const entry = config.mcp.servers['companion-scan']!
+  assert.equal(entry.url, URL_)
+  assert.equal(entry.transport, 'streamable-http')
+  assert.equal(entry.headers['Authorization'], 'Bearer ${COMPANION_SCAN_KEY}')
+  assert.ok(!setup.snippet.includes(KEY), 'the key stays out of openclaw.json')
+  assert.ok(setup.steps[0]!.includes(`COMPANION_SCAN_KEY=${KEY}`))
+})
+
+test('every client has a title, where it goes and steps, and a value that cannot be quoted safely is refused', () => {
+  for (const client of AGENT_CLIENTS) {
+    const setup = agentSetup(client, input)
+    assert.ok(setup.title && setup.where && setup.steps.length > 0, client)
+  }
+  assert.throws(() => agentSetup('claude-code', { url: URL_, key: 'a"b' }))
+})
+
+test("the Share menu opens the page for this Place with the edit link's token, else the view link's", () => {
+  assert.equal(
+    agentsPageHref({ editor: 'https://h.ts.net:5173/editor?world=home&token=editor-1', viewer: 'https://h.ts.net:5173/editor?world=home&token=viewer-1' }),
+    '/agents.html?world=home&token=editor-1',
+  )
+  assert.equal(agentsPageHref({ viewer: 'https://h.ts.net:5173/editor?world=home&token=viewer-1' }), '/agents.html?world=home&token=viewer-1')
+  assert.equal(agentsPageHref(null), '/agents.html')
+  assert.equal(agentsPageHref({ editor: 'not a link' }), '/agents.html')
+})
+
+test('source shape: the page is built, served beside the editor, and linked from its Share menu', () => {
+  const vite = readFileSync(join(ROOT, 'vite.config.ts'), 'utf8')
+  assert.match(vite, /agents: path\.resolve\(process\.cwd\(\), 'agents\.html'\)/)
+  assert.match(vite, /'\/api\/mcp'/, 'the dev and preview servers pass the endpoint through')
+  const page = readFileSync(join(ROOT, 'agents.html'), 'utf8')
+  assert.match(page, /src="\/src\/agents\/agents-page\.ts"/)
+  assert.match(readFileSync(join(ROOT, 'viewer.html'), 'utf8'), /id="share-agents"/)
+})

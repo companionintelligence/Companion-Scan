@@ -6,6 +6,10 @@ next. It reads. It queues no job, moves nothing, edits no label and deletes noth
 It is **off by default** and is **not registered in the repository's `.mcp.json`**. Turning it on is a decision about
 where your scan data may go: read [What a hosted model can see](#what-a-hosted-model-can-see) first.
 
+To let an agent answer questions about what the scans found (floor area, seating, objects, materials, colours) from
+another machine, without a checkout, see the server's own [agent MCP endpoint](../../docs/operations/AGENT_MCP.md)
+(`AGENT_MCP=1`). It keeps this server's rules: off by default, a viewer token only, read-only, and the same redaction.
+
 ## Tools
 
 | Tool | Argument | Gives |

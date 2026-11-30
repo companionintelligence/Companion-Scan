@@ -130,6 +130,7 @@ const PROXIED_ROUTES = [
   '/jobs',
   '/client-logs',
   '/authenticate',
+  '/api/mcp', // the agent MCP server (server/agent_mcp/), so agents reach it at the page's HTTPS address
 ]
 
 const proxy: Record<string, object> = {}
@@ -263,6 +264,8 @@ export default defineConfig({
         main: path.resolve(process.cwd(), 'index.html'),
         scanner: path.resolve(process.cwd(), 'scanner.html'),
         viewer: path.resolve(process.cwd(), 'viewer.html'),
+        // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share menu.
+        agents: path.resolve(process.cwd(), 'agents.html'),
         webxr: path.resolve(process.cwd(), 'webxr.html'),
         // The headset's entry: /webxr.html's probe, a camera prompt answered before the session, then scene mode.
         quest: path.resolve(process.cwd(), 'quest.html'),

@@ -1,0 +1,261 @@
+/**
+ * The agent MCP server's reads (./mcp_server.ts `PlaceSource`), from the same files the editor's routes serve:
+ * world files, each scan's upload sidecar and floor plan, and its session's keyframes. One source is built per
+ * request with the caller's `canRead`, so a Place the caller's tokens do not open is never read at all.
+ *
+ * main.ts supplies the directories and its own world and session lookups, so this module repeats none of its rules
+ * (ADR 0001) and tests/unit/server/agent_mcp_place_source.test.ts runs it on a temporary directory.
+ */
+import * as fs from 'node:fs/promises'
+import * as path from 'node:path'
+import sharp from 'sharp'
+import type { Project, WorldProject } from '../../src/world/types.ts'
+import { redactForAssist } from '../assist/assist_redaction.ts'
+import { summarizePlan } from '../floor_plan.ts'
+import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
+import { brightenFrame, type ColorSwatch, dominantColors, type ScanInput } from './place_facts.ts'
+import type { ModelLink, PlacePhoto, PlaceSource } from './mcp_server.ts'
+
+export interface FilePlaceSourceDeps {
+  worldsDir: string
+  scansDir: string
+  /** main.ts's world lookup (it also finds the default world before its file is written). */
+  findWorld(slug: string): Promise<WorldProject | null>
+  /** Whether this request's caller may read `world`. */
+  canRead(world: WorldProject): Promise<boolean>
+  /** The directory of a capture session, when the id is well formed and the directory exists. */
+  sessionDir(id: string | null | undefined): Promise<string | null>
+  /** The Places registry as it lies (its addresses are cut from every answer), or null when there is none yet. Throws when it cannot be read. */
+  readPlaces(): Promise<Project[] | null>
+  /** The keys this request presented: cut from every answer wherever they appear. */
+  presentedTokens: readonly string[]
+}
+
+/** The two address strings a geo pose may hold (as the scan assist reads collect them). */
+function poseAddresses(pose: unknown): unknown[] {
+  if (!pose || typeof pose !== 'object') return []
+  const p = pose as { address?: unknown; displayAddress?: unknown }
+  return [p.address, p.displayAddress]
+}
+
+/** Frames sampled for a palette: enough to see every wall of a walk, few enough to answer in well under a second. */
+const PALETTE_FRAMES = 16
+const PALETTE_SIDE_PX = 48
+/** Longest side of a photo handed to an agent. */
+const PHOTO_MAX_PX = 1024
+
+const KEYFRAME_RE = /^kf-(\d+)\.jpe?g$/i
+
+async function readJson(file: string): Promise<unknown> {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function baseOf(filename: string): string {
+  return filename.replace(/\.glb$/i, '')
+}
+
+/** Keyframe files of a session, in frame order. */
+async function keyframeFiles(dir: string): Promise<string[]> {
+  try {
+    return (await fs.readdir(dir)).filter((name) => KEYFRAME_RE.test(name)).sort()
+  } catch {
+    return []
+  }
+}
+
+/** Where the camera stood, frame by frame, from the session's keyframe log (`keyframes.jsonl`, each a pose). */
+async function cameraPathOf(dir: string | null): Promise<Array<{ x: number; z: number }>> {
+  if (!dir) return []
+  let text: string
+  try {
+    text = await fs.readFile(path.join(dir, 'keyframes.jsonl'), 'utf8')
+  } catch {
+    return []
+  }
+  const out: Array<{ x: number; z: number }> = []
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const p = (JSON.parse(line) as { pose?: { position?: { x?: unknown; z?: unknown } } }).pose?.position
+      if (p && typeof p.x === 'number' && typeof p.z === 'number' && Number.isFinite(p.x) && Number.isFinite(p.z)) out.push({ x: p.x, z: p.z })
+    } catch { /* one bad line */ }
+  }
+  return out
+}
+
+export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
+  let placesCache: Promise<WorldProject[]> | null = null
+  const scansCache = new Map<string, Promise<ScanInput[]>>()
+
+  async function readablePlaces(): Promise<WorldProject[]> {
+    const worlds: WorldProject[] = []
+    try {
+      for (const entry of await fs.readdir(deps.worldsDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+        const world = await readJson(path.join(deps.worldsDir, entry.name)) as WorldProject | null
+        if (world && typeof world.shareSlug === 'string' && Array.isArray(world.scans)) worlds.push(world)
+      }
+    } catch { /* no worlds directory yet */ }
+    if (worlds.length === 0) {
+      const fallback = await deps.findWorld('default')
+      if (fallback) worlds.push(fallback)
+    }
+    const readable: WorldProject[] = []
+    for (const world of worlds) if (await deps.canRead(world)) readable.push(world)
+    return readable.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+  }
+
+  async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
+    const inputs: ScanInput[] = []
+    const listed = new Set(world.scans.map((s) => s.filename))
+    for (const scan of world.scans) {
+      if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
+      const base = baseOf(scan.filename)
+      const meta = await readJson(path.join(deps.scansDir, `${base}.json`))
+      // A Place's world answers only for scans still filed under that Place: a scan moved to another Place stays in the
+      // old world's file until something refreshes it (the same rule the world refresh uses).
+      const fields = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta as Record<string, unknown> : {}
+      if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(fields), listed, scan.filename)) continue
+      let floorPlan: ScanInput['floorPlan'] = null
+      try {
+        const summary = summarizePlan(await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8'))
+        if (summary) floorPlan = { areaM2: summary.areaM2, roomCount: summary.roomCount, ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}) }
+      } catch { /* no floor plan */ }
+      inputs.push({
+        scan,
+        meta: fields,
+        floorPlan,
+        cameraPath: await cameraPathOf(await deps.sessionDir(scan.sessionId)),
+      })
+    }
+    return inputs
+  }
+
+  function scanInputsCached(world: WorldProject): Promise<ScanInput[]> {
+    let cached = scansCache.get(world.shareSlug)
+    if (!cached) {
+      cached = scanInputs(world)
+      scansCache.set(world.shareSlug, cached)
+    }
+    return cached
+  }
+
+  let registry: Promise<Project[]> | null = null
+  /** The Places registry; a failure is kept, so every answer of this request is refused alike. */
+  function places(): Promise<Project[]> {
+    registry ??= deps.readPlaces().then((list) => list ?? [])
+    return registry
+  }
+
+  /** The scan a frame question is about: the named one, else the newest that still has keyframes; only this Place's. */
+  async function framesFor(world: WorldProject, scanId?: string): Promise<{ scanId: string; name: string; dir: string; files: string[] } | null> {
+    const own = (await scanInputsCached(world)).map((input) => input.scan)
+    const candidates = scanId
+      ? own.filter((s) => s.scanId === scanId || s.filename === scanId || s.name === scanId)
+      : [...own].sort((a, b) => (b.capturedAt ?? '').localeCompare(a.capturedAt ?? ''))
+    for (const scan of candidates) {
+      const dir = await deps.sessionDir(scan.sessionId)
+      if (!dir) continue
+      const files = await keyframeFiles(dir)
+      if (files.length > 0) return { scanId: scan.scanId, name: scan.name || scan.filename, dir, files }
+    }
+    return null
+  }
+
+  return {
+    places() {
+      placesCache ??= readablePlaces()
+      return placesCache
+    },
+
+    scans(world) {
+      return scanInputsCached(world)
+    },
+
+    async palette(world, scanId) {
+      const frames = await framesFor(world, scanId)
+      if (!frames) return null
+      const step = Math.max(1, frames.files.length / PALETTE_FRAMES)
+      const picked: string[] = []
+      for (let i = 0; i < frames.files.length && picked.length < PALETTE_FRAMES; i += step) picked.push(frames.files[Math.floor(i)]!)
+      const all: number[] = [], upper: number[] = [], lower: number[] = []
+      let sampled = 0
+      const side = PALETTE_SIDE_PX
+      for (const file of picked) {
+        let rgb: Uint8Array
+        try {
+          rgb = brightenFrame(new Uint8Array(await sharp(path.join(frames.dir, file)).resize(side, side, { fit: 'fill' }).removeAlpha().raw().toBuffer()))
+        } catch {
+          continue // an unreadable frame
+        }
+        sampled += 1
+        for (let y = 0; y < side; y++) {
+          // A headset or phone held upright: the top of the frame is mostly wall and ceiling, the bottom floor and furniture.
+          const band = y < side * 0.4 ? upper : y >= side * 0.6 ? lower : null
+          for (let x = 0; x < side; x++) {
+            const i = (y * side + x) * 3
+            all.push(rgb[i]!, rgb[i + 1]!, rgb[i + 2]!)
+            band?.push(rgb[i]!, rgb[i + 1]!, rgb[i + 2]!)
+          }
+        }
+      }
+      if (sampled === 0) return null
+      const swatches: ColorSwatch[] = dominantColors(new Uint8Array(all), 6)
+      return {
+        swatches,
+        upper: dominantColors(new Uint8Array(upper), 5),
+        lower: dominantColors(new Uint8Array(lower), 5),
+        frames: sampled,
+        scanId: frames.scanId,
+      }
+    },
+
+    async photo(world, scanId, frame): Promise<PlacePhoto | null> {
+      const frames = await framesFor(world, scanId)
+      if (!frames) return null
+      const index = frame ?? Math.floor(frames.files.length / 2)
+      const file = frames.files.find((name) => Number(KEYFRAME_RE.exec(name)?.[1]) === index)
+      if (!file) return null
+      const jpeg = await sharp(path.join(frames.dir, file))
+        .resize(PHOTO_MAX_PX, PHOTO_MAX_PX, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80 })
+        .toBuffer()
+      return {
+        mimeType: 'image/jpeg',
+        base64: jpeg.toString('base64'),
+        caption: `Frame ${index} of ${frames.files.length} from scan "${frames.name}" (${frames.scanId}).`,
+      }
+    },
+
+    async redact<T>(value: T, worlds: readonly WorldProject[]): Promise<T> {
+      const registered = await places()
+      const secrets: string[] = [...deps.presentedTokens]
+      const addresses: unknown[] = registered.flatMap((place) => [place?.address, ...poseAddresses(place?.geoPose)])
+      for (const world of worlds) {
+        for (const member of world.members ?? []) if (typeof member.token === 'string') secrets.push(member.token)
+        addresses.push(...poseAddresses(world.originGeoPose))
+        for (const input of await scanInputsCached(world)) addresses.push(input.meta['geoAddress'], ...poseAddresses(input.scan.geoPose))
+      }
+      return redactForAssist(value, secrets, [...new Set(addresses.filter((a): a is string => typeof a === 'string'))])
+    },
+
+    async modelLinks(world): Promise<ModelLink[]> {
+      const links: ModelLink[] = []
+      try {
+        const stat = await fs.stat(path.join(deps.worldsDir, `${world.shareSlug}.world.glb`))
+        links.push({ label: `${world.name} (whole Place)`, path: `/worlds/${encodeURIComponent(world.shareSlug)}/export.glb`, format: 'world-glb', bytes: stat.size })
+      } catch { /* no export yet */ }
+      for (const { scan } of await scanInputsCached(world)) {
+        try {
+          const stat = await fs.stat(path.join(deps.scansDir, scan.filename))
+          links.push({ label: scan.name || scan.filename, path: `/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb', bytes: stat.size })
+        } catch { /* a session-backed scan with no GLB */ }
+      }
+      return links
+    },
+  }
+}

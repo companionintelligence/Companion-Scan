@@ -1,0 +1,167 @@
+/**
+ * The agent MCP server's reads from disk (server/agent_mcp/place_source.ts), on a temporary directory laid out as
+ * the server lays out its own: world files, scan sidecars and floor plans, and a session's keyframes.
+ */
+import { assert, assertEquals } from './assert.ts'
+import { after, before, test } from 'node:test'
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import sharp from 'sharp'
+
+import { createFilePlaceSource } from '../../../server/agent_mcp/place_source.ts'
+import type { WorldProject } from '../../../src/world/types.ts'
+
+let root = ''
+let worldsDir = '', scansDir = '', sessionsDir = ''
+
+function worldFile(slug: string, name: string, scanIds: string[], updatedAt: string): WorldProject {
+  return {
+    worldId: `world-${slug}`, name, shareSlug: slug, things: [], thingObservations: [], members: [], jobs: [], editPatches: [],
+    createdAt: '2026-11-29T00:00:00.000Z', updatedAt,
+    scans: scanIds.map((scanId) => ({
+      scanId, name: `${scanId} walk`, filename: `${scanId}.glb`, sessionId: `sess-${scanId}`, capturedAt: '2026-11-30T01:55:26.000Z',
+      localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], layerIndex: [], status: 'ready',
+    })),
+  } as unknown as WorldProject
+}
+
+async function solidJpeg(file: string, rgb: [number, number, number]): Promise<void> {
+  await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: rgb[0], g: rgb[1], b: rgb[2] } } }).jpeg({ quality: 95 }).toFile(file)
+}
+
+/** A frame like a room: a lit wall on the left half, brown furniture on the right. */
+async function splitJpeg(file: string, left: [number, number, number], right: [number, number, number]): Promise<void> {
+  const raw = Buffer.alloc(64 * 64 * 3)
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) raw.set(x < 32 ? left : right, (y * 64 + x) * 3)
+  await sharp(raw, { raw: { width: 64, height: 64, channels: 3 } }).jpeg({ quality: 95 }).toFile(file)
+}
+
+before(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mcp-source-'))
+  worldsDir = path.join(root, 'worlds')
+  scansDir = path.join(root, 'scans')
+  sessionsDir = path.join(scansDir, 'sessions')
+  await fs.mkdir(worldsDir, { recursive: true })
+  await fs.mkdir(path.join(sessionsDir, 'sess-scan-home'), { recursive: true })
+  await fs.writeFile(path.join(worldsDir, 'home.json'), JSON.stringify(worldFile('home', 'Home', ['scan-home'], '2026-11-30T02:00:00.000Z')))
+  await fs.writeFile(path.join(worldsDir, 'office.json'), JSON.stringify(worldFile('office', 'Office', ['scan-office'], '2026-11-29T02:00:00.000Z')))
+  // A Place's own world, listing one scan still filed under it and one since moved to another Place.
+  const placeWorld = { ...worldFile('project-p1', '12 Example Lane-Home', ['scan-mine', 'scan-moved'], '2026-11-28T02:00:00.000Z'), projectId: 'p1', members: [{ memberId: 'm1', role: 'viewer', token: 'viewer-1111bbbb-2222-3333-4444-555566667777', createdAt: '2026-11-01T00:00:00.000Z', expiresAt: null }] }
+  await fs.writeFile(path.join(worldsDir, 'project-p1.json'), JSON.stringify(placeWorld))
+  await fs.writeFile(path.join(scansDir, 'scan-mine.json'), JSON.stringify({ projectId: 'p1', detections: [] }))
+  await fs.writeFile(path.join(scansDir, 'scan-moved.json'), JSON.stringify({ projectId: 'p2', detections: [] }))
+  await fs.writeFile(path.join(worldsDir, 'home.world.glb'), Buffer.alloc(2048))
+  await fs.writeFile(path.join(scansDir, 'scan-home.glb'), Buffer.alloc(4096))
+  await fs.writeFile(path.join(scansDir, 'scan-home.json'), JSON.stringify({ detections: [{ label: 'chair', confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 1 }, placement: 'depth' }] }))
+  await fs.writeFile(path.join(scansDir, 'scan-home.floor-plan.json'), JSON.stringify({ areaM2: 88.5, ceilingHeightM: 2.5, walls: [{}, {}], rooms: [{}], disclaimer: 'Not a survey plan.' }))
+  const session = path.join(sessionsDir, 'sess-scan-home')
+  await fs.writeFile(path.join(session, 'keyframes.jsonl'), [
+    JSON.stringify({ index: 0, pose: { position: { x: 0, y: 1.6, z: 0 } } }),
+    'not json',
+    JSON.stringify({ index: 1, pose: { position: { x: 1.5, y: 1.6, z: -0.5 } } }),
+  ].join('\n'))
+  await solidJpeg(path.join(session, 'kf-00000.jpg'), [245, 244, 240])
+  await splitJpeg(path.join(session, 'kf-00001.jpg'), [245, 244, 240], [120, 80, 50])
+})
+
+after(async () => {
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+function source(readable: string[], readPlaces: () => Promise<unknown[] | null> = async () => [{ projectId: 'p1', name: '12 Example Lane-Home', address: '12 Example Lane' }]) {
+  return createFilePlaceSource({
+    worldsDir,
+    scansDir,
+    findWorld: async () => null,
+    canRead: async (world) => readable.includes(world.shareSlug),
+    readPlaces: readPlaces as never,
+    presentedTokens: ['viewer-0000aaaa-1111-2222-3333-444455556666'],
+    sessionDir: async (id) => {
+      const dir = id ? path.join(sessionsDir, id) : null
+      if (!dir) return null
+      try { await fs.stat(dir); return dir } catch { return null }
+    },
+  })
+}
+
+test('places are only the ones the caller may read, newest first', async () => {
+  assertEquals((await source(['home', 'office', 'project-p1']).places()).map((w) => w.shareSlug), ['home', 'office', 'project-p1'])
+  assertEquals((await source(['office']).places()).map((w) => w.shareSlug), ['office'])
+  assertEquals(await source([]).places(), [])
+})
+
+test("a scan's sidecar, floor plan and walked path are read; a missing sidecar is an empty one", async () => {
+  const src = source(['home', 'office'])
+  const [home] = await src.places()
+  const [input] = await src.scans(home!)
+  assertEquals((input!.meta['detections'] as unknown[]).length, 1)
+  assertEquals(input!.floorPlan, { areaM2: 88.5, roomCount: 1, disclaimer: 'Not a survey plan.' })
+  assertEquals(input!.cameraPath, [{ x: 0, z: 0 }, { x: 1.5, z: -0.5 }], 'a broken line is skipped')
+  const office = (await src.places())[1]!
+  const [officeInput] = await src.scans(office)
+  assertEquals([officeInput!.meta, officeInput!.floorPlan, officeInput!.cameraPath], [{}, null, []])
+})
+
+test("the palette comes from the session's frames", async () => {
+  const src = source(['home'])
+  const [home] = await src.places()
+  const palette = await src.palette(home!)
+  assert(palette !== null)
+  assertEquals([palette.scanId, palette.frames], ['scan-home', 2])
+  assertEquals(palette.swatches.map((s) => s.name).sort(), ['brown', 'white'])
+  // The split frame is white on its left half and brown on its right, top to bottom, so both bands see both.
+  assertEquals(palette.upper.map((s) => s.name).sort(), ['brown', 'white'])
+  assertEquals(palette.lower.map((s) => s.name).sort(), ['brown', 'white'])
+})
+
+test('a photo is a JPEG of the asked frame, and an unknown frame is none', async () => {
+  const src = source(['home'])
+  const [home] = await src.places()
+  const photo = await src.photo(home!, undefined, 1)
+  assert(photo !== null)
+  assertEquals(photo.mimeType, 'image/jpeg')
+  const bytes = Buffer.from(photo.base64, 'base64')
+  assertEquals([bytes[0], bytes[1]], [0xff, 0xd8], 'JPEG magic')
+  assert(photo.caption.startsWith('Frame 1 of 2'))
+  assertEquals(await src.photo(home!, undefined, 7), null)
+})
+
+test('model links: the whole-Place export when there is one, and each scan GLB on disk', async () => {
+  const src = source(['home', 'office'])
+  const [home, office] = await src.places()
+  assertEquals((await src.modelLinks(home!)).map((l) => [l.format, l.path, l.bytes]), [
+    ['world-glb', '/worlds/home/export.glb', 2048],
+    ['scan-glb', '/scans/scan-home.glb', 4096],
+  ])
+  assertEquals(await src.modelLinks(office!), [], 'no export and no GLB on disk')
+})
+
+test("a Place's world answers only for the scans still filed under that Place", async () => {
+  const src = source(['project-p1'])
+  const [place] = await src.places()
+  assertEquals((await src.scans(place!)).map((input) => input.scan.scanId), ['scan-mine'])
+})
+
+test('redaction cuts the stored address, the presented key and every member token of the worlds read', async () => {
+  const src = source(['project-p1'])
+  const [place] = await src.places()
+  const cut = await src.redact({
+    name: place!.name,
+    note: 'key viewer-0000aaaa-1111-2222-3333-444455556666 and member viewer-1111bbbb-2222-3333-4444-555566667777',
+  }, [place!])
+  assertEquals(cut.name, '[address]-Home')
+  assert(!cut.note.includes('viewer-'), cut.note)
+})
+
+test('when the Places registry cannot be read, redaction refuses rather than answer uncut', async () => {
+  const src = source(['project-p1'], async () => { throw new Error('unreadable') })
+  const [place] = await src.places()
+  let refused = false
+  try {
+    await src.redact({ name: place!.name }, [place!])
+  } catch {
+    refused = true
+  }
+  assert(refused)
+})
