@@ -345,12 +345,15 @@ do not cover it.
 **An AI agent, when the owner turns on agent access** (`AGENT_MCP=1`, off by default; `server/agent_mcp/`,
 [AGENT_MCP.md](AGENT_MCP.md)). The same holds: **anyone who holds a viewer link of a Place can use it**, and so can anyone
 who holds an agent key of that Place until the key expires, and what an agent asks for goes to **whatever model it uses**.
-It sends object labels and short names, their colours, materials, sizes and where each was last seen within the Place or
-a scan, the ids of their sightings, floor areas, seat counts, the colour palette of the camera frames, scan names, dates
-and frame counts, and when the agent's key expires. No camera frame or other image (unless the owner also sets
-`AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS position, comment, member record or token is copied
-into an answer, and every answer goes through the scan assist redaction (`tests/unit/server/agent_mcp_server.test.ts`,
-`tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is refused unless the owner sets
+It sends object labels and short names, their colours, materials, sizes, brands, models, condition, weight and
+capacity, where each was last seen within the Place or a scan, what moved, went missing or appeared between scans, the
+ids of their sightings, the names of the Place's Areas, floor areas, seat counts, the colour palette of the camera frames,
+scan names, dates and frame counts, and when the agent's key expires. With values and positions together, an inventory
+is a list of what is worth taking and where it is, so objects' values are sent only when the owner also sets
+`AGENT_MCP_VALUES=1`, and the inventory gives no positions. No camera frame or other image (unless the owner also sets
+`AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS position or other position on the Earth, comment,
+member record or token is copied into an answer, and every answer goes through the scan assist redaction
+(`tests/unit/server/agent_mcp_server.test.ts`, `tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is refused unless the owner sets
 `AGENT_MCP_URL_KEYS=1`, which ChatGPT needs, and which also needs the server on the public internet. The camera-frame
 consent words do not cover it.
 

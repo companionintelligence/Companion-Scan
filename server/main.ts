@@ -148,6 +148,7 @@ import {
   readRegistry,
   RegistryUnparsableError,
   saveRegistry,
+  withDerivedAreas,
 } from './wp-a-projects.ts'
 import { type Person4DClip, runPerson4D } from './person4d/person_4d.ts'
 import {
@@ -420,8 +421,10 @@ const WORLD_STRICT_AUTH = worldStrictAuthOn((name) => process.env[name], portalA
 // The agent MCP server (server/agent_mcp/, docs/operations/AGENT_MCP.md): off unless AGENT_MCP=1, because what it
 // answers goes on to the agent's model provider. AGENT_MCP_PHOTOS=1 adds get_scan_photo, which hands an agent camera
 // frames. AGENT_MCP_URL_KEYS=1 takes a key in `?token=`, which ChatGPT needs, since it cannot send a header.
+// AGENT_MCP_VALUES=1 adds objects' values to `inventory`: with them, an inventory is a list of what is worth taking.
 const AGENT_MCP = process.env.AGENT_MCP === '1'
 const AGENT_MCP_PHOTOS = process.env.AGENT_MCP_PHOTOS === '1'
+const AGENT_MCP_VALUES = process.env.AGENT_MCP_VALUES === '1'
 const AGENT_MCP_URL_KEYS = process.env.AGENT_MCP_URL_KEYS === '1'
 // The version the agent MCP server reports in its initialize answer.
 const PACKAGE_VERSION = (() => {
@@ -6693,7 +6696,7 @@ if (AGENT_MCP) {
     if ((await source.places()).length === 0) {
       return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s agent key or view-only link token, and it may have expired or been revoked.')
     }
-    return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, version: PACKAGE_VERSION })
+    return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, values: AGENT_MCP_VALUES, version: PACKAGE_VERSION })
   })
 }
 
@@ -7214,43 +7217,6 @@ const DEFAULT_PROJECT: ProjectRecord = {
 
 const PROJECTS_FILE = process.env.PROJECTS_FILE ?? './projects.json'
 let projectMutationQueue: Promise<void> = Promise.resolve()
-
-/**
- * Existing records stored only floors and rooms. Surface them as a stable Area
- * graph at the API boundary, keeping old captures usable while new UI writes
- * use the more flexible place-area vocabulary.
- */
-function withDerivedAreas(project: ProjectRecord): ProjectRecord {
-  if (project.areas && project.areas.length > 0) return project
-  const rootAreaId = `area-${project.projectId}`
-  const areas: NonNullable<ProjectRecord['areas']> = [{
-    areaId: rootAreaId,
-    name: project.name,
-    kind: 'site',
-    parentAreaId: null,
-  }]
-  for (const floor of project.floors ?? []) {
-    const floorAreaId = `area-${floor.floorId}`
-    areas.push({
-      areaId: floorAreaId,
-      name: floor.name,
-      kind: 'floor',
-      parentAreaId: rootAreaId,
-      floorId: floor.floorId,
-    })
-    for (const room of floor.rooms ?? []) {
-      areas.push({
-        areaId: `area-${room.roomId}`,
-        name: room.name,
-        kind: 'room',
-        parentAreaId: floorAreaId,
-        floorId: floor.floorId,
-        roomId: room.roomId,
-      })
-    }
-  }
-  return { ...project, areas }
-}
 
 /** Reject missing parents and loops before persisting the cross-Place tree. */
 function projectHierarchyError(

@@ -111,7 +111,7 @@
         <ul class="questions" id="questions"></ul>
         <ul class="notes">
           <li>Answers are estimates from AR scans and a vision model, and the agent is told to say how sure each one is. A floor area from a walk-through is rough: walls are not measured.</li>
-          <li>What the agent reads goes on to its model provider (Anthropic, OpenAI, or whoever runs your Hermes or OpenClaw model). Answers are cut the way scan assist cuts them: no stored street address, key, link or host name, and no free-text descriptions. Camera frames stay on this server unless it runs with <code>AGENT_MCP_PHOTOS=1</code>.</li>
+          <li>What the agent reads goes on to its model provider (Anthropic, OpenAI, or whoever runs your Hermes or OpenClaw model). Answers are cut the way scan assist cuts them: no stored street address, key, link or host name, and no free-text descriptions. Camera frames stay on this server unless it runs with <code>AGENT_MCP_PHOTOS=1</code>, and objects' values unless it runs with <code>AGENT_MCP_VALUES=1</code>.</li>
           <li>Agent access is off until the server runs with <code>AGENT_MCP=1</code>; the test above says so when it is off.</li>
           <li>Endpoint: <code id="endpoint"></code></li>
         </ul>

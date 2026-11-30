@@ -68,8 +68,21 @@ export interface PlaceObject {
   size?: Figure<SizeValue>
 }
 
+/** An object with what the tools that look further need: its sightings and its facts. Never sent as it is. */
+export interface PlaceThing {
+  object: PlaceObject
+  /** Its sightings, oldest first (`byObservedAt`). */
+  sightings: ThingObservation[]
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
+}
+
 export interface PlaceObjects {
   objects: PlaceObject[]
+  /** The same objects, each with its sightings and facts, in the same order. */
+  things: PlaceThing[]
+  /** How the capture placed a sighting, as a basis (`placementBasis`). */
+  placementOf(sighting: ThingObservation): ReturnType<typeof placementBasis>
   /** Sightings left out because their scan had no measured position for them (placement 'fallback'), by label. */
   unplacedSightings: Record<string, number>
   /** Scans that are not in the Place frame: their objects are counted per scan, so one object seen by two of them counts twice. */
@@ -193,12 +206,12 @@ export function sizeFigure(facts: ObjectFacts | undefined, sources: ObjectFactSo
   return figure(value, 'm', basis, how.method, how.confidence, evidence)
 }
 
-function toPlaceObject(
+function toPlaceThing(
   thing: Thing,
   observations: readonly ThingObservation[],
   frame: PositionFrame,
   placements: ReadonlyMap<string, ObjectPlacement | undefined>,
-): PlaceObject {
+): PlaceThing {
   const mine = observations.filter((o) => o.thingId === thing.thingId).sort(byObservedAt)
   const ids = mine.map((o) => o.observationId)
   const facts = thing.facts
@@ -207,7 +220,7 @@ function toPlaceObject(
   const at = last?.worldPos ?? thing.position
   const how = placementBasis(last ? placements.get(last.targetId) : undefined)
   const size = sizeFigure(facts, thing.factSources, ids)
-  return {
+  const object: PlaceObject = {
     id: thing.thingId,
     label: thing.canonicalLabel,
     ...(facts?.name ? { name: facts.name } : {}),
@@ -222,6 +235,7 @@ function toPlaceObject(
     materials: lowerList(facts?.materials),
     ...(size ? { size } : {}),
   }
+  return { object, sightings: mine, ...(facts ? { facts } : {}), ...(thing.factSources ? { factSources: thing.factSources } : {}) }
 }
 
 /** Oldest scan first, so the matcher's first and last sightings are the first and last in time. */
@@ -234,7 +248,7 @@ const byCapturedAt = (a: ScanInput, b: ScanInput) => (a.scan.capturedAt ?? '').l
 export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'>, scans: readonly ScanInput[]): PlaceObjects {
   const unplacedSightings: Record<string, number> = {}
   const people = { count: 0 }
-  const objects: PlaceObject[] = []
+  const things: PlaceThing[] = []
   const notes: string[] = []
   const placed = scans.filter((input) => scanTakesPartInThingMatching(input.scan)).sort(byCapturedAt)
   const outside = scans.filter((input) => !scanTakesPartInThingMatching(input.scan)).sort(byCapturedAt)
@@ -247,9 +261,9 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
   if (placed.length > 0) {
     const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), unplacedSightings, people) }))
     if (world.things.length > 0) {
-      objects.push(...world.things
+      things.push(...world.things
         .filter((thing) => !NOT_PLACE_CONTENTS.has(thing.canonicalLabel))
-        .map((thing) => toPlaceObject(thing, world.thingObservations, 'place', placements)))
+        .map((thing) => toPlaceThing(thing, world.thingObservations, 'place', placements)))
       // A scan placed since the stored job last ran has sightings that no stored Thing holds yet.
       const matchedScans = new Set(world.thingObservations.map((o) => o.scanId))
       const unmatched = measured.filter(({ input, likes }) => likes.length > 0 && !matchedScans.has(input.scan.scanId)).length
@@ -258,14 +272,14 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
       }
     } else {
       const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, measured.flatMap((m) => m.likes)))
-      objects.push(...result.things.map((thing) => toPlaceObject(thing, result.observations, 'place', placements)))
+      things.push(...result.things.map((thing) => toPlaceThing(thing, result.observations, 'place', placements)))
     }
   }
   for (const input of outside) {
     // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
     const likes = measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), unplacedSightings, people)
     const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
-    objects.push(...result.things.map((thing) => toPlaceObject(thing, result.observations, 'scan', placements)))
+    things.push(...result.things.map((thing) => toPlaceThing(thing, result.observations, 'scan', placements)))
   }
   if (outside.length > 1 || (outside.length > 0 && placed.length > 0)) {
     notes.push(placed.length > 0
@@ -277,11 +291,18 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
     notes.push(`${leftOut} sighting${leftOut === 1 ? ' was' : 's were'} left out because the scan could not measure where ${leftOut === 1 ? 'it' : 'they'} stood.`)
   }
   if (people.count > 0) notes.push(`${people.count} sighting${people.count === 1 ? ' of a person or a hand was' : 's of people or hands were'} left out: they are not contents of the Place.`)
-  if (objects.length > 0) {
+  if (things.length > 0) {
     notes.push('Objects come from a small vision model run on the scan\'s frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge only within 0.75 m, so treat counts as approximate and more likely high than low.')
   }
-  objects.sort((a, b) => a.label.localeCompare(b.label) || b.sightings - a.sightings || a.id.localeCompare(b.id))
-  return { objects, unplacedSightings, scansOutsidePlaceFrame: outside.map((input) => input.scan.scanId), notes }
+  things.sort((a, b) => a.object.label.localeCompare(b.object.label) || b.object.sightings - a.object.sightings || a.object.id.localeCompare(b.object.id))
+  return {
+    objects: things.map((thing) => thing.object),
+    things,
+    placementOf: (sighting) => placementBasis(placements.get(sighting.targetId)),
+    unplacedSightings,
+    scansOutsidePlaceFrame: outside.map((input) => input.scan.scanId),
+    notes,
+  }
 }
 
 /**
