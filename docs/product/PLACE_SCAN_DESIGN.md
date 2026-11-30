@@ -41,19 +41,40 @@ do not need to be re-authored.
 
 ## Place Hierarchy
 
-Places can be linked into an optional cross-Place hierarchy. A Place declares
-whether it represents a **Building**, **Floor**, or **Room**. A Building only
-needs its name; a Floor adds a Building name; a Room adds both a Floor and
-Building name. These text values autocomplete from earlier Place and Area
-names, and automatically link to a matching prior Place when one exists. For
-example, `Home → Ground Floor → Living Room` is a chain of three Place projects,
-each with its own scan workspace and share boundary. The server rejects
-self-links, missing parents, cycles, and deletion of a Place that still has
-linked children.
+A building is one Place. A home or an office is a Building Place with one
+metric frame, and its floors and rooms are Areas inside it. The scans of every
+room then share that frame, and their Things are matched together
+(`scanTakesPartInThingMatching` in `server/thing_match.ts`, covered by
+`tests/unit/server/bypassed_scan_membership.test.ts`). The owner chose this
+house model on 2026-11-29, which answers
+[audit question Q1-6](../audits/2026-11-13-goal-readiness.md). The New Place
+form already starts on Building ([ADR 0011](../adr/0011-frame-generations.md),
+decision 9: `NEW_PLACE_DEFAULT_TYPE`, covered by
+`tests/unit/node/wp-08s-frame-generations.test.ts`).
 
-This does not replace the Area tree inside a Place. Use the Place hierarchy to
-connect independently managed project workspaces; use Areas to break one Place
-into scan regions such as a wing, floor, room, or outdoor zone.
+For example, a two-storey home is one Place, `Home`, with the Areas
+`Ground Floor → Living Room`, `Ground Floor → Kitchen` and
+`Upstairs → Bedroom`. An office across town is a second Building Place.
+
+Places can still be linked into an optional cross-Place hierarchy. A Place
+declares whether it represents a **Building**, **Floor**, or **Room**. A
+Building only needs its name; a Floor adds a Building name; a Room adds both a
+Floor and Building name. These text values autocomplete from earlier Place and
+Area names, and automatically link to a matching prior Place when one exists.
+The server rejects self-links, missing parents, cycles, and deletion of a Place
+that still has linked children.
+
+Use a Floor or Room Place only for a part of a building that needs its own
+share boundary or owner, such as a tenant's floor in a shared office building.
+Each linked Place keeps its own frame and scan workspace, and the link to its
+parent is containment only. The two frames relate only through each Place's
+georeference, whose accuracy floor is 3.5 m when it is typed or clicked on a
+map (`ACCURACY_FLOORS` in `src/world/georef.ts`). The editor shows one Place at
+a time, and Things are matched within one Place.
+
+Use the Place hierarchy to connect independently managed workspaces; use Areas
+to break one Place into scan regions such as a wing, floor, room, or outdoor
+zone.
 
 ## Capture And Upload
 
