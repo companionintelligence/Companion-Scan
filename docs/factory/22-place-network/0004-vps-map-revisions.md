@@ -95,6 +95,9 @@ it lives: its files and derived features, its queued jobs, and the copy loaded o
 
 ## Open questions & answers
 
+- Q: 0001's worker client does not exist yet. What does a deletion call? — A (2026-11-30): `server/vps/vps_map_deletion.ts`
+  defines `VpsWorkerMaps` and `UNCONFIGURED_VPS_WORKER`, which answers `unconfigured`, and `server/main.ts` injects it.
+  0001 hands its client in at that one place; no setting was added here.
 - Q: Who holds a Place's owner token? — OPEN. Nothing hands one out: the share menu offers viewer, commenter and editor
   links (`src/viewer/share-menu.ts`); `GET /worlds/:slug/share` gives the owner link only to a caller that holds it
   (`shareableRoles`); sign-in lands on the default world's owner link only (`ownerDestination`). As built, only someone
@@ -186,26 +189,26 @@ DELETE /projects/:id/vps-maps/:revisionId?expectedVersion=<n>
 
 ## Definition of Done
 
-- [ ] The type, the writers, the three routes, the stale marking, the three deletion entry points and both carry-overs.
-- [ ] Each write route refuses a missing, wrong, revoked or expired owner token: on an open install, with
+- [x] The type, the writers, the three routes, the stale marking, the three deletion entry points and both carry-overs.
+- [x] Each write route refuses a missing, wrong, revoked or expired owner token: on an open install, with
   `WORLD_STRICT_AUTH=1`, and with sign-in on.
-- [ ] README, `docs/architecture.md` and PRIVACY.md say which `/projects` routes ask for a token, where maps are kept,
+- [x] README, `docs/architecture.md` and PRIVACY.md say which `/projects` routes ask for a token, where maps are kept,
   and what removes them.
 
 ## Tests
 
-- [ ] `vps_maps.test.ts`: every answer of the three writers, the replay rule and the single active revision;
+- [x] `vps_maps.test.ts`: every answer of the three writers, the replay rule and the single active revision;
   `markStaleVpsMaps` on a new generation and not within one (photos added); `placeFromBody` keeping both fields.
-- [ ] `vps_map_deletion.test.ts`, on real temp directories, **the pilot's deletion test**: files, features and partial
+- [x] `vps_map_deletion.test.ts`, on real temp directories, **the pilot's deletion test**: files, features and partial
   folder gone, queued jobs out of the world, the stub worker asked, the record gone. A running job gives 409 with the
   map revoked; `ownJobId` lets a job delete its own. A worker failure gives 500 with the record kept, and a retry
   finishes. The session hook deletes the maps naming the session and throws while a job runs; the retention purge's
   `deleteSessionDirectories` reaches it. `releaseVpsMapsOfPlace` takes out the jobs and calls the worker.
-- [ ] `vps_map_routes.test.ts`, the real server (`tests/unit/server/server_core_harness.ts`, tokens from the world
+- [x] `vps_map_routes.test.ts`, the real server (`tests/unit/server/server_core_harness.ts`, tokens from the world
   file): the owner token as `?token=` and as Bearer; no token 401 on an open install; editor, viewer and scanner tokens
   403, and a revoked or expired owner token too; with sign-in on, a session alone 401 and with the owner token 200; the
   409 and replay answers, staleness through the frame route, the whole-record PUT, a restart.
-- [ ] `wp-s0-mirror-guard.test.ts`: a stale copy cannot move `vpsMaps` back to a version the server has passed.
+- [x] `wp-s0-mirror-guard.test.ts`: a stale copy cannot move `vpsMaps` back to a version the server has passed.
 
 ```
 npm run typecheck:server && npx tsc --noEmit
@@ -216,11 +219,11 @@ npm run spec:install && npm run spec:world        # and 0006's check once it has
 
 ## Acceptance Criteria
 
-- [ ] Given an active revision, when the Place's frame is replaced by a new generation, then the same registry save shows
+- [x] Given an active revision, when the Place's frame is replaced by a new generation, then the same registry save shows
   it `stale`, and it cannot be activated again.
-- [ ] Given a revision with files, a queued job and a loaded map, when its owner deletes it, then no file, job, loaded map
+- [x] Given a revision with files, a queued job and a loaded map, when its owner deletes it, then no file, job, loaded map
   or record of it is left. The same holds when its source session is deleted or purged.
-- [ ] Given an open install, when a request with no token, or with an editor token, activates a revision, then it is
+- [x] Given an open install, when a request with no token, or with an editor token, activates a revision, then it is
   refused and nothing changes.
 
 ## Risks / potential issues
@@ -233,7 +236,7 @@ npm run spec:install && npm run spec:world        # and 0006's check once it has
 
 ## Subtasks
 
-1. [ ] The types, `src/world/vps-maps.ts` and the writers; `placeFromBody`, `keepNewerFromServer`, `applySpatialFrameWrite`.
-2. [ ] `vps_map_routes.ts`, and the `requireToken` option of `worldAccess`.
-3. [ ] `vps_map_deletion.ts`, `removeMap` in 0001's client, and the three callers in `server/main.ts`.
+1. [x] The types, `src/world/vps-maps.ts` and the writers; `placeFromBody`, `keepNewerFromServer`, `applySpatialFrameWrite`.
+2. [x] `vps_map_routes.ts`, and the `requireToken` option of `worldAccess`.
+3. [x] `vps_map_deletion.ts`, `removeMap` in 0001's client, and the three callers in `server/main.ts`.
 4. [ ] The tests, `npm run spec:world`, the docs and the atlas.
