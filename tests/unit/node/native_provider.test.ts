@@ -1269,13 +1269,13 @@ test('the plugin is registered under the name the web side looks it up by, and a
   const iosEvents = new Set([...swift.matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
   const androidEvents = new Set([...read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java').matchAll(/plugin\.emit\("(\w+)"/g)].map((m) => m[1]!))
   for (const event of listened) {
-    // `planes` is Android's alone: the provider listens for it only where capabilities() says the plugin sends it.
-    if (event !== 'planes') assert.ok(iosEvents.has(event), `iOS sends ${event}`)
+    assert.ok(iosEvents.has(event), `iOS sends ${event}`)
     // Android reports a failure through ScanARPlugin.fail(), which emits `error`; every other event the renderer emits itself.
     assert.ok(androidEvents.has(event) || (event === 'error' && /void fail\(String message\)[\s\S]*?emit\("error"/.test(java)), `Android sends ${event}`)
   }
-  assert.ok(!iosEvents.has('planes'), 'were iOS to send planes, its capabilities would have to say so too')
+  // The provider listens for planes only where capabilities() says the plugin sends them, so each says so.
   assert.match(provider, /if \(capabilities\?\.planes === true\) \{/, 'the planes listener waits for the capability')
+  assert.match(swift, /"planes": supported,/, 'and the iOS plugin announces it')
   assert.match(java, /result\.put\("planes", true\);/, 'and the Android plugin announces it')
 })
 

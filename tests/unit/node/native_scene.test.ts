@@ -1,7 +1,8 @@
 /**
- * ARCore's planes in the Android app (src/ar/native-scene.ts), and how the native provider (src/ar/native.ts) listens for
- * them: only where the plugin's capabilities say it sends them (the Android plugin), never on iOS. The events are in the
- * shape ScanARRenderer.java sends: an id, the Plane.Type name, the centre pose and the outline in the plane's x, z.
+ * The native apps' planes (src/ar/native-scene.ts), and how the native provider (src/ar/native.ts) listens for them: only
+ * where the plugin's capabilities say it sends them. The events are in the shape ScanARRenderer.java and
+ * ScanARPlugin.swift send: an id, the plane type, the centre pose and the outline in the plane's x, z, and from ARKit what
+ * the surface is, when it says.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/native_scene.test.ts
  */
@@ -159,7 +160,41 @@ test('the Android plugin\'s planes reach the provider\'s sceneGraph, in the epoc
   provider.stop()
 })
 
-test('the iOS plugin sends no planes: no listener and no scene', async () => {
+test('ARKit\'s planes: its own name for a surface is the tag, and the scene says ARKit', () => {
+  const scene = new NativeScene('arkit')
+  scene.onPlanes(event([
+    { ...ROOM[0]!, semantic: 'floor' },
+    { ...ROOM[1]!, semantic: 'table' },
+    { ...ROOM[2]!, semantic: 'window' },
+    { ...ROOM[3]!, semantic: 'sofa' },
+  ]), 0)
+  const snap = scene.snapshot()
+  assert.equal(snap.source, 'arkit')
+  assert.equal(snap.referenceSpace, 'arkit-world')
+  assert.deepEqual(snap.planes.map((p) => [p.semanticLabel, p.rawSemanticLabel, p.source]), [
+    ['floor', 'floor', 'arkit'],
+    ['table', 'table', 'arkit'],
+    ['window', 'window', 'arkit'],
+    // A name the page does not take is left to the type and height rule.
+    ['ceiling', 'HORIZONTAL_DOWNWARD_FACING', 'arkit'],
+  ])
+  // ARKit naming a plane later is news, even when it has not moved.
+  scene.onPlanes(event([{ ...ROOM[2]!, semantic: 'wall' }]), 0)
+  assert.equal(scene.snapshot().planes[2]!.semanticLabel, 'wall')
+})
+
+test('an iPhone plugin that says it sends planes: ARKit\'s scene', async () => {
+  const plugin = fakePlugin()
+  plugin.capabilities = async () => ({ platform: 'ios', engine: 'arkit', supported: true, depth: false, planes: true })
+  const provider = new NativeARProvider(providerOptions(plugin))
+  await provider.start(fakeCanvas())
+  assert.equal(plugin.listenerCount('planes'), 1)
+  plugin.emit('planes', event(ROOM))
+  assert.equal(provider.sceneGraph?.snapshot().source, 'arkit')
+  provider.stop()
+})
+
+test('a plugin that says nothing of planes: no listener and no scene', async () => {
   const plugin = fakePlugin()
   const provider = new NativeARProvider(providerOptions(plugin))
   await provider.start(fakeCanvas())

@@ -221,7 +221,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **Screens/controls today:**
 - Live HUD: `#capture-btn`, `#scanner-action-rail` (`🥽 #xr-mode-link` · `☰ #panel-toggle` · `🖥 #viewer-link` · `☁️ #stream-btn` · `📷 #auto-capture-btn` · `🕒 #history-btn`), `#help-btn`.
-- `#quality-overlay`: coverage bar (`Cov` + `#quality-coverage-text`), drift/light/reflection badges, `#quality-missing` ("N areas missing").
+- `#quality-overlay`: coverage bar (`Cov` + `#quality-coverage-text`, which reads "N areas missing" while any are), drift/light/reflection badges.
 - Top-left HUD: compass ring, `#status-text`, `#scan-stats` ("N pts"), `#geo-chip` (`Locating…` / coords), `#autosave-status`.
 - `#infer-dialog` "Latest scan" card (auto-shows per capture, auto-dismisses ~4 s).
 - `#side-panel` (`☰`): header **`Review & Export`**, step strip `Scan · Review · Edit · Export`, per-object cards, footer actions (`Export GLB`, `Export Summary`, `Server Processing`: `🗺 Generate Floor Plan`, `✍ Scene Description`, `📊 Object Report`, `Clear session`, `📡 Start Live Stream`, `AI Engine` toggle `🖥 Server` / `⚡ WebGPU`).

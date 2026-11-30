@@ -223,8 +223,8 @@ export interface KeyframeFrames {
   onStatus(status: StreamerStatus): void
   /** A session the streamer opened, for the ledger that "Delete frames this phone sent" reads. */
   noteSession(sessionId: string): void
-  /** A scan in a Place has begun: streams by default, but only on a device that has agreed (D15). */
-  autoStart(placeSelected: boolean): boolean
+  /** A scan has begun: streams by default, but only on a device that has agreed (D15). */
+  autoStart(): boolean
 }
 
 /**
@@ -265,6 +265,6 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
       controller.noteSession(sessionId)
       row?.refresh()
     },
-    autoStart: (placeSelected) => controller.autoStart(placeSelected),
+    autoStart: () => controller.autoStart(),
   }
 }

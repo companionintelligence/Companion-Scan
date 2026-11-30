@@ -81,6 +81,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private let poseInterval: TimeInterval = 1.0 / 30.0
     private let pointsInterval: TimeInterval = 0.2
     private let hitsInterval: TimeInterval = 0.5
+    private let planesInterval: TimeInterval = 1.0
+    /// The most planes in one event, and the most outline vertices of one, as the Android plugin sends.
+    private static let maxPlanes = 100
+    private static let maxPlaneVertices = 64
     /// Feature points sent per points event, at most.
     private let pointsPerEvent = 1500
     private let jpegQuality: CGFloat = 0.85
@@ -131,6 +135,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var lastPoseAt: TimeInterval = 0
     private var lastPointsAt: TimeInterval = 0
     private var lastHitsAt: TimeInterval = 0
+    private var lastPlanesAt: TimeInterval = 0
+    /// Each plane last sent, by id, as a coarse signature: an event goes only when one changed.
+    private var sentPlanes: [String: String] = [:]
     private var savedWebViewOpaque = true
     private var savedWebViewBackground: UIColor?
     private var savedScrollBackground: UIColor?
@@ -154,6 +161,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             "worldMap": supported,
             // captureFrame() resizes and encodes to the size asked for, and says the lens, exposure and motion blur.
             "keyframeJpeg": supported,
+            // `planes` events, in the Android plugin's form (NativePlanesEvent, src/ar/native-bridge.ts).
+            "planes": supported,
             "splatSolve": supported && ScanARPlugin.canSolveSplats,
         ]
         if !supported {
@@ -313,6 +322,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             self.lastPoseAt = 0
             self.lastPointsAt = 0
             self.lastHitsAt = 0
+            self.lastPlanesAt = 0
+            self.sentPlanes = [:]
             self.recentPoses = []
             self.startAutosave()
             call.resolve(self.startResult())
@@ -649,6 +660,85 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             lastHitsAt = now
             notifyListeners("hits", data: hitGrid(in: view, from: frame.camera, timestamp: now))
         }
+        if now - lastPlanesAt >= planesInterval {
+            lastPlanesAt = now
+            sendPlanes(frame.anchors, timestamp: now)
+        }
+    }
+
+    // MARK: - Planes
+
+    /// The planes ARKit holds, as the Android plugin sends ARCore's: at most once a second, and only when one changed. A
+    /// plane ARKit no longer holds (merged into another) is named in `subsumed` once.
+    private func sendPlanes(_ anchors: [ARAnchor], timestamp: TimeInterval) {
+        let planes = anchors.compactMap { $0 as? ARPlaneAnchor }
+        let held = Set(planes.map { ScanARPlugin.planeID($0) })
+        var entries: [[String: Any]] = []
+        var signatures: [String: String] = [:]
+        for plane in planes.prefix(ScanARPlugin.maxPlanes) {
+            let (entry, signature) = ScanARPlugin.planeEntry(plane)
+            entries.append(entry)
+            signatures[ScanARPlugin.planeID(plane)] = signature
+        }
+        let gone = sentPlanes.keys.filter { !held.contains($0) }
+        let changed = signatures.contains { sentPlanes[$0.key] != $0.value }
+        if gone.isEmpty && !changed { return }
+        sentPlanes = signatures
+        var data: [String: Any] = ["timestamp": timestamp, "planes": entries]
+        if !gone.isEmpty { data["subsumed"] = gone }
+        notifyListeners("planes", data: data)
+    }
+
+    private static func planeID(_ plane: ARPlaneAnchor) -> String {
+        "arplane-\(plane.identifier.uuidString.lowercased())"
+    }
+
+    /// The surfaces ARKit names that the scanner has a tag for. A seat is left unnamed: it is a surface, not a chair.
+    private static func semantic(of plane: ARPlaneAnchor) -> String? {
+        guard ARPlaneAnchor.isClassificationSupported else { return nil }
+        switch plane.classification {
+        case .floor: return "floor"
+        case .wall: return "wall"
+        case .ceiling: return "ceiling"
+        case .table: return "table"
+        case .door: return "door"
+        case .window: return "window"
+        default: return nil
+        }
+    }
+
+    /// One plane: its centre in the world, its rotation (local +Y is the normal) and its outline in its own x, z from that
+    /// centre, with a signature that changes when the plane moves or grows by about a centimetre.
+    private static func planeEntry(_ plane: ARPlaneAnchor) -> ([String: Any], String) {
+        let centre = plane.center
+        let world = plane.transform * SIMD4<Float>(centre.x, centre.y, centre.z, 1)
+        var vertices = plane.geometry.boundaryVertices
+        if vertices.count > maxPlaneVertices {
+            let step = Double(vertices.count) / Double(maxPlaneVertices)
+            vertices = (0..<maxPlaneVertices).map { vertices[Int(Double($0) * step)] }
+        }
+        let polygon = vertices.flatMap { [Double($0.x - centre.x), Double($0.z - centre.z)] }
+        let semantic = ScanARPlugin.semantic(of: plane)
+        let type: String
+        if plane.alignment == .vertical {
+            type = "VERTICAL"
+        } else if semantic == "ceiling" || plane.transform.columns.1.y < 0 {
+            type = "HORIZONTAL_DOWNWARD_FACING"
+        } else {
+            type = "HORIZONTAL_UPWARD_FACING"
+        }
+        var entry: [String: Any] = [
+            "id": planeID(plane),
+            "type": type,
+            "position": [Double(world.x), Double(world.y), Double(world.z)],
+            "rotation": quaternion(of: plane.transform),
+            "polygon": polygon,
+        ]
+        if let semantic { entry["semantic"] = semantic }
+        let signature = String(
+            format: "%@ %@ %.2f %.2f %.2f %.2f %.2f %ld", type, semantic ?? "-", world.x, world.y, world.z,
+            plane.planeExtent.width, plane.planeExtent.height, vertices.count)
+        return (entry, signature)
     }
 
     // MARK: - Exposure and white balance

@@ -71,7 +71,7 @@ test('the no-AR line puts the tripod path first, and the upload path second', ()
       verdict.detail.search(TRIPOD_PATH) < verdict.detail.search(UPLOAD_PATH),
       label(env) + ': the tripod path must come before the video and photos text',
     )
-    // The upload's caveat: on first paint for a room it is only on cards behind "Other ways".
+    // The upload's caveat stays on this line as well as on its card.
     assert.match(verdict.detail, /catalogues nothing/, label(env) + ': must keep the upload caveat')
   }
 })

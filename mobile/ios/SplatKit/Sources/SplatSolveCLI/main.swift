@@ -2,8 +2,9 @@
 // the Scan server stores them), a PLY and an SPZ out, and progress as JSON lines on stdout. The pipeline is SplatSolve's,
 // the one the iPhone runs (SplatSolver); this file reads arguments and signals, and reports.
 //
-//   scan-splat-solve --session <folder> --out <empty folder> [--iterations N] [--max-frames N] [--max-dimension N]
-//                    [--gaussians N] [--holdout N] [--no-image-tracks] [--exit-with-parent]
+//   scan-splat-solve --session <folder> --out <empty folder> [--quality standard|high] [--iterations N]
+//                    [--max-frames N] [--max-dimension N] [--gaussians N] [--holdout N] [--no-image-tracks]
+//                    [--exit-with-parent]
 //   scan-splat-solve --check
 //
 // A server session has no ARKit feature points, so the command tracks points through the images for bundle adjustment
@@ -57,6 +58,13 @@ final class Reporter: @unchecked Sendable {
     }
 }
 
+/// Times a solve starts over when macOS stops a GPU step because other apps are drawing.
+let maxAttempts = 3
+let attempt = ProcessInfo.processInfo.environment["SCAN_SPLAT_ATTEMPT"].flatMap(Int.init) ?? 1
+// Smaller command buffers, so one is less often long enough for macOS to stop it (MLX reads these once, at start).
+setenv("MLX_MAX_OPS_PER_BUFFER", "8", 0)
+setenv("MLX_MAX_MB_PER_BUFFER", "16", 0)
+
 let protocolDescriptor = dup(STDOUT_FILENO)
 dup2(STDERR_FILENO, STDOUT_FILENO)
 // A reader that went away must not end the process with SIGPIPE before it has cleaned up.
@@ -82,6 +90,7 @@ struct Options {
     var maxFrames: Int?
     var maxDimension: Int?
     var gaussians: Int?
+    var quality = SplatQuality.standard
     var holdout = 0
     var exitWithParent = false
     var check = false
@@ -110,6 +119,9 @@ func parseOptions(_ arguments: [String]) -> Options {
         case "--max-frames": options.maxFrames = count(argument, CaptureSummary.minimumFrames...SessionFolder.maxRecords)
         case "--max-dimension": options.maxDimension = count(argument, 64...4096)
         case "--gaussians": options.gaussians = count(argument, 1000...2_000_000)
+        case "--quality":
+            guard let quality = SplatQuality(rawValue: value(argument)) else { fail("usage", "--quality takes standard or high", exitCode: 2) }
+            options.quality = quality
         case "--holdout": options.holdout = count(argument, 2...1000)
         case "--exit-with-parent": options.exitWithParent = true
         case "--check": options.check = true
@@ -193,6 +205,20 @@ final class Stopper: @unchecked Sendable {
     /// Ends a solve that cannot go on, from any thread, once: keeps its log, removes the working folder, reports, and ends
     /// the process without running the libraries' exit handlers, since the solve may still be running on its queue (a
     /// stop that outlived its grace, an MLX error inside the solve).
+    /// Starts the solve over in a fresh process, after macOS stopped one of its GPU steps: MLX cannot carry on, but
+    /// the same step usually passes when tried again. Returns only if the process could not be started again.
+    func startOver(attempt: Int) {
+        ending.lock()
+        if let work { try? FileManager.default.removeItem(at: work) }
+        reporter.emit("warning", ["message": "The Mac was busy drawing, so the GPU stopped the solve. Trying again (\(attempt) of \(maxAttempts))."])
+        setenv("SCAN_SPLAT_ATTEMPT", String(attempt), 1)
+        // The events go out on the process's own stdout, which main moved aside.
+        dup2(protocolDescriptor, STDOUT_FILENO)
+        execv(Bundle.main.executablePath ?? CommandLine.arguments[0], CommandLine.unsafeArgv)
+        dup2(STDERR_FILENO, STDOUT_FILENO)
+        ending.unlock()
+    }
+
     func end(_ status: Int32, report: () -> Void) -> Never {
         // Never unlocked: a second caller waits here until the process is gone.
         ending.lock()
@@ -210,6 +236,9 @@ let stopper = Stopper()
 let gpuFailed: @Sendable (String) -> Never = { message in
     if stopper.isStopping { stopper.finish() }
     FileHandle.standardError.write(Data((message + "\n").utf8))
+    if message.contains("ImpactingInteractivity"), attempt < maxAttempts {
+        stopper.startOver(attempt: attempt + 1)
+    }
     stopper.end(1) {
         reporter.emit("error", ["code": "solve-failed", "message": "The GPU could not finish the solve: \(readable(message))"])
     }
@@ -298,7 +327,7 @@ if options.exitWithParent {
     parentWatch = watch
 }
 
-var settings = SolveSettings.forDevice()
+var settings = SolveSettings.forDevice(quality: options.quality)
 if let maxFrames = options.maxFrames { settings.maxFrames = maxFrames }
 if let maxDimension = options.maxDimension { settings.targetMaxDim = maxDimension }
 if let gaussians = options.gaussians { settings.gaussianCap = gaussians }
@@ -363,6 +392,8 @@ if stopper.isStopping { stopper.finish() }
 
 var warnings = loaded.report.warnings
 if let short = summary.warning { warnings.append(short) }
+// Nine in ten frames locked: the capture held its exposure.
+solver.exposureLocked = loaded.report.used > 0 && loaded.report.lockedExposure * 10 >= loaded.report.used * 9
 reporter.emit("session", [
     "records": loaded.report.records,
     "used": loaded.report.used,

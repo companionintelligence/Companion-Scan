@@ -34,12 +34,15 @@ struct KernelContext_0
     (&kernelContext_0)->sorted_orig_0 = sorted_orig_1;
     (&kernelContext_0)->outIndices_0 = outIndices_1;
     (&kernelContext_0)->outDistances_0 = outDistances_1;
-    int i_0 = int(tid_0.x);
+    // Companion Scan: one chunk of the queries per dispatch, grid_dims[5] of them from grid_dims[4] (hand edit of
+    // the generated kernel; the Slang source is not vendored).
+    int local_0 = int(tid_0.x);
+    int i_0 = local_0 + grid_dims_1[int(4)];
     int N_0 = grid_dims_1[int(0)];
     int K_0 = grid_dims_1[int(1)];
     int _S2 = grid_dims_1[int(2)];
     int _S3 = grid_dims_1[int(3)];
-    if(i_0 >= N_0)
+    if(local_0 >= grid_dims_1[int(5)])
     {
         return;
     }
@@ -397,7 +400,7 @@ struct KernelContext_0
         {
             break;
         }
-        int _S26 = i_0 * K_1 + dx_0;
+        int _S26 = local_0 * K_1 + dx_0;
         int _S27 = dx_0 + int(1);
         *((&kernelContext_0)->outIndices_0+_S26) = bestIdx_0[_S27];
         *((&kernelContext_0)->outDistances_0+_S26) = sqrt(max(0.0, bestD2_0[_S27]));

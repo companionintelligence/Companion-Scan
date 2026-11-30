@@ -81,10 +81,6 @@ test.describe('FTUE two-path start screen', () => {
     const upload = page.locator('#start-upload-card')
 
     await expect(scan).toBeVisible({ timeout: 15_000 })
-    // Since the start screen recommends one method rather than presenting two,
-    // the upload path ships behind #start-alt-toggle. Open it, so what fails
-    // below is this test's pre-#223 copy and not its route to the card.
-    await page.locator('#start-alt-toggle').click({ timeout: 15_000 })
     await expect(upload).toBeVisible()
 
     // Distinct copy: each card names its path and its one-line subtext — but
@@ -197,11 +193,11 @@ test.describe('FTUE two-path start screen', () => {
     await page.click('#start-ar-btn')
 
     // Tapping Scan opens the Place picker before AR — it does not start AR
-    // directly. "Skip for now" is the proceed-without-a-Place path (the button
+    // directly. "Continue without a place" is the proceed-without-a-Place path (the button
     // formerly labelled "Cancel"); AR starts from there.
     const placeSkip = page.locator('#place-skip-btn')
     await expect(placeSkip).toBeVisible({ timeout: 15_000 })
-    await expect(placeSkip).toHaveText('Skip for now')
+    await expect(placeSkip).toHaveText('Continue without a place')
     await placeSkip.click()
 
     // Start screen dismisses and the mock SLAM engine accumulates points.

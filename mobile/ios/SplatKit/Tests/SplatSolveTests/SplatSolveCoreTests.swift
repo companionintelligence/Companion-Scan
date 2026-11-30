@@ -5,7 +5,8 @@
 
 import Capture
 import Foundation
-import Trainer
+import MLX
+@testable import Trainer
 import XCTest
 import simd
 import spz
@@ -31,6 +32,44 @@ final class SplatSolveCoreTests: XCTestCase {
         XCTAssertEqual(four.maxFrames, 250)
         XCTAssertNotNil(four.cacheLimitBytes)
         XCTAssertEqual(eight.iterations(frameCount: 300), CaptureTraining.recommendedIterations(frameCount: 300, mvs: true))
+    }
+
+    func testHighQualityNeedsTheMemoryAndTrainsLonger() {
+        XCTAssertNil(SolveSettings.high(physicalMemory: 8_000_000_000))
+        XCTAssertEqual(SolveSettings.forDevice(physicalMemory: 8_000_000_000, quality: .high),
+                       SolveSettings.forDevice(physicalMemory: 8_000_000_000), "falls back to standard without the memory")
+        let phone = SolveSettings.forDevice(physicalMemory: 11_800_000_000, quality: .high)
+        XCTAssertEqual(phone.targetMaxDim, 1440)
+        XCTAssertEqual(phone.gaussianCap, 600_000)
+        let standard = CaptureTraining.recommendedIterations(frameCount: 300, mvs: true)
+        XCTAssertGreaterThan(phone.iterations(frameCount: 300), standard)
+        XCTAssertEqual(phone.trainingViewCap(frameCount: 300), 180)
+        XCTAssertEqual(phone.finalResample?.num, 1)
+        XCTAssertEqual(phone.initialGaussians, 300_000, "a short first step on a phone")
+        #if os(macOS)
+        let mac = SolveSettings.forDevice(physicalMemory: 96_000_000_000, quality: .high)
+        XCTAssertEqual(mac.targetMaxDim, 1920)
+        XCTAssertEqual(mac.trainingViewCap(frameCount: 300), 0, "every view")
+        XCTAssertEqual(mac.fineResample.num, mac.fineResample.den, "full resolution")
+        XCTAssertGreaterThanOrEqual(mac.iterations(frameCount: 300), 12_000)
+        #endif
+        let plain = SolveSettings.forDevice(physicalMemory: 8_000_000_000)
+        XCTAssertNil(plain.trainingViewCap(frameCount: 300))
+        XCTAssertNil(plain.finalResample)
+    }
+
+    func testTheChunkedNeighbourSearchMatchesBruteForce() throws {
+        var generator = SystemRandomNumberGenerator()
+        let n = 9_000
+        let flat = (0..<n * 3).map { _ in Float.random(in: -2...2, using: &generator) }
+        let points = MLXArray(flat, [n, 3])
+        let brute = GaussianModel.knnBruteForce(points, k: 3)
+        let chunked = try XCTUnwrap(GaussianModel.knnGrid(points, k: 3, chunk: 2_048))
+        let expected = brute.distances.asArray(Float.self)
+        let got = chunked.distances.asArray(Float.self)
+        XCTAssertEqual(chunked.indices.shape, [n, 3])
+        XCTAssertEqual(got.count, expected.count)
+        for (a, b) in zip(got, expected) { XCTAssertEqual(a, b, accuracy: 1e-4) }
     }
 
     func testProgressReadsTheTrainerLog() {

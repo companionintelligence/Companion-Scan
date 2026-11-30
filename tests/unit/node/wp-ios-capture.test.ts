@@ -22,6 +22,9 @@ import {
   DENSE_KEYFRAMES_PER_SESSION,
   KeyframeStreamer,
   MAX_MOTION_BLUR_PX,
+  NATIVE_KEYFRAME_JPEG_QUALITY,
+  NATIVE_KEYFRAME_LONG_EDGE_PX,
+  NATIVE_MAX_MOTION_BLUR_PX,
   MOTION_BLUR_TRIES,
   MOTION_BLUR_WAIT_MS,
   type KeyframeStreamerOptions,
@@ -153,7 +156,7 @@ test("the runtime's JPEG is uploaded as it came, with its lens, exposure and mot
   await tick(s)
 
   assert.equal(pageEncodes, before)
-  assert.deepEqual(rt.requests, [{ maxLongEdgePx: 1280, quality: 0.8, depth: false }])
+  assert.deepEqual(rt.requests, [{ maxLongEdgePx: NATIVE_KEYFRAME_LONG_EDGE_PX, quality: NATIVE_KEYFRAME_JPEG_QUALITY, depth: false }], 'the camera\'s full frame')
   assert.equal(uploads.length, 1)
   const { meta, image } = uploads[0]!
   assert.deepEqual(new Uint8Array(await image.arrayBuffer()), JPEG)
@@ -197,6 +200,15 @@ test('a blurred frame is not sent and the move is not spent: the next poll takes
   // Spent now: standing still takes nothing more.
   await tick(s)
   assert.equal(rt.requests.length, 2)
+})
+
+test('the iOS app\'s larger frames keep the same blur allowance on the camera: up to 4.5 px of 1920 go at once', async (t) => {
+  assert.equal(NATIVE_MAX_MOTION_BLUR_PX, 4.5)
+  const rt = encodingRuntime([NATIVE_MAX_MOTION_BLUR_PX])
+  const s = await streaming(rt.provider)
+  t.after(() => s.stop())
+  await tick(s)
+  assert.deepEqual([rt.requests.length, uploads.length], [1, 1], 'sent at once')
 })
 
 test(`a dim room cannot stop the stream: after ${MOTION_BLUR_TRIES} blurred frames the least blurred of them goes`, async (t) => {

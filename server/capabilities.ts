@@ -334,6 +334,15 @@ export function toolSpecs(home: string): ToolSpec[] {
         parse: (out) => firstMatch(out, /brush-cli\s+(\S+)/),
       },
     }),
+    row(L.splatkit, {
+      label: 'SplatKit solver (scan-splat-solve)',
+      usedBy: 'splat-train with SPLAT_BACKEND=splatkit — the Metal trainer for an Apple silicon Mac',
+      // It has no --version; `--check` says whether this machine can train.
+      version: {
+        args: ['--check'],
+        parse: (stdout) => (/"supported":true/.test(stdout) ? 'ready' : null),
+      },
+    }),
     row(L.spirula, {
       label: 'Spirula Studio',
       usedBy: 'splat-train with SPLAT_BACKEND=spirula — the alternate trainer',
@@ -829,6 +838,11 @@ export function assessPipelines(
           : ['No pose source installed — only sessions that arrive with poses can train.']),
         ...vulkanWarnings('Brush'),
       ],
+    },
+    {
+      id: 'splat-train-splatkit',
+      label: 'Splat training — SplatKit (Apple silicon)',
+      requires: ['splatkit'],
     },
     {
       id: 'splat-train-spirula',

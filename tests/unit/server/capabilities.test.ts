@@ -237,6 +237,8 @@ test('resolution: no tool spec invents an env var the runners do not read', asyn
     'COLMAP_BIN',
     'BRUSH_BIN',
     'SPIRULA_BIN',
+    // Read by server/splat/splatkit_train.ts's lookup, and documented in .env.example.
+    'SPLATKIT_BIN',
     'PANOPTIC_PYTHON',
     'PANOPTIC_DIR',
     'SPLAT_DETECT_PYTHON',

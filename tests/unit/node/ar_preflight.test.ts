@@ -90,7 +90,7 @@ test('no engine and no WebXR API at all is unavailable and routes to Upload', ()
 test('the boot no-AR line keeps the upload caveat, and says what to do instead', () => {
   // Written into #ar-help at boot, so it is budgeted (14 words; see
   // wp-pre7-boot-help-budget.test.ts). The upload's caveat stays on this line
-  // because, for a room, the cards that carry it sit behind "Other ways".
+  // as well as on its card.
   const v = probeVerdict({
     secureContext: true, xr8Loaded: false, webxrApi: false, immersiveArAdvertised: false,
   })

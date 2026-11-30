@@ -15,7 +15,9 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
+import { openScanMore } from './support/scan-more'
 import { dismissPlacePicker } from './support/start-scan'
+import { openScanSheet } from './support/scan-sheet'
 
 // A neutral last-resort default: localhost on VITE_PORT's own default (vite.config.ts). Set VITE_URL to the
 // Vite server the specs should drive, as playwright.config.ts's projects do.
@@ -70,9 +72,9 @@ test.describe('App loads', () => {
     await expect(page.locator('#panel-toggle')).toBeVisible()
   })
 
-  test('history button is present', async ({ page }) => {
+  test('history button is present, in the More sheet', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#history-btn')).toBeVisible()
+    await expect(page.locator('#scanner-action-rail > #history-btn')).toHaveCount(1)
   })
 
   test('PWA manifest is linked', async ({ page }) => {
@@ -336,11 +338,13 @@ test.describe('History drawer', () => {
   })
 
   test('clicking history button opens the drawer', async ({ page }) => {
+    await openScanMore(page)
     await page.locator('#history-btn').click()
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
   })
 
   test('clicking close button closes the drawer', async ({ page }) => {
+    await openScanMore(page)
     await page.locator('#history-btn').click()
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
     await page.locator('#history-close').click()
@@ -348,6 +352,7 @@ test.describe('History drawer', () => {
   })
 
   test('pressing Escape closes the drawer', async ({ page }) => {
+    await openScanMore(page)
     await page.locator('#history-btn').click()
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
     await page.keyboard.press('Escape')
@@ -355,20 +360,19 @@ test.describe('History drawer', () => {
   })
 
   test('clicking backdrop closes the drawer', async ({ page }) => {
+    await openScanMore(page)
     await page.locator('#history-btn').click()
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
 
-    // The backdrop is whatever the drawer covers to the right of the panel.
-    // #history-panel is left-anchored with width min(420px, 88vw), so a fixed
-    // x of 290 lands *inside* the panel on every viewport this suite runs —
-    // derive the point from the panel's real box instead.
-    const panel = await page.locator('#history-panel').boundingBox()
-    const view = page.viewportSize()
-    if (!panel || !view) throw new Error('history panel or viewport has no box')
-    const x = (panel.x + panel.width + view.width) / 2
-    expect(x, 'no backdrop is exposed beside the panel').toBeGreaterThan(panel.x + panel.width)
+    // The backdrop is what the sheet leaves showing above it, so the point comes from the sheet's real box,
+    // once it has slid up.
+    const sheet = page.locator('#history-panel')
+    await expect.poll(() => sheet.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight + 0.5)).toBe(true)
+    const panel = await sheet.boundingBox()
+    if (!panel) throw new Error('history panel has no box')
+    expect(panel.y, 'no backdrop is exposed above the sheet').toBeGreaterThan(40)
 
-    await page.mouse.click(x, Math.min(200, view.height - 20))
+    await page.mouse.click(panel.x + panel.width / 2, panel.y / 2)
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 })
@@ -480,54 +484,52 @@ test.describe('UI element positions', () => {
     }
   })
 
-  test('scanner action rail stacks bottom-right controls without overlap', async ({ page }) => {
+  test('capture bar runs along the bottom, and the More sheet holds the rest above it', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    const result = await page.evaluate(() => {
-      const ids = ['xr-mode-link', 'viewer-link', 'panel-toggle', 'stream-btn', 'auto-capture-btn', 'history-btn']
-      const boxes = ids.map((id) => {
-        const el = document.getElementById(id)!
-        const rect = el.getBoundingClientRect()
-        return {
-          id,
-          parent: el.parentElement?.id,
-          display: getComputedStyle(el).display,
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-          right: rect.right,
-          bottom: rect.bottom,
-        }
-      })
+    await page.evaluate(() => document.getElementById('start-screen')?.remove())
+    const boxesOf = (ids: string[]) => page.evaluate((list) => list.map((id) => {
+      const el = document.getElementById(id)!
+      const rect = el.getBoundingClientRect()
       return {
-        railExists: Boolean(document.getElementById('scanner-action-rail')),
-        viewportWidth: window.innerWidth,
-        boxes,
+        id, parent: el.parentElement?.id, display: getComputedStyle(el).display,
+        x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom,
       }
-    })
+    }), ids)
+    const viewport = page.viewportSize() ?? { width: 390, height: 844 }
 
-    expect(result.railExists).toBeTruthy()
+    const bar = await boxesOf(['panel-toggle', 'add-tag-btn', 'capture-btn', 'scan-more-btn', 'stop-scan-btn'])
+    for (const box of bar) {
+      expect(box.parent, box.id).toBe('scan-bar')
+      expect(box.width, box.id).toBeGreaterThanOrEqual(47)
+      expect(box.height, box.id).toBeGreaterThanOrEqual(47)
+      expect(box.x, box.id).toBeGreaterThanOrEqual(0)
+      expect(box.right, box.id).toBeLessThanOrEqual(viewport.width)
+      expect(box.bottom, box.id).toBeGreaterThan(viewport.height - 120)
+    }
+    for (let i = 0; i < bar.length - 1; i++) expect(bar[i]!.right, bar[i]!.id).toBeLessThanOrEqual(bar[i + 1]!.x)
 
+    await openScanMore(page)
+    const sheet = await boxesOf(['xr-mode-link', 'viewer-link', 'stream-btn', 'auto-capture-btn', 'person-capture-btn', 'history-btn', 'finish-scan-btn'])
     // #xr-mode-link is hidden by design on engines without WebXR (updateXrModeLink),
     // so the user is not sent to a dead-end page — Safari/WebKit is exactly that
     // case. Only the WebXR link may be hidden; anything else missing is a bug.
-    const hidden = result.boxes.filter((b) => b.display === 'none')
-    expect(hidden.map((b) => b.id)).toEqual(
-      hidden.length ? ['xr-mode-link'] : [])
+    const hidden = sheet.filter((b) => b.display === 'none')
+    expect(hidden.map((b) => b.id)).toEqual(hidden.length ? ['xr-mode-link'] : [])
 
-    const visible = result.boxes.filter((b) => b.display !== 'none')
+    const visible = sheet.filter((b) => b.display !== 'none')
+    const barTop = Math.min(...bar.map((b) => b.y))
     for (const box of visible) {
-      expect(box.parent).toBe('scanner-action-rail')
-      expect(box.width).toBeGreaterThanOrEqual(47)
-      expect(box.width).toBeLessThanOrEqual(49)
-      expect(box.height).toBeGreaterThanOrEqual(47)
-      expect(box.height).toBeLessThanOrEqual(49)
-      expect(box.right).toBeGreaterThan(result.viewportWidth - 70)
+      expect(box.parent, box.id).toBe('scanner-action-rail')
+      expect(box.width, box.id).toBeGreaterThanOrEqual(47)
+      expect(box.height, box.id).toBeGreaterThanOrEqual(47)
+      expect(box.bottom, box.id).toBeLessThanOrEqual(barTop)
+      expect(box.right, box.id).toBeLessThanOrEqual(viewport.width)
     }
-
-    // Stacking order is only meaningful between controls that actually render.
-    for (let i = 0; i < visible.length - 1; i++) {
-      expect(visible[i].bottom).toBeLessThanOrEqual(visible[i + 1].y)
+    for (const [i, a] of visible.entries()) {
+      for (const b of visible.slice(i + 1)) {
+        const apart = a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y
+        expect(apart, a.id + ' and ' + b.id + ' do not overlap').toBeTruthy()
+      }
     }
   })
 
@@ -702,10 +704,9 @@ test.describe('Scan review edit export flow', () => {
   test('review panel exposes edit, export, processing, and clear controls', async ({ page }) => {
     await page.locator('#panel-toggle').click()
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
-    await expect(page.locator('#scan-flow-steps')).toContainText('Scan')
-    await expect(page.locator('#scan-flow-steps')).toContainText('Review')
-    await expect(page.locator('#scan-flow-steps')).toContainText('Edit')
-    await expect(page.locator('#scan-flow-steps')).toContainText('Export')
+    for (const tab of ['objects', 'save', 'settings']) await expect(page.locator(`#panel-tab-${tab}`)).toBeVisible()
+    await expect(page.locator('#panel-tab-objects')).toHaveAttribute('aria-selected', 'true')
+    await page.locator('#panel-tab-save').click()
     await expect(page.locator('#panel-export-glb-btn')).toBeVisible()
     await expect(page.locator('#panel-export-summary-btn')).toBeVisible()
     await expect(page.locator('#panel-clear-session-btn')).toBeVisible()
@@ -718,10 +719,17 @@ test.describe('Scan review edit export flow', () => {
     await expect(page.locator('#autosave-status')).toContainText('Autosave')
   })
 
-  test('Details button opens side panel', async ({ page }) => {
+  test('Stop is on the capture screen, without opening anything', async ({ page }) => {
+    await expect(page.locator('#stop-scan-btn')).toBeVisible()
+    await expect(page.locator('#stop-scan-btn')).toContainText('Stop')
+  })
+
+  test('Export in the More sheet opens the side panel', async ({ page }) => {
+    await openScanMore(page)
     await expect(page.locator('#finish-scan-btn')).toBeVisible()
     await page.locator('#finish-scan-btn').click()
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
+    await expect(page.locator('#panel-tab-save')).toHaveAttribute('aria-selected', 'true')
   })
 
   test('verdict status chip displays correctly', async ({ page }) => {
@@ -738,6 +746,7 @@ test.describe('Scan review edit export flow', () => {
       dialogMessage = dialog.message()
       await dialog.dismiss()
     })
+    await openScanMore(page)
     await page.click('#viewer-link')
     expect(dialogMessage).toContain('Leave scan? Unsaved progress will be lost.')
   })
@@ -760,7 +769,7 @@ test.describe('AI engine settings', () => {
     await page.evaluate(() => document.getElementById('start-screen')?.remove())
 
     // Open side panel
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'settings')
     await page.waitForTimeout(300)
 
     // Verify that the server toggle is active
@@ -769,7 +778,7 @@ test.describe('AI engine settings', () => {
 
   test('server toggle in settings panel sets localStorage to server', async ({ page }) => {
     // Open the panel
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'settings')
     await page.waitForTimeout(300)
 
     // Click the Server button in the AI Engine row
@@ -782,7 +791,7 @@ test.describe('AI engine settings', () => {
   })
 
   test('webgpu toggle in settings panel sets localStorage to webgpu', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'settings')
     await page.waitForTimeout(300)
 
     const webgpuBtn = page.locator('[data-mode="webgpu"]')
@@ -804,7 +813,7 @@ test.describe('AI engine settings', () => {
   })
 
   test('AI engine panel buttons are present in side panel', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'settings')
     await page.waitForTimeout(300)
     await expect(page.locator('[data-mode="server"]')).toBeVisible()
     await expect(page.locator('[data-mode="webgpu"]')).toBeVisible()

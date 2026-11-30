@@ -365,6 +365,9 @@ pub async fn splat_solve_run(
             .arg(current.dir.join("session"))
             .arg("--out")
             .arg(current.dir.join("out"))
+            // A Mac has the time and memory for it; the solver falls back to standard under 12 GB.
+            .arg("--quality")
+            .arg("high")
             .arg("--exit-with-parent")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

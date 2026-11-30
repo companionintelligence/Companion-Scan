@@ -42,7 +42,7 @@ export const REANCHOR_CSS = `
   bottom: calc(max(18px, env(safe-area-inset-bottom)) + 122px);
   left: max(16px, env(safe-area-inset-left));
   max-width: 390px;
-  /* What the HUD above and the capture button below leave. The longer words scroll inside it and the buttons stay in view. */
+  /* What the HUD above and the capture bar below leave. The longer words scroll inside it and the buttons stay in view. */
   max-height: calc(100vh - 230px);
   max-height: calc(100dvh - 230px);
   display: flex;
@@ -58,13 +58,8 @@ export const REANCHOR_CSS = `
   color: #eff0f0;
   pointer-events: auto;
 }
-/* On a phone the action rail runs down the right edge (48 px and its gutter): the banner stops short of it, so the buttons
-   under it stay in reach while a choice is open. */
-@media (max-width: 520px) {
-  #${BANNER_ID} { right: calc(max(16px, env(safe-area-inset-right)) + 62px); margin: 0; }
-}
-/* On a screen too short to leave room above the capture button, a phone on its side, the banner goes down over that button and
-   takes the height that leaves. The button does nothing while a choice about the scan is open: a capture is turned away. */
+/* On a screen too short to leave room above the capture bar, a phone on its side, the banner goes down over it and takes
+   the height that leaves. A capture is turned away while a choice about the scan is open. */
 @media (max-height: 520px) {
   #${BANNER_ID} {
     bottom: max(12px, env(safe-area-inset-bottom));
@@ -99,9 +94,9 @@ export const REANCHOR_CSS = `
 #${CHECK_BUTTON_ID} {
   position: fixed;
   z-index: 15;
-  left: max(14px, env(safe-area-inset-left));
-  bottom: calc(38px + 39px + env(safe-area-inset-bottom));
-  transform: translateY(50%);
+  left: max(10px, env(safe-area-inset-left));
+  /* Above the capture bar (index.html #scan-bar), which ends 88 px up. */
+  bottom: calc(98px + env(safe-area-inset-bottom));
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid rgba(114, 221, 212, 0.7);

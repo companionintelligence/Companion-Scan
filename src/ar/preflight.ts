@@ -152,11 +152,9 @@ const NO_AR_NEXT_STEP =
  * tap, in the failure verdicts, and is not budgeted.
  *
  * It keeps what a dead end must say: what to do instead, tripod first, and that
- * an upload catalogues nothing. The upload's caveat is on its card too, but for
- * a room that card sits behind "Other ways", so for a room this line is the only
- * place the caveat shows on first paint. It is 14 words, not 15: a place or a
- * person on a device with no live capture is already 128 words before this line,
- * and 14 is the most that fits under the 142 ceiling (bootHelpWords() pins it).
+ * an upload catalogues nothing. The upload's caveat is on its card too. It stays
+ * at 14 words: the start screen's word budget has nothing to spare
+ * (tests/support/startup-budget.ts, and bootHelpWords() pins this line).
  */
 const BOOT_NO_AR_NEXT_STEP = 'No live scan. Try a tripod sweep, or video or photos, which catalogues nothing.'
 

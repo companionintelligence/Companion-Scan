@@ -398,22 +398,34 @@ absolute").
 
 ## Backends
 
-`splat-train` is one job type with two interchangeable trainers. `SPLAT_BACKEND`
+`splat-train` is one job type with three interchangeable trainers. `SPLAT_BACKEND`
 picks which binary `_runSplatTrainJob` spawns:
 
 | `SPLAT_BACKEND` | Driver | Binary |
 |---|---|---|
 | `brush` (default, and any unset/unrecognised value) | `server/splat/splat_train.ts` | `brush-cli` |
 | `spirula` | `server/splat/spirula_train.ts` | `spirula` (Spirula Studio) |
+| `splatkit` | `server/splat/splatkit_train.ts` | `scan-splat-solve` (our Metal trainer, Apple silicon Mac) |
 
 It is a backend switch, not a second job type, because nothing downstream
-differs: both drivers land `<base>.splat.ply` plus a
+differs: every driver lands `<base>.splat.ply` plus a
 `<base>.splat-train.manifest.json`, and `splat-finish` / `splat-detect` consume
 those by name. A `splat-train-spirula` job would have duplicated the whole chain
 to change one argv (ADR 0001). The manifest's `tool` field says which trainer
-actually ran (`"brush"` or `"spirula"`). An unrecognised value falls back to
+actually ran (`"brush"`, `"spirula"` or `"splatkit"`). An unrecognised value falls back to
 Brush rather than failing the job — a typo'd env var must not stop a fleet from
 reconstructing.
+
+### SplatKit on a Mac
+
+On an Apple silicon Mac (macOS 15 or later), `SPLAT_BACKEND=splatkit` trains with the solver the iPhone and Mac apps
+use (`mobile/ios/SplatKit`). Build it once with `node scripts/native/build-splat-solver.mjs` (needs Xcode and its Metal
+toolchain), or point `SPLATKIT_BIN` at it. `SPLATKIT_QUALITY` is `high` (default) or `standard`. It reads the session's
+frames and the phone's ARKit poses directly, so no COLMAP solve runs. The splat is in the capture's own frame (metres),
+turned 180° about Z; the editor places it by the scan's placement, with no splat-align job (the train manifest says
+`tool: "splatkit"`). The `splat-detect` boxes are not yet turned the same way, so on a SplatKit splat they sit
+rotated. A walk needs at least 12 sharp frames and has to move round what it shows: turning on the spot
+gives no depth.
 
 ### Licensing — process invocation only
 

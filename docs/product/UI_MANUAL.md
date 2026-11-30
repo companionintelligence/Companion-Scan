@@ -24,10 +24,10 @@ Contents:
 1. [Start screen](#1-start-screen)
 2. [Scanner HUD](#2-scanner-hud)
 3. [Capture button](#3-capture-button)
-4. [Action rail](#4-action-rail)
+4. [Capture bar and More](#4-capture-bar-and-more)
 5. [Latest-scan dialog](#5-latest-scan-dialog)
-6. [Side panel — Review & Export](#6-side-panel--review--export)
-7. [History drawer — Scan Memory](#7-history-drawer--scan-memory)
+6. [Scan sheet](#6-scan-sheet--objects-export-settings)
+7. [History sheet](#7-history-sheet--past-scans)
 8. [WebXR landing page](#8-webxr-landing-page)
 9. [Smoke-test page](#9-smoke-test-page)
 10. [Companion Scan Spatial Editor](#10-companion-scan-spatial-editor)
@@ -88,7 +88,7 @@ State behaviour:
 
 ## 2. Scanner HUD
 
-![Scanner HUD and action rail](ui-manual/scanner-hud-action-rail.png)
+![Scanner HUD and capture bar](ui-manual/scanner-hud-action-rail.png)
 
 After Start AR, all passive status lives in **one unified top-left panel**
 (`#hud-panel`, `index.html:1121-1192`, CSS `531-547`). It is a vertical stack of
@@ -156,7 +156,7 @@ like a camera shutter (`#capture-btn`, `index.html:1194`, CSS `121-153`).
 
 | Behaviour | Source |
 |---|---|
-| Tap → `doCapture()`: waits up to 2.5 s for tracking, grabs the next camera frame, runs quality analysis, sends the JPEG to `/infer` (or the WebGPU worker), resolves detections into world space, merges them into the store, shows the latest-scan dialog, queues an autosave. | `src/main.ts:200-323` |
+| Tap → `doCapture()`: waits up to 2.5 s for tracking, grabs the next camera frame, runs quality analysis, and frees the shutter. Then, one photo at a time, it sends the JPEG to `/infer` (or the WebGPU worker), resolves detections into world space from where the photo was taken, merges them into the store, shows the latest-scan dialog when auto-capture is off, and queues an autosave. | `src/main.ts` (`doCapture`) |
 | While busy: `.busy` class → 50 % opacity, pointer-events off, plus `aria-busy`/`aria-disabled`. Re-entrant taps get "Capture already processing...". | CSS `index.html:150-153`, `src/main.ts:201-207,641-647` |
 | During auto-capture inference a mint ring pulses around it (`.auto-busy::after`). | CSS `index.html:254-266`, toggled `src/main.ts:395-397` |
 | Failures map typed `InferServerError` codes to actionable copy: timeout → "Server took too long", network → "is Tailscale connected?" / "You are offline", model-loading → "retry in a few seconds", unavailable → "try WebGPU in the panel". | `src/main.ts:288-315` |
@@ -187,50 +187,32 @@ like a camera shutter (`#capture-btn`, `index.html:1194`, CSS `121-153`).
 
 ---
 
-## 4. Action rail
+## 4. Capture bar and More
 
-The right-edge vertical stack of circular 48 px buttons
-(`#scanner-action-rail`, `index.html:1195-1208`, CSS `761-790`).
+![Scanning: the capture bar](ui-manual/scanner-hud-action-rail.png)
 
-Top to bottom:
+One row along the bottom of the camera view, inside the safe area (`#scan-bar`): **Objects**, **Tag**, the shutter,
+**More** and **Stop**, each with a word under its icon except the shutter, which reads **AUTO** while auto-capture is on
+(`tests/unit/node/wp-ui-rail-and-footer.test.ts`). The bar is hidden while a Place calibration is open, and while
+tagging only Tag stays, reading **Cancel**.
 
-| Button | Emoji | What it does | Appears/disabled | Source |
-|---|---|---|---|---|
-| `#xr-mode-link` | 🥽 | Switches AR runtime: 8th Wall → the scanner with `ar=webxr` (native WebXR), or back without it when already in WebXR mode (then styled `.active`). Every other query parameter is kept (`runtimeSwitchHref`, `src/ar/runtime-select.ts`). | **Hidden entirely** when the browser can't run `immersive-ar` (why it's absent in these headless-capture screenshots). | `index.html:1196`, logic `src/main.ts:186-189,733-753` |
-| `#panel-toggle` | ☰ | Opens/closes the Review & Export side panel (§6). Shows a mint badge with the detection count (`data-count` attr → `::after`). | Badge empty until first detection. | `index.html:1197`, badge CSS `743-759`, wiring `src/ui/panel.ts:75,188-193,217-219` |
-| `#viewer-link` | 🖥 | Plain link to the Companion Scan Spatial Editor (`/editor`). | Always. | `index.html:1198` |
-| `#stream-btn` | ☁️ | Toggles **keyframe streaming**: pose-tagged JPEG frames uploaded to the server session store during the scan (the input LingBot-Map reconstructs from). Green `.active` state + sent-count badge; title flags "OFFLINE" when uploads stall. | Always; state via `.active`. | `index.html:1199-1202`, `src/main.ts:411-441` |
-| `#auto-capture-btn` | 📷 | Toggles **auto-capture**: fires `doCapture()` automatically on pose deltas ("move camera to scan"). Mint `.active` state + capture-count badge. | Always. | `index.html:1203-1206`, `src/main.ts:385-408` |
-| `#history-btn` | 🕒 | Opens the Scan Memory drawer (§7) and lazily initialises its Leaflet map. | Always. | `index.html:1207`, `src/ui/history.ts:24-27`, map init `src/main.ts:130-132` |
+**More** (`#scanner-action-rail`) opens a sheet over the bar, closed again by a choice or a tap outside it:
 
-### Design intent
+| Group | Controls |
+|---|---|
+| While you scan | **Auto** and **Stream** (camera frames), each saying On or Off; **Person** (4D clip); **Gimbal** when paired |
+| Your scan | **History** (§7), **3D** viewer, **Export** (opens the scan sheet's Export tab, §6), **Switch** AR runtime |
 
-- **Right-aligned, bottom-anchored column** = right-thumb reach for one-handed
-  portrait scanning; `align-items: flex-end` + `env(safe-area-inset-right)` hug the
-  edge (`index.html:764-770`). Frequency roughly increases downward — history and
-  auto-capture (most-toggled) sit closest to the thumb, the runtime switch (rarest)
-  furthest.
-- Uniform 48 px circles with identical glass styling make the rail read as one
-  component; state is encoded by colour (mint = mode active, green = streaming) and
-  count badges rather than layout changes.
+Auto-capture is on when a scan starts unless the person turned it off (`tests/mock-native-ar.spec.ts`). It takes a
+photo once the phone has moved 35 cm or turned 35° since the last one, so turning on the spot counts
+(`tests/unit/node/wp-09b-auto-capture-hold.test.ts`). Photos are identified one at a time behind the shutter, so it
+keeps taking them; it holds only once 6 are waiting (same test), and the status line says how many are being read. Stop
+offers to wait for them (`tests/mock-native-ar.spec.ts`). While auto-capture is on, photos stay on the phone and the scan
+is uploaded once, by Stop.
 
-### Improvement opportunities
-
-- **Emoji-only buttons are the rail's biggest discoverability problem.** ☁️ vs 📷 is a
-  genuinely ambiguous pair — both plausibly mean "upload" or "camera". `title`
-  attributes exist (`index.html:1199,1203`) but never show on touch devices. Add 8 px
-  text micro-labels under each icon (the rail has room), or a first-run coach-mark
-  pass.
-- **Emoji render differently per platform** (and can render as monochrome tofu on some
-  Android builds). Inline SVG icons would also allow the active state to recolour the
-  glyph itself, not just the ring.
-- **Six buttons + shutter is near the ceiling** for a 660-800 px-tall safe area; on an
-  iPhone SE the top of the rail collides with mid-screen AR content. Consider
-  collapsing rarely-used items (🥽, 🖥) behind a "…" overflow.
-- **Two capture-ish toggles with badge + green/mint states** (stream vs auto-capture)
-  encode an important conceptual distinction (server session recording vs local
-  detection capture) purely by emoji. Grouping them visually with a hairline, or
-  merging into a single "Recording…" mode sheet, would reduce mis-taps.
+**Stop** asks first, in a bottom sheet that says how many photos and objects the scan holds and whether camera frames
+were sent. After the scan is saved the page returns to the start screen with a card: where it went, **Past scans** and
+**View in 3D** (`tests/mock-native-ar.spec.ts`).
 
 ---
 
@@ -238,7 +220,7 @@ Top to bottom:
 
 ![Latest scan dialog](ui-manual/latest-scan-dialog.png)
 
-After every capture that produced detections, the bottom section of the HUD panel
+After a capture that produced detections, while auto-capture is off, the bottom section of the HUD panel
 expands (max-height transition, CSS `index.html:646-687`) into a "LATEST SCAN" list.
 
 | Element | Behaviour | Source |
@@ -254,7 +236,7 @@ expands (max-height transition, CSS `index.html:646-687`) into a "LATEST SCAN" l
   the narrative was, without blocking the camera view or the shutter. The capture →
   result loop stays fully non-modal.
 - Auto-dismiss keeps the panel from permanently eating a third of the screen during
-  rapid-fire scanning; the full manifest is always available in the side panel.
+  rapid-fire scanning; the full manifest is always available in the scan sheet.
 
 ### Improvement opportunities
 
@@ -268,121 +250,35 @@ expands (max-height transition, CSS `index.html:646-687`) into a "LATEST SCAN" l
 - **The ✕ is a 13 px target** (`index.html:675`) — well under the 44 px minimum;
   padding is trivial to add since the header row is full-width.
 - **Rows are inert.** Tapping a detection should select it (the store already supports
-  selection) and/or deep-link into the side panel card.
+  selection) and/or deep-link into the scan sheet's card.
 
 ---
 
-## 6. Side panel — Review & Export
+## 6. Scan sheet — Objects, Export, Settings
 
-![Side panel with detections](ui-manual/side-panel-detections.png)
+![The scan sheet, Objects tab](ui-manual/side-panel-detections.png)
 
-The full object manifest and every "do something with this scan" action. Slides in
-from the right (`#side-panel`, width `min(312px, 86vw)`, CSS `index.html:690-709`),
-opened via the ☰ rail button. Entirely constructed in `src/ui/panel.ts`.
+A bottom sheet over the camera (`#side-panel`, built in `src/ui/panel.ts`), opened by **Objects** or More → Export.
+Close it with ✕, a tap above it, Escape, or by pulling its header down (`src/ui/sheet-drag.ts`).
 
-### Header
+| Tab | Holds |
+|---|---|
+| **Objects** | This run's objects, most confident first. A tap on a card shows or hides its marker; ✏ edits label, description and facts, or deletes it |
+| **Export** | Export GLB (primary), Export Summary, server processing (floor plan, scene description, object report), Live Stream where built in, and Clear session last |
+| **Settings** | AI engine (Server or On-device, with the model row) and the camera-frames switch |
 
-- Title "Review & Export" with the workflow strip "SCAN · REVIEW · EDIT · EXPORT"
-  (`panel.ts:59-65`) — orients the panel as the middle of a pipeline.
-- **✕ close** (`panel.ts:66-71`).
-
-### Detection cards (`panel.ts:250-401`)
-
-Sorted by confidence descending (`panel.ts:232`). Each card:
-
-| Control | What it does | Source |
-|---|---|---|
-| Thumbnail / colour swatch | Tap toggles selection of this detection (selected cards get mint left-border + tint; AR pins highlight via store subscription). | `panel.ts:274-284` |
-| **✏ edit** | Reveals an inline form (label input + description textarea) with **Save**/**Cancel**; save writes through `store.updateDetection`. | `panel.ts:304-367` |
-| Position badge | X·Y·Z in metres, colour-coded axes (mint/green/amber) matching the header legend "X · Y · Z". | `panel.ts:316-330,242` |
-| Confidence ring | SVG arc showing confidence; tap = select/deselect (becomes a solid mint ✓ disc when selected). | `panel.ts:371-397` |
-
-Empty state: "No objects yet. Tap the capture button to scan." (`panel.ts:221-229`).
-
-### Footer actions (`panel.ts:77-182`)
-
-| Button | What it does | Source |
-|---|---|---|
-| **Export GLB** (primary, mint) | Exports point cloud + detections + poses to GLB, downloads it *and* uploads to the server world; button self-labels through Exporting…/Exported/Export failed. If keyframe streaming is active, rotates the capture session with the uploaded filename. | `panel.ts:78-96`, callback `src/main.ts:101-114,325-342` |
-| **Export Summary** | Downloads a JSON session summary (counts, quality, geo fix). | `panel.ts:98-105`, `src/main.ts:115` |
-| **🗺 Generate Floor Plan / ✍ Scene Description / 📊 Object Report** | POST `/process-scan` with the action; result text is shown in the latest-scan dialog (title becomes "Server: \<action\>"). | `panel.ts:107-127`, `src/main.ts:804-841` |
-| **Clear session** (danger-tinted) | Wipes the current detection store. **No confirmation.** | `panel.ts:129-134` |
-| **📡 Start Live Stream** | Starts/stops the WebRTC broadcaster mirroring camera + points + detections to the Spatial Editor's Live panel; label swaps to "📡 Stop Stream". | `panel.ts:136-141`, wiring `src/main.ts:489-499` |
-| **AI Engine: 🖥 Server / ⚡ WebGPU** | Switches the inference route at runtime; the note beneath flips between "Server uses all machine cores" and "On-device — no data leaves your phone". | `panel.ts:144-182,201-215`, `src/main.ts:117-121` |
-
-### Design intent
-
-- A **drawer, not a page**: scanning continues underneath; the AR session is never
-  torn down to review results.
-- The single mint **primary** (Export GLB) encodes the intended happy path; every
-  other action is a ghost button. Danger (Clear session) is tinted `#ffb7b7` but kept
-  visually quiet to avoid accidental taps — see caveat below.
-- The AI toggle surfaces the privacy trade-off *at the point of choice*, in plain
-  words rather than settings-page prose.
-
-### Improvement opportunities
-
-- **Clear session destroys data with zero friction** (`panel.ts:133`) and sits in the
-  same visual column as Export. It needs a confirm step (or undo toast) — this is the
-  single riskiest control on the phone surface.
-- **Server-processing buttons are fire-and-forget with no busy state.** After tapping
-  "Generate Floor Plan" the only feedback is HUD status text behind the panel
-  (`src/main.ts:806`); the button itself never disables, so double-submits are easy.
-- **Footer crowds out content**: with all options wired, the footer (7 buttons + AI
-  section) consumes more height than one detection card on a 852 px phone. Collapse
-  Server Processing behind an accordion.
-- **Scroll affordance**: the object list header shows counts, but nothing indicates
-  the list scrolls independently of the pinned footer — a fade-out mask at the list
-  bottom would help.
-- **Iconography drift**: footer emojis (🗺 ✍ 📊 📡 🖥 ⚡) again vary by platform and
-  don't match any icon used in the rail for the same concepts (☁️ is streaming in the
-  rail; 📡 is streaming here).
+The Export actions are off until there is an object, and say why (`tests/mock-ux-review.spec.ts`).
 
 ---
 
-## 7. History drawer — Scan Memory
+## 7. History sheet — Past scans
 
-![History drawer](ui-manual/history-drawer.png)
+![Past scans](ui-manual/history-drawer.png)
 
-Slides in from the **left** (`#history-drawer`, CSS `index.html:352-386`), opened via
-🕒. Lets the user browse and reload previous sessions from IndexedDB without
-re-scanning. Implemented in `src/ui/history.ts`; map in `src/main.ts:884-947`.
-
-| Element | Behaviour | Source |
-|---|---|---|
-| **✕ / backdrop / Escape** | Three ways to close. | `history.ts:26-36` |
-| **Geo map** | Lazy-initialised Leaflet map on first open — a basemap only when the Scan server names one (`MAP_TILE_SOURCE`; none by default, so the pins sit on a blank canvas under a "No basemap configured" line), mint dot = current GPS fix, red dots = every server-side scan location (`/scan-locations`), with address popups. Placeholder "Acquiring location…" until then. | `src/main.ts:1359-1437`, markup `index.html:1225-1232` |
-| **Session card** | "Today 07:54 AM · 4 objects · \<id suffix\>"; header click expands an inline detection list (animated max-height). | `history.ts:78-179` |
-| **↩ load** | Makes that session the open one and closes the drawer. Only objects the current AR run placed are drawn as pins, counted in the panel and exported; the ones an earlier run saved are in another frame, so they are not (they stay listed here). | `history.ts:117-126` |
-| **✕ delete** (red-tinted) | Fades the card out and deletes the session from IndexedDB. **No confirmation.** | `history.ts:128-141` |
-| Detection rows (expanded) | Colour dot, label, coords, confidence; "previous run, different frame" on an object an earlier AR run saved. For the **active** session only: ☑/☐ select toggle (not on an earlier run's object) and ✏ edit popover (save/cancel). Non-active sessions are read-only. | `history.ts:233-331` |
-
-### Design intent
-
-- Opposite-edge drawers give the two "meta" surfaces distinct spatial identities:
-  **right = current session** (review/export), **left = past sessions** (memory). The
-  drawer titles reinforce it ("Review & Export" vs "Scan Memory").
-- The map header immediately answers "where have I scanned?" — a spatial product gets
-  a spatial index, not just a list.
-
-### Improvement opportunities
-
-- **Delete needs a confirm/undo** — same severity as Clear session; the 200 ms fade is
-  the only warning (`history.ts:135-138`).
-- **↩ is an obscure glyph for "load".** Worse, its consequence (replacing the current
-  in-AR pin set) is invisible until the drawer closes. Label it "Load" and toast
-  "Loaded session from Today 07:54".
-- **Read-only vs editable sessions look identical** until you notice the missing
-  checkboxes. A "current session" chip on the active card would explain why other
-  cards can't be edited.
-- **The temporary-load hack can glitch state**: `_populateDetections` loads a foreign
-  session into the live store, snapshots, then pokes private fields to restore
-  (`history.ts:199-213` — `this.store['_detections'] = saved`). Any subscriber firing
-  mid-read (e.g. the AR overlay) briefly renders the wrong session's pins. A read-only
-  store query would be safer and simpler.
-- **Empty map fallback**: with no fix and no server, the drawer shows both the map
-  placeholder *and* an empty session list — two stacked empty states. Collapse the map
-  section entirely when there's nothing to plot.
+A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`), opened by More → History or the saved
+card's **Past scans**. The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
+expands the session's objects. The map of scan locations sits under the list: a basemap only when the Scan server names
+one (`MAP_TILE_SOURCE`), otherwise pins on a blank canvas.
 
 ---
 
@@ -723,7 +619,8 @@ Both would be fixed by the same primitive: a persistent, timestamped activity fe
 
 ---
 
-*Generated 2026-07-02 against an isolated instance (mock inference, seeded test-home
+*§4, §6 and §7 and their screenshots were redone on 2026-11-29 for the capture bar and bottom sheets; the assessment
+above predates them. Generated 2026-07-02 against an isolated instance (mock inference, seeded test-home
 corpus, LingBot-Map fixture). Screenshots: Playwright Chromium — iPhone 15 emulation
 for mobile surfaces, 1440×900 for the editor. One capture caveat: the 🥽 runtime
 switch is hidden in the scanner screenshots because headless Chromium reports no

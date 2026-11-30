@@ -28,6 +28,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { requireUsableInferenceEngine } from './support/inference-engine'
+import { openScanMore } from './support/scan-more'
+import { openScanSheet } from './support/scan-sheet'
 
 // The database name is load-bearing and deliberately not renameable — see the
 // "Do not rename" table in CLAUDE.md. Reading it here doubles as a check that
@@ -156,13 +158,13 @@ test.describe('scan persistence across a reload', () => {
     // The record is back, but none of it is in this run's view: nothing is counted and no pin is drawn.
     expect(await page.locator('#panel-toggle').getAttribute('data-count'), 'the panel counts this run only').toBe('')
     await expect(page.locator('.ar-pin-wrap'), 'an earlier run\'s object has no pin in this run\'s view').toHaveCount(0)
-    await page.click('#panel-toggle')
-    await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
+    await openScanSheet(page, 'save')
     await expect(page.locator('#panel-export-glb-btn'), 'nothing of this run to export, so nothing is exported').toBeDisabled()
     await expect(page.locator('#panel-export-hint')).toBeVisible()
     await page.getByRole('button', { name: 'Close panel' }).click()
 
     // They are in the history drawer, and it says why they are not in the view.
+    await openScanMore(page)
     await page.click('#history-btn')
     const card = page.locator('#history-body [data-session-id]').first()
     await expect(card).toBeVisible({ timeout: 10_000 })
@@ -239,8 +241,7 @@ test('clearing a session does not resurrect an older scan on reload', async ({ p
   expect(current, 'a capture should have persisted a session').toBeTruthy()
   await seedOlderSession(page, 'local-older-scan')
 
-  await page.click('#panel-toggle')
-  await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
+  await openScanSheet(page, 'save')
   page.on('dialog', (d) => d.accept().catch(() => {}))
   await page.click('#panel-clear-session-btn')
   // Wait on the *persisted* state, not the panel: clear() notifies listeners

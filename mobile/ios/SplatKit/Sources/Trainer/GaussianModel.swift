@@ -292,10 +292,12 @@ extension GaussianModel {
     /// Target points per grid cell. Surface points within radius h number about π times this, so
     /// even K=16 resolves within 1-2 shells.
     static let knnGridPointsPerCell: Float = 8
+    /// Companion Scan: queries per dispatch of the grid search.
+    static let knnGridChunk = 40_000
 
     /// k nearest neighbors via a grid (`knn_grid.slang`, same result as brute force). nil for
     /// extreme extents where cell coordinates don't fit.
-    static func knnGrid(_ points: MLXArray, k: Int) -> (indices: MLXArray, distances: MLXArray)? {
+    static func knnGrid(_ points: MLXArray, k: Int, chunk: Int = knnGridChunk) -> (indices: MLXArray, distances: MLXArray)? {
         let n = points.shape[0]
         let p = points.asArray(Float.self)
         var lo = SIMD3<Float>(repeating: .infinity)
@@ -346,16 +348,27 @@ extension GaussianModel {
         }
         cellStart.append(Int32(n))
         let queryCell = cellsOfPoints.flatMap { [$0.x, $0.y, $0.z] }
-        let out = knnGridKernel(
-            [points.reshaped([n * 3]), MLXArray(queryCell), MLXArray(sortedPos), MLXArray(sortedOrig),
-             MLXArray(cellCoords), MLXArray(cellStart),
-             MLXArray([Int32(n), Int32(k), Int32(cellStart.count - 1), 4]), MLXArray([h])],
-            grid: (((n + 63) / 64) * 64, 1, 1),
-            threadGroup: (64, 1, 1),
-            outputShapes: [[n * k], [n * k]],
-            outputDTypes: [.int32, .float32]
-        )
-        return (indices: out[0].reshaped([n, k]), distances: out[1].reshaped([n, k]))
+        // Companion Scan: the queries go in chunks, each evaluated in its own command buffer, so none runs long enough
+        // for macOS or iOS to stop it (one dispatch over 600k seed points did, "Impacting Interactivity").
+        let shared = [points.reshaped([n * 3]), MLXArray(queryCell), MLXArray(sortedPos), MLXArray(sortedOrig),
+                      MLXArray(cellCoords), MLXArray(cellStart)]
+        let cell = MLXArray([h])
+        var indices: [MLXArray] = []
+        var distances: [MLXArray] = []
+        for start in stride(from: 0, to: n, by: max(1, chunk)) {
+            let count = min(max(1, chunk), n - start)
+            let out = knnGridKernel(
+                shared + [MLXArray([Int32(n), Int32(k), Int32(cellStart.count - 1), 4, Int32(start), Int32(count)]), cell],
+                grid: (((count + 63) / 64) * 64, 1, 1),
+                threadGroup: (64, 1, 1),
+                outputShapes: [[count * k], [count * k]],
+                outputDTypes: [.int32, .float32]
+            )
+            eval(out[0], out[1])
+            indices.append(out[0].reshaped([count, k]))
+            distances.append(out[1].reshaped([count, k]))
+        }
+        return (indices: concatenated(indices, axis: 0), distances: concatenated(distances, axis: 0))
     }
 
     /// PocketGS Operator I disc-like initialization (Sec. III-B 1-2, eq. 5-6). The normal is the
