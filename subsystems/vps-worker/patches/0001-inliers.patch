@@ -1,0 +1,267 @@
+Companion Scan patch inliers (1 of 5), against OpenArCloud/openvps@dd8df87d756e1417a66d4ea76c19c18cb02d8812.
+Applied by subsystems/vps-worker/scripts/prepare.mjs in pin.json order. ADR 0018 decision 7; wave 22 ticket 0001.
+
+Each answer gains `quality`, one entry per `poses[]` entry, in the same order:
+{ inliers, reprojectionErrorPx, matches }. `inliers` is the PnP inlier count, `reprojectionErrorPx`
+the RMS reprojection error over the PnP inliers (query pixels, after PnP's refinement), and
+`matches` the 2D-3D correspondences PnP was given. Upstream used the inlier count only to pick a
+covisibility cluster and to reject answers below kMinNumInliers = 20, and never returned it.
+
+Upstream files: maplocalizer/server/base_localizer.py (LocalizationQuality, LocalizationResult),
+maplocalizer/server/hloc_localizer.py (reprojection_rms_px, pose_from_cluster, localize),
+maplocalizer/server/main.py (the response), maplocalizer/server/oscp/geoposeprotocol_ext.py
+(GeoPoseResponseExtended: __init__, __str__, fromJson).
+
+diff --git a/maplocalizer/server/base_localizer.py b/maplocalizer/server/base_localizer.py
+index ea93b15..7dde7dc 100644
+--- a/maplocalizer/server/base_localizer.py
++++ b/maplocalizer/server/base_localizer.py
+@@ -9,19 +9,41 @@
+ from __future__ import annotations
+ 
+ from abc import ABC, abstractmethod
+-from dataclasses import dataclass
+-from typing import List
++from dataclasses import dataclass, field
++from typing import List, Optional
+ 
+ from oscp.geopose import GeoPose
+ from oscp.geoposeprotocol import CameraParameters
+ from oscp.spatialdds_types import FramedPose
+ 
+ 
++@dataclass
++class LocalizationQuality:
++    """PnP evidence for one pose hypothesis (Companion Scan patch ``inliers``).
++
++    ``inliers``: the PnP inlier count. ``reprojection_error_px``: the RMS reprojection error over
++    the PnP inliers, in pixels of the query image, or ``None`` when no PnP solution backs the pose.
++    ``matches``: the 2D-3D correspondences given to PnP.
++    """
++    inliers: int
++    reprojection_error_px: Optional[float]
++    matches: int
++
++    def to_json_dict(self) -> dict:
++        return {
++            "inliers": int(self.inliers),
++            "reprojectionErrorPx": None if self.reprojection_error_px is None else float(self.reprojection_error_px),
++            "matches": int(self.matches),
++        }
++
++
+ @dataclass
+ class LocalizationResult:
+     """Output of map visual localization: global GeoPose hypotheses and metric poses in map frames."""
+     geoposes: List[GeoPose]
+     framed_poses: List[FramedPose]
++    # One entry per framed_poses entry, in the same order (Companion Scan patch ``inliers``).
++    qualities: List[LocalizationQuality] = field(default_factory=list)
+ 
+ 
+ class BaseLocalizer(ABC):
+diff --git a/maplocalizer/server/hloc_localizer.py b/maplocalizer/server/hloc_localizer.py
+index 15f8380..4bdc162 100644
+--- a/maplocalizer/server/hloc_localizer.py
++++ b/maplocalizer/server/hloc_localizer.py
+@@ -32,7 +32,7 @@ import gc
+ import json
+ import yaml
+ 
+-from base_localizer import BaseLocalizer, LocalizationResult
++from base_localizer import BaseLocalizer, LocalizationQuality, LocalizationResult
+ from oscp.geopose import GeoPose, Position, Quaternion
+ from oscp.geoposeprotocol import CameraParameters
+ from oscp.geopose_utils import enu_to_geodetic
+@@ -170,6 +170,32 @@ class MapTransformInfo:
+         )
+ 
+ 
++def reprojection_rms_px(camera, cam_from_world, points2D, points3D, inlier_mask) -> Optional[float]:
++    """RMS reprojection error, in pixels, over the PnP inliers (Companion Scan patch ``inliers``).
++
++    ``points2D`` are the query keypoints PnP was given (COLMAP pixel convention), ``points3D`` the map
++    points they were matched to, ``camera`` the query camera after PnP refinement. Returns ``None``
++    when no inlier projects.
++    """
++    mask = np.asarray(inlier_mask, dtype=bool).reshape(-1)
++    if mask.size == 0 or not mask.any():
++        return None
++    p2d = np.asarray(points2D, dtype=np.float64).reshape(-1, 2)[mask]
++    p3d = np.asarray(points3D, dtype=np.float64).reshape(-1, 3)[mask]
++    rt = np.asarray(cam_from_world.matrix(), dtype=np.float64)
++    p_cam = p3d @ rt[:, :3].T + rt[:, 3]
++    try:
++        uv = camera.img_from_cam(p_cam)  # pycolmap >= 3.12 takes points in the camera frame
++    except TypeError:
++        uv = camera.img_from_cam(p_cam[:, :2] / p_cam[:, 2:3])  # older pycolmap takes normalized points
++    uv = np.asarray(uv, dtype=np.float64).reshape(-1, 2)
++    err = np.linalg.norm(uv - p2d, axis=1)
++    err = err[np.isfinite(err) & (p_cam[:, 2] > 0)]
++    if err.size == 0:
++        return None
++    return float(np.sqrt(np.mean(err ** 2)))
++
++
+ # code adapted from hloc.localize_sfm.QueryLocalizer
+ # NOTE(soeroesg): pycolmap API changed and the absolute_pose_estimation got removed/renamed.
+ # Therefore we cannot simply use the QueryLocalizer, but instead copy its code here and change the pose_estimation method
+@@ -625,6 +651,15 @@ class HlocLocalizer(BaseLocalizer):
+ 
+         if ret is not None:
+             ret["camera"] = query_camera
++            # Companion Scan patch ``inliers``: keep the evidence behind this pose for the answer.
++            ret["num_matches"] = len(mkp_idxs)
++            ret["reprojection_error_px"] = reprojection_rms_px(
++                query_camera,
++                ret["cam_from_world"],
++                kpq[mkp_idxs],
++                [self.reconstruction.points3D[j].xyz for j in mp3d_ids],
++                ret["inlier_mask"],
++            )
+ 
+         # mostly for logging and post-processing
+         mkp_to_3D_to_db = [
+@@ -720,6 +755,7 @@ class HlocLocalizer(BaseLocalizer):
+             return LocalizationResult(geoposes=[], framed_poses=[])
+ 
+         cam_from_world = {}
++        quality_by_query = {}  # Companion Scan patch ``inliers``
+         qname = self.kQueryImageName
+         if self.covisibility_clustering:
+             clusters = do_covisibility_clustering(db_ids, self.reconstruction)
+@@ -736,6 +772,11 @@ class HlocLocalizer(BaseLocalizer):
+             if best_cluster is not None:
+                 ret = logs_clusters[best_cluster]["PnP_ret"]
+                 cam_from_world[qname] = ret["cam_from_world"]
++                quality_by_query[qname] = LocalizationQuality(
++                    inliers=int(ret["num_inliers"]),
++                    reprojection_error_px=ret.get("reprojection_error_px"),
++                    matches=int(ret.get("num_matches", 0)),
++                )
+                 print(f'Found {ret["num_inliers"]} inlier correspondences for query {qname}.')
+ 
+                 # Reject if too few inlier points
+@@ -755,9 +796,18 @@ class HlocLocalizer(BaseLocalizer):
+             ret, log = self.pose_from_cluster(localizer, qname, query_camera, db_ids, query_local_descriptors, query_ref_matches) # soeroesg
+             if ret is not None:
+                 cam_from_world[qname] = ret["cam_from_world"]
++                quality_by_query[qname] = LocalizationQuality(
++                    inliers=int(ret["num_inliers"]),
++                    reprojection_error_px=ret.get("reprojection_error_px"),
++                    matches=int(ret.get("num_matches", 0)),
++                )
+             else:
+                 closest = self.reconstruction.images[db_ids[0]]
+                 cam_from_world[qname] = closest.cam_from_world
++                # No PnP solution backs this pose: say so instead of inventing evidence.
++                quality_by_query[qname] = LocalizationQuality(
++                    inliers=0, reprojection_error_px=None, matches=len(log["points3D_ids"])
++                )
+             log["covisibility_clustering"] = self.covisibility_clustering
+             logs["loc"][qname] = log
+ 
+@@ -784,6 +834,7 @@ class HlocLocalizer(BaseLocalizer):
+ 
+         geoPoses = [] # sometimes we get multiple hypotheses
+         framed_poses: List[FramedPose] = []
++        qualities: List[LocalizationQuality] = []  # one per framed pose (Companion Scan patch ``inliers``)
+         mt = self.map_transform_info
+         if mt is None:
+             return LocalizationResult(geoposes=[], framed_poses=[])
+@@ -809,6 +860,7 @@ class HlocLocalizer(BaseLocalizer):
+             framed_poses.append(
+                 FramedPose(pose=pose_se3, frame_ref=frame_ref, cov=CovMatrix())
+             )
++            qualities.append(quality_by_query[qname])
+ 
+             # Convert to ENU frame
+             # Multiply with map to ENU transform
+@@ -854,4 +906,4 @@ class HlocLocalizer(BaseLocalizer):
+         if len(framed_poses) == 0:
+             return LocalizationResult(geoposes=[], framed_poses=[])
+         print(f"Found {len(framed_poses)} pose hypotheses.")
+-        return LocalizationResult(geoposes=geoPoses, framed_poses=framed_poses)
++        return LocalizationResult(geoposes=geoPoses, framed_poses=framed_poses, qualities=qualities)
+diff --git a/maplocalizer/server/main.py b/maplocalizer/server/main.py
+index 9644459..cd52c29 100644
+--- a/maplocalizer/server/main.py
++++ b/maplocalizer/server/main.py
+@@ -343,6 +343,8 @@ async def localize(request: Request, response: Response):
+             geopose=primary_geopose,
+             geoposes=geoposes_list_optional,
+             poses=poses_list_optional,
++            # Companion Scan patch ``inliers``: one entry per poses[] entry, in the same order.
++            quality=[q.to_json_dict() for q in localizationResult.qualities],
+         )
+ 
+         if get_settings().debug:
+diff --git a/maplocalizer/server/oscp/geoposeprotocol_ext.py b/maplocalizer/server/oscp/geoposeprotocol_ext.py
+index d49526d..065be87 100644
+--- a/maplocalizer/server/oscp/geoposeprotocol_ext.py
++++ b/maplocalizer/server/oscp/geoposeprotocol_ext.py
+@@ -81,6 +81,8 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+     FramedPose: pose, frame_ref, cov, stamp
+     The same physical pose may appear in multiple coordinate frames when the VPS
+     exposes several maps or a frame hierarchy. See https://spatialdds.org/ for more details.
++    Companion Scan patch ``inliers`` adds quality: one {inliers, reprojectionErrorPx, matches}
++    object per poses[] entry, in the same order.
+     """
+ 
+     def __init__(
+@@ -93,6 +95,7 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+         time: Optional[Time] = None,
+         poses: Optional[List[FramedPose]] = None,
+         geoposes: Optional[List[GeoPose]] = None,
++        quality: Optional[List[dict]] = None,
+     ):
+         if type is None:
+             type = "geopose"
+@@ -115,6 +118,9 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+         if geoposes is None:
+             geoposes = []
+         self.geoposes = geoposes
++        if quality is None:
++            quality = []
++        self.quality = quality
+ 
+     def __str__(self):
+         return "{" + \
+@@ -125,7 +131,8 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+             "geopose:" + str(self.geopose) + ',' + \
+             "time:" + str(self.time) + ',' + \
+             "poses:" + str(self.poses) + ',' + \
+-            "geoposes:" + str(self.geoposes) + \
++            "geoposes:" + str(self.geoposes) + ',' + \
++            "quality:" + str(self.quality) + \
+         "}"
+ 
+     def toJson(self):
+@@ -153,6 +160,19 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+             if not isinstance(raw_g, list):
+                 raise TypeError("geoposes must be a JSON array of GeoPose objects")
+             geoposes = [GeoPose.fromJson(item) for item in raw_g]
++        quality = None
++        if "quality" in jdata and jdata["quality"] is not None:
++            raw_q = jdata["quality"]
++            if not isinstance(raw_q, list):
++                raise TypeError("quality must be a JSON array of {inliers, reprojectionErrorPx, matches} objects")
++            quality = [
++                {
++                    "inliers": int(item["inliers"]),
++                    "reprojectionErrorPx": None if item.get("reprojectionErrorPx") is None else float(item["reprojectionErrorPx"]),
++                    "matches": int(item["matches"]),
++                }
++                for item in raw_q
++            ]
+         return GeoPoseResponseExtended(
+             type=jdata["type"],
+             id=jdata["id"],
+@@ -162,6 +182,7 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+             time=time,
+             poses=poses,
+             geoposes=geoposes,
++            quality=quality,
+         )
+ 
+ 

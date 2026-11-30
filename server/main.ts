@@ -290,10 +290,10 @@ import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
 import {
   deleteVpsMapsOfSession,
   releaseVpsMapsOfPlace,
-  UNCONFIGURED_VPS_WORKER,
   type VpsMapDeletionDeps,
   VpsMapJobRunningError,
 } from './vps/vps_map_deletion.ts'
+import { createVpsWorkerClient } from './vps/vps_worker.ts'
 import {
   runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike, type ScanDetectionInput,
 } from './thing_match.ts'
@@ -7530,9 +7530,9 @@ const vpsMapDeletion: VpsMapDeletionDeps = {
   loadProjects: () => loadProjects(),
   mutatePlaceWorld: mutatePlaceWorldFile,
   mediaDir: PROJECT_MEDIA_DIR,
-  // Wave 22 ticket 0001 hands its worker client (server/vps/vps_worker.ts) in here. Until it does no map is ever loaded on a
-  // worker, and a deletion says `worker: 'unconfigured'`.
-  worker: UNCONFIGURED_VPS_WORKER,
+  // The VPS worker's client (wave 22 ticket 0001, server/vps/vps_worker.ts), read from VPS_WORKER_URL once at start. With the
+  // setting unset no map is ever loaded on a worker, and a deletion says `worker: 'unconfigured'`.
+  worker: createVpsWorkerClient(),
 }
 
 // Behind the `/projects` guard above. The two writes ask for the Place's owner token on every install, an open one included

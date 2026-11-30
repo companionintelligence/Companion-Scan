@@ -65,9 +65,9 @@ export interface VpsWorkerMaps {
 }
 
 /**
- * The worker until wave 22 ticket 0001 builds its client: no worker is configured, so no map has been loaded on one, and a
- * deletion says `worker: 'unconfigured'`. 0001's client (`removeMap`, `DELETE /maps/:rev` in server/vps/vps_worker.ts) is handed
- * to `vpsMapDeletion` in server/main.ts in place of this.
+ * A worker that is not configured: no map has been loaded on one, and a deletion says `worker: 'unconfigured'`. The server
+ * hands `vpsMapDeletion` the real client (`createVpsWorkerClient`, `DELETE /maps/:rev` in server/vps/vps_worker.ts), which
+ * answers the same with `VPS_WORKER_URL` unset; tests use this one.
  */
 export const UNCONFIGURED_VPS_WORKER: VpsWorkerMaps = {
   removeMap: () => Promise.resolve('unconfigured'),

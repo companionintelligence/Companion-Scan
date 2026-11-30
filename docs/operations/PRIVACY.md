@@ -271,10 +271,10 @@ once what is in it has been handed over.
 - The phone's own copy (the history drawer, "Clear session") is separate: its confirm already says copies on the server stay.
 - **A visual map's copy on a VPS worker that the server cannot reach** (ADR 0018). Every deletion of a map asks the worker
   to unload and remove it, and the answer of `DELETE /projects/:id/vps-maps/:revisionId` says what the worker said
-  (`removed`, `absent`) or that no worker is configured (`unconfigured`). The worker and the setting that names it come with
-  wave 22 ticket 0001; until then no map is ever loaded on one, and every deletion says `unconfigured`. Once a worker exists,
-  a map built while it was configured and deleted while it is not (its setting removed) is gone from this server and stays on
-  the worker until it is removed there.
+  (`removed`, `absent`) or that no worker is configured (`unconfigured`). The worker is the private OpenVPS worker
+  (`subsystems/vps-worker/`), named by `VPS_WORKER_URL`; with the setting unset no map is ever loaded on one, and every
+  deletion says `unconfigured`. A map built while the setting was set and deleted while it is not (its setting removed) is
+  gone from this server and stays on the worker until it is removed there.
 - **A source scan moved to another Place** leaves the maps built from it on the Place it left (wave 22 ticket 0004, an open
   question). Deleting the scan, or its session, still deletes them, wherever they are.
 - **What a PhysAg3D run sent off the server** (section 7): the frame and the prompt the owner's agent service received, and what the

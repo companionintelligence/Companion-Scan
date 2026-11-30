@@ -25,12 +25,12 @@ Planned on 2026-11-29 from the owner's review of OpenVPS and linked maps ("const
 
 | # | Ticket | Carries out | Depends on | Status |
 |---|---|---|---|---|
-| 0001 | [Private VPS worker](0001-private-vps-worker.md) | pilot stage 2, the worker | the GPU and approved downloads | planned |
+| 0001 | [Private VPS worker](0001-private-vps-worker.md) | pilot stage 2, the worker | the GPU and approved downloads | done; the Scan server was checked outside its container |
 | 0002 | [`vps-map-build` job](0002-vps-map-build-job.md) | pilot stage 2, Scan's half | 0001, 0004 | planned |
 | 0003 | [`vps-map-register` job](0003-vps-map-register-job.md) | pilot stage 3 | 0001, 0002, 0004 | planned |
-| 0004 | [Map revisions and their routes](0004-vps-map-revisions.md) | pilot stage 4 | none to build | planned |
+| 0004 | [Map revisions and their routes](0004-vps-map-revisions.md) | pilot stage 4 | none to build | done |
 | 0005 | [Localize route](0005-localize-route.md) | ADR 0018 decision 6 | 0001, 0003, 0004 | planned |
-| 0006 | [Quint spec: link staleness](0006-place-link-staleness-spec.md) | the spec before the link code | none | planned |
+| 0006 | [Quint spec: link staleness](0006-place-link-staleness-spec.md) | the spec before the link code | none | done |
 | 0007 | [Place links](0007-place-links.md) | ADR 0018 decision 4 | 0001, 0003, 0004, 0006 | planned |
 | 0008 | [Network solve](0008-network-solve.md) | ADR 0018 decision 5, pilot stage 5 | 0006, 0007 | planned |
 | 0009 | [Editor network view](0009-editor-network-view.md) | the editor's part, revision buttons included | 0004, 0007, 0008 | planned |

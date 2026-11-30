@@ -46,11 +46,11 @@
  * resolves it from bare PATH and giving the probe an override the ingest path
  * would ignore is worse than having none.
  *
- * The network services (the 4d-capture host, Companion Memory, the inference
- * engine) are rows too, of kind `service`. Their `found` means an address is
- * configured. Whether it answered is `reachable`, and that is measured only
- * when versions are on: `?versions=0` stays pure filesystem lookups, because
- * the browser fetches it.
+ * The network services (the 4d-capture host, the VPS worker, Companion Memory,
+ * the inference engine) are rows too, of kind `service`. Their `found` means an
+ * address is configured. Whether it answered is `reachable`, and that is
+ * measured only when versions are on: `?versions=0` stays pure filesystem
+ * lookups, because the browser fetches it.
  */
 import {
   type EnvReader,
@@ -70,6 +70,7 @@ import {
 import { runWithDeadline } from './run_with_deadline.ts'
 import { configFromEnv as memoryPushConfigFromEnv } from './memory_push.ts'
 import { FDANYONE_HOST_REMEDIATION } from './person4d/person_4d.ts'
+import { describeWorkerHealth, VPS_WORKER_REMEDIATION, VPS_WORKER_UNSET, vpsWorkerConfig } from './vps/vps_worker.ts'
 import { onnxModelPaths } from './lfm-driver-onnx.ts'
 import { inferenceModeFrom } from './inference_mode.ts'
 import { groundingDinoConfigFromEnv } from './grounding_dino.ts'
@@ -453,9 +454,10 @@ interface ServiceProbe {
 }
 
 /**
- * The three network dependencies, as the modules that use them configure them:
- * person_4d.ts's FDANYONE_HOST, memory_push.ts's `configFromEnv`, and the
- * inference engine's INFERENCE_MODE and OLLAMA_HOST (server/inference.ts).
+ * The four network dependencies, as the modules that use them configure them:
+ * person_4d.ts's FDANYONE_HOST, vps_worker.ts's VPS_WORKER_URL
+ * (`vpsWorkerConfig`), memory_push.ts's `configFromEnv`, and the inference
+ * engine's INFERENCE_MODE and OLLAMA_HOST (server/inference.ts).
  */
 export function serviceProbes(env: EnvReader): ServiceProbe[] {
   const probes: ServiceProbe[] = []
@@ -489,6 +491,35 @@ export function serviceProbes(env: EnvReader): ServiceProbe[] {
             const body = await res.json().catch(() => null) as { stub?: unknown } | null
             return body && body.stub === true ? 'answered (stub mode)' : 'answered'
           },
+        },
+      }
+      : {}),
+  })
+
+  // ── The VPS worker (OpenVPS, ADR 0018) ──
+  // No token: the worker answers this server alone because of the network it is on, so no Authorization is sent.
+  const vps = vpsWorkerConfig({ env })
+  const vpsOrigin = vps.ok ? serviceOrigin(vps.url) : null
+  probes.push({
+    row: {
+      id: 'vps-worker',
+      label: 'OpenVPS worker',
+      kind: 'service',
+      usedBy: 'visual maps of a Place (ADR 0018: the map jobs and POST /api/vps/localize) — the private MapLocalizer and HLOC build service (subsystems/vps-worker)',
+      envVar: 'VPS_WORKER_URL',
+      found: vpsOrigin !== null,
+      ...(vpsOrigin ? { path: vpsOrigin, via: 'env' as const } : {}),
+      searched: ['env:VPS_WORKER_URL'],
+      ...(vps.ok ? {} : {
+        remediation: vps.skippedReason === VPS_WORKER_UNSET ? VPS_WORKER_REMEDIATION : `${vps.skippedReason}. ${VPS_WORKER_REMEDIATION}`,
+      }),
+    },
+    ...(vps.ok
+      ? {
+        health: {
+          url: `${vps.url}/health`,
+          headers: {},
+          ok: async (res) => describeWorkerHealth(await res.json().catch(() => null)),
         },
       }
       : {}),

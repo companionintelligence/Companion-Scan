@@ -1,0 +1,206 @@
+Companion Scan patch triangulate-from-prior (5 of 5), against OpenArCloud/openvps@dd8df87d756e1417a66d4ea76c19c18cb02d8812.
+Applied by subsystems/vps-worker/scripts/prepare.mjs in pin.json order. ADR 0018 decision 7; wave 22 ticket 0001.
+
+hloc_generate_config.py takes --build_mode reconstruct|triangulate (default reconstruct, upstream's
+behaviour) and writes it to the config as hloc_reconstruction.build_mode. With triangulate,
+hloc_build_map.py extracts features for exactly the prior's images, under the names its model gives
+them (which may sit in session folders), and calls HLOC's triangulation.main with the prior model
+(prior_model_path) as the reference, instead of reconstruction.main's fresh solve with one shared
+camera. HLOC verifies the matches against the prior's poses and triangulates with its cameras and
+poses held fixed. The build then checks that the model kept the prior's camera ids, models, sizes
+and params (exact) and its image ids, names, camera ids and poses (within 1e-9), and fails if not.
+This patch is written against the tree that already carries patches 1 to 4.
+
+Upstream files: mapbuilder/scripts_mapping/hloc_build_map.py, mapbuilder/scripts_mapping/hloc_generate_config.py.
+
+diff --git a/mapbuilder/scripts_mapping/hloc_build_map.py b/mapbuilder/scripts_mapping/hloc_build_map.py
+index 5beeef7..e42848e 100644
+--- a/mapbuilder/scripts_mapping/hloc_build_map.py
++++ b/mapbuilder/scripts_mapping/hloc_build_map.py
+@@ -42,7 +42,9 @@ import traceback
+ from hloc import extract_features, match_features
+ from hloc import pairs_from_exhaustive, pairs_from_retrieval, pairs_from_poses
+ from hloc import reconstruction
++from hloc import triangulation
+ from hloc.utils.read_write_model import read_model, write_model
++import numpy as np
+ from pycolmap import CameraMode
+ from test_gpu import getGpuInfo
+ 
+@@ -61,6 +63,56 @@ def program_includes(step):
+     return False
+ 
+ 
++# Companion Scan patch ``triangulate-from-prior``. 'reconstruct' is upstream's fresh solve with one shared
++# camera. 'triangulate' runs HLOC's triangulation with the prior model as its reference, which keeps the
++# prior's camera ids, intrinsics, distortion and poses and only adds the triangulated points.
++BUILD_MODES = ('reconstruct', 'triangulate')
++
++
++def build_mode(cfg):
++    mode = cfg.get('build_mode', 'reconstruct')
++    if mode not in BUILD_MODES:
++        raise ValueError("Invalid build mode: " + str(mode))
++    return mode
++
++
++def prior_image_names(prior_model_path):
++    """The prior's image names in image-id order, as its images file names them (e.g. <session>/kf-00001.jpg)."""
++    model = read_model(str(prior_model_path))
++    if model is None:
++        raise FileNotFoundError("The prior model folder holds no COLMAP model")
++    _, images, _ = model
++    return [images[i].name for i in sorted(images)]
++
++
++def check_prior_kept(prior_model_path, reconstruction_path, pose_tolerance=1e-9):
++    """Raise unless the built model holds the prior's cameras (ids, model, size and params, exact) and its
++    images (ids, names, camera ids, and poses within pose_tolerance)."""
++    prior = read_model(str(prior_model_path))
++    built = read_model(str(reconstruction_path), ext=".bin")
++    if prior is None or built is None:
++        raise FileNotFoundError("Could not read the prior or the built model")
++    prior_cameras, prior_images, _ = prior
++    built_cameras, built_images, _ = built
++    if set(prior_cameras) != set(built_cameras):
++        raise RuntimeError(f"Camera ids not kept: {len(prior_cameras)} in the prior, {len(built_cameras)} built")
++    for camera_id, cam in prior_cameras.items():
++        out = built_cameras[camera_id]
++        if (out.model, out.width, out.height) != (cam.model, cam.width, cam.height) or not np.array_equal(out.params, cam.params):
++            raise RuntimeError(f"Camera {camera_id} not kept")
++    if set(prior_images) != set(built_images):
++        raise RuntimeError(f"Image ids not kept: {len(prior_images)} in the prior, {len(built_images)} built")
++    for image_id, img in prior_images.items():
++        out = built_images[image_id]
++        if out.name != img.name or out.camera_id != img.camera_id:
++            raise RuntimeError(f"Image {image_id} not kept: name or camera differs")
++        dq = min(np.max(np.abs(out.qvec - img.qvec)), np.max(np.abs(out.qvec + img.qvec)))
++        dt = np.max(np.abs(out.tvec - img.tvec))
++        if not (dq <= pose_tolerance and dt <= pose_tolerance):
++            raise RuntimeError(f"Image {image_id} not kept: pose differs by {max(dq, dt):.3g}")
++    return len(prior_cameras), len(prior_images)
++
++
+ def hloc_build_map(config):
+     try:
+         print(f"# {datetime.datetime.now()} Building new HLoc map")
+@@ -94,7 +146,11 @@ def hloc_build_map(config):
+             matcher_conf = match_features.confs[cfg['matcher_conf']]
+ 
+             images_path = Path(cfg['image_path'])
+-            image_names = [str(p.relative_to(images_path)) for p in (images_path).iterdir()]
++            if build_mode(cfg) == 'triangulate':
++                # triangulate-from-prior: exactly the prior's images, under the names its model gives them
++                image_names = prior_image_names(cfg['prior_model_path'])
++            else:
++                image_names = [str(p.relative_to(images_path)) for p in (images_path).iterdir()]
+             print(len(image_names), "mapping images")
+ 
+             extract_features.main(feature_conf, images_path, image_list=image_names, feature_path=features_path)
+@@ -152,18 +208,34 @@ def hloc_build_map(config):
+             prior_model_path = Path(cfg['prior_model_path'])
+             reconstruction_path = Path(cfg['reconstruction_path'])
+ 
+-            print("Reconstruction...")
+-            reconstruction.main(
+-                sfm_dir=reconstruction_path,
+-                image_dir=images_path,
+-                pairs=pairs_path,
+-                features=features_path,
+-                matches=matches_path,
+-                skip_geometric_verification=True,
+-                verbose=True,
+-                min_match_score=None,
+-                camera_mode=CameraMode.SINGLE
+-            )
++            if build_mode(cfg) == 'triangulate':
++                # triangulate-from-prior: HLOC verifies the matches against the prior's poses, then
++                # triangulates points with the prior's cameras and poses held fixed.
++                print("Triangulation against the prior model...")
++                triangulation.main(
++                    sfm_dir=reconstruction_path,
++                    reference_model=prior_model_path,
++                    image_dir=images_path,
++                    pairs=pairs_path,
++                    features=features_path,
++                    matches=matches_path,
++                    verbose=True,
++                )
++                num_cameras, num_images = check_prior_kept(prior_model_path, reconstruction_path)
++                print(f"Kept the prior's {num_cameras} cameras and {num_images} image poses.")
++            else:
++                print("Reconstruction...")
++                reconstruction.main(
++                    sfm_dir=reconstruction_path,
++                    image_dir=images_path,
++                    pairs=pairs_path,
++                    features=features_path,
++                    matches=matches_path,
++                    skip_geometric_verification=True,
++                    verbose=True,
++                    min_match_score=None,
++                    camera_mode=CameraMode.SINGLE
++                )
+ 
+         # Companion Scan patch ``retrieval-consistent``: a config that names a retrieval conf gets
+         # global_features.h5 whatever its pairs strategy, so MapLocalizer's retrieval has its index.
+diff --git a/mapbuilder/scripts_mapping/hloc_generate_config.py b/mapbuilder/scripts_mapping/hloc_generate_config.py
+index 0dff835..348ad8a 100644
+--- a/mapbuilder/scripts_mapping/hloc_generate_config.py
++++ b/mapbuilder/scripts_mapping/hloc_generate_config.py
+@@ -22,6 +22,7 @@ def hloc_generate_config(
+     matcher_conf="superglue",
+     retrieval_conf="netvlad",
+     pairs_strategy="from_retrieval",
++    build_mode="reconstruct",
+ ):
+     try:
+         hloc_dir_path = Path(hloc_dir)
+@@ -34,6 +35,17 @@ def hloc_generate_config(
+             print("Error: invalid input model dir: " + str(input_model_dir_path))
+             return False
+ 
++        # Companion Scan patch ``triangulate-from-prior``: 'triangulate' builds against the prior model
++        # in input_model_dir, so that model must be there (as text or binary) when the config is made.
++        if build_mode not in ("reconstruct", "triangulate"):
++            print("Error: invalid build mode: " + str(build_mode))
++            return False
++        if build_mode == "triangulate" and not any(
++            (input_model_dir_path / ("images" + ext)).is_file() for ext in (".txt", ".bin")
++        ):
++            print("Error: build mode triangulate needs a prior model in the input model dir")
++            return False
++
+         output_dir_path = Path(output_dir)
+         os.makedirs(output_dir_path, exist_ok=True)
+ 
+@@ -52,6 +64,7 @@ def hloc_generate_config(
+                 "matcher_conf": matcher_conf,
+                 "retrieval_conf": retrieval_conf,
+                 "pairs_strategy": pairs_strategy, # from_exhaustive # from_retrieval # from_poses,
++                "build_mode": build_mode, # reconstruct # triangulate (against prior_model_path)
+                 "prior_model_path": str(input_model_dir_path),
+                 "reconstruction_path": str(output_dir),
+             },
+@@ -103,6 +116,14 @@ if __name__ == '__main__':
+         choices=("from_exhaustive", "from_retrieval", "from_poses"),
+         help="Image-pair generation strategy",
+     )
++    parser.add_argument(
++        "--build_mode",
++        type=str,
++        default="reconstruct",
++        choices=("reconstruct", "triangulate"),
++        help="reconstruct: a fresh solve with one shared camera; triangulate: HLOC triangulation against "
++        "the prior model in --input_model_dir, keeping its cameras and poses",
++    )
+     args = parser.parse_args()
+ 
+     if not hloc_generate_config(
+@@ -114,5 +135,6 @@ if __name__ == '__main__':
+         matcher_conf=args.matcher_conf,
+         retrieval_conf=args.retrieval_conf,
+         pairs_strategy=args.pairs_strategy,
++        build_mode=args.build_mode,
+     ):
+         exit(-1)

@@ -1,0 +1,15 @@
+{
+  "name": "@companion/vps-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Private OpenVPS worker for Companion Scan: MapLocalizer and the HLOC build scripts behind one small service",
+  "scripts": {
+    "serve": "node server/service.mjs",
+    "stub": "node server/service.mjs --stub",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

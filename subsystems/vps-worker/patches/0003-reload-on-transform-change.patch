@@ -1,0 +1,106 @@
+Companion Scan patch reload-on-transform-change (3 of 5), against OpenArCloud/openvps@dd8df87d756e1417a66d4ea76c19c18cb02d8812.
+Applied by subsystems/vps-worker/scripts/prepare.mjs in pin.json order. ADR 0018 decision 7; wave 22 ticket 0001.
+
+A loaded map whose transform.json changed on disk (mtime, size or inode) re-reads it before it
+answers. Upstream's load_map_core returned early for a loaded map, so a changed transform took
+effect only through GET /load_transform/{id} or a reload. A transform that no longer reads makes
+that request fail (500) rather than answer with the old one; the next request tries again.
+
+Upstream files: maplocalizer/server/main.py (transform_stamps, _transform_stamp, _unload_map,
+load_map_core, load_transform).
+
+diff --git a/maplocalizer/server/main.py b/maplocalizer/server/main.py
+index 9644459..55a36b3 100644
+--- a/maplocalizer/server/main.py
++++ b/maplocalizer/server/main.py
+@@ -9,6 +9,7 @@
+ from fastapi import FastAPI, Request, Response, status
+ from fastapi.middleware.cors import CORSMiddleware
+ 
++import os
+ import time
+ import datetime
+ import traceback
+@@ -53,6 +54,8 @@ localizers: Dict[str, object] = {}
+ currentMapId: Optional[str] = None
+ 
+ access_times: Dict[str, float] = {}
++# Companion Scan patch ``reload-on-transform-change``: the transform.json stamp each loaded map was read at
++transform_stamps: Dict[str, Optional[Tuple[int, int, int]]] = {}
+ 
+ # print the env file
+ print(get_settings())
+@@ -66,6 +69,18 @@ def _touch_map(map_id: str) -> None:
+     access_times[map_id] = time.perf_counter()
+ 
+ 
++def _transform_stamp(transform_path) -> Optional[Tuple[int, int, int]]:
++    """(mtime_ns, size, inode) of a map's transform.json, or None when it is missing.
++
++    Taken before the file is read, so a change made during the read is seen at the next request.
++    """
++    try:
++        st = os.stat(transform_path)
++    except OSError:
++        return None
++    return (st.st_mtime_ns, st.st_size, st.st_ino)
++
++
+ def _loaded_map_count() -> int:
+     return len(localizers)
+ 
+@@ -77,6 +92,7 @@ def _unload_map(map_id: str) -> None:
+         localizer.close()
+     mapConfigs.pop(map_id, None)
+     access_times.pop(map_id, None)
++    transform_stamps.pop(map_id, None)
+     if currentMapId == map_id:
+         currentMapId = None
+ 
+@@ -109,6 +125,17 @@ def load_map_core(map_id: str) -> Tuple[bool, str]:
+         return False, f"There is no map with id {map_id}"
+ 
+     if map_id in mapConfigs and map_id in localizers:
++        # Companion Scan patch ``reload-on-transform-change``: a loaded map whose transform.json
++        # changed on disk (mtime, size or inode) re-reads it before it answers.
++        transform_path = allMapIdsAndPaths[map_id] / "transform.json"
++        stamp = _transform_stamp(transform_path)
++        if stamp != transform_stamps.get(map_id):
++            try:
++                localizers[map_id].load_map_transform(transform_path, map_id)
++            except Exception as ex:
++                return False, f"Failed to reload map transform {map_id}: {ex}"
++            transform_stamps[map_id] = stamp
++            print(f"# Reloaded the changed transform of map {map_id}")
+         currentMapId = map_id
+         _touch_map(map_id)
+         return True, ""
+@@ -133,6 +160,7 @@ def load_map_core(map_id: str) -> Tuple[bool, str]:
+ 
+         localizer = HlocLocalizer(debug=settings.debug)
+         try:
++            stamp = _transform_stamp(transform_path)  # before the read (reload-on-transform-change)
+             localizer.load_map_transform(transform_path, map_id)
+         except Exception as ex:
+             localizer.close()
+@@ -141,6 +169,7 @@ def load_map_core(map_id: str) -> Tuple[bool, str]:
+ 
+         localizer.load_map(map_config, map_id=map_id)
+         localizers[map_id] = localizer
++        transform_stamps[map_id] = stamp
+         currentMapId = map_id
+         _touch_map(map_id)
+         return True, ""
+@@ -204,10 +233,12 @@ async def load_transform(id: str, response: Response):
+     map_path = allMapIdsAndPaths[id]
+     transform_path = map_path / "transform.json"
+     try:
++        stamp = _transform_stamp(transform_path)  # before the read (reload-on-transform-change)
+         localizers[id].load_map_transform(transform_path, id)
+     except Exception as ex:
+         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+         return {"ERROR": f"Failed to load map transform {id}: {ex}"}
++    transform_stamps[id] = stamp
+     _touch_map(id)
+     return {"STATUS": f"Successfully updated the transform of map {id}"}
+ 
