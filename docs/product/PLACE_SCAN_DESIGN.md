@@ -107,7 +107,8 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
 - **Share** menu with three entries, View only, Comment and Edit, each copying the
   Place's existing link for that role. The scanner link is in the Navigate menu, and
   the owner link is not in the menu. Capability links are scoped to the current Place
-  workspace.
+  workspace. Below them, **Connect an AI agent** opens the setup page for the agent MCP
+  server (`/agents.html`, [AGENT_MCP.md](../operations/AGENT_MCP.md)).
 - **View** menu: six layer toggles (camera trail; scanned images & frustums;
   detected objects; hit points; planes; splats & photogrammetry) with Show all and
   Hide all, each disabled with its reason when the Place has no data for it; then the
