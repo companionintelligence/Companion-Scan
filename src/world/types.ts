@@ -1025,6 +1025,43 @@ export interface LayerManifest {
   source?: 'glb' | 'sidecar' | 'derived' | 'future'
 }
 
+/**
+ * A depth map a capture device measured with one keyframe, in the device's depth camera rather than the keyframe's
+ * camera: the Quest's environment depth, for one. It arrives with the keyframe (`POST /sessions/:id/keyframes`, field
+ * `depth`) as a 16-bit greyscale PNG and is kept beside the frame as `kf-NNNNN.sensor-depth.png`; its record rides in
+ * the frame's keyframes.jsonl line as `depth`. The client sends every field but `file` and `bytes`, which the server
+ * writes. See docs/pipelines/keyframe-depth.md. The phone's depth grid is a different record, `KeyframeDepthMeta`
+ * (src/shared/keyframe-depth.ts), kept under the same `depth` field with its own `file`.
+ *
+ * It is the measured input of `depth-reconstruct` (docs/factory/11-panoramic-canvas/0002-implement-depth-reconstruct.md),
+ * whose output is the depth lined up with the keyframe's own camera; that one is `kf-NNNNN.depth.png`, and
+ * `FrameObservation.depthUrl` names it, not this.
+ */
+export interface KeyframeDepth {
+  /** The PNG's file name in the session, `kf-NNNNN.sensor-depth.png`. Written by the server. */
+  file: string
+  /** The PNG's size in bytes. Written by the server. */
+  bytes: number
+  /** The image's size in pixels, as its PNG header says. */
+  width: number
+  height: number
+  /** Each sample is millimetres. 0 is no data, never a distance. */
+  units: 'mm'
+  /** Each sample is the distance along the depth camera's viewing axis (its -Z), not along the pixel's ray. */
+  kind: 'z'
+  /** The depth camera's pose in the scan frame: camera-to-world, looking down its local -Z with +Y up, as a keyframe's `pose` is. */
+  pose: { position: Vec3; rotation: Quat }
+  /** Pinhole intrinsics in the depth image's pixels, with v growing downward. */
+  intrinsics: { fx: number; fy: number; cx: number; cy: number }
+  /** What measured it, in the device's words: 'meta-environment-depth' on a Quest. */
+  source: string
+  /** When the depth frame was taken, in the device's clock, when it says. */
+  timestampNs?: number
+  /** The depth camera's near and far planes, metres, when the device says. */
+  nearM?: number
+  farM?: number
+}
+
 export interface FrameObservation {
   frameId: string
   scanId: string
@@ -1353,6 +1390,11 @@ export interface ScanManifest {
   status: ScanManifestStatus
 }
 
+/**
+ * One credential of a world. A world is made with one member per role, its share links, which never expire. An agent
+ * key is one more viewer member, with an `expiresAt` and a `label` saying which agent it was made for
+ * (server/world/world_members.ts). A revoked or expired member opens nothing (`activeMemberForToken`).
+ */
 export interface WorldMember {
   memberId: string
   role: MemberRole
@@ -1360,6 +1402,8 @@ export interface WorldMember {
   createdAt: string
   expiresAt?: string | null
   revokedAt?: string | null
+  /** What an agent key was made for, as the person who made it named it ("Claude Desktop"). Absent on share links. */
+  label?: string | null
 }
 
 /**

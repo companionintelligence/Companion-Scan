@@ -1,0 +1,221 @@
+/**
+ * The `outputSchema` of every agent MCP tool (./mcp_server.ts). The SDK checks each answer against its tool's schema
+ * before it is sent, and a client checks it again from the JSON Schema `tools/list` gives it, which allows no field the
+ * schema does not name: what an answer may carry is written down here, field by field. Figures are the answer
+ * contract's (./answer_contract.ts).
+ *
+ * Every id a tool takes is one another tool returns: `place` from list_places, `scan`, `frame` and `area` from
+ * describe_place.
+ * The descriptions say so, and tests/unit/server/agent_mcp_server.test.ts holds every tool's inputs to it.
+ */
+import { z } from 'zod'
+import { BASES, CONFIDENCES, figureSchema, positionFigureSchema, sizeFigureSchema } from './answer_contract.ts'
+
+const notes = z.array(z.string()).describe('What the figures rest on and what they leave out, to pass on with them.')
+const place = z.string().describe('The Place\'s key: the `place` every other tool takes.')
+
+export const listPlacesOutput = {
+  places: z.array(z.object({
+    place,
+    name: z.string(),
+    scans: z.number().int(),
+    lastScanned: z.string().nullable(),
+    keyExpiresAt: z.string().nullable().describe('When the key that opened this Place stops working. Null for a view-only link\'s key, which does not expire.'),
+  })),
+}
+
+const scanSummary = z.object({
+  scan: z.string().describe('The scan\'s id: the `scan` room_colors and get_scan_photo take.'),
+  name: z.string(),
+  capturedAt: z.string().nullable(),
+  device: z.string().nullable(),
+  placedInPlace: z.boolean().describe('Measured in the Place frame, so its objects compare with the other placed scans\'.'),
+  frames: z.number().int().describe('Camera frames the scan keeps: get_scan_photo takes `frame` from 0 to one less.'),
+})
+
+const areaRef = z.object({
+  area: z.string().describe('The Area\'s id: the `area` count_objects and inventory take.'),
+  name: z.string(),
+  kind: z.enum(['site', 'building', 'floor', 'room', 'zone', 'outdoor']),
+})
+
+/** An object's Area: the one the scan that saw it last is filed under. */
+const objectArea = areaRef.nullable().describe('The Area the scan that saw it last is filed under, as people filed it; null when that scan is in none.')
+
+const scanRef = z.object({ scan: z.string(), name: z.string(), capturedAt: z.string().nullable() })
+
+const floorAreaShape = {
+  area: figureSchema.nullable().describe('The Place\'s floor area in m2, with ft2 in `converted`; null when no scan can be measured.'),
+  combined: z.enum(['one-scan', 'sum', 'largest', 'none']).describe('How the Place\'s figure was made from its scans\' figures.'),
+  perScan: z.array(z.object({ scan: z.string(), name: z.string(), area: figureSchema })),
+  notes,
+}
+
+const countedValue = z.object({
+  value: z.string(),
+  objects: figureSchema.describe('How many objects have it.'),
+  examples: z.array(z.string()),
+})
+
+const seatingLine = z.object({ label: z.string(), objects: figureSchema, seats: figureSchema, rule: z.string() })
+
+export const describePlaceOutput = {
+  place,
+  name: z.string(),
+  scans: z.array(scanSummary),
+  areas: z.array(areaRef.extend({ parent: z.string().nullable() })).describe('The Place\'s Areas (site, floors, rooms, ...), as people set them up.'),
+  floorArea: z.object(floorAreaShape),
+  objectCount: figureSchema,
+  objects: z.array(z.object({ label: z.string(), count: figureSchema })),
+  seating: z.object({ seats: figureSchema, byType: z.array(seatingLine), beds: figureSchema }),
+  objectColors: z.array(countedValue),
+  materials: z.array(countedValue),
+  notes,
+}
+
+const placeObject = z.object({
+  id: z.string().describe('The object\'s id, the same on every request.'),
+  label: z.string(),
+  name: z.string().optional(),
+  category: z.string(),
+  sightings: z.number().int(),
+  observations: z.array(z.string()).describe('Its sightings\' ids (thing observations), oldest first: the evidence its figures cite.'),
+  scanIds: z.array(z.string()),
+  position: positionFigureSchema.describe('Where it was last seen.'),
+  colors: z.array(z.string()),
+  materials: z.array(z.string()),
+  size: sizeFigureSchema.optional(),
+})
+
+export const listObjectsOutput = {
+  place,
+  matched: z.number().int(),
+  objects: z.array(placeObject),
+  truncated: z.number().int().optional().describe('How many more objects matched than `limit` let through.'),
+  unplacedSightings: z.record(z.string(), z.number().int()).describe('Sightings left out because the scan could not measure where they stood, by label.'),
+  notes,
+}
+
+export const estimateFloorAreaOutput = { place, ...floorAreaShape }
+
+export const estimateSeatingOutput = {
+  place,
+  seats: figureSchema,
+  byType: z.array(seatingLine),
+  beds: figureSchema.describe('Beds are not counted as seats.'),
+  guests: z.number().int().optional(),
+  enough: z.boolean().optional(),
+  shortBy: figureSchema.optional(),
+  assumptions: z.array(z.string()),
+  unplacedSeatingSightings: z.record(z.string(), z.number().int()),
+}
+
+const swatch = z.object({ name: z.string(), hex: z.string(), share: figureSchema.describe('Share of the sampled pixels, 0 to 1.') })
+
+export const roomColorsOutput = {
+  place,
+  objectColors: z.object({ overall: z.array(countedValue), byCategory: z.record(z.string(), z.array(countedValue)) }),
+  framePalette: z.object({
+    scan: z.string(),
+    framesSampled: z.number().int(),
+    colors: z.array(swatch),
+    upperFrames: z.object({ mostly: z.string(), colors: z.array(swatch) }),
+    lowerFrames: z.object({ mostly: z.string(), colors: z.array(swatch) }),
+  }).nullable(),
+  notes,
+}
+
+export const get3dModelOutput = {
+  place,
+  files: z.array(z.object({ label: z.string(), path: z.string(), format: z.string(), bytes: z.number().int().optional() })),
+  notes,
+}
+
+export const getScanPhotoOutput = {
+  place,
+  scan: z.string(),
+  frame: z.number().int(),
+  frames: z.number().int(),
+  caption: z.string(),
+}
+
+export const findObjectOutput = {
+  place,
+  query: z.string(),
+  matched: z.number().int(),
+  objects: z.array(z.object({
+    id: z.string(),
+    label: z.string(),
+    name: z.string().optional(),
+    category: z.string(),
+    area: objectArea,
+    lastSeen: scanRef.describe('The scan that saw it last, and when.'),
+    position: positionFigureSchema.describe('Where that scan saw it.'),
+    sightings: z.number().int(),
+    observations: z.array(z.string()),
+    matchedOn: z.array(z.string()).describe('Which of its fields the query matched.'),
+  })),
+  truncated: z.number().int().optional(),
+  notes,
+}
+
+export const whatChangedOutput = {
+  place,
+  since: z.string().describe('The date the changes are counted from.'),
+  scansSince: z.array(scanRef).describe('The placed scans made since then, which the changes come from.'),
+  scansBefore: z.number().int().describe('How many placed scans were made before then, which they are compared with.'),
+  changes: z.array(z.object({
+    id: z.string(),
+    label: z.string(),
+    name: z.string().optional(),
+    change: z.enum(['new', 'moved', 'removed']),
+    at: scanRef.describe('The scan that showed the change.'),
+    area: objectArea,
+    position: positionFigureSchema.describe('Where it is now; for one gone, where it was last seen.'),
+    movedBy: figureSchema.optional(),
+    confidence: z.enum(CONFIDENCES),
+    evidence: z.array(z.string()).describe('The sightings and scans that show it.'),
+  })),
+  scansNotPlaced: z.array(z.object({ scan: z.string(), name: z.string() })).describe('Scans left out: not placed in the Place, so they compare with no other scan.'),
+  notes,
+}
+
+const fact = z.object({ value: z.string(), basis: z.enum(BASES) })
+
+export const inventoryOutput = {
+  place,
+  values: z.boolean().describe('Whether this server shares objects\' values (AGENT_MCP_VALUES=1).'),
+  areas: z.array(z.object({
+    area: objectArea,
+    count: figureSchema,
+    value: z.array(figureSchema).optional().describe('The objects\' values added up, one figure per currency.'),
+    objects: z.array(z.object({
+      id: z.string(),
+      label: z.string(),
+      name: z.string().optional(),
+      category: z.string(),
+      facts: z.object({ subcategory: fact.optional(), brand: fact.optional(), model: fact.optional(), condition: fact.optional() }),
+      colors: z.array(z.string()),
+      materials: z.array(z.string()),
+      size: sizeFigureSchema.optional(),
+      mass: figureSchema.optional(),
+      capacity: figureSchema.optional(),
+      value: figureSchema.optional(),
+      sightings: z.number().int(),
+      observations: z.array(z.string()),
+    })),
+  })),
+  truncated: z.number().int().optional().describe('How many more objects matched than `limit` let through; the counts still hold them.'),
+  notes,
+}
+
+export const countObjectsOutput = {
+  place,
+  total: figureSchema,
+  byArea: z.array(z.object({
+    area: objectArea,
+    count: figureSchema,
+    byLabel: z.array(z.object({ label: z.string(), count: figureSchema })),
+  })),
+  notes,
+}

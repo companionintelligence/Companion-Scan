@@ -28,17 +28,29 @@
  * .test-run/bench/, never the real scans/ and worlds/ dirs). Per model:
  * wait for /health engineLoadState==='ready', warm up with one discarded
  * /infer (the first Ollama call loads weights into VRAM — must not pollute
- * latency numbers), run eval-cv, collect <corpus dir>/report.json.
+ * latency numbers), run eval-cv, collect <corpus dir>/report.json. Then,
+ * while the model is still loaded, read its size and the part of it on the
+ * GPU from Ollama's /api/ps (a model that does not fit is split with the
+ * CPU, and slow), and last unload it (keep_alive 0) and time one /infer:
+ * the cold latency, what a capture costs after Ollama has evicted the model.
+ * /health's `noThink` says how the engine keeps the model from reasoning.
+ *
+ * OLLAMA_HOST may be another machine (an SSH tunnel to a GPU box works):
+ * the scoring server runs here and only Ollama runs there. Before each
+ * candidate the run unloads every other Ollama model, so the candidate has
+ * the GPU as it would as the server's one model (anything outside Ollama,
+ * such as a detection service, keeps its share). It reloads, at the end, each
+ * model that was loaded when it started, with the context it had.
  *
  * Output: <corpus dir>/report-<model-slug>.json per model, plus
  * test-data/bench-summary.json and a markdown table on stdout, sorted
  * quality-first (precision+recall desc, then mean latency asc). A model
  * that fails to load or score is reported in the table, not fatal.
  *
- * Env knobs: BENCH_MODELS, BENCH_PULL, BENCH_PORT (8095), OLLAMA_HOST,
- * BENCH_WARMUP_MS (300000), CV_CORPUS.
+ * Env knobs: BENCH_MODELS, BENCH_PULL (pulls through OLLAMA_HOST's API),
+ * BENCH_PORT (8095), OLLAMA_HOST, BENCH_WARMUP_MS (300000), CV_CORPUS.
  */
-import { spawn, spawnSync, execSync } from 'node:child_process'
+import { spawn, execSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,7 +64,8 @@ const SERVER_URL = `http://localhost:${PORT}`
 const OLLAMA = normalizeOllamaHost(process.env.OLLAMA_HOST)
 const MODELS = (process.env.BENCH_MODELS ?? firstPerTier().join(','))
   .split(',').map((m) => m.trim()).filter(Boolean)
-const READY_TIMEOUT_MS = 120_000
+// Past the engine's load-time probe (NO_THINK_PROBE_TIMEOUT_MS, 120 s), which cold-loads a Qwen3-family model.
+const READY_TIMEOUT_MS = 180_000
 const WARMUP_MS = Number(process.env.BENCH_WARMUP_MS ?? 300_000)
 const RUN_DIR = join(root, '.test-run', 'bench')
 const CV_CORPUS_OVERRIDE = process.env.CV_CORPUS
@@ -90,11 +103,65 @@ function loadCorpusData(corpus) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let currentServer = null
-const killServer = (child) => { try { process.kill(-child.pid, 'SIGTERM') } catch { /* already gone */ } }
+// The server runs in its own process group so that teardown reaches its children too. Windows has no process
+// groups (a negative pid throws there, which used to leave the first server on the port for the next model).
+const OWN_GROUP = process.platform !== 'win32'
+const killServer = (child) => {
+  try {
+    if (OWN_GROUP) process.kill(-child.pid, 'SIGTERM')
+    else child.kill()
+  } catch { /* already gone */ }
+}
 process.on('SIGINT', () => { if (currentServer) killServer(currentServer); process.exit(130) })
 process.on('SIGTERM', () => { if (currentServer) killServer(currentServer); process.exit(143) })
 
-/** Preflight: is the model in the local Ollama store (pull it if BENCH_PULL=1)? */
+/** Whether an Ollama listing entry is `model` (Ollama treats a bare name as :latest). */
+const isModel = (model) => (name) => name === model || name === `${model}:latest`
+
+/** What Ollama has loaded (/api/ps): each model's size and the part of it on the GPU, in bytes. [] if it cannot say. */
+async function loadedModels() {
+  try {
+    const resp = await fetch(`${OLLAMA}/api/ps`, { signal: AbortSignal.timeout(5000) })
+    if (!resp.ok) return []
+    return ((await resp.json()).models ?? []).map((m) => ({
+      name: m.name, size: m.size ?? null, sizeVram: m.size_vram ?? null, contextLength: m.context_length ?? null,
+    }))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Unloads `model` (keep_alive 0) and waits until /api/ps no longer lists it. False if it is still loaded after 30 s,
+ * or at once when Ollama refuses the request (an embedding model cannot be asked through /api/generate).
+ */
+async function unloadModel(model) {
+  const asked = await fetch(`${OLLAMA}/api/generate`, {
+    method: 'POST', body: JSON.stringify({ model, keep_alive: 0 }), signal: AbortSignal.timeout(30_000),
+  }).then(async (r) => { await r.arrayBuffer(); return r.ok }).catch(() => false)
+  if (!asked) return !(await loadedModels()).some((m) => isModel(model)(m.name))
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    if (!(await loadedModels()).some((m) => isModel(model)(m.name))) return true
+    await sleep(500)
+  }
+  return false
+}
+
+/** Loads again each model that was loaded before the run and is not now, with the context it had. */
+async function restoreLoaded(before) {
+  const now = await loadedModels()
+  for (const m of before) {
+    if (now.some((n) => n.name === m.name)) continue
+    console.log(`[bench] reloading ${m.name}, which was loaded when the run started…`)
+    const body = { model: m.name, ...(m.contextLength ? { options: { num_ctx: m.contextLength } } : {}) }
+    await fetch(`${OLLAMA}/api/generate`, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(300_000) })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer() })
+      .catch((err) => console.warn(`[bench] could not reload ${m.name} (${err.message}); its next request loads it`))
+  }
+}
+
+/** Preflight: is the model in OLLAMA_HOST's store (pull it there if BENCH_PULL=1)? */
 async function ensureModel(model) {
   if (model === 'mock') return true // built-in mock engine, no Ollama involved
   let tags
@@ -105,19 +172,40 @@ async function ensureModel(model) {
   } catch (err) {
     throw new Error(`Ollama unreachable at ${OLLAMA} (${err.message})`)
   }
-  // Ollama treats a bare name as :latest — accept either form
-  if (tags.includes(model) || tags.includes(`${model}:latest`)) return true
+  if (tags.some(isModel(model))) return true
   if (process.env.BENCH_PULL !== '1') {
-    console.warn(`[bench] ${model} not in local Ollama store — skipping (set BENCH_PULL=1 to pull)`)
+    console.warn(`[bench] ${model} not in the Ollama store at ${OLLAMA} — skipping (set BENCH_PULL=1 to pull)`)
     return false
   }
-  console.log(`[bench] pulling ${model} (this can take minutes)…`)
-  const pull = spawnSync('ollama', ['pull', model], { stdio: 'inherit' })
-  if (pull.status !== 0) {
-    console.warn(`[bench] ollama pull ${model} exited ${pull.status ?? pull.error?.message} — skipping`)
+  // Through the API rather than the ollama CLI, so a remote OLLAMA_HOST gets the model, not this machine.
+  console.log(`[bench] pulling ${model} into ${OLLAMA} (this can take minutes)…`)
+  try {
+    const resp = await fetch(`${OLLAMA}/api/pull`, {
+      method: 'POST', body: JSON.stringify({ model, stream: false }), signal: AbortSignal.timeout(3_600_000),
+    })
+    const body = await resp.json().catch(() => ({}))
+    if (!resp.ok || body.status !== 'success') throw new Error(body.error ?? `HTTP ${resp.status}`)
+  } catch (err) {
+    console.warn(`[bench] pulling ${model} failed (${err.message}) — skipping`)
     return false
   }
   return true
+}
+
+/** One /infer of `image` after unloading the model: the cold latency in ms, or why there is none. */
+async function coldInfer(model, image) {
+  if (model === 'mock') return { coldMs: null, coldNote: 'mock engine' }
+  if (!(await unloadModel(model))) return { coldMs: null, coldNote: 'Ollama did not unload it' }
+  const form = new FormData()
+  form.append('image', new Blob([image], { type: 'image/jpeg' }), 'cold.jpg')
+  const t0 = Date.now()
+  try {
+    const resp = await fetch(`${SERVER_URL}/infer`, { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) })
+    await resp.arrayBuffer()
+    return resp.ok ? { coldMs: Date.now() - t0, coldNote: null } : { coldMs: null, coldNote: `cold /infer → HTTP ${resp.status}` }
+  } catch (err) {
+    return { coldMs: null, coldNote: `cold /infer failed (${err.message})` }
+  }
 }
 
 async function waitForReady(server) {
@@ -129,7 +217,7 @@ async function waitForReady(server) {
       const resp = await fetch(`${SERVER_URL}/health`, { signal: AbortSignal.timeout(2000) })
       if (resp.ok) health = await resp.json()
     } catch { /* not up yet */ }
-    if (health?.engineLoadState === 'ready') return
+    if (health?.engineLoadState === 'ready') return health
     if (health?.engineLoadState === 'failed') throw new Error('engine load failed (see server log above)')
     await sleep(500)
   }
@@ -160,7 +248,11 @@ async function warmup(model, warmupImage) {
 async function benchModel(model) {
   console.log(`\n━━━ ${model} ━━━`)
   const corpus = corpusForModel(model)
-  const row = { model, corpus: corpus.label, precision: null, recall: null, meanIoU: null, labelAccuracy: null, meanLatencyMs: null, p95LatencyMs: null, images: null, failures: null }
+  const row = {
+    model, corpus: corpus.label, precision: null, recall: null, meanIoU: null, labelAccuracy: null,
+    labelPrecision: null, labelRecall: null, meanLatencyMs: null, p95LatencyMs: null, coldMs: null, coldNote: null, sizeGB: null, vramGB: null, alsoLoaded: [],
+    noThink: null, images: null, failures: null,
+  }
 
   const corpusData = loadCorpusData(corpus)
   if (!corpusData) {
@@ -181,6 +273,13 @@ async function benchModel(model) {
   } catch (err) {
     return { ...row, failures: err.message }
   }
+  // Each candidate gets Ollama's share of the GPU to itself, as the one model a server uses would: a model still
+  // loaded from earlier (the last candidate, or the box's own) would push this one partly onto the CPU.
+  if (model !== 'mock') {
+    for (const other of await loadedModels()) {
+      if (!(await unloadModel(other.name))) console.warn(`[bench] ${other.name} is still loaded; ${model} shares the GPU with it`)
+    }
+  }
 
   const server = spawn(process.execPath, ['server/main.ts'], {
     cwd: root,
@@ -193,21 +292,23 @@ async function benchModel(model) {
       SUMMARIES_DIR: join(RUN_DIR, 'summaries'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true, // own process group so teardown kills grandchildren too
+    detached: OWN_GROUP, // own process group so teardown kills grandchildren too
+    windowsHide: true,
   })
   currentServer = server
   server.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`))
   server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
 
   try {
-    await waitForReady(server)
+    const health = await waitForReady(server)
+    row.noThink = health.noThink ?? null
     await warmup(model, warmupImage)
 
     // Async spawn, not execSync: a blocked parent stops draining the server's
     // stdout pipe and a full 64KB buffer wedges the API server mid-request.
     const evalStart = Date.now()
     await new Promise((resolve, reject) => {
-      const ev = spawn('node', ['scripts/eval-cv.mjs'], {
+      const ev = spawn(process.execPath, ['scripts/eval-cv.mjs'], {
         cwd: root,
         stdio: 'inherit',
         env: { ...process.env, SERVER_URL, STRICT: '0', CV_CORPUS: corpus.label },
@@ -223,12 +324,26 @@ async function benchModel(model) {
 
     const times = report.perImage.filter((p) => typeof p.ms === 'number').map((p) => p.ms).sort((a, b) => a - b)
     const imageErrors = report.perImage.filter((p) => p.error).length
+
+    // While the model is still loaded: how big it is and how much of it the GPU holds.
+    const loaded = await loadedModels()
+    const mine = loaded.find((m) => isModel(model)(m.name))
+    const gb = (bytes) => (typeof bytes === 'number' ? +(bytes / 1e9).toFixed(2) : null)
+    const memory = {
+      sizeGB: gb(mine?.size), vramGB: gb(mine?.sizeVram),
+      alsoLoaded: loaded.filter((m) => m !== mine).map((m) => ({ name: m.name, vramGB: gb(m.sizeVram) })),
+    }
+    const cold = await coldInfer(model, warmupImage)
     return {
       ...row,
+      ...memory,
+      ...cold,
       precision: report.precision,
       recall: report.recall,
       meanIoU: report.meanIoU,
       labelAccuracy: report.labelAccuracy,
+      labelPrecision: report.labelPrecision ?? null,
+      labelRecall: report.labelRecall ?? null,
       meanLatencyMs: times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length) : null,
       p95LatencyMs: times.length ? times[Math.min(times.length - 1, Math.ceil(0.95 * times.length) - 1)] : null,
       images: report.images,
@@ -245,8 +360,10 @@ async function benchModel(model) {
   }
 }
 
+const loadedAtStart = await loadedModels()
 const results = []
 for (const model of MODELS) results.push(await benchModel(model))
+await restoreLoaded(loadedAtStart)
 
 // Quality-first ordering: precision+recall desc, then mean latency asc; unscored last
 results.sort((a, b) =>
@@ -256,6 +373,12 @@ writeFileSync(join(root, 'test-data', 'bench-summary.json'), JSON.stringify(resu
 
 const pct = (v) => v === null ? '—' : `${(v * 100).toFixed(1)}%`
 const ms = (v) => v === null ? '—' : `${v}ms`
+/** "4.3 GB" when the GPU holds all of it, "5.1 of 7.9 GB (65%)" when the rest runs on the CPU. */
+const onGpu = (r) => {
+  if (r.vramGB === null || r.sizeGB === null) return '—'
+  if (r.vramGB >= r.sizeGB) return `${r.sizeGB} GB`
+  return `${r.vramGB} of ${r.sizeGB} GB (${Math.round((r.vramGB / r.sizeGB) * 100)}%)`
+}
 const corporaUsed = [...neededLabels].map((label) => {
   const data = corpusDataCache.get(resolveCorpus(root, label).dir)
   return `${label} (${data?.length ?? 0} images)`
@@ -263,11 +386,13 @@ const corporaUsed = [...neededLabels].map((label) => {
 const md = [
   `\nCorpora: ${corporaUsed}, greedy IoU≥0.5 matching (scripts/eval-cv.mjs) via ${OLLAMA}`,
   '',
-  '| model | corpus | precision | recall | meanIoU | label acc | mean | p95 | images | failures |',
-  '|---|---|---|---|---|---|---|---|---|---|',
+  '| model | corpus | precision | recall | meanIoU | label acc | named P / R | warm mean | warm p95 | cold | on GPU | reasoning off by | images | failures |',
+  '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
   ...results.map((r) =>
     `| ${r.model} | ${r.corpus} | ${pct(r.precision)} | ${pct(r.recall)} | ${r.meanIoU === null ? '—' : r.meanIoU.toFixed(3)} | ` +
-    `${pct(r.labelAccuracy)} | ${ms(r.meanLatencyMs)} | ${ms(r.p95LatencyMs)} | ${r.images ?? '—'} | ${r.failures ?? '—'} |`),
+    `${pct(r.labelAccuracy)} | ${pct(r.labelPrecision)} / ${pct(r.labelRecall)} | ${ms(r.meanLatencyMs)} | ${ms(r.p95LatencyMs)} | ` +
+    `${r.coldMs === null ? (r.coldNote ?? '—') : ms(r.coldMs)} | ` +
+    `${onGpu(r)} | ${r.noThink ?? '—'} | ${r.images ?? '—'} | ${r.failures ?? '—'} |`),
   '',
 ].join('\n')
 console.log(md)

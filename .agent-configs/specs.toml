@@ -194,6 +194,25 @@ target = "X-3"
 notes = "A model parameterised by device class (web, headset), with ITF vectors for node --test and JUnit. The epoch advances when tracking returns after a loss or an unexplained jump passes the class's threshold, never twice within 500 ms; an upload is retried only on status 0, 5xx, 408 or 429, at most UPLOAD_RETRIES times."
 
 [[spec]]
+id = "ble-link-state"
+title = "BLE link liveness: streaming requires subscription and fresh telemetry while stops stay linked"
+kind = "invariant"
+tool = "other"
+status = "checked"
+gate = "advisory"
+artefacts = [
+  "spec/scan/index.md",
+  "subsystems/osmo-ble/protocol/link_state.mjs",
+  "tests/unit/node/scanSpec.node.test.ts",
+]
+covers = ["subsystems/osmo-ble/protocol/link_state.mjs"]
+docs = ["subsystems/osmo-ble/README.md"]
+requires = ["node"]
+check = ["node", "--test", "tests/unit/node/scanSpec.node.test.ts"]
+target = "SC-2"
+notes = "Literate Quint model in spec/scan/index.md plus executable Node tests over subsystems/osmo-ble/protocol/link_state.mjs."
+
+[[spec]]
 id = "place-link-staleness"
 title = "Place links: a new frame generation stales every link that names the old one, links are used only once a person accepts them, and no answer passes through a superseded generation"
 kind = "protocol"

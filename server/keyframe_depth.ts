@@ -6,6 +6,9 @@
  * memory. Nothing the client wrote is copied into the record unchecked, and the file's name is the server's.
  *
  * A part that fails is dropped and the colour keyframe is kept (server/wp-a-keyframes.ts records the reason).
+ *
+ * This is the phone's format, which `depthMeta` describes. A depth map measured by a device's own depth camera is a PNG
+ * described by `meta.depth` (server/keyframe_sensor_depth.ts).
  */
 import { inflate } from 'node:zlib'
 import {

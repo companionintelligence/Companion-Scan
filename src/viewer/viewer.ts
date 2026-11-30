@@ -151,6 +151,7 @@ import {
 } from './layer-rows'
 import { senseNovaFilesLine, senseNovaSummary, worldExportLink } from './job-results'
 import { jobRequiresScan } from '../world/job-types'
+import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { createStitchTools, type StitchTools } from './stitch-tools'
 import { scanARPlugin } from '../ar/native-bridge.ts'
@@ -5218,7 +5219,8 @@ async function queueJob(type: WorldJobType): Promise<void> {
       payload: { source: 'viewer', requestedAt: new Date().toISOString() },
     }),
   })
-  if (!response.ok) throw new Error(await response.text())
+  // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault.
+  if (!response.ok) throw new JobRequestRefused(response.status, refusalMessage(response.status, await response.text()))
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
 }
@@ -5272,11 +5274,23 @@ async function queueGuidedWorkflow(name: string, button: HTMLButtonElement): Pro
   const types = GUIDED_WORKFLOWS[name]
   if (!types) return
   button.textContent = 'Queuing...'
-  for (const type of types) await queueJob(type)
+  setGuidedStatus(null)
+  // A job the caller has no credential for (Publish's memory-push on an open install) is reported, and the rest still
+  // go: Publish's export-world runs on this server and needs none (./guided-workflow.ts).
+  const result = await queueGuidedJobs(types, queueJob)
   renderWorldPanel()
-  button.textContent = 'Queued'
+  setGuidedStatus(guidedStatusLine(result))
+  button.textContent = result.needsCredential.length === 0 ? 'Queued' : result.queued.length > 0 ? 'Partly queued' : 'Not queued'
   setTimeout(() => { button.textContent = name[0].toUpperCase() + name.slice(1) }, 1500)
   setTimeout(() => { void refreshJobs() }, 1000)
+}
+
+/** The line under the guided steps: what the last step could not queue and why, or nothing. */
+function setGuidedStatus(line: string | null): void {
+  const status = document.getElementById('processing-flow-status')
+  if (!status) return
+  status.textContent = line ?? ''
+  status.hidden = line === null
 }
 
 async function refreshJobs(): Promise<void> {

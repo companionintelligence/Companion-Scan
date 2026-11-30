@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "specs": {
+    "spec/index.md": {
+      "@document": "db5a39965381213129220a41e2ad7811104c089cd7a4cbe2f17ed7986ebdb31a"
+    },
+    "spec/scan/index.md": {
+      "@document": "fe2fa0269cc8a7bde0a314595c53e2ec708f88ff46c0528162aa3e765a509204",
+      "## Story: Measured telemetry liveness": "8558d4d07a068f4e04af0947b18c0b4906ec7d0c29acd77f887ed7c7de4e0d2f",
+      "Story: Measured telemetry liveness / Streaming requires both subscription and fresh notifications": {
+        "prose": "8cee351dfa54ba393375c756020d166873042ae25da3dce591fd5aecc5ece7b1",
+        "quint": "4e61fce71c0528156a6c01ac5ac7976cd58e7cac48d01514362d693ac2c790d0"
+      }
+    }
+  },
+  "contracts": {},
+  "unproved": {}
+}

@@ -95,6 +95,7 @@ The desktop app, the one target that does not capture, is documented in
 |---|---|
 | [pipelines/colmap-poses.md](pipelines/colmap-poses.md) | COLMAP pose solve — the CPU path to `poses.json` + a sparse seed cloud, and the quality verdict that says whether the solve is usable. |
 | [pipelines/lingbot-map.md](pipelines/lingbot-map.md) | LingBot-Map reconstruction integration — point cloud + poses from a session. |
+| [pipelines/keyframe-depth.md](pipelines/keyframe-depth.md) | A measured depth map with each keyframe: the contract a capture device (the Quest first) writes to, and what the server keeps. |
 | [pipelines/splat-toolbox.md](pipelines/splat-toolbox.md) | Splat tools index — the desktop editor's Splat Toolbox (train, download `.ply`, splat-detect). |
 | [pipelines/splat-train.md](pipelines/splat-train.md) | 3DGS training deep-dive — the dataset converter, the skip contract, and **both `SPLAT_BACKEND` drivers** (Brush, the default, and Spirula Studio) with the measured A/B between them. |
 | [pipelines/splat-align.md](pipelines/splat-align.md) | Fitting a trained splat to the scan's metric ground calibration. |

@@ -485,6 +485,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama address. A bare `host:port` is accepted. | From the Hub's AI settings (`hub_integration.inference`). |
 | `OLLAMA_MODEL` | `qwen3-vl:4b` | Vision model to run. If that tag is not pulled, the server uses a substitute, and `/health` reports the one in use. | From the Hub's AI settings (`vision_model`). |
 | `OLLAMA_NUM_CTX` | `8192` | Context window for each Ollama call. Values above 131072 are clamped; invalid values fall back to 8192. | Not set by the Hub. |
+| `OLLAMA_NO_THINK` | `auto` | How a thinking model is kept from reasoning. `auto` asks a Qwen3-family model once at start-up and uses `think: false` if it honours it, else answers it with its reasoning closed; `think-false` or `prefill` skips that check. `/health`'s `noThink` says which is in use. | Not set by the Hub. |
 | `CI_SERVER_URL` | unset (memory push inert) | Companion Memory API base, for example `http://host:8642/api`. | Written after the user connects Companion Memory in the Hub. |
 | `CI_SERVER_TOKEN` | unset (memory push inert) | Companion Memory API key, sent as `x-api-key`. No route or screen shows it. | Written after the user connects Companion Memory in the Hub. |
 | `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". With an `OIDC_ISSUER_URL`, this also turns on [strict world authorisation](#strict-world-authorisation). | The app form's sign-in switch (default off). |
@@ -516,6 +517,8 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
 | `POST /comments` | A commenter token or higher |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
+| `POST /members` (an agent key) | An editor token or higher |
+| `POST /members/:memberId/revoke` | The owner token, also without strict mode |
 
 So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
 
@@ -728,7 +731,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs) |
 | `GET` | `/scans/:filename/capture-review` | Read-only review of what is recorded about one scan: findings `{code, severity, evidence, suggestion}`, with missing evidence reported as unavailable. Behind the Companion session guard, when it is on, like the rest of `/scans`. See [docs/architecture.md](docs/architecture.md#capture-review) |
 | `GET` | `/worlds/:slug/assist`, `/worlds/:slug/assist/scans/:scanId` | Only with `SCAN_ASSIST=1` (off by default): one Place, read-only, to its viewer token, for the [scan assist MCP server](subsystems/scan-assist/README.md). What it returns may reach a hosted model. |
-| `POST` | `/api/mcp` | Only with `AGENT_MCP=1` (off by default): the [agent MCP server](docs/operations/AGENT_MCP.md), MCP Streamable HTTP, read-only tools an AI agent uses to answer questions about the Places whose viewer tokens it holds (floor area, seating, objects, materials, colours, model files). Set up from the editor's Share > Connect an AI agent (`/agents.html`). What it returns goes on to the agent's model provider. |
+| `POST` | `/api/mcp` | Only with `AGENT_MCP=1` (off by default): the [agent MCP server](docs/operations/AGENT_MCP.md), MCP Streamable HTTP, read-only tools an AI agent uses to answer questions about the Places whose viewer tokens or agent keys it holds (floor area, seating, objects, materials, colours, where an object was last seen, what changed, inventories and counts by Area, model files). Set up from the editor's Share > Connect an AI agent (`/agents.html`). What it returns goes on to the agent's model provider. |
 | `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and prunes world manifests |
 | `POST` | `/ingest-video` | Video-upload → session scan (no `.glb` on disk) |
 | `GET` | `/sessions` | Lists sessions |
@@ -738,6 +741,8 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET`/`POST` | `/worlds` | List / create world projects |
 | `GET` | `/worlds/:slug` | World manifest: scans, layers, members, jobs, patches (+ `.splat` sidecars) |
 | `GET` | `/worlds/:slug/share` | Compatibility endpoint returning the share links scoped to one Place, only those at or below the caller's role (an owner token gets the owner link) |
+| `POST` | `/worlds/:slug/members` | Makes an agent key: a viewer token for one agent that expires (`{ days?, label? }`, 1 to 365 days, 30 by default). Editor or owner. See [Keys](docs/operations/AGENT_MCP.md#keys) |
+| `POST` | `/worlds/:slug/members/:memberId/revoke` | Revokes a member: an agent key, or a share link's token, which is replaced by a new link. Owner token only, on every install; an owner cannot be revoked |
 | `POST` | `/worlds/:slug/patches` | Persists transform, label, category, notes, visibility edit patches |
 | `GET`/`POST` | `/worlds/:slug/jobs` | List / queue async world jobs (`align-scan`, `semantic-pass`, `splat-train`, `lingbot-map-reconstruct`, …) |
 | `GET` | `/jobs` / `/jobs/:id` | Legacy view of `optimize-scan` jobs (shimmed from WorldJob data, shape unchanged) |

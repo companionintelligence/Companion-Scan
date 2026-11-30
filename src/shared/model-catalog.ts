@@ -63,6 +63,8 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
   { tag: 'qwen3-vl:2b', tier: 'fast', params: '2.1B', approxDiskGB: 1.9 },
   { tag: 'qwen3-vl:4b', tier: 'fast', params: '4.4B', approxDiskGB: 3.3,
     isProductionDefault: true, rationale: 'current production default' },
+  { tag: 'qwen3.5:4b', tier: 'fast', params: '4.2B', approxDiskGB: 3.3,
+    rationale: 'best boxes on Quest 3 frames on an 8 GB GPU, same speed (docs/operations/DEPLOY.md, 2026-11-29)' },
   { tag: 'gemma4:e4b', tier: 'fast', params: '4.5B effective', approxDiskGB: 9.6,
     rationale: 'Google edge tier, cross-family check at similar ambition to 4b' },
 

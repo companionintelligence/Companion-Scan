@@ -13,6 +13,10 @@
  * while a job runs on it, a name that is not a name, a Place whose photos or world cannot be removed, the world export
  * built from a deleted scan, and the frames a walk streamed after its last export.
  *
+ * It also holds the depth map a keyframe may bring, measured (server/keyframe_sensor_depth.ts) or the phone's grid
+ * (server/keyframe_depth.ts): kept beside its frame, recorded in its line, served (a measured one), counted in the
+ * session's budget and deleted with the session, and dropped, never the frame, when it fails its check or does not fit.
+ *
  * `server/main.ts` serves at import and exports nothing, so each server here is the real one on a free port,
  * with every directory it writes in a temp folder (the way place_register_server.test.ts does).
  */
@@ -27,6 +31,7 @@ import { deflateSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { type SpawnedCommand, spawnCommand } from '../../../server/subprocess.ts'
+import { depthDescriptor, png16 } from './png16.ts'
 import { test } from 'node:test'
 
 /** Root can write anywhere, so a test that makes its failure with permissions is ignored there, not passed. */
@@ -56,6 +61,8 @@ interface Dirs {
 interface RunningServer {
   dirs: Dirs
   request(method: string, path: string, body?: unknown): Promise<Reply>
+  /** A GET whose response is kept whole, headers and bytes, for a file the server serves. */
+  get(path: string): Promise<Response>
   form(path: string, form: FormData): Promise<Reply>
   log(): string
   stop(): Promise<void>
@@ -149,6 +156,7 @@ async function startServer(opts: { env?: Record<string, string>; seed?: (dirs: D
       dirs,
       request: (method, path, body) =>
         send(base, path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      get: (path) => fetch(`${base}${path}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
       form: (path, form) => send(base, path, { method: 'POST', body: form }),
       log: () => output,
       stop,
@@ -395,6 +403,125 @@ test('DELETE /sessions/:id removes a session\'s frames, answers 404 once it is g
     form.append('meta', JSON.stringify({ index: 5 }))
     assertEquals((await server.form(`/sessions/${streamed}/keyframes`, form)).status, 404)
     assertFalse(await exists(`${server.dirs.sessions}/${streamed}`), 'nothing came back')
+  } finally {
+    await server.stop()
+  }
+})
+
+// ── A measured depth map with a keyframe (server/keyframe_sensor_depth.ts, docs/pipelines/keyframe-depth.md) ────────────
+
+/** Opens a session and sends one frame, with a depth map when `depth` is given. */
+async function sendFrame(
+  server: RunningServer,
+  sessionId: string,
+  index: number,
+  depth?: { png: Uint8Array<ArrayBuffer>; descriptor?: Record<string, unknown> },
+  frameBytes = 600,
+): Promise<Reply> {
+  const form = new FormData()
+  form.append('image', new Blob([new Uint8Array(frameBytes)], { type: 'image/jpeg' }), `kf-${index}.jpg`)
+  const meta: Record<string, unknown> = { index, pose: { position: { x: 0, y: 1.6, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } }
+  if (depth?.descriptor) meta['depth'] = depth.descriptor
+  form.append('meta', JSON.stringify(meta))
+  if (depth) form.append('depth', new Blob([depth.png], { type: 'image/png' }), 'depth.png')
+  return server.form(`/sessions/${sessionId}/keyframes`, form)
+}
+
+async function openSession(server: RunningServer): Promise<string> {
+  const opened = await server.request('POST', '/sessions', {})
+  assertEquals(opened.status, 201, opened.text)
+  return opened.json<{ sessionId: string }>().sessionId
+}
+
+async function keyframeLines(server: RunningServer, sessionId: string): Promise<Array<Record<string, unknown>>> {
+  const text = await fs.readFile(`${server.dirs.sessions}/${sessionId}/keyframes.jsonl`, 'utf8')
+  return text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+}
+
+test('a keyframe may bring a depth map: kept beside the frame, recorded in its line, served as a PNG and deleted with the session', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = await openSession(server)
+    const png = png16(4, 3, (x, y) => 1500 + 10 * x + y)
+    const reply = await sendFrame(server, sessionId, 0, { png, descriptor: depthDescriptor() })
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(reply.json(), { ok: true, index: 0, depth: 'kf-00000.sensor-depth.png' })
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    assertEquals(new Uint8Array(await fs.readFile(`${dir}/kf-00000.sensor-depth.png`)), png, 'the bytes as sent')
+    const [line] = await keyframeLines(server, sessionId)
+    assertEquals(line!['file'], 'kf-00000.jpg')
+    assertEquals(line!['depth'], {
+      ...depthDescriptor(),
+      file: 'kf-00000.sensor-depth.png',
+      bytes: png.length,
+    })
+    const served = await server.get(`/sessions/${sessionId}/keyframes/kf-00000.sensor-depth.png`)
+    assertEquals(served.status, 200)
+    assertEquals(served.headers.get('content-type'), 'image/png')
+    assertEquals(new Uint8Array(await served.arrayBuffer()), png)
+    const frame = await server.get(`/sessions/${sessionId}/keyframes/kf-00000.jpg`)
+    assertEquals(frame.headers.get('content-type'), 'image/jpeg', 'the frame is still served as a JPEG')
+    await frame.arrayBuffer()
+    // The depth of a room is as private as its photos: it goes when the session goes.
+    assertEquals((await server.request('DELETE', `/sessions/${sessionId}`)).status, 200)
+    assertFalse(await exists(`${dir}/kf-00000.sensor-depth.png`))
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a depth map that fails its check is dropped and its frame kept, with the reason in the reply and the line', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = await openSession(server)
+    const eightBit = await sendFrame(server, sessionId, 0, { png: png16(4, 3, () => 9, { bitDepth: 8 }), descriptor: depthDescriptor() })
+    assertEquals(eightBit.status, 200, eightBit.text)
+    assertStringIncludes(String(eightBit.json()['depthDropped']), 'bit depth 8')
+    assertEquals('depth' in eightBit.json(), false)
+    const noFile = await sendFrame(server, sessionId, 1)
+    assertEquals(noFile.json(), { ok: true, index: 1 }, 'a frame with no depth is as before')
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array(600)], { type: 'image/jpeg' }), 'kf-2.jpg')
+    form.append('meta', JSON.stringify({ index: 2, depth: depthDescriptor() }))
+    const recordOnly = await server.form(`/sessions/${sessionId}/keyframes`, form)
+    assertEquals(recordOnly.json()['depthDropped'], 'meta.depth came without a depth file')
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    for (const index of [0, 1, 2]) assert(await exists(`${dir}/kf-0000${index}.jpg`), `frame ${index} is kept`)
+    for (const index of [0, 2]) assertFalse(await exists(`${dir}/kf-0000${index}.sensor-depth.png`))
+    const lines = await keyframeLines(server, sessionId)
+    assertEquals(lines.length, 3)
+    assertEquals(lines.map((line) => 'depth' in line), [false, false, false], 'no line names a depth map that is not there')
+    assertStringIncludes(String(lines[0]!['depthDropped']), 'bit depth 8')
+    assertEquals(lines[1]!['depthDropped'], undefined)
+    assertEquals(lines[2]!['depthDropped'], 'meta.depth came without a depth file')
+    assertEquals((await server.get(`/sessions/${sessionId}/keyframes/kf-00000.depth.png`)).status, 400, 'no other name is served')
+  } finally {
+    await server.stop()
+  }
+})
+
+test("the session's byte budget counts the depth maps, and a map that does not fit is dropped, not its frame", async () => {
+  const png = png16(4, 3, () => 2000)
+  // Three 600-byte frames fit and so do two depth maps; the third depth map takes the session one byte over.
+  const budget = 3 * 600 + 3 * png.length - 1
+  const server = await startServer({ env: { KEYFRAME_SESSION_MAX_BYTES: String(budget) } })
+  try {
+    const sessionId = await openSession(server)
+    for (const index of [0, 1]) assertEquals((await sendFrame(server, sessionId, index, { png, descriptor: depthDescriptor() })).status, 200)
+    const third = await sendFrame(server, sessionId, 2, { png, descriptor: depthDescriptor() })
+    assertEquals(third.status, 200, third.text)
+    assertEquals(third.json(), { ok: true, index: 2, depthDropped: 'over-session-budget' })
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    assert(await exists(`${dir}/kf-00002.jpg`), 'the frame is kept')
+    assertFalse(await exists(`${dir}/kf-00002.sensor-depth.png`))
+    // A frame that does not fit on its own is refused, and nothing of it is written.
+    const over = await sendFrame(server, sessionId, 3)
+    assertEquals(over.status, 413, over.text)
+    assertFalse(await exists(`${dir}/kf-00003.jpg`))
+    assertEquals((await keyframeLines(server, sessionId)).length, 3)
+    // A retry of a frame replaces its depth map, so it is not counted twice.
+    const retry = await sendFrame(server, sessionId, 1, { png, descriptor: depthDescriptor() })
+    assertEquals(retry.json(), { ok: true, index: 1, depth: 'kf-00001.sensor-depth.png' })
   } finally {
     await server.stop()
   }
