@@ -68,7 +68,8 @@ import { isMatrix16 } from '../world/mat4.ts'
  * before that field existed still need to parse, and every read here already
  * goes through `m.timing?.elapsedMs` so nothing depends on it being present.
  */
-export type SplatTrainManifest = Omit<ServerSplatTrainManifest, 'timing'> & {
+export type SplatTrainManifest = Omit<ServerSplatTrainManifest, 'timing' | 'tool'> & {
+  tool?: 'brush' | 'spirula' | 'splatkit'
   timing?: { elapsedMs?: number }
 }
 
@@ -106,10 +107,12 @@ export type SplatLayerSource = 'sog' | 'compressed-ply' | 'ply'
  * isn't — the specific reason, so the UI can say which of the several quite
  * different "no" cases it is looking at.
  *
- * There are deliberately only two states. A third, "placed but unverified",
- * would be a status that claims a metric position with nothing measuring it,
- * which is what ADR 0005 rule 3 forbids: if the fit's accuracy was never
- * measured, or was measured and failed, the splat does not get moved.
+ * There is deliberately no "placed but unverified" state: it would claim a
+ * metric position with nothing behind it, which is what ADR 0005 rule 3
+ * forbids. If a fit's accuracy was never measured, or was measured and failed,
+ * the splat does not get moved. `capture` is not that: the splat was trained
+ * in the scan's own frame, so it is where the scan's geometry is, with no fit
+ * to trust.
  */
 export type SplatAlignment =
   | {
@@ -142,6 +145,13 @@ export type SplatAlignment =
      * booleans (see `resolveSplatAlignment`).
      */
     determined: { scale: boolean; up: boolean; heading: boolean; origin: boolean }
+  }
+  | {
+    /**
+     * Trained from the phone's own ARKit poses (SplatKit, server/splat/splatkit_train.ts): already in the scan's
+     * session frame, in metres.
+     */
+    state: 'capture'
   }
   | {
     state: 'unaligned'
@@ -415,6 +425,7 @@ export function resolveSplatAlignment(align: SplatAlignManifest | undefined): Sp
  * Aligned:   "Aligned to project space at metric scale — 1 SfM unit = 8.1 cm, residual 3.1 cm over 24 cameras."
  * Sized:     "Shown at real-world size — 1 scan unit = 48.0 cm, residual 0.1 cm over 17 cameras. Which way it faces and where it sits are not set yet."
  * Unaligned: "Unaligned — arbitrary SfM scale (no splat-align manifest available — the align job has not run, or is not served yet)."
+ * Capture:   "Placed by the phone's tracking, at real size."
  *
  * The middle case is not a shade of the first. A capture sized by one measured
  * real-world distance has a TRUE scale and an arbitrary heading and origin, so
@@ -433,6 +444,7 @@ export function resolveSplatAlignment(align: SplatAlignManifest | undefined): Sp
 export function formatAlignmentStatus(alignment: SplatAlignment | undefined): string {
   if (!alignment) return ''
   if (alignment.state === 'unaligned') return `Unaligned — arbitrary SfM scale (${alignment.reason}).`
+  if (alignment.state === 'capture') return "Placed by the phone's tracking, at real size."
   const cameras = typeof alignment.correspondenceCount === 'number'
     ? ` over ${alignment.correspondenceCount} cameras`
     : ''
@@ -610,12 +622,16 @@ export async function fetchScanSplatLayer(
   // Discover the (optional) splat-align fit. Fetched here rather than after the
   // load so that the artifact preference chain below stays exactly as it was —
   // alignment decides *where* the splat goes, never *which* file is fetched.
+  // A SplatKit splat needs no fit, and one left by an earlier trainer's run would move it wrongly, so none is read.
+  const inCaptureFrame = manifest.tool === 'splatkit'
   let align: SplatAlignManifest | undefined
-  try {
-    const alignResp = await fetcher(splatAlignManifestUrl(scan))
-    if (alignResp.ok) align = (await alignResp.json()) as SplatAlignManifest
-  } catch {
-    // align manifest unavailable — the splat still renders, just unaligned
+  if (!inCaptureFrame) {
+    try {
+      const alignResp = await fetcher(splatAlignManifestUrl(scan))
+      if (alignResp.ok) align = (await alignResp.json()) as SplatAlignManifest
+    } catch {
+      // align manifest unavailable — the splat still renders, just unaligned
+    }
   }
 
   // Preferred load order: web-optimized SOG → compressed PLY → raw PLY.
@@ -680,8 +696,12 @@ export async function fetchScanSplatLayer(
   // The fit is computed against the trained splat but applies to whichever
   // artifact loaded: splat-finish re-encodes the gaussians, it never re-frames
   // them, so .sog and .compressed.ply carry the raw .ply's coordinates.
-  let alignment = resolveSplatAlignment(align)
-  if (alignment.state === 'aligned' && !applyRowMajorTransform(loaded, alignment.projectTransform)) {
+  let alignment: SplatAlignment = inCaptureFrame ? { state: 'capture' } : resolveSplatAlignment(align)
+  if (alignment.state === 'capture') {
+    // SplatKit's PLY is the ARKit session frame turned half a turn about Z (SplatGeometry.swift), and the mesh sits
+    // under the scan's root, which already places that frame: turning it back is the whole placement.
+    loaded.mesh.rotation.z = Math.PI
+  } else if (alignment.state === 'aligned' && !applyRowMajorTransform(loaded, alignment.projectTransform)) {
     alignment = {
       state: 'unaligned',
       reason: "splat-align's projectTransform is singular and cannot be decomposed into a placement",

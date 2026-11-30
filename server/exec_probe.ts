@@ -194,6 +194,7 @@ export type RunnerToolId =
   | 'colmap'
   | 'brush'
   | 'spirula'
+  | 'splatkit'
   | 'panoptic-python'
   | 'panoptic-worker'
   | 'splat-detect-python'
@@ -296,6 +297,17 @@ export function runnerToolLookups(
         'the ubuntu-vulkan-x86_64 zip), unzip it to ~/opt/spirula/spirula, and `chmod +x` it; ' +
         'or set SPIRULA_BIN to an existing binary. Needs a Vulkan-capable GPU. ' +
         'SPLAT_BACKEND=brush switches back to Brush; see docs/pipelines/splat-train.md — Backends.',
+    },
+    splatkit: {
+      id: 'splatkit',
+      kind: 'binary',
+      envVar: 'SPLATKIT_BIN',
+      pathName: 'scan-splat-solve',
+      // Where scripts/native/build-splat-solver.mjs leaves it, with its resource bundles beside it.
+      fallbacks: [`${root}desktop/src-tauri/binaries/scan-splat-solve`, `${home}/opt/splatkit/scan-splat-solve`],
+      remediation:
+        'On an Apple silicon Mac, build it with `node scripts/native/build-splat-solver.mjs` (needs Xcode and its Metal ' +
+        'toolchain), or set SPLATKIT_BIN. See docs/pipelines/splat-train.md — Backends.',
     },
     'panoptic-python': {
       id: 'panoptic-python',

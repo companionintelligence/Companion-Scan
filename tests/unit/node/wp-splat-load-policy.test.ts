@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   fetchScanSplatLayer,
+  formatAlignmentStatus,
   formatSplatRefusal,
   isSplatRefused,
   SplatLoadError,
@@ -450,3 +451,20 @@ test('a raw-only splat of unrecorded size says the size is not recorded', async 
   assert.match(said.detail, /Splat finish/)
 })
 
+test('a SplatKit splat is turned back into the phone\'s frame, whatever an older align fit said', async () => {
+  const asked: string[] = []
+  const fetcher = async (url: string): Promise<Response> => {
+    asked.push(url.slice(url.lastIndexOf('/') + 1))
+    if (url.endsWith('.splat-train.manifest.json')) return Response.json(trainManifest({ tool: 'splatkit' }))
+    return new Response('no', { status: 404 })
+  }
+  const mesh = { raycastable: true, numSplats: 7, rotation: { z: 0 } }
+  const layer = await fetchScanSplatLayer(SCAN, fetcher, (path) => path, {
+    deviceClass: 'desktop',
+    load: async () => ({ id: RAW, label: RAW, mesh }) as unknown as LoadedSplat,
+  })
+  assert.equal(mesh.rotation.z, Math.PI)
+  assert.deepEqual(layer?.alignment, { state: 'capture' })
+  assert.equal(formatAlignmentStatus(layer?.alignment), "Placed by the phone's tracking, at real size.")
+  assert.ok(!asked.includes('home.splat-align.manifest.json'), 'no fit is read for it')
+})

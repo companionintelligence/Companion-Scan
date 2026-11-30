@@ -3235,7 +3235,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     // used verbatim when there IS a fit; when there isn't, its reason is a
     // diagnostic ("no splat-align manifest available…") that belongs in the
     // tooltip, not in the line a non-expert reads.
-    const alignLine = layer.alignment?.state === 'aligned'
+    const alignLine = layer.alignment?.state === 'aligned' || layer.alignment?.state === 'capture'
       ? formatAlignmentStatus(layer.alignment)
       : layer.alignment
         ? 'Not measured against the real room yet, so it may appear much larger or smaller than life size.'
