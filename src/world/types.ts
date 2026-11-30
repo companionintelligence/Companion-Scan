@@ -222,6 +222,22 @@ export interface Project {
    * changes and to flag `ScanManifest.placementStale` on one something has.
    */
   georefVersion?: number
+  /**
+   * The Place's visual maps (ADR 0018 decision 3): every {@link VpsMapRevision} it holds, oldest first. Only the server
+   * writes it, through the writers in server/vps/vps_map_write.ts: the map jobs, the owner's routes
+   * (`/projects/:id/vps-maps`), the frame write, which marks the revisions of a replaced frame `stale` in the same step, and
+   * the deletions (server/vps/vps_map_deletion.ts). A whole-record PUT carries the stored value over and ignores the body's
+   * (`placeFromBody`, server/wp-a-projects.ts), and so does the phone's copy while the stored version is higher. It holds ids,
+   * a transform, bounds and counts: no image, feature, file path or Earth coordinate, so `GET /projects` serves it as stored,
+   * as it serves `georeference`. Absent on a Place that never had a map.
+   */
+  vpsMaps?: VpsMapRevision[]
+  /**
+   * How many writes to `vpsMaps` the server has accepted for this Place, counted as `georefVersion` counts georeference
+   * writes: absent reads as 0 (`placeVpsMapsVersion`, src/world/vps-maps.ts), the server owns it, and an owner's write names
+   * the version it read.
+   */
+  vpsMapsVersion?: number
   createdAt: number
   updatedAt: number
   /**
@@ -234,6 +250,88 @@ export interface Project {
 
 /** `Project` is the durable API/storage name; the product calls it a Place. */
 export type Place = Project
+
+// ─── Visual map revisions (ADR 0018 decision 3, wave 22 ticket 0004) ─────────────
+//
+// A visual map (an HLOC feature map built by the private VPS worker) is kept as an immutable revision of one Place, on
+// the Place, the way its georeference is. The rules every reader and writer shares are in src/world/vps-maps.ts.
+
+/**
+ * Where a revision stands. A build adds it as `building`; the register job makes it `qualified` when its evaluation
+ * passed; the owner makes a qualified, current one `active` (at most one per Place) and may revoke any. A new frame
+ * generation makes `building`, `qualified` and `active` ones `stale`. `stale` and `revoked` are final.
+ */
+export type VpsMapStatus = 'building' | 'qualified' | 'active' | 'stale' | 'revoked'
+
+/** One source session of a map, by the keys `ReferenceCacheManifest` uses (server/register/sfm_workspace.ts). */
+export interface VpsMapSource {
+  scanId: string
+  sessionId: string
+  epoch: number
+  frameFingerprint: string
+}
+
+/** How a revision was built: what the build job writes from the worker's health and its `build.json`. */
+export interface VpsMapBuild {
+  /** The full commits of the pinned upstream trees. */
+  upstream: { openvps: string; hloc: string }
+  /** The ids of the patches applied to them, in the pin's order. */
+  patches: string[]
+  /** The `vps-map-build` job that built it. */
+  jobId: string
+  features: string
+  matcher: string
+  retrieval: string | null
+  pairs: string
+  /** HLOC's own feature and retrieval configurations; null until the build is done. */
+  preprocessing: { features: Record<string, unknown>; retrieval: Record<string, unknown> | null } | null
+  /** null until the build is done. */
+  counts: { images: number; registered: number; points3D: number } | null
+  /** The map's files as kept beside the Place, each with its size and digest; empty until the build has published them. */
+  files: Array<{ name: string; bytes: number; sha256: string }>
+}
+
+/** A revision's fit into its Place frame. The register job adds its other fields beside these. */
+export interface VpsMapFit {
+  /** 16 numbers, column-major: the Sim(3) from the map frame to the Place frame, `x_place = scale · R · x_map + t`. */
+  mapToPlace: number[]
+  /** Place metres per map unit. */
+  scale: number
+  /** RMS over the fitted camera centres, Place metres, and how many centres were fitted. */
+  residualM: number
+  correspondenceCount: number
+  /** RMS over the held-out cameras, in metres and in degrees of heading, and how many were held out. */
+  heldOutResidualM: number
+  heldOutHeadingDeg: number
+  heldOutCount: number
+}
+
+/** What a revision covers: a box in its Place frame, metres, and the Areas of its source scans. */
+export interface VpsMapCoverage {
+  min: Vec3
+  max: Vec3
+  areaIds: string[]
+}
+
+/** One visual map of one Place, in one frame generation. Only the server writes it (`Project.vpsMaps`). */
+export interface VpsMapRevision {
+  /** `vpsrev-` and the id of the job that built it, without its `job-` prefix (`VPS_REVISION_ID_RE`). The worker's map id too. */
+  revisionId: string
+  projectId: string
+  /** The Place frame generation it is fitted in (ADR 0011). Never null: a map is built only while the frame has an id. */
+  frameId: string
+  sources: VpsMapSource[]
+  build: VpsMapBuild
+  /** null until the register job has fitted it. */
+  fit: VpsMapFit | null
+  /** null until the register job has fitted it. */
+  coverage: VpsMapCoverage | null
+  status: VpsMapStatus
+  /** ISO time. */
+  createdAt: string
+  /** ISO time, present exactly when `status` is `revoked`. */
+  revokedAt?: string
+}
 
 /**
  * One marker's reference photo — the camera frame at the moment that marker

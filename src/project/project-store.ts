@@ -32,7 +32,7 @@
  * `updateProject` never lets a copy with a lower frame revision take the frame
  * from the record it replaces: two tabs share this database, and the one that
  * loaded the Place before a calibration would otherwise erase it on its next save.
- * The history of the frames it replaced and the georeference are held the same way.
+ * The history of the frames it replaced, the georeference and the visual map revisions are held the same way.
  */
 
 // ── Data types ─────────────────────────────────────────────────────────────────
@@ -50,6 +50,7 @@ export type {
 import type { Floor, Project, ProjectSpatialFrame, Room, ScanEntry } from '../world/types.ts'
 import type { FrameReplaces } from '../world/frame-replacement.ts'
 import { placeFrameRevision } from '../world/spatial-frame.ts'
+import { placeVpsMapsVersion } from '../world/vps-maps.ts'
 import { PROJECTS_DB_NAME } from '../shared/storage-keys.ts'
 
 /**
@@ -191,8 +192,10 @@ function georefVersionOf(place: Project): number {
  * `incoming`, with what only the server writes taken from `existing` wherever `existing` is the newer copy:
  *  - the frame and its revision, when `existing` holds a frame at a higher revision, and with them the history of
  *    the frames it replaced, which the server appends in the same step as the frame write (`Project.frameHistory`);
- *  - the georeference and its version, when `existing` holds a georeference at a higher `georefVersion`.
- * The two are counted apart, so a copy can be behind on one and not on the other. Everything else is `incoming`'s,
+ *  - the georeference and its version, when `existing` holds a georeference at a higher `georefVersion`;
+ *  - the visual map revisions and their version, when `existing` is at a higher `vpsMapsVersion` (ADR 0018). Their list
+ *    can be empty, or absent, at a higher version (a deletion removes a record), so the version alone decides.
+ * The three are counted apart, so a copy can be behind on one and not on the others. Everything else is `incoming`'s,
  * and when nothing is kept the answer is `incoming` itself.
  */
 function keepNewerFromServer(existing: Project, incoming: Project): Project {
@@ -203,6 +206,11 @@ function keepNewerFromServer(existing: Project, incoming: Project): Project {
   }
   if (existing.georeference && georefVersionOf(existing) > georefVersionOf(incoming)) {
     write = { ...write, georeference: existing.georeference, georefVersion: existing.georefVersion }
+  }
+  if (placeVpsMapsVersion(existing) > placeVpsMapsVersion(incoming)) {
+    write = { ...write, vpsMapsVersion: existing.vpsMapsVersion }
+    if (existing.vpsMaps !== undefined) write.vpsMaps = existing.vpsMaps
+    else delete write.vpsMaps
   }
   return write
 }
@@ -308,10 +316,10 @@ export class ProjectStore {
    * Read and write are one transaction, so another tab cannot slip a calibration in between. The
    * frame and revision of the record being replaced are kept when its revision is higher than the
    * incoming copy's, and the history of the frames it replaced (`frameHistory`) stays with the frame; the
-   * georeference and its version are kept the same way, by their own version (`georefVersion`). Every other
-   * field is the incoming copy's. The server writes all five, and the mirror holds what it last said (a frame
-   * the phone has only made waits in `pendingFrame`), so a copy that is behind on one of them is a stale copy
-   * and not an edit.
+   * georeference and its version are kept the same way, by their own version (`georefVersion`), and so are the
+   * visual map revisions, by `vpsMapsVersion`. Every other field is the incoming copy's. The server writes all
+   * seven, and the mirror holds what it last said (a frame the phone has only made waits in `pendingFrame`), so a
+   * copy that is behind on one of them is a stale copy and not an edit.
    *
    * `authoritative` is for a copy that is the server's own answer (a saved frame, or the frame a refused write
    * lost to). The server is the one place a revision is counted, so what it says wins even when its revision is

@@ -10,6 +10,9 @@
  * history, and a georeference moved back to a version the server had already passed. A later package that names
  * `georefVersion` in a write, or lists the history, reads it from this mirror.
  *
+ * Wave 22 (ticket 0004) adds a fourth: a Place's visual map revisions, `vpsMaps`, counted by `vpsMapsVersion`. A deletion
+ * leaves the list shorter, or empty, at a higher version, so the version alone says which copy is newer.
+ *
  * It runs the real store on the in-memory IndexedDB the sibling test uses.
  *
  * Run: npm run test:wave (the `wp-` prefix is what that script globs, and `npm run verify` runs it), or
@@ -18,7 +21,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { opened } from './support/fake-indexeddb.ts'
-import type { FrameHistoryEntry, Project, ProjectGeoreference, ProjectSpatialFrame } from '../../../src/world/types.ts'
+import type { FrameHistoryEntry, Project, ProjectGeoreference, ProjectSpatialFrame, VpsMapRevision } from '../../../src/world/types.ts'
 
 const frame = (createdAt: string): ProjectSpatialFrame => ({
   version: 1,
@@ -188,4 +191,58 @@ test('a version that is not a whole number of at least 1 reads as none, so it ca
   assert.equal(behind.georefVersion, 3)
   assert.equal(behind.georeference?.bearingDeg, 70)
   assert.equal(behind.name, 'a copy with a broken version')
+})
+
+/** A visual map revision of proj-1, as the server holds it (src/world/types.ts). */
+const map = (status: VpsMapRevision['status']): VpsMapRevision => ({
+  revisionId: 'vpsrev-1764417600000-00000001',
+  projectId: 'proj-1',
+  frameId: 'gen-2',
+  sources: [{ scanId: 'scan-1', sessionId: 'sess-11111111-1111-4111-8111-111111111111', epoch: 0, frameFingerprint: 'fingerprint-1' }],
+  build: {
+    upstream: { openvps: 'dd8df87d756e1417a66d4ea76c19c18cb02d8812', hloc: 'hloc-pin' },
+    patches: [],
+    jobId: 'job-1764417600000-00000001',
+    features: 'superpoint_aachen',
+    matcher: 'superpoint+lightglue',
+    retrieval: 'netvlad',
+    pairs: 'from_poses',
+    preprocessing: null,
+    counts: null,
+    files: [],
+  },
+  fit: null,
+  coverage: null,
+  status,
+  createdAt: '2026-11-29T10:00:00.000Z',
+  ...(status === 'revoked' ? { revokedAt: '2026-11-29T11:00:00.000Z' } : {}),
+})
+
+test('a stale copy cannot move the visual maps back to a version the server has passed, an emptied list included', async () => {
+  const { store } = await opened()
+  await store.updateProject(place({ ...SERVER_ANSWER(), vpsMaps: [map('revoked')], vpsMapsVersion: 3 }), { authoritative: true })
+
+  // Read before the owner revoked the map, which was still active then.
+  await store.updateProject(place({ name: 'stale', vpsMaps: [map('active')], vpsMapsVersion: 2 }))
+  const kept = (await store.getProject('proj-1'))!
+  assert.equal(kept.vpsMapsVersion, 3)
+  assert.equal(kept.vpsMaps?.[0]?.status, 'revoked', 'the revoked map is not active again on the phone')
+  assert.equal(kept.name, 'stale', 'and the rest is the incoming copy\'s')
+  assert.equal(kept.georefVersion, 2, 'counted apart from the georeference')
+
+  // A copy from a build that never knew the field.
+  await store.updateProject(place({ name: 'older build' }))
+  assert.equal((await store.getProject('proj-1'))?.vpsMaps?.length, 1)
+
+  // The server deleted the map: the empty list at the higher version is the newer one, and a copy from before cannot bring it back.
+  await store.updateProject(place({ vpsMaps: [], vpsMapsVersion: 5 }), { authoritative: true })
+  await store.updateProject(place({ name: 'from before the delete', vpsMaps: [map('active')], vpsMapsVersion: 4 }))
+  const emptied = (await store.getProject('proj-1'))!
+  assert.deepEqual(emptied.vpsMaps, [])
+  assert.equal(emptied.vpsMapsVersion, 5)
+
+  // A copy at a higher version is the newer one, and is taken whole.
+  await store.updateProject(place({ vpsMaps: [map('building')], vpsMapsVersion: 6 }))
+  const newer = (await store.getProject('proj-1'))!
+  assert.deepEqual([newer.vpsMaps?.map((item) => item.status), newer.vpsMapsVersion], [['building'], 6])
 })

@@ -522,10 +522,22 @@ A world token is the token in one of a world's share links (owner, editor, comme
 
 So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
 
-**Strict mode covers only the `/worlds/<slug>` routes.** The Place (`/projects`), scan, session and `/process-scan` routes never ask for a world token, and some of them change or delete a world. Among other things, a caller they admit can rename a Place (`PUT /projects/:id`), delete a scan, which takes it out of its world (`DELETE /scans/:filename`), delete a Place that has no scans left, together with its world file (`DELETE /projects/:id`), and queue a job into a Place's world (`POST /process-scan`) even though `POST /worlds/<slug>/jobs` refuses that caller (`tests/unit/server/server_core_world_access.test.ts`). Who they admit:
+**Strict mode covers only the `/worlds/<slug>` routes.** The Place (`/projects`), scan, session and `/process-scan` routes never ask for a world token, except the two below, and some of them change or delete a world. Among other things, a caller they admit can rename a Place (`PUT /projects/:id`), delete a scan, which takes it out of its world (`DELETE /scans/:filename`), delete a Place that has no scans left, together with its world file (`DELETE /projects/:id`), and queue a job into a Place's world (`POST /process-scan`) even though `POST /worlds/<slug>/jobs` refuses that caller (`tests/unit/server/server_core_world_access.test.ts`). Who they admit:
 
 - **Sign-in on:** any account on the allowlist, with its session and no world token.
 - **Sign-in off, `WORLD_STRICT_AUTH=1` alone:** anyone who can reach the server, with no credential. They can also create worlds (`POST /worlds`). This flag does not protect a shared server: turn sign-in on.
+
+**The two exceptions: a Place's visual maps (ADR 0018, wave 22 ticket 0004).** `PUT /projects/:id/vps-maps/:revisionId/status` and `DELETE /projects/:id/vps-maps/:revisionId` ask for an owner token of the Place's own world (`project-<id>`, the world `GET /projects/:id/world` reads) on every install, an open one included, whatever the strict flags say. The token comes as `?token=` or `Authorization: Bearer`, and only an owner whose record is neither revoked nor expired counts:
+
+| Caller | What the two routes answer |
+|---|---|
+| No member token, on any install | `401` |
+| A viewer, commenter, editor or scanner token | `403` |
+| A token that is no member's of this world: a revoked or an expired owner token, another world's | `403`, and `401` beside a valid session, which reads as a request with no member token (F-05) |
+| The owner token | Let in, to the route's own answers |
+| **Sign-in on:** a Companion session alone | `401`: a session is never an owner token. The `/projects` session guard runs first, so a write needs the session and the owner token both |
+
+`GET /projects/:id/vps-maps` asks for no token, as `GET /projects/:id` asks for none. Nothing hands an owner link out yet (the Share menu offers view, comment and edit links), so these two routes can be used only by someone who can read `worlds/project-<id>.json` on the server; how an owner gets the link is an open decision of wave 22. The routes that ask for no token can still make a Place's maps stale (`PUT /projects/:id/spatial-frame`) or delete them (the scan, session and Place deletions), as retention requires. These rules are held by `tests/unit/server/vps_map_routes.test.ts`.
 
 ---
 
@@ -566,6 +578,8 @@ So a signed-in person who opened the editor with no world token can read the wor
 │   ├── colmap/                 #   colmap_poses.ts (pose solve + quality verdict), colmap_model.ts
 │   ├── panoptic/               #   panoptic_scan.ts, panoptic_segments.ts, panoptic_lift.ts
 │   ├── person4d/               #   person_4d.ts (off-box 4DAnyone delegation — ADR 0006)
+│   ├── vps/                    #   vps_map_write.ts, vps_map_deletion.ts, vps_map_routes.ts (a Place's
+│   │                           #     visual map revisions: their writers, deletion and owner routes, ADR 0018)
 │   └── lingbot-map/            #   lingbot_map.ts, lingbot_map_glb.ts (LingBot-Map reconstruction glue)
 │
 ├── public/
@@ -602,7 +616,7 @@ So a signed-in person who opened the editor with no world token can read the wor
 │   │                               #     splat-toolbox.ts, splat-viewer.ts, splat-layer.ts,
 │   │                               #     splat-detect-layer.ts, xr-world.ts (headset editor)
 │   ├── world/                      #   types.ts (WorldProject/ScanManifest/LayerManifest/EditPatch),
-│   │                                #     geo.ts, layers.ts
+│   │                                #     geo.ts, layers.ts, vps-maps.ts (the visual map revision rules)
 │   ├── geo/                         #   geo-tracker.ts  (device geolocation tracking)
 │   ├── project/                      #   project-store.ts
 │   ├── rtc/                           #   broadcaster.ts  (WebRTC live geometry)
@@ -751,8 +765,13 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET` | `/events` | WebSocket upgrade: the server's event broadcast (scans, jobs, sessions) |
 | `POST` | `/client-logs` | Ingests client-side log batches |
 | `GET` | `/projects` | Lists projects |
+| `GET` | `/projects/:id/vps-maps` | A Place's visual map revisions and their version, as stored: ids, a fit, bounds and counts, never an image, a feature or a file path. Asks for no token, as `GET /projects/:id` does |
+| `PUT` | `/projects/:id/vps-maps/:revisionId/status` | The Place's owner activates (`active`) or revokes (`revoked`) a map revision, naming the `vpsMapsVersion` it read (`409` with what the Place holds otherwise). Needs the Place's owner token on every install |
+| `DELETE` | `/projects/:id/vps-maps/:revisionId?expectedVersion=<n>` | The Place's owner deletes a map revision: its files, its queued jobs, its copy on the VPS worker and its record. Needs the Place's owner token on every install |
 
-By default (sign-in off, neither strict flag set) world routes are open for local/Tailscale development. Invalid tokens are rejected, and a world's record never shows another member's token except to its owner. Sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` requires world tokens for protected actions on the `/worlds/<slug>` routes, such as share-link generation, edit patches and queued jobs. The Place and scan routes never ask for one: see [Strict world authorisation](#strict-world-authorisation).
+By default (sign-in off, neither strict flag set) world routes are open for local/Tailscale development. Invalid tokens are rejected, and a world's record never shows another member's token except to its owner. Sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` requires world tokens for protected actions on the `/worlds/<slug>` routes, such as share-link generation, edit patches and queued jobs. The Place and scan routes never ask for one, except the two owner routes of a Place's visual maps, which ask for the Place's owner token on every install: see [Strict world authorisation](#strict-world-authorisation).
+
+A Place's visual maps (ADR 0018, wave 22) are kept as revision records on the Place (`Project.vpsMaps`) and as files in the Place's own data folder, `<PROJECT_MEDIA_DIR>/<projectId>/vps-maps/<revisionId>/`. They go when the owner deletes one, when a session a map was built from is deleted or purged (`DELETE /scans/:filename`, `DELETE /scans?confirm=delete-all`, `DELETE /sessions/:id`, `KEYFRAME_RETENTION_DAYS`), and with their Place (`DELETE /projects/:id`, a merge); a new reference frame for the Place makes every map of the old one stale. See [PRIVACY.md](docs/operations/PRIVACY.md), sections 4 and 5 (`tests/unit/server/vps_map_deletion.test.ts`, `tests/unit/server/vps_map_routes.test.ts`).
 
 ---
 

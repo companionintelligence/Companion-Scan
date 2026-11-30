@@ -65,6 +65,19 @@ images or Place identifiers.
 | 4. Review, share and revoke | Add an owner action to build a map with a clear status and to revoke it. Reuse the existing WorldJob system. Record source sessions, fingerprint, Place frame generation, map revision, feature config, fit quality and deletion linkage. Store a new revision for changed source or calibration. | Check auth on every query. Reject stale revisions, wrong provider frame IDs, ambiguous matches and stale responses. Fall back to manual setup or local co-location. | Session deletion, retention purge, Place frame replacement and revocation stop queries immediately. A deletion test verifies that files, derived features, queued work and loaded maps are removed. |
 | 5. Extend to geographic use | Use the confirmed [Place georeference](../adr/0015-scene-convention-and-georeference.md) when it has a valid WGS84 ellipsoidal height (`ellipsoidalHeightM` is not null; a geoid height is not one, `tests/unit/server/georef_height.test.ts`) and a measured bearing. Carry the anchor version, datum and uncertainty. | Distinguish global GeoPose from indoor `FramedPose` and record which was used. Start a separate device validation pass for Quest and Aura. | Check ENU axes, heights and rotation against surveyed outdoor points. Validate capture APIs and intrinsics on each target before enabling it. |
 
+**Stage 4's records, as built** (ADR 0018, wave 22 ticket 0004).
+
+- **Records and files.** A map revision is a `VpsMapRevision` record on its Place (`Project.vpsMaps`, counted by
+  `vpsMapsVersion`). Its files live in the Place's own data folder, `<PROJECT_MEDIA_DIR>/<projectId>/vps-maps/<revisionId>/`.
+- **Owner actions.** The owner activates, revokes or deletes a revision through `/projects/:id/vps-maps`, with the
+  Place's owner token on every install. A Place has at most one active revision.
+- **Staleness.** A new frame generation makes every revision of the old one `stale`, in the same registry step as the
+  frame write.
+- **Deletion.** Deleting a revision, a session it was built from (the retention purge included) or the Place removes
+  the record, the files, the queued jobs and the worker's copy: the deletion test, in
+  `tests/unit/server/vps_map_deletion.test.ts`. Until ticket 0001 builds the worker client, no map is loaded on a worker,
+  and a deletion reports `worker: 'unconfigured'`.
+
 ## Pilot acceptance
 
 - Capture at least 30 held-out queries from three independent passes through the
