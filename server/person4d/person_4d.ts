@@ -241,20 +241,23 @@ export async function runPerson4D(opts: Person4DOptions): Promise<Person4DResult
   // ── Submit (idempotent on takeId) ────────────────────────────────────────
   let attached = false
   try {
-    const res = await doFetch(`${params.host}/takes`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(buildSubmitRequest(opts, params)),
-      signal: AbortSignal.timeout(params.requestTimeoutMs),
+    const submit = await withRequestTimeout(params.requestTimeoutMs, async (signal) => {
+      const res = await doFetch(`${params.host}/takes`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildSubmitRequest(opts, params)),
+        signal,
+      })
+      if (!res.ok) return { ok: false as const, status: res.status }
+      return { ok: true as const, body: await res.json() as { attached?: boolean } }
     })
-    if (!res.ok) {
+    if (!submit.ok) {
       manifest.status = 'error'
-      manifest.error = `subsystem rejected the take (HTTP ${res.status})`
+      manifest.error = `subsystem rejected the take (HTTP ${submit.status})`
       await writeManifest(opts.manifestPath, manifest)
       return { status: 'error', manifest, log: manifest.error }
     }
-    const body = await res.json() as { attached?: boolean }
-    attached = body.attached === true
+    attached = submit.body.attached === true
   } catch (err) {
     if (opts.signal?.aborted) {
       // The job was given up on mid-submit: that is not the host being down.
@@ -286,17 +289,21 @@ export async function runPerson4D(opts: Person4DOptions): Promise<Person4DResult
     }
     let status: Record<string, unknown>
     try {
-      const res = await doFetch(`${params.host}/takes/${encodeURIComponent(opts.takeId)}`, {
-        headers,
-        signal: AbortSignal.timeout(params.requestTimeoutMs),
+      const poll = await withRequestTimeout(params.requestTimeoutMs, async (signal) => {
+        const res = await doFetch(`${params.host}/takes/${encodeURIComponent(opts.takeId)}`, {
+          headers,
+          signal,
+        })
+        if (!res.ok) return { ok: false as const, status: res.status }
+        return { ok: true as const, body: await res.json() as Record<string, unknown> }
       })
-      if (!res.ok) {
+      if (!poll.ok) {
         manifest.status = 'error'
-        manifest.error = `subsystem status check failed (HTTP ${res.status})`
+        manifest.error = `subsystem status check failed (HTTP ${poll.status})`
         await writeManifest(opts.manifestPath, manifest)
         return { status: 'error', manifest, log: manifest.error }
       }
-      status = await res.json() as Record<string, unknown>
+      status = poll.body
     } catch (err) {
       manifest.status = 'error'
       manifest.error = `lost contact with the subsystem mid-run: ${err instanceof Error ? err.message : String(err)}`
@@ -377,12 +384,14 @@ async function fetchSequence(
   doFetch: typeof fetch,
   headers: Record<string, string>,
 ): Promise<number> {
-  const res = await doFetch(`${params.host}/takes/${encodeURIComponent(opts.takeId)}/sequence`, {
-    headers,
-    signal: AbortSignal.timeout(params.requestTimeoutMs),
+  const body = await withRequestTimeout(params.requestTimeoutMs, async (signal) => {
+    const res = await doFetch(`${params.host}/takes/${encodeURIComponent(opts.takeId)}/sequence`, {
+      headers,
+      signal,
+    })
+    if (!res.ok) throw new Error(`sequence listing failed (HTTP ${res.status})`)
+    return await res.json() as { frames?: unknown }
   })
-  if (!res.ok) throw new Error(`sequence listing failed (HTTP ${res.status})`)
-  const body = await res.json() as { frames?: unknown }
   const frames = Array.isArray(body.frames) ? body.frames.filter((f): f is string => typeof f === 'string') : []
   if (frames.length === 0) throw new Error('subsystem reported no frames')
 
@@ -396,15 +405,19 @@ async function fetchSequence(
       continue
     }
     try {
-      const fr = await doFetch(`${params.host}/takes/${encodeURIComponent(opts.takeId)}/frames/${frame}`, {
-        headers,
-        signal: AbortSignal.timeout(params.requestTimeoutMs),
+      const frameRes = await withRequestTimeout(params.requestTimeoutMs, async (signal) => {
+        const fr = await doFetch(`${params.host}/takes/${encodeURIComponent(opts.takeId)}/frames/${frame}`, {
+          headers,
+          signal,
+        })
+        if (!fr.ok) return { ok: false as const, status: fr.status }
+        return { ok: true as const, bytes: new Uint8Array(await fr.arrayBuffer()) }
       })
-      if (!fr.ok) {
-        console.warn(`[person-4d] skipped ${frame}: subsystem returned HTTP ${fr.status}`)
+      if (!frameRes.ok) {
+        console.warn(`[person-4d] skipped ${frame}: subsystem returned HTTP ${frameRes.status}`)
         continue
       }
-      await fs.writeFile(`${opts.sequenceDir}/${frame}`, new Uint8Array(await fr.arrayBuffer()))
+      await fs.writeFile(`${opts.sequenceDir}/${frame}`, frameRes.bytes)
       landed++
     } catch (err) {
       // Skipped, not fatal: the shortfall is counted in the manifest and the result log.
@@ -413,6 +426,26 @@ async function fetchSequence(
   }
   if (landed === 0) throw new Error('no frames could be transferred')
   return landed
+}
+
+/**
+ * Run `fn` with an `AbortSignal` that aborts after `ms` using a ref'd timer.
+ *
+ * `AbortSignal.timeout` uses an unref'd timer in Node.js, which lets the event
+ * loop exit while a stubbed `fetch` or stalled body stream is waiting on the
+ * signal. Clearing the timer in `finally` prevents fast requests from keeping
+ * the loop alive.
+ */
+async function withRequestTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+  }, ms)
+  try {
+    return await fn(controller.signal)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
