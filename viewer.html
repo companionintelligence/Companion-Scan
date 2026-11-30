@@ -457,6 +457,8 @@
       /* The Advanced queue's line under its select: whether the job runs on the selected scan or the whole Place. */
       #job-type-hint { margin: 6px 0 8px; }
       #job-type-hint[data-tone="warn"] { color: #ffb74d; }
+      #processing-flow-status { margin: 8px 0 0; color: #ffb74d; }
+      #processing-flow-status[hidden] { display: none; }
 
       /* The Edit tab's hidden objects, each with Show (src/viewer/viewer.ts, renderHiddenObjects). */
       .hidden-object-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; }
@@ -2796,6 +2798,7 @@
                   <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct">Reconstruct</button></div>
                   <div class="processing-step"><div><strong>4. Publish</strong><span>Sync Place and Thing context, then prepare an export.</span></div><button class="job-btn" data-workflow="publish">Publish</button></div>
                 </div>
+                <div class="layer-meta" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
               </div>
 
               <div class="edit-section" id="world-export-section" hidden>
