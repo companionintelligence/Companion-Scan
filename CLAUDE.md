@@ -180,6 +180,7 @@ This repository keeps its formal and executable specifications in `.agent-config
 | `gimbal-interlock` | quint | conformance | advisory |
 | `world-hand-over` | quint | conformance | advisory |
 | `gimbal-correction-sign` | lemmascript | conformance | advisory |
+| `place-link-staleness` | quint | checked | advisory |
 
 Planned: `duml-codec-round-trip` (dafny, SC-3), `events-capture-wire` (effect-schema, SC-4), `tracking-epoch-upload` (quint, X-3).
 
