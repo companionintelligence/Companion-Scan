@@ -5036,7 +5036,6 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
   const driftBadge   = overlay.querySelector<HTMLElement>('#quality-drift-badge')
   const lightBadge   = overlay.querySelector<HTMLElement>('#quality-light-badge')
   const reflBadge    = overlay.querySelector<HTMLElement>('#quality-refl-badge')
-  const missingText  = overlay.querySelector<HTMLElement>('#quality-missing')
   const motionHint   = overlay.querySelector<HTMLElement>('#quality-motion-hint')
 
   if (coverageFill) {
@@ -5044,7 +5043,12 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
     coverageFill.style.width = `${pct}%`
     coverageFill.style.background = pct >= 80 ? '#4ade80' : pct >= 50 ? '#ffa726' : '#ef7070'
   }
-  if (coverageText) coverageText.textContent = snap.coverageText
+  // What is still missing says more than the score's word, so it takes that word's place rather than a line of its own.
+  if (coverageText) {
+    const missing = snap.missingAreas > 0
+    coverageText.textContent = missing ? `${snap.missingAreas} area${snap.missingAreas === 1 ? '' : 's'} missing` : snap.coverageText
+    coverageText.style.color = missing ? 'rgba(255,180,0,0.9)' : 'rgba(255,255,255,0.6)'
+  }
 
   if (driftBadge) {
     driftBadge.style.display = snap.driftRisk !== 'low' ? 'flex' : 'none'
@@ -5076,10 +5080,6 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
   }
   if (lightBadge) lightBadge.style.display = snap.lowLight ? 'flex' : 'none'
   if (reflBadge)  reflBadge.style.display  = snap.reflectiveSurface ? 'flex' : 'none'
-  if (missingText) {
-    missingText.style.display = snap.missingAreas > 0 ? 'block' : 'none'
-    missingText.textContent = `${snap.missingAreas} area${snap.missingAreas === 1 ? '' : 's'} missing`
-  }
 
   overlay.style.display = 'flex'
 }
