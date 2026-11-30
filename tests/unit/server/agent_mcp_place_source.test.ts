@@ -184,6 +184,22 @@ test('redaction cuts the stored address, the presented key and every member toke
   assert(!cut.note.includes('viewer-'), cut.note)
 })
 
+test("a Place's Areas come from the registry; floors and rooms of an older record are surfaced as Areas", async () => {
+  const [place] = await source(['project-p1'], async () => [{
+    projectId: 'p1', name: 'Home', address: '12 Example Lane',
+    floors: [{ floorId: 'f1', name: 'Ground floor', level: 0, rooms: [{ roomId: 'r1', name: 'Kitchen' }] }],
+  }]).places()
+  const derived = await source(['project-p1'], async () => [{
+    projectId: 'p1', name: 'Home', floors: [{ floorId: 'f1', name: 'Ground floor', level: 0, rooms: [{ roomId: 'r1', name: 'Kitchen' }] }],
+  }]).areas(place!)
+  assertEquals(derived.map((a) => [a.areaId, a.kind, a.parentAreaId]), [['area-p1', 'site', null], ['area-f1', 'floor', 'area-p1'], ['area-r1', 'room', 'area-f1']])
+  const own = await source(['project-p1'], async () => [{ projectId: 'p1', name: 'Home', floors: [], areas: [{ areaId: 'a-den', name: 'Den', kind: 'room' }] }]).areas(place!)
+  assertEquals(own.map((a) => a.areaId), ['a-den'])
+  const [home] = await source(['home']).places()
+  assertEquals(await source(['home']).areas(home!), [], 'a world that is no Place\'s has none')
+  assertEquals(await source(['project-p1'], async () => { throw new Error('unreadable') }).areas(place!), [], 'an unreadable registry gives none; the answer is refused by redaction anyway')
+})
+
 test('when the Places registry cannot be read, redaction refuses rather than answer uncut', async () => {
   const src = source(['project-p1'], async () => { throw new Error('unreadable') })
   const [place] = await src.places()
