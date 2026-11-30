@@ -105,3 +105,36 @@ test('SenseNova: a 10-keyframe walk hands the run 8 frames spread across it, not
       await fs.rm(root, { recursive: true })
     }
   })
+
+test('SenseNova: a measured depth map beside a frame is not given to it as a picture', { skip: !hasBash }, async () => {
+    const root = await makeTempDir({ prefix: 'wp-j-sensenova-depth-' })
+    try {
+      const repo = `${root}/repo`
+      await fs.mkdir(`${repo}/scripts`, { recursive: true })
+      await fs.writeFile(`${repo}/scripts/run_sensenova_vision.sh`, RECORDING_LAUNCHER)
+      const sessionDir = `${root}/sess-sensenova-depth`
+      await fs.mkdir(sessionDir, { recursive: true })
+      for (let i = 0; i < 3; i++) {
+        const frame = `kf-${String(i).padStart(5, '0')}`
+        await fs.writeFile(`${sessionDir}/${frame}.jpg`, new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))
+        await fs.writeFile(`${sessionDir}/${frame}.sensor-depth.png`, new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+      }
+      const modelPath = `${root}/models/sensenova-test`
+      await fs.mkdir(modelPath, { recursive: true })
+      const result = await runSenseNovaVision({
+        sessionDir,
+        outputDir: `${root}/out`,
+        task: 'recon3d',
+        repoDir: repo,
+        modelPath,
+        bashBin: 'bash',
+      })
+      assertEquals(result.status, 'ok', `expected ok, got ${result.status}: ${result.remediation ?? result.error}`)
+      const recorded = (await fs.readFile(`${repo}/scripts/args.txt`, 'utf8')).split('\n')
+      const imageArg = recorded.find((line) => line.includes('.jpg'))
+      assert(imageArg !== undefined, 'the launcher was not given the image list')
+      assertEquals(imageArg.split(',').map((p) => p.split('/').pop()), ['kf-00000.jpg', 'kf-00001.jpg', 'kf-00002.jpg'])
+    } finally {
+      await fs.rm(root, { recursive: true })
+    }
+  })

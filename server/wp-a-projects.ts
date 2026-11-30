@@ -82,6 +82,44 @@ export class RegistryUnparsableError extends Error {
  * Throws RegistryUnparsableError when the file is not a JSON list, and rethrows
  * any other read failure (permissions, I/O, too many open files).
  */
+/**
+ * Existing records stored only floors and rooms. Surface them as a stable Area
+ * graph at the API boundary, keeping old captures usable while new UI writes
+ * use the more flexible place-area vocabulary. main.ts applies it to every Place it
+ * loads, and the agent MCP server to the Place an agent asks about.
+ */
+export function withDerivedAreas(project: Project): Project {
+  if (project.areas && project.areas.length > 0) return project
+  const rootAreaId = `area-${project.projectId}`
+  const areas: PlaceArea[] = [{
+    areaId: rootAreaId,
+    name: project.name,
+    kind: 'site',
+    parentAreaId: null,
+  }]
+  for (const floor of project.floors ?? []) {
+    const floorAreaId = `area-${floor.floorId}`
+    areas.push({
+      areaId: floorAreaId,
+      name: floor.name,
+      kind: 'floor',
+      parentAreaId: rootAreaId,
+      floorId: floor.floorId,
+    })
+    for (const room of floor.rooms ?? []) {
+      areas.push({
+        areaId: `area-${room.roomId}`,
+        name: room.name,
+        kind: 'room',
+        parentAreaId: floorAreaId,
+        floorId: floor.floorId,
+        roomId: room.roomId,
+      })
+    }
+  }
+  return { ...project, areas }
+}
+
 export async function readRegistry(path: string): Promise<Project[] | null> {
   let text: string
   try {

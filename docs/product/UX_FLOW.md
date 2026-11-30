@@ -493,6 +493,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 - **Publish** (Project tab, `GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`) queues:
   - `memory-push`, which pushes the scan to Companion Memory;
   - `export-world`, which writes the Place's `.world.glb`.
+  - On an install without strict world auth, `memory-push` sends data off the server, so it needs an editor token or a Companion sign-in (`jobNeedsCredential`, `server/world/job_request.ts`). Without one, the server refuses it with 401. The step still queues `export-world`, and the line under the steps (`#processing-flow-status`) repeats the server's reason (`src/viewer/guided-workflow.ts`; tested in `tests/unit/node/guided_workflow.test.ts`).
 - **World export** (Project tab, `#world-export-section`): once an `export-world` job has completed, **Download world GLB** links `GET /worlds/<slug>/export.glb`, carrying the page's world token, under that job's result sentence.
 
 **Guidance signals:** the toolbar's scan, layer and job counts.

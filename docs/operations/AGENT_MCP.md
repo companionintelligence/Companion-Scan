@@ -10,7 +10,7 @@ agent's model provider. Read [What an agent's model can see](#what-an-agents-mod
 | | |
 | --- | --- |
 | Endpoint | `POST /api/mcp`, MCP Streamable HTTP, stateless, JSON answers (`server/agent_mcp/mcp_server.ts`) |
-| Key | A Place's **viewer** token (its view-only share link's `token=`), as `Authorization: Bearer <token>`. Several Places: their viewer tokens comma-separated in one header. |
+| Key | A Place's **agent key** (made for one agent; it expires, and the owner can revoke it) or its **viewer** token (the view-only share link's `token=`), as `Authorization: Bearer <key>`. Several Places: their keys comma-separated in one header. See [Keys](#keys). |
 | Setup page | `/agents.html`, from the editor's **Share > Connect an AI agent** (`src/agents/`) |
 | Same shape as | The Companion Hub and Companion Memory MCP servers in CI-Agent-Sync's `.agent-configs/mcp/registry.yaml`: a `url` ending in `/api/mcp` and a Bearer header |
 
@@ -26,9 +26,44 @@ agent's model provider. Read [What an agent's model can see](#what-an-agents-mod
 | `AGENT_MCP` | `1` mounts `/api/mcp`. Anything else leaves it off. |
 | `AGENT_MCP_URL_KEYS` | `1` also takes the key as `?token=`, for ChatGPT, which cannot send a header. Off by default: a URL ends up in logs and browser histories. |
 | `AGENT_MCP_PHOTOS` | `1` adds `get_scan_photo`, which hands the agent camera frames as JPEGs. Off by default. |
+| `AGENT_MCP_VALUES` | `1` adds objects' values to `inventory`: the vision model's estimates, and values a person entered, with a total per Area and currency. Off by default: with values, an inventory is a list of what is worth taking. |
 
 The Vite dev and preview servers pass `/api/mcp` through (`vite.config.ts`), so the agent can use the page's HTTPS address
 (`https://<host>:5173/api/mcp`), the one the setup page shows.
+
+## Keys
+
+An agent reads with a viewer key, never one that can write, comment or scan. Two kinds are taken:
+
+| Key | Lasts | Stops working when |
+| --- | --- | --- |
+| An **agent key**, made for one agent | 1 to 365 days; 30 when the request does not say | It expires, or the owner revokes it |
+| The Place's **view-only link** token | Until the owner revokes it | The owner revokes it, which gives the Place a new view-only link |
+
+Give each agent a key of its own: taking it back then changes nothing for the people who hold the view-only link. Both
+are ordinary world members (`WorldMember`, `server/world/world_members.ts`): an agent key is one more viewer member with
+an `expiresAt` and a `label`, not a new kind of token.
+
+- **Make one.** An editor or the owner sends `POST /worlds/<place>/members` with `{"days": 30, "label": "Claude Desktop"}`
+  and its own token as `Authorization: Bearer <editor or owner token>`. The answer has the key once, as `token`, and its
+  record as `member`: `memberId`, `label`, `createdAt` and `expiresAt`. Only a viewer key can be made, and a Place holds at
+  most 20 agent keys in force at once. An editor may make one because an editor can already copy the view-only link,
+  which never expires.
+- **See them.** `GET /worlds/<place>` lists every member. The owner sees the tokens; anyone else sees the records with
+  the tokens blanked. An agent key has an `expiresAt` and a `label`; a share link has neither.
+- **Revoke one.** The owner, with the owner token, sends `POST /worlds/<place>/members/<memberId>/revoke`. The key stops
+  working on its next request, on every route that takes a member token, this endpoint and the scan assist reads among
+  them. Revoking a share link's member (the view-only link's, or another role's) adds a new member of that role in the
+  same write, so the Share menu gives a new link and the old one stops working. An owner cannot be revoked. A request
+  without the owner token is refused on every install, also on one without strict world auth.
+- **Expiry.** An expired key is refused like a revoked one (`activeMemberForToken`, `server/world/world_access.ts`).
+  `list_places` tells the agent when its key for each Place expires (`keyExpiresAt`; null for a view-only link's), so it
+  can say so before it happens.
+- **Share links** are each role's first member that never expires and is not revoked, so an agent key is never handed
+  out as the view-only link (`linkTokensByRole`; `scripts/house-links.mjs` follows the same rule).
+
+The setup page still copies the view-only link's token; making an agent key from that page is not built yet. The tests
+are `tests/unit/server/agent_mcp_keys.test.ts`.
 
 ## Agents
 
@@ -47,45 +82,116 @@ trusted publishing). Releases from 0.16 on come from a different repository and 
 
 ## Tools
 
-All are read-only and closed-world (`tests/unit/server/agent_mcp_server.test.ts`).
+All are read-only and closed-world, and each declares the shape of its answer as an `outputSchema`
+(`server/agent_mcp/tool_schemas.ts`): the SDK checks an answer against it before it is sent, and a client checks it again,
+allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.test.ts`).
 
 | Tool | Answers |
 | --- | --- |
-| `list_places` | The Places the key opens, with scan counts and the last scan time. |
-| `describe_place` | One Place at a glance: scans, floor area, object counts, seats, object colours and materials. |
-| `list_objects` | Objects after repeat sightings merged, filterable by label, category, material and colour. |
-| `estimate_floor_area` | m² and ft², with the method (floor plan, the runtime's floor planes, or the walk's footprint) and confidence. |
+| `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
+| `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
+| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label, category, material and colour. |
+| `estimate_floor_area` | m² and ft², with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
 | `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit. |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
+| `find_object` | "Where is my drill?" The objects whose label, name, category, brand, model, colour or material match the query (a couch is found as a sofa), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
+| `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
+| `inventory` | Object facts by Area: category, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
+| `count_objects` | How many objects by Area and by label, filterable by label and Area ("How many chairs are in the living room?"). |
 | `get_3d_model` | Paths of the whole-Place glTF export (when one was made) and each scan's GLB, fetched with the same key. |
-| `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. |
+| `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
+
+Every id a tool takes is one another tool returns: `place` from `list_places`, `scan`, `frame` and `area` from
+`describe_place`. An Area can also be named by its name, and it holds the Areas under it, so a floor holds its rooms.
+Ids stay the same from one request to the next, those of objects matched in memory too (below). The test holds every
+tool's inputs to this, so a tool cannot take a new id without a tool that gives it.
+
+## Figures
+
+Every figure an answer gives (an area, a size, a position, a count of objects or seats, a share of a frame's pixels) has
+one shape, the answer contract (`server/agent_mcp/answer_contract.ts`), so an agent can say how a number was reached:
+
+```json
+{ "value": 120, "unit": "m2", "basis": "measured", "method": "floor-plan", "confidence": "medium",
+  "evidence": ["<scan id>"], "converted": { "value": 1292, "unit": "ft2" } }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `value`, `unit` | `m`, `m2` (with square feet in `converted`), `kg`, `l`, `objects`, `seats` or `fraction`, or a currency code for a value. A size's value is `{length, width, height}` and a position's `{x, y, z}`, both in metres; a position also says its `frame`: `place`, or `scan` for a scan not placed in the Place. |
+| `basis` | `measured`: the AR runtime measured it (its planes, volumes and meshes, a depth or hit-test placement). `estimated`: the vision model's guess, or a rule worked from guesses. `user`: a person entered it. |
+| `method` | How it was reached, one of the tokens below. |
+| `confidence` | `high`, `medium` or `low`. |
+| `evidence` | The ids it rests on: thing observation ids for a figure about objects (`list_objects` gives each object's `observations`), scan ids for one measured from a whole scan, such as a floor area. At most 12 are listed; `evidenceOmitted` says how many more there are. |
+
+Counts of records (how many scans a Place has, how many sightings an object had, how many entries a list left out) and
+file sizes are plain numbers, not figures.
+
+| Method | Means | Basis |
+| --- | --- | --- |
+| `floor-plan` | The floor-plan job's room outlines | `measured` when the plan is in metres; `estimated` for the runtime's estimate of metres, for a scan that recorded no scale (low confidence, taken as metres), and for a plan that does not say. A plan in its point cloud's own units is left out. |
+| `room-planes` | The runtime's floor planes, summed | `measured`, high |
+| `scan-footprint` | The floor the walk saw around its path and the objects it placed | `estimated`, low |
+| `sum-of-scans` | Several placed scans' areas added up | The weakest of the parts |
+| `thing-count` | Objects after repeat sightings merged | `estimated`; low confidence when the objects come from more than one frame, since one object may then be counted twice |
+| `seat-rule` | Seats per object by type | `estimated` |
+| `vision-model`, `scene-box`, `measured-fact`, `entered` | A size, weight, capacity or value from the vision model, a box the runtime measured, another recorded measurement, or a person | From the facts' sources; for a size, the weakest side decides |
+| `between-sightings` | How far an object moved: the distance between its last sighting before a date and its last one after | The weaker of the two sightings' |
+| `sum-of-values` | An Area's objects' values added up, per currency | The weakest of the values |
+| `frame-kmeans` | Shares of the sampled frames' pixels | `measured`; the upper and lower bands only approximate walls and floor, so they are low confidence |
+| `scene-volume`, `scene-mesh`, `scene-plane`, `point-cloud` | A position on an object the runtime knows | `measured`, high |
+| `depth`, `hit-test` | A position from a depth reading or a hit test: a point on the object's surface | `measured`, medium |
+| `manual` | A position set by a person | `user` |
+| `fallback`, `unrecorded` | A guessed position, or one whose capture did not say how it placed it | `estimated`, low |
 
 How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/server/agent_mcp_place_facts.test.ts`):
 
 - **Objects** are Things: the world's stored Things for scans placed in the Place, else `runThingCorrespondence` run in
   memory and never written. A scan not placed in the Place is matched on its own, so two such scans of one room count its
   objects twice, and the answer says so. A sighting placed by guess (`placement: 'fallback'`) is counted apart, and
-  people and hands are left out.
+  people and hands are left out. A placed scan added since the stored Things were last matched is named in the notes,
+  since its objects are not counted until they are.
+- **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
+  scan and GLB node, so they are the same on every request; the matcher's own are random.
+- **Where an object is** is where it was last seen: the newest sighting's position, which is also the figure's evidence.
+  The matcher keeps a Thing where it was first seen, even after a later scan saw it moved. The basis comes from how the
+  capture placed that sighting, read again from its scan's sidecar.
 - **Floor area**, per scan, from the best source it has: the floor-plan job's plan, then the runtime's floor planes, then
   the floor the walk saw (grid cells near the path, near objects placed by depth, and along the line of sight to them).
   The last is a rough, low-confidence figure, usually under the true area, and says so. Scans are added up only when all
   are placed in the Place and none is a footprint; otherwise the largest is given.
 - **Colours** of objects are the vision model's; the frame palette is k-means over 16 sampled frames, each brightened
   first so a dim room does not read as brown and black.
+- **Areas** are the Place's own hierarchy, as people set it up (`Project.areas`, or the floors and rooms of an older
+  record, surfaced by `withDerivedAreas` in `server/wp-a-projects.ts`). An object's Area is the one the scan that saw it
+  last is filed under: the scan's Area, else the room or floor it was filed under before Areas existed. The floor plan
+  does not place objects in rooms yet, and every answer that names an Area says so
+  (`server/agent_mcp/place_queries.ts`, `tests/unit/server/agent_mcp_place_queries.test.ts`).
+- **Changes** compare only scans placed in the Place, by their capture dates, using the matcher's thresholds
+  (`server/thing_match.ts`). An object *moved* when its last sighting before the date and its last one after are at
+  least 0.15 m apart. It is *gone* when a later scan's walk passed within 3 m of where it stood without the vision model
+  seeing it, and *new* when an earlier walk passed that close without seeing it; both are low-confidence guesses, since
+  the vision model misses things. An object first seen where no earlier walk went is not called new, and the answer
+  counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
+  `changeKind` says only what the last matching run did, so it is not used for a question about a date.
 
 ## What an agent's model can see
 
 Whatever a tool returns goes to the model the agent uses, which may be a hosted one (Anthropic, OpenAI, or whoever runs
 your Hermes or OpenClaw model). The camera-frame consent words ("they go only to your Scan server") do not cover it.
 
-**Can be sent:** the Place's key and its name with any stored address cut out; scan ids, names, dates and the device
-model; object labels, the vision model's short names, colours, materials, estimated sizes and positions within a scan or
-the Place, which together describe what is in your rooms and how they are laid out; floor areas and seat counts; the
-colour palette of the frames; server paths of the 3D model files.
+**Can be sent:** the Place's key and its name with any stored address cut out; when the agent's key for it expires; scan
+ids, names, dates, the device model and how many camera frames each scan keeps; the names and kinds of the Place's Areas;
+object labels, the vision model's short names, colours, materials, sizes, brands, models, condition, weight and capacity,
+and where each was last seen within a scan or the Place, which together describe what is in your rooms and how they are
+laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; floor areas and seat
+counts, each with its basis, method and confidence; the colour palette of the frames; server paths of the 3D model
+files. Objects' values only with `AGENT_MCP_VALUES=1`. Positions are metres in the Place's own frame (or one scan's),
+never a position on the Earth.
 
 **Never copied into an answer:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
-this server's address or host name, GPS positions and the georeference, member tokens and member records, comments and
-edit notes, and scans filed under another Place.
+this server's address or host name, GPS positions and the georeference, member tokens and member records (only the expiry
+of the agent's own key), comments and edit notes, and scans filed under another Place.
 
 Every answer then goes through the scan assist redaction (`server/assist/assist_redaction.ts`): every street address the
 server stores for a Place or its scans, the presented keys and every member token of the worlds read are removed wherever
@@ -95,8 +201,9 @@ blanked. If the Places registry cannot be read, the addresses cannot be cut, and
 differently from the stored one, or a name a person typed, is not recognised.
 
 **Who can use it.** Anyone who holds a Place's view-only link can use its token here once `AGENT_MCP=1` is set, including
-people the link was shared with before. Editor, owner, commenter and scanner tokens and Companion sessions are refused, so
-an agent's configuration never holds a key that can write. Member tokens do not expire, and no route revokes one today.
+people the link was shared with before, and so can anyone who holds an agent key until it expires. Editor, owner,
+commenter and scanner tokens and Companion sessions are refused, so an agent's configuration never holds a key that can
+write. The owner can revoke any key, the view-only link's too ([Keys](#keys)).
 
 To keep everything on your own machines, use an agent that runs a local model.
 
@@ -105,4 +212,5 @@ To keep everything on your own machines, use an agent that runs a local model.
 [Scan assist](../../subsystems/scan-assist/README.md) is a local stdio MCP server that explains why a scan needs attention
 (`SCAN_ASSIST=1`). This endpoint answers questions about what the scans found, over HTTP, so agents on other machines
 (Hermes and OpenClaw on a Hub, Claude Desktop, ChatGPT) can reach it without a checkout of this repository. Both keep
-the same rules: off by default, a Place's viewer token only, read-only, and the same redaction.
+the same rules: off by default, a Place's viewer token only, read-only, and the same redaction. An agent key works for the
+scan assist reads too, since they take any active viewer member of the Place.

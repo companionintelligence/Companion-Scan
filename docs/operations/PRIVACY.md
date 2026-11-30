@@ -32,6 +32,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 |---|---|---|---|
 | **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge (1920 px, the camera's full frame, from the iOS app), each with the phone's pose, the camera's field of view, the time and the tracking epoch; from the iOS app also the camera's focal length and principal point, the picture's exposure time, ISO, exposure offset and whether exposure and white balance were locked, and an estimate of its motion blur | Only while the stream is on, and only on a device that has agreed (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
 | **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
+| **Measured depth maps**: a depth image from a device's own depth camera (a Quest's environment depth, for one), with that camera's pose and intrinsics. **No app in this repository sends one yet**; the server accepts it | With a keyframe | The same request, stored as `kf-NNNNN.sensor-depth.png` beside the frame, and served like it | `server/keyframe_sensor_depth.ts`, `tests/unit/server/keyframe_routes.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
 | **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
 | **Each object's facts**: its name, description, category, brand, model, condition, colours, materials, dimensions, mass, capacity and estimated value, as far as they are known, and for each whether the vision model estimated it, the AR runtime measured it (a furniture box) or a person typed it. Objects a person added by hand, with where they put them | With the scan, when the person exports; the editor's edits each time the person saves one | `POST /upload-scan`, `POST /worlds/:slug/patches` | `src/export/gltf.ts`, `src/viewer/` |
@@ -104,7 +105,8 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
 - **Depth is not in the words.** A build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` also sends each frame's depth map: the
   shape of the room in metres. `KEYFRAME_CONSENT_COPY` does not say so, and its version is not raised: the switch is off
   by default, and turning it on in a build other people use is a Decision (section 10). Depth is deleted with its frames:
-  every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`).
+  every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`). A measured
+  depth map, which no app here sends yet, is not in the words either.
 - **The default.** Streaming has always been **off** until a person taps Stream: that is the only start in the scanner
   (`src/main.ts`, the `#stream-btn` handler). Decision D15 made it **on by default for a scan in a Place**, and on
   2026-11-29 the owner extended that to **every scan**, in a Place or not. That is
@@ -358,14 +360,27 @@ list is in
 do not cover it.
 
 **An AI agent, when the owner turns on agent access** (`AGENT_MCP=1`, off by default; `server/agent_mcp/`,
-[AGENT_MCP.md](AGENT_MCP.md)). The same holds: **anyone who holds a viewer link of a Place can use it**, and what an agent
-asks for goes to **whatever model it uses**. It sends object labels and short names, their colours, materials, estimated
-sizes and positions, floor areas, seat counts, the colour palette of the camera frames, and scan names and dates. No camera
-frame or other image (unless the owner also sets `AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS
-position, comment or token is copied into an answer, and every answer goes through the scan assist redaction
-(`tests/unit/server/agent_mcp_server.test.ts`, `tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is
-refused unless the owner sets `AGENT_MCP_URL_KEYS=1`, which ChatGPT needs, and which also needs the server on the public
-internet. The camera-frame consent words do not cover it.
+[AGENT_MCP.md](AGENT_MCP.md)). The same holds: **anyone who holds a viewer link of a Place can use it**, and so can anyone
+who holds an agent key of that Place until the key expires, and what an agent asks for goes to **whatever model it uses**.
+It sends object labels and short names, their colours, materials, sizes, brands, models, condition, weight and
+capacity, where each was last seen within the Place or a scan, what moved, went missing or appeared between scans, the
+ids of their sightings, the names of the Place's Areas, floor areas, seat counts, the colour palette of the camera frames,
+scan names, dates and frame counts, and when the agent's key expires. With values and positions together, an inventory
+is a list of what is worth taking and where it is, so objects' values are sent only when the owner also sets
+`AGENT_MCP_VALUES=1`, and the inventory gives no positions. No camera frame or other image (unless the owner also sets
+`AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS position or other position on the Earth, comment,
+member record or token is copied into an answer, and every answer goes through the scan assist redaction
+(`tests/unit/server/agent_mcp_server.test.ts`, `tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is refused unless the owner sets
+`AGENT_MCP_URL_KEYS=1`, which ChatGPT needs, and which also needs the server on the public internet. The camera-frame
+consent words do not cover it.
+
+**Agent keys.** An agent can be given a key of its own instead of the view-only link's token: a viewer member that expires
+after 1 to 365 days (30 by default) and that the owner can revoke at any time (`server/world/world_members.ts`,
+`tests/unit/server/agent_mcp_keys.test.ts`). An editor can make one, as an editor can already copy the view-only link. Only
+the owner, by the owner token, revokes a key; revoking the view-only link's token gives the Place a new view-only link,
+and the old one stops working everywhere. A revoked or expired key is refused at once by every route that takes a member
+token, the agent endpoint and the scan assist reads among them. What an agent's model provider already received is not
+taken back by revoking its key.
 
 No camera, depth or ARKit data is used for advertising, marketing or data mining (5.1.2(vi)), and none is sold or shared for
 tracking: there is no code that does either.
@@ -426,5 +441,5 @@ there is no account to delete.
 | When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` becomes 2 | Engineering | Before WP-15b slice 2 ships |
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
-| Whether assistant tools may send scan text to a hosted model or only a local one, what words say so, and whether a separate, revocable assistant token is needed (today every holder of a Place's viewer link can use the assist reads and the agent MCP server, and member tokens do not expire and none can be revoked) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
+| Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |

@@ -9,8 +9,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 import { redactForAssist } from '../../../server/assist/assist_redaction.ts'
+import { BASES, CONFIDENCES, METHODS } from '../../../server/agent_mcp/answer_contract.ts'
 import {
   agentCanRead,
+  agentKeyFor,
   type AgentMcpOptions,
   agentMcpTokens,
   agentMcpUnauthorized,
@@ -18,7 +20,7 @@ import {
   type PlaceSource,
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
-import type { ScanManifest, WorldProject } from '../../../src/world/types.ts'
+import type { PlaceArea, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 
 function scan(scanId: string, name: string): ScanManifest {
   return {
@@ -41,8 +43,22 @@ const d = (label: string, x: number, z: number, facts?: Record<string, unknown>)
   ...(facts ? { facts, factSources: Object.fromEntries(Object.keys(facts).map((k) => [k, 'vision'])) } : {}),
 })
 
-const HOME = world('home', 'Home', [scan('scan-home', 'quest-scan-2026-11-30')])
+const HOME = world('home', 'Home', [{ ...scan('scan-home', 'quest-scan-2026-11-30'), areaId: 'area-living' }])
 const OFFICE = world('office', 'Office', [scan('scan-office', 'office walk')])
+
+const HOME_AREAS: PlaceArea[] = [
+  { areaId: 'area-home', name: 'Home', kind: 'site', parentAreaId: null },
+  { areaId: 'area-living', name: 'Living room', kind: 'room', parentAreaId: 'area-home' },
+  { areaId: 'area-study', name: 'Study', kind: 'room', parentAreaId: 'area-home' },
+]
+
+/** A scan placed in the Place frame, walked along x from 0 to 4 m. */
+function placedScan(scanId: string, capturedAt: string): ScanManifest {
+  return { ...scan(scanId, `${scanId} walk`), capturedAt, areaId: 'area-living', calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' } as ScanManifest
+}
+const WALK = Array.from({ length: 9 }, (_, i) => ({ x: i * 0.5, z: 0 }))
+/** A flat scanned twice, both scans placed: between them the lamp moved and the drill went. */
+const FLAT = world('flat', 'Flat', [placedScan('flat-1', '2026-11-01T18:00:00.000Z'), placedScan('flat-2', '2026-11-20T18:00:00.000Z')])
 
 const INPUTS: Record<string, ScanInput[]> = {
   home: [{
@@ -56,15 +72,22 @@ const INPUTS: Record<string, ScanInput[]> = {
         d('lamp', 4, 3, { colors: ['black'], materials: ['metal'] }),
       ],
     },
-    floorPlan: { areaM2: 120, roomCount: 5 },
+    floorPlan: { areaM2: 120, roomCount: 5, units: 'm' },
+    frameCount: 10,
   }],
   office: [{ scan: OFFICE.scans[0]!, meta: { detections: [d('monitor', 0, 0)] } }],
+  flat: [
+    { scan: FLAT.scans[0]!, meta: { detections: [d('lamp', 3, 1), d('drill', 2, 0.5, { category: 'tools', brand: 'DeWalt', estimatedValue: 120, currency: 'USD' })] }, cameraPath: WALK },
+    { scan: FLAT.scans[1]!, meta: { detections: [d('lamp', 3.5, 1)] }, cameraPath: WALK },
+  ],
 }
 
 function fakeSource(worlds: WorldProject[]): PlaceSource {
   return {
     places: async () => worlds,
+    keyExpiresAt: (w) => (w.shareSlug === 'home' ? '2026-12-29T00:00:00.000Z' : null),
     scans: async (w) => INPUTS[w.shareSlug] ?? [],
+    areas: async (w) => (w.shareSlug === 'office' ? [] : HOME_AREAS),
     palette: async () => ({
       swatches: [{ name: 'off-white', hex: '#e8e2d4', share: 0.6 }, { name: 'brown', hex: '#785032', share: 0.4 }],
       upper: [{ name: 'off-white', hex: '#e8e2d4', share: 0.9 }],
@@ -72,7 +95,9 @@ function fakeSource(worlds: WorldProject[]): PlaceSource {
       frames: 16,
       scanId: 'scan-home',
     }),
-    photo: async () => ({ mimeType: 'image/jpeg', base64: Buffer.from('jpeg').toString('base64'), caption: 'Frame 3 of 10.' }),
+    photo: async (_w, _scan, frame) => (frame !== undefined && frame >= 10
+      ? null
+      : { mimeType: 'image/jpeg', base64: Buffer.from('jpeg').toString('base64'), caption: `Frame ${frame ?? 5} (of 0 to 9).`, scanId: 'scan-home', frame: frame ?? 5, frames: 10 }),
     modelLinks: async (w) => [{ label: `${w.name} (whole Place)`, path: `/worlds/${w.shareSlug}/export.glb`, format: 'world-glb', bytes: 1000 }],
     // The real redaction, with this test's stored address and key, so the tests see what an agent would.
     redact: async (value) => redactForAssist(value, ['viewer-0000aaaa-1111-2222-3333-444455556666'], ['12 Example Lane']),
@@ -83,6 +108,7 @@ async function connect(options: Partial<AgentMcpOptions> & { worlds?: WorldProje
   const opts: AgentMcpOptions = {
     source: options.source ?? fakeSource(options.worlds ?? [HOME, OFFICE]),
     photos: options.photos ?? false,
+    values: options.values ?? false,
     version: '9.9.9',
   }
   const transport = new StreamableHTTPClientTransport(new URL('https://scan.example.ts.net:5173/api/mcp'), {
@@ -91,6 +117,8 @@ async function connect(options: Partial<AgentMcpOptions> & { worlds?: WorldProje
   const client = new Client({ name: 'test-agent', version: '1.0.0' })
   await client.connect(transport)
   open.push(client)
+  // The client checks each answer against its tool's published output schema only once it has listed the tools.
+  await client.listTools()
   return client
 }
 
@@ -110,10 +138,21 @@ test('initialize names the server, and every tool is read-only and closed-world'
   assert((client.getInstructions() ?? '').includes('list_places'))
   const { tools } = await client.listTools()
   assertEquals(tools.map((t) => t.name).sort(), [
-    'describe_place', 'estimate_floor_area', 'estimate_seating', 'get_3d_model', 'list_objects', 'list_places', 'room_colors',
+    'count_objects', 'describe_place', 'estimate_floor_area', 'estimate_seating', 'find_object', 'get_3d_model', 'inventory',
+    'list_objects', 'list_places', 'room_colors', 'what_changed',
   ])
   for (const tool of tools) {
     assertEquals([tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, tool.annotations?.openWorldHint], [true, false, false], tool.name)
+  }
+  await client.close()
+})
+
+test('every tool declares the shape of its answer, and allows no field it does not name', async () => {
+  const client = await connect({ photos: true })
+  const { tools } = await client.listTools()
+  for (const tool of tools) {
+    const schema = tool.outputSchema as { type?: string; additionalProperties?: unknown } | undefined
+    assertEquals([schema?.type, schema?.additionalProperties], ['object', false], tool.name)
   }
   await client.close()
 })
@@ -122,15 +161,32 @@ test('get_scan_photo is offered only when photos are switched on, and answers wi
   const client = await connect({ photos: true })
   const { tools } = await client.listTools()
   assert(tools.some((t) => t.name === 'get_scan_photo'))
-  const result = await client.callTool({ name: 'get_scan_photo', arguments: { place: 'home' } }) as { content: Array<{ type: string; mimeType?: string }> }
+  const result = await client.callTool({ name: 'get_scan_photo', arguments: { place: 'home' } }) as { content: Array<{ type: string; mimeType?: string }>; structuredContent: Structured }
   assertEquals(result.content.map((c) => [c.type, c.mimeType ?? null]), [['image', 'image/jpeg'], ['text', null]])
+  assertEquals([result.structuredContent['scan'], result.structuredContent['frame'], result.structuredContent['frames']], ['scan-home', 5, 10])
   await client.close()
 })
 
-test('list_places lists what the connection may read', async () => {
+test("get_scan_photo takes a frame number describe_place's frame count allows, and refuses one past it", async () => {
+  const client = await connect({ photos: true, worlds: [HOME] })
+  const place = structured(await client.callTool({ name: 'describe_place', arguments: {} }))
+  const scan = (place['scans'] as Structured[])[0]!
+  assertEquals(scan['frames'], 10)
+  const last = structured(await client.callTool({ name: 'get_scan_photo', arguments: { scan: scan['scan'], frame: (scan['frames'] as number) - 1 } }))
+  assertEquals(last['frame'], 9)
+  const past = await client.callTool({ name: 'get_scan_photo', arguments: { scan: scan['scan'], frame: 10 } }) as { isError?: boolean; content: Array<{ text: string }> }
+  assertEquals(past.isError, true)
+  assert(past.content[0]!.text.includes('describe_place says how many frames'))
+  await client.close()
+})
+
+test('list_places lists what the connection may read, and when its key for each expires', async () => {
   const client = await connect()
   const places = structured(await client.callTool({ name: 'list_places', arguments: {} }))['places'] as Array<Record<string, unknown>>
-  assertEquals(places.map((p) => [p['place'], p['name'], p['scans']]), [['home', 'Home', 1], ['office', 'Office', 1]])
+  assertEquals(places.map((p) => [p['place'], p['name'], p['scans'], p['keyExpiresAt']]), [
+    ['home', 'Home', 1, '2026-12-29T00:00:00.000Z'],
+    ['office', 'Office', 1, null],
+  ])
   await client.close()
 })
 
@@ -147,9 +203,11 @@ test('describe_place answers the square-footage, seating, colour and material qu
   const client = await connect()
   const place = structured(await client.callTool({ name: 'describe_place', arguments: { place: 'Home' } }))
   assertEquals(place['place'], 'home')
-  const area = place['floorArea'] as Structured
-  assertEquals([area['areaM2'], area['areaFt2'], area['method']], [120, 1292, 'floor-plan'])
-  assertEquals((place['seating'] as Structured)['seats'], 3 + 4)
+  const area = (place['floorArea'] as Structured)['area'] as Structured
+  assertEquals([area['value'], area['unit'], (area['converted'] as Structured)['value'], area['method'], area['basis']], [120, 'm2', 1292, 'floor-plan', 'measured'])
+  const seats = (place['seating'] as Structured)['seats'] as Structured
+  assertEquals([seats['value'], seats['unit'], seats['basis']], [3 + 4, 'seats', 'estimated'])
+  assertEquals(((place['objectCount'] as Structured)['value']), 6)
   assertEquals((place['objectColors'] as Array<Structured>)[0]!['value'], 'red')
   assertEquals((place['materials'] as Array<Structured>).map((m) => m['value']), ['fabric', 'wood', 'metal'])
   assertEquals((place['scans'] as Array<Structured>)[0]!['device'], 'Oculus Quest 3')
@@ -159,7 +217,7 @@ test('describe_place answers the square-footage, seating, colour and material qu
 test('estimate_seating says whether 30 guests fit', async () => {
   const client = await connect({ worlds: [HOME] })
   const seating = structured(await client.callTool({ name: 'estimate_seating', arguments: { guests: 30 } }))
-  assertEquals([seating['seats'], seating['guests'], seating['enough'], seating['shortBy']], [7, 30, false, 23])
+  assertEquals([(seating['seats'] as Structured)['value'], seating['guests'], seating['enough'], (seating['shortBy'] as Structured)['value']], [7, 30, false, 23])
   await client.close()
 })
 
@@ -168,6 +226,10 @@ test('list_objects filters by material, for the flammable-things question', asyn
   const answer = structured(await client.callTool({ name: 'list_objects', arguments: { material: 'fabric' } }))
   assertEquals((answer['objects'] as Array<Structured>).map((o) => o['label']).sort(), ['chair', 'sofa'])
   assertEquals(answer['matched'], 2)
+  const sofa = (answer['objects'] as Array<Structured>).find((o) => o['label'] === 'sofa')!
+  assertEquals(((sofa['size'] as Structured)['value'] as Structured)['length'], 2.4)
+  // This scan is not placed in the Place, so its positions are in its own frame.
+  assertEquals([(sofa['position'] as Structured)['frame'], (sofa['position'] as Structured)['unit']], ['scan', 'm'])
   await client.close()
 })
 
@@ -176,6 +238,8 @@ test('room_colors gives the object colours and the frame palette', async () => {
   const colors = structured(await client.callTool({ name: 'room_colors', arguments: {} }))
   const palette = colors['framePalette'] as Structured
   assertEquals([palette['framesSampled'], (palette['colors'] as Array<Structured>)[0]!['name']], [16, 'off-white'])
+  const share = (palette['colors'] as Array<Structured>)[0]!['share'] as Structured
+  assertEquals([share['value'], share['unit'], share['basis'], share['method'], share['evidence']], [0.6, 'fraction', 'measured', 'frame-kmeans', ['scan-home']])
   const upper = palette['upperFrames'] as { mostly: string; colors: Structured[] }
   assertEquals([upper.mostly, upper.colors[0]!['name']], ['walls and ceiling', 'off-white'])
   await client.close()
@@ -226,11 +290,111 @@ test('keys: the Bearer header, possibly a comma list; a key in the URL only when
 })
 
 test("only a Place's active viewer token opens it to an agent", () => {
-  const member = (role: string, token: string, extra: Record<string, unknown> = {}) => ({ memberId: `m-${role}`, role, token, createdAt: '2026-11-01T00:00:00.000Z', expiresAt: null, ...extra })
+  const member = (role: string, token: string, extra: Record<string, unknown> = {}) => ({ memberId: `m-${token}`, role, token, createdAt: '2026-11-01T00:00:00.000Z', expiresAt: null, ...extra })
   const w = { ...HOME, members: [member('owner', 'owner-t'), member('editor', 'editor-t'), member('viewer', 'viewer-t'), member('scanner', 'scanner-t'), member('viewer', 'old-viewer', { revokedAt: '2026-11-02T00:00:00.000Z' })] } as unknown as WorldProject
   assertEquals(agentCanRead(w, ['viewer-t']), true)
   assertEquals(agentCanRead(w, ['other-place-token', 'viewer-t']), true, 'one of several keys is enough')
   for (const token of ['owner-t', 'editor-t', 'scanner-t', 'old-viewer', 'nothing']) assertEquals(agentCanRead(w, [token]), false, token)
+})
+
+test('an agent key opens its Place until it expires or is revoked', () => {
+  const now = Date.parse('2026-12-01T00:00:00.000Z')
+  const key = (token: string, expiresAt: string, extra: Record<string, unknown> = {}) =>
+    ({ memberId: `m-${token}`, role: 'viewer', token, createdAt: '2026-11-01T00:00:00.000Z', expiresAt, label: 'Claude Desktop', ...extra })
+  const w = {
+    ...HOME,
+    members: [key('fresh', '2026-12-31T00:00:00.000Z'), key('stale', '2026-11-30T00:00:00.000Z'), key('taken-back', '2026-12-31T00:00:00.000Z', { revokedAt: '2026-11-15T00:00:00.000Z' })],
+  } as unknown as WorldProject
+  assertEquals(agentKeyFor(w, ['fresh'], now)?.expiresAt, '2026-12-31T00:00:00.000Z')
+  assertEquals(agentCanRead(w, ['stale'], now), false, 'expired')
+  assertEquals(agentCanRead(w, ['taken-back'], now), false, 'revoked')
+  assertEquals(agentKeyFor(w, ['stale', 'fresh'], now)?.memberId, 'm-fresh', 'the first key that still opens it')
+})
+
+/** Every figure in an answer: any object with a `basis` and a value that is not text (an inventory's text facts have one). */
+function figuresIn(value: unknown, at = '$', out: Array<{ at: string; figure: Structured }> = []): Array<{ at: string; figure: Structured }> {
+  if (Array.isArray(value)) value.forEach((item, i) => figuresIn(item, `${at}[${i}]`, out))
+  else if (value && typeof value === 'object') {
+    if ('basis' in value && typeof (value as Structured)['value'] !== 'string') out.push({ at, figure: value as Structured })
+    for (const [key, item] of Object.entries(value)) figuresIn(item, `${at}.${key}`, out)
+  }
+  return out
+}
+
+test('every figure in every answer follows the answer contract', async () => {
+  const client = await connect({ photos: true, values: true, worlds: [HOME, FLAT] })
+  const calls: Array<[string, Record<string, unknown>]> = [
+    ['describe_place', { place: 'home' }], ['list_objects', { place: 'home' }], ['estimate_floor_area', { place: 'home' }],
+    ['estimate_seating', { place: 'home', guests: 30 }], ['room_colors', { place: 'home' }],
+    ['find_object', { place: 'flat', query: 'lamp' }], ['what_changed', { place: 'flat', since: '2026-11-10' }],
+    ['inventory', { place: 'flat' }], ['count_objects', { place: 'home' }],
+  ]
+  let seen = 0
+  for (const [name, args] of calls) {
+    for (const { at, figure } of figuresIn(structured(await client.callTool({ name, arguments: args })))) {
+      seen += 1
+      const where = `${name} ${at}`
+      assert(typeof figure['value'] === 'number' || (figure['value'] !== null && typeof figure['value'] === 'object'), `${where}: value`)
+      assert(typeof figure['unit'] === 'string' && figure['unit'] !== '', `${where}: unit`)
+      assert((BASES as readonly unknown[]).includes(figure['basis']), `${where}: basis ${String(figure['basis'])}`)
+      assert(Object.hasOwn(METHODS, String(figure['method'])), `${where}: method ${String(figure['method'])}`)
+      assert((CONFIDENCES as readonly unknown[]).includes(figure['confidence']), `${where}: confidence`)
+      assert(Array.isArray(figure['evidence']) && (figure['evidence'] as unknown[]).every((id) => typeof id === 'string'), `${where}: evidence`)
+    }
+  }
+  assert(seen > 30, `${seen} figures`)
+  await client.close()
+})
+
+test('an object figure cites sightings list_objects returns, and an area cites scans describe_place returns', async () => {
+  const client = await connect({ worlds: [HOME] })
+  const objects = structured(await client.callTool({ name: 'list_objects', arguments: {} }))['objects'] as Structured[]
+  const sightings = new Set(objects.flatMap((o) => o['observations'] as string[]))
+  const place = structured(await client.callTool({ name: 'describe_place', arguments: {} }))
+  const scans = new Set((place['scans'] as Structured[]).map((s) => s['scan'] as string))
+  const seating = place['seating'] as Structured
+  for (const id of (seating['seats'] as Structured)['evidence'] as string[]) assert(sightings.has(id), id)
+  for (const id of ((place['objectCount'] as Structured)['evidence'] as string[])) assert(sightings.has(id), id)
+  for (const id of (((place['floorArea'] as Structured)['area'] as Structured)['evidence'] as string[])) assert(scans.has(id), id)
+  await client.close()
+})
+
+/**
+ * Each input a tool takes: an id, with the tool and field whose answer gives its values, or free text and numbers the
+ * agent writes itself. A tool given an input this table does not know fails the test, so a new id cannot be added without
+ * a tool that returns it.
+ */
+const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => unknown[] }> = {
+  place: { from: 'list_places', values: (a) => (a['places'] as Structured[]).map((p) => p['place']) },
+  scan: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).map((s) => s['scan']) },
+  frame: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).flatMap((s) => Array.from({ length: s['frames'] as number }, (_, i) => i)) },
+  area: { from: 'describe_place', values: (a) => (a['areas'] as Structured[]).map((area) => area['area']) },
+}
+/** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
+const FREE_INPUTS: Record<string, unknown> = { label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, guests: 4, query: 'chair', since: '2026-11-01' }
+
+test('every id a tool takes is one another tool returns', async () => {
+  const client = await connect({ photos: true, worlds: [HOME] })
+  const { tools } = await client.listTools()
+  for (const tool of tools) {
+    const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] }
+    // The tool's free inputs go with every call, so that a refusal can only be about the id.
+    const free = Object.fromEntries(Object.keys(schema.properties ?? {}).filter((name) => name in FREE_INPUTS).map((name) => [name, FREE_INPUTS[name]]))
+    for (const input of Object.keys(schema.properties ?? {})) {
+      if (input in FREE_INPUTS) continue
+      const source = ID_INPUTS[input]
+      assert(source !== undefined, `${tool.name} takes "${input}", which no tool is known to return`)
+      assert(tools.some((t) => t.name === source.from), `${source.from} returns "${input}"`)
+      const values = source.values(structured(await client.callTool({ name: source.from, arguments: {} })))
+      assert(values.length > 0, `${source.from} returned no ${input}`)
+      // Every value returned is taken by the tool that asks for it.
+      for (const value of values) {
+        const result = await client.callTool({ name: tool.name, arguments: { ...free, [input]: value } }) as { isError?: boolean; content: Array<{ text?: string }> }
+        assert(result.isError !== true, `${tool.name} refused ${input} ${String(value)}: ${result.content[0]?.text}`)
+      }
+    }
+  }
+  await client.close()
 })
 
 test('without a usable key the answer is a 401 with the challenge MCP clients expect', async () => {
@@ -239,4 +403,73 @@ test('without a usable key the answer is a 401 with the challenge MCP clients ex
   assertEquals(response.headers.get('www-authenticate'), 'Bearer realm="companion-scan"')
   const body = await response.json() as { error: { message: string } }
   assertEquals(body.error.message, 'Companion Scan needs a key.')
+})
+
+test('find_object: where it was last seen, with its Area, the scan and date, and its sightings', async () => {
+  const client = await connect({ worlds: [FLAT] })
+  const answer = structured(await client.callTool({ name: 'find_object', arguments: { query: 'lamp' } }))
+  const [lamp] = answer['objects'] as Structured[]
+  assertEquals([answer['matched'], lamp!['label'], (lamp!['area'] as Structured)['name'], (lamp!['lastSeen'] as Structured)['scan']], [1, 'lamp', 'Living room', 'flat-2'])
+  assertEquals(((lamp!['position'] as Structured)['value'] as Structured)['x'], 3.5)
+  const none = structured(await client.callTool({ name: 'find_object', arguments: { query: 'piano' } }))
+  assertEquals(none['matched'], 0)
+  assert((none['notes'] as string[])[0]!.startsWith('Nothing the scans found matches'))
+  await client.close()
+})
+
+test('what_changed: placed scans only, with the move and the sightings behind it', async () => {
+  const client = await connect({ worlds: [FLAT, HOME] })
+  const answer = structured(await client.callTool({ name: 'what_changed', arguments: { place: 'flat', since: '2026-11-10' } }))
+  const changes = answer['changes'] as Structured[]
+  assertEquals(changes.map((c) => [c['label'], c['change']]).sort(), [['drill', 'removed'], ['lamp', 'moved']])
+  assertEquals((changes.find((c) => c['label'] === 'lamp')!['movedBy'] as Structured)['value'], 0.5)
+  const latest = structured(await client.callTool({ name: 'what_changed', arguments: { place: 'flat' } }))
+  assertEquals([latest['since'], (latest['notes'] as string[])[0]], ['2026-11-20T18:00:00.000Z', 'No date was given, so these are the changes the newest placed scan showed.'])
+  const bad = await client.callTool({ name: 'what_changed', arguments: { place: 'flat', since: 'last tuesday' } }) as { isError?: boolean; content: Array<{ text: string }> }
+  assertEquals(bad.isError, true)
+  const home = structured(await client.callTool({ name: 'what_changed', arguments: { place: 'home', since: '2026-11-01' } }))
+  assertEquals([(home['changes'] as unknown[]).length, (home['scansNotPlaced'] as Structured[]).map((s) => s['scan'])], [0, ['scan-home']])
+  await client.close()
+})
+
+test('inventory: values only when the owner shares them, and never a position', async () => {
+  const off = await connect({ worlds: [FLAT] })
+  const plain = structured(await off.callTool({ name: 'inventory', arguments: {} }))
+  assertEquals(plain['values'], false)
+  const text = JSON.stringify(plain)
+  assert(!text.includes('"value":120') && !text.includes('"USD"'), 'no value, no currency')
+  assert(!text.includes('"position"'), 'positions are find_object\'s')
+  assert((plain['notes'] as string[])[0]!.includes('AGENT_MCP_VALUES is off'))
+  await off.close()
+
+  const on = await connect({ worlds: [FLAT], values: true })
+  const valued = structured(await on.callTool({ name: 'inventory', arguments: { category: 'tool' } }))
+  const [area] = valued['areas'] as Structured[]
+  const drill = (area!['objects'] as Structured[]).find((o) => o['label'] === 'drill')!
+  assertEquals([(drill['value'] as Structured)['value'], (drill['value'] as Structured)['unit'], (drill['facts'] as Structured)['brand']], [120, 'USD', { value: 'DeWalt', basis: 'estimated' }])
+  assertEquals(((area!['value'] as Structured[])[0]!)['value'], 120)
+  await on.close()
+})
+
+test('count_objects: by Area, with an Area named by its name; an unknown Area is refused', async () => {
+  const client = await connect({ worlds: [HOME] })
+  const all = structured(await client.callTool({ name: 'count_objects', arguments: {} }))
+  assertEquals([(all['total'] as Structured)['value'], ((all['byArea'] as Structured[])[0]!['area'] as Structured)['name']], [6, 'Living room'])
+  const chairs = structured(await client.callTool({ name: 'count_objects', arguments: { label: 'chair', area: 'living room' } }))
+  assertEquals((chairs['total'] as Structured)['value'], 3)
+  const couches = structured(await client.callTool({ name: 'count_objects', arguments: { label: 'couch' } }))
+  assertEquals((couches['total'] as Structured)['value'], 1, 'a couch is a sofa')
+  const study = structured(await client.callTool({ name: 'count_objects', arguments: { area: 'area-study' } }))
+  assertEquals([(study['total'] as Structured)['value'], study['byArea']], [0, []])
+  const attic = await client.callTool({ name: 'count_objects', arguments: { area: 'attic' } }) as { isError?: boolean; content: Array<{ text: string }> }
+  assertEquals(attic.isError, true)
+  assert(attic.content[0]!.text.includes('describe_place lists its Areas'))
+  await client.close()
+})
+
+test("describe_place lists the Place's Areas, whose ids the other tools take", async () => {
+  const client = await connect({ worlds: [HOME] })
+  const place = structured(await client.callTool({ name: 'describe_place', arguments: {} }))
+  assertEquals((place['areas'] as Structured[]).map((a) => [a['area'], a['kind'], a['parent']]), [['area-home', 'site', null], ['area-living', 'room', 'area-home'], ['area-study', 'room', 'area-home']])
+  await client.close()
 })

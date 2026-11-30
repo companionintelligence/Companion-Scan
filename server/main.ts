@@ -52,7 +52,7 @@
  *   GET  /health                         → { status, model, mode, engineLoadState, … } (open on every install)
  *   GET  /scan-locations, /project-locations  → map pins for the scans and the Places
  *   GET  /sessions                       → the capture sessions on this server
- *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG
+ *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG, or the measured depth PNG beside it
  *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json,
  *        pose-refine.manifest.json, pose-refine.poses.json  → a session's reconstruction files
  *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files)
@@ -60,6 +60,7 @@
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
  *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /export.glb; POST /patches,
  *        /patches/revert, /comments, /jobs  → one world (404 for a world with no file, except default and a Place's)
+ *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
  *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
  *
@@ -118,7 +119,8 @@ import {
   remoteAddressOf,
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
-import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, writeKeyframe } from './wp-a-keyframes.ts'
+import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, writeKeyframe } from './wp-a-keyframes.ts'
+import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import { deleteStreamedSession } from './session_deletion.ts'
 import { deleteAllScans, deleteScan } from './scan_deletion.ts'
 import { removeAllSummaries, removeSessionSummaries, storeSummary } from './scan_summaries.ts'
@@ -147,6 +149,7 @@ import {
   readRegistry,
   RegistryUnparsableError,
   saveRegistry,
+  withDerivedAreas,
 } from './wp-a-projects.ts'
 import { type Person4DClip, runPerson4D } from './person4d/person_4d.ts'
 import {
@@ -187,6 +190,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
+import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember } from './world/world_members.ts'
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
@@ -333,7 +337,7 @@ import { fileURLToPath } from 'node:url'
 import { runCommand } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
-import { agentCanRead, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
+import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 
 // An unguarded async callback anywhere below (there is no lint/type check that
@@ -426,8 +430,10 @@ const WORLD_STRICT_AUTH = worldStrictAuthOn((name) => process.env[name], portalA
 // The agent MCP server (server/agent_mcp/, docs/operations/AGENT_MCP.md): off unless AGENT_MCP=1, because what it
 // answers goes on to the agent's model provider. AGENT_MCP_PHOTOS=1 adds get_scan_photo, which hands an agent camera
 // frames. AGENT_MCP_URL_KEYS=1 takes a key in `?token=`, which ChatGPT needs, since it cannot send a header.
+// AGENT_MCP_VALUES=1 adds objects' values to `inventory`: with them, an inventory is a list of what is worth taking.
 const AGENT_MCP = process.env.AGENT_MCP === '1'
 const AGENT_MCP_PHOTOS = process.env.AGENT_MCP_PHOTOS === '1'
+const AGENT_MCP_VALUES = process.env.AGENT_MCP_VALUES === '1'
 const AGENT_MCP_URL_KEYS = process.env.AGENT_MCP_URL_KEYS === '1'
 // The version the agent MCP server reports in its initialize answer.
 const PACKAGE_VERSION = (() => {
@@ -717,6 +723,8 @@ app.get('/health', (c) => c.json({
   model: engine.modelId,
   modelReady: modelLoaded,
   mode: engine.mode,
+  // How the Ollama model is kept from reasoning (server/inference.ts, OLLAMA_NO_THINK): `think-false` or `prefill`.
+  noThink: engine.mode === 'ollama' ? engine.noThinkMethod : null,
   engineLoadState: !engineLoadSettled ? 'loading' : modelLoaded ? 'ready' : 'failed',
   uptimeMs: Date.now() - SERVER_STARTED_AT,
   lastInferMs: engine.lastInferMs,
@@ -1362,7 +1370,8 @@ app.delete('/scans', async (c) => {
 //   scans/sessions/<id>/keyframes.jsonl     one meta record per frame
 // On finalize the session is linked to the exported .glb.  This is the raw
 // input a dense-reconstruction stage (photogrammetry / splats) consumes.
-// A frame's file name is KEYFRAME_FILE_RE (server/wp-a-keyframes.ts).
+// A frame's file name is KEYFRAME_FILE_RE (server/wp-a-keyframes.ts). A frame may come with a depth map, the phone's grid
+// or a PNG a device measured (server/wp-a-keyframes.ts says which is which and where each is kept).
 
 /**
  * Shape-only resolution, bound to this server's SESSIONS_DIR. Says nothing
@@ -1438,6 +1447,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
   try {
     const bytes = new Uint8Array(await image.arrayBuffer())
     const name = `kf-${String(index).padStart(5, '0')}.jpg`
+    let depthOutcome: KeyframeDepthOutcome | undefined
     // The budget check, the frame write and the keyframes.jsonl line are one step, queued per session, so
     // overlapping POSTs for one index cannot both pass the budget or both append a line (wp-a-keyframes.ts).
     const outcome = await writeKeyframe(dir, {
@@ -1446,7 +1456,9 @@ app.post('/sessions/:id/keyframes', async (c) => {
       meta,
       maxBytes: KEYFRAME_SESSION_MAX_BYTES,
       fileName: KEYFRAME_FILE_RE,
-      depth: { part: form.get('depth'), meta: form.get('depthMeta') },
+      // The phone's grid (`depth` and `depthMeta`) or a measured PNG (`depth` and `meta.depth`).
+      depth: { part: form.get('depth'), meta: form.get('depthMeta'), descriptor: meta['depth'] },
+      onDepth: (result) => { depthOutcome = result },
     })
     if (outcome === 'over-budget') {
       return c.json({
@@ -1454,7 +1466,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
         maxBytes: KEYFRAME_SESSION_MAX_BYTES,
       }, 413)
     }
-    return c.json({ ok: true, index })
+    return c.json({ ok: true, index, ...depthOutcome })
   } catch (err) {
     console.error('[session keyframe error]', err)
     return c.json({ error: 'Internal server error' }, 500)
@@ -1471,12 +1483,14 @@ app.delete('/sessions/:id', async (c) => {
 app.get('/sessions/:id/keyframes/:file', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   const file = c.req.param('file')
-  if (!dir || !KEYFRAME_FILE_RE.test(file)) return c.json({ error: 'Invalid keyframe path' }, 400)
+  // A frame, or the measured depth map that came with it (server/keyframe_sensor_depth.ts). The phone's grid is not served.
+  const isDepth = SENSOR_DEPTH_FILE_RE.test(file)
+  if (!dir || !(isDepth || KEYFRAME_FILE_RE.test(file))) return c.json({ error: 'Invalid keyframe path' }, 400)
   try {
     const data = await readBytes(`${dir}/${file}`)
     return new Response(data, {
       headers: {
-        'Content-Type': 'image/jpeg',
+        'Content-Type': isDepth ? 'image/png' : 'image/jpeg',
         'Cache-Control': 'private, max-age=3600',
       },
     })
@@ -3771,7 +3785,8 @@ function shareLinks(
   roles: readonly MemberRole[],
 ): Partial<Record<MemberRole, string>> {
   const base = clientBaseUrl(c)
-  const byRole = new Map(world.members.filter(m => !m.revokedAt).map(m => [m.role, m.token]))
+  // Each role's share link, never an agent key (server/world/world_members.ts).
+  const byRole = linkTokensByRole(world)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
     const page = role === 'scanner' ? 'scanner.html' : 'editor'
@@ -6698,13 +6713,14 @@ if (AGENT_MCP) {
       findWorld,
       sessionDir: resolveSessionDirFor,
       canRead: async (world) => agentCanRead(world, tokens),
+      keyExpiresAt: (world) => agentKeyFor(world, tokens)?.expiresAt ?? null,
       readPlaces: () => readRegistry(PROJECTS_FILE),
       presentedTokens: tokens,
     })
     if ((await source.places()).length === 0) {
-      return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s view-only link token; it may have been changed since.')
+      return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s agent key or view-only link token, and it may have expired or been revoked.')
     }
-    return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, version: PACKAGE_VERSION })
+    return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, values: AGENT_MCP_VALUES, version: PACKAGE_VERSION })
   })
 }
 
@@ -6772,6 +6788,46 @@ app.get('/worlds/:slug/share', async (c) => {
     shareSlug: world.shareSlug,
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
     links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
+  })
+})
+
+// Agent keys (server/world/world_members.ts, docs/operations/AGENT_MCP.md "Keys"): one more viewer token, made for one
+// agent, that expires. An editor may make one, as an editor may already copy the view-only link, which never expires.
+// The token is in this answer; afterwards only the owner sees it (GET /worlds/:slug), anyone else only the record.
+app.post('/worlds/:slug/members', async (c) => {
+  const slug = c.req.param('slug')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'editor')
+  if (denied) return denied
+  const request = parseAgentKeyRequest(await jsonBody(c))
+  if (!request.ok) return c.json({ error: request.error }, 400)
+  const { value } = await updateWorld(slug, (w) => mintAgentKey(w, request.value), { create: false })
+  if ('error' in value) return c.json({ error: value.error }, 409)
+  return c.json({ member: memberRecord(value.member), token: value.member.token }, 201)
+})
+
+// Revoking a member: the world's owner only, by its owner token, on every install (an install without strict world auth
+// lets a request with no token act as an editor, never as an owner). Any member but an owner; a share link's member is
+// replaced by a new one of its role, so the old link stops working and the Place keeps a link for that role.
+app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
+  const slug = c.req.param('slug')
+  const memberId = c.req.param('memberId')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { caller, denied } = await worldAccess(c, world, 'owner')
+  if (denied) return denied
+  if (caller.member?.role !== 'owner') return c.json({ error: 'The owner\'s token is required to revoke a key' }, 401)
+  const target = world.members.find((member) => member.memberId === memberId)
+  if (!target) return c.json({ error: 'No such member in this Place' }, 404)
+  if (target.role === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
+  const { value } = await updateWorld(slug, (w) => revokeMember(w, memberId), { create: false })
+  if (value.status === 'not-found') return c.json({ error: 'No such member in this Place' }, 404)
+  if (value.status === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
+  return c.json({
+    status: value.status,
+    member: memberRecord(value.member),
+    ...(value.replacement ? { replacement: memberRecord(value.replacement) } : {}),
   })
 })
 
@@ -7185,43 +7241,6 @@ const DEFAULT_PROJECT: ProjectRecord = {
 
 const PROJECTS_FILE = process.env.PROJECTS_FILE ?? './projects.json'
 let projectMutationQueue: Promise<void> = Promise.resolve()
-
-/**
- * Existing records stored only floors and rooms. Surface them as a stable Area
- * graph at the API boundary, keeping old captures usable while new UI writes
- * use the more flexible place-area vocabulary.
- */
-function withDerivedAreas(project: ProjectRecord): ProjectRecord {
-  if (project.areas && project.areas.length > 0) return project
-  const rootAreaId = `area-${project.projectId}`
-  const areas: NonNullable<ProjectRecord['areas']> = [{
-    areaId: rootAreaId,
-    name: project.name,
-    kind: 'site',
-    parentAreaId: null,
-  }]
-  for (const floor of project.floors ?? []) {
-    const floorAreaId = `area-${floor.floorId}`
-    areas.push({
-      areaId: floorAreaId,
-      name: floor.name,
-      kind: 'floor',
-      parentAreaId: rootAreaId,
-      floorId: floor.floorId,
-    })
-    for (const room of floor.rooms ?? []) {
-      areas.push({
-        areaId: `area-${room.roomId}`,
-        name: room.name,
-        kind: 'room',
-        parentAreaId: floorAreaId,
-        floorId: floor.floorId,
-        roomId: room.roomId,
-      })
-    }
-  }
-  return { ...project, areas }
-}
 
 /** Reject missing parents and loops before persisting the cross-Place tree. */
 function projectHierarchyError(
