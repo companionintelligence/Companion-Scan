@@ -116,7 +116,8 @@ import {
   remoteAddressOf,
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
-import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, writeKeyframe } from './wp-a-keyframes.ts'
+import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeWrite, writeKeyframe } from './wp-a-keyframes.ts'
+import { checkKeyframeDepth, KEYFRAME_DEPTH_FILE_RE, KEYFRAME_UPLOAD_FILE_RE, keyframeDepthFileName } from './keyframe_depth.ts'
 import { deleteStreamedSession } from './session_deletion.ts'
 import { deleteAllScans, deleteScan } from './scan_deletion.ts'
 import { removeAllSummaries, removeSessionSummaries, storeSummary } from './scan_summaries.ts'
@@ -1279,7 +1280,8 @@ app.delete('/scans', async (c) => {
 //   scans/sessions/<id>/keyframes.jsonl     one meta record per frame
 // On finalize the session is linked to the exported .glb.  This is the raw
 // input a dense-reconstruction stage (photogrammetry / splats) consumes.
-// A frame's file name is KEYFRAME_FILE_RE (server/wp-a-keyframes.ts).
+// A frame's file name is KEYFRAME_FILE_RE (server/wp-a-keyframes.ts). A frame may come with a depth map the device
+// measured, kept beside it as kf-NNNNN.sensor-depth.png (server/keyframe_depth.ts, docs/pipelines/keyframe-depth.md).
 
 /**
  * Shape-only resolution, bound to this server's SESSIONS_DIR. Says nothing
@@ -1355,14 +1357,32 @@ app.post('/sessions/:id/keyframes', async (c) => {
   try {
     const bytes = new Uint8Array(await image.arrayBuffer())
     const name = `kf-${String(index).padStart(5, '0')}.jpg`
+    // An optional depth map the device measured with the frame, described by meta.depth (server/keyframe_depth.ts,
+    // docs/pipelines/keyframe-depth.md). One that fails its check is dropped and the frame is kept, with the reason in
+    // the reply and the frame's line: the frame is the scan's data, the depth only adds to it.
+    const { depth: claimedDepth, ...frameMeta } = meta
+    const depthField = form.get('depth')
+    let depth: KeyframeWrite['depth']
+    let depthDropped: string | undefined
+    if (depthField instanceof File) {
+      const depthBytes = new Uint8Array(await depthField.arrayBuffer())
+      const checked = checkKeyframeDepth(claimedDepth, depthBytes)
+      if (checked.ok) depth = { name: keyframeDepthFileName(index), bytes: depthBytes, record: checked.record }
+      else depthDropped = checked.problem
+    } else if (depthField !== null) {
+      depthDropped = 'depth must be a file'
+    } else if (claimedDepth !== undefined) {
+      depthDropped = 'meta.depth came without a depth file'
+    }
     // The budget check, the frame write and the keyframes.jsonl line are one step, queued per session, so
     // overlapping POSTs for one index cannot both pass the budget or both append a line (wp-a-keyframes.ts).
     const outcome = await writeKeyframe(dir, {
       name,
       bytes,
-      meta,
+      meta: depthDropped ? { ...frameMeta, depthDropped } : frameMeta,
       maxBytes: KEYFRAME_SESSION_MAX_BYTES,
-      fileName: KEYFRAME_FILE_RE,
+      fileName: KEYFRAME_UPLOAD_FILE_RE,
+      ...(depth ? { depth } : {}),
     })
     if (outcome === 'over-budget') {
       return c.json({
@@ -1370,7 +1390,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
         maxBytes: KEYFRAME_SESSION_MAX_BYTES,
       }, 413)
     }
-    return c.json({ ok: true, index })
+    return c.json({ ok: true, index, ...(depth ? { depth: depth.name } : {}), ...(depthDropped ? { depthDropped } : {}) })
   } catch (err) {
     console.error('[session keyframe error]', err)
     return c.json({ error: 'Internal server error' }, 500)
@@ -1387,12 +1407,14 @@ app.delete('/sessions/:id', async (c) => {
 app.get('/sessions/:id/keyframes/:file', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   const file = c.req.param('file')
-  if (!dir || !KEYFRAME_FILE_RE.test(file)) return c.json({ error: 'Invalid keyframe path' }, 400)
+  // A frame, or the depth map that came with it (server/keyframe_depth.ts).
+  const isDepth = KEYFRAME_DEPTH_FILE_RE.test(file)
+  if (!dir || !(isDepth || KEYFRAME_FILE_RE.test(file))) return c.json({ error: 'Invalid keyframe path' }, 400)
   try {
     const data = await readBytes(`${dir}/${file}`)
     return new Response(data, {
       headers: {
-        'Content-Type': 'image/jpeg',
+        'Content-Type': isDepth ? 'image/png' : 'image/jpeg',
         'Cache-Control': 'private, max-age=3600',
       },
     })
