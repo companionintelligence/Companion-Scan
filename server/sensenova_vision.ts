@@ -6,6 +6,7 @@
  * result even when the optional checkout/model are not installed yet.
  */
 import { locateTool, runnerToolLookup } from './exec_probe.ts'
+import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import { sampleEvenly } from './sample_even.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
 import * as fs from 'node:fs/promises'
@@ -142,7 +143,8 @@ async function sessionImages(sessionDir: string, limit: number): Promise<string[
   const entries: Array<{ name: string; path: string }> = []
   try {
     for (const entry of await fs.readdir(sessionDir, { withFileTypes: true })) {
-      if (entry.isFile() && /\.(jpe?g|png)$/i.test(entry.name)) entries.push({ name: entry.name, path: `${sessionDir}/${entry.name}` })
+      // A measured depth map beside a frame is a PNG, and not a picture (server/keyframe_sensor_depth.ts).
+      if (entry.isFile() && /\.(jpe?g|png)$/i.test(entry.name) && !SENSOR_DEPTH_FILE_RE.test(entry.name)) entries.push({ name: entry.name, path: `${sessionDir}/${entry.name}` })
     }
   } catch { return [] }
   const sorted = entries.sort((a, b) => a.name.localeCompare(b.name))

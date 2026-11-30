@@ -1,21 +1,28 @@
 /**
- * The Ollama engine's requests and replies, against a stand-in for Ollama (the engine's `fetch` seam): which route and
- * body each kind of model is asked with, the token cap and its environment override, the describe request, what a
- * reply that reasoned and never answered gives, and the /infer form's `mode` and `label` fields.
+ * The Ollama engine's requests and replies, against a stand-in for Ollama (the engine's `fetch` seam): how each kind
+ * of model is kept from reasoning (the load-time probe and OLLAMA_NO_THINK), which route and body it is then asked
+ * with, the token cap and its environment override, the describe request, what a reply that reasoned and never
+ * answered gives, and the /infer form's `mode` and `label` fields.
  *
- * Why the Qwen3 route exists: on the test PC (Ollama 0.40.19, qwen3-vl:4b built from a thinking model) `think: false`
+ * Why there are two routes: on the test PC (Ollama 0.40.19, qwen3-vl:4b built from a thinking model) `think: false`
  * is ignored, the model reasons for 2,700 to 3,900 tokens before its JSON, and every reply under the old 640-token cap
- * was empty. The same request with the empty reasoning block prefilled answers at once (server/inference.ts).
+ * was empty. The same request with the empty reasoning block prefilled answers at once. qwen3.5:4b
+ * (same Ollama) is the other way round: it honours `think: false` (about 4 s) and ignores the prefill (past the 55 s
+ * timeout). So the engine asks a Qwen3-family model once at load, with `think: false`, and keeps the prefill only for
+ * a build that reasons anyway (server/inference.ts).
  *
  *   node --test inference_ollama.test.ts
  */
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import {
   DEFAULT_NUM_PREDICT,
+  honoursThinkFalse,
   InferenceEngine,
   inferRequestFrom,
   isQwen3Model,
   MAX_INFER_LABEL_CHARS,
+  NO_THINK_PROBE_PROMPT,
+  noThinkSettingFrom,
   numPredictFrom,
   QWEN3_NO_THINK_PREFILL,
 } from '../../../server/inference.ts'
@@ -32,22 +39,39 @@ const DETECT_REPLY = JSON.stringify([
   { label: 'lamp', bbox: [0.7, 0.1, 0.78, 0.5], confidence: 0.81, description: 'floor lamp' },
 ])
 
-/** A stand-in Ollama: /api/tags lists `models`, and every generate or chat call answers `answer(url, body)`. */
+/** The probe's reply from a build that ignores `think: false`: it reasons into the probe's token cap. */
+const PROBE_REASONS = { response: '', thinking: 'The user wants me to reply with OK. Let me think about', eval_count: 64, done_reason: 'length' }
+/** The probe's reply from a build that honours it. */
+const PROBE_ANSWERS = { response: 'OK', eval_count: 2, done_reason: 'stop' }
+
+/**
+ * A stand-in Ollama: /api/tags lists `models`; the engine's load-time probe (a text-only /api/generate call with
+ * NO_THINK_PROBE_PROMPT) answers `probe`, or fails as told, and is kept in `probes`; every other generate or chat call
+ * answers `answer(url, body)` and is kept in `seen`.
+ */
 function stubOllama(
   models: Array<{ name: string; family?: string }>,
   answer: (url: string, body: Record<string, any>) => Record<string, unknown>,
-): { fetch: typeof fetch; seen: Seen[] } {
+  probe: Record<string, unknown> | 'unreachable' | 'http-500' = PROBE_REASONS,
+): { fetch: typeof fetch; seen: Seen[]; probes: Seen[] } {
   const seen: Seen[] = []
+  const probes: Seen[] = []
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     if (url.endsWith('/api/tags')) {
       return Response.json({ models: models.map((m) => ({ name: m.name, details: m.family ? { family: m.family } : {} })) })
     }
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, any>
+    if (url.endsWith('/api/generate') && body.prompt === NO_THINK_PROBE_PROMPT && !('images' in body)) {
+      probes.push({ url, body })
+      if (probe === 'unreachable') throw new TypeError('fetch failed')
+      if (probe === 'http-500') return new Response('model failed to load', { status: 500 })
+      return Response.json(probe)
+    }
     seen.push({ url, body })
     return Response.json(answer(url, body))
   }) as typeof fetch
-  return { fetch: fetchImpl, seen }
+  return { fetch: fetchImpl, seen, probes }
 }
 
 async function ollamaEngine(model: string, stub: { fetch: typeof fetch }, extraEnv: Record<string, string> = {}): Promise<InferenceEngine> {
@@ -59,11 +83,12 @@ async function ollamaEngine(model: string, stub: { fetch: typeof fetch }, extraE
 
 const IMAGE = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8])
 
-test('a Qwen3 model is asked through /api/chat with its reasoning closed, and its attributes come back', async () => {
+test('a Qwen3 build that reasons despite think: false is asked through /api/chat with its reasoning closed', async () => {
   const stub = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({
     message: { role: 'assistant', content: DETECT_REPLY }, eval_count: 120, done_reason: 'stop',
   }))
   const engine = await ollamaEngine('qwen3-vl:4b', stub)
+  assertEquals(engine.noThinkMethod, 'prefill')
   const detections = await engine.infer(IMAGE)
   assertEquals(stub.seen.length, 1)
   const { url, body } = stub.seen[0]!
@@ -82,9 +107,41 @@ test('a Qwen3 model is asked through /api/chat with its reasoning closed, and it
   assertFalse('attributes' in detections[1]!)
 })
 
-test('any other model is asked through /api/generate with think: false, as before', async () => {
+test('the probe is one short text request with think: false, in the context the captures use', async () => {
+  const stub = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({ message: { content: DETECT_REPLY } }))
+  await ollamaEngine('qwen3-vl:4b', stub)
+  assertEquals(stub.probes.length, 1)
+  const { url, body } = stub.probes[0]!
+  assertEquals(url, 'http://ollama.test:11434/api/generate')
+  assertEquals(body.model, 'qwen3-vl:4b')
+  assertEquals(body.think, false)
+  assertEquals(body.stream, false)
+  assertEquals(body.options.temperature, 0)
+  assertEquals(body.options.num_predict, 64)
+  assert(Number.isInteger(body.options.num_ctx) && body.options.num_ctx > 0, 'num_ctx is set, so the capture does not reload the model')
+  assertFalse('images' in body)
+})
+
+test('a Qwen3 build that honours think: false (qwen3.5) is asked through /api/generate', async () => {
+  const stub = stubOllama([{ name: 'qwen3.5:4b', family: 'qwen35' }], () => ({ response: DETECT_REPLY, eval_count: 99, done_reason: 'stop' }), PROBE_ANSWERS)
+  const engine = await ollamaEngine('qwen3.5:4b', stub)
+  assertEquals(stub.probes.length, 1)
+  assertEquals(engine.noThinkMethod, 'think-false')
+  const detections = await engine.infer(IMAGE)
+  const { url, body } = stub.seen[0]!
+  assertEquals(url, 'http://ollama.test:11434/api/generate')
+  assertEquals(body.prompt, SPATIAL_DETECTION_PROMPT)
+  assertEquals(body.images, [Buffer.from(IMAGE).toString('base64')])
+  assertEquals(body.think, false)
+  assertFalse('messages' in body)
+  assertEquals(detections.map((d) => d.label), ['sofa', 'lamp'])
+})
+
+test('any other model is asked through /api/generate with think: false, as before, and is not probed', async () => {
   const stub = stubOllama([{ name: 'gemma4:e4b', family: 'gemma4' }], () => ({ response: DETECT_REPLY, eval_count: 99, done_reason: 'stop' }))
   const engine = await ollamaEngine('gemma4:e4b', stub)
+  assertEquals(stub.probes.length, 0)
+  assertEquals(engine.noThinkMethod, 'think-false')
   const detections = await engine.infer(IMAGE)
   const { url, body } = stub.seen[0]!
   assertEquals(url, 'http://ollama.test:11434/api/generate')
@@ -94,11 +151,78 @@ test('any other model is asked through /api/generate with think: false, as befor
   assertEquals(detections.length, 2)
 })
 
-test('a model whose family is Qwen3 is asked the Qwen3 way whatever its tag is called', async () => {
+test('a model whose family is Qwen3 is probed whatever its tag is called', async () => {
   const stub = stubOllama([{ name: 'room-vision:latest', family: 'qwen3vl' }], () => ({ message: { content: DETECT_REPLY } }))
   const engine = await ollamaEngine('room-vision:latest', stub)
+  assertEquals(stub.probes.length, 1)
   await engine.infer(IMAGE)
   assertEquals(stub.seen[0]!.url, 'http://ollama.test:11434/api/chat')
+})
+
+test('OLLAMA_NO_THINK chooses the method and skips the probe', async () => {
+  const forcedGenerate = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({ response: DETECT_REPLY }))
+  const generate = await ollamaEngine('qwen3-vl:4b', forcedGenerate, { OLLAMA_NO_THINK: 'think-false' })
+  assertEquals(forcedGenerate.probes.length, 0)
+  assertEquals(generate.noThinkMethod, 'think-false')
+  await generate.infer(IMAGE)
+  assertEquals(forcedGenerate.seen[0]!.url, 'http://ollama.test:11434/api/generate')
+
+  const forcedChat = stubOllama([{ name: 'qwen3.5:4b', family: 'qwen35' }], () => ({ message: { content: DETECT_REPLY } }), PROBE_ANSWERS)
+  const chat = await ollamaEngine('qwen3.5:4b', forcedChat, { OLLAMA_NO_THINK: 'prefill' })
+  assertEquals(forcedChat.probes.length, 0)
+  assertEquals(chat.noThinkMethod, 'prefill')
+  await chat.infer(IMAGE)
+  assertEquals(forcedChat.seen[0]!.url, 'http://ollama.test:11434/api/chat')
+})
+
+test('an invalid OLLAMA_NO_THINK is ignored: the model is probed as with auto', async () => {
+  const stub = stubOllama([{ name: 'qwen3.5:4b', family: 'qwen35' }], () => ({ response: DETECT_REPLY }), PROBE_ANSWERS)
+  const engine = await ollamaEngine('qwen3.5:4b', stub, { OLLAMA_NO_THINK: 'off' })
+  assertEquals(stub.probes.length, 1)
+  assertEquals(engine.noThinkMethod, 'think-false')
+})
+
+test('when the probe fails, the engine still loads and a Qwen3 model keeps the prefill', async () => {
+  for (const failure of ['unreachable', 'http-500'] as const) {
+    const stub = stubOllama([{ name: 'qwen3.5:4b', family: 'qwen35' }], () => ({ message: { content: DETECT_REPLY } }), failure)
+    const engine = await ollamaEngine('qwen3.5:4b', stub)
+    assertEquals(stub.probes.length, 1, failure)
+    assertEquals(engine.noThinkMethod, 'prefill', failure)
+    assertEquals((await engine.infer(IMAGE)).length, 2, failure)
+    assertEquals(stub.seen[0]!.url, 'http://ollama.test:11434/api/chat', failure)
+  }
+})
+
+test('honoursThinkFalse: an answer the model stopped itself, with no reasoning anywhere', () => {
+  assert(honoursThinkFalse({ response: 'OK', done_reason: 'stop' }))
+  assert(honoursThinkFalse({ response: 'OK.', thinking: '' }))
+  assert(honoursThinkFalse({ response: ' OK\n' }))
+  // Reasoning in Ollama's thinking field, the answer never reached.
+  assertFalse(honoursThinkFalse(PROBE_REASONS))
+  // Reasoning in the field, even with an answer after it.
+  assertFalse(honoursThinkFalse({ response: 'OK', thinking: 'Short thought.', done_reason: 'stop' }))
+  // Reasoning inline, when the build's template does not split it out, with or without the opening tag.
+  assertFalse(honoursThinkFalse({ response: '<think>\nThe user wants OK.\n</think>\n\nOK', done_reason: 'stop' }))
+  assertFalse(honoursThinkFalse({ response: 'The user wants OK.\n</think>\n\nOK', done_reason: 'stop' }))
+  // Untagged reasoning that ran into the cap: a one-word answer never does.
+  assertFalse(honoursThinkFalse({ response: 'Okay, so the user is asking me to reply with', done_reason: 'length' }))
+  // No answer at all.
+  assertFalse(honoursThinkFalse({ response: '' }))
+  assertFalse(honoursThinkFalse({ response: '   ' }))
+  assertFalse(honoursThinkFalse({}))
+  assertFalse(honoursThinkFalse({ response: 42 }))
+})
+
+test('noThinkSettingFrom: auto by default, the two methods by name, anything else ignored', () => {
+  assertEquals(noThinkSettingFrom(undefined), 'auto')
+  assertEquals(noThinkSettingFrom(''), 'auto')
+  assertEquals(noThinkSettingFrom(' auto '), 'auto')
+  assertEquals(noThinkSettingFrom('think-false'), 'think-false')
+  assertEquals(noThinkSettingFrom(' Prefill '), 'prefill')
+  assertEquals(noThinkSettingFrom('THINK-FALSE'), 'think-false')
+  assertEquals(noThinkSettingFrom('off'), 'auto')
+  assertEquals(noThinkSettingFrom('false'), 'auto')
+  assertEquals(noThinkSettingFrom('think_false'), 'auto')
 })
 
 test('describe sends the describe prompt with the label, and answers one detection covering the image', async () => {

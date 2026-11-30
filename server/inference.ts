@@ -136,12 +136,59 @@ export const QWEN3_NO_THINK_PREFILL = '<think>\n\n</think>\n\n'
 
 /**
  * Whether a model is of the Qwen3 family (qwen3-vl, qwen3.5, qwen3.8 and their builds), by its tag or by the family
- * Ollama reports for it ("qwen3vl", "qwen35"). Those are asked through /api/chat with QWEN3_NO_THINK_PREFILL; every
- * other model through /api/generate with `think: false`, as before.
+ * Ollama reports for it ("qwen3vl", "qwen35"). Their builds differ in how they can be kept from reasoning, so the
+ * engine probes them once at load (chooseNoThinkMethod); every other model is asked through /api/generate with
+ * `think: false`, as before.
  */
 export function isQwen3Model(name: string, family?: string | null): boolean {
   const base = name.trim().toLowerCase().split('/').pop() ?? ''
   return base.startsWith('qwen3') || (typeof family === 'string' && family.trim().toLowerCase().startsWith('qwen3'))
+}
+
+/**
+ * How a thinking model is kept from reasoning before its answer:
+ * - `think-false`: /api/generate with `think: false`, for a build that honours it. qwen3.5:4b on Ollama 0.40.19
+ *   (measured 2026-11-29) answers in about 4 s this way, but ran past the 55 s timeout when asked with the prefill.
+ * - `prefill`: /api/chat with the reasoning already closed (QWEN3_NO_THINK_PREFILL), for a build that ignores
+ *   `think: false`: qwen3-vl:4b on Ollama 0.40 (see QWEN3_NO_THINK_PREFILL).
+ */
+export type NoThinkMethod = 'think-false' | 'prefill'
+
+/**
+ * OLLAMA_NO_THINK: `auto` (the default: a Qwen3-family model is probed once at load, any other is asked with
+ * `think: false`), or `think-false` / `prefill` to skip the probe. Anything else is ignored with a warning.
+ */
+export function noThinkSettingFrom(raw: string | undefined): NoThinkMethod | 'auto' {
+  const value = (raw ?? '').trim().toLowerCase()
+  if (value === '' || value === 'auto') return 'auto'
+  if (value === 'think-false' || value === 'prefill') return value
+  console.warn(`[engine] Ignoring invalid OLLAMA_NO_THINK "${raw}" — using auto (expected auto, think-false or prefill)`)
+  return 'auto'
+}
+
+/** The load-time probe's prompt: a build that honours `think: false` answers it in a token or two. */
+export const NO_THINK_PROBE_PROMPT = 'Reply with the single word OK.'
+/**
+ * Room for the cold load the probe also does: a 6–7 GB model read from a cold disk, or split with the CPU, can take a
+ * minute or more, and a probe cut short would leave a build that honours `think: false` on the prefill. The server
+ * reports itself loading meanwhile (load() runs in the background), so a long wait costs only that.
+ */
+export const NO_THINK_PROBE_TIMEOUT_MS = 120_000
+/** Enough for the one-word answer, too few for a reasoning build to reach it. */
+const NO_THINK_PROBE_PREDICT = 64
+
+/**
+ * Whether the probe's reply shows `think: false` was honoured: an answer, no reasoning, and stopped by the model. A
+ * build that ignores it reasons first, in the `thinking` field or inline (with or without its `<think>` tags), and a
+ * one-word answer never runs into the probe's token cap.
+ */
+export function honoursThinkFalse(reply: { response?: unknown; thinking?: unknown; done_reason?: unknown }): boolean {
+  const text = typeof reply.response === 'string' ? reply.response : ''
+  const thinking = typeof reply.thinking === 'string' ? reply.thinking : ''
+  if (thinking.trim() !== '') return false
+  if (/<\/?think>/i.test(text)) return false
+  if (reply.done_reason === 'length') return false
+  return text.trim() !== ''
 }
 
 // Ollama otherwise uses the model's full context window (262144 for qwen3-vl:4b),
@@ -311,6 +358,14 @@ export class InferenceEngine {
   private ollamaModel: string
   /** The family Ollama reported for the model in use, from /api/tags at load. */
   private ollamaFamily: string | null = null
+  /** OLLAMA_NO_THINK as read: a fixed method, or `auto` to decide at load. */
+  private readonly noThinkSetting: NoThinkMethod | 'auto'
+  /** Until load() decides: OLLAMA_NO_THINK, else the prefill for a model named as a Qwen3 one, as before the probe. */
+  private _noThinkMethod: NoThinkMethod
+  /** How the model in use is asked not to reason: decided at load (OLLAMA_NO_THINK, or a probe for a Qwen3 model). */
+  get noThinkMethod(): NoThinkMethod {
+    return this._noThinkMethod
+  }
 
   // ONNX sessions
   private driverPort: LfmPort | null = null
@@ -333,6 +388,10 @@ export class InferenceEngine {
     this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
     this.ollamaModel = env('OLLAMA_MODEL') ?? DEFAULT_MODEL_TAG
     this.numPredict = numPredictFrom(env('OLLAMA_NUM_PREDICT'))
+    this.noThinkSetting = noThinkSettingFrom(env('OLLAMA_NO_THINK'))
+    this._noThinkMethod = this.noThinkSetting !== 'auto'
+      ? this.noThinkSetting
+      : isQwen3Model(this.ollamaModel) ? 'prefill' : 'think-false'
     if (this._mode === 'grounding-dino') {
       const { config, problem } = groundingDinoConfigFromEnv(env)
       this.gdinoConfig = config
@@ -402,9 +461,12 @@ export class InferenceEngine {
       }
       this.ollamaModel = choice.model
       this.ollamaFamily = families.get(choice.model) ?? null
+      const noThink = await this.chooseNoThinkMethod()
+      this._noThinkMethod = noThink.method
       console.log(
-        `[engine] Ollama connected. Target model: ${this.ollamaModel}` +
-          (isQwen3Model(this.ollamaModel, this.ollamaFamily) ? ' (Qwen3: asked with its reasoning closed)' : ''),
+        `[engine] Ollama connected. Target model: ${this.ollamaModel} — asked ` +
+          (noThink.method === 'prefill' ? 'with its reasoning closed (/api/chat)' : 'with think: false (/api/generate)') +
+          ` (${noThink.why})`,
       )
       return
     }
@@ -657,8 +719,45 @@ export class InferenceEngine {
   }
 
   /**
-   * One Ollama call with one image, bounded by OLLAMA_TIMEOUT_MS. A Qwen3 model (isQwen3Model) is asked through
-   * /api/chat with its reasoning closed (QWEN3_NO_THINK_PREFILL as the start of its turn); any other through
+   * How to keep the model in use from reasoning: OLLAMA_NO_THINK when set; else, for a Qwen3-family model, one short
+   * text request with `think: false` (it also loads the model, so the first capture runs warm). A build that answers
+   * it without reasoning is asked that way; one that reasons anyway gets the prefill. If the probe fails, a Qwen3 model
+   * keeps the prefill, as before this choice existed. Any other model is asked with `think: false`.
+   */
+  private async chooseNoThinkMethod(): Promise<{ method: NoThinkMethod; why: string }> {
+    if (this.noThinkSetting !== 'auto') return { method: this.noThinkSetting, why: 'OLLAMA_NO_THINK' }
+    if (!isQwen3Model(this.ollamaModel, this.ollamaFamily)) return { method: 'think-false', why: 'not a Qwen3-family model' }
+    try {
+      const res = await this.fetchImpl(`${this.ollamaUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.ollamaModel,
+          prompt: NO_THINK_PROBE_PROMPT,
+          stream: false,
+          think: false,
+          options: { temperature: 0, num_ctx: OLLAMA_NUM_CTX, num_predict: NO_THINK_PROBE_PREDICT },
+        }),
+        signal: AbortSignal.timeout(NO_THINK_PROBE_TIMEOUT_MS),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const reply = await res.json() as { response?: unknown; thinking?: unknown; done_reason?: unknown }
+      return honoursThinkFalse(reply)
+        ? { method: 'think-false', why: 'probed: it honours think: false' }
+        : { method: 'prefill', why: 'probed: it reasons despite think: false' }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      console.warn(
+        `[engine] Could not probe whether ${this.ollamaModel} honours think: false (${message}); asking it with its ` +
+          'reasoning closed, as before. Set OLLAMA_NO_THINK to choose.',
+      )
+      return { method: 'prefill', why: 'probe failed' }
+    }
+  }
+
+  /**
+   * One Ollama call with one image, bounded by OLLAMA_TIMEOUT_MS. Asked through /api/chat with the reasoning closed
+   * (QWEN3_NO_THINK_PREFILL as the start of its turn) when the load chose `prefill` for the model, else through
    * /api/generate with `think: false`. Returns the reply text, the seconds it took and the tokens it used (Ollama's
    * eval_count). Logged, as counts: a reply that stopped at the num_predict cap (the parser keeps every object that was
    * complete before the cut, and the ones after it are lost), and a reply that spent its tokens reasoning and gave no
@@ -671,7 +770,7 @@ export class InferenceEngine {
   ): Promise<{ text: string; seconds: string; tokens: number | null }> {
     const image = arrayBufferToBase64(imageBytes)
     const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: this.numPredict }
-    const closeReasoning = isQwen3Model(this.ollamaModel, this.ollamaFamily)
+    const closeReasoning = this._noThinkMethod === 'prefill'
     const route = closeReasoning ? '/api/chat' : '/api/generate'
     const payload = closeReasoning
       ? {
@@ -726,7 +825,8 @@ export class InferenceEngine {
     if (!text.trim() && typeof reasoning === 'string' && reasoning.length > 0) {
       console.warn(
         `[engine] Ollama ${what}: ${this.ollamaModel} spent ${tokens ?? '?'} tokens reasoning and gave no answer. It is a ` +
-          'thinking build that ignores think: false; use a non-thinking build, or raise OLLAMA_NUM_PREDICT so the answer fits after the reasoning.',
+          'thinking build that ignores think: false; for a Qwen3 build set OLLAMA_NO_THINK=prefill, else use a non-thinking ' +
+          'build, or raise OLLAMA_NUM_PREDICT so the answer fits after the reasoning.',
       )
     }
     return { text, seconds: ((Date.now() - start) / 1000).toFixed(2), tokens }
