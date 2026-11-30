@@ -343,14 +343,24 @@ list is in
 do not cover it.
 
 **An AI agent, when the owner turns on agent access** (`AGENT_MCP=1`, off by default; `server/agent_mcp/`,
-[AGENT_MCP.md](AGENT_MCP.md)). The same holds: **anyone who holds a viewer link of a Place can use it**, and what an agent
-asks for goes to **whatever model it uses**. It sends object labels and short names, their colours, materials, estimated
-sizes and positions, floor areas, seat counts, the colour palette of the camera frames, and scan names and dates. No camera
-frame or other image (unless the owner also sets `AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS
-position, comment or token is copied into an answer, and every answer goes through the scan assist redaction
-(`tests/unit/server/agent_mcp_server.test.ts`, `tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is
-refused unless the owner sets `AGENT_MCP_URL_KEYS=1`, which ChatGPT needs, and which also needs the server on the public
-internet. The camera-frame consent words do not cover it.
+[AGENT_MCP.md](AGENT_MCP.md)). The same holds: **anyone who holds a viewer link of a Place can use it**, and so can anyone
+who holds an agent key of that Place until the key expires, and what an agent asks for goes to **whatever model it uses**.
+It sends object labels and short names, their colours, materials, sizes and where each was last seen within the Place or
+a scan, the ids of their sightings, floor areas, seat counts, the colour palette of the camera frames, scan names, dates
+and frame counts, and when the agent's key expires. No camera frame or other image (unless the owner also sets
+`AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS position, comment, member record or token is copied
+into an answer, and every answer goes through the scan assist redaction (`tests/unit/server/agent_mcp_server.test.ts`,
+`tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is refused unless the owner sets
+`AGENT_MCP_URL_KEYS=1`, which ChatGPT needs, and which also needs the server on the public internet. The camera-frame
+consent words do not cover it.
+
+**Agent keys.** An agent can be given a key of its own instead of the view-only link's token: a viewer member that expires
+after 1 to 365 days (30 by default) and that the owner can revoke at any time (`server/world/world_members.ts`,
+`tests/unit/server/agent_mcp_keys.test.ts`). An editor can make one, as an editor can already copy the view-only link. Only
+the owner, by the owner token, revokes a key; revoking the view-only link's token gives the Place a new view-only link,
+and the old one stops working everywhere. A revoked or expired key is refused at once by every route that takes a member
+token, the agent endpoint and the scan assist reads among them. What an agent's model provider already received is not
+taken back by revoking its key.
 
 No camera, depth or ARKit data is used for advertising, marketing or data mining (5.1.2(vi)), and none is sold or shared for
 tracking: there is no code that does either.
@@ -411,5 +421,5 @@ there is no account to delete.
 | When server registration starts to use camera frames to line scans up, the consent words change and `KEYFRAME_CONSENT_COPY_VERSION` becomes 2 | Engineering | Before WP-15b slice 2 ships |
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
-| Whether assistant tools may send scan text to a hosted model or only a local one, what words say so, and whether a separate, revocable assistant token is needed (today every holder of a Place's viewer link can use the assist reads and the agent MCP server, and member tokens do not expire and none can be revoked) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
+| Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |

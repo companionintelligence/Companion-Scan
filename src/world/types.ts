@@ -1353,6 +1353,11 @@ export interface ScanManifest {
   status: ScanManifestStatus
 }
 
+/**
+ * One credential of a world. A world is made with one member per role, its share links, which never expire. An agent
+ * key is one more viewer member, with an `expiresAt` and a `label` saying which agent it was made for
+ * (server/world/world_members.ts). A revoked or expired member opens nothing (`activeMemberForToken`).
+ */
 export interface WorldMember {
   memberId: string
   role: MemberRole
@@ -1360,6 +1365,8 @@ export interface WorldMember {
   createdAt: string
   expiresAt?: string | null
   revokedAt?: string | null
+  /** What an agent key was made for, as the person who made it named it ("Claude Desktop"). Absent on share links. */
+  label?: string | null
 }
 
 /**

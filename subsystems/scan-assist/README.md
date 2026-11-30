@@ -73,7 +73,7 @@ To read a second Place, register a second server with its own id and token.
   or session files it under that Place. A capture session that a scan of another Place also names, or whose record names
   another Place, is not read: the review reports its stages and frames as unavailable. A session record usually names
   no Place, so a session that no other Place's scan names is taken as this one's.
-- **Any viewer of the Place.** The token is the ordinary viewer share link's. Once `SCAN_ASSIST=1` is set, anyone who
+- **Any viewer of the Place.** The token is the ordinary viewer share link's, or an agent key. Once `SCAN_ASSIST=1` is set, anyone who
   holds a viewer link of a Place can use these reads, including people it was shared with earlier, and can point their
   own model at them. An editor, and anyone on an install without strict world auth, can obtain that link.
 - **Reads create nothing.** The assist reads open files and write none. They never build a world, which an ordinary
@@ -83,8 +83,10 @@ To read a second Place, register a second server with its own id and token.
 - **The token is still a viewer token.** Whoever holds it can also read that Place's world, its frames and its export
   through the ordinary routes. On an install without strict world auth, anyone who can reach the server can already
   do far more with no token at all (README, Strict world authorisation); this server does not change that.
-- **Revoking it.** Member tokens do not expire, and no route revokes one today. Treat the viewer link you gave the
-  assistant as you would any share link.
+- **Revoking it.** Give the assistant an agent key of its own: a viewer member that expires, which an editor can make and
+  the owner can revoke (`POST /worlds/project-<id>/members`, then `.../members/<memberId>/revoke`; see
+  [Keys](../../docs/operations/AGENT_MCP.md#keys)). A revoked or expired key is refused at once. The owner can also
+  revoke the view-only link's token, which gives the Place a new view-only link.
 
 The tests are `tests/unit/server/assist_route.test.ts` and `tests/unit/server/capture_suggestions.test.ts` (in
 `npm run test:server`) and `test/mcp-server.test.mjs` here (`npm test`, after `npm ci` here and at the top).

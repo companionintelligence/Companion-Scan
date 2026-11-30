@@ -1,0 +1,146 @@
+/**
+ * A world's member tokens after it is made: agent keys, and revoking a member. main.ts's member routes call these inside
+ * `updateWorld`, so each change is one locked write of the world file; they live here because main.ts serves at import
+ * and a test cannot import it (tests/unit/server/agent_mcp_keys.test.ts).
+ *
+ * No new kind of token (ADR 0001). A world is made with one member per role, its share links (`createWorldMembers`,
+ * server/main.ts), which never expire. An **agent key** is one more viewer member with an `expiresAt`, made for one
+ * agent and labelled for it, so the owner can tell the keys apart and take one back without changing the view-only
+ * link everyone else holds. `activeMemberForToken` (./world_access.ts) already refuses a revoked or expired member, so
+ * every route, the agent MCP server and the scan assist reads among them, stops taking a key the moment it expires or is
+ * revoked.
+ *
+ * - **Who.** An editor may make an agent key, as an editor may already copy the view-only link, which never expires
+ *   (`GET /worlds/:slug/share`). Only the world's owner, by its owner token, revokes.
+ * - **What can be revoked.** Any member but an owner, whose token is the only way to revoke the others. Revoking a share
+ *   link's member replaces it with a new member of the same role in the same write, so the Place keeps one link per role
+ *   and the old link stops working.
+ * - **Share links** are each role's first member that never expires and is not revoked (`linkTokensByRole`): an agent key
+ *   is never handed out as a share link.
+ */
+import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
+
+/** How long an agent key lasts when the request does not say, and at most. */
+export const AGENT_KEY_DAYS_DEFAULT = 30
+export const AGENT_KEY_DAYS_MAX = 365
+/** Agent keys one world may have in force at once. */
+export const AGENT_KEYS_ACTIVE_MAX = 20
+/** Longest label kept on an agent key. */
+export const MEMBER_LABEL_MAX = 60
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Whether `member` is one of the world's share links: those never expire, and an agent key always does. */
+export function isLinkMember(member: WorldMember): boolean {
+  return !member.expiresAt
+}
+
+/** Neither revoked nor past its expiry. */
+export function isActiveMember(member: WorldMember, now = Date.now()): boolean {
+  if (member.revokedAt) return false
+  return !member.expiresAt || Date.parse(member.expiresAt) > now
+}
+
+/** The token of each role's share link: the first member of that role that never expires and is not revoked. */
+export function linkTokensByRole(world: Pick<WorldProject, 'members'>): Map<MemberRole, string> {
+  const byRole = new Map<MemberRole, string>()
+  for (const member of world.members) {
+    if (member.revokedAt || !isLinkMember(member) || byRole.has(member.role)) continue
+    byRole.set(member.role, member.token)
+  }
+  return byRole
+}
+
+/** A member as a route may show it: everything but the token. */
+export function memberRecord(member: WorldMember): Omit<WorldMember, 'token'> & { kind: 'link' | 'agent-key' } {
+  return {
+    memberId: member.memberId,
+    role: member.role,
+    createdAt: member.createdAt,
+    expiresAt: member.expiresAt ?? null,
+    revokedAt: member.revokedAt ?? null,
+    ...(member.label ? { label: member.label } : {}),
+    kind: isLinkMember(member) ? 'link' : 'agent-key',
+  }
+}
+
+export interface AgentKeyRequest {
+  days: number
+  label: string | null
+}
+
+/** A request to make an agent key: `{ days?, label? }`. Only a viewer key can be made, so a role, if sent, must be viewer. */
+export function parseAgentKeyRequest(body: unknown): { ok: true; value: AgentKeyRequest } | { ok: false; error: string } {
+  const record = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
+  if (record['role'] !== undefined && record['role'] !== 'viewer') {
+    return { ok: false, error: 'Only a viewer key can be made: an agent key reads and never writes.' }
+  }
+  const rawDays = record['days'] ?? AGENT_KEY_DAYS_DEFAULT
+  if (typeof rawDays !== 'number' || !Number.isInteger(rawDays) || rawDays < 1 || rawDays > AGENT_KEY_DAYS_MAX) {
+    return { ok: false, error: `days must be a whole number from 1 to ${AGENT_KEY_DAYS_MAX}.` }
+  }
+  const rawLabel = record['label']
+  if (rawLabel !== undefined && rawLabel !== null && typeof rawLabel !== 'string') return { ok: false, error: 'label must be text.' }
+  const label = typeof rawLabel === 'string' ? rawLabel.replace(/\s+/g, ' ').trim().slice(0, MEMBER_LABEL_MAX) : ''
+  return { ok: true, value: { days: rawDays, label: label || null } }
+}
+
+/** Makes an agent key in `world` (mutating it), or says why not. */
+export function mintAgentKey(
+  world: Pick<WorldProject, 'members'>,
+  request: AgentKeyRequest,
+  now = Date.now(),
+  uuid: () => string = () => crypto.randomUUID(),
+): { member: WorldMember } | { error: string } {
+  const active = world.members.filter((member) => !isLinkMember(member) && isActiveMember(member, now)).length
+  if (active >= AGENT_KEYS_ACTIVE_MAX) {
+    return { error: `This Place already has ${AGENT_KEYS_ACTIVE_MAX} agent keys in force: the owner can revoke one first.` }
+  }
+  const member: WorldMember = {
+    memberId: `viewer-${uuid()}`,
+    role: 'viewer',
+    // The shape every member token has, which the scan assist redaction cuts wherever it appears.
+    token: `viewer-${uuid()}`,
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + request.days * DAY_MS).toISOString(),
+    ...(request.label ? { label: request.label } : {}),
+  }
+  world.members.push(member)
+  return { member }
+}
+
+export type RevokeResult =
+  | { status: 'revoked'; member: WorldMember; replacement?: WorldMember }
+  | { status: 'already-revoked'; member: WorldMember; replacement?: undefined }
+  | { status: 'not-found' }
+  | { status: 'owner' }
+
+/**
+ * Revokes the member `memberId` of `world` (mutating it). An owner cannot be revoked. A share link's member is replaced
+ * by a new one of its role. Revoking a member twice changes nothing.
+ */
+export function revokeMember(
+  world: Pick<WorldProject, 'members'>,
+  memberId: string,
+  now = Date.now(),
+  uuid: () => string = () => crypto.randomUUID(),
+): RevokeResult {
+  const member = world.members.find((m) => m.memberId === memberId)
+  if (!member) return { status: 'not-found' }
+  if (member.role === 'owner') return { status: 'owner' }
+  if (member.revokedAt) return { status: 'already-revoked', member }
+  const at = new Date(now).toISOString()
+  member.revokedAt = at
+  if (!isLinkMember(member)) return { status: 'revoked', member }
+  // Still a link of this role in force (an older world may hold two): nothing to replace.
+  if (linkTokensByRole(world).has(member.role)) return { status: 'revoked', member }
+  const replacement: WorldMember = {
+    memberId: `${member.role}-${uuid()}`,
+    role: member.role,
+    token: `${member.role}-${uuid()}`,
+    createdAt: at,
+    expiresAt: null,
+  }
+  world.members.push(replacement)
+  return { status: 'revoked', member, replacement }
+}
