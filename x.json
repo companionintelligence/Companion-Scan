@@ -1,0 +1,10 @@
+{
+  "mode": "typescript",
+  "spec": {
+    "dir": "spec",
+    "exclude": ["quint", "lemmascript", "lib", "node_modules", "dafny", "vibelang"],
+    "owners": {
+      "scan": "subsystems/osmo-ble"
+    }
+  }
+}
