@@ -15,13 +15,15 @@
 import { withWorldLock } from './world/world_lock.ts'
 import * as fs from 'node:fs/promises'
 import { isNotFound } from './fs_util.ts'
+import type { KeyframeDepth } from '../src/world/types.ts'
 
 /** A session may hold this many bytes of keyframes when KEYFRAME_SESSION_MAX_BYTES is unset: 2 GiB. */
 export const KEYFRAME_SESSION_DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
 
 /**
  * The name of a keyframe file the server writes into a session: `kf-NNNNN.jpg` (POST /sessions/:id/keyframes). The
- * keyframe routes and the thing-interactive-asset job (server/physag3d/physag3d.ts) accept no other name.
+ * thing-interactive-asset job (server/physag3d/physag3d.ts) accepts no other name. The keyframe routes also take the
+ * depth map beside a frame, `kf-NNNNN.sensor-depth.png` (KEYFRAME_DEPTH_FILE_RE, server/keyframe_depth.ts).
  */
 export const KEYFRAME_FILE_RE = /^kf-\d{5}\.jpg$/
 
@@ -96,8 +98,13 @@ export interface KeyframeWrite {
   meta: Record<string, unknown>
   /** The session's byte budget. */
   maxBytes: number
-  /** Matches the file names in the session that are keyframe files. */
+  /** Matches the file names in the session that count against the budget: the frames, and their depth maps. */
   fileName: RegExp
+  /**
+   * The depth map that came with the frame, already checked (server/keyframe_depth.ts): its file name, its bytes and
+   * the record its keyframes.jsonl line carries as `depth`.
+   */
+  depth?: { name: string; bytes: Uint8Array; record: Omit<KeyframeDepth, 'file' | 'bytes'> }
 }
 
 /**
@@ -121,13 +128,26 @@ export function queueKeyframeWrite<T>(sessionDir: string, critical: () => Promis
 export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise<'written' | 'over-budget'> {
   return queueKeyframeWrite(sessionDir, async () => {
     const sizes = await keyframeSizesIn(sessionDir, frame.fileName)
-    if (overKeyframeBudget(sizes, frame.name, frame.bytes.byteLength, frame.maxBytes)) return 'over-budget'
+    // The frame and its depth map are one write: both count, and a depth map a retry replaces counts once, like the frame.
+    const depth = frame.depth
+    const counted = depth ? new Map([...sizes].filter(([file]) => file !== depth.name)) : sizes
+    const incoming = frame.bytes.byteLength + (depth?.bytes.byteLength ?? 0)
+    if (overKeyframeBudget(counted, frame.name, incoming, frame.maxBytes)) return 'over-budget'
+    // The depth map lands before the frame and its line, so a reader that finds the line finds the file it names.
+    if (depth) await fs.writeFile(`${sessionDir}/${depth.name}`, depth.bytes)
     await fs.writeFile(`${sessionDir}/${frame.name}`, frame.bytes)
     // A repeated index (a retry) overwrites its frame. It adds no second line when the first one is
     // recorded, because finalize counts the lines of keyframes.jsonl.
     const repeated = sizes.has(frame.name)
     if (!repeated || !(await keyframeRecorded(`${sessionDir}/keyframes.jsonl`, frame.name))) {
-      await fs.appendFile(`${sessionDir}/keyframes.jsonl`, JSON.stringify({ ...frame.meta, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() }) + '\n')
+      const line = {
+        ...frame.meta,
+        ...(depth ? { depth: { ...depth.record, file: depth.name, bytes: depth.bytes.byteLength } } : {}),
+        file: frame.name,
+        bytes: frame.bytes.byteLength,
+        receivedAt: Date.now(),
+      }
+      await fs.appendFile(`${sessionDir}/keyframes.jsonl`, JSON.stringify(line) + '\n')
     }
     return 'written'
   })
