@@ -203,7 +203,9 @@ tagging only Tag stays, reading **Cancel**.
 | While you scan | **Auto** and **Stream** (camera frames), each saying On or Off; **Person** (4D clip); **Gimbal** when paired |
 | Your scan | **History** (§7), **3D** viewer, **Export** (opens the scan sheet's Export tab, §6), **Switch** AR runtime |
 
-Auto-capture is on when a scan starts unless the person turned it off (`tests/mock-native-ar.spec.ts`). While it is on,
+Auto-capture is on when a scan starts unless the person turned it off (`tests/mock-native-ar.spec.ts`). It takes a
+photo once the phone has moved 35 cm or turned 35° since the last one, so turning on the spot counts
+(`tests/unit/node/wp-09b-auto-capture-hold.test.ts`), and while one is still being identified it waits. While it is on,
 photos stay on the phone and the scan is uploaded once, by Stop.
 
 **Stop** asks first, in a bottom sheet that says how many photos and objects the scan holds and whether camera frames
