@@ -293,13 +293,14 @@ test('the rules keep the camera tappable around the banner, and a hidden banner 
   assert.doesNotMatch(REANCHOR_CSS, /inset: 0|top: 0;[^}]*bottom: 0/, 'it is not a full-screen layer, which would swallow every tap on the camera')
 })
 
-test('on a phone the banner stops short of the action rail on the right, and above the capture button', () => {
-  const phone = /@media \(max-width: 520px\) \{\s*#reanchor-banner \{([^}]*)\}/.exec(REANCHOR_CSS)
-  assert.ok(phone, 'a rule for narrow screens')
-  assert.match(phone![1]!, /right: calc\(max\(16px, env\(safe-area-inset-right\)\) \+ 62px\)/, 'the rail is 48 px wide with a 14 px gutter (index.html #scanner-action-rail)')
-  // The capture button is 78 px tall and 38 px up from the bottom, so it ends 116 px up: the banner starts above that.
+test('the banner and Check drift stay above the capture bar, and no rail narrows the banner on a phone', () => {
+  assert.doesNotMatch(REANCHOR_CSS, /\+ 62px/, 'nothing runs down the right edge to stop short of')
+  // The capture bar's shutter is 74 px tall and 14 px up from the bottom, so the bar ends 88 px up.
+  const barTop = 14 + 74
   const bottom = /#reanchor-banner \{[^}]*bottom: calc\(max\(18px, env\(safe-area-inset-bottom\)\) \+ (\d+)px\)/.exec(REANCHOR_CSS)
-  assert.ok(bottom && Number(bottom[1]) + 18 > 38 + 78, `the banner's lower edge is ${Number(bottom?.[1]) + 18} px up and the capture button's upper edge 116`)
+  assert.ok(bottom && Number(bottom[1]) + 18 > barTop, `the banner's lower edge is ${Number(bottom?.[1]) + 18} px up and the bar's upper edge ${barTop}`)
+  const check = new RegExp(`#${CHECK_BUTTON_ID} \\{[^}]*bottom: calc\\((\\d+)px \\+ env\\(safe-area-inset-bottom\\)\\)`).exec(REANCHOR_CSS)
+  assert.ok(check && Number(check[1]) > barTop, 'Check drift starts above the bar, so it covers none of its buttons')
 })
 
 test('the banner sits below the calibration overlay, so the two never fight for the same place on the screen', () => {

@@ -8,6 +8,7 @@
  */
 import { test, expect } from '@playwright/test'
 import { startArScan } from './support/start-scan'
+import { openScanSheet } from './support/scan-sheet'
 
 test('the gimbal link stays hidden for visitors', async ({ page }) => {
   await page.goto('/?mock=xr8')
@@ -49,13 +50,13 @@ test('a blank new-place save explains itself under the Save button', async ({ pa
   await expect(page.locator('#place-new-status')).toHaveText(/Enter a project name|Could not save this place/)
 })
 
-test('the side panel takes the taps in its own top corner, not the help button beneath it', async ({ page }) => {
+test('the scan sheet takes the taps in its own top corner, not what is beneath it', async ({ page }) => {
   await startArScan(page, { waitForPoints: false })
   await page.click('#panel-toggle')
   const panel = page.locator('#side-panel')
   await expect(panel).toHaveClass(/open/, { timeout: 10_000 })
-  // The panel slides in over 0.3s. Measure only once it has landed on screen.
-  await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().right <= window.innerWidth + 0.5)).toBe(true)
+  // The sheet slides up over 0.3s. Measure only once it has landed.
+  await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight + 0.5)).toBe(true)
   const ownCorner = await panel.evaluate((el) => {
     const box = el.getBoundingClientRect()
     return Boolean(document.elementFromPoint(box.right - 24, box.top + 24)?.closest('#side-panel'))
@@ -76,7 +77,14 @@ test('the panel controls meet the 44px target floor', async ({ page }) => {
   await startArScan(page, { waitForPoints: false })
   await page.click('#panel-toggle')
   await expect(page.locator('#side-panel')).toHaveClass(/open/, { timeout: 10_000 })
-  for (const selector of ['.ci-icon-btn--sm[aria-label="Close panel"]', '#panel-export-summary-btn', '.ci-toolbar-pill']) {
+  const byTab = [
+    ['objects', '.ci-icon-btn--sm[aria-label="Close panel"]'],
+    ['objects', '.panel-tab'],
+    ['save', '#panel-export-summary-btn'],
+    ['settings', '#panel-footer .ci-toolbar-pill'],
+  ] as const
+  for (const [tab, selector] of byTab) {
+    await openScanSheet(page, tab)
     const heights = await page.locator(selector).evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))
     expect(heights.length, selector).toBeGreaterThan(0)
     for (const h of heights) expect(h, selector).toBeGreaterThanOrEqual(44)
@@ -85,8 +93,7 @@ test('the panel controls meet the 44px target floor', async ({ page }) => {
 
 test('a disabled export says why, and its button points at the reason', async ({ page }) => {
   await startArScan(page, { waitForPoints: false })
-  await page.click('#panel-toggle')
-  await expect(page.locator('#side-panel')).toHaveClass(/open/, { timeout: 10_000 })
+  await openScanSheet(page, 'save')
   await expect(page.locator('#panel-export-hint')).toBeVisible()
   await expect(page.locator('#panel-export-glb-btn')).toHaveAttribute('aria-describedby', 'panel-export-hint')
 })

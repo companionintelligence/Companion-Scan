@@ -139,7 +139,7 @@ async function settleCapture(ports: ScanHostPorts, timing: ScanHostTiming): Prom
 export type ScanHost = Pick<ReanchorHost, 'beginScan' | 'calibrate'> & {
   /**
    * Save the scan. `captureWaitMs` is how long to wait for a capture still being analysed; the flow's own limit when
-   * left out. "Save and end scan" waits longer, since the page is about to be left and the capture's objects with it.
+   * left out. Stop waits only a few seconds: a slow model can take half a minute, and the walk matters more.
    */
   finishScan(captureWaitMs?: number): Promise<FinishOutcome>
 }

@@ -218,8 +218,20 @@ export const KEYFRAME_CONSENT_KEY = 'companion-scan-keyframe-consent'
 export const KEYFRAME_SESSIONS_KEY = 'companion-scan-keyframe-sessions'
 
 /**
- * localStorage key: when "Save and end scan" last ended a scan on this device, in epoch milliseconds. A reload or the
+ * localStorage key: when Stop last ended a scan on this device, in epoch milliseconds. A reload or the
  * next start resumes only a scan that began after it, so an ended scan is not carried into the next walk. The ended
  * scan stays in the history. Removing the key only brings back the old resume behaviour.
  */
 export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
+
+/**
+ * localStorage key: whether auto-capture takes photos by itself while scanning, `'on'` or `'off'`. Absent means on.
+ * Written when the person toggles Auto.
+ */
+export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
+
+/**
+ * sessionStorage key: what the last Stop saved (counts of photos, objects and frames, and where it went), carried over
+ * the reload so the start screen can say it once. Read and removed on the next start.
+ */
+export const LAST_SAVED_SCAN_KEY = 'companion-scan-last-saved'

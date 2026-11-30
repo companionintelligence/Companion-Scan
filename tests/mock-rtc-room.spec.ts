@@ -20,6 +20,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { startArScan } from './support/start-scan'
+import { openScanSheet } from './support/scan-sheet'
 
 /** Open a signalling socket as the viewer and report the first message. */
 async function firstSignallingMessage(page: Page, room: string, timeoutMs = 15_000): Promise<string> {
@@ -42,8 +43,7 @@ async function firstSignallingMessage(page: Page, room: string, timeoutMs = 15_0
 /** Start a scan in `room` and begin broadcasting from it. */
 async function startBroadcasting(page: Page, room: string): Promise<void> {
   await startArScan(page, { url: `/?mock=xr8&world=${encodeURIComponent(room)}` })
-  await page.click('#panel-toggle')
-  await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
+  await openScanSheet(page, 'save')
   await page.click('#panel-stream-btn')
 }
 

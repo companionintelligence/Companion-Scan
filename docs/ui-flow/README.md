@@ -38,22 +38,21 @@ the history drawer — is the app's own behaviour against the live dev server.
 | --- | --- |
 | `01-ftue-step-1.png` | FTUE step 1 of 2 — "Allow camera & motion" |
 | `01-ftue-step-2.png` | FTUE step 2 of 2 — "Walk slowly"; the button reads "Get Started" here |
-| `02-start-screen.png` | Start screen, ready state — the one recommended method, "Other ways", and the Place Scan Editor |
-| `02b-start-screen-other-ways.png` | The same screen with "Other ways" open — the methods that were ranked and not chosen |
-| `03-place-picker.png` | Place sheet as a Scan tap opens it (location card, two nav rows, Areas, Skip for now) |
+| `02-start-screen.png` | Start screen, ready state — every method, the recommended one first, and the Place Scan Editor |
+| `03-place-picker.png` | Place sheet as a Scan tap opens it (location card, two nav rows, Areas, "Continue without a place") |
 | `04-place-picker-nearby-empty.png` | "Places nearby" popup with no GPS fix — the empty state, and the "Show all N saved places" escape hatch |
 | `05-place-picker-all-places.png` | The same popup after tapping Show all |
 | `06-place-picker-selected.png` | Sheet with a place chosen — "Selected project" row filled, Continue button appears |
 | `07-place-picker-areas.png` | Areas section expanded, with the "Add an area" form |
 | `08-place-new-form-viewport.png` | **Create New Place Project**, as the phone shows it. Not scrolled, not cropped |
 | `09-place-new-form-full.png` | The same form's panel captured as an element, so the whole box is in one image |
-| `10-scanning-hud-initialising.png` | HUD before tracking locks — "Move camera to initialise tracking…", 0 pts |
-| `11-scanning-hud-tracking.png` | HUD tracking — point count, SPARSE verdict chip, coverage bar, "2 areas missing" |
+| `10-scanning-hud-initialising.png` | HUD before tracking locks — "Move the camera to start tracking…", over the capture bar |
+| `11-scanning-hud-tracking.png` | HUD tracking — SPARSE verdict chip, coverage bar, "2 areas missing" |
 | `12-quality-guidance.png` | The coverage/quality overlay cropped out of the HUD, legible at 1:1 |
 | `13-capture-dialog.png` | The "Latest scan" dialog that auto-opens on a resolved capture |
-| `14-detections-panel-empty.png` | Side panel with no objects — "No objects yet", export actions disabled |
-| `15-detections-panel.png` | Side panel populated (stubbed `/infer`) — object cards, Export GLB, server-processing actions |
-| `16-history-drawer.png` | Session history drawer |
+| `14-detections-panel-empty.png` | Scan sheet, Objects tab, with no objects — "No objects yet" |
+| `15-detections-panel.png` | Scan sheet, Objects tab, populated (stubbed `/infer`) |
+| `16-history-drawer.png` | History sheet, "Past scans" |
 | `17-export-succeeded.png` | Export → **"Exported"**, and the "View in 3D" link revealed |
 | `18-export-server-rejected.png` | Export → **"Saved on device"** (server returned 500) |
 | `19-export-queued-offline.png` | Export → **"Saved — will sync"** (service worker queued it) |
@@ -97,11 +96,6 @@ the viewport is precisely what a keyboard does to it.
   and 5 were the same screen photographed three more times. The spec now steps
   the real Next button and stops when it says "Get Started", and
   `measurements.json` records the count it found.
-- **The scanner action rail overlaps the side panel.** In `15`, `17`–`20` the
-  right-hand icon column (display, brightness, layers, upload, camera, person,
-  history) sits on top of the panel's footer buttons rather than being pushed
-  aside or hidden — the layers badge lands on "Scene Description", the camera
-  icon on "Clear session".
 - **No GPS fix in a headless browser**, so `04` shows the Place sheet's
   no-fix path. That is not an artefact of testing: it is what a user gets
   indoors, and it is the state where "Suggested Places Nearby" is empty and the

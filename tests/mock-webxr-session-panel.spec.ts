@@ -9,6 +9,7 @@
  * Run: npx playwright test --project=chromium-mock mock-webxr-session-panel
  */
 import { test, expect, type Page } from '@playwright/test'
+import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
 import { dismissPlacePicker } from './support/start-scan'
 
 type Vec3 = { x: number; y: number; z: number }
@@ -63,6 +64,8 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
   test.setTimeout(90_000)
 
   test('the panel shows, and a trigger or a pinch on its buttons presses the scanner\'s own controls', async ({ page }) => {
+    // Auto-capture off: a photo it was taking would hold Capture busy, and the panel presses no busy button.
+    await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
     await page.goto('/?ar=webxr&mock=webxr')
     await expect.poll(() => page.evaluate(() => !!(window as never as { __iwerDevice?: unknown }).__iwerDevice), {
       timeout: 15_000,

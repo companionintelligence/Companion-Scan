@@ -20,6 +20,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import { startArScan } from './support/start-scan'
 import { requireUsableInferenceEngine } from './support/inference-engine'
+import { openScanSheet } from './support/scan-sheet'
 
 test.use({
   // No service worker for this spec. Since the cert flag landed (#95) the
@@ -57,8 +58,7 @@ async function scanThenOpenPanel(page: Page, confirmLowQuality = true): Promise<
     .poll(async () => Number(await page.locator('#panel-toggle').getAttribute('data-count') ?? '0'),
       { timeout: 45_000 })
     .toBeGreaterThan(0)
-  await page.click('#panel-toggle')
-  await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
+  await openScanSheet(page, 'save')
 }
 
 /** Click Export and return the label the button settles on. */

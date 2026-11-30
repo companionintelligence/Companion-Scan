@@ -8,6 +8,8 @@ import { mergeDetections, type WorldDetection } from '../src/spatial/resolver'
 import { normalizeDetections, parseDetections } from '../server/prompt.ts'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { LIVE_PREVIEW_OFF, livePreviewOpen } from './support/live-preview'
+import { openScanMore } from './support/scan-more'
+import { openScanSheet } from './support/scan-sheet'
 
 /**
  * Complete a pre-#128 detection fixture into a valid `WorldDetection`.
@@ -1024,7 +1026,7 @@ test.describe('Tier 3: Cross-Feature Combinations', () => {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.evaluate(() => document.getElementById('start-screen')?.remove())
 
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'settings')
     await page.waitForTimeout(300)
 
     const webgpuBtn = page.locator('[data-mode="webgpu"]')
@@ -1214,6 +1216,7 @@ test.describe('Tier 4: Real-World Application Scenarios', () => {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.evaluate(() => document.getElementById('start-screen')?.remove())
 
+    await openScanMore(page)
     await page.locator('#history-btn').click()
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
 

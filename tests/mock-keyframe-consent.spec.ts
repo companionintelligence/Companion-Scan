@@ -17,7 +17,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import { KEYFRAME_CONSENT_KEY } from '../src/shared/storage-keys'
 import { KEYFRAME_CONSENT_COPY, KEYFRAME_CONSENT_COPY_VERSION } from '../src/capture/keyframe-consent'
+import { openScanMore } from './support/scan-more'
 import { startArScan } from './support/start-scan'
+import { openScanSheet } from './support/scan-sheet'
 
 test.use({
   viewport: { width: 393, height: 852 },
@@ -52,6 +54,8 @@ test.describe('sending camera frames', () => {
     const requests = watchSessionRequests(page)
     await startArScan(page)
 
+    await openScanMore(page)
+
     await page.click('#stream-btn')
     const dialog = page.locator('dialog.cs-dialog')
     await expect(dialog).toBeVisible()
@@ -71,6 +75,8 @@ test.describe('sending camera frames', () => {
     const requests = watchSessionRequests(page)
     await startArScan(page)
 
+    await openScanMore(page)
+
     await page.click('#stream-btn')
     await page.click('#keyframe-consent-allow')
     await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
@@ -79,7 +85,7 @@ test.describe('sending camera frames', () => {
     expect((await storedConsent(page))?.server, 'the yes names the Scan server it was given for').toBe(new URL(page.url()).origin)
 
     // The side panel's row says the same, and the switch is on.
-    await page.click('#panel-toggle')
+    await openScanSheet(page, 'settings')
     await expect(page.locator('#keyframe-consent-switch')).toHaveAttribute('aria-checked', 'true')
     await expect(page.locator('#keyframe-consent-line')).toHaveText(KEYFRAME_CONSENT_COPY.line)
   })
@@ -87,11 +93,12 @@ test.describe('sending camera frames', () => {
   test('turning the switch off in the side panel stops sending at once and says what became of what was sent', async ({ page }) => {
     const requests = watchSessionRequests(page)
     await startArScan(page)
+    await openScanMore(page)
     await page.click('#stream-btn')
     await page.click('#keyframe-consent-allow')
     await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
 
-    await page.click('#panel-toggle')
+    await openScanSheet(page, 'settings')
     const toggle = page.locator('#keyframe-consent-switch')
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
@@ -119,7 +126,7 @@ test.describe('sending camera frames', () => {
     // startArScan skips the Place picker, so this scan is in no Place: a yes on record is enough.
     await expect.poll(() => requests.opened(), { timeout: 15_000 }).toBe(1)
     await expect(page.locator('#stream-btn')).toHaveClass(/active/)
-    await page.click('#panel-toggle')
+    await openScanSheet(page, 'settings')
     await expect(page.locator('#keyframe-consent-switch')).toHaveAttribute('aria-checked', 'true')
   })
 })

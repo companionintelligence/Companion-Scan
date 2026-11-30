@@ -56,10 +56,10 @@ test('source shape: MAIN5-5: both accessible names for the runtime switch contai
   )
 })
 
-test('source shape: MAIN5-6: the finish-scan comments say Details, not Menu', () => {
+test('source shape: MAIN5-6: the finish-scan comments say Export, not Menu or Details', () => {
   const main = read('src/main.ts')
-  assert.doesNotMatch(main, /Menu button opens side panel/)
-  assert.doesNotMatch(main, /finish-scan-btn\/"Menu"/)
-  assert.match(main, /Details button opens side panel/)
-  assert.match(main, /finish-scan-btn\/"Details"/)
+  assert.doesNotMatch(main, /(Menu|Details) button opens side panel/)
+  assert.doesNotMatch(main, /finish-scan-btn\/"(Menu|Details)"/)
+  assert.match(main, /More → Export opens the side panel/)
+  assert.match(main, /finish-scan-btn\/"Export"/)
 })
