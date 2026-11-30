@@ -36,9 +36,15 @@ test('every place that rewrites a scan sidecar goes through it', () => {
 })
 
 test('a merge takes the frames\' photos before it removes the merged Place\'s folder, and a refused merge removes nothing', () => {
-  const merge = main.slice(main.indexOf("const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mismatch?: FrameMismatchBody }>"))
+  const start = main.indexOf('const merged = await mutateProjects<{ target: ProjectRecord | null;')
+  assert.ok(start > 0, 'server/main.ts has the merge\'s registry step')
+  const merge = main.slice(start)
   const frames = merge.indexOf('placeMoves.mergeFrames(')
   const refused = merge.indexOf('if (mismatch) return')
   const removal = merge.indexOf('removePlaceMedia(PROJECT_MEDIA_DIR, sourceProjectId)')
   assert.ok(frames > 0 && refused > frames && removal > refused, 'mergeFrames (which copies the photos), then the refusal, then the removal')
+  // The merged-away Place's visual maps (ADR 0018, wave 22 ticket 0004) are released from the worker after a refusal could
+  // still keep everything, and before its folder goes with their files.
+  const maps = merge.indexOf('releaseVpsMapsOfPlace(vpsMapDeletion, source)')
+  assert.ok(maps > refused && removal > maps, 'the refusal, then the maps released, then the removal')
 })
