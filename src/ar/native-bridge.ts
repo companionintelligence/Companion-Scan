@@ -34,7 +34,7 @@ export interface NativeARCapabilities {
    * and the page's choice of runtime does not read it.
    */
   installable?: boolean
-  /** True when the native layer sends `planes` events (the Android plugin: ARCore's planes). Absent on iOS, which sends none. */
+  /** True when the native layer sends `planes` events (ARCore's planes on Android, ARKit's on iOS). */
   planes?: boolean
   /**
    * True when captureFrame() resizes and encodes to the `maxLongEdge` and `jpegQuality` it is given, and says the
@@ -209,12 +209,15 @@ export interface NativePlane {
   rotation: number[]
   /** The outline (Plane.getPolygon()), flat as x, z, x, z, ... in the plane's local x, z, metres. */
   polygon: number[]
+  /** What the runtime says the surface is: ARKit's classification (floor, wall, ceiling, table, door, window), when it has one. */
+  semantic?: string
 }
 
 /**
- * The planes ARCore tracks now (tracked and not merged into another), sent at most once a second and only when one changed.
+ * The planes ARCore or ARKit tracks now (tracked and not merged into another), sent at most once a second and only when one changed.
  * A plane that stops being tracked is left out without a word; one that another plane took over is named in `subsumed`,
- * once, so the page can drop it: its area is the other plane's now. Android only (`capabilities().planes`).
+ * once, so the page can drop it: its area is the other plane's now (`capabilities().planes`). ARKit's planes use the same
+ * type names, from their alignment.
  */
 export interface NativePlanesEvent {
   /** Seconds on the native layer's monotonic clock, as the pose events'. */
@@ -296,7 +299,7 @@ export interface ScanARPlugin {
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'tracking', listener: (e: NativeTrackingEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'error', listener: (e: NativeErrorEvent) => void): Promise<NativeListenerHandle>
-  /** ARCore's planes. Android only: listened to when `capabilities().planes` says the plugin sends them. */
+  /** ARCore's or ARKit's planes, listened to when `capabilities().planes` says the plugin sends them. */
   addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>
   /** The geo view closed, by its Close button or by closeGeoView. iOS only, like openGeoView. */
   addListener(event: 'geoViewClosed', listener: () => void): Promise<NativeListenerHandle>
