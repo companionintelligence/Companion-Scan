@@ -8,6 +8,9 @@
  * browser fetches `?versions=0` and that must stay free of network calls. No
  * token value ever reaches the report.
  *
+ * Wave 22 ticket 0001 added the VPS worker's row (`vps-worker`, VPS_WORKER_URL). It takes no token, so its health
+ * request carries no Authorization header, and its detail names stub mode or the GPU, and the SuperPoint licence.
+ *
  * Run: node --test tests/unit/server/wp-runners-capabilities.test.ts
  */
 import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
@@ -18,6 +21,7 @@ import {
   serviceOrigin,
   type ToolCapability,
 } from '../../../server/capabilities.ts'
+import { VPS_WORKER_PIN, VPS_WORKER_REMEDIATION } from '../../../server/vps/vps_worker.ts'
 import { test } from 'node:test'
 
 function probe(env: Record<string, string>, opts: Partial<CapabilityProbeOptions> = {}) {
@@ -145,6 +149,90 @@ test('capabilities: INFERENCE_MODE=onnx is found when its model directory exists
     _isDir: (p) => Promise.resolve(p === '/models/onnx/'),
   })
   assertEquals(row(present, 'inference-engine').found, true)
+})
+
+/** A VPS worker's `/health` answer at the pin. */
+function workerHealth(stub: boolean) {
+  return {
+    status: 'ok',
+    service: 'vps-worker',
+    stub,
+    upstream: { ...VPS_WORKER_PIN.upstream },
+    patches: [...VPS_WORKER_PIN.patches],
+    profiles: [{ features: 'superpoint_aachen', matcher: 'superpoint+lightglue', retrieval: 'netvlad' }],
+    licence: { superpoint: 'non-commercial-research' },
+    localizer: { ready: true, loadedMaps: 0, maxLoadedMaps: 3 },
+    gpu: stub ? { cuda: false, name: null } : { cuda: true, name: 'NVIDIA GeForce RTX 4080 Laptop GPU' },
+  }
+}
+
+test('capabilities: with VPS_WORKER_URL unset, the vps-worker row is not found and has the remediation', async () => {
+  const report = await probe({})
+  const row = report.tools.find((t) => t.id === 'vps-worker')
+  assert(row, 'no vps-worker row')
+  assertEquals([row.kind, row.found, row.envVar, row.path], ['service', false, 'VPS_WORKER_URL', undefined])
+  assertEquals(row.remediation, VPS_WORKER_REMEDIATION)
+  assertEquals(row.searched, ['env:VPS_WORKER_URL'])
+})
+
+test('capabilities: a VPS_WORKER_URL that is not http(s), or holds a user name or password, is refused, and the row says why', async () => {
+  const bare = row(await probe({ VPS_WORKER_URL: 'vps-worker:9050' }), 'vps-worker')
+  assertEquals(bare.found, false)
+  assertStringIncludes(bare.remediation ?? '', 'http(s)')
+  assertStringIncludes(bare.remediation ?? '', VPS_WORKER_REMEDIATION)
+  const report = await probe({ VPS_WORKER_URL: 'http://user:the-password@vps-worker:9050' })
+  const credentialed = row(report, 'vps-worker')
+  assertEquals(credentialed.found, false)
+  assertStringIncludes(credentialed.remediation ?? '', 'user name or password')
+  const text = JSON.stringify(report) + formatCapabilityReport(report)
+  for (const secret of ['the-password', 'user:', 'user@']) assertFalse(text.includes(secret), secret)
+})
+
+test('capabilities: versions off asks the VPS worker nothing, and the row prints an origin only', async () => {
+  let fetched = 0
+  const report = await probe(
+    { VPS_WORKER_URL: 'http://vps-worker:9050/base/' },
+    { _fetch: () => { fetched++; return Promise.reject(new Error('no network in this test')) } },
+  )
+  assertEquals(fetched, 0)
+  const worker = row(report, 'vps-worker')
+  assertEquals([worker.found, worker.path, worker.via, worker.reachable], [true, 'http://vps-worker:9050', 'env', undefined])
+  assertFalse(JSON.stringify(report).includes('/base'))
+})
+
+test('capabilities: with versions on, the VPS worker is asked <url>/health with no Authorization header, and names stub mode or the GPU, and the licence', async () => {
+  for (const stub of [true, false]) {
+    const seen: Array<{ url: string; auth: string | null }> = []
+    const report = await probe(
+      { VPS_WORKER_URL: 'http://vps-worker:9050/', FDANYONE_TOKEN: 'not-for-the-worker' },
+      {
+        versions: true,
+        _fetch: (input, init) => {
+          seen.push({ url: String(input), auth: new Headers(init?.headers).get('authorization') })
+          return Promise.resolve(Response.json(workerHealth(stub)))
+        },
+      },
+    )
+    const asked = seen.filter((s) => s.url.startsWith('http://vps-worker:9050'))
+    assertEquals(asked, [{ url: 'http://vps-worker:9050/health', auth: null }])
+    const worker = row(report, 'vps-worker')
+    assertEquals([worker.found, worker.reachable], [true, true])
+    assertStringIncludes(worker.detail ?? '', stub ? 'stub mode' : 'NVIDIA GeForce RTX 4080 Laptop GPU')
+    assertStringIncludes(worker.detail ?? '', 'non-commercial-research')
+  }
+})
+
+test('capabilities: a VPS worker that answers 500 is configured and unreachable; one at another pin says so', async () => {
+  const down = await probe({ VPS_WORKER_URL: 'http://vps-worker:9050' }, {
+    versions: true,
+    _fetch: () => Promise.resolve(new Response('down', { status: 500 })),
+  })
+  assertEquals([row(down, 'vps-worker').found, row(down, 'vps-worker').reachable, row(down, 'vps-worker').detail], [true, false, 'answered HTTP 500'])
+  const other = await probe({ VPS_WORKER_URL: 'http://vps-worker:9050' }, {
+    versions: true,
+    _fetch: () => Promise.resolve(Response.json({ ...workerHealth(false), patches: ['inliers'] })),
+  })
+  assertStringIncludes(row(other, 'vps-worker').detail ?? '', 'not the pinned one')
 })
 
 test('serviceOrigin: only http(s) URLs have an origin', () => {

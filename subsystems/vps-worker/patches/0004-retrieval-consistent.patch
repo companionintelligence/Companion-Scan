@@ -1,0 +1,74 @@
+Companion Scan patch retrieval-consistent (4 of 5), against OpenArCloud/openvps@dd8df87d756e1417a66d4ea76c19c18cb02d8812.
+Applied by subsystems/vps-worker/scripts/prepare.mjs in pin.json order. ADR 0018 decision 7; wave 22 ticket 0001.
+
+A build whose config names a retrieval conf writes global_features.h5 whatever its pairs strategy
+(upstream wrote it only for from_retrieval). It is written after the model, for the build's own
+image list, so a from_poses build reports its stages in the order features, pairs, matches, model,
+retrieval. MapLocalizer's load_map turns retrieval off for a map without the file instead of
+failing at its first query, and localize no longer deletes a variable that exists only when
+retrieval is on (upstream raised UnboundLocalError on every query of a map with retrieval off).
+
+Upstream files: mapbuilder/scripts_mapping/hloc_build_map.py (after the hloc_build_model step),
+maplocalizer/server/hloc_localizer.py (load_map, localize).
+
+diff --git a/mapbuilder/scripts_mapping/hloc_build_map.py b/mapbuilder/scripts_mapping/hloc_build_map.py
+index 8983723..5beeef7 100644
+--- a/mapbuilder/scripts_mapping/hloc_build_map.py
++++ b/mapbuilder/scripts_mapping/hloc_build_map.py
+@@ -165,6 +165,15 @@ def hloc_build_map(config):
+                 camera_mode=CameraMode.SINGLE
+             )
+ 
++        # Companion Scan patch ``retrieval-consistent``: a config that names a retrieval conf gets
++        # global_features.h5 whatever its pairs strategy, so MapLocalizer's retrieval has its index.
++        # For from_retrieval the pairs step already wrote it, and every image is skipped here.
++        cfg = config['hloc_reconstruction']
++        if program_includes('hloc_extract_features') and cfg.get('retrieval_conf') is not None:
++            print("Extracting global features with retrieval configuration " + cfg['retrieval_conf'])
++            retrieval_conf = extract_features.confs[cfg['retrieval_conf']]
++            extract_features.main(retrieval_conf, images_path, image_list=image_names, feature_path=global_features_path)
++
+ 
+         print("ALL DONE.")
+         return True
+diff --git a/maplocalizer/server/hloc_localizer.py b/maplocalizer/server/hloc_localizer.py
+index 15f8380..9c890d6 100644
+--- a/maplocalizer/server/hloc_localizer.py
++++ b/maplocalizer/server/hloc_localizer.py
+@@ -299,6 +299,13 @@ class HlocLocalizer(BaseLocalizer):
+         else:
+             self.retrieval_conf = None
+ 
++        # Companion Scan patch ``retrieval-consistent``: a map built without global features answers
++        # with retrieval off (matching against every map image) instead of failing at its first query.
++        global_features_path = Path(config['reconstruction_path']) / 'global_features.h5'
++        if self.retrieval_conf is not None and not global_features_path.exists():
++            print(f"WARNING: map {self.map_id} has no {global_features_path.name}; retrieval is off for it")
++            self.retrieval_conf = None
++
+         # Load local feature extractor module
+         feature_extractor_module = dynamic_load(extractors, self.feature_conf['model']['name'])
+         self.feature_extractor = feature_extractor_module(self.feature_conf['model']).eval().to(self.device)
+@@ -331,9 +338,8 @@ class HlocLocalizer(BaseLocalizer):
+         local_features_path = Path(config['reconstruction_path']) / 'features.h5'
+         self.load_map_local_features(local_features_path)
+ 
+-        # Load map global features
+-        global_features_path = Path(config['reconstruction_path']) / 'global_features.h5'
+-        if global_features_path.exists():
++        # Load map global features (only when retrieval is on: retrieval-consistent)
++        if self.retrieval_conf is not None:
+             self.load_map_global_features(global_features_path)
+ 
+ 
+@@ -673,7 +679,9 @@ class HlocLocalizer(BaseLocalizer):
+             query_image_data = self.extract_features_preprocess(query_image, preproc_conf)
+             query_global_descriptor = self.extract_features_global(query_image_data)
+             #print(query_global_descriptor)
+-        del query_image_data
++            # Companion Scan patch ``retrieval-consistent``: only bound here, so a map with retrieval off
++            # no longer fails every query with UnboundLocalError.
++            del query_image_data
+ 
+         # Map image retrieval (optional)
+         print("Map image retrieval...")

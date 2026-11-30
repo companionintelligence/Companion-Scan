@@ -1,0 +1,72 @@
+{
+  "upstream": {
+    "openvps": "dd8df87d756e1417a66d4ea76c19c18cb02d8812",
+    "hloc": "c13273bd0ecc2917a35910fd843712a1c6243193"
+  },
+  "repos": {
+    "openvps": "https://github.com/OpenArCloud/openvps",
+    "hloc": "https://github.com/cvg/Hierarchical-Localization"
+  },
+  "python": {
+    "pycolmap": "3.13",
+    "torch": "2.4.1"
+  },
+  "patches": [
+    {
+      "id": "inliers",
+      "patch": "patches/0001-inliers.patch",
+      "change": "Each answer gains quality, one entry per poses[] entry: { inliers, reprojectionErrorPx, matches }, the RMS over the PnP inliers.",
+      "upstreamFiles": [
+        "maplocalizer/server/hloc_localizer.py",
+        "maplocalizer/server/base_localizer.py",
+        "maplocalizer/server/main.py",
+        "maplocalizer/server/oscp/geoposeprotocol_ext.py"
+      ]
+    },
+    {
+      "id": "no-anchor-no-geopose",
+      "patch": "patches/0002-no-anchor-no-geopose.patch",
+      "change": "An answer with no geoposes has \"geopose\": null, not a GeoPose at 0, 0, 0 m.",
+      "upstreamFiles": [
+        "maplocalizer/server/oscp/geoposeprotocol_ext.py"
+      ]
+    },
+    {
+      "id": "reload-on-transform-change",
+      "patch": "patches/0003-reload-on-transform-change.patch",
+      "change": "A loaded map whose transform.json changed on disk (mtime or size) re-reads it before it answers.",
+      "upstreamFiles": [
+        "maplocalizer/server/main.py"
+      ]
+    },
+    {
+      "id": "retrieval-consistent",
+      "patch": "patches/0004-retrieval-consistent.patch",
+      "change": "A build whose config names a retrieval conf writes global_features.h5 whatever its pairs strategy, and load_map turns retrieval off for a map without the file.",
+      "upstreamFiles": [
+        "mapbuilder/scripts_mapping/hloc_build_map.py",
+        "maplocalizer/server/hloc_localizer.py"
+      ]
+    },
+    {
+      "id": "triangulate-from-prior",
+      "patch": "patches/0005-triangulate-from-prior.patch",
+      "change": "build_mode: triangulate calls HLOC's triangulation.main with the prior as its reference model, so the map keeps the prior's cameras, intrinsics and poses.",
+      "upstreamFiles": [
+        "mapbuilder/scripts_mapping/hloc_build_map.py",
+        "mapbuilder/scripts_mapping/hloc_generate_config.py"
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "features": "superpoint_aachen",
+      "matcher": "superpoint+lightglue",
+      "retrieval": "netvlad",
+      "pairs": "from_poses"
+    }
+  ],
+  "licence": {
+    "superpoint": "non-commercial-research"
+  }
+}

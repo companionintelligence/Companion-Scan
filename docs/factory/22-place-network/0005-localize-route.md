@@ -109,6 +109,12 @@ ambiguous or weak match is refused, never guessed.
 - Q: Where does the one worker query live? 0003 defines it inside its runner, and 0005 and 0007 call it too. — OPEN: one
   exported function in `server/vps/vps_accept.ts`, beside `acceptAnswer`. This ticket moves it there if 0003 has not.
 
+- Q: What did building 0001's worker show about queries? — A (found 2026-11-30, while building 0001):
+  - HLOC ignores EXIF orientation when it builds a map, but MapLocalizer applies it when it decodes a query. This route
+    should refuse a JPEG with an orientation tag, or strip the tag.
+  - Upstream's `pose_from_cluster` changes the query keypoints in place (`kpq += 0.5`), so each covisibility cluster
+    after the first shifts them by another half pixel. It is unpatched; one cluster per query avoids it.
+
 ## Files impacted
 
 - New: `server/vps/localize_answer.ts` (pure: the request check, candidates, accept, covariance, GeoPose, the answer and
