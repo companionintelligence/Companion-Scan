@@ -122,6 +122,28 @@ test('turning on the spot captures once the view has turned 35 degrees from the 
   auto.disable()
 })
 
+test('while the page has too many photos waiting, a tick takes none, and takes up again once it has room', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { provider, walkTo } = walker()
+  let full = true
+  let asked = 0
+  const auto = new AutoCapture(provider, async () => { asked++ }, { minIntervalMs: 0, pollIntervalMs: POLL_MS })
+  auto.busy = () => full
+  auto.enable()
+  for (let i = 1; i <= 3; i++) {
+    walkTo(i)
+    t.mock.timers.tick(POLL_MS)
+    await flush()
+  }
+  assert.equal(asked, 0)
+  assert.equal(auto.captureCount, 0)
+  full = false
+  t.mock.timers.tick(POLL_MS)
+  await flush()
+  assert.equal(asked, 1)
+  auto.disable()
+})
+
 test('the hold is read at each tick, so it can come and go while auto-capture stays on', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const { provider, walkTo } = walker()

@@ -105,10 +105,11 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
         canvas.height = 128
         const ctx = canvas.getContext('2d')
         if (ctx) {
-          // Not one flat colour, which the scanner reads as a dead camera and refuses.
+          // Not one flat colour, which the scanner reads as a dead camera and refuses, and mid-contrast, so it raises
+          // no reflective-surface warning either.
           for (let y = 0; y < 128; y += 8) {
             for (let x = 0; x < 96; x += 8) {
-              ctx.fillStyle = (x + y) % 16 === 0 ? '#c8a27a' : '#2b4a63'
+              ctx.fillStyle = (x + y) % 16 === 0 ? '#7f8a94' : '#55606a'
               ctx.fillRect(x, y, 8, 8)
             }
           }
@@ -240,6 +241,35 @@ test.describe('native AR runtime', () => {
     await page.locator('#auto-capture-btn').click()
     await expect(page.locator('#auto-capture-btn')).not.toHaveClass(/active/)
     expect(await page.evaluate((key) => localStorage.getItem(key), AUTO_CAPTURE_KEY)).toBe('off')
+  })
+
+  test('the shutter is free while a photo is still being identified, and Stop can wait for them', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route('**/infer', async (route) => {
+      await held
+      await route.continue()
+    })
+    await page.route('**/upload-scan', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-test.glb' }) }))
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    const taken = () => page.evaluate(() => (window as unknown as { __scanAR: { captures: number } }).__scanAR.captures)
+
+    await page.locator('#capture-btn').click()
+    await expect.poll(taken).toBe(1)
+    await expect(page.locator('#capture-btn'), 'the shutter does not wait for the model').toBeEnabled()
+    await page.locator('#capture-btn').click()
+    await expect.poll(taken).toBe(2)
+    await expect(page.locator('#status-text')).toContainText('2 photos · 2 being read')
+
+    await page.locator('#stop-scan-btn').click()
+    await expect(page.getByRole('dialog')).toContainText('2 photos still being identified.')
+    await page.locator('#sheet-alternative').click()
+    await expect(page.locator('#stop-scan-btn')).toHaveText('Save now')
+    release()
+    await expect(page.locator('#saved-scan-card')).toContainText('Scan saved to your server', { timeout: 60_000 })
+    await expect(page.locator('#saved-scan-card')).not.toContainText('not identified')
   })
 
   test('the drawer close buttons start below the status bar', async ({ page }) => {

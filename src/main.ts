@@ -120,7 +120,7 @@ import { isQueuedOffline } from './shared/offline-queue.ts'
 import { installRemoteLog } from './debug/remote-log'
 import { iconLabel } from './ui/icons'
 import { askSheet } from './ui/ask-sheet.ts'
-import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, type ScanTally } from './ui/scan-summary.ts'
+import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY } from './shared/storage-keys'
@@ -699,6 +699,11 @@ async function main() {
   let autoSaveInFlight = false
   let autoSaveQueued = false
   let captureInFlight = false
+  // Photos are identified one at a time behind the shutter, so a slow model does not stop the walk's photos. Past
+  // MAX_UNREAD_PHOTOS waiting, auto-capture holds until one is read: more would only pile up.
+  let identification: Promise<void> = Promise.resolve()
+  let unread = 0 // photos taken and not yet identified
+  const MAX_UNREAD_PHOTOS = 6
   // True while the person is tagging: the tag instruction stays on the status line.
   let tagging = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
@@ -780,6 +785,7 @@ async function main() {
     calibrate: calibrateScan,
     ensureEntry: ensureSessionScanEntry,
     capturing: () => captureInFlight,
+    reading: () => unread > 0,
   })
   // When the runtime's frame may have moved under a calibrated scan the person chooses to re-anchor (this scan is saved
   // and the next one begins, calibrated again) or to keep going; Check drift taps the landmark again to measure it.
@@ -1215,13 +1221,8 @@ async function main() {
         return
       }
 
-      overlay.setStatus('Analysing…', 'sticky')
-
-      // Show indeterminate analysis progress bar
-      const progFill = document.getElementById('progress-bar-fill')
-      const progWrap = document.getElementById('progress-bar-wrap')
-      if (progFill) progFill.classList.add('analyzing')
-      if (progWrap) progWrap.classList.add('visible')
+      // A person tapping the shutter reads that it is being looked at; a walk on auto reads its count below.
+      if (!autoCapture.enabled && unread === 0) overlay.setStatus('Analysing…', 'sticky')
 
       // Async frame quality analysis (non-blocking — updates overlay on next
       // tick). The promise is kept, not discarded, because the failure path below
@@ -1236,73 +1237,102 @@ async function main() {
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky')
       if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky')
 
-      const rawDets = await router.infer(blob)
+      // The photo is taken and kept: the shutter and auto-capture are free while it is identified, in its turn.
+      const photoId = pendingCaptureId
+      const identify = async (): Promise<void> => {
+        const pendingCaptureId = photoId
+        // Cleared or deleted while it waited: nothing to identify it for.
+        if (!stillThisCapture(pendingCaptureId)) return
+        const rawDets = await router.infer(blob)
 
-      // Hide analysis bar once inference completes
-      if (progFill) progFill.classList.remove('analyzing')
-      if (progWrap) progWrap.classList.remove('visible')
+        const worldDets = await resolveDetections(rawDets, timestamp, {
+          provider,
+          asyncHitTest,
+          cameraPose: pose,
+          captureCamera,
+          imageSize: { width: frameWidth, height: frameHeight },
+          viewportSize: captureViewport,
+          pointCloud,
+          sessionId: store.sessionId,
+        })
+        console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
 
-      overlay.setStatus(`✓ ${rawDets.length} object${rawDets.length === 1 ? '' : 's'} detected`, 'sticky')
+        // Tag each resolved detection with the index its frame was stored under
+        for (const wd of worldDets) wd.captureIndex = captureIndex
 
-      const worldDets = await resolveDetections(rawDets, timestamp, {
-        provider,
-        asyncHitTest,
-        cameraPose: pose,
-        captureCamera,
-        imageSize: { width: frameWidth, height: frameHeight },
-        viewportSize: captureViewport,
-        pointCloud,
-        sessionId: store.sessionId,
-      })
-      console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
+        // Each object gets the frame cropped to ITS OWN box — handing every row the
+        // same whole-frame thumbnail (which is what this did) made the review panel
+        // look like a list of duplicate images rather than a list of objects.
+        const crops: string[] = []
+        for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
+        // Keyed by the record each object lands in (mergeTargets): its own new key, or the record it updates (an object
+        // of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name that
+        // record. Worked out with no await before the merge below, so both see the same detections.
+        const thumbMap = new Map<string, string>()
+        const captureKeys = new Set<string>()
+        const targets = mergeTargets(store.currentRunDetections(), worldDets)
+        worldDets.forEach((wd, i) => {
+          const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
+          captureKeys.add(key)
+          if (!thumbMap.has(key)) thumbMap.set(key, crops[i])
+        })
 
-      // Tag each resolved detection with the index its frame was stored under
-      for (const wd of worldDets) wd.captureIndex = captureIndex
+        // A capture erased while it was being analysed has no record left in the store,
+        // and its detections belong to the scan that was erased. A capture from another
+        // session (a load happened meanwhile) is not this scan's either. A record that only
+        // took its id, since a Clear dropped this one, is not this capture. Do not write any
+        // of them into whichever scan is live now.
+        const pendingRecord = store.getCapture(pendingCaptureId)
+        if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {
+          const merged = mergeDetections(store.currentRunDetections(), worldDets)
+          await store.upsert(merged, thumbMap)
+        }
 
-      // Each object gets the frame cropped to ITS OWN box — handing every row the
-      // same whole-frame thumbnail (which is what this did) made the review panel
-      // look like a list of duplicate images rather than a list of objects.
-      const crops: string[] = []
-      for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
-      // Keyed by the record each object lands in (mergeTargets): its own new key, or the record it updates (an object
-      // of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name that
-      // record. Worked out with no await before the merge below, so both see the same detections.
-      const thumbMap = new Map<string, string>()
-      const captureKeys = new Set<string>()
-      const targets = mergeTargets(store.currentRunDetections(), worldDets)
-      worldDets.forEach((wd, i) => {
-        const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
-        captureKeys.add(key)
-        if (!thumbMap.has(key)) thumbMap.set(key, crops[i])
-      })
+        // While auto-capture runs, the objects count and the status line say what was found; a card after every photo
+        // would cover the camera.
+        if (!autoCapture.enabled) showInferDialog(worldDets)
 
-      // A capture erased while it was being analysed has no record left in the store,
-      // and its detections belong to the scan that was erased. A capture from another
-      // session (a load happened meanwhile) is not this scan's either. A record that only
-      // took its id, since a Clear dropped this one, is not this capture. Do not write any
-      // of them into whichever scan is live now.
-      const pendingRecord = store.getCapture(pendingCaptureId)
-      if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {
-        const merged = mergeDetections(store.currentRunDetections(), worldDets)
-        await store.upsert(merged, thumbMap)
+        // Attach the detections to the record that already holds the frame, so the
+        // success path ends with exactly one record per capture rather than two.
+        await capturePersisted
+        if (stillThisCapture(pendingCaptureId)) await store.attachDetections(pendingCaptureId, [...captureKeys])
+
+        await store.saveSnapshot()
+        void checkStorageQuota(store, overlay)
+        queueAutoSave()
       }
-
-      // While auto-capture runs, the objects count and the status line say what was found; a card after every photo
-      // would cover the camera.
-      if (!autoCapture.enabled) showInferDialog(worldDets)
-
-      // Attach the detections to the record that already holds the frame, so the
-      // success path ends with exactly one record per capture rather than two.
-      await capturePersisted
-      if (stillThisCapture(pendingCaptureId)) await store.attachDetections(pendingCaptureId, [...captureKeys])
-
-      await store.saveSnapshot()
-      void checkStorageQuota(store, overlay)
-      queueAutoSave()
-      // Photos and objects: what the walk has so far. The point count is already on the stats line beside it.
-      overlay.setStatus(tallyLine(scanTally()), 'sticky')
+      unread++
+      // The count, unless a warning about this photo is up, or a lone shutter tap that already reads "Analysing…".
+      // While auto-capture runs the count is state, so it does not write over a held message (an export result, a
+      // warning); after a person's own tap it is held like the rest.
+      const countPriority = (): StatusPriority => (autoCapture.enabled ? 'normal' : 'sticky')
+      if (!quality.lowLight && !quality.reflective && (autoCapture.enabled || unread > 1)) overlay.setStatus(tallyLine(scanTally()), countPriority())
+      identification = identification.then(identify).then(
+        () => {
+          unread--
+          showReading()
+          if (!endingScan) overlay.setStatus(tagging ? TAG_ARMED_TEXT : tallyLine(scanTally()), tagging ? 'sticky' : countPriority())
+        },
+        async (e: unknown) => {
+          unread--
+          await captureFailed(e)
+          if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
+        },
+      ).catch((error: unknown) => console.error('[capture] the queue could not settle a photo', error))
     } catch (e) {
-      clearAnalysisProgress()
+      await captureFailed(e)
+    } finally {
+      overlay.setProgress(null)
+      showReading()
+      captureInFlight = false
+      setCaptureBusy(false)
+      // A photo already being read when tagging started must not leave its words over the instruction.
+      if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
+    }
+
+    /** Why a photo failed, recorded and said, whether it failed being taken or being identified. */
+    async function captureFailed(e: unknown): Promise<void> {
+      showReading()
       // The frame is already stored. Record why its inference failed and keep
       // it — that is what makes a failure cost a label instead of the
       // photograph. Null only when capture.capture() itself threw, in which
@@ -1402,14 +1432,13 @@ async function main() {
         }
       }
       console.error('[capture]', e)
-    } finally {
-      clearAnalysisProgress()
-      overlay.setProgress(null)
-      captureInFlight = false
-      setCaptureBusy(false)
-      // A photo already being read when tagging started must not leave its words over the instruction.
-      if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
     }
+  }
+
+  /** The progress bar runs while photos wait to be identified. */
+  function showReading(): void {
+    document.getElementById('progress-bar-fill')?.classList.toggle('analyzing', unread > 0)
+    document.getElementById('progress-bar-wrap')?.classList.toggle('visible', unread > 0)
   }
 
   /**
@@ -1677,6 +1706,7 @@ async function main() {
 
   // ── Auto-capture ───────────────────────────────────────────────────────────
   const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld })
+  autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
     const btn = document.getElementById('auto-capture-btn') as HTMLButtonElement | null
     if (!btn) return
@@ -1976,7 +2006,28 @@ async function main() {
   /** What this scan holds now, for the question Stop asks and the card after it. */
   function scanTally(): ScanTally {
     const photos = [...store.captures.values()].filter((record) => record.arRunId !== undefined && record.arRunId === store.arRunId).length
-    return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount }
+    return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount, unread }
+  }
+
+  /** Wait for the photos still being identified, unless Stop is tapped again to save without the rest. */
+  function waitForReading(): Promise<void> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setInterval> | undefined
+      const done = () => {
+        clearInterval(timer)
+        endWithoutSaving = null
+        resolve()
+      }
+      endScanBtn.disabled = false
+      setStopText('Save now')
+      endWithoutSaving = done
+      const look = () => {
+        if (unread === 0) done()
+        else overlay.setStatus(unreadLine(unread), 'sticky')
+      }
+      timer = setInterval(look, 500)
+      look()
+    })
   }
 
   async function saveBeforeEnding(): Promise<FinishOutcome | 'abandoned'> {
@@ -2017,10 +2068,14 @@ async function main() {
     askingToStop = true
     autoCapture.paused = true
     const tally = scanTally()
+    const waiting = tally.unread && !readOnlyScanner ? tally.unread : 0
     const stop = await askSheet({
       title: 'Stop scanning?',
-      lines: readOnlyScanner ? ['This tab only shows the scan.'] : [tallyLine(tally), framesLine(tally)],
-      confirm: readOnlyScanner ? 'Stop' : 'Save and stop',
+      lines: readOnlyScanner
+        ? ['This tab only shows the scan.']
+        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), framesLine(tally)],
+      confirm: readOnlyScanner ? 'Stop' : waiting ? 'Save now' : 'Save and stop',
+      ...(waiting ? { alternative: 'Wait for them, then save' } : {}),
       cancel: 'Keep scanning',
     })
     askingToStop = false
@@ -2030,6 +2085,7 @@ async function main() {
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     const autoWasOn = autoCapture.enabled
     if (autoWasOn) autoCapture.disable()
+    if (stop === 'alternative') await waitForReading()
     endScanBtn.disabled = true
     setStopText('Saving…')
     overlay.setStatus('Saving the scan…', 'sticky')
@@ -4840,11 +4896,6 @@ function setCaptureBusy(busy: boolean): void {
   btn.style.pointerEvents = busy ? 'none' : ''
   btn.setAttribute('aria-busy', String(busy))
   btn.setAttribute('aria-disabled', String(busy))
-}
-
-function clearAnalysisProgress(): void {
-  document.getElementById('progress-bar-fill')?.classList.remove('analyzing')
-  document.getElementById('progress-bar-wrap')?.classList.remove('visible')
 }
 
 function waitForTracking(provider: ARProvider, timeoutMs: number): Promise<boolean> {

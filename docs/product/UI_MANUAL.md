@@ -156,7 +156,7 @@ like a camera shutter (`#capture-btn`, `index.html:1194`, CSS `121-153`).
 
 | Behaviour | Source |
 |---|---|
-| Tap → `doCapture()`: waits up to 2.5 s for tracking, grabs the next camera frame, runs quality analysis, sends the JPEG to `/infer` (or the WebGPU worker), resolves detections into world space, merges them into the store, shows the latest-scan dialog, queues an autosave. | `src/main.ts:200-323` |
+| Tap → `doCapture()`: waits up to 2.5 s for tracking, grabs the next camera frame, runs quality analysis, and frees the shutter. Then, one photo at a time, it sends the JPEG to `/infer` (or the WebGPU worker), resolves detections into world space from where the photo was taken, merges them into the store, shows the latest-scan dialog when auto-capture is off, and queues an autosave. | `src/main.ts` (`doCapture`) |
 | While busy: `.busy` class → 50 % opacity, pointer-events off, plus `aria-busy`/`aria-disabled`. Re-entrant taps get "Capture already processing...". | CSS `index.html:150-153`, `src/main.ts:201-207,641-647` |
 | During auto-capture inference a mint ring pulses around it (`.auto-busy::after`). | CSS `index.html:254-266`, toggled `src/main.ts:395-397` |
 | Failures map typed `InferServerError` codes to actionable copy: timeout → "Server took too long", network → "is Tailscale connected?" / "You are offline", model-loading → "retry in a few seconds", unavailable → "try WebGPU in the panel". | `src/main.ts:288-315` |
@@ -205,8 +205,10 @@ tagging only Tag stays, reading **Cancel**.
 
 Auto-capture is on when a scan starts unless the person turned it off (`tests/mock-native-ar.spec.ts`). It takes a
 photo once the phone has moved 35 cm or turned 35° since the last one, so turning on the spot counts
-(`tests/unit/node/wp-09b-auto-capture-hold.test.ts`), and while one is still being identified it waits. While it is on,
-photos stay on the phone and the scan is uploaded once, by Stop.
+(`tests/unit/node/wp-09b-auto-capture-hold.test.ts`). Photos are identified one at a time behind the shutter, so it
+keeps taking them; it holds only once 6 are waiting (same test), and the status line says how many are being read. Stop
+offers to wait for them (`tests/mock-native-ar.spec.ts`). While auto-capture is on, photos stay on the phone and the scan
+is uploaded once, by Stop.
 
 **Stop** asks first, in a bottom sheet that says how many photos and objects the scan holds and whether camera frames
 were sent. After the scan is saved the page returns to the start screen with a card: where it went, **Past scans** and

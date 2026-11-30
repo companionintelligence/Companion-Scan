@@ -52,7 +52,7 @@
     "test:native-release": "node --experimental-strip-types --no-warnings --test tests/unit/node/native_release.test.ts",
     "test:native-provider": "node --experimental-strip-types --no-warnings --test tests/unit/node/native_provider.test.ts",
     "test:anchor-placement": "node --experimental-strip-types --no-warnings --test tests/unit/node/anchor_placement.test.ts",
-    "test:status-line": "node --experimental-strip-types --no-warnings --test tests/unit/node/status_line.test.ts",
+    "test:status-line": "node --experimental-strip-types --no-warnings --test tests/unit/node/status_line.test.ts tests/unit/node/wp-scan-summary.test.ts",
     "test:alignment-status": "node --experimental-strip-types --no-warnings --test tests/unit/node/alignment_status.test.ts",
     "test:pins": "node --experimental-strip-types --no-warnings --test tests/unit/node/pin_geometry.test.ts",
     "test:startup:budget": "node --experimental-strip-types --no-warnings --test tests/unit/node/startup_word_budget.test.ts",

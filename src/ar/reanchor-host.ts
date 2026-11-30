@@ -14,9 +14,9 @@
  * it places any other. The autosave is held off for the duration (`exclusive`), so a timer that fires meanwhile cannot
  * export the same scan twice or export the next one half-begun.
  *
- * A capture that is still being analysed when the person presses Re-anchor belongs to the scan that is ending, and its
- * objects are written into the live session when the model answers, which is the old scan's only until the next one
- * begins. So the save waits for it (`capturing`), for no longer than `CAPTURE_SETTLE_LIMIT_MS`: past that the scan is
+ * A capture that is still being taken or identified when the person presses Re-anchor belongs to the scan that is ending,
+ * and its objects are written into the live session when the model answers, which is the old scan's only until the next
+ * one begins. So the save waits for it (`capturing`, `reading`), for no longer than `CAPTURE_SETTLE_LIMIT_MS`: past that the scan is
  * ended without it, and its objects are not written into either scan (the photo stays in the history of the old one).
  *
  * What the outcome means. `'uploaded'` and `'queued'` (the service worker holds it and sends it when the network
@@ -102,8 +102,10 @@ export interface ScanHostPorts {
   calibrate(): Promise<boolean>
   /** Create the scan's Place entry now, or take the calibration to the one it has, with the live session and calibration. */
   ensureEntry(): Promise<unknown>
-  /** Whether a capture is being analysed: its objects are not in the scan yet. Absent on a page with no capture path. */
+  /** Whether a capture is being taken: its objects are not in the scan yet. Absent on a page with no capture path. */
   capturing?(): boolean
+  /** Whether photos already taken are still being identified: their objects are not in the scan yet either. */
+  reading?(): boolean
 }
 
 /** How long the save waits for a capture, and how: all but the limit are there so a test needs no clock. */
@@ -133,7 +135,7 @@ async function settleCapture(ports: ScanHostPorts, timing: ScanHostTiming): Prom
   const now = timing.now ?? Date.now
   const sleep = timing.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const until = now() + (timing.limitMs ?? CAPTURE_SETTLE_LIMIT_MS)
-  while (ports.capturing() && now() < until) await sleep(timing.pollMs ?? CAPTURE_POLL_MS)
+  while ((ports.capturing() || ports.reading?.() === true) && now() < until) await sleep(timing.pollMs ?? CAPTURE_POLL_MS)
 }
 
 export type ScanHost = Pick<ReanchorHost, 'beginScan' | 'calibrate'> & {

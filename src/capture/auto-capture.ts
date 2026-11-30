@@ -91,6 +91,9 @@ export class AutoCapture {
   /** Waits without turning off: no tick takes a photo while the person is tagging or choosing whether to stop. */
   paused = false
 
+  /** Whether the page has too much waiting to take another photo (photos still to be identified). */
+  busy: () => boolean = () => false
+
   // The two fields are declared above and set here, not as parameter properties, so a unit test can load this file
   // (Node's type stripping does not take parameter properties).
   constructor(provider: ARProvider, onCapture: AutoCaptureCallback, opts: AutoCaptureOptions = {}) {
@@ -140,7 +143,7 @@ export class AutoCapture {
   }
 
   private async _tick(): Promise<void> {
-    if (!this._enabled || this.paused || this._inFlight || this._opts.hold()) return
+    if (!this._enabled || this.paused || this._inFlight || this.busy() || this._opts.hold()) return
 
     const { maxCaptures, minIntervalMs, minDistanceM, minTurnDeg } = this._opts
     if (maxCaptures > 0 && this._captureCount >= maxCaptures) {

@@ -10,6 +10,8 @@ export interface ScanTally {
   objects: number
   /** Camera frames sent to the Scan server for 3D, or 0. */
   frames: number
+  /** Photos taken and not yet identified: their objects are not counted yet. */
+  unread?: number
 }
 
 export interface SavedScan extends ScanTally {
@@ -19,8 +21,15 @@ export interface SavedScan extends ScanTally {
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
 
+/** One short line: while photos wait to be identified, how many; else what was found. */
 export function tallyLine(tally: ScanTally): string {
-  return `${count(tally.photos, 'photo')} · ${count(tally.objects, 'object')}`
+  return tally.unread
+    ? `${count(tally.photos, 'photo')} · ${tally.unread} being read`
+    : `${count(tally.photos, 'photo')} · ${count(tally.objects, 'object')}`
+}
+
+export function unreadLine(unread: number): string {
+  return `${count(unread, 'photo')} still being identified.`
 }
 
 export function framesLine(tally: ScanTally): string {
@@ -62,9 +71,11 @@ export function showSavedScanCard(onHistory: () => void, doc: Document = documen
   const title = doc.createElement('strong')
   title.textContent = saved.where === 'uploaded' ? '✓ Scan saved to your server' : '✓ Scan saved on this phone'
   const detail = doc.createElement('p')
+  const found = tallyLine({ ...saved, unread: 0 })
+  const left = saved.unread ? ` ${count(saved.unread, 'photo')} not identified.` : ''
   detail.textContent = saved.where === 'uploaded'
-    ? `${tallyLine(saved)}. ${framesLine(saved)}`
-    : `${tallyLine(saved)}. It sends when your server is reachable.`
+    ? `${found}.${left} ${framesLine(saved)}`
+    : `${found}.${left} It sends when your server is reachable.`
   const actions = doc.createElement('div')
   actions.className = 'saved-scan-actions'
   const history = doc.createElement('button')
