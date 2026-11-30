@@ -6,6 +6,9 @@
  *
  * The phone-scan link is not one of the three entries. The viewer renders it in the Navigate
  * menu, because its QR helpers live with the viewer.
+ *
+ * Below them, "Connect an AI agent" opens agents.html for this Place (agentsPageHref): the setup for the
+ * agent MCP server (server/agent_mcp/).
  */
 
 export type ShareRole = 'viewer' | 'commenter' | 'editor'
@@ -36,6 +39,7 @@ export function mountShareMenu(): ShareMenu {
       const status = failure ?? (url ? entry.note : 'Coming soon')
       setEntry(entry.id, url, status, entry.note)
     }
+    setAgentsLink(failure ? null : links)
   }
 
   const clear = (): void => {
@@ -43,6 +47,32 @@ export function mountShareMenu(): ShareMenu {
   }
 
   return { apply, clear }
+}
+
+/**
+ * Points "Connect an AI agent" (agents.html) at this Place, with the best token the caller has: the edit link's, which
+ * lets the page read the Place's view token for the agent, else the view link's, which the page then uses itself.
+ */
+export function agentsPageHref(links: Partial<Record<ShareRole, string>> | null): string {
+  for (const role of ['editor', 'viewer'] as const) {
+    const link = links?.[role]
+    if (!link) continue
+    try {
+      const url = new URL(link, 'http://localhost')
+      const world = url.searchParams.get('world')
+      if (!world) continue
+      const query = new URLSearchParams({ world })
+      const token = url.searchParams.get('token')
+      if (token) query.set('token', token)
+      return `/agents.html?${query.toString()}`
+    } catch { /* not a link */ }
+  }
+  return '/agents.html'
+}
+
+function setAgentsLink(links: Partial<Record<ShareRole, string>> | null): void {
+  const anchor = document.getElementById('share-agents') as HTMLAnchorElement | null
+  if (anchor) anchor.href = agentsPageHref(links)
 }
 
 function setEntry(id: string, url: string | undefined, status: string, note: string): void {

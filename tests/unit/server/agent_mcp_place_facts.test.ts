@@ -1,0 +1,242 @@
+/**
+ * What the agent MCP server tells an agent about a Place (server/agent_mcp/place_facts.ts): objects after repeat
+ * sightings merge, floor area by the best method a scan has, seating, colours and materials.
+ */
+import { assert, assertAlmostEquals, assertEquals } from './assert.ts'
+import { test } from 'node:test'
+
+import {
+  brightenFrame,
+  colorName,
+  dominantColors,
+  estimateFloorArea,
+  estimateSeating,
+  filterObjects,
+  labelCounts,
+  objectColors,
+  objectMaterials,
+  type PlaceObject,
+  placeObjects,
+  type ScanInput,
+  scanFootprintM2,
+  SQFT_PER_M2,
+} from '../../../server/agent_mcp/place_facts.ts'
+import type { ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
+
+function scanManifest(overrides: Partial<ScanManifest> & Pick<ScanManifest, 'scanId'>): ScanManifest {
+  return {
+    projectId: null,
+    sessionId: `sess-${overrides.scanId}`,
+    name: overrides.scanId,
+    filename: `${overrides.scanId}.glb`,
+    glbUrl: `/scans/${overrides.scanId}.glb`,
+    geoPose: { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null },
+    accuracyM: null,
+    geoDistanceM: null,
+    capturedAt: '2026-11-29T21:00:00.000Z',
+    pointCount: null,
+    detectionCount: null,
+    layerIndex: [],
+    status: 'ready',
+    localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    ...overrides,
+  } as ScanManifest
+}
+
+/** A scan placed in the Place frame (thing matching takes part only for these). */
+const placed = (scanId: string) => scanManifest({ scanId, calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' })
+
+function detection(label: string, x: number, z: number, extra: Record<string, unknown> = {}) {
+  return { label, confidence: 0.8, worldPos: { x, y: 0.4, z }, placement: 'depth', ...extra }
+}
+
+const LIVING_ROOM = [
+  // One chair seen three times, a few centimetres apart.
+  detection('chair', 1.0, 1.0, { facts: { colors: ['Red'], materials: ['fabric', 'wood'] }, factSources: { colors: 'vision', materials: 'vision' } }),
+  detection('chair', 1.1, 1.05),
+  detection('office chair', 1.05, 0.95),
+  // Another chair across the room.
+  detection('chair', 3.0, 1.0, { facts: { colors: ['black'], materials: ['metal'] }, factSources: { colors: 'vision', materials: 'vision' } }),
+  // A sofa the vision model sized at 2.4 m long.
+  detection('couch', 0.0, 3.0, { description: 'red sofa', facts: { name: 'red sofa', colors: ['red'], materials: ['fabric'], lengthMm: 2400, widthMm: 900 }, factSources: { name: 'vision', colors: 'vision', materials: 'vision', lengthMm: 'vision', widthMm: 'vision' } }),
+  detection('table', 2.0, 2.0, { facts: { colors: ['brown'], materials: ['wood'] }, factSources: { colors: 'vision', materials: 'vision' } }),
+  // Placed by a guess, not a hit: counted apart, never as an object.
+  detection('chair', 6.0, 0.0, { placement: 'fallback' }),
+]
+
+const world = (things: Thing[] = [], thingObservations: ThingObservation[] = []): Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> =>
+  ({ worldId: 'world-home', things, thingObservations })
+
+test('repeat sightings of one object merge, and a guessed position is counted apart', () => {
+  const scan: ScanInput = { scan: scanManifest({ scanId: 'scan-living' }), meta: { detections: LIVING_ROOM } }
+  const { objects, unplacedSightings, scansOutsidePlaceFrame, notes } = placeObjects(world(), [scan])
+  assertEquals(labelCounts(objects), [{ label: 'chair', count: 2 }, { label: 'sofa', count: 1 }, { label: 'table', count: 1 }])
+  const chairs = objects.filter((o) => o.label === 'chair').sort((a, b) => b.sightings - a.sightings)
+  assertEquals(chairs.map((c) => c.sightings), [3, 1])
+  assertEquals(chairs[0]!.colors, ['red'], 'colours are lower-cased')
+  assertEquals(chairs[0]!.frame, 'scan', 'a scan not placed in the Place keeps its own frame')
+  assertEquals(unplacedSightings, { chair: 1 })
+  assertEquals(scansOutsidePlaceFrame, ['scan-living'])
+  assert(notes.some((n) => n.includes('1 sighting was left out')), notes.join(' | '))
+  const sofa = objects.find((o) => o.label === 'sofa')!
+  assertEquals(sofa.sizeM, { length: 2.4, width: 0.9 })
+  assertEquals(sofa.name, 'red sofa')
+})
+
+test('two scans outside the Place frame are counted on their own, and the answer says so', () => {
+  const a: ScanInput = { scan: scanManifest({ scanId: 'scan-a' }), meta: { detections: [detection('chair', 0, 0)] } }
+  const b: ScanInput = { scan: scanManifest({ scanId: 'scan-b' }), meta: { detections: [detection('chair', 0, 0)] } }
+  const { objects, notes } = placeObjects(world(), [a, b])
+  assertEquals(objects.length, 2)
+  assert(notes.some((n) => n.includes('counted twice')), notes.join(' | '))
+})
+
+test('scans placed in the Place are matched together, through their placement', () => {
+  const shifted = { ...placed('scan-b'), localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2, 0, 0, 1] }
+  const a: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('chair', 1.0, 1.0)] } }
+  const b: ScanInput = { scan: shifted, meta: { detections: [detection('chair', 0.9, 1.0)] } }
+  const { objects } = placeObjects(world(), [a, b])
+  assertEquals(objects.length, 1, 'the same chair seen by two placed scans is one object')
+  assertEquals(objects[0]!.sightings, 2)
+  assertEquals(objects[0]!.frame, 'place')
+  assertEquals(objects[0]!.scanIds.sort(), ['scan-a', 'scan-b'])
+})
+
+test("a world's stored Things stand for its placed scans", () => {
+  const thing: Thing = {
+    thingId: 'thing-1', worldId: 'world-home', canonicalLabel: 'sofa', representativeTargetId: 'scan-a:sofa_001:lod',
+    position: { x: 1, y: 0.4, z: 2 }, firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: ['obs-1'],
+    createdAt: '2026-11-29T21:00:00.000Z', updatedAt: '2026-11-29T21:00:00.000Z', origin: 'matcher',
+    facts: { colors: ['green'], materials: ['leather'] },
+  }
+  const obs: ThingObservation = {
+    observationId: 'obs-1', thingId: 'thing-1', scanId: 'scan-a', sessionId: 'sess-scan-a', targetId: 'scan-a:sofa_001:lod',
+    label: 'sofa', canonicalLabel: 'sofa', confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 2 }, observedAt: null, origin: 'matcher',
+  }
+  const a: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('chair', 5, 5)] } }
+  const { objects } = placeObjects(world([thing], [obs]), [a])
+  assertEquals(objects.map((o) => [o.id, o.label, o.colors, o.frame]), [['thing-1', 'sofa', ['green'], 'place']])
+})
+
+function obj(label: string, sizeM?: PlaceObject['sizeM'], extra: Partial<PlaceObject> = {}): PlaceObject {
+  return { id: `${label}-${Math.random()}`, label, category: 'furniture', sightings: 1, scanIds: ['s'], position: { x: 0, y: 0, z: 0 }, frame: 'scan', colors: [], materials: [], ...(sizeM ? { sizeM } : {}), ...extra }
+}
+
+test('seating: one per chair, a sofa by its length, else 3; beds are listed apart', () => {
+  const objects = [obj('chair'), obj('chair'), obj('chair'), obj('sofa', { length: 2.4, width: 0.9 }), obj('sofa'), obj('bed'), obj('table')]
+  const seating = estimateSeating(objects, 30)
+  assertEquals(seating.seats, 3 + 4 + 3)
+  assertEquals(seating.byType.map((l) => [l.label, l.objects, l.seats]), [['sofa', 2, 7], ['chair', 3, 3]])
+  assertEquals(seating.beds, 1)
+  assertEquals([seating.guests, seating.enough, seating.shortBy], [30, false, 20])
+  assertEquals(estimateSeating(objects, 8).enough, true)
+  assertEquals(estimateSeating(objects).guests, undefined, 'no guest count, no verdict')
+})
+
+test('seating: an implausible length falls back to the default', () => {
+  assertEquals(estimateSeating([obj('sofa', { length: 40 })]).seats, 3)
+  assertEquals(estimateSeating([obj('sofa', { length: 0.3 })]).seats, 3)
+  assertEquals(estimateSeating([obj('bench', { length: 1.25 })]).seats, 2)
+})
+
+test('floor area: a floor plan wins, in m² and ft²', () => {
+  const scan: ScanInput = { scan: scanManifest({ scanId: 's1' }), meta: {}, floorPlan: { areaM2: 82.4, roomCount: 3, disclaimer: 'Not a survey plan.' } }
+  const area = estimateFloorArea([scan])
+  assertEquals([area.areaM2, area.method, area.confidence], [82.4, 'floor-plan', 'medium'])
+  assertEquals(area.areaFt2, Math.round(82.4 * SQFT_PER_M2))
+  assert(area.notes.includes('Not a survey plan.'))
+})
+
+test("floor area: the runtime's floor planes are summed", () => {
+  const meta = { sceneGraph: { planes: [
+    { semanticLabel: 'floor', areaM2: 20 }, { semanticLabel: 'floor', areaM2: 12.5 }, { semanticLabel: 'wall', areaM2: 9 },
+  ] } }
+  const area = estimateFloorArea([{ scan: scanManifest({ scanId: 's1' }), meta }])
+  assertEquals([area.areaM2, area.method, area.confidence], [32.5, 'room-planes', 'high'])
+})
+
+test('floor area: with only a walk, the footprint is a low-confidence figure that says what it is', () => {
+  const path = Array.from({ length: 41 }, (_, i) => ({ x: i * 0.1, z: 0 }))
+  const area = estimateFloorArea([{ scan: scanManifest({ scanId: 's1' }), meta: { detections: [] }, cameraPath: path }])
+  assertEquals([area.method, area.confidence], ['scan-footprint', 'low'])
+  // A 4 m walk with 1 m either side: about 4 × 2 plus the two half-discs at its ends (π m²).
+  assertAlmostEquals(area.areaM2!, 8 + Math.PI, 1.5)
+  assert(area.notes.some((n) => n.startsWith('Rough')))
+})
+
+test('floor area: scans not placed together are not added up; the largest is given', () => {
+  const a: ScanInput = { scan: scanManifest({ scanId: 'a', name: 'Ground floor' }), meta: {}, floorPlan: { areaM2: 60, roomCount: 4 } }
+  const b: ScanInput = { scan: scanManifest({ scanId: 'b', name: 'Kitchen again' }), meta: {}, floorPlan: { areaM2: 15, roomCount: 1 } }
+  const area = estimateFloorArea([a, b])
+  assertEquals(area.areaM2, 60)
+  assert(area.notes.some((n) => n.includes('"Ground floor"') && n.includes('not added up')))
+  const together = estimateFloorArea([{ ...a, scan: { ...placed('a') } }, { ...b, scan: { ...placed('b') } }])
+  assertEquals(together.areaM2, 75, 'placed scans with plans are summed')
+})
+
+test('floor area: nothing to measure says so', () => {
+  const area = estimateFloorArea([{ scan: scanManifest({ scanId: 's1' }), meta: {} }])
+  assertEquals([area.areaM2, area.method, area.confidence], [null, 'none', 'none'])
+})
+
+test('footprint: the line of sight to a placed object counts, an object far from the walk does not', () => {
+  const path = [{ x: 0, z: 0 }]
+  const alone = scanFootprintM2(path, [])
+  const withObject = scanFootprintM2(path, [{ x: 3, z: 0 }])
+  assert(withObject > alone + 2, `${withObject} vs ${alone}`)
+  assertEquals(scanFootprintM2(path, [{ x: 9, z: 0 }]), alone, 'beyond reach: probably another room')
+  assertEquals(scanFootprintM2([], [{ x: 1, z: 1 }]), 0)
+})
+
+test('colours: names for common room colours', () => {
+  assertEquals(colorName(250, 250, 248), 'white')
+  assertEquals(colorName(118, 79, 52), 'brown')
+  assertEquals(colorName(18, 18, 22), 'black')
+  assertEquals(colorName(185, 45, 40), 'red')
+})
+
+test('colours: the palette of a mostly white frame with a dark brown quarter', () => {
+  const pixels = new Uint8Array(100 * 3)
+  for (let i = 0; i < 100; i++) {
+    const [r, g, b] = i < 75 ? [246, 244, 240] : [72, 46, 30]
+    pixels.set([r, g, b], i * 3)
+  }
+  const swatches = dominantColors(pixels, 4)
+  assertEquals(swatches.map((s) => s.name), ['white', 'dark brown'])
+  assertAlmostEquals(swatches[0]!.share, 0.75, 0.001)
+  assertEquals(dominantColors(new Uint8Array(0)), [])
+})
+
+test('people and hands are not contents of the Place', () => {
+  const scan: ScanInput = { scan: scanManifest({ scanId: 's' }), meta: { detections: [detection('hand', 0, 0, { facts: { materials: ['skin'] }, factSources: { materials: 'vision' } }), detection('person', 1, 1), detection('chair', 2, 2)] } }
+  const { objects, notes } = placeObjects(world(), [scan])
+  assertEquals(objects.map((o) => o.label), ['chair'])
+  assert(notes.some((n) => n.startsWith('2 sightings of people or hands')), notes.join(' | '))
+})
+
+test('a dim frame is brightened before its colours are read, a bright one is left alone', () => {
+  const dim = new Uint8Array([60, 50, 40, 30, 25, 20])
+  const lifted = brightenFrame(dim)
+  // The brighter pixel's luma is about 51, so the gain would be 4.2: capped at 3, the same for every channel.
+  assertEquals([...lifted], [180, 150, 120, 90, 75, 60])
+  assert(colorName(180, 150, 120) !== colorName(60, 50, 40), 'a lamp-lit wall stops reading as dark brown')
+  // A warm frame lifts only until its strongest channel would clip: 200 × 1.275 = 255, so red stays the most red.
+  assertEquals([...brightenFrame(new Uint8Array([200, 120, 60, 200, 120, 60]))], [255, 153, 77, 255, 153, 77])
+  const bright = new Uint8Array([240, 240, 240, 200, 200, 200])
+  assertEquals([...brightenFrame(bright)], [...bright])
+  assertEquals(brightenFrame(new Uint8Array(0)).length, 0)
+})
+
+test('colours and materials are counted per object, with examples, and objects filter by them', () => {
+  const objects = [
+    obj('chair', undefined, { colors: ['red'], materials: ['fabric', 'wood'], name: 'dining chair' }),
+    obj('table', undefined, { colors: ['brown'], materials: ['wood'], category: 'furniture' }),
+    obj('lamp', undefined, { colors: ['black'], materials: ['metal'], category: 'lighting' }),
+  ]
+  assertEquals(objectMaterials(objects).map((m) => [m.value, m.objects]), [['wood', 2], ['fabric', 1], ['metal', 1]])
+  assertEquals(objectMaterials(objects)[0]!.examples, ['dining chair', 'table'])
+  assertEquals(objectColors(objects).byCategory['lighting']!.map((c) => c.value), ['black'])
+  assertEquals(filterObjects(objects, { material: 'WOOD' }).map((o) => o.label), ['chair', 'table'])
+  assertEquals(filterObjects(objects, { label: 'dining' }).map((o) => o.label), ['chair'], 'a label filter also matches the name')
+  assertEquals(filterObjects(objects, { color: 'black', category: 'light' }).map((o) => o.label), ['lamp'])
+})

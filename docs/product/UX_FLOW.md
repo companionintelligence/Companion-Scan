@@ -489,7 +489,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 **User goal:** hand a specific person a private, explorable copy — scoped to what they should see.
 
 **Screens/controls today:**
-- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. The scanner link is in the Navigate menu as **Scan with a phone**, with a QR that shows only on a click. Recipients open only the granted Place in the Spatial Editor.
+- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. Below them, **Connect an AI agent** opens `/agents.html` for this Place with the best token the caller has (`agentsPageHref`, `src/viewer/share-menu.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`). The scanner link is in the Navigate menu as **Scan with a phone**, with a QR that shows only on a click. Recipients open only the granted Place in the Spatial Editor.
 - **Publish** (Project tab, `GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`) queues:
   - `memory-push`, which pushes the scan to Companion Memory;
   - `export-world`, which writes the Place's `.world.glb`.
