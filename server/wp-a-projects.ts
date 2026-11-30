@@ -35,8 +35,10 @@
  *   - the Place has no frame and the body carries a frame that does not pass: 400, and nothing in
  *     the body is stored;
  *   - the body's `spatialFrameRevision` is never read: the server owns it.
- * The other fields only the server writes are treated the same way: a stored `frameHistory`, `georeference`
- * and `georefVersion` are carried over, and whatever the body says about them is ignored.
+ * The other fields only the server writes are treated the same way: a stored `frameHistory`, `georeference`,
+ * `georefVersion`, `vpsMaps` and `vpsMapsVersion` are carried over, and whatever the body says about them is ignored. The
+ * visual map revisions are written by server/vps/vps_map_write.ts alone (ADR 0018), and the frame write marks the revisions of a
+ * frame it replaces `stale` in its own step (`markStaleVpsMaps`, below).
  * The reply is the Place as stored, so a client can see that its frame was not the one kept. A
  * client built before this change does not look, and an override ("Use anyway") from such a client
  * no longer replaces a stored frame. That is deliberate: the one way to replace a frame is
@@ -56,6 +58,7 @@ import {
   parseFrameReplaces,
 } from '../src/world/frame-generations.ts'
 import { decideReplacement } from './place_frames.ts'
+import { markStaleVpsMaps } from './vps/vps_map_write.ts'
 import * as fs from 'node:fs/promises'
 import { isNotFound } from './fs_util.ts'
 
@@ -352,12 +355,14 @@ export function placeFromBody(
   }
   if (revision > 0) place.spatialFrameRevision = revision
 
-  // The fields only the server writes (`Project.frameHistory`, `georeference`, `georefVersion`, documented in
-  // src/world/types.ts) come from the stored Place and never from the body, as the frame and its revision do:
+  // The fields only the server writes (`Project.frameHistory`, `georeference`, `georefVersion`, `vpsMaps`, `vpsMapsVersion`,
+  // documented in src/world/types.ts) come from the stored Place and never from the body, as the frame and its revision do:
   // this rebuild copies only what it names, so a field it did not name would be erased by the next rename.
   if (stored.frameHistory !== undefined) place.frameHistory = stored.frameHistory
   if (stored.georeference !== undefined) place.georeference = stored.georeference
   if (stored.georefVersion !== undefined) place.georefVersion = stored.georefVersion
+  if (stored.vpsMaps !== undefined) place.vpsMaps = stored.vpsMaps
+  if (stored.vpsMapsVersion !== undefined) place.vpsMapsVersion = stored.vpsMapsVersion
   return place
 }
 
@@ -395,6 +400,14 @@ export type SpatialFrameWriteReply =
  *     `frameHistory`) on another frame, are 409 `frame-id-reused`: an id names one reference, for good;
  *   - a frame with no id replacing one with none is what every writer did before ids and stays allowed.
  * A `replaces` that is not an object with a frame id (or null) and a known reason is a 400, like any malformed body.
+ *
+ * ## The Place's visual maps (ADR 0018)
+ *
+ * A map revision is fitted in one frame generation. Once the frame is stored, every `building`, `qualified` and `active`
+ * revision that is not fitted in it is marked `stale`, and `vpsMapsVersion` goes up by one (`markStaleVpsMaps`), in this same
+ * step, so no read of the registry sees the new frame beside an active map of the old one. This is the one writer that replaces
+ * a frame a Place holds: the whole-record PUT and a merge or a moved scan store a frame only on a Place that holds none. The
+ * answer is the frame's, as it always was.
  *
  * Call it inside `mutateProjects` (server/main.ts): that queue is what makes the read and the write
  * one step, and `saveRegistry` is what makes the write whole. `save` says whether to persist.
@@ -452,5 +465,6 @@ export function applySpatialFrameWrite(
   place.spatialFrame = check.frame
   place.spatialFrameRevision = revision + 1
   place.updatedAt = now
+  markStaleVpsMaps(place)
   return { result: { status: 200, body: { revision: revision + 1, frame: check.frame } }, save: true }
 }

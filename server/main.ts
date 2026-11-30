@@ -286,6 +286,14 @@ import {
 } from './world/world_membership.ts'
 import * as worldOrigin from './world/world_origin.ts'
 import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
+import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
+import {
+  deleteVpsMapsOfSession,
+  releaseVpsMapsOfPlace,
+  UNCONFIGURED_VPS_WORKER,
+  type VpsMapDeletionDeps,
+  VpsMapJobRunningError,
+} from './vps/vps_map_deletion.ts'
 import {
   runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike, type ScanDetectionInput,
 } from './thing_match.ts'
@@ -3801,15 +3809,19 @@ type WorldRequest = {
  * The gate every world route passes (server/world/world_access.ts): who is calling — a member token of this world, a
  * Companion session, or nothing — read from `?token=` and the Bearer header alike, and the refusal when that caller may
  * not use a route that accepts `minimumRole`. A valid session is never a 403 "invalid world token" (F-05).
+ *
+ * `requireToken` asks for a member token on every install, whatever WORLD_STRICT_AUTH says: a caller with none is a 401 on an
+ * open install too. Only the owner's routes of a Place's visual maps pass it (server/vps/vps_map_routes.ts, ADR 0018).
  */
 async function worldAccess(
   c: WorldRequest,
   world: WorldProject,
   minimumRole: MemberRole,
-  opts: { allowAnonymous?: boolean } = {},
+  opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
   const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), c.req.header('authorization')), isCompanionSession)
-  const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict: WORLD_STRICT_AUTH })
+  const strict = opts.requireToken === true || WORLD_STRICT_AUTH
+  const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict })
   return { caller, denied: denial ? c.json(denial.body, denial.status) : null }
 }
 
@@ -5544,12 +5556,15 @@ async function removeSessionCaseCopiesHere(sessionId: string): Promise<number> {
 /**
  * What of a session lives outside its folder, removed before the session goes (the `removeCopies` hook every removal of
  * a session runs: DELETE /sessions/:id, a scan's deletion, clear-all and the retention purge). The PhysAg3D copies of
- * its frames first, which refuse while a run uses them, and then the summaries uploaded for it (server/scan_summaries.ts,
- * F-08), so a session that is kept keeps its summaries too.
+ * its frames first, which refuse while a run uses them; then every visual map built from its frames, which refuses while a
+ * job works on one (ADR 0018 decision 10: a map is camera-derived, so it goes when its frames go,
+ * server/vps/vps_map_deletion.ts); and then the summaries uploaded for it (server/scan_summaries.ts, F-08), so a session
+ * that is kept keeps its summaries too.
  */
 async function removeSessionDataElsewhere(sessionId: string): Promise<number> {
   const copies = await removeSessionCaseCopiesHere(sessionId)
-  return copies + await removeSessionSummaries(SUMMARIES_DIR, sessionId)
+  const maps = await deleteVpsMapsOfSession(vpsMapDeletion, sessionId)
+  return copies + maps + await removeSessionSummaries(SUMMARIES_DIR, sessionId)
 }
 
 async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
@@ -7485,6 +7500,53 @@ registerGeoreferenceRoutes(app, {
  */
 const PROJECT_MEDIA_DIR = process.env.PROJECT_MEDIA_DIR ?? `${SCANS_DIR}/projects`
 
+// ── A Place's visual maps (ADR 0018 decision 3, wave 22 ticket 0004) ─────────
+// Each map revision is a record on its Place (`Project.vpsMaps`) and a folder in the Place's own data folder,
+// `<PROJECT_MEDIA_DIR>/<projectId>/vps-maps/<revisionId>/`. The writers and the deletions are in server/vps/; this hands them
+// the registry's step, the Place's world file, that folder and the VPS worker.
+
+/**
+ * Runs `mutator` on the Place's own world file (`project-<projectId>`, the world `loadProjectWorld` reads) as the file holds it,
+ * under that world's lock, and writes the world back when the mutator says it changed it. A Place whose world has no file has no
+ * jobs, and nothing is called or written: a deletion never makes a world. The lock is the one `_dispatchWorldJob` takes to
+ * start a job, so a job taken out here cannot start afterwards, and one that has started is seen as running.
+ */
+async function mutatePlaceWorldFile(projectId: string, mutator: (world: WorldProject) => boolean): Promise<void> {
+  const slug = projectWorldSlug(projectId)
+  await withWorldLock(slug, async () => {
+    let world: WorldProject
+    try {
+      world = JSON.parse(await fs.readFile(worldPath(slug), 'utf8')) as WorldProject
+    } catch (err) {
+      if (isNotFound(err)) return
+      throw err
+    }
+    if (mutator(world)) await writeWorldUnlocked(world)
+  })
+}
+
+const vpsMapDeletion: VpsMapDeletionDeps = {
+  mutateProjects,
+  loadProjects: () => loadProjects(),
+  mutatePlaceWorld: mutatePlaceWorldFile,
+  mediaDir: PROJECT_MEDIA_DIR,
+  // Wave 22 ticket 0001 hands its worker client (server/vps/vps_worker.ts) in here. Until it does no map is ever loaded on a
+  // worker, and a deletion says `worker: 'unconfigured'`.
+  worker: UNCONFIGURED_VPS_WORKER,
+}
+
+// Behind the `/projects` guard above. The two writes ask for the Place's owner token on every install, an open one included
+// (`worldAccess`'s `requireToken`); the read asks for none, as GET /projects/:id does.
+registerVpsMapRoutes(app, {
+  readTextCapped,
+  maxBodyBytes: PLACE_JSON_MAX_BYTES,
+  loadProjects: () => loadProjects(),
+  mutateProjects,
+  loadProjectWorld,
+  worldAccess,
+  deletion: vpsMapDeletion,
+})
+
 // Legacy shim (FN-110): this pair serves the photos of a Place whose frame has no id, which predates ADR 0011's
 // per-frame photos (server/place_frame_routes.ts). It takes photos only for such a Place, and is kept for the phones and
 // the Places that still use it.
@@ -7578,12 +7640,16 @@ registerPlaceFrameRoutes(app, { loadProjects, countScansByFrame, mediaDir: PROJE
 // world goes with the merge once nothing in it is waiting to be handed over, so one that stayed (something was waiting, or it
 // could not be removed), or one an earlier build's merge left, is found here by the Place's id. Only what says it is that
 // Place's is removed; the answer is 404 when there is nothing of it.
+//
+// A Place's visual maps (ADR 0018) go with it: their records with its entry, their files with its folder, and first, before its
+// world goes, their queued jobs and their copies on the VPS worker (`releaseVpsMapsOfPlace`). It is refused (409, naming the
+// jobs) while a job works on one of its maps.
 app.delete('/projects/:id', async (c) => {
   const id = c.req.param('id')
   const scanCount = await countScansForProject(id) + (await uploadScansOfPlace(SCANS_DIR, id)).length
   if (scanCount > 0) return c.json({ error: 'project has scans', scanCount }, 409)
   try {
-    const deleted = await mutateProjects<{ deleted: boolean; childCount: number; referencePhotosRemoved: boolean; worldsRemoved: number; handOverWaiting?: boolean }>(async (projects) => {
+    const deleted = await mutateProjects<{ deleted: boolean; childCount: number; referencePhotosRemoved: boolean; worldsRemoved: number; handOverWaiting?: boolean; mapJobs?: Array<{ jobId: string; type: string }> }>(async (projects) => {
       const idx = projects.findIndex(p => p.projectId === id)
       if (idx === -1) {
         // The registry a write starts from is an empty list when the file cannot be read, so every Place reads as gone from it.
@@ -7600,6 +7666,14 @@ app.delete('/projects/:id', async (c) => {
       }
       const childCount = projects.filter(project => project.parentProjectId === id).length
       if (childCount > 0) return { result: { deleted: false, childCount, referencePhotosRemoved: false, worldsRemoved: 0 }, save: false }
+      // Its maps' queued jobs and their worker copies, before its world goes with the jobs in it. A worker that fails is the 500 below,
+      // which keeps the Place.
+      try {
+        await releaseVpsMapsOfPlace(vpsMapDeletion, projects[idx]!)
+      } catch (err) {
+        if (!(err instanceof VpsMapJobRunningError)) throw err
+        return { result: { deleted: false, childCount: 0, referencePhotosRemoved: false, worldsRemoved: 0, mapJobs: err.jobs }, save: false }
+      }
       // The same care as for a Place that is gone: a world that still lists a scan whose file is there, under another Place, is waiting to
       // hand that scan's notes and finished jobs to the world of the Place it is filed under, and is kept until it has.
       const left = await removeGonePlaceWorlds(id, (world) => worldHoldsScansOnDisk(world, SCANS_DIR))
@@ -7612,6 +7686,13 @@ app.delete('/projects/:id', async (c) => {
     })
     if (deleted.childCount > 0) {
       return c.json({ error: 'project has linked child Places', childCount: deleted.childCount }, 409)
+    }
+    if (deleted.mapJobs) {
+      return c.json({
+        error: 'A job is working on one of this Place\'s visual maps, so the Place was kept. Try again when it has finished.',
+        code: 'job-running',
+        jobs: deleted.mapJobs,
+      }, 409)
     }
     if (deleted.handOverWaiting) {
       return c.json({ error: 'Some of this Place\'s scans are still being moved to the Place they are filed under, so its world was kept. Try again in a moment.' }, 409)
@@ -7631,7 +7712,7 @@ app.post('/projects/:id/merge', async (c) => {
   if (!sourceProjectId) return c.json({ error: 'sourceProjectId is required' }, 400)
   if (sourceProjectId === targetProjectId) return c.json({ error: 'cannot merge a project into itself' }, 400)
 
-  const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mismatch?: FrameMismatchBody }>(async (projects) => {
+  const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mapsFailed?: boolean; mapJobs?: Array<{ jobId: string; type: string }>; mismatch?: FrameMismatchBody }>(async (projects) => {
     const target = projects.find(p => p.projectId === targetProjectId) ?? null
     const source = projects.find(p => p.projectId === sourceProjectId) ?? null
     if (!target) return { result: { target: null }, save: false }
@@ -7640,6 +7721,17 @@ app.post('/projects/:id/merge', async (c) => {
     // refused before anything moves, unless the request says it knows; a target with no frame takes the source's.
     const mismatch = await placeMoves.mergeFrames(target, source, body.acceptFrameMismatch === true)
     if (mismatch) return { result: { target, mismatch }, save: false }
+
+    // The merged-away Place's visual maps do not move to the target (ADR 0018): they go with it, their files with its folder below.
+    // First their queued jobs and their copies on the VPS worker; a job working on one refuses the merge (409), and a worker
+    // that fails leaves both Places (500), so the merge can be asked for again.
+    try {
+      await releaseVpsMapsOfPlace(vpsMapDeletion, source)
+    } catch (err) {
+      if (err instanceof VpsMapJobRunningError) return { result: { target, mapJobs: err.jobs }, save: false }
+      console.error(`[project merge] could not release the merged Place's visual maps (${errorKind(err)})`)
+      return { result: { target, mapsFailed: true }, save: false }
+    }
 
     // The merged-away Place is about to be gone, and its reference photos go with it, once the frames above have taken
     // the photos they keep (a refused merge removes nothing): nothing would name them again, and a failure here leaves
@@ -7712,6 +7804,14 @@ app.post('/projects/:id/merge', async (c) => {
 
   if (!merged.target) return c.json({ error: 'Target project not found' }, 404)
   if (merged.photosFailed) return c.json({ error: 'Could not remove the merged Place\'s reference photos, so nothing was merged. Try again.' }, 500)
+  if (merged.mapJobs) {
+    return c.json({
+      error: 'A job is working on one of the merged Place\'s visual maps, so nothing was merged. Try again when it has finished.',
+      code: 'job-running',
+      jobs: merged.mapJobs,
+    }, 409)
+  }
+  if (merged.mapsFailed) return c.json({ error: 'Could not remove the merged Place\'s visual maps from the VPS worker, so nothing was merged. Try again.' }, 500)
   if (merged.mismatch) return c.json(merged.mismatch, 409)
   // The registry entry is saved before the sidecars are rewritten, so a repeat of the merge is how a rewrite that failed (a full disk, a
   // kill between the two) is finished: it refiles whatever still names the merged-away Place, which only the sidecars that still do.
