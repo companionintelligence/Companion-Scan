@@ -34,7 +34,7 @@ export const CONFIDENCES = ['high', 'medium', 'low'] as const
 export type Confidence = typeof CONFIDENCES[number]
 
 /** Units of the figures a tool may give, besides a currency code for a value. */
-export const UNITS = ['m', 'm2', 'ft2', 'objects', 'seats', 'fraction'] as const
+export const UNITS = ['m', 'm2', 'ft2', 'kg', 'l', 'objects', 'seats', 'fraction'] as const
 export type Unit = typeof UNITS[number]
 
 /**
@@ -51,7 +51,10 @@ export const METHODS = {
   'seat-rule': 'seats per object by type, a sofa or bench by its length',
   'vision-model': 'the vision model\'s estimate from the camera frames',
   'scene-box': 'a box the AR runtime measured',
+  'measured-fact': 'a measurement recorded with the object\'s facts',
   'entered': 'entered by a person',
+  'between-sightings': 'the distance between two sightings of the object',
+  'sum-of-values': 'the objects\' values added up',
   'frame-kmeans': 'k-means over sampled camera frames, each brightened first',
   'scene-volume': 'placed on a volume the AR runtime knows',
   'scene-mesh': 'placed on a mesh the AR runtime knows',
@@ -172,7 +175,7 @@ const methodSchema = z.enum(Object.keys(METHODS) as [Method, ...Method[]]).descr
 const evidenceSchema = z.array(z.string()).describe('Ids it rests on: thing observation ids (list_objects) for a figure about objects, scan ids (describe_place) for one measured from a whole scan.')
 
 const figureFields = {
-  unit: z.string().describe('m, m2, ft2, objects, seats or fraction; a currency code for a value.'),
+  unit: z.string().describe('m, m2, ft2, kg, l, objects, seats or fraction; an ISO 4217 currency code for a value.'),
   basis: basisSchema,
   method: methodSchema,
   confidence: confidenceSchema,

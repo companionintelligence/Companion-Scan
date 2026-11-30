@@ -155,6 +155,7 @@ async function connectWith(world: WorldProject, tokens: string[], now: number): 
     places: async () => (agentCanRead(world, tokens, now) ? [world] : []),
     keyExpiresAt: (w) => agentKeyFor(w, tokens, now)?.expiresAt ?? null,
     scans: async () => [],
+    areas: async () => [],
     palette: async () => null,
     photo: async () => null,
     modelLinks: async () => [],

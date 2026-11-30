@@ -1,0 +1,445 @@
+/**
+ * Where things are and what changed, for the agent MCP server (./mcp_server.ts): find an object, what changed since a
+ * date, an inventory of object facts and counts, both by Area. Pure, over what ./place_facts.ts reads, so
+ * tests/unit/server/agent_mcp_place_queries.test.ts runs it on fixtures. Lookups and geometry only: no model runs here.
+ *
+ * **Areas** are the Place's own hierarchy, which people set (`Project.areas`, or the floors and rooms of a Place saved
+ * before Areas existed, as `withDerivedAreas` in server/wp-a-projects.ts surfaces them). An object's Area is the Area
+ * the scan that saw it last is filed under: the scan's `areaId`, else the room or floor it was filed under before. Room
+ * membership from the floor plan is a later step (the Spatial roadmap's build order), so an object is "in the kitchen"
+ * because a person filed the scan that saw it under the kitchen, and every answer says so.
+ *
+ * **Changes** compare sightings in the Place frame only: a scan not placed in the Place has positions no other scan's
+ * compare with. They are worked out from the sightings and their dates, with the matcher's own thresholds
+ * (server/thing_match.ts): moved when two sightings are at least THING_MOVED_MIN_M apart; gone when a later scan's walk
+ * passed within THING_COVERAGE_RADIUS_M of where it stood and did not see it; new when an earlier scan's walk passed that
+ * close and did not see it. A Thing's stored `changeKind` says only what the last matching run did, so it is not used
+ * for a question about a date, and nothing sets `removed` yet.
+ */
+import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
+import type { AreaKind, PlaceArea, ThingObservation, Vec3 } from '../../src/world/types.ts'
+import { normalizeThingLabel, scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
+import {
+  type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method, placementBasis,
+  type PositionFigure, round, type SizeValue, weakestBasis,
+} from './answer_contract.ts'
+import { countFigure, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
+
+export interface AreaRef {
+  area: string
+  name: string
+  kind: AreaKind
+}
+
+export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: area.name, kind: area.kind })
+
+/** The Place's Areas as describe_place lists them: their ids, which the other tools take as `area`. */
+export function areaList(areas: readonly PlaceArea[]): Array<AreaRef & { parent: string | null }> {
+  return areas.map((area) => ({ ...areaRef(area), parent: area.parentAreaId ?? null }))
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
+
+/** The Area a scan is filed under: its Area, else the room, else the floor it was filed under before Areas existed. */
+export function scanArea(input: ScanInput, areas: readonly PlaceArea[]): PlaceArea | null {
+  const byId = (id: string | null) => (id ? areas.find((area) => area.areaId === id) ?? null : null)
+  const fromArea = byId(text(input.scan.areaId) ?? text(input.meta['areaId']))
+  if (fromArea) return fromArea
+  const roomId = text(input.meta['roomId'])
+  const fromRoom = roomId ? areas.find((area) => area.roomId === roomId) ?? byId(`area-${roomId}`) : null
+  if (fromRoom) return fromRoom
+  const floorId = text(input.meta['floorId'])
+  return floorId ? areas.find((area) => area.kind === 'floor' && area.floorId === floorId) ?? byId(`area-${floorId}`) : null
+}
+
+/** The Area `needle` names: by its id, its name, or part of its name; case does not matter. */
+export function findArea(areas: readonly PlaceArea[], needle: string): PlaceArea | null {
+  const n = needle.trim().toLowerCase()
+  if (!n) return null
+  return areas.find((area) => area.areaId.toLowerCase() === n)
+    ?? areas.find((area) => area.name.trim().toLowerCase() === n)
+    ?? areas.find((area) => area.name.toLowerCase().includes(n))
+    ?? null
+}
+
+/** An Area and every Area under it: a floor holds its rooms. */
+export function areaAndBelow(areas: readonly PlaceArea[], root: PlaceArea): Set<string> {
+  const inside = new Set([root.areaId])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const area of areas) {
+      if (!inside.has(area.areaId) && area.parentAreaId && inside.has(area.parentAreaId)) {
+        inside.add(area.areaId)
+        grew = true
+      }
+    }
+  }
+  return inside
+}
+
+/** Where an object was last seen: the scan, its date and its Area. */
+export interface LastSeen {
+  scan: string
+  name: string
+  capturedAt: string | null
+}
+
+/** Each object's Area and the scan it was last seen in, from the Place's scans and Areas. */
+export interface PlaceIndex {
+  scans: ReadonlyMap<string, ScanInput>
+  areas: readonly PlaceArea[]
+  lastSeen(thing: PlaceThing): LastSeen
+  area(thing: PlaceThing): PlaceArea | null
+}
+
+export function placeIndex(scans: readonly ScanInput[], areas: readonly PlaceArea[]): PlaceIndex {
+  const byId = new Map(scans.map((input) => [input.scan.scanId, input]))
+  const areaOfScan = new Map(scans.map((input) => [input.scan.scanId, scanArea(input, areas)]))
+  const lastSeen = (thing: PlaceThing): LastSeen => {
+    const last = thing.sightings.at(-1)
+    const scanId = last?.scanId ?? thing.object.scanIds.at(-1) ?? ''
+    const scan = byId.get(scanId)?.scan
+    return { scan: scanId, name: scan ? scan.name || scan.filename : scanId, capturedAt: scan?.capturedAt ?? last?.observedAt ?? null }
+  }
+  return {
+    scans: byId,
+    areas,
+    lastSeen,
+    area: (thing) => areaOfScan.get(lastSeen(thing).scan) ?? null,
+  }
+}
+
+// ── find_object ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface FoundObject {
+  id: string
+  label: string
+  name?: string
+  category: string
+  area: AreaRef | null
+  lastSeen: LastSeen
+  position: PositionFigure
+  sightings: number
+  observations: string[]
+  /** Which of its fields the question matched. */
+  matchedOn: string[]
+}
+
+/** A word's singular, roughly: "keys" finds a key, "boxes" a box. */
+const singular = (word: string) => (word.length > 4 && word.endsWith('es') ? word.slice(0, -2) : word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word)
+
+/**
+ * The objects a question names, best first: one filed under the label the question folds to (a couch is a sofa), then
+ * one whose name holds the question, then one that has every word of it somewhere among its label, name, category,
+ * brand, model, colours and materials ("red mug", "dewalt drill"). Newest sighting first within each.
+ */
+export function findObjects(things: readonly PlaceThing[], query: string, index: PlaceIndex): FoundObject[] {
+  const q = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (!q) return []
+  const canon = normalizeThingLabel(q)
+  const words = q.split(' ').map(singular)
+  const found: Array<{ score: number; object: FoundObject }> = []
+  for (const thing of things) {
+    const o = thing.object
+    const facts = thing.facts ?? {}
+    const fields: Array<[string, string]> = [
+      ['label', o.label], ['name', o.name ?? ''], ['category', o.category], ['subcategory', facts.subcategory ?? ''],
+      ['brand', facts.brand ?? ''], ['model', facts.model ?? ''],
+      ...o.colors.map((c): [string, string] => ['color', c]), ...o.materials.map((m): [string, string] => ['material', m]),
+    ]
+    const matchedOn = new Set<string>()
+    let score = 0
+    if (o.label === canon) {
+      score = 3
+      matchedOn.add('label')
+    } else if (o.name && o.name.toLowerCase().includes(q)) {
+      score = 2
+      matchedOn.add('name')
+    } else {
+      const all = words.every((word) => fields.some(([field, value]) => {
+        const hit = value.toLowerCase().includes(word) || (field === 'label' && normalizeThingLabel(word) === value)
+        if (hit) matchedOn.add(field)
+        return hit
+      }))
+      if (all) score = 1
+      else matchedOn.clear()
+    }
+    if (score === 0) continue
+    const area = index.area(thing)
+    found.push({
+      score,
+      object: {
+        id: o.id,
+        label: o.label,
+        ...(o.name ? { name: o.name } : {}),
+        category: o.category,
+        area: area ? areaRef(area) : null,
+        lastSeen: index.lastSeen(thing),
+        position: o.position,
+        sightings: o.sightings,
+        observations: o.observations,
+        matchedOn: [...matchedOn],
+      },
+    })
+  }
+  return found
+    .sort((a, b) => b.score - a.score
+      || (b.object.lastSeen.capturedAt ?? '').localeCompare(a.object.lastSeen.capturedAt ?? '')
+      || a.object.id.localeCompare(b.object.id))
+    .map((entry) => entry.object)
+}
+
+// ── what_changed ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type ChangeKind = 'new' | 'moved' | 'removed'
+
+export interface Change {
+  id: string
+  label: string
+  name?: string
+  change: ChangeKind
+  /** The scan that showed the change. */
+  at: LastSeen
+  area: AreaRef | null
+  /** Where it is now; for one gone, where it was last seen. */
+  position: PositionFigure
+  /** How far it moved, for one that moved. */
+  movedBy?: Figure
+  confidence: Confidence
+  /** The sightings and scans that show it. */
+  evidence: string[]
+}
+
+export interface ChangesSince {
+  since: string
+  scansSince: LastSeen[]
+  scansBefore: number
+  changes: Change[]
+  notes: string[]
+}
+
+const timeOf = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : Number.NaN)
+const floorDistance = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)
+const distance3 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+
+/** The scan's walk on the floor, in the Place frame. */
+function walkInPlace(input: ScanInput): Array<{ x: number; z: number }> {
+  const matrix = input.scan.localToWorld && input.scan.localToWorld.length === 16 ? input.scan.localToWorld : identityMatrix()
+  return (input.cameraPath ?? []).map((p) => {
+    const at = transformPoint(matrix, { x: p.x, y: 0, z: p.z })
+    return { x: at.x, z: at.z }
+  })
+}
+
+/** Whether a scan's walk passed close enough to `at` for its camera to have seen what stood there. */
+function walkedNear(walk: ReadonlyArray<{ x: number; z: number }>, at: Vec3): boolean {
+  return walk.some((p) => floorDistance(p, at) <= THING_COVERAGE_RADIUS_M)
+}
+
+/**
+ * What changed in the Place frame from `since` on: objects that moved, went missing or appeared, judged from the
+ * sightings of the placed scans made before it and from it on.
+ */
+export function changesSince(
+  things: readonly PlaceThing[],
+  scans: readonly ScanInput[],
+  since: number,
+  index: PlaceIndex,
+  placementOf: (sighting: ThingObservation) => ReturnType<typeof placementBasis>,
+): ChangesSince {
+  const notes: string[] = []
+  const placed = scans.filter((input) => scanTakesPartInThingMatching(input.scan))
+    .filter((input) => Number.isFinite(timeOf(input.scan.capturedAt)))
+    .sort((a, b) => timeOf(a.scan.capturedAt) - timeOf(b.scan.capturedAt))
+  const before = placed.filter((input) => timeOf(input.scan.capturedAt) < since)
+  const after = placed.filter((input) => timeOf(input.scan.capturedAt) >= since)
+  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: input.scan.name || input.scan.filename, capturedAt: input.scan.capturedAt ?? null })
+  const result: ChangesSince = { since: new Date(since).toISOString(), scansSince: after.map(scanRef), scansBefore: before.length, changes: [], notes }
+  if (after.length === 0) {
+    notes.push('No scan placed in this Place was made since then, so there is nothing to compare.')
+    return result
+  }
+  if (before.length === 0) {
+    notes.push('No scan placed in this Place was made before then, so there is nothing to compare the later scans with.')
+    return result
+  }
+  const walksBefore = before.map((input) => ({ input, walk: walkInPlace(input) }))
+  const walksAfter = after.map((input) => ({ input, walk: walkInPlace(input) }))
+  let firstSeenUnwalked = 0
+  for (const thing of things) {
+    const o = thing.object
+    if (o.position.frame !== 'place') continue
+    const dated = thing.sightings.filter((s) => Number.isFinite(timeOf(s.observedAt)))
+    const earlier = dated.filter((s) => timeOf(s.observedAt) < since)
+    const later = dated.filter((s) => timeOf(s.observedAt) >= since)
+    const area = index.area(thing)
+    const base = { id: o.id, label: o.label, ...(o.name ? { name: o.name } : {}), area: area ? areaRef(area) : null }
+    if (earlier.length > 0 && later.length > 0) {
+      const was = earlier.at(-1)!, now = later.at(-1)!
+      const moved = distance3(was.worldPos, now.worldPos)
+      if (moved < THING_MOVED_MIN_M) continue
+      const a = placementOf(was), b = placementOf(now)
+      const movedBy = figure(round(moved), 'm', weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
+      const scan = index.scans.get(now.scanId)
+      result.changes.push({ ...base, change: 'moved', at: scan ? scanRef(scan) : index.lastSeen(thing), position: o.position, movedBy, confidence: movedBy.confidence, evidence: movedBy.evidence })
+    } else if (earlier.length > 0) {
+      const last = earlier.at(-1)!
+      const passer = walksAfter.find(({ walk }) => walkedNear(walk, last.worldPos))
+      if (!passer) continue
+      result.changes.push({ ...base, change: 'removed', at: scanRef(passer.input), position: o.position, confidence: 'low', evidence: [last.observationId, passer.input.scan.scanId] })
+    } else if (later.length > 0) {
+      const first = later[0]!
+      const looker = walksBefore.find(({ walk }) => walkedNear(walk, first.worldPos))
+      if (!looker) {
+        firstSeenUnwalked += 1
+        continue
+      }
+      const scan = index.scans.get(first.scanId)
+      result.changes.push({ ...base, change: 'new', at: scan ? scanRef(scan) : index.lastSeen(thing), position: o.position, confidence: 'low', evidence: [first.observationId, looker.input.scan.scanId] })
+    }
+  }
+  result.changes.sort((a, b) => (b.at.capturedAt ?? '').localeCompare(a.at.capturedAt ?? '') || a.change.localeCompare(b.change) || a.label.localeCompare(b.label))
+  if (result.changes.some((c) => c.change !== 'moved')) {
+    notes.push(`An object is called gone when a later scan's walk passed within ${THING_COVERAGE_RADIUS_M} m of where it stood without the vision model seeing it, and new when an earlier walk passed that close without seeing it. The vision model misses things, so both are guesses to check, not facts.`)
+  }
+  if (result.changes.some((c) => c.change === 'moved')) {
+    notes.push(`An object moved when two sightings of it are at least ${THING_MOVED_MIN_M} m apart; a position from a depth reading or a hit test is a point on its surface, so a short move can be the sightings, not the object.`)
+  }
+  if (firstSeenUnwalked > 0) {
+    notes.push(`${firstSeenUnwalked} object${firstSeenUnwalked === 1 ? ' was' : 's were'} seen for the first time in parts of the Place no earlier scan walked near, so ${firstSeenUnwalked === 1 ? 'it is' : 'they are'} not called new.`)
+  }
+  return result
+}
+
+// ── inventory and counts ───────────────────────────────────────────────────────────────────────────────────────────
+
+export interface Fact {
+  value: string
+  basis: Basis
+}
+
+export interface InventoryItem {
+  id: string
+  label: string
+  name?: string
+  category: string
+  facts: Partial<Record<'subcategory' | 'brand' | 'model' | 'condition', Fact>>
+  colors: string[]
+  materials: string[]
+  size?: Figure<SizeValue>
+  mass?: Figure
+  capacity?: Figure
+  value?: Figure
+  sightings: number
+  observations: string[]
+}
+
+export interface InventoryArea {
+  area: AreaRef | null
+  count: Figure
+  /** The objects' values added up, one figure per currency; only when values are shared. */
+  value?: Figure[]
+  objects: InventoryItem[]
+}
+
+/** How a fact's number was reached, from where it came from. */
+function factHow(basis: Basis): { method: Method; confidence: Confidence } {
+  return basis === 'measured' ? { method: 'measured-fact', confidence: 'high' }
+    : basis === 'user' ? { method: 'entered', confidence: 'medium' } : { method: 'vision-model', confidence: 'low' }
+}
+
+function factFigure(value: number | undefined, unit: string, basis: Basis, evidence: readonly string[], digits = 2): Figure | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  const how = factHow(basis)
+  return figure(round(value, digits), unit, basis, how.method, how.confidence, evidence)
+}
+
+function inventoryItem(thing: PlaceThing, values: boolean): InventoryItem {
+  const o = thing.object
+  const facts = thing.facts ?? {}
+  const sources = thing.factSources ?? {}
+  const textFacts: InventoryItem['facts'] = {}
+  for (const key of ['subcategory', 'brand', 'model', 'condition'] as const) {
+    const value = facts[key]
+    if (typeof value === 'string' && value.trim()) textFacts[key] = { value, basis: basisOfFactSource(sources[key]) }
+  }
+  const mass = factFigure(facts.massG !== undefined ? facts.massG / 1000 : undefined, 'kg', basisOfFactSource(sources.massG), o.observations)
+  const capacity = factFigure(facts.volumeMl !== undefined ? facts.volumeMl / 1000 : undefined, 'l', basisOfFactSource(sources.volumeMl), o.observations)
+  const value = values ? factFigure(facts.estimatedValue, (facts.currency || 'USD').toUpperCase(), basisOfFactSource(sources.estimatedValue), o.observations, 0) : undefined
+  return {
+    id: o.id,
+    label: o.label,
+    ...(o.name ? { name: o.name } : {}),
+    category: o.category,
+    facts: textFacts,
+    colors: o.colors,
+    materials: o.materials,
+    ...(o.size ? { size: o.size } : {}),
+    ...(mass ? { mass } : {}),
+    ...(capacity ? { capacity } : {}),
+    ...(value ? { value } : {}),
+    sightings: o.sightings,
+    observations: o.observations,
+  }
+}
+
+/** Objects grouped by the Area they were last seen in, in the order the Place lists its Areas; those in none last. */
+function byArea<T>(things: readonly PlaceThing[], index: PlaceIndex, make: (area: PlaceArea | null, group: PlaceThing[]) => T): T[] {
+  const groups = new Map<string | null, PlaceThing[]>()
+  for (const thing of things) {
+    const key = index.area(thing)?.areaId ?? null
+    const group = groups.get(key) ?? []
+    group.push(thing)
+    groups.set(key, group)
+  }
+  const out: T[] = []
+  for (const area of index.areas) {
+    const group = groups.get(area.areaId)
+    if (group) out.push(make(area, group))
+  }
+  const none = groups.get(null)
+  if (none) out.push(make(null, none))
+  return out
+}
+
+/** The objects' facts by Area. Values only when `values`: an inventory with values is a list of what is worth taking. */
+export function inventoryByArea(things: readonly PlaceThing[], index: PlaceIndex, values: boolean): InventoryArea[] {
+  return byArea(things, index, (area, group) => {
+    const objects = group.map((thing) => inventoryItem(thing, values))
+    const entry: InventoryArea = { area: area ? areaRef(area) : null, count: countFigure(group.map((t) => t.object)), objects }
+    if (values) {
+      const byCurrency = new Map<string, Figure[]>()
+      for (const item of objects) if (item.value) byCurrency.set(item.value.unit, [...(byCurrency.get(item.value.unit) ?? []), item.value])
+      entry.value = [...byCurrency.entries()].map(([currency, parts]) => figure(
+        round(parts.reduce((sum, part) => sum + part.value, 0), 0),
+        currency,
+        weakestBasis(parts.map((part) => part.basis)),
+        'sum-of-values',
+        lowestConfidence(parts.map((part) => part.confidence)),
+        parts.flatMap((part) => part.evidence),
+      ))
+    }
+    return entry
+  })
+}
+
+export interface AreaCount {
+  area: AreaRef | null
+  count: Figure
+  byLabel: Array<{ label: string; count: Figure }>
+}
+
+/** How many objects each Area holds, by label. */
+export function countsByArea(things: readonly PlaceThing[], index: PlaceIndex): AreaCount[] {
+  return byArea(things, index, (area, group) => {
+    const labels = new Map<string, PlaceObject[]>()
+    for (const thing of group) labels.set(thing.object.label, [...(labels.get(thing.object.label) ?? []), thing.object])
+    return {
+      area: area ? areaRef(area) : null,
+      count: countFigure(group.map((t) => t.object)),
+      byLabel: [...labels.entries()]
+        .map(([label, objects]) => ({ label, count: countFigure(objects) }))
+        .sort((a, b) => b.count.value - a.count.value || a.label.localeCompare(b.label)),
+    }
+  })
+}

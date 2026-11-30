@@ -9,9 +9,10 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
-import type { FloorPlanUnits, Project, WorldProject } from '../../src/world/types.ts'
+import type { FloorPlanUnits, PlaceArea, Project, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
 import { summarizePlan } from '../floor_plan.ts'
+import { withDerivedAreas } from '../wp-a-projects.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
 import { brightenFrame, type ColorSwatch, dominantColors, type ScanInput } from './place_facts.ts'
 import type { ModelLink, PlacePhoto, PlaceSource } from './mcp_server.ts'
@@ -189,6 +190,19 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
 
     keyExpiresAt(world) {
       return deps.keyExpiresAt?.(world) ?? null
+    },
+
+    async areas(world): Promise<PlaceArea[]> {
+      if (!world.projectId) return []
+      let registered: Project[]
+      try {
+        registered = await places()
+      } catch {
+        // The answer is refused anyway: redaction needs the same registry.
+        return []
+      }
+      const project = registered.find((place) => place?.projectId === world.projectId)
+      return project ? withDerivedAreas(project).areas ?? [] : []
     },
 
     scans(world) {
