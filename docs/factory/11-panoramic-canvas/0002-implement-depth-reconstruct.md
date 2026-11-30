@@ -5,6 +5,15 @@
 > **Design:** this ticket is the spec
 > **Dependencies:** None
 
+> **Decision, 2026-11-29 (owner):** measured depth from the device comes first. A Hub without LingBot-Map, such as
+> the one serving the Quest test builds, has no point cloud to render depth from. So Quest scans could get depth only
+> from the device or from a monocular model, and the owner chose the device. The input now exists: a keyframe may bring
+> a 16-bit millimetre PNG in the device's own depth camera, kept as `kf-NNNNN.sensor-depth.png` with its camera in the
+> frame's line (`KeyframeDepth`, [`docs/pipelines/keyframe-depth.md`](../../pipelines/keyframe-depth.md)). The runner's
+> first source is therefore that depth, lined up with the keyframe's camera. Its output keeps this ticket's name and
+> format (`kf-NNNNN.depth.png`, per-frame coverage in the manifest). The point cloud stays the source for sessions
+> without measured depth. A monocular model remains this ticket's named fallback.
+
 ## Goal
 
 Give `depth-reconstruct` a runner. It has been a declared `WorldJobType` with no producer since

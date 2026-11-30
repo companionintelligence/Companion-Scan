@@ -485,6 +485,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama address. A bare `host:port` is accepted. | From the Hub's AI settings (`hub_integration.inference`). |
 | `OLLAMA_MODEL` | `qwen3-vl:4b` | Vision model to run. If that tag is not pulled, the server uses a substitute, and `/health` reports the one in use. | From the Hub's AI settings (`vision_model`). |
 | `OLLAMA_NUM_CTX` | `8192` | Context window for each Ollama call. Values above 131072 are clamped; invalid values fall back to 8192. | Not set by the Hub. |
+| `OLLAMA_NO_THINK` | `auto` | How a thinking model is kept from reasoning. `auto` asks a Qwen3-family model once at start-up and uses `think: false` if it honours it, else answers it with its reasoning closed; `think-false` or `prefill` skips that check. `/health`'s `noThink` says which is in use. | Not set by the Hub. |
 | `CI_SERVER_URL` | unset (memory push inert) | Companion Memory API base, for example `http://host:8642/api`. | Written after the user connects Companion Memory in the Hub. |
 | `CI_SERVER_TOKEN` | unset (memory push inert) | Companion Memory API key, sent as `x-api-key`. No route or screen shows it. | Written after the user connects Companion Memory in the Hub. |
 | `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". With an `OIDC_ISSUER_URL`, this also turns on [strict world authorisation](#strict-world-authorisation). | The app form's sign-in switch (default off). |
