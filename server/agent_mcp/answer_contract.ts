@@ -1,0 +1,195 @@
+/**
+ * The answer contract of the agent MCP server (./mcp_server.ts): every figure a tool states about a Place comes in one
+ * shape, so an agent can say how a number was reached and how far to trust it without reading each tool's notes. It is
+ * the contract the Spatial roadmap took from openreality (a unit and a scale source on every number, evidence on every
+ * claim), kept to what this server knows.
+ *
+ * A figure is a quantity about the Place: an area, a size, a position, a count of objects or seats, a share of a
+ * frame's pixels, a value. Counts of records (how many scans a Place has, how many sightings an object had, how many
+ * entries a list holds or left out) and file sizes are plain numbers.
+ *
+ * - `value` and `unit`. Units are SI and a few counts (`UNITS`); a money value's unit is its ISO 4217 code.
+ * - `basis`: `measured` (the AR runtime measured it: its planes, volumes and meshes, a depth or hit-test placement),
+ *   `estimated` (the vision model's guess, or a rule worked from guesses) or `user` (a person entered it). The vision
+ *   model's fact sources map onto it: 'vision' is estimated, 'measured' measured, 'user' user.
+ * - `method`: how it was computed, a short token from `METHODS`.
+ * - `confidence`: high, medium or low.
+ * - `evidence`: the ids it rests on. For a figure about objects, the ids of the thing observations (the sightings)
+ *   behind it, which list_objects returns with each object; for a figure measured from a whole scan, such as a floor
+ *   area, the ids of those scans, which describe_place returns. At most EVIDENCE_MAX are listed, and `evidenceOmitted`
+ *   says how many more there are.
+ *
+ * Pure, and the zod schemas here are what every tool's `outputSchema` is built from, so the SDK checks each answer
+ * against the same contract the docs describe (docs/operations/AGENT_MCP.md, "Figures").
+ */
+import { z } from 'zod'
+import type { FactSource, ObjectPlacement, Vec3 } from '../../src/world/types.ts'
+
+export const SQFT_PER_M2 = 10.7639
+
+export const BASES = ['measured', 'estimated', 'user'] as const
+export type Basis = typeof BASES[number]
+
+export const CONFIDENCES = ['high', 'medium', 'low'] as const
+export type Confidence = typeof CONFIDENCES[number]
+
+/** Units of the figures a tool may give, besides a currency code for a value. */
+export const UNITS = ['m', 'm2', 'ft2', 'objects', 'seats', 'fraction'] as const
+export type Unit = typeof UNITS[number]
+
+/**
+ * How a figure was reached. Placements are the capture's (`ObjectPlacement`, src/world/types.ts), fact sources the
+ * vision model's fact pipeline (src/shared/object-facts.ts).
+ */
+export const METHODS = {
+  'floor-plan': 'the floor-plan job\'s room outlines',
+  'room-planes': 'the AR runtime\'s floor planes, summed',
+  'scan-footprint': 'the floor the walk saw around its path and the objects it placed',
+  'sum-of-scans': 'the sum of the scans\' own figures',
+  'largest-scan': 'the largest single scan\'s figure',
+  'thing-count': 'objects after repeat sightings within the match radius were merged',
+  'seat-rule': 'seats per object by type, a sofa or bench by its length',
+  'vision-model': 'the vision model\'s estimate from the camera frames',
+  'scene-box': 'a box the AR runtime measured',
+  'entered': 'entered by a person',
+  'frame-kmeans': 'k-means over sampled camera frames, each brightened first',
+  'scene-volume': 'placed on a volume the AR runtime knows',
+  'scene-mesh': 'placed on a mesh the AR runtime knows',
+  'scene-plane': 'placed on a plane the AR runtime knows',
+  'point-cloud': 'placed on the scan\'s point cloud',
+  'depth': 'placed by a depth reading',
+  'hit-test': 'placed by an AR hit test',
+  'manual': 'placed by a person',
+  'fallback': 'a guessed position: nothing was hit',
+  'unrecorded': 'the capture did not record how it placed it',
+} as const
+export type Method = keyof typeof METHODS
+
+/** Evidence ids listed on one figure at most. */
+export const EVIDENCE_MAX = 12
+
+export interface Converted {
+  value: number
+  unit: Unit
+}
+
+export interface Figure<V = number> {
+  value: V
+  unit: string
+  basis: Basis
+  method: Method
+  confidence: Confidence
+  evidence: string[]
+  /** How many evidence ids were left out of `evidence`. Absent when none were. */
+  evidenceOmitted?: number
+  /** The same figure in another unit: square feet beside square metres. */
+  converted?: Converted
+}
+
+export type SizeValue = { length?: number; width?: number; height?: number }
+
+/** A position: metres in `frame`, the Place frame, or the frame of one scan that is not placed in the Place. */
+export type PositionFigure = Figure<Vec3> & { frame: 'place' | 'scan' }
+
+export const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits
+
+/** The ids for a figure's `evidence`, deduplicated in order, cut to EVIDENCE_MAX. */
+export function evidenceOf(ids: Iterable<string>): Pick<Figure, 'evidence' | 'evidenceOmitted'> {
+  const all = [...new Set(ids)]
+  return all.length > EVIDENCE_MAX
+    ? { evidence: all.slice(0, EVIDENCE_MAX), evidenceOmitted: all.length - EVIDENCE_MAX }
+    : { evidence: all }
+}
+
+export function figure<V>(
+  value: V,
+  unit: string,
+  basis: Basis,
+  method: Method,
+  confidence: Confidence,
+  evidence: Iterable<string>,
+  extra: { converted?: Converted } = {},
+): Figure<V> {
+  return { value, unit, basis, method, confidence, ...evidenceOf(evidence), ...extra }
+}
+
+/** An area in square metres, with square feet beside it. */
+export function areaFigure(m2: number, basis: Basis, method: Method, confidence: Confidence, evidence: Iterable<string>): Figure {
+  const value = round(m2, 1)
+  return figure(value, 'm2', basis, method, confidence, evidence, { converted: { value: Math.round(value * SQFT_PER_M2), unit: 'ft2' } })
+}
+
+/** Where a fact came from, as a basis. */
+export function basisOfFactSource(source: FactSource | undefined): Basis {
+  return source === 'measured' ? 'measured' : source === 'user' ? 'user' : 'estimated'
+}
+
+const BASIS_RANK: Record<Basis, number> = { estimated: 0, user: 1, measured: 2 }
+const CONFIDENCE_RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 }
+
+/** The weakest of several bases: one estimate makes the whole estimated; a person's word ranks under a measurement. */
+export function weakestBasis(bases: Iterable<Basis>): Basis {
+  let out: Basis = 'measured'
+  for (const basis of bases) if (BASIS_RANK[basis] < BASIS_RANK[out]) out = basis
+  return out
+}
+
+export function lowestConfidence(values: Iterable<Confidence>): Confidence {
+  let out: Confidence = 'high'
+  for (const value of values) if (CONFIDENCE_RANK[value] < CONFIDENCE_RANK[out]) out = value
+  return out
+}
+
+/**
+ * How far a placement can be trusted. A scene object is the runtime's own measurement of the thing; a depth reading or
+ * a hit test measures a point on its surface, near but not at its middle; a guess is a guess.
+ */
+export function placementBasis(placement: ObjectPlacement | undefined): { basis: Basis; method: Method; confidence: Confidence } {
+  switch (placement) {
+    case 'scene-volume':
+    case 'scene-mesh':
+    case 'scene-plane':
+    case 'point-cloud':
+      return { basis: 'measured', method: placement, confidence: 'high' }
+    case 'depth':
+    case 'hit-test':
+      return { basis: 'measured', method: placement, confidence: 'medium' }
+    case 'manual':
+      return { basis: 'user', method: 'manual', confidence: 'medium' }
+    case 'fallback':
+      return { basis: 'estimated', method: 'fallback', confidence: 'low' }
+    default:
+      return { basis: 'estimated', method: 'unrecorded', confidence: 'low' }
+  }
+}
+
+// ── Schemas ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// What every tool's outputSchema is built from. The descriptions travel with the schema to the agent.
+
+const basisSchema = z.enum(BASES).describe('measured: the AR runtime measured it. estimated: the vision model\'s guess, or a rule worked from guesses. user: a person entered it.')
+const confidenceSchema = z.enum(CONFIDENCES)
+const methodSchema = z.enum(Object.keys(METHODS) as [Method, ...Method[]]).describe('How the figure was reached (docs/operations/AGENT_MCP.md lists each).')
+const evidenceSchema = z.array(z.string()).describe('Ids it rests on: thing observation ids (list_objects) for a figure about objects, scan ids (describe_place) for one measured from a whole scan.')
+
+const figureFields = {
+  unit: z.string().describe('m, m2, ft2, objects, seats or fraction; a currency code for a value.'),
+  basis: basisSchema,
+  method: methodSchema,
+  confidence: confidenceSchema,
+  evidence: evidenceSchema,
+  evidenceOmitted: z.number().int().optional().describe('How many more evidence ids there are than `evidence` lists.'),
+  converted: z.object({ value: z.number(), unit: z.string() }).optional().describe('The same figure in another unit.'),
+}
+
+export const figureSchema = z.object({ value: z.number(), ...figureFields })
+
+export const sizeFigureSchema = z.object({
+  value: z.object({ length: z.number().optional(), width: z.number().optional(), height: z.number().optional() }),
+  ...figureFields,
+})
+
+export const positionFigureSchema = z.object({
+  value: z.object({ x: z.number(), y: z.number(), z: z.number() }),
+  ...figureFields,
+  frame: z.enum(['place', 'scan']).describe('place: the Place frame, comparable across its placed scans. scan: the frame of one scan that is not placed in the Place, comparable only within that scan.'),
+})

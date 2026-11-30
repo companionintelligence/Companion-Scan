@@ -516,6 +516,8 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
 | `POST /comments` | A commenter token or higher |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
+| `POST /members` (an agent key) | An editor token or higher |
+| `POST /members/:memberId/revoke` | The owner token, also without strict mode |
 
 So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
 
@@ -728,7 +730,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs) |
 | `GET` | `/scans/:filename/capture-review` | Read-only review of what is recorded about one scan: findings `{code, severity, evidence, suggestion}`, with missing evidence reported as unavailable. Behind the Companion session guard, when it is on, like the rest of `/scans`. See [docs/architecture.md](docs/architecture.md#capture-review) |
 | `GET` | `/worlds/:slug/assist`, `/worlds/:slug/assist/scans/:scanId` | Only with `SCAN_ASSIST=1` (off by default): one Place, read-only, to its viewer token, for the [scan assist MCP server](subsystems/scan-assist/README.md). What it returns may reach a hosted model. |
-| `POST` | `/api/mcp` | Only with `AGENT_MCP=1` (off by default): the [agent MCP server](docs/operations/AGENT_MCP.md), MCP Streamable HTTP, read-only tools an AI agent uses to answer questions about the Places whose viewer tokens it holds (floor area, seating, objects, materials, colours, model files). Set up from the editor's Share > Connect an AI agent (`/agents.html`). What it returns goes on to the agent's model provider. |
+| `POST` | `/api/mcp` | Only with `AGENT_MCP=1` (off by default): the [agent MCP server](docs/operations/AGENT_MCP.md), MCP Streamable HTTP, read-only tools an AI agent uses to answer questions about the Places whose viewer tokens or agent keys it holds (floor area, seating, objects, materials, colours, model files). Set up from the editor's Share > Connect an AI agent (`/agents.html`). What it returns goes on to the agent's model provider. |
 | `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and prunes world manifests |
 | `POST` | `/ingest-video` | Video-upload → session scan (no `.glb` on disk) |
 | `GET` | `/sessions` | Lists sessions |
@@ -738,6 +740,8 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET`/`POST` | `/worlds` | List / create world projects |
 | `GET` | `/worlds/:slug` | World manifest: scans, layers, members, jobs, patches (+ `.splat` sidecars) |
 | `GET` | `/worlds/:slug/share` | Compatibility endpoint returning the share links scoped to one Place, only those at or below the caller's role (an owner token gets the owner link) |
+| `POST` | `/worlds/:slug/members` | Makes an agent key: a viewer token for one agent that expires (`{ days?, label? }`, 1 to 365 days, 30 by default). Editor or owner. See [Keys](docs/operations/AGENT_MCP.md#keys) |
+| `POST` | `/worlds/:slug/members/:memberId/revoke` | Revokes a member: an agent key, or a share link's token, which is replaced by a new link. Owner token only, on every install; an owner cannot be revoked |
 | `POST` | `/worlds/:slug/patches` | Persists transform, label, category, notes, visibility edit patches |
 | `GET`/`POST` | `/worlds/:slug/jobs` | List / queue async world jobs (`align-scan`, `semantic-pass`, `splat-train`, `lingbot-map-reconstruct`, …) |
 | `GET` | `/jobs` / `/jobs/:id` | Legacy view of `optimize-scan` jobs (shimmed from WorldJob data, shape unchanged) |
