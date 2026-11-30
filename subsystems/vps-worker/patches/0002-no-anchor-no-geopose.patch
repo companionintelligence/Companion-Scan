@@ -1,0 +1,39 @@
+Companion Scan patch no-anchor-no-geopose (2 of 5), against OpenArCloud/openvps@dd8df87d756e1417a66d4ea76c19c18cb02d8812.
+Applied by subsystems/vps-worker/scripts/prepare.mjs in pin.json order. ADR 0018 decision 7; wave 22 ticket 0001.
+
+An answer from a map whose transform.json has no geodetic anchor has `"geopose": null`. Upstream's
+main.py already passes None, but GeoPoseResponseExtended replaced it with GeoPose(), a placeholder
+at 0 deg, 0 deg, 0 m, and fromJson could not read a null back.
+
+Upstream files: maplocalizer/server/oscp/geoposeprotocol_ext.py (GeoPoseResponseExtended:
+__init__, fromJson). main.py needs no change.
+
+diff --git a/maplocalizer/server/oscp/geoposeprotocol_ext.py b/maplocalizer/server/oscp/geoposeprotocol_ext.py
+index d49526d..e44fa98 100644
+--- a/maplocalizer/server/oscp/geoposeprotocol_ext.py
++++ b/maplocalizer/server/oscp/geoposeprotocol_ext.py
+@@ -102,9 +102,11 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+             timestamp = int(datetime.now(timezone.utc).timestamp() * 1000) # The number of milliseconds since the Unix Epoch.
+         if accuracy is None:
+             accuracy = GeoPoseAccuracy()
+-        if geopose is None:
+-            geopose = GeoPose()
+         super().__init__(type=type, id=id, timestamp=timestamp, accuracy=accuracy, geopose=geopose)
++        # Companion Scan patch ``no-anchor-no-geopose``: an answer from a map with no geodetic anchor
++        # has no top-level GeoPose. Keep None (JSON null) instead of the base class's GeoPose()
++        # placeholder at 0 deg, 0 deg, 0 m.
++        self.geopose = geopose
+ 
+         if time is None:
+             time = Time.from_unix_millis(timestamp)
+@@ -137,7 +139,9 @@ class GeoPoseResponseExtended(GeoPoseResponse):
+     @staticmethod
+     def fromJson(jdata):
+         accuracy = GeoPoseAccuracy.fromJson(jdata["accuracy"])
+-        geopose = GeoPose.fromJson(jdata["geopose"])
++        geopose = None  # Companion Scan patch ``no-anchor-no-geopose``: null when the map has no anchor
++        if jdata.get("geopose") is not None:
++            geopose = GeoPose.fromJson(jdata["geopose"])
+         time = None
+         if "time" in jdata and jdata["time"] is not None:
+             time = Time.from_json(jdata["time"])

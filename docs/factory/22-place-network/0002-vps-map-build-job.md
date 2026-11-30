@@ -115,6 +115,14 @@ through MapBuilder's upload (decision 9).
 - Q6: Does an open install need a credential to queue this job? — A (proposed by this ticket): yes, like
   `thing-interactive-asset`: it sends keyframes off this server and leaves a lasting map of a home.
 
+- Q: What did building 0001's worker show about the prior? — A (found 2026-11-30, while building 0001):
+  - pycolmap 3.13 stores a quaternion with w < 0 by flipping its sign, so this job's pose check must treat q and −q as
+    equal.
+  - pycolmap 3.13 also writes `rigs.bin` and `frames.bin`. The worker keeps only `MapFileName` files, and a map loads
+    without them.
+  - `py/prior_to_text.py` refuses a prior with fewer than 15 images, because upstream's pair search asks for 15
+    neighbours per image. Scan's own preflight accepts 6.
+
 ## Files impacted
 
 - New: `server/vps/vps_map_build.ts`, `server/vps/vps_preflight.ts`, `tests/unit/server/vps_map_build.test.ts`,

@@ -1,0 +1,78 @@
+# The OpenVPS pilot on this PC (wave 22 ticket 0001; owner, 2026-11-30): the VPS worker and the Scan server, each in its
+# own container. The worker is on a private network that only the Scan server's container joins. It publishes no port
+# and takes no token: the network is what keeps everyone else out. MapLocalizer stays on the worker container's
+# loopback address.
+#
+# First `node subsystems/vps-worker/scripts/prepare.mjs` (the pinned, patched clones under work/), then, from the repo root:
+#
+#   docker compose -f subsystems/vps-worker/docker/compose.yaml up -d --build
+#
+# The worker's image is built here and never pulled, pushed or tagged for a registry (ADR 0018 decision 8): SuperPoint's
+# weights are licensed for non-commercial research only. The Scan server's image is the repo's own Dockerfile, unchanged.
+# The host reaches nothing on the private network: subsystems/vps-worker/README.md says how to check the worker from
+# inside, and how an existing Scan server container joins instead.
+name: vps-pilot
+
+services:
+  vps-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      additional_contexts:
+        openvps: ../work/openvps
+        hloc: ../work/hloc
+    image: companion-scan-vps-worker:local
+    # Always built here, never pulled: no registry ever sees this image's name.
+    pull_policy: build
+    environment:
+      # The container's own interface. With no published port, only the private network reaches it.
+      LISTEN_HOST: 0.0.0.0
+      PORT: "9050"
+      MAPS_DIR: /app/vps-worker/work/maps
+    volumes:
+      - vps-maps:/app/vps-worker/work/maps
+    # HLOC's matching dies with a bus error in Docker's default 64 MiB of shared memory; upstream's compose file gives 4 GB.
+    shm_size: 4gb
+    networks:
+      - vps-private
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # The Scan server, from the repo's root Dockerfile as it is (the image docker-publish.yml builds, here built locally).
+  # It joins the private network to reach the worker, and the default network to publish its own port; an internal
+  # network gives the host no way in.
+  scan:
+    build:
+      context: ../../..
+      dockerfile: Dockerfile
+    environment:
+      VPS_WORKER_URL: http://vps-worker:9050
+      # The Place registry, in the scans volume with the Places' own files (its default is beside the server, in the image).
+      PROJECTS_FILE: /app/scans/projects.json
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - scans:/app/scans
+      - worlds:/app/worlds
+    networks:
+      - default
+      - vps-private
+    depends_on:
+      - vps-worker
+    restart: unless-stopped
+
+networks:
+  vps-private:
+    name: vps-private
+    internal: true
+
+volumes:
+  vps-maps:
+  scans:
+  worlds:

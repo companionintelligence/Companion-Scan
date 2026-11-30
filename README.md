@@ -488,6 +488,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OLLAMA_NO_THINK` | `auto` | How a thinking model is kept from reasoning. `auto` asks a Qwen3-family model once at start-up and uses `think: false` if it honours it, else answers it with its reasoning closed; `think-false` or `prefill` skips that check. `/health`'s `noThink` says which is in use. | Not set by the Hub. |
 | `CI_SERVER_URL` | unset (memory push inert) | Companion Memory API base, for example `http://host:8642/api`. | Written after the user connects Companion Memory in the Hub. |
 | `CI_SERVER_TOKEN` | unset (memory push inert) | Companion Memory API key, sent as `x-api-key`. No route or screen shows it. | Written after the user connects Companion Memory in the Hub. |
+| `VPS_WORKER_URL` | unset (the visual map jobs skip, with a hint) | The private OpenVPS worker, [`subsystems/vps-worker/`](subsystems/vps-worker/README.md): an http(s) URL, and one with a user name or password is refused. The worker takes no token, so it must answer this server alone; on this PC both run in containers, on a private Docker network where it is `http://vps-worker:9050`. The capability report's `vps-worker` row shows its origin only. | Not set by the Hub. |
 | `PORTAL_OIDC_ENABLED` | off | `1` or `true` turns on "Sign in with Companion Account". With an `OIDC_ISSUER_URL`, this also turns on [strict world authorisation](#strict-world-authorisation). | The app form's sign-in switch (default off). |
 | `OIDC_ISSUER_URL` | unset | CI-Portal base URL. Sign-in stays off while it is empty. The sign-in endpoints are discovered from it. | From the Hub's Companion cloud URL (`hub_integration.oidc`). |
 | `OIDC_CLIENT_ID` | `ci-web-xr-scan` | Must match the CI-Portal client registration. Do not rename it. | Not set by the Hub. |
@@ -579,7 +580,8 @@ So a signed-in person who opened the editor with no world token can read the wor
 │   ├── panoptic/               #   panoptic_scan.ts, panoptic_segments.ts, panoptic_lift.ts
 │   ├── person4d/               #   person_4d.ts (off-box 4DAnyone delegation — ADR 0006)
 │   ├── vps/                    #   vps_map_write.ts, vps_map_deletion.ts, vps_map_routes.ts (a Place's
-│   │                           #     visual map revisions: their writers, deletion and owner routes, ADR 0018)
+│   │                           #     visual map revisions: their writers, deletion and owner routes, ADR 0018);
+│   │                           #     vps_worker.ts (the private OpenVPS worker's client and skip contract)
 │   └── lingbot-map/            #   lingbot_map.ts, lingbot_map_glb.ts (LingBot-Map reconstruction glue)
 │
 ├── public/
@@ -644,7 +646,8 @@ So a signed-in person who opened the editor with no world token can read the wor
 ├── video/                     # Self-contained marketing/capture tool (own package.json)
 ├── subsystems/4d-capture/     # Off-box 4D person reconstruction (ADR 0006; own package.json)
 ├── subsystems/osmo-ble/       # Self-contained BLE gimbal-control subsystem (own package.json)
-└── subsystems/scan-assist/    # Read-only MCP server over one Place, off by default (own package.json)
+├── subsystems/scan-assist/    # Read-only MCP server over one Place, off by default (own package.json)
+└── subsystems/vps-worker/     # Private OpenVPS worker: MapLocalizer and HLOC map builds on an NVIDIA GPU (ADR 0018; own package.json)
 ```
 
 The server's unit suite lives under `tests/unit/server/`. It ran on Deno until wave 18, as

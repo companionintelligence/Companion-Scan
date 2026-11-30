@@ -1,9 +1,9 @@
 name: Subsystem Tests
 
-# The gimbal (subsystems/osmo-ble) and 4D capture (subsystems/4d-capture) tests. npm run verify runs
-# only some of them: the root's three gimbal unit tests and three of the gimbal's protocol tests. The
-# rest run only through each subsystem's own script, and this is where those run. None needs a gimbal,
-# Bluetooth, a GPU or a model.
+# The gimbal (subsystems/osmo-ble), 4D capture (subsystems/4d-capture) and VPS worker (subsystems/vps-worker)
+# tests. npm run verify runs only some of them: the root's three gimbal unit tests and three of the gimbal's
+# protocol tests. The rest run only through each subsystem's own script, and this is where those run. None
+# needs a gimbal, Bluetooth, a GPU or a model.
 #
 # Run by hand, as every workflow here is: server-ci.yml keeps its push and pull request triggers gated.
 on:
@@ -56,3 +56,18 @@ jobs:
       # Node's built-ins only: the service has no dependencies to install.
       - name: The service's tests
         run: npm test --prefix subsystems/4d-capture
+
+  vps-worker:
+    name: VPS worker service (vps-worker, stub mode)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      # Node's built-ins only, and stub mode: no image, GPU, Python or weights. The worker's image is never built here.
+      - name: The service's tests
+        run: npm test --prefix subsystems/vps-worker
