@@ -5,3 +5,8 @@
 # scripts/native/check-xr-engine.mjs checks each engine file against Niantic's published hashes.
 /public/xr*.js -text
 /public/resources/** -text
+
+# LemmaScript writes its proofs with LF and compares them with the committed ones byte for byte,
+# and spec:sign plants its bug by removing one LF-terminated line, so a checkout that converts
+# line endings fails spec:sign on the conversion alone. Keep the folder LF everywhere.
+/spec/lemmascript/** text eol=lf

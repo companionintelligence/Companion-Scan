@@ -12,7 +12,7 @@
 
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { commit, Gate, REPO, specTool } from '../lib/gate.mjs'
 
 const HERE = join(REPO, 'spec', 'lemmascript')
@@ -23,7 +23,8 @@ const lsc = specTool('lsc')
 if (!gate.check('lsc is installed (npm run spec:install)', lsc !== null, 'spec/node_modules/.bin/lsc is missing')) gate.finish()
 gate.step('lsc is 0.6.14', lsc, ['version'], { code: 0, lines: [/^0\.6\.14\s*$/m] })
 const dafny = process.env.DAFNY ? resolve(process.env.DAFNY) : 'dafny'
-const env = { DOTNET_CLI_TELEMETRY_OPTOUT: '1', PATH: `${process.env.DAFNY ? dirname(dafny) : ''}:${process.env.PATH}` }
+// lsc runs `dafny` from PATH, so DAFNY's folder goes first. The separator is ';' on Windows.
+const env = { DOTNET_CLI_TELEMETRY_OPTOUT: '1', PATH: `${process.env.DAFNY ? dirname(dafny) : ''}${delimiter}${process.env.PATH}` }
 if (!gate.step('dafny is 4.11.0', dafny, ['--version'], { code: 0, lines: [/^4\.11\.0\+/m] }, { env }).ok) gate.finish()
 
 // What could make a proof pass on nothing.
@@ -60,6 +61,11 @@ for (const f of listed) {
 // The proofs, in one batch. The committed generated files must be what lsc generates now.
 const generated = readdirSync(proofDir).filter((n) => n.endsWith('.dfy') || n.endsWith('.dfy.gen')).sort()
 const before = new Map(generated.map((n) => [n, readFileSync(join(proofDir, n), 'utf8')]))
+// lsc writes LF and compares its proofs with these byte for byte, so a checkout that converted them to CRLF would fail
+// on the conversion alone, and lsc would rewrite them. .gitattributes keeps this folder LF; a clone from before that
+// needs these files checked out again.
+const crlf = [...listed, ...generated.map((n) => join(proofDir, n))].filter((f) => readFileSync(f, 'utf8').includes('\r\n'))
+if (!gate.check('the proved files and their proofs have LF line endings', crlf.length === 0, `CRLF in ${crlf.map((f) => relative(REPO, f)).join(', ')}: check them out again (spec/README.md)`)) gate.finish()
 const proved = gate.step('lsc check --backend=dafny', lsc, ['check', '--backend=dafny'], {
   code: 0, lines: [/Dafny program verifier finished with \d+ verified, 0 errors/],
 }, { cwd: HERE, env, timeoutMs: 300_000 })

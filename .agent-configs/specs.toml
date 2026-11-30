@@ -6,6 +6,7 @@
 # with its evaluator (and Apalache for --deep), from the checksummed releases in CI-Agent-Sync's toolchains.yaml;
 # the gates refuse to let Quint download them unchecked. LemmaScript needs Dafny 4.11.0 (DAFNY or PATH). For
 # `agentctl spec check`, put spec/node_modules/.bin on PATH: its toolchain probe looks only in the root's node_modules/.bin and on PATH.
+# Step by step, Windows included: spec/README.md.
 version = 1
 repo = "Companion-Scan"
 
