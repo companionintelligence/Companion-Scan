@@ -30,3 +30,5 @@ shape future work, promote it to an ADR and link back to the issue.
 - [0014. locar.js is a geo viewer beside the AR runtimes, not a scanning provider](0014-locar-js-is-a-geo-viewer-not-a-scanning-provider.md) — Accepted
 - [0015. The scene is right-handed (x east, y up, z south), and a Place has one georeference](0015-scene-convention-and-georeference.md) — Proposed
 - [0016. The server runs on Node 26, and the repo has no Deno](0016-the-server-runs-on-node-26.md) — Accepted
+- [0017. The iOS geo view uses ARKit geo tracking in RealityKit, not ARKit-CoreLocation](0017-ios-geo-view-on-arkit-geo-tracking.md) — Accepted
+- [0018. Places join a Place network through measured Place links, and visual maps stay private revisions](0018-place-network-and-visual-localization.md) — Proposed
