@@ -60,6 +60,7 @@
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
  *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /export.glb; POST /patches,
  *        /patches/revert, /comments, /jobs  → one world (404 for a world with no file, except default and a Place's)
+ *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
  *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
  *
@@ -187,6 +188,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
+import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember } from './world/world_members.ts'
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
@@ -325,7 +327,7 @@ import { fileURLToPath } from 'node:url'
 import { runCommand } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
-import { agentCanRead, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
+import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 
 // An unguarded async callback anywhere below (there is no lint/type check that
@@ -3763,7 +3765,8 @@ function shareLinks(
   roles: readonly MemberRole[],
 ): Partial<Record<MemberRole, string>> {
   const base = clientBaseUrl(c)
-  const byRole = new Map(world.members.filter(m => !m.revokedAt).map(m => [m.role, m.token]))
+  // Each role's share link, never an agent key (server/world/world_members.ts).
+  const byRole = linkTokensByRole(world)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
     const page = role === 'scanner' ? 'scanner.html' : 'editor'
@@ -6683,11 +6686,12 @@ if (AGENT_MCP) {
       findWorld,
       sessionDir: resolveSessionDirFor,
       canRead: async (world) => agentCanRead(world, tokens),
+      keyExpiresAt: (world) => agentKeyFor(world, tokens)?.expiresAt ?? null,
       readPlaces: () => readRegistry(PROJECTS_FILE),
       presentedTokens: tokens,
     })
     if ((await source.places()).length === 0) {
-      return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s view-only link token; it may have been changed since.')
+      return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s agent key or view-only link token, and it may have expired or been revoked.')
     }
     return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, version: PACKAGE_VERSION })
   })
@@ -6757,6 +6761,46 @@ app.get('/worlds/:slug/share', async (c) => {
     shareSlug: world.shareSlug,
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
     links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
+  })
+})
+
+// Agent keys (server/world/world_members.ts, docs/operations/AGENT_MCP.md "Keys"): one more viewer token, made for one
+// agent, that expires. An editor may make one, as an editor may already copy the view-only link, which never expires.
+// The token is in this answer; afterwards only the owner sees it (GET /worlds/:slug), anyone else only the record.
+app.post('/worlds/:slug/members', async (c) => {
+  const slug = c.req.param('slug')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'editor')
+  if (denied) return denied
+  const request = parseAgentKeyRequest(await jsonBody(c))
+  if (!request.ok) return c.json({ error: request.error }, 400)
+  const { value } = await updateWorld(slug, (w) => mintAgentKey(w, request.value), { create: false })
+  if ('error' in value) return c.json({ error: value.error }, 409)
+  return c.json({ member: memberRecord(value.member), token: value.member.token }, 201)
+})
+
+// Revoking a member: the world's owner only, by its owner token, on every install (an install without strict world auth
+// lets a request with no token act as an editor, never as an owner). Any member but an owner; a share link's member is
+// replaced by a new one of its role, so the old link stops working and the Place keeps a link for that role.
+app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
+  const slug = c.req.param('slug')
+  const memberId = c.req.param('memberId')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { caller, denied } = await worldAccess(c, world, 'owner')
+  if (denied) return denied
+  if (caller.member?.role !== 'owner') return c.json({ error: 'The owner\'s token is required to revoke a key' }, 401)
+  const target = world.members.find((member) => member.memberId === memberId)
+  if (!target) return c.json({ error: 'No such member in this Place' }, 404)
+  if (target.role === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
+  const { value } = await updateWorld(slug, (w) => revokeMember(w, memberId), { create: false })
+  if (value.status === 'not-found') return c.json({ error: 'No such member in this Place' }, 404)
+  if (value.status === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
+  return c.json({
+    status: value.status,
+    member: memberRecord(value.member),
+    ...(value.replacement ? { replacement: memberRecord(value.replacement) } : {}),
   })
 })
 

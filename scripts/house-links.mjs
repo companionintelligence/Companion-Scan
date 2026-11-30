@@ -6,7 +6,7 @@
  *
  * Reads the world file (arg or $WORLD_FILE, default worlds/default.json) and
  * emits a markdown table of:
- *   - role-tokenized scanner + viewer links (one per non-revoked member),
+ *   - role-tokenized scanner + viewer links (each role's share link; agent keys are not listed),
  *   - tokenless scanner/viewer/smoke/webxr/health URLs (open when
  *     WORLD_STRICT_AUTH is off, which is the box default).
  * Plus a second table of box-side commands (logs, journal, GPU).
@@ -84,11 +84,14 @@ function loadWorld(worldFile) {
   }
 }
 
-/** role → token, skipping revoked members (first non-revoked wins per role). */
+/**
+ * role → token of that role's share link: the first member that is not revoked and never expires. An agent key always
+ * expires, so it is never printed as a share link (server/world/world_members.ts `linkTokensByRole`).
+ */
 function tokensByRole(world) {
   const map = new Map()
   for (const m of world.members ?? []) {
-    if (m.revokedAt) continue
+    if (m.revokedAt || m.expiresAt) continue
     if (!map.has(m.role)) map.set(m.role, m.token)
   }
   return map

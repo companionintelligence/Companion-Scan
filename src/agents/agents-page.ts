@@ -10,11 +10,20 @@
  */
 import { AGENT_CLIENTS, type AgentClient, agentSetup, EXAMPLE_QUESTIONS } from './agent-setup.ts'
 
-/** The part of describe_place's answer the test prints (server/agent_mcp/mcp_server.ts). */
+/** A figure of the agent MCP answer contract (server/agent_mcp/answer_contract.ts), as far as the test prints it. */
+interface Figure {
+  value: number
+  basis: string
+  method: string
+  confidence: string
+  converted?: { value: number; unit: string }
+}
+
+/** The part of describe_place's answer the test prints (server/agent_mcp/tool_schemas.ts). */
 interface DescribePlaceAnswer {
-  objectCount?: number
-  floorArea?: { areaM2: number | null; areaFt2: number | null; method: string; confidence: string }
-  seating?: { seats: number }
+  objectCount?: Figure
+  floorArea?: { area: Figure | null }
+  seating?: { seats: Figure }
 }
 
 interface PlaceRow {
@@ -232,9 +241,11 @@ async function testConnection(): Promise<void> {
         out.push(line(`${place.name}: ${call.error?.message ?? 'no answer'}`, 'bad'))
         continue
       }
-      const area = data.floorArea
-      const areaText = area?.areaFt2 ? `about ${area.areaFt2.toLocaleString()} ft² (${area.areaM2} m², ${area.method}, ${area.confidence} confidence)` : 'no floor area yet'
-      out.push(line(`${place.name}: ${areaText}; ${data.objectCount ?? 0} objects; seats ${data.seating?.seats ?? 0}.`, 'ok'))
+      const area = data.floorArea?.area
+      const areaText = area?.converted
+        ? `about ${area.converted.value.toLocaleString()} ft² (${area.value} m², ${area.basis}, ${area.method}, ${area.confidence} confidence)`
+        : 'no floor area yet'
+      out.push(line(`${place.name}: ${areaText}; ${data.objectCount?.value ?? 0} objects; seats ${data.seating?.seats.value ?? 0}.`, 'ok'))
     }
     testResult.replaceChildren(...out)
   } catch (error) {

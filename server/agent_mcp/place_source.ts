@@ -9,7 +9,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
-import type { Project, WorldProject } from '../../src/world/types.ts'
+import type { FloorPlanUnits, Project, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
 import { summarizePlan } from '../floor_plan.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
@@ -23,6 +23,8 @@ export interface FilePlaceSourceDeps {
   findWorld(slug: string): Promise<WorldProject | null>
   /** Whether this request's caller may read `world`. */
   canRead(world: WorldProject): Promise<boolean>
+  /** When the key that opens `world` for this caller expires: null for one that does not. None given: null. */
+  keyExpiresAt?(world: WorldProject): string | null
   /** The directory of a capture session, when the id is well formed and the directory exists. */
   sessionDir(id: string | null | undefined): Promise<string | null>
   /** The Places registry as it lies (its addresses are cut from every answer), or null when there is none yet. Throws when it cannot be read. */
@@ -45,6 +47,7 @@ const PALETTE_SIDE_PX = 48
 const PHOTO_MAX_PX = 1024
 
 const KEYFRAME_RE = /^kf-(\d+)\.jpe?g$/i
+const UNITS: ReadonlySet<string> = new Set<FloorPlanUnits>(['m', 'm-estimated', 'session', 'cloud'])
 
 async function readJson(file: string): Promise<unknown> {
   try {
@@ -122,14 +125,26 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(fields), listed, scan.filename)) continue
       let floorPlan: ScanInput['floorPlan'] = null
       try {
-        const summary = summarizePlan(await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8'))
-        if (summary) floorPlan = { areaM2: summary.areaM2, roomCount: summary.roomCount, ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}) }
+        const text = await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8')
+        const summary = summarizePlan(text)
+        // What the plan's numbers are in (FloorPlanFile.units): the area is square metres only when they are metres.
+        const units = (JSON.parse(text) as { units?: unknown }).units
+        if (summary) {
+          floorPlan = {
+            areaM2: summary.areaM2,
+            roomCount: summary.roomCount,
+            ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
+            ...(typeof units === 'string' && UNITS.has(units) ? { units: units as FloorPlanUnits } : {}),
+          }
+        }
       } catch { /* no floor plan */ }
+      const session = await deps.sessionDir(scan.sessionId)
       inputs.push({
         scan,
         meta: fields,
         floorPlan,
-        cameraPath: await cameraPathOf(await deps.sessionDir(scan.sessionId)),
+        cameraPath: await cameraPathOf(session),
+        frameCount: session ? (await keyframeFiles(session)).length : 0,
       })
     }
     return inputs
@@ -170,6 +185,10 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     places() {
       placesCache ??= readablePlaces()
       return placesCache
+    },
+
+    keyExpiresAt(world) {
+      return deps.keyExpiresAt?.(world) ?? null
     },
 
     scans(world) {
@@ -217,8 +236,9 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     async photo(world, scanId, frame): Promise<PlacePhoto | null> {
       const frames = await framesFor(world, scanId)
       if (!frames) return null
+      // By its place among the frames kept, as describe_place counts them: a purge can leave gaps in the file numbers.
       const index = frame ?? Math.floor(frames.files.length / 2)
-      const file = frames.files.find((name) => Number(KEYFRAME_RE.exec(name)?.[1]) === index)
+      const file = frames.files[index]
       if (!file) return null
       const jpeg = await sharp(path.join(frames.dir, file))
         .resize(PHOTO_MAX_PX, PHOTO_MAX_PX, { fit: 'inside', withoutEnlargement: true })
@@ -227,7 +247,10 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       return {
         mimeType: 'image/jpeg',
         base64: jpeg.toString('base64'),
-        caption: `Frame ${index} of ${frames.files.length} from scan "${frames.name}" (${frames.scanId}).`,
+        caption: `Frame ${index} (of 0 to ${frames.files.length - 1}) from scan "${frames.name}" (${frames.scanId}).`,
+        scanId: frames.scanId,
+        frame: index,
+        frames: frames.files.length,
       }
     },
 

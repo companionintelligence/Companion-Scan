@@ -54,7 +54,7 @@ before(async () => {
   await fs.writeFile(path.join(worldsDir, 'home.world.glb'), Buffer.alloc(2048))
   await fs.writeFile(path.join(scansDir, 'scan-home.glb'), Buffer.alloc(4096))
   await fs.writeFile(path.join(scansDir, 'scan-home.json'), JSON.stringify({ detections: [{ label: 'chair', confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 1 }, placement: 'depth' }] }))
-  await fs.writeFile(path.join(scansDir, 'scan-home.floor-plan.json'), JSON.stringify({ areaM2: 88.5, ceilingHeightM: 2.5, walls: [{}, {}], rooms: [{}], disclaimer: 'Not a survey plan.' }))
+  await fs.writeFile(path.join(scansDir, 'scan-home.floor-plan.json'), JSON.stringify({ areaM2: 88.5, ceilingHeightM: 2.5, walls: [{}, {}], rooms: [{}], disclaimer: 'Not a survey plan.', units: 'm' }))
   const session = path.join(sessionsDir, 'sess-scan-home')
   await fs.writeFile(path.join(session, 'keyframes.jsonl'), [
     JSON.stringify({ index: 0, pose: { position: { x: 0, y: 1.6, z: 0 } } }),
@@ -63,18 +63,28 @@ before(async () => {
   ].join('\n'))
   await solidJpeg(path.join(session, 'kf-00000.jpg'), [245, 244, 240])
   await splitJpeg(path.join(session, 'kf-00001.jpg'), [245, 244, 240], [120, 80, 50])
+  // A session whose frame files have gaps in their numbers, as a purge leaves them.
+  const gappy = path.join(sessionsDir, 'sess-scan-office')
+  await fs.mkdir(gappy, { recursive: true })
+  await solidJpeg(path.join(gappy, 'kf-00003.jpg'), [20, 20, 20])
+  await solidJpeg(path.join(gappy, 'kf-00008.jpg'), [245, 244, 240])
 })
 
 after(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-function source(readable: string[], readPlaces: () => Promise<unknown[] | null> = async () => [{ projectId: 'p1', name: '12 Example Lane-Home', address: '12 Example Lane' }]) {
+function source(
+  readable: string[],
+  readPlaces: () => Promise<unknown[] | null> = async () => [{ projectId: 'p1', name: '12 Example Lane-Home', address: '12 Example Lane' }],
+  keyExpiresAt?: (world: WorldProject) => string | null,
+) {
   return createFilePlaceSource({
     worldsDir,
     scansDir,
     findWorld: async () => null,
     canRead: async (world) => readable.includes(world.shareSlug),
+    ...(keyExpiresAt ? { keyExpiresAt } : {}),
     readPlaces: readPlaces as never,
     presentedTokens: ['viewer-0000aaaa-1111-2222-3333-444455556666'],
     sessionDir: async (id) => {
@@ -96,11 +106,18 @@ test("a scan's sidecar, floor plan and walked path are read; a missing sidecar i
   const [home] = await src.places()
   const [input] = await src.scans(home!)
   assertEquals((input!.meta['detections'] as unknown[]).length, 1)
-  assertEquals(input!.floorPlan, { areaM2: 88.5, roomCount: 1, disclaimer: 'Not a survey plan.' })
+  assertEquals(input!.floorPlan, { areaM2: 88.5, roomCount: 1, disclaimer: 'Not a survey plan.', units: 'm' }, 'with the units the plan is in')
   assertEquals(input!.cameraPath, [{ x: 0, z: 0 }, { x: 1.5, z: -0.5 }], 'a broken line is skipped')
+  assertEquals(input!.frameCount, 2, 'the camera frames its session keeps')
   const office = (await src.places())[1]!
   const [officeInput] = await src.scans(office)
-  assertEquals([officeInput!.meta, officeInput!.floorPlan, officeInput!.cameraPath], [{}, null, []])
+  assertEquals([officeInput!.meta, officeInput!.floorPlan, officeInput!.cameraPath, officeInput!.frameCount], [{}, null, [], 2])
+})
+
+test('the expiry of the key that opened a Place, null when nothing says', async () => {
+  const [home] = await source(['home']).places()
+  assertEquals(source(['home']).keyExpiresAt(home!), null)
+  assertEquals(source(['home'], undefined, () => '2026-12-29T00:00:00.000Z').keyExpiresAt(home!), '2026-12-29T00:00:00.000Z')
 })
 
 test("the palette comes from the session's frames", async () => {
@@ -123,8 +140,21 @@ test('a photo is a JPEG of the asked frame, and an unknown frame is none', async
   assertEquals(photo.mimeType, 'image/jpeg')
   const bytes = Buffer.from(photo.base64, 'base64')
   assertEquals([bytes[0], bytes[1]], [0xff, 0xd8], 'JPEG magic')
-  assert(photo.caption.startsWith('Frame 1 of 2'))
+  assertEquals([photo.scanId, photo.frame, photo.frames], ['scan-home', 1, 2])
+  assert(photo.caption.startsWith('Frame 1 (of 0 to 1)'), photo.caption)
   assertEquals(await src.photo(home!, undefined, 7), null)
+})
+
+test('frames are numbered by their place among the kept frames, so a gap in the file numbers is no hole', async () => {
+  const src = source(['office'])
+  const [office] = await src.places()
+  const first = await src.photo(office!, 'scan-office', 0)
+  const second = await src.photo(office!, 'scan-office', 1)
+  assertEquals([first?.frame, second?.frame, second?.frames], [0, 1, 2])
+  // kf-00003 is black and kf-00008 white: the second asked for is the second file, not file number 1.
+  const brightness = async (photo: typeof first) => (await sharp(Buffer.from(photo!.base64, 'base64')).stats()).channels[0]!.mean
+  assert(await brightness(first) < 60 && await brightness(second) > 200)
+  assertEquals(await src.photo(office!, 'scan-office', 2), null)
 })
 
 test('model links: the whole-Place export when there is one, and each scan GLB on disk', async () => {
