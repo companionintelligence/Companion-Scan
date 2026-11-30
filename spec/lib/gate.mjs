@@ -5,8 +5,9 @@
 // tool that stops to ask a question fails instead of waiting.
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -17,16 +18,47 @@ export const QUINT_VERSION = '0.34.0'
 export const EVALUATOR_VERSION = 'v0.8.0'
 export const APALACHE_VERSION = '0.62.4'
 
-/** A tool from spec/node_modules/.bin, or null when `npm run spec:install` has not been run. */
-export function specTool(name) {
-  const path = join(SPEC, 'node_modules', '.bin', name)
-  return existsSync(path) ? path : null
+/**
+ * A tool spec/package.json installs, as the command that starts it: the program, then the arguments it always starts
+ * with. Null when `npm run spec:install` has not been run. On Linux and macOS it is the tool's link in
+ * spec/node_modules/.bin. On Windows .bin holds a POSIX shell script and a .cmd file, and spawnSync without a shell
+ * starts neither (ENOENT, and EINVAL since Node's April 2024 security releases), so the tool is the script its package
+ * names in `bin`, run by this Node, as the .cmd file would run it. `platform` and `spec` are for the tests.
+ */
+export function specTool(name, { platform = process.platform, spec = SPEC } = {}) {
+  if (platform !== 'win32') {
+    const path = join(spec, 'node_modules', '.bin', name)
+    return existsSync(path) ? [path] : null
+  }
+  const script = binScript(spec, name)
+  return script ? [process.execPath, script] : null
 }
 
-/** Run a command and return its exit code and output. Never throws. */
+/** The script that a package spec/package.json depends on names for the command `name`, or null. */
+function binScript(spec, name) {
+  const manifest = (dir) => {
+    const file = join(dir, 'package.json')
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  }
+  const { dependencies, devDependencies } = manifest(spec)
+  for (const dependency of Object.keys({ ...dependencies, ...devDependencies })) {
+    const dir = join(spec, 'node_modules', ...dependency.split('/'))
+    const { bin } = manifest(dir)
+    // A bin that is a string is one command, named after the package without its scope.
+    const script = typeof bin === 'string' ? (dependency.split('/').at(-1) === name ? bin : undefined) : bin?.[name]
+    if (typeof script === 'string' && existsSync(join(dir, script))) return join(dir, script)
+  }
+  return null
+}
+
+/**
+ * Run a command and return its exit code and output. Never throws. `command` is a program, or a program and the
+ * arguments it starts with, as specTool returns it.
+ */
 export function run(command, args, { cwd = REPO, env = {}, timeoutMs = 180_000 } = {}) {
+  const [file, ...leading] = [command].flat()
   const started = Date.now()
-  const r = spawnSync(command, args, {
+  const r = spawnSync(file, [...leading, ...args], {
     cwd,
     env: { ...process.env, ...env },
     encoding: 'utf8',
@@ -144,7 +176,7 @@ export function commit() {
 export function pickFixtures(tallyFile, from, dir, seed) {
   const tally = JSON.parse(readFileSync(tallyFile, 'utf8'))
   const coverage = tally.coverage
-  const perTrace = tally.perTrace.filter((entry) => entry.file.startsWith(`${from}/`))
+  const perTrace = tally.perTrace.filter((entry) => entry.file.startsWith(`${from}${sep}`))
   const uncovered = new Set(coverage)
   const chosen = []
   while (uncovered.size > 0) {
@@ -172,9 +204,10 @@ export function pickFixtures(tallyFile, from, dir, seed) {
   return { written: chosen.length, uncovered: [...uncovered] }
 }
 
-/** A temporary directory under the OS's, for traces a run writes and the replay reads. */
+/**
+ * A temporary directory under the OS's, for traces a run writes and the replay reads. Node makes it: Windows has no
+ * mktemp, and GNU mktemp refuses a template with no X's, which BSD mktemp -t accepts.
+ */
 export function scratchDir(prefix) {
-  const r = run('mktemp', ['-d', '-t', prefix])
-  if (r.code !== 0) throw new Error(`mktemp failed: ${r.out}`)
-  return r.out.trim()
+  return mkdtempSync(join(tmpdir(), `${prefix}-`))
 }
