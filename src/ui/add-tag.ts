@@ -76,6 +76,8 @@ export interface AddTagDeps {
   say: (text: string) => void
   /** Where the label sheet is put. The document's body by default. */
   host?: HTMLElement
+  /** Told when tagging starts and ends, so the page can hold what would talk over it. */
+  onArmedChange?: (armed: boolean) => void
 }
 
 export interface AddTag {
@@ -96,9 +98,14 @@ export function mountAddTag(deps: AddTagDeps): AddTag | null {
   let answer: ((label: string | null) => void) | null = null
 
   const setArmed = (on: boolean) => {
+    if (on !== armed) deps.onArmedChange?.(on)
     armed = on
     button.classList.toggle('active', on)
     button.setAttribute('aria-pressed', String(on))
+    // While armed the rest of the capture bar is hidden, so this button says how to back out.
+    const caption = button.querySelector<HTMLElement>('.bar-caption')
+    if (caption) caption.textContent = on ? 'Cancel' : 'Tag'
+    button.setAttribute('aria-label', on ? 'Cancel tagging' : 'Tag: add a tag by hand')
   }
 
   /** Close the sheet, if one is open, answering `label` (null: no tag). */

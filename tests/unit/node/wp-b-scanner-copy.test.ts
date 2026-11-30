@@ -56,12 +56,13 @@ test('the engine captions say where photos and scan data go', () => {
   assert.match(panel, /'Detection runs on this phone\. Scan data still syncs to your Scan server\.'/)
 })
 
-test('the glyph buttons in the history drawer are named for the item they act on', () => {
+test('the buttons in the history drawer are named for the item they act on, and show the word they are named with', () => {
   const history = read('src/ui/history.ts')
   assert.match(history, /setAttribute\('aria-label', `Load session from \$\{dateStr\}, \$\{what\}`\)/)
   assert.match(history, /setAttribute\('aria-label', `Delete session from \$\{dateStr\}, \$\{what\}`\)/)
   assert.match(history, /setAttribute\('aria-label', `\$\{isSelected \? 'Deselect' : 'Select'\} \$\{det\.label\}`\)/)
-  assert.match(history, /icon\('trash', \{ size: '15px' \}\)/)
+  assert.match(history, /loadBtn\.textContent = 'Load'/, 'Load is the word its name begins with')
+  assert.match(history, /iconLabel\('trash', 'Delete', \{ size: '14px' \}\)/, 'Delete says so beside its icon')
   assert.doesNotMatch(history, /textContent = '✕'/)
   assert.match(read('src/ui/panel.ts'), /setAttribute\('aria-label', `Edit \$\{det\.label\}`\)/)
 })

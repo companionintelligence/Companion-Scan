@@ -1340,12 +1340,13 @@ export class DetectionStore {
    * and every export. The count returned is how many came back, not how many are in view, and
    * `currentRunDetections().size` is how many are.
    */
-  async resumeLatestSession(): Promise<number> {
+  async resumeLatestSession(startedAfter = 0): Promise<number> {
     // A superseded or read-only store does not take on another session, so nothing is resumed and this is 0.
     if (!this.db || !this.writable) return 0
     const sessions = await getAllSessions(this.db)
+    // `startedAfter` is when the person last ended a scan: nothing begun before then is resumed.
     const latest = sessions
-      .filter((s) => !this.isErased(s.sessionId))
+      .filter((s) => !this.isErased(s.sessionId) && s.startedAt > startedAfter)
       .sort((a, b) => b.startedAt - a.startedAt)[0]
     if (!latest) return 0
 

@@ -30,7 +30,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 
 | Data | When | Goes to | Code |
 |---|---|---|---|
-| **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge, each with the phone's pose, the camera's field of view, the time and the tracking epoch; from the iOS app also the camera's focal length and principal point, the picture's exposure time, ISO, exposure offset and whether exposure and white balance were locked, and an estimate of its motion blur | Only while the stream is on, and only on a device that has agreed (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
+| **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge (1920 px, the camera's full frame, from the iOS app), each with the phone's pose, the camera's field of view, the time and the tracking epoch; from the iOS app also the camera's focal length and principal point, the picture's exposure time, ISO, exposure offset and whether exposure and white balance were locked, and an estimate of its motion blur | Only while the stream is on, and only on a device that has agreed (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
 | **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
 | **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
@@ -106,9 +106,11 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   by default, and turning it on in a build other people use is a Decision (section 10). Depth is deleted with its frames:
   every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`).
 - **The default.** Streaming has always been **off** until a person taps Stream: that is the only start in the scanner
-  (`src/main.ts`, the `#stream-btn` handler). Decision D15 makes it **on by default for a scan in a Place**. That is
+  (`src/main.ts`, the `#stream-btn` handler). Decision D15 made it **on by default for a scan in a Place**, and on
+  2026-11-29 the owner extended that to **every scan**, in a Place or not. That is
   built as: on only when this device has agreed, otherwise off. A device that has not agreed, or has withdrawn, starts
-  nothing on its own and is not asked until the person taps Stream. A scan outside a Place does not start on its own either.
+  nothing on its own and is not asked until the person taps Stream. The consent words ("While you scan") did not change,
+  so their version was not raised: a yes given before now also starts streaming for scans outside a Place.
 - **Per device, and per Scan server.** The answer is kept on the device (`localStorage`, `companion-scan-keyframe-consent`)
   with the time, the version of the words it was given for and the Scan server the dialog named. A change to what is sent
   or why raises the version (`KEYFRAME_CONSENT_COPY_VERSION`) and everyone is asked again. A yes is for the server it was
@@ -270,7 +272,8 @@ The frame stream is capped and thinned by the code: a frame is taken only after 
 at most one per 1.2 s, at most 1280 px on the long edge, JPEG quality 0.8, with at most three waiting (a frame is skipped, not
 queued, when uploads lag), and the server refuses a session past 2 GiB (`KEYFRAME_SESSION_MAX_BYTES`) or 2000 frames. **The iOS
 app takes more**: for a session's first 300 frames, one after 0.15 m or 10 degrees, at most about two a second, for a better 3D
-reconstruction (`tests/unit/node/wp-ios-capture.test.ts`), and then the same as the others. It holds back a frame its camera
+reconstruction (`tests/unit/node/wp-ios-capture.test.ts`), and then the same spacing as the others. Its photos are also
+larger: up to 1920 px on the long edge at quality 0.9, about three times the bytes (the same test). It holds back a frame its camera
 motion would blur. The stream pauses while the page is hidden. These are limits, not measurements of need: how few frames
 registration actually requires is an open question (DX9).
 

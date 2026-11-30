@@ -110,9 +110,9 @@ export const DENSE_KEYFRAME_CADENCE = { minDistanceM: 0.15, minRotationDeg: 10, 
 
 /**
  * How many keyframes of a session are taken at the dense cadence; after them the standard spacing and rate apply again,
- * so a long walk does not run into the server's 2000 frames a session. A 960 x 1280 JPEG at this quality is a few
- * hundred kB (160 to 360 kB for clean photos through ImageIO, the iOS encoder; more with sensor noise), so 300 are of
- * the order of 100 MB of the session's 2 GiB, and a link too slow for two a second skips frames (the 3-frame queue).
+ * so a long walk does not run into the server's 2000 frames a session. The iOS app's 1440 x 1920 JPEG at quality 0.9
+ * is about three times a 960 x 1280 one at 0.8 (160 to 360 kB for clean photos through ImageIO), so 300 are of the
+ * order of 300 MB of the session's 2 GiB, and a link too slow for two a second skips frames (the 3-frame queue).
  * pose-refine matches about 4,000 pairs of 300 (server/register/pair_list.ts, at most 20,000). 300 is also the frame
  * cap of Splatelier's capture.
  */
@@ -120,6 +120,14 @@ export const DENSE_KEYFRAMES_PER_SESSION = 300
 
 /** The motion blur, pixels of the uploaded JPEG, above which a keyframe waits for a sharper one (Splatelier drops over about 3). */
 export const MAX_MOTION_BLUR_PX = 3
+/**
+ * The size and quality of a keyframe the runtime encodes itself (the native iOS app): the camera's full frame, since
+ * the splat solve and the server's reconstruction can use no more than what is uploaded. Blur is judged in pixels of
+ * the JPEG, so its limit grows with the size, and the same camera motion is held back as before.
+ */
+export const NATIVE_KEYFRAME_LONG_EDGE_PX = 1920
+export const NATIVE_KEYFRAME_JPEG_QUALITY = 0.9
+export const NATIVE_MAX_MOTION_BLUR_PX = (MAX_MOTION_BLUR_PX * NATIVE_KEYFRAME_LONG_EDGE_PX) / FRAME_JPEG_MAX_LONG_EDGE_PX
 /** The most frames taken for one move before the least blurred of them is sent. */
 export const MOTION_BLUR_TRIES = 4
 /** ...or the longest the wait lasts from its first blurred frame, in ms. */
@@ -540,7 +548,8 @@ export class KeyframeStreamer {
    */
   private _gateMotionBlur(taken: TakenKeyframe, now: number): TakenKeyframe | null {
     const blur = taken.motionBlurPx
-    if (blur === undefined || blur <= this._opts.maxMotionBlurPx) {
+    const limit = this._given.maxMotionBlurPx ?? (this.provider.captureKeyframe ? NATIVE_MAX_MOTION_BLUR_PX : this._opts.maxMotionBlurPx)
+    if (blur === undefined || blur <= limit) {
       this._blurred = null
       return taken
     }
@@ -575,8 +584,8 @@ export class KeyframeStreamer {
     const encoder = this.provider.captureKeyframe
     const frame: RawFrame | EncodedKeyframe = encoder
       ? await encoder.call(this.provider, {
-        maxLongEdgePx: this._opts.maxLongEdgePx,
-        quality: this._opts.jpegQuality,
+        maxLongEdgePx: this._given.maxLongEdgePx ?? NATIVE_KEYFRAME_LONG_EDGE_PX,
+        quality: this._given.jpegQuality ?? NATIVE_KEYFRAME_JPEG_QUALITY,
         depth: this._opts.depth,
       })
       : this._opts.depth

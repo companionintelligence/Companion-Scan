@@ -369,6 +369,7 @@ function bareHost(
   exportScan: () => Promise<ExportedScan>,
   extra: {
     capturing?: () => boolean
+    reading?: () => boolean
     exclusive?: <T>(fn: () => Promise<T>) => Promise<T>
     timing?: ScanHostTiming
     beginSession?: () => boolean
@@ -406,6 +407,7 @@ function bareHost(
     calibrate: async () => false,
     ensureEntry: async () => undefined,
     ...(extra.capturing ? { capturing: extra.capturing } : {}),
+    ...(extra.reading ? { reading: extra.reading } : {}),
   }, extra.timing)
   return { host, recorded, steps }
 }
@@ -635,6 +637,26 @@ test('the save waits for a capture that is being analysed, and takes the autosav
   })
   assert.equal(await host.finishScan(), 'uploaded')
   assert.deepEqual(order, ['wait 100', 'wait 100', 'wait 100', 'lock', 'export'], 'before the lock, so the capture\'s own autosave is the one the lock cancels')
+})
+
+test('the save also waits for photos taken earlier and still being identified, up to the same limit', async () => {
+  let reading = true
+  let clock = 0
+  const { host } = bareHost(async () => ({ upload: 'uploaded', uploadedFilename: 'kitchen.glb' }), {
+    capturing: () => false,
+    reading: () => reading,
+    timing: {
+      limitMs: 1_000,
+      pollMs: 100,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+        if (clock >= 400) reading = false
+      },
+    },
+  })
+  assert.equal(await host.finishScan(), 'uploaded')
+  assert.equal(clock, 400, 'four looks, and the queue was read')
 })
 
 test('a capture that never answers holds the save for no longer than the limit, and then the scan is ended without it', async () => {

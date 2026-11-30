@@ -2,10 +2,10 @@
  * PRE7-1, PRE7-3 and PRE7-4: the start screen's worst case, with the boot-written
  * `#ar-help` line counted.
  *
- * startup_word_budget.test.ts pins the screen as drawn (its worst is 130), and
+ * startup_word_budget.test.ts pins the screen as drawn (its worst is 178), and
  * its ceiling check is on that number. This file adds the line the boot writes
  * into `#ar-help`, from the same probe and the same no-runtime path main.ts
- * runs, and holds the sum to the same 142.
+ * runs, and holds the sum to the same 190.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-pre7-boot-help-budget.test.ts
  */
@@ -51,11 +51,11 @@ test('the worst screen, with its boot line counted, is at the ceiling and not ov
   // worst screen is the native-advertised page, whose caveat is twelve words.
   const worst = cases[0]!
   assert.equal(
-    worst.words.withBootHelp, 142,
-    'the worst screen is ' + where(worst) + ' at ' + worst.words.withBootHelp + ' words, not 142',
+    worst.words.withBootHelp, 190,
+    'the worst screen is ' + where(worst) + ' at ' + worst.words.withBootHelp + ' words, not 190',
   )
   assert.equal(worst.deviceName, 'secure page, native advertised, no in-browser engine')
-  assert.equal(worst.words.total, 130, 'the screen before the boot line is the one startup_word_budget.test.ts pins')
+  assert.equal(worst.words.total, 178, 'the screen before the boot line is the one startup_word_budget.test.ts pins')
   assert.equal(worst.words.bootHelp, 12)
 })
 
@@ -131,11 +131,11 @@ test('the longest no-runtime line is twelve words', () => {
   assert.equal(showArHelpWordsMax(), 12)
 })
 
-test('the mock screen is charged nothing, and stays at 119 words', () => {
+test('the mock screen is charged nothing, and stays at 167 words', () => {
   const mock = wordsBeforeCamera(MOCK_CASE.subject, MOCK_CASE.device)
   assert.equal(mock.bootHelp, 0)
   assert.equal(mock.withBootHelp, mock.total)
-  assert.equal(mock.total, 119, 'the mock screen before the camera; startup_word_budget.test.ts pins the same figure')
+  assert.equal(mock.total, 167, 'the mock screen before the camera: 135 and the 32 status words, as startup_word_budget.test.ts pins them')
 })
 
 test('the boot writer covers every device class the probe can produce', () => {

@@ -1,17 +1,19 @@
 /**
- * ARCore's planes in the Android app, as the SceneCapability (src/ar/provider.ts) behind the native provider's
- * `sceneGraph`. The plugin sends them as `planes` events (src/ar/native-bridge.ts NativePlanesEvent; ScanARRenderer.java):
+ * The planes of the native apps, ARCore's on Android and ARKit's on iOS, as the SceneCapability (src/ar/provider.ts) behind
+ * the native provider's `sceneGraph`. The plugin sends them as `planes` events (src/ar/native-bridge.ts NativePlanesEvent;
+ * ScanARRenderer.java, ScanARPlugin.swift):
  * each tracked plane that no other plane has taken over, with its centre pose and its polygon, at most once a second
  * and only when one changed. Pure: no Capacitor, so Node tests every branch.
  *
- * ARCore planes have a type and no class, so the tag is labelForArcorePlane()'s (src/shared/scene-labels.ts): a vertical
+ * ARKit names some surfaces itself (floor, wall, ceiling, table, door, window), and that name is the tag. Without one,
+ * and for ARCore, which has a type and no class, the tag is labelForArcorePlane()'s (src/shared/scene-labels.ts): a vertical
  * plane is a wall, a downward one the ceiling, an upward one the floor when it lies within 15 cm of the lowest upward
  * plane, and otherwise a raised surface with no tag. The lowest upward plane can change as the room is walked, so the
- * tags are worked out again for every snapshot. The raw label is the type name, unchanged.
+ * tags are worked out again for every snapshot. The raw label is the runtime's class, else the type name, unchanged.
  *
  * A plane the plugin stops sending (tracking paused, or stopped) stays, as the contract says: the scan keeps what was
  * seen. A plane named in `subsumed` goes: another plane holds its area now. There are no meshes, no volumes and no room
- * setup: ARCore has none to give.
+ * setup: neither plugin sends any.
  *
  * NOT RUN ON A DEVICE. tests/unit/node/native_scene.test.ts drives it with events in the plugin's shape.
  */
@@ -24,10 +26,13 @@ import { cleanPolygon, isUsablePose, planeOutline, polygonArea, poseChange, unit
 /** The most vertices a plane keeps. The plugin sends at most 64; this guards the page against a plugin that does not. */
 export const MAX_NATIVE_POLYGON_VERTICES = 128
 
-/** The most planes kept, a bound against a plugin that floods; ARCore tracks tens in a room. */
+/** The most planes kept, a bound against a plugin that floods; a room has tens. */
 export const MAX_NATIVE_PLANES = 256
 
 const PLANE_TYPES: readonly ArcorePlaneType[] = ['HORIZONTAL_UPWARD_FACING', 'HORIZONTAL_DOWNWARD_FACING', 'VERTICAL']
+
+/** The runtime's own surface names this page takes; anything else is left to labelForArcorePlane(). */
+const PLANE_SEMANTICS: ReadonlySet<string> = new Set(['floor', 'wall', 'ceiling', 'table', 'door', 'window'])
 
 interface NativePlaneRecord {
   id: string
@@ -35,6 +40,7 @@ interface NativePlaneRecord {
   pose: ScenePose
   polygon: Array<[number, number]>
   areaM2: number
+  semantic?: string
   epoch: number
 }
 
@@ -46,7 +52,7 @@ function finiteNumbers(value: unknown, count: number): number[] | null {
 /** One plane of an event, checked, or null when any part of it is not what the plugin promises. */
 function parsePlane(raw: unknown): Omit<NativePlaneRecord, 'epoch'> | null {
   if (!raw || typeof raw !== 'object') return null
-  const { id, type, position, rotation, polygon } = raw as Record<string, unknown>
+  const { id, type, position, rotation, polygon, semantic } = raw as Record<string, unknown>
   if (typeof id !== 'string' || id === '' || id.length > 64) return null
   if (typeof type !== 'string' || !PLANE_TYPES.includes(type as ArcorePlaneType)) return null
   const p = finiteNumbers(position, 3)
@@ -64,12 +70,13 @@ function parsePlane(raw: unknown): Omit<NativePlaneRecord, 'epoch'> | null {
     pose: { position: pose.position, rotation: unitQuat(pose.rotation) },
     polygon: outline,
     areaM2: polygonArea(outline),
+    ...(typeof semantic === 'string' && PLANE_SEMANTICS.has(semantic) ? { semantic } : {}),
   }
 }
 
 /** Whether a plane changed enough to be news: 1 cm or 1° of pose, or another outline. */
 function changed(before: NativePlaneRecord, after: Omit<NativePlaneRecord, 'epoch'>): boolean {
-  if (before.type !== after.type || before.polygon.length !== after.polygon.length) return true
+  if (before.type !== after.type || before.semantic !== after.semantic || before.polygon.length !== after.polygon.length) return true
   const { moveM, turnDeg } = poseChange(before.pose, after.pose)
   if (moveM > 0.01 || turnDeg > 1) return true
   return before.polygon.some(([x, z], i) => Math.abs(x - after.polygon[i]![0]) > 0.01 || Math.abs(z - after.polygon[i]![1]) > 0.01)
@@ -79,6 +86,13 @@ export class NativeScene implements SceneCapability {
   private readonly planes = new Map<string, NativePlaneRecord>()
   private readonly listeners = new Set<() => void>()
   private warnedMalformed = false
+
+  /** Whose planes these are: ARCore on Android, ARKit on iOS. */
+  private readonly source: 'arcore' | 'arkit'
+
+  constructor(source: 'arcore' | 'arkit' = 'arcore') {
+    this.source = source
+  }
 
   /** A `planes` event from the plugin, recorded in `epoch` (the provider's epoch at the event's frame time). */
   onPlanes(event: NativePlanesEvent | null | undefined, epoch: number): void {
@@ -138,14 +152,14 @@ export class NativeScene implements SceneCapability {
     for (const record of this.planes.values()) {
       const plane: ScenePlane = {
         id: record.id,
-        semanticLabel: labelForArcorePlane(record.type, record.pose.position.y, floorY),
-        rawSemanticLabel: record.type,
+        semanticLabel: record.semantic ?? labelForArcorePlane(record.type, record.pose.position.y, floorY),
+        rawSemanticLabel: record.semantic ?? record.type,
         orientation: record.type === 'VERTICAL' ? 'vertical' : 'horizontal',
         pose: { position: { ...record.pose.position }, rotation: { ...record.pose.rotation } },
         polygon: record.polygon.map(([x, z]) => [x, z]),
         outline: planeOutline(record.pose, record.polygon),
         areaM2: record.areaM2,
-        source: 'arcore',
+        source: this.source,
         epoch: record.epoch,
       }
       if (plane.semanticLabel === 'ceiling' && (!ceiling || plane.areaM2 > ceiling.areaM2)) ceiling = plane
@@ -153,8 +167,8 @@ export class NativeScene implements SceneCapability {
     }
     return {
       version: 1,
-      source: 'arcore',
-      referenceSpace: 'arcore-world',
+      source: this.source,
+      referenceSpace: `${this.source}-world`,
       floorY,
       ceilingY: ceiling ? ceiling.pose.position.y : null,
       planes,

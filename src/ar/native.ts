@@ -52,9 +52,9 @@
  *       anchor that a new placement replaces, read back on request, with no events. This provider does not call them, and they
  *       are not the capability this member would be.
  *   sceneGraph
- *       ARCore's planes, where the plugin says it sends them (`capabilities().planes`: the Android plugin), as
- *       ./native-scene.ts. Absent on iOS, whose plugin sends none. Kept when the session stops, for an export after it, until
- *       the next native start; the web runtime's after a hand-over.
+ *       ARCore's or ARKit's planes, where the plugin says it sends them (`capabilities().planes`), as ./native-scene.ts.
+ *       Kept when the session stops, for an export after it, until the next native start; the web runtime's after a
+ *       hand-over.
  *
  * NONE OF THIS HAS RUN ON A DEVICE (ADR 0009): the plugin's behaviour is what native-bridge.ts documents and the two native
  * sources show, and tests/unit/node/wp-09b-native-provider.test.ts runs it against a fake plugin.
@@ -394,7 +394,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** Whether the platform keeps world maps, from the plugin's capabilities. False until the native session starts. */
   private worldMapSupported = false
   private worldMapResult: WorldMapState | null = null
-  /** ARCore's planes (./native-scene.ts), where the plugin sends them. Kept after a stop until the next native start. */
+  /** The native planes (./native-scene.ts), where the plugin sends them. Kept after a stop until the next native start. */
   private nativeScene: NativeScene | null = null
 
   constructor(options: NativeARProviderOptions = {}) {
@@ -504,7 +504,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // session's planes are in a new frame: the last session's, kept for its export, go.
     this.nativeScene = null
     if (capabilities?.planes === true) {
-      const scene = new NativeScene()
+      const scene = new NativeScene(capabilities.engine === 'arkit' ? 'arkit' : 'arcore')
       this.nativeScene = scene
       this.handles.push(await plugin.addListener('planes', (e) => this.onPlanes(scene, e)))
     }
@@ -1068,8 +1068,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * The room as ARCore knows it: its planes, where the plugin sends them (Android). Undefined on iOS. Kept after the native
-   * session stops, until the next native start. The web runtime's after a hand-over.
+   * The room as the native runtime knows it: its planes, where the plugin sends them. Kept after the native session stops,
+   * until the next native start. The web runtime's after a hand-over.
    */
   get sceneGraph(): SceneCapability | undefined {
     if (this.delegate) return this.delegate.sceneGraph

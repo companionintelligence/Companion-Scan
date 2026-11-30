@@ -54,6 +54,15 @@ const CSS = `
   max-height: 46vh; margin: 0; padding: 12px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   border-radius: 10px; background: rgba(4,22,32,.7); color: #eff0f0; font-size: 12px; line-height: 1.45;
 }
+/* A question as a bottom sheet (./ask-sheet.ts): large stacked buttons under the thumb. */
+.cs-dialog.cs-sheet {
+  margin: auto auto 0; width: min(560px, 100vw); max-width: 100vw; max-height: 85vh; max-height: 85dvh;
+  border-radius: 22px 22px 0 0; border-bottom: 0;
+}
+.cs-sheet .cs-dialog-body { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+.cs-actions.cs-actions-stacked { flex-direction: column; gap: 10px; }
+.cs-actions-stacked .cs-btn { min-height: 52px; font-size: 16px; }
+.cs-btn.cs-btn-danger { background: #c93a40; border-color: #ff8a8f; color: #fff; }
 .ftue-control { margin-top: 6px; }
 .ftue-row .cs-server-form { margin-top: 10px; }
 `

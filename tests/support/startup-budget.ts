@@ -22,11 +22,11 @@
  *
  * That buys the thing a single browser sample cannot: the count for EVERY
  * subject x device, not just the one combination the mock happens to render.
- * It matters here. The mock renders 119 words. The worst screen before the boot
- * line is 130: a room or a building on a phone that advertises WebXR without
+ * It matters here. The mock renders 167 words. The worst screen before the boot
+ * line is 178: a room or a building on a phone that advertises WebXR without
  * having proven it, which is the XREAL Beam Pro this capture ladder was built
  * for, and which adds a twelve-word hedge on top of its recommendation. With
- * that phone's boot line (bootHelpWords()) it is 142, the ceiling itself.
+ * that phone's boot line (bootHelpWords()) it is 190, the ceiling itself.
  *
  * ## The boot-written help line
  *
@@ -118,13 +118,18 @@ import {
  * The ceiling stays 142, so the slack grows by five words.
  *
  * The boot-written `#ar-help` line is counted too, as `withBootHelp` (see
- * bootHelpWords()). With it the worst screen is 142, on the native-advertised
- * page whose caveat is twelve words, so that screen has no slack left. The no-AR
- * screens for a place or a person reach 142 too, with their 14-word no-AR line.
+ * bootHelpWords()). With it the worst screen was 142, on the native-advertised
+ * page whose caveat is twelve words, so that screen had no slack left. The no-AR
+ * screens for a place or a person reached 142 too, with their 14-word no-AR line.
  * A longer caveat has to come out of the copy; it cannot be paid for with this
  * ceiling.
+ *
+ * Raised to 190 on 2026-11-29, by the owner's request to show every method on
+ * the start screen with no "Other ways" drawer. The worst screen is 178 words,
+ * 190 with the boot-help line, which is the ceiling: as before, nothing is left
+ * over, so a new line of copy has to replace one.
  */
-export const WORDS_BEFORE_CAMERA_MAX = 142
+export const WORDS_BEFORE_CAMERA_MAX = 190
 
 /**
  * One method card — title, what you do, what you get. Measured worst: 26.
@@ -273,25 +278,11 @@ export function staticVisibleText(html: string, rootId: string, skipIds: string[
 /** The controls `renderCaptureChoice()` owns. Same ids, no new ones (ADR 0001). */
 const METHOD_CONTROLS: CaptureControlId[] = ['start-ar-btn', 'start-tripod-card', 'start-upload-card']
 
-/**
- * The disclosure holding the methods that were ranked and not chosen.
- *
- * Counted on its own rather than as chrome, because it is not always on the
- * screen: `renderCaptureChoice()` hides it when the recommendation is the only
- * runnable method, and a control that reveals nothing is worse than no
- * control. It ships `hidden`, so the chrome scan already skips it — naming it
- * in `skipIds` too is so that stops depending on an attribute in the markup
- * that exists for an unrelated reason.
- */
-const DISCLOSURE_CONTROL = 'start-alt-toggle'
-
 export interface StaticCopy {
   /** Brand, subject question, subject chips, editor card. */
   chrome: number
   /** The onboarding step bodies — `.onboard-desc`, what the spec counts. */
   onboarding: number
-  /** `#start-alt-toggle`'s label, charged only to screens that show it. */
-  disclosure: number
   /**
    * The first-run status rows, worst case over every answer the three endpoints
    * can give. Runtime-owned: computed from src/ui/ftue-status.ts, because the
@@ -310,15 +301,9 @@ export interface StaticCopy {
  * passes.
  */
 export function readStaticCopy(html: string = indexHtml()): StaticCopy {
-  const chromeText = staticVisibleText(html, 'start-screen', [...METHOD_CONTROLS, DISCLOSURE_CONTROL])
+  const chromeText = staticVisibleText(html, 'start-screen', [...METHOD_CONTROLS])
   const chrome = countWords(chromeText)
   if (chrome === 0) throw new Error('startup-budget: #start-screen scanned to no words at all')
-
-  // Read out of its own subtree, not the chrome scan: the root's own `hidden`
-  // is not applied by staticVisibleText, which is exactly what is wanted here
-  // — the control ships hidden and is shown whenever anything is behind it.
-  const disclosure = countWords(staticVisibleText(html, DISCLOSURE_CONTROL))
-  if (disclosure === 0) throw new Error(`startup-budget: #${DISCLOSURE_CONTROL} scanned to no words at all`)
 
   const steps = html.match(/class="onboard-step\b/g)?.length ?? 0
   const descs = [...html.matchAll(/<div class="onboard-desc">([\s\S]*?)<\/div>/g)]
@@ -343,7 +328,6 @@ export function readStaticCopy(html: string = indexHtml()): StaticCopy {
 
   return {
     chrome,
-    disclosure,
     onboarding: descs.reduce((a, d) => a + countWords(d), 0),
     status: ftueStatusWordsMax(),
     chromeText,
@@ -395,26 +379,16 @@ export function ftueStatusWordsMax(shell = false): number {
 
 export interface ScreenWords {
   /**
-   * Onboarding bodies + everything on the start screen as it first paints:
-   * the chrome, the recommendation, the note, and the disclosure's own label.
-   * The methods behind the disclosure are NOT in here — they are not on screen
-   * until someone asks for them, which is the whole point of the control.
-   * The boot-written #ar-help line is not in here either; it is `bootHelp`.
+   * Onboarding bodies + everything on the start screen as it first paints: the chrome, every method card and the note.
+   * The boot-written #ar-help line is not in here; it is `bootHelp`.
    */
   total: number
-  /** The same screen with the disclosure open. What #223 shipped as `total`. */
-  totalExpanded: number
   onboarding: number
   /** Static start-screen furniture. */
   chrome: number
-  /** `#start-alt-toggle`'s label — 0 when there is nothing to disclose. */
-  disclosure: number
-  /**
-   * One entry per method card the screen can draw, best first. The first is
-   * the recommendation and is always on screen; the rest are one tap away.
-   */
+  /** One entry per method card on screen, the recommendation first. */
   cards: Array<{ control: CaptureControlId, method: string, words: number, text: string }>
-  /** How many cards sit behind the disclosure. Zero means there is no control. */
+  /** How many cards besides the recommendation. */
   alternatives: number
   /** `#capture-note`, when the resolver has something to say. */
   note: number
@@ -437,17 +411,9 @@ export interface ScreenWords {
 /**
  * What the screen says for one subject on one device.
  *
- * The card selection mirrors `renderCaptureChoice()` exactly, including the
- * rule that the first plan to claim a control keeps it — a video and a photo
- * set are the same tap, and counting both would invent words the screen never
- * shows.
- *
- * It also mirrors what that function puts ON the screen, which since the
- * disclosure landed is not the same as what it can draw: only the
- * recommendation is open, and `#start-alt-toggle` costs its own two words
- * whenever there is anything behind it. `totalExpanded` is the other state,
- * kept because the claim this budget rests on — that the overrun was the
- * un-recommended methods — is only checkable with both numbers in hand.
+ * The card selection mirrors `renderCaptureChoice()` exactly, including the rule that the first plan to claim a control
+ * keeps it — a video and a photo set are the same tap, and counting both would invent words the screen never shows.
+ * Every card is on screen.
  */
 export function wordsBeforeCamera(
   subject: CaptureSubject,
@@ -466,16 +432,13 @@ export function wordsBeforeCamera(
   })
   const note = rec.note ? countWords(rec.note) : 0
   const alternatives = cards.length - 1
-  const disclosure = alternatives > 0 ? copy.disclosure : 0
-  const fixed = copy.onboarding + copy.chrome + disclosure + note + copy.status
-  const total = fixed + (cards[0]?.words ?? 0)
-  const totalExpanded = fixed + cards.reduce((a, c) => a + c.words, 0)
+  const total = copy.onboarding + copy.chrome + note + copy.status + cards.reduce((a, c) => a + c.words, 0)
 
   const bootHelp = bootHelpWords(device)
 
   return {
-    total, totalExpanded, onboarding: copy.onboarding, chrome: copy.chrome,
-    disclosure, cards, alternatives, note, status: copy.status,
+    total, onboarding: copy.onboarding, chrome: copy.chrome,
+    cards, alternatives, note, status: copy.status,
     bootHelp, withBootHelp: total + bootHelp,
   }
 }

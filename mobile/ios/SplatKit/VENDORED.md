@@ -32,6 +32,7 @@ way bundle adjustment does.
 | `Sources/Trainer/Training/TrainingLoop.swift` | `try SolveGate.checkpoint()` once per training and continued-training iteration; `waitWhilePaused()` per view of the thumbnail search. |
 | `Sources/Trainer/Geometry/CostVolumeMVS.swift` | `waitWhilePaused()` per reference view and before the fusion. |
 | `Sources/Trainer/Geometry/BundleAdjustment.swift` | `waitWhilePaused()` per iteration; a cancelled solve stops refining. |
+| `Sources/Trainer/GaussianModel.swift`, `Sources/Trainer/Resources/Slang/knn_grid.metal` | The grid neighbour search runs in chunks of 40,000 queries, each its own command buffer: one dispatch over 600k points was stopped by macOS. The `.metal` file is edited by hand (two reserved `grid_dims` entries: first query, query count). |
 | `Sources/Capture/CaptureBA.swift` | `waitWhilePaused()` per frame of the ORB extraction; `fundamentalMatrix` is public, for `ImageFeatureTracks`. |
 
 ## Wide-angle loop closure (FlexGlue)

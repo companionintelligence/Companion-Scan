@@ -92,12 +92,14 @@ test.describe('WebXR session-start failure', () => {
     // The regression itself: a disabled <button> suppresses click events —
     // including scripted ones — so this proves the handler cannot fire, not
     // just that the button looks disabled.
-    await page.locator('#stream-btn').click({ force: true }).catch(() => {})
+    // The start screen covers the bar after a failed start, so the tap is scripted, as the app's own panel does.
+    await page.evaluate(() => (document.getElementById('stream-btn') as HTMLButtonElement).click())
     await expect(page.locator('#status-text')).not.toContainText('Streaming on', { timeout: 3_000 })
 
     // Navigation controls are deliberately left alone — they don't imply a
     // live session and stay useful (e.g. Export, History) after a failure.
-    await expect(page.locator('#viewer-link')).toBeVisible()
+    await expect(page.locator('#viewer-link')).toBeAttached()
     await expect(page.locator('#finish-scan-btn')).toBeEnabled()
+    await expect(page.locator('#stop-scan-btn'), 'the way out stays after a failed start').toBeEnabled()
   })
 })

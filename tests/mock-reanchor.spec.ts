@@ -536,7 +536,7 @@ test.describe('one scan, one frame', () => {
   })
 
   test('without a calibration nothing is asked and nothing is offered', async ({ page }) => {
-    // "Skip for now" in the Place picker: no Place, so no calibration and no frame to have moved from.
+    // "Continue without a place" in the Place picker: no Place, so no calibration and no frame to have moved from.
     await page.goto('/?mock=xr8&mockJumpAt=90')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.click('#start-ar-btn')

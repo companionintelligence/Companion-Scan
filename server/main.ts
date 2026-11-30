@@ -217,6 +217,7 @@ import {
 import { runSplatAlign } from './splat/splat_align.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
+import { runSplatKitTrain } from './splat/splatkit_train.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
 import { runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
@@ -451,7 +452,7 @@ const INGEST_MAX_PHOTOS_COUNT = Number(process.env.INGEST_MAX_PHOTOS_COUNT ?? ''
 // grandchild. ingest-photos.mjs runs neither tool. Killing the whole process group is a follow-up.
 const DEFAULT_INGEST_TIMEOUT_MS = 30 * 60 * 1000
 // Caps for the routes with no ingest cap of their own (each takes an env override). A scan GLB is the
-// largest. A keyframe or reference photo is one JPEG frame; the phone sends 1280px at quality 0.8.
+// largest. A keyframe or reference photo is one JPEG frame; the iOS app sends 1920px at 0.9, others 1280px at 0.8.
 // A summary is a text file.
 const UPLOAD_MAX_SCAN_BYTES = Number(process.env.UPLOAD_MAX_SCAN_BYTES ?? '') || 300_000_000
 const UPLOAD_MAX_FRAME_BYTES = Number(process.env.UPLOAD_MAX_FRAME_BYTES ?? '') || 12_000_000
@@ -464,7 +465,8 @@ const SPLAT_FINISH_AUTO = process.env.SPLAT_FINISH_AUTO !== '0'
 const FLOORPLAN_AUTO = process.env.FLOORPLAN_AUTO !== '0'
 /**
  * Which trainer a `splat-train` job spawns. 'brush' (the default, and every
- * deployment that predates this variable) or 'spirula'.
+ * deployment that predates this variable), 'spirula', or 'splatkit' (our Metal
+ * trainer, on an Apple silicon Mac).
  *
  * One job type, two interchangeable drivers — not a second job type, because
  * nothing downstream differs: both land <base>.splat.ply and a
@@ -475,9 +477,10 @@ const FLOORPLAN_AUTO = process.env.FLOORPLAN_AUTO !== '0'
  * Anything unrecognised falls back to Brush rather than failing the job: a
  * typo'd env var must not silently stop a fleet from reconstructing.
  */
-const SPLAT_BACKEND: 'brush' | 'spirula' = process.env.SPLAT_BACKEND?.trim().toLowerCase() === 'spirula'
-  ? 'spirula'
-  : 'brush'
+const SPLAT_BACKEND: 'brush' | 'spirula' | 'splatkit' = (() => {
+  const named = process.env.SPLAT_BACKEND?.trim().toLowerCase()
+  return named === 'spirula' || named === 'splatkit' ? named : 'brush'
+})()
 const ENGINE_LOAD_WAIT_MS = 15_000 // max time /infer waits for the model to finish loading
 const INFER_TIMEOUT_MS = 60_000    // hard cap on a single engine.infer() call
 
@@ -5560,6 +5563,8 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
     }
     const result = SPLAT_BACKEND === 'spirula'
       ? await runSpirulaTrain(trainOpts)
+      : SPLAT_BACKEND === 'splatkit'
+      ? await runSplatKitTrain(trainOpts)
       : await runSplatTrain(trainOpts)
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
@@ -6353,9 +6358,9 @@ function applyCompletedJobToWorld(job: WorldJob, world: WorldProject): void {
   }
 }
 
-/** splat-train's result, naming the trainer that ran: the manifest's `tool` ('brush' or 'spirula'). */
+/** splat-train's result, naming the trainer that ran: the manifest's `tool` ('brush', 'spirula' or 'splatkit'). */
 function splatTrainResult(tool: string): string {
-  const name = tool === 'spirula' ? 'Spirula' : tool === 'brush' ? 'Brush' : tool
+  const name = tool === 'spirula' ? 'Spirula' : tool === 'brush' ? 'Brush' : tool === 'splatkit' ? 'SplatKit' : tool
   return `Gaussian splat trained with ${name}. The .splat.ply sidecar is available as a splat layer on the scan.`
 }
 

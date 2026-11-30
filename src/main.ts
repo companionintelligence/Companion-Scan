@@ -18,6 +18,7 @@ import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar
 import { pressedByXrPanel } from './ar/xr-session-panel'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
+import type { FinishOutcome } from './ar/reanchor-flow'
 import { createReanchorView } from './ar/reanchor-banner'
 import { carryCalibration, createScanHost } from './ar/reanchor-host'
 import { driftTapReader } from './ar/drift-tap'
@@ -55,7 +56,7 @@ import { bucket, resolveDetections, mergeDetections, mergeTargets } from './spat
 import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-objects'
 import { manualTagDetection, manualTagKey } from './scene/manual-tag'
 import { onAddManualTag } from './shared/scan-events'
-import { MAX_TAG_RANGE_M, mountAddTag, tagRefusalText } from './ui/add-tag'
+import { MAX_TAG_RANGE_M, mountAddTag, TAG_ARMED_TEXT, tagRefusalText } from './ui/add-tag'
 import {
   DetectionStore,
   type CaptureRecord,
@@ -100,7 +101,7 @@ import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionToken, withSessionToken } from './shared/api-base.ts'
-import { exportToGLB } from './export/gltf'
+import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
@@ -118,9 +119,11 @@ import { showQueueNotice } from './ui/queue-notice.ts'
 import { isQueuedOffline } from './shared/offline-queue.ts'
 import { installRemoteLog } from './debug/remote-log'
 import { iconLabel } from './ui/icons'
+import { askSheet } from './ui/ask-sheet.ts'
+import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
-import { ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY } from './shared/storage-keys'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
@@ -284,22 +287,6 @@ let captureDevice: DeviceCapture = {
   browserAr: 'unknown',
 }
 
-/**
- * Whether the methods that were not recommended are on screen.
- *
- * Starts closed. The screen's whole premise is that the person names the
- * subject and the app names the method, and three cards open re-poses exactly
- * the question it exists to stop asking — so the alternatives are one tap
- * away rather than in front of everyone. Measured: the two un-recommended
- * cards were 50 of the 140 words shown before the camera
- * (tests/support/startup-budget.ts).
- *
- * Survives a re-render, because `setCaptureDevice()` can fire while a finger
- * is on the list and a list that slams shut mid-read is worse than one that
- * was never opened. It is reset only where the question itself changed — see
- * `mountCaptureIntent()`.
- */
-let altsExpanded = false
 
 function poseIsFinite(pose: Pose): boolean {
   return Number.isFinite(pose.position.x)
@@ -405,6 +392,7 @@ async function main() {
   // here, before anything below can return (F-14): in a phone app the onboarding holds the Server row
   // and the Legal notices, and they matter most on the devices where the boot gives up.
   wireOnboarding(skipOnboarding)
+  wireScanMore()
 
   // Camera, WebXR, and IndexedDB all need a secure context; fail fast with
   // actionable guidance instead of a cascade of cryptic permission errors.
@@ -590,7 +578,7 @@ async function main() {
   // so the only way back to a scan was the history drawer. Announced rather
   // than silent, so a resumed scan is never mistaken for a fresh one; "Clear
   // session" in the panel is the way to start over.
-  const resumed = await store.resumeLatestSession()
+  const resumed = await store.resumeLatestSession(readScanEndedAt())
   if (resumed > 0) {
     // The record is back, the objects in it are not in this page's frame. See DetectionStore.currentRunDetections.
     overlay.setStatus(previousRunNotice(store.previousRunCount()))
@@ -711,6 +699,19 @@ async function main() {
   let autoSaveInFlight = false
   let autoSaveQueued = false
   let captureInFlight = false
+  // Photos are identified one at a time behind the shutter, so a slow model does not stop the walk's photos. Past
+  // MAX_UNREAD_PHOTOS waiting, auto-capture holds until one is read: more would only pile up.
+  let identification: Promise<void> = Promise.resolve()
+  let unread = 0 // photos taken and not yet identified
+  const MAX_UNREAD_PHOTOS = 6
+  // True while the person is tagging: the tag instruction stays on the status line.
+  let tagging = false
+  // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
+  let endingScan = false
+  // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
+  // more than the last photo's labels.
+  const END_SCAN_CAPTURE_WAIT_MS = 3_000
+  const END_SCAN_OFFER_MS = 20_000
   let latestKeyframeCount = 0
   // Set by a scan reset, which closes the keyframe stream whose count this is. Its
   // late status (uploads still draining) must not write the count back; an open
@@ -784,6 +785,7 @@ async function main() {
     calibrate: calibrateScan,
     ensureEntry: ensureSessionScanEntry,
     capturing: () => captureInFlight,
+    reading: () => unread > 0,
   })
   // When the runtime's frame may have moved under a calibrated scan the person chooses to re-anchor (this scan is saved
   // and the next one begins, calibrated again) or to keep going; Check drift taps the landmark again to measure it.
@@ -865,6 +867,8 @@ async function main() {
   const history = new SessionHistory(store, resetScanner)
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
+  // After a Stop reloaded the page: what was saved, and the ways on from it.
+  showSavedScanCard(() => document.getElementById('history-btn')?.click())
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -1131,6 +1135,7 @@ async function main() {
       overlay.setStatus('Still processing last capture', 'sticky')
       return
     }
+    if (endingScan) return
     // Nothing is added to a scan while the choice about its frame is open (src/ar/reanchor-flow.ts).
     if (reanchor.recordingHeld) {
       overlay.setStatus(CAPTURE_HELD_TEXT, 'sticky')
@@ -1216,13 +1221,8 @@ async function main() {
         return
       }
 
-      overlay.setStatus('Analysing…', 'sticky')
-
-      // Show indeterminate analysis progress bar
-      const progFill = document.getElementById('progress-bar-fill')
-      const progWrap = document.getElementById('progress-bar-wrap')
-      if (progFill) progFill.classList.add('analyzing')
-      if (progWrap) progWrap.classList.add('visible')
+      // A person tapping the shutter reads that it is being looked at; a walk on auto reads its count below.
+      if (!autoCapture.enabled && unread === 0) overlay.setStatus('Analysing…', 'sticky')
 
       // Async frame quality analysis (non-blocking — updates overlay on next
       // tick). The promise is kept, not discarded, because the failure path below
@@ -1237,74 +1237,102 @@ async function main() {
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky')
       if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky')
 
-      const rawDets = await router.infer(blob)
+      // The photo is taken and kept: the shutter and auto-capture are free while it is identified, in its turn.
+      const photoId = pendingCaptureId
+      const identify = async (): Promise<void> => {
+        const pendingCaptureId = photoId
+        // Cleared or deleted while it waited: nothing to identify it for.
+        if (!stillThisCapture(pendingCaptureId)) return
+        const rawDets = await router.infer(blob)
 
-      // Hide analysis bar once inference completes
-      if (progFill) progFill.classList.remove('analyzing')
-      if (progWrap) progWrap.classList.remove('visible')
+        const worldDets = await resolveDetections(rawDets, timestamp, {
+          provider,
+          asyncHitTest,
+          cameraPose: pose,
+          captureCamera,
+          imageSize: { width: frameWidth, height: frameHeight },
+          viewportSize: captureViewport,
+          pointCloud,
+          sessionId: store.sessionId,
+        })
+        console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
 
-      overlay.setStatus(`✓ ${rawDets.length} object${rawDets.length === 1 ? '' : 's'} detected`, 'sticky')
+        // Tag each resolved detection with the index its frame was stored under
+        for (const wd of worldDets) wd.captureIndex = captureIndex
 
-      const worldDets = await resolveDetections(rawDets, timestamp, {
-        provider,
-        asyncHitTest,
-        cameraPose: pose,
-        captureCamera,
-        imageSize: { width: frameWidth, height: frameHeight },
-        viewportSize: captureViewport,
-        pointCloud,
-        sessionId: store.sessionId,
-      })
-      console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
+        // Each object gets the frame cropped to ITS OWN box — handing every row the
+        // same whole-frame thumbnail (which is what this did) made the review panel
+        // look like a list of duplicate images rather than a list of objects.
+        const crops: string[] = []
+        for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
+        // Keyed by the record each object lands in (mergeTargets): its own new key, or the record it updates (an object
+        // of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name that
+        // record. Worked out with no await before the merge below, so both see the same detections.
+        const thumbMap = new Map<string, string>()
+        const captureKeys = new Set<string>()
+        const targets = mergeTargets(store.currentRunDetections(), worldDets)
+        worldDets.forEach((wd, i) => {
+          const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
+          captureKeys.add(key)
+          if (!thumbMap.has(key)) thumbMap.set(key, crops[i])
+        })
 
-      // Tag each resolved detection with the index its frame was stored under
-      for (const wd of worldDets) wd.captureIndex = captureIndex
+        // A capture erased while it was being analysed has no record left in the store,
+        // and its detections belong to the scan that was erased. A capture from another
+        // session (a load happened meanwhile) is not this scan's either. A record that only
+        // took its id, since a Clear dropped this one, is not this capture. Do not write any
+        // of them into whichever scan is live now.
+        const pendingRecord = store.getCapture(pendingCaptureId)
+        if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {
+          const merged = mergeDetections(store.currentRunDetections(), worldDets)
+          await store.upsert(merged, thumbMap)
+        }
 
-      // Each object gets the frame cropped to ITS OWN box — handing every row the
-      // same whole-frame thumbnail (which is what this did) made the review panel
-      // look like a list of duplicate images rather than a list of objects.
-      const crops: string[] = []
-      for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
-      // Keyed by the record each object lands in (mergeTargets): its own new key, or the record it updates (an object
-      // of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name that
-      // record. Worked out with no await before the merge below, so both see the same detections.
-      const thumbMap = new Map<string, string>()
-      const captureKeys = new Set<string>()
-      const targets = mergeTargets(store.currentRunDetections(), worldDets)
-      worldDets.forEach((wd, i) => {
-        const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
-        captureKeys.add(key)
-        if (!thumbMap.has(key)) thumbMap.set(key, crops[i])
-      })
+        // While auto-capture runs, the objects count and the status line say what was found; a card after every photo
+        // would cover the camera.
+        if (!autoCapture.enabled) showInferDialog(worldDets)
 
-      // A capture erased while it was being analysed has no record left in the store,
-      // and its detections belong to the scan that was erased. A capture from another
-      // session (a load happened meanwhile) is not this scan's either. A record that only
-      // took its id, since a Clear dropped this one, is not this capture. Do not write any
-      // of them into whichever scan is live now.
-      const pendingRecord = store.getCapture(pendingCaptureId)
-      if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {
-        const merged = mergeDetections(store.currentRunDetections(), worldDets)
-        await store.upsert(merged, thumbMap)
+        // Attach the detections to the record that already holds the frame, so the
+        // success path ends with exactly one record per capture rather than two.
+        await capturePersisted
+        if (stillThisCapture(pendingCaptureId)) await store.attachDetections(pendingCaptureId, [...captureKeys])
+
+        await store.saveSnapshot()
+        void checkStorageQuota(store, overlay)
+        queueAutoSave()
       }
-
-      showInferDialog(worldDets)
-
-      // Attach the detections to the record that already holds the frame, so the
-      // success path ends with exactly one record per capture rather than two.
-      await capturePersisted
-      if (stillThisCapture(pendingCaptureId)) await store.attachDetections(pendingCaptureId, [...captureKeys])
-
-      await store.saveSnapshot()
-      void checkStorageQuota(store, overlay)
-      queueAutoSave()
-      const liveCount = store.currentRunDetections().size
-      overlay.setStatus(
-        `${liveCount} object${liveCount === 1 ? '' : 's'} · ${pointCloud.count} pts`,
-        'sticky',
-      )
+      unread++
+      // The count, unless a warning about this photo is up, or a lone shutter tap that already reads "Analysing…".
+      // While auto-capture runs the count is state, so it does not write over a held message (an export result, a
+      // warning); after a person's own tap it is held like the rest.
+      const countPriority = (): StatusPriority => (autoCapture.enabled ? 'normal' : 'sticky')
+      if (!quality.lowLight && !quality.reflective && (autoCapture.enabled || unread > 1)) overlay.setStatus(tallyLine(scanTally()), countPriority())
+      identification = identification.then(identify).then(
+        () => {
+          unread--
+          showReading()
+          if (!endingScan) overlay.setStatus(tagging ? TAG_ARMED_TEXT : tallyLine(scanTally()), tagging ? 'sticky' : countPriority())
+        },
+        async (e: unknown) => {
+          unread--
+          await captureFailed(e)
+          if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
+        },
+      ).catch((error: unknown) => console.error('[capture] the queue could not settle a photo', error))
     } catch (e) {
-      clearAnalysisProgress()
+      await captureFailed(e)
+    } finally {
+      overlay.setProgress(null)
+      showReading()
+      captureInFlight = false
+      setCaptureBusy(false)
+      // A photo already being read when tagging started must not leave its words over the instruction.
+      if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
+    }
+
+    /** Why a photo failed, recorded and said, whether it failed being taken or being identified. */
+    async function captureFailed(e: unknown): Promise<void> {
+      showReading()
       // The frame is already stored. Record why its inference failed and keep
       // it — that is what makes a failure cost a label instead of the
       // photograph. Null only when capture.capture() itself threw, in which
@@ -1404,12 +1432,13 @@ async function main() {
         }
       }
       console.error('[capture]', e)
-    } finally {
-      clearAnalysisProgress()
-      overlay.setProgress(null)
-      captureInFlight = false
-      setCaptureBusy(false)
     }
+  }
+
+  /** The progress bar runs while photos wait to be identified. */
+  function showReading(): void {
+    document.getElementById('progress-bar-fill')?.classList.toggle('analyzing', unread > 0)
+    document.getElementById('progress-bar-wrap')?.classList.toggle('visible', unread > 0)
   }
 
   /**
@@ -1425,6 +1454,7 @@ async function main() {
     // Read first, while the click that called this still runs: the headset panel marks the button only for its own
     // press (src/ar/xr-session-panel.ts).
     const fromHeadset = pressedByXrPanel(document.getElementById('panel-export-glb-btn'))
+    if (endingScan) return { outcome: 'cancelled' }
     // A read-only page does not export: the export uploads the scan and records it against its Place,
     // and the writer tab owns both.
     if (readOnlyScanner) {
@@ -1451,10 +1481,11 @@ async function main() {
     else overlay.setStatus('Exporting scan…')
     try {
       const scanEntry = await ensureSessionScanEntry()
-      const result = await exportToGLB(
+      // With no autosave beside it: one still queued would upload the same scan again and write over this status.
+      const result = await withoutAutosave(() => exportToGLB(
         { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
         { download: true, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
-      )
+      ))
       if (result.upload === 'uploaded' && result.uploadedFilename) {
         try {
           await updateSessionScanFilename(result.uploadedFilename)
@@ -1510,6 +1541,7 @@ async function main() {
   }
 
   function queueAutoSave(): void {
+    if (endingScan) return
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     setAutosaveStatus('Autosave queued')
     autoSaveTimer = setTimeout(() => {
@@ -1551,6 +1583,13 @@ async function main() {
     try {
       await store.saveSnapshot()
       void checkStorageQuota(store, overlay)
+      // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
+      // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
+      // when Stop is tapped holds back too, so the walk is not uploaded twice.
+      if (autoCapture.enabled || endingScan) {
+        setAutosaveStatus('On phone. Saves when you stop')
+        return
+      }
       if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0) {
         setAutosaveStatus('Autosaved locally')
         return
@@ -1560,7 +1599,8 @@ async function main() {
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-      setAutosaveStatus(result.uploadedFilename ? `Autosaved ${shortName(result.uploadedFilename)} · ${time}` : `Autosaved locally · ${time}`)
+      setAutosaveStatus(autosaveOutcomeText(result, time))
+      if (result.upload === 'failed') overlay.setStatus('⚠ Server did not take the scan\n• It is only on this phone', 'sticky')
 
       // Rotate the keyframe session, exactly as manual export does. Autosave
       // used to neither rotate nor finalize, so one server session accumulated
@@ -1609,6 +1649,7 @@ async function main() {
   function tagBlocked(): string | null {
     if (readOnlyScanner) return READ_ONLY_NOTICE
     if (store.arRunId === null) return 'Start the scan first, then add a tag.'
+    if (endingScan) return 'The scan is ending.'
     // Nothing is added to a scan while the choice about its frame is open, as for a capture (src/ar/reanchor-flow.ts).
     if (reanchor.recordingHeld) return CAPTURE_HELD_TEXT
     return null
@@ -1641,6 +1682,11 @@ async function main() {
     },
     place: (position, label) => addManualTag(position, label),
     say: (text) => overlay.setStatus(text, 'sticky'),
+    // A photo taken mid-tag would write over the instruction.
+    onArmedChange: (armed) => {
+      tagging = armed
+      autoCapture.paused = armed
+    },
   })
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId).then((line) => overlay.setStatus(line, 'sticky'))
@@ -1660,23 +1706,29 @@ async function main() {
 
   // ── Auto-capture ───────────────────────────────────────────────────────────
   const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld })
+  autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
     const btn = document.getElementById('auto-capture-btn') as HTMLButtonElement | null
     if (!btn) return
-    btn.classList.toggle('active', status.enabled)
+    showToggleState(btn, status.enabled)
     btn.title = status.enabled
       ? `Auto-capture ON · ${status.captureCount} captures`
       : 'Enable auto-capture'
     const countEl = document.getElementById('auto-capture-count')
     if (countEl) countEl.textContent = status.enabled ? `${status.captureCount}` : ''
-    // Visual: pulse the capture button ring when in-flight
+    // Visual: the shutter reads Auto while it takes photos by itself, and its ring pulses while one is being read.
     const captureBtn = document.getElementById('capture-btn')
-    if (captureBtn) captureBtn.classList.toggle('auto-busy', status.inFlight)
+    if (captureBtn) {
+      captureBtn.classList.toggle('auto-on', status.enabled)
+      captureBtn.classList.toggle('auto-busy', status.inFlight)
+      captureBtn.setAttribute('aria-label', status.enabled ? 'Capture (auto-capture on)' : 'Capture')
+    }
   }
 
   const autoCaptureBtn = document.getElementById('auto-capture-btn')
   autoCaptureBtn?.addEventListener('click', () => {
     autoCapture.toggle()
+    rememberAutoCapture(autoCapture.enabled)
     if (autoCapture.enabled) {
       overlay.setStatus('Auto-capture on\n• Move the camera to scan')
     } else {
@@ -1704,6 +1756,8 @@ async function main() {
     if (btn) {
       btn.classList.toggle('active', recording)
       btn.title = recording ? `Recording a person · ${label}` : 'Record a person (4D capture)'
+      const state = btn.querySelector('.rail-state')
+      if (state) state.textContent = recording ? 'Recording' : ''
     }
     const countEl = document.getElementById('person-capture-count')
     if (countEl) countEl.textContent = recording ? label : ''
@@ -1815,7 +1869,7 @@ async function main() {
   // ── Keyframe streaming — pose-tagged frames to the server during the scan ──
   const kfStreamer = keyframes
   // Sending camera frames needs this device's yes, and nothing else in the scanner does (src/capture/keyframe-consent.ts).
-  // A scan in a Place streams by default only once it has been given. It also owns the panel's "Camera frames" row.
+  // A scan streams by default only once it has been given. It also owns the panel's "Camera frames" row.
   const cameraFrames = mountKeyframeFrames({
     streamer: kfStreamer,
     footer: document.getElementById('panel-footer'),
@@ -1835,7 +1889,7 @@ async function main() {
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
     const btn = document.getElementById('stream-btn') as HTMLButtonElement | null
     if (!btn) return
-    btn.classList.toggle('active', s.active)
+    showToggleState(btn, s.active)
     btn.title = s.active
       ? `Streaming keyframes · ${s.sent} sent${s.offline ? ' · OFFLINE' : ''}`
       : 'Stream keyframes to server'
@@ -1921,17 +1975,8 @@ async function main() {
   // Wired at the top of main() by wireOnboarding(), with the help button and the shell sign-in return,
   // so that a page which returns before this point still has them (F-14).
 
-  // Details button opens side panel and scrolls to export section
-  const finishScanBtn = document.getElementById('finish-scan-btn')
-  if (finishScanBtn) {
-    finishScanBtn.addEventListener('click', () => {
-      panel.setOpen(true)
-      const footer = document.getElementById('panel-footer')
-      if (footer) {
-        footer.scrollIntoView({ behavior: 'smooth' })
-      }
-    })
-  }
+  // More → Export opens the side panel on its Export tab
+  document.getElementById('finish-scan-btn')?.addEventListener('click', () => panel.setOpen(true, 'save'))
 
   // Best-effort teardown when the tab goes away. pagehide is the only
   // teardown event that fires reliably on iOS Safari (beforeunload does not) —
@@ -1943,6 +1988,151 @@ async function main() {
   // the camera permission prompt is up would otherwise hit the const's temporal
   // dead zone and abort the whole teardown — losing the keyframe-session finalize.
   let rtc: RtcBroadcaster | null = null
+
+  // "Stop", on the capture bar: the way back to the start screen once a scan runs, which the native shells otherwise
+  // lack (no reload, no back). It saves the scan the way a re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly
+  // for a photo still being identified, uploads, and queues while offline), finalizes a running keyframe stream, stops
+  // the AR session and reloads. The next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
+  const END_SCAN_LABEL = 'Stop'
+  const endScanBtn = document.getElementById('stop-scan-btn') as HTMLButtonElement
+  const setStopText = (text: string): void => {
+    const label = endScanBtn.querySelector('span')
+    if (label) label.textContent = text
+    endScanBtn.setAttribute('aria-label', text === END_SCAN_LABEL ? 'Stop and save the scan' : text)
+  }
+  // Set while the button offers to stop waiting for a save that is taking long.
+  let endWithoutSaving: (() => void) | null = null
+
+  /** What this scan holds now, for the question Stop asks and the card after it. */
+  function scanTally(): ScanTally {
+    const photos = [...store.captures.values()].filter((record) => record.arRunId !== undefined && record.arRunId === store.arRunId).length
+    return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount, unread }
+  }
+
+  /** Wait for the photos still being identified, unless Stop is tapped again to save without the rest. */
+  function waitForReading(): Promise<void> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setInterval> | undefined
+      const done = () => {
+        clearInterval(timer)
+        endWithoutSaving = null
+        resolve()
+      }
+      endScanBtn.disabled = false
+      setStopText('Save now')
+      endWithoutSaving = done
+      const look = () => {
+        if (unread === 0) done()
+        else overlay.setStatus(unreadLine(unread), 'sticky')
+      }
+      timer = setInterval(look, 500)
+      look()
+    })
+  }
+
+  async function saveBeforeEnding(): Promise<FinishOutcome | 'abandoned'> {
+    if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0 && !captureInFlight) return 'empty'
+    let offer: ReturnType<typeof setTimeout> | undefined
+    const abandoned = new Promise<'abandoned'>((resolve) => {
+      offer = setTimeout(() => {
+        endScanBtn.disabled = false
+        setStopText('End now?')
+        endWithoutSaving = () => {
+          void askSheet({
+            title: 'Still saving',
+            lines: ['Stop waiting? Photos and objects stay on this phone, but the 3D points are lost.'],
+            confirm: 'End without saving',
+            cancel: 'Keep waiting',
+            danger: true,
+          }).then((end) => { if (end) resolve('abandoned') })
+        }
+      }, END_SCAN_OFFER_MS)
+    })
+    try {
+      return await Promise.race([scanHost.finishScan(END_SCAN_CAPTURE_WAIT_MS), abandoned])
+    } finally {
+      clearTimeout(offer)
+      endWithoutSaving = null
+      endScanBtn.disabled = true
+    }
+  }
+
+  // True while the question is up, so a second tap does not stack another.
+  let askingToStop = false
+  endScanBtn.addEventListener('click', async () => {
+    if (endingScan) {
+      endWithoutSaving?.()
+      return
+    }
+    if (askingToStop) return
+    askingToStop = true
+    autoCapture.paused = true
+    const tally = scanTally()
+    const waiting = tally.unread && !readOnlyScanner ? tally.unread : 0
+    const stop = await askSheet({
+      title: 'Stop scanning?',
+      lines: readOnlyScanner
+        ? ['This tab only shows the scan.']
+        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), framesLine(tally)],
+      confirm: readOnlyScanner ? 'Stop' : waiting ? 'Save now' : 'Save and stop',
+      ...(waiting ? { alternative: 'Wait for them, then save' } : {}),
+      cancel: 'Keep scanning',
+    })
+    askingToStop = false
+    autoCapture.paused = false
+    if (!stop || endingScan) return
+    endingScan = true
+    if (autoSaveTimer) clearTimeout(autoSaveTimer)
+    const autoWasOn = autoCapture.enabled
+    if (autoWasOn) autoCapture.disable()
+    if (stop === 'alternative') await waitForReading()
+    endScanBtn.disabled = true
+    setStopText('Saving…')
+    overlay.setStatus('Saving the scan…', 'sticky')
+    // A read-only tab has no scan of its own to save.
+    const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
+    const endAnyway = outcome !== 'failed' || await askSheet({
+      title: 'The server did not take it',
+      lines: ['Photos and objects stay on this phone, but the 3D points are lost if you end now.'],
+      confirm: 'End anyway',
+      cancel: 'Keep the scan open',
+      danger: true,
+    })
+    if (!endAnyway) {
+      endingScan = false
+      endScanBtn.disabled = false
+      setStopText(END_SCAN_LABEL)
+      if (autoWasOn) autoCapture.enable()
+      queueAutoSave()
+      return
+    }
+    // Said again on the start screen once the page reloads.
+    if (outcome === 'uploaded' || outcome === 'queued') rememberSavedScan({ ...scanTally(), where: outcome })
+    setStopText(outcome === 'uploaded' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
+    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? '✓ Saved. It sends when the server is reachable' : 'Ending…', 'sticky')
+    const savedAt = Date.now()
+    try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
+    try {
+      if (kfStreamer.active) {
+        // Bounded, so a server that does not answer cannot hold the screen: after 10 s the reload drops what is unsent.
+        await Promise.race([
+          kfStreamer.stop({
+            glbFilename: currentSessionGlbFilename,
+            pointCount: pointCloud.count,
+            detectionCount: store.currentRunDetections().size,
+            poseCount: poseHistory.length,
+            qualitySummary: currentQualitySummary(),
+          }),
+          new Promise((resolve) => setTimeout(resolve, 10_000)),
+        ])
+      }
+    } catch (e) { console.warn('[end scan] keyframes', e) }
+    try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
+    if (!readOnlyScanner) markScanEnded()
+    // Long enough to read what happened to the scan before the page reloads.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 800 - (Date.now() - savedAt))))
+    window.location.reload()
+  })
 
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
@@ -1968,7 +2158,7 @@ async function main() {
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (hasUnsavedData()) {
+    if (!endingScan && hasUnsavedData()) {
       e.preventDefault()
       e.returnValue = 'Leave scan? Unsaved progress will be lost.'
       return 'Leave scan? Unsaved progress will be lost.'
@@ -2409,8 +2599,11 @@ async function main() {
 
   overlay.setStatus('Move the camera to start tracking…')
 
-  // A scan in a Place streams camera frames by default (D15), but only on a device that has agreed to it.
-  cameraFrames.autoStart(selectedProject !== null)
+  // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
+  cameraFrames.autoStart()
+
+  // Photos are taken as the person walks unless they have turned that off.
+  if (!readOnlyScanner && autoCaptureWanted()) autoCapture.enable()
 
   overlay.setProgress(null)
 
@@ -2621,6 +2814,56 @@ function setupStatusOverlay() {
         if (label) writeStatus(document.getElementById('status-text'), label)
       }
     },
+  }
+}
+
+/** The autosave line after an upload: it names what happened, so a scan that never reached the server does not read as saved. */
+function autosaveOutcomeText(result: { uploadedFilename?: string; upload: UploadOutcome }, time: string): string {
+  if (result.uploadedFilename) return `Autosaved ${shortName(result.uploadedFilename)} · ${time}`
+  if (result.upload === 'queued-offline') return 'Saved offline - sync pending'
+  if (result.upload === 'failed') return `Not uploaded: only on this phone · ${time}`
+  return `Autosaved locally · ${time}`
+}
+
+/** A More-sheet toggle shows whether it is on: its colour, the word under it, and aria-pressed. */
+function showToggleState(button: HTMLElement, on: boolean): void {
+  button.classList.toggle('active', on)
+  button.setAttribute('aria-pressed', String(on))
+  const state = button.querySelector('.rail-state')
+  if (state) state.textContent = on ? 'On' : 'Off'
+}
+
+/** Whether to take photos by itself while scanning: yes unless the person turned it off. */
+function autoCaptureWanted(): boolean {
+  try {
+    return localStorage.getItem(AUTO_CAPTURE_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
+
+function rememberAutoCapture(on: boolean): void {
+  try {
+    localStorage.setItem(AUTO_CAPTURE_KEY, on ? 'on' : 'off')
+  } catch (e) {
+    console.warn('[auto-capture] the choice could not be kept', e)
+  }
+}
+
+/** When the last scan was ended, so a reload starts an empty one instead of resuming it. 0 when never, or unreadable. */
+function readScanEndedAt(): number {
+  try {
+    return Number(localStorage.getItem(SCAN_ENDED_AT_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function markScanEnded(): void {
+  try {
+    localStorage.setItem(SCAN_ENDED_AT_KEY, String(Date.now()))
+  } catch (e) {
+    console.warn('[end scan] could not record the end; the next start may resume this scan', e)
   }
 }
 
@@ -2860,7 +3103,7 @@ function mountPlacePicker(
                one button that leads to the camera looked like the one that
                gives up on it. -->
           <button id="place-back-btn" type="button">Back</button>
-          <button id="place-skip-btn" type="button">Skip for now</button>
+          <button id="place-skip-btn" type="button">Continue without a place</button>
         </div>
       </div>
       <div id="place-nearby-popup" class="place-popup" hidden>
@@ -3382,6 +3625,25 @@ function showStartScreenNotice(text: string): void {
   if (line) line.textContent = text
 }
 
+/** The capture bar's More button: shows the other scan actions, and closes once one is chosen or the person taps away. */
+function wireScanMore(): void {
+  const button = document.getElementById('scan-more-btn')
+  const sheet = document.getElementById('scanner-action-rail')
+  if (!button || !sheet) return
+  const setOpen = (open: boolean): void => {
+    sheet.classList.toggle('open', open)
+    button.setAttribute('aria-expanded', String(open))
+  }
+  button.addEventListener('click', () => setOpen(!sheet.classList.contains('open')))
+  sheet.addEventListener('click', (event) => {
+    if ((event.target as Element).closest('button, a')) setOpen(false)
+  })
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target as Node
+    if (sheet.classList.contains('open') && !sheet.contains(target) && !button.contains(target)) setOpen(false)
+  }, true)
+}
+
 /**
  * First-run onboarding, the help button that reopens it, and the return from a shell sign-in.
  *
@@ -3656,18 +3918,8 @@ function renderCaptureChoice(): void {
     if (!byControl.has(plan.control)) byControl.set(plan.control, plan)
   }
 
-  // How many runnable methods are not the recommendation — which is exactly
-  // how many cards sit behind the disclosure, because `byControl` holds one
-  // entry per control that has something to run and always holds the
-  // recommendation's own. Counted before the loop rather than in it, so the
-  // "nothing behind it" case below can settle the state the loop then reads.
+  // Every method that can run here is on screen, the recommended one marked and first.
   const altControls = [...byControl.keys()].filter(id => id !== rec.best.control)
-  const alternatives = altControls.length
-  // A control that reveals nothing is worse than no control, and so is a
-  // remembered "open" for a list that is now empty: a later render must not
-  // spring open on the strength of a tap the person made about a different
-  // screen.
-  if (alternatives === 0) altsExpanded = false
 
   for (const id of CAPTURE_CONTROLS) {
     const el = document.getElementById(id)
@@ -3690,23 +3942,10 @@ function renderCaptureChoice(): void {
     if (sub) sub.textContent = `${plan.action} ${plan.result}`
     el.setAttribute('aria-label', `${plan.title} — ${plan.action} ${plan.result}`)
     el.dataset.recommended = String(isBest)
-    // The recommendation is never behind the disclosure, and neither is the
-    // editor card below it — this hides only the methods that were ranked and
-    // not chosen.
-    el.hidden = !isBest && !altsExpanded
+    el.hidden = false
   }
 
-  const toggle = document.getElementById('start-alt-toggle')
-  if (toggle) {
-    toggle.hidden = alternatives === 0
-    toggle.setAttribute('aria-expanded', String(altsExpanded))
-    // Rewritten per render because which cards these are is not a property of
-    // the markup: it moves with the subject and with what the device has been
-    // found able to do.
-    toggle.setAttribute('aria-controls', altControls.join(' '))
-  }
-
-  layoutStartPaths(paths, rec.best.control, altControls, toggle)
+  layoutStartPaths(paths, rec.best.control, altControls)
 
   const note = document.getElementById('capture-note')
   if (note) {
@@ -3716,36 +3955,23 @@ function renderCaptureChoice(): void {
 }
 
 /**
- * Put the cards in the order the resolver ranked them: recommendation, the
- * control that reveals the rest, then the rest, then the editor card.
+ * Put the cards in the order the resolver ranked them: the recommendation, then the other methods, then the on-device
+ * splat card (iOS) and its note, then the editor card.
  *
- * The markup cannot ship this order, because which card is the recommendation
- * is not known until a device has been probed — a phone with no live capture
- * is recommended the tripod card, which sits third in the source. Left alone,
- * the mint "start here" fill landed in the middle of the stack, and the
- * disclosure would have sat either above the recommendation or below the cards
- * it reveals.
- *
- * Reordering the DOM rather than setting `order` on the flex container is the
- * point: `order` moves the pixels and leaves Tab and the screen reader walking
- * the source, so a keyboard user would have reached the revealed cards by
- * tabbing BACKWARDS past the control that revealed them.
- *
- * Only ever moves nodes when the order actually differs. Opening or closing
- * the list does not change it — that is `hidden`, not position — and moving a
- * node that currently has focus drops the focus to the body, which would take
- * the focus off the toggle on the very tap that used it.
+ * The markup cannot ship this order, because which card is the recommendation is not known until a device has been
+ * probed. Reordering the DOM rather than setting `order` keeps Tab and the screen reader walking what is on screen.
+ * Nodes move only when the order actually differs, so focus is not dropped on a re-render that changes nothing.
  */
 function layoutStartPaths(
   paths: HTMLElement,
   best: CaptureControlId,
   altControls: readonly CaptureControlId[],
-  toggle: HTMLElement | null,
 ): void {
   const wanted = [
     document.getElementById(best),
-    toggle,
     ...altControls.map(id => document.getElementById(id)),
+    document.getElementById('start-splat-card'),
+    document.getElementById('start-splat-note'),
     document.getElementById('start-editor-card'),
   ].filter((el): el is HTMLElement => el !== null)
 
@@ -3782,21 +4008,9 @@ function mountCaptureIntent(): void {
       const subject = chip.dataset.subject as CaptureSubject | undefined
       if (!subject || subject === captureSubject) return
       captureSubject = subject
-      // The list was opened about the previous subject; leaving it open would
-      // show a set of methods answering a question that has changed.
-      altsExpanded = false
       renderCaptureChoice()
     })
   }
-
-  // The disclosure. A real <button>, so Enter and Space work and it takes a
-  // Tab stop without anything here adding one — and `renderCaptureChoice()`
-  // only flips `hidden` on other elements, so the focus stays where the
-  // person put it and the next Tab walks into what they just revealed.
-  document.getElementById('start-alt-toggle')?.addEventListener('click', () => {
-    altsExpanded = !altsExpanded
-    renderCaptureChoice()
-  })
 
   renderCaptureChoice()
 }
@@ -4684,11 +4898,6 @@ function setCaptureBusy(busy: boolean): void {
   btn.setAttribute('aria-disabled', String(busy))
 }
 
-function clearAnalysisProgress(): void {
-  document.getElementById('progress-bar-fill')?.classList.remove('analyzing')
-  document.getElementById('progress-bar-wrap')?.classList.remove('visible')
-}
-
 function waitForTracking(provider: ARProvider, timeoutMs: number): Promise<boolean> {
   if (provider.isTracking()) return Promise.resolve(true)
   return new Promise((resolve) => {
@@ -4827,7 +5036,6 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
   const driftBadge   = overlay.querySelector<HTMLElement>('#quality-drift-badge')
   const lightBadge   = overlay.querySelector<HTMLElement>('#quality-light-badge')
   const reflBadge    = overlay.querySelector<HTMLElement>('#quality-refl-badge')
-  const missingText  = overlay.querySelector<HTMLElement>('#quality-missing')
   const motionHint   = overlay.querySelector<HTMLElement>('#quality-motion-hint')
 
   if (coverageFill) {
@@ -4835,7 +5043,12 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
     coverageFill.style.width = `${pct}%`
     coverageFill.style.background = pct >= 80 ? '#4ade80' : pct >= 50 ? '#ffa726' : '#ef7070'
   }
-  if (coverageText) coverageText.textContent = snap.coverageText
+  // What is still missing says more than the score's word, so it takes that word's place rather than a line of its own.
+  if (coverageText) {
+    const missing = snap.missingAreas > 0
+    coverageText.textContent = missing ? `${snap.missingAreas} area${snap.missingAreas === 1 ? '' : 's'} missing` : snap.coverageText
+    coverageText.style.color = missing ? 'rgba(255,180,0,0.9)' : 'rgba(255,255,255,0.6)'
+  }
 
   if (driftBadge) {
     driftBadge.style.display = snap.driftRisk !== 'low' ? 'flex' : 'none'
@@ -4867,10 +5080,6 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
   }
   if (lightBadge) lightBadge.style.display = snap.lowLight ? 'flex' : 'none'
   if (reflBadge)  reflBadge.style.display  = snap.reflectiveSurface ? 'flex' : 'none'
-  if (missingText) {
-    missingText.style.display = snap.missingAreas > 0 ? 'block' : 'none'
-    missingText.textContent = `${snap.missingAreas} area${snap.missingAreas === 1 ? '' : 's'} missing`
-  }
 
   overlay.style.display = 'flex'
 }
@@ -5367,7 +5576,7 @@ function showPermissionBanner(message: string, title = 'Permission Access Requir
  * including scripted ones, on a disabled <button>.
  *
  * Navigation-only controls (viewer-link, gimbal-link, panel-toggle,
- * finish-scan-btn/"Details") are deliberately left alone — they don't imply a
+ * finish-scan-btn/"Export", stop-scan-btn) are deliberately left alone — they don't imply a
  * running session and Export/History stay useful for whatever was captured
  * before the failure, if anything was.
  */

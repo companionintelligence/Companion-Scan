@@ -606,3 +606,22 @@ test('a tab that has not heard of a move re-keys none of the frames the renamer 
   assert.equal(reloaded.sessionId, server(27))
   assert.equal(reloaded.getCapture(frameRow.captureId)?.sessionId, server(27))
 }))
+
+// ── "Save and end scan": the next start does not carry the ended scan into the next walk ─────────────
+
+test('resumeLatestSession(endedAt) leaves a scan begun before the end alone, and still resumes a later one', async () => {
+  const walked = await openStore()
+  await walked.upsert(one('chair:0', detection('chair')), new Map())
+  const endedAt = Date.now()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+
+  const next = await openStore()
+  assert.equal(await next.resumeLatestSession(endedAt), 0, 'the ended scan is not resumed')
+  assert.notEqual(next.sessionId, walked.sessionId, 'the next walk is a new scan')
+  assert.equal((await next.allSessions()).some((s) => s.sessionId === walked.sessionId), true, 'and the ended one stays in the history')
+
+  await next.upsert(one('sofa:0', detection('sofa')), new Map())
+  const reopened = await openStore()
+  assert.equal(await reopened.resumeLatestSession(endedAt), 1, 'a walk begun after the end is resumed as before')
+  assert.equal(reopened.sessionId, next.sessionId)
+})

@@ -18,6 +18,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { startArScan } from './support/start-scan'
+import { openScanSheet } from './support/scan-sheet'
 
 /** Count RTCPeerConnection constructions and closes in the page. */
 async function instrumentPeerConnections(page: Page): Promise<void> {
@@ -62,8 +63,7 @@ async function recordSignalSockets(page: Page): Promise<void> {
 
 async function startBroadcasting(page: Page, room: string): Promise<void> {
   await startArScan(page, { url: `/?mock=xr8&world=${encodeURIComponent(room)}` })
-  await page.click('#panel-toggle')
-  await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
+  await openScanSheet(page, 'save')
   await page.click('#panel-stream-btn')
 }
 

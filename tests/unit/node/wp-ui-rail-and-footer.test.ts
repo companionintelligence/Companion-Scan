@@ -1,12 +1,13 @@
 /**
- * The scanner rail, the Details button and the side-panel footer icons (publish-readiness fix wave 4,
- * UI-2 to UI-5 and UI-7).
+ * The capture bar, the More sheet and the side-panel footer icons (publish-readiness fix wave 4,
+ * UI-2 to UI-5 and UI-7; the bar and sheet replaced the vertical rail and the Details button).
  *
- * The rail controls each carry one visible caption, and each accessible name contains that word. The
- * bottom button reads Details with the layers icon, and below 380 px the word is hidden. Each footer
- * action keeps its text and gains an icon from the icon set. Clear resets the live scan right after its
- * erase starts. panel.ts builds the footer at run time, so those checks read its source and run the
- * icon helper directly. The DOM itself is for a browser spec, which this package does not run.
+ * Objects, Tag, the shutter, More and Stop sit in one row on the capture screen. The other scanner
+ * actions are in the More sheet. Every control but the shutter carries one visible caption, and its
+ * accessible name contains that word. Each footer action keeps its text and gains an icon from the
+ * icon set. Clear resets the live scan right after its erase starts. panel.ts builds the footer at
+ * run time, so those checks read its source and run the icon helper directly. The DOM itself is for a
+ * browser spec, which this package does not run.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-ui-rail-and-footer.test.ts
  */
@@ -23,44 +24,69 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const html = read('index.html')
 const panel = read('src/ui/panel.ts')
 
-/** The scanner rail's markup, from its opening tag up to the side panel that follows it. */
+/** The capture bar's markup, from its opening tag up to the More sheet that follows it. */
+const bar = html.slice(html.indexOf('<div id="scan-bar"'), html.indexOf('<div id="scanner-action-rail"'))
+
+/** The More sheet's markup (it keeps the rail's id), up to the side panel that follows it. */
 const rail = html.slice(html.indexOf('<div id="scanner-action-rail"'), html.indexOf('<div id="side-panel">'))
 
-/** A rail control's opening tag, and everything inside it up to its closing tag. */
-function railControl(id: string): { open: string, inner: string } {
-  const found = rail.match(new RegExp('<(a|button)\\b([^>]*\\sid="' + id + '"[^>]*)>([\\s\\S]*?)</\\1>'))
-  assert.ok(found, '#' + id + ' is in the scanner rail')
+/** A control's opening tag in `markup`, and everything inside it up to its closing tag. */
+function controlIn(markup: string, where: string, id: string): { open: string, inner: string } {
+  const found = markup.match(new RegExp('<(a|button)\\b([^>]*\\sid="' + id + '"[^>]*)>([\\s\\S]*?)</\\1>'))
+  assert.ok(found, '#' + id + ' is in ' + where)
   return { open: found[2] ?? '', inner: found[3] ?? '' }
 }
+const railControl = (id: string) => controlIn(rail, 'the More sheet', id)
+const barControl = (id: string) => controlIn(bar, 'the capture bar', id)
 
-/** Every rail control, with the one-word caption it must show. */
+/** Every More-sheet control, with the one-word caption it must show. */
 const RAIL: Array<[id: string, caption: string]> = [
   ['xr-mode-link', 'Switch'],
   ['viewer-link', '3D'],
   ['gimbal-link', 'Gimbal'],
-  ['panel-toggle', 'Objects'],
   ['stream-btn', 'Stream'],
   ['auto-capture-btn', 'Auto'],
   ['person-capture-btn', 'Person'],
   ['history-btn', 'History'],
+  ['finish-scan-btn', 'Export'],
 ]
 
-test('every rail control has an aria-label and one visible caption', () => {
-  for (const [id, caption] of RAIL) {
-    const { open, inner } = railControl(id)
+/** Every captioned capture-bar control. The shutter is the one without a word. */
+const BAR: Array<[id: string, caption: string]> = [
+  ['panel-toggle', 'Objects'],
+  ['add-tag-btn', 'Tag'],
+  ['scan-more-btn', 'More'],
+  ['stop-scan-btn', 'Stop'],
+]
+
+const CAPTIONED = [
+  ...RAIL.map(([id, caption]) => ({ control: () => railControl(id), id, caption, captionClass: 'rail-caption' })),
+  ...BAR.map(([id, caption]) => ({ control: () => barControl(id), id, caption, captionClass: 'bar-caption' })),
+]
+
+test('every bar and sheet control has an aria-label and one visible caption', () => {
+  for (const { control, id, caption, captionClass } of CAPTIONED) {
+    const { open, inner } = control()
     assert.match(open, /\saria-label="[^"]+"/, '#' + id + ' keeps its aria-label')
-    const captions = inner.match(/<span class="rail-caption"[^>]*>[^<]*<\/span>/g) ?? []
+    const captions = inner.match(new RegExp('<span class="' + captionClass + '"[^>]*>[^<]*</span>', 'g')) ?? []
     assert.equal(captions.length, 1, '#' + id + ' has exactly one caption')
     assert.equal(captions[0]?.replace(/<[^>]+>/g, ''), caption, '#' + id + ' is captioned ' + caption)
     assert.doesNotMatch(captions[0] ?? '', /\shidden\b|display:\s*none/, 'the caption on #' + id + ' is not hidden')
   }
 })
 
-test('each rail control name contains its visible caption word (WCAG 2.5.3)', () => {
-  for (const [id, caption] of RAIL) {
-    const name = railControl(id).open.match(/\saria-label="([^"]+)"/)?.[1] ?? ''
+test('each bar and sheet control name contains its visible caption word (WCAG 2.5.3)', () => {
+  for (const { control, id, caption } of CAPTIONED) {
+    const name = control().open.match(/\saria-label="([^"]+)"/)?.[1] ?? ''
     assert.ok(name.includes(caption), '#' + id + ' is named "' + name + '", which has its caption ' + caption)
   }
+})
+
+test('Stop and the shutter are on the capture screen, not in the sheet or the drawer', () => {
+  assert.match(barControl('stop-scan-btn').open, /\saria-label="Stop and save the scan"/)
+  assert.match(barControl('capture-btn').open, /\saria-label="Capture"/)
+  assert.doesNotMatch(rail, /id="(stop-scan-btn|capture-btn)"/)
+  assert.doesNotMatch(html + panel, /panel-end-scan-btn/, 'the drawer End button is gone')
 })
 
 test('the rail names and tooltips keep their wording, with the caption words added', () => {
@@ -68,26 +94,38 @@ test('the rail names and tooltips keep their wording, with the caption words add
   assert.match(railControl('xr-mode-link').open, /aria-label="Switch AR runtime" title="Switch to WebXR scanner/)
   assert.match(railControl('viewer-link').open, /aria-label="Open 3D Viewer" title="Desktop 3D Viewer"/)
   assert.match(railControl('gimbal-link').open, /aria-label="Open Gimbal Control"/)
-  assert.match(railControl('panel-toggle').open, /aria-label="Objects: detections" data-count=""/)
+  assert.match(barControl('panel-toggle').open, /aria-label="Objects: detections" data-count=""/)
   assert.match(railControl('stream-btn').open, /aria-label="Stream: keyframes to server" title="Stream keyframes to server"/)
   assert.match(railControl('auto-capture-btn').open, /aria-label="Auto: auto-capture" title="Enable auto-capture"/)
   assert.match(railControl('person-capture-btn').open, /aria-label="Person: record a person" title="Record a person \(4D capture\)"/)
   assert.match(railControl('history-btn').open, /aria-label="History: session history"/)
+  assert.match(barControl('scan-more-btn').open, /aria-expanded="false" aria-controls="scanner-action-rail"/, 'More says what it opens')
 })
 
-test('the captions are styled once in the stylesheet, at 10 px on one line, inside 48 px controls', () => {
-  assert.doesNotMatch(rail, /rail-caption"[^>]*style=/, 'no caption carries its own inline style')
-  const caption = html.match(/#scanner-action-rail \.rail-caption \{([^}]*)\}/)
-  assert.ok(caption, 'the caption rule is in the stylesheet block')
-  assert.match(caption[1] ?? '', /font-size:\s*10px;/)
-  assert.match(caption[1] ?? '', /white-space:\s*nowrap;/, 'one line, no wrapping')
-  assert.match(caption[1] ?? '', /position:\s*absolute;/, 'placed absolutely, so the rail is not widened')
-  const controls = html.match(/#scanner-action-rail > button,\s*#scanner-action-rail > a \{([^}]*)\}/)
-  assert.ok(controls, 'the rail controls have their own rule')
-  assert.match(controls[1] ?? '', /width:\s*48px;/, 'a 48 px hit area across')
-  assert.match(controls[1] ?? '', /height:\s*48px;/, 'a 48 px hit area down')
-  const railRule = html.match(/#scanner-action-rail \{([^}]*)\}/)
-  assert.match(railRule[1] ?? '', /gap:\s*14px;/, 'the gap leaves room for a caption under each control')
+test('the captions are styled once, at 12 px on one line, inside controls a thumb can hit', () => {
+  assert.doesNotMatch(bar + rail, /-caption"[^>]*style=/, 'no caption carries its own inline style')
+  for (const selector of ['#scanner-action-rail \\.rail-caption', '#scan-bar \\.bar-caption']) {
+    const caption = html.match(new RegExp(selector + ' \\{([^}]*)\\}'))
+    assert.ok(caption, selector + ' has its rule in the stylesheet block')
+    assert.match(caption[1] ?? '', /font-size:\s*12px;/)
+    assert.match(caption[1] ?? '', /white-space:\s*nowrap;/, 'one line, no wrapping')
+  }
+  const sheetControls = html.match(/#scanner-action-rail > button,\s*#scanner-action-rail > a \{([^}]*)\}/)
+  assert.ok(sheetControls, 'the sheet controls have their own rule')
+  assert.equal(declaration(sheetControls[1] ?? '', 'height'), '68px')
+  const barControls = ruleBody('#scan-bar > :not(#capture-btn)')
+  assert.equal(declaration(barControls, 'height'), '60px')
+  const shutter = ruleBody('#capture-btn')
+  assert.equal(declaration(shutter, 'width'), '74px')
+  assert.equal(declaration(shutter, 'height'), '74px')
+})
+
+test('the More sheet is closed until asked for, and the bar keeps five columns', () => {
+  const sheet = ruleBody('#scanner-action-rail')
+  assert.equal(declaration(sheet, 'display'), 'none')
+  assert.match(html, /#scanner-action-rail\.open \{ display: grid; \}/)
+  assert.equal(declaration(ruleBody('#scan-bar'), 'grid-template-columns'), '1fr 1fr auto 1fr 1fr')
+  assert.doesNotMatch(html, /@media \(max-width: 380px\) \{[\s\S]{0,200}-caption/, 'narrow phones keep every word')
 })
 
 /** The declarations in the stylesheet rule whose selector is exactly `selector`. */
@@ -118,23 +156,11 @@ test('the Person control is the same glass circle as its rail siblings, and its 
   assert.match(rail, /<span id="person-capture-count"><\/span>/, 'the count hook is kept')
 })
 
-test('below 380 px the Details word is hidden, and the layers icon keeps the button name', () => {
-  const narrow = html.match(/@media \(max-width: 380px\) \{([\s\S]*?)\n      \}/)
-  assert.ok(narrow, 'the narrow-phone rules are in the stylesheet')
-  assert.match(narrow[1] ?? '', /\.finish-btn > span \{\s*display: none;\s*\}/, 'the visible word is hidden on narrow phones')
-  assert.doesNotMatch(narrow[1] ?? '', /\.finish-btn svg/, 'the layers icon is left as it is')
-  assert.match(html, /<button id="finish-scan-btn" class="finish-btn" aria-label="Scan details">/, 'the button keeps its scan-details name')
-})
-
-test('the Menu button is Details, with the layers icon and a scan-details name', () => {
-  const found = html.match(/<button id="finish-scan-btn"([^>]*)>([\s\S]*?)<\/button>/)
-  assert.ok(found, 'the finish button is in the markup')
-  const attrs = found[1] ?? ''
-  const inner = found[2] ?? ''
-  assert.match(attrs, /\saria-label="Scan details"/, 'the name says what the button opens')
-  assert.equal(inner.replace(/<[^>]+>/g, '').trim(), 'Details', 'the visible label is Details')
-  assert.ok(inner.includes(icon('layers', { size: '16px' })), 'the icon is the layers glyph from src/ui/icons.ts')
-  assert.doesNotMatch(html, /id="finish-scan-btn"[^>]*>Menu</, 'Menu is no longer the button text')
+test('Export in the sheet opens scan details, with its own icon rather than Objects\'', () => {
+  const { open, inner } = railControl('finish-scan-btn')
+  assert.match(open, /\saria-label="Export: scan details"/, 'the name says what the button opens')
+  assert.ok(inner.includes(icon('box', { size: '22px' })), 'the icon is the box glyph the footer uses for Export GLB')
+  assert.ok(barControl('panel-toggle').inner.includes(icon('layers', { size: '22px' })), 'Objects keeps the layers glyph')
 })
 
 test('each footer action keeps its text and gains an icon from the set', () => {

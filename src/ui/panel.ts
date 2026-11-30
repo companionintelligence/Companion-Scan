@@ -1,9 +1,13 @@
 /**
- * Side panel — full object manifest with 3D positions + export controls.
+ * The scan sheet: a bottom sheet over the camera with three tabs. Objects lists what this run found, Export holds the
+ * ways to save or share the scan, and Settings holds the AI engine and camera frames.
  * Supports:
- *   - Close button inside the panel header
+ *   - Close by the button, a tap on the camera above it, Escape, or a pull down on its header (./sheet-drag.ts)
  *   - Select / deselect individual detections (highlighted in AR overlay)
  *   - Inline edit of label, description and facts, and Delete (./detection-edit-form.ts)
+ *
+ * The footer is one element, built once. Each of its controls carries data-tab, and the sheet's CSS shows the ones
+ * for the open tab (index.html #side-panel); anything added without one belongs to Settings.
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { InferMode } from '../inference/router'
@@ -13,8 +17,11 @@ import { previousRunPanelNote } from './previous-run'
 import { categoryColor, categoryTextColor } from './category-color.ts'
 import { buildDetectionEditForm, type DetectionFactsText } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
+import { dragSheetToClose } from './sheet-drag.ts'
 
-function fmtCoord(v: number): string { return v.toFixed(2) }
+export type PanelTab = 'objects' | 'save' | 'settings'
+
+const PANEL_TABS: ReadonlyArray<readonly [PanelTab, string]> = [['objects', 'Objects'], ['save', 'Export'], ['settings', 'Settings']]
 
 /**
  * What the Export button should say when the export settles.
@@ -61,6 +68,7 @@ export class SidePanel {
   private footer: HTMLElement
   private toggle: HTMLButtonElement
   private isOpen = false
+  private readonly _tabs = new Map<PanelTab, HTMLButtonElement>()
   /** Set on a read-only page by setReadOnly(). Clear then erases and resets nothing (MAIN10-5). */
   private readOnly = false
   private _streamBtn: HTMLButtonElement | null = null
@@ -128,37 +136,54 @@ export class SidePanel {
   }
 
   mount(): void {
-    // ── Panel header (title + close button) ───────────────────────────────
+    // ── Panel header (grab handle, tabs, close button) ────────────────────
     const panelHeader = document.createElement('div')
     panelHeader.id = 'panel-header'
-    panelHeader.style.cssText = `
-      display:flex;align-items:center;justify-content:space-between;
-      padding:16px 14px 10px;border-bottom:1px solid rgba(255,255,255,0.08);
-      flex-shrink:0;
-    `
-    panelHeader.innerHTML = `
-      <div style="min-width:0;">
-        <div style="color:#fff;font-size:15px;font-weight:800;">Review & Export</div>
-        <div id="scan-flow-steps" style="color:rgba(255,255,255,0.6);font-size:10px;letter-spacing:0.06em;text-transform:uppercase;margin-top:3px;">
-          Scan · Review · Edit · Export
-        </div>
-      </div>`
+    const grab = document.createElement('div')
+    grab.className = 'sheet-grab'
+    grab.setAttribute('aria-hidden', 'true')
+    const row = document.createElement('div')
+    row.className = 'sheet-head-row'
+    const tabs = document.createElement('div')
+    tabs.className = 'panel-tabs'
+    tabs.setAttribute('role', 'tablist')
+    for (const [tab, label] of PANEL_TABS) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.id = `panel-tab-${tab}`
+      button.className = 'panel-tab'
+      button.setAttribute('role', 'tab')
+      button.setAttribute('aria-controls', tab === 'objects' ? 'panel-content' : 'panel-footer')
+      button.textContent = label
+      button.addEventListener('click', () => this.showTab(tab))
+      tabs.appendChild(button)
+      this._tabs.set(tab, button)
+    }
     const closeBtn = document.createElement('button')
+    closeBtn.type = 'button'
     closeBtn.setAttribute('aria-label', 'Close panel')
     closeBtn.className = 'ci-icon-btn ci-icon-btn--sm'
     closeBtn.textContent = '✕'
     closeBtn.addEventListener('click', () => this.setOpen(false))
-    panelHeader.appendChild(closeBtn)
+    row.append(tabs, closeBtn)
+    panelHeader.append(grab, row)
     this.panel.insertBefore(panelHeader, this.content)
+    this.showTab('objects')
+    dragSheetToClose(panelHeader, this.panel, () => this.setOpen(false))
+    document.getElementById('panel-backdrop')?.addEventListener('click', () => this.setOpen(false))
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.isOpen && !this._editing) this.setOpen(false)
+    })
 
     // ── Toggle button (outside panel) ──────────────────────────────────────
-    this.toggle.addEventListener('click', () => this.setOpen(!this.isOpen))
+    this.toggle.addEventListener('click', () => this.setOpen(!this.isOpen, 'objects'))
 
     // ── Footer buttons ─────────────────────────────────────────────────────
     // Says why the export actions are unavailable. _setActionsEnabled() shows it
     // only while they are disabled, and points each disabled control at it.
     const exportHint = document.createElement('p')
     exportHint.id = 'panel-export-hint'
+    exportHint.dataset['tab'] = 'save'
     exportHint.hidden = true
     exportHint.textContent = '• Export unlocks after you scan an object'
     exportHint.style.cssText = 'margin:0;font-size:12px;line-height:1.5;color:rgba(255,255,255,0.6);'
@@ -169,6 +194,7 @@ export class SidePanel {
     const exportBtn = document.createElement('button')
     exportBtn.className = 'panel-btn-primary'
     exportBtn.id = 'panel-export-glb-btn'
+    exportBtn.dataset['tab'] = 'save'
     exportBtn.innerHTML = exportGlbLabel
     exportBtn.addEventListener('click', async () => {
       exportBtn.disabled = true
@@ -194,6 +220,7 @@ export class SidePanel {
       const summaryBtn = document.createElement('button')
       summaryBtn.className = 'panel-btn-ghost'
       summaryBtn.id = 'panel-export-summary-btn'
+      summaryBtn.dataset['tab'] = 'save'
       summaryBtn.innerHTML = iconLabel('text-lines', 'Export Summary', { size: '15px' })
       summaryBtn.addEventListener('click', this.onSummary)
       this.footer.appendChild(summaryBtn)
@@ -201,6 +228,7 @@ export class SidePanel {
 
     if (this.onProcess) {
       const processWrap = document.createElement('div')
+      processWrap.dataset['tab'] = 'save'
       processWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;'
       const label = document.createElement('div')
       label.style.cssText = 'color:rgba(255,255,255,0.6);font-size:10px;text-transform:uppercase;letter-spacing:0.08em;padding:4px 0 2px;'
@@ -225,6 +253,7 @@ export class SidePanel {
     const clearBtn = document.createElement('button')
     clearBtn.className = 'panel-btn-ghost panel-btn-danger'
     clearBtn.id = 'panel-clear-session-btn'
+    clearBtn.dataset['tab'] = 'save'
     clearBtn.innerHTML = iconLabel('trash', 'Clear session', { size: '15px' })
     // Clear deletes this session's detections and every captured frame from
     // IndexedDB, so its confirm names what goes and what stays. The history
@@ -256,25 +285,28 @@ export class SidePanel {
         // The stored copy may still be on the phone, so the line says the erase did not finish.
         const note = document.createElement('p')
         note.dataset['clearError'] = ''
+        note.dataset['tab'] = 'save'
         note.setAttribute('role', 'alert')
         note.style.cssText = 'margin:0;font-size:12px;line-height:1.5;color:#ffb7b7;'
         note.textContent = 'Could not erase this scan from this phone. Try again.'
         clearBtn.after(note)
       }
     })
-    this.footer.appendChild(clearBtn)
-
     const streamBtn = document.createElement('button')
     streamBtn.className = 'panel-btn-ghost'
     streamBtn.id = 'panel-stream-btn'
+    streamBtn.dataset['tab'] = 'save'
     streamBtn.innerHTML = iconLabel('broadcast', 'Start Live Stream', { size: '15px' })
     this._streamBtn = streamBtn
     this.footer.appendChild(streamBtn)
+    // Last in the Export tab, away from the buttons that save.
+    this.footer.appendChild(clearBtn)
 
     // ── AI Engine settings ─────────────────────────────────────────────────
     if (this.onInferMode) {
       const aiWrap = document.createElement('div')
-      aiWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06);'
+      aiWrap.dataset['tab'] = 'settings'
+      aiWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;'
 
       const aiLabel = document.createElement('div')
       aiLabel.style.cssText = 'color:rgba(255,255,255,0.6);font-size:10px;text-transform:uppercase;letter-spacing:0.08em;padding:4px 0 2px;'
@@ -380,7 +412,15 @@ export class SidePanel {
     el.classList.toggle('is-scrollable', el.scrollHeight - el.clientHeight > 1)
   }
 
-  setOpen(open: boolean): void {
+  /** Show one tab of the sheet. */
+  showTab(tab: PanelTab): void {
+    this.panel.dataset['tab'] = tab
+    for (const [name, button] of this._tabs) button.setAttribute('aria-selected', String(name === tab))
+    this._markScrollable(tab === 'objects' ? this.content : this.footer)
+  }
+
+  setOpen(open: boolean, tab?: PanelTab): void {
+    if (tab) this.showTab(tab)
     this.isOpen = open
     this.panel.classList.toggle('open', open)
     // The help button sits in the panel's top corner; while the panel is open that corner belongs to the panel.
@@ -511,6 +551,9 @@ export class SidePanel {
   }
 
   private render(dets: Map<string, StoredDetection>, selected: Set<string>): void {
+    const objectsTab = this._tabs.get('objects')
+    if (objectsTab) objectsTab.textContent = dets.size > 0 ? `Objects ${dets.size}` : 'Objects'
+
     // A draft belongs to one stored session and one object. A load or a new
     // session must not carry it over, and an object that has gone (cleared,
     // deleted, merged away) has nothing left to save to.
@@ -528,7 +571,7 @@ export class SidePanel {
         <div style="padding:24px 16px;text-align:center;">
           <div style="margin-bottom:10px;opacity:0.3;">${icon('pin', { size: '32px' })}</div>
           <p style="color:rgba(255,255,255,0.6);font-size:13px;line-height:1.5;">
-            No objects yet.<br>Tap the capture button to scan.
+            No objects yet.<br>Walk slowly, or tap the shutter.
           </p>${earlier > 0 ? `
           <p data-previous-run-note style="color:rgba(255,255,255,0.6);font-size:12px;line-height:1.5;">
             ${previousRunPanelNote(earlier)}
@@ -547,16 +590,6 @@ export class SidePanel {
       ? { start: focused.selectionStart, end: focused.selectionEnd }
       : null
     this.content.innerHTML = ''
-
-    const selCount = selected.size
-    const header = document.createElement('div')
-    header.style.cssText = 'padding:10px 14px 6px;display:flex;align-items:baseline;justify-content:space-between;'
-    header.innerHTML = `
-      <span style="color:rgba(255,255,255,0.5);font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">
-        ${count} Object${count === 1 ? '' : 's'}${selCount > 0 ? ` · ${selCount} sel.` : ''}
-      </span>
-      <span style="color:rgba(255,255,255,0.6);font-size:10px;">X · Y · Z</span>`
-    this.content.appendChild(header)
 
     for (const [key, det] of sorted) {
       this.content.appendChild(this._buildCard(key, det, selected.has(key)))
@@ -581,12 +614,11 @@ export class SidePanel {
   private _buildCard(key: string, det: StoredDetection, isSelected: boolean): HTMLElement {
     const color = categoryColor(det.label)
     const conf = Math.round(det.confidence * 100)
-    const p = det.worldPos
 
     const card = document.createElement('div')
     card.dataset['key'] = key
     card.style.cssText = `
-      display:grid;grid-template-columns:auto 1fr auto;
+      display:grid;grid-template-columns:auto 1fr auto;cursor:pointer;
       gap:10px;padding:12px 14px;
       border-bottom:1px solid rgba(255,255,255,0.06);
       align-items:start;
@@ -600,9 +632,19 @@ export class SidePanel {
       if (!isSelected) card.style.background = ''
     })
 
-    // Thumbnail / colour swatch — tap to select/deselect
-    const imgWrap = document.createElement('div')
-    imgWrap.style.cssText = 'width:44px;height:44px;border-radius:8px;overflow:hidden;flex-shrink:0;cursor:pointer;'
+    // A tap anywhere on the card that is not a control shows the object on the camera view.
+    card.addEventListener('click', (event) => {
+      const target = (event as Event).target as Element | null
+      if (target?.closest?.('button, input, textarea, select, label, a')) return
+      this.store.toggleSelect(key)
+    })
+
+    // Thumbnail / colour swatch — the same toggle, for the keyboard and screen readers
+    const imgWrap = document.createElement('button')
+    imgWrap.type = 'button'
+    imgWrap.setAttribute('aria-label', `${isSelected ? 'Deselect' : 'Select'} ${det.label}`)
+    imgWrap.setAttribute('aria-pressed', String(isSelected))
+    imgWrap.style.cssText = 'width:52px;height:52px;border-radius:10px;overflow:hidden;flex-shrink:0;cursor:pointer;padding:0;border:0;background:transparent;'
     if (det.thumbnailDataUrl) {
       const img = document.createElement('img')
       img.src = det.thumbnailDataUrl
@@ -634,14 +676,14 @@ export class SidePanel {
     confEl.textContent = detectionSourceNote(det) ?? `${conf}%`
 
     const editBtn = document.createElement('button')
+    editBtn.type = 'button'
     editBtn.textContent = '✏'
     editBtn.title = 'Edit label & description'
     editBtn.setAttribute('aria-label', `Edit ${det.label}`)
     editBtn.className = 'ci-icon-btn ci-icon-btn--sm'
-    editBtn.style.marginLeft = 'auto'
     editBtn.dataset['focusId'] = `${key}:edit`
 
-    row1.append(dot, labelEl, confEl, editBtn)
+    row1.append(dot, labelEl, confEl)
 
     const desc = document.createElement('p')
     desc.style.cssText = 'color:rgba(255,255,255,0.5);font-size:12px;line-height:1.4;margin:0 0 5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;'
@@ -653,22 +695,6 @@ export class SidePanel {
     factsEl.className = 'detection-facts'
     factsEl.style.cssText = 'color:rgba(255,255,255,0.68);font-size:11px;line-height:1.4;margin:0 0 5px;'
     factsEl.textContent = factsText
-
-    const posBadge = document.createElement('div')
-    posBadge.style.cssText = `
-      display:inline-flex;gap:4px;
-      background:rgba(255,255,255,0.06);
-      border:1px solid rgba(255,255,255,0.1);
-      border-radius:6px;padding:3px 7px;
-      font-size:11px;font-family:monospace;color:rgba(255,255,255,0.55);
-    `
-    posBadge.innerHTML = `
-      <span style="color:#72ddd4;">${fmtCoord(p.x)}</span>
-      <span style="opacity:0.3;">·</span>
-      <span style="color:#81c784;">${fmtCoord(p.y)}</span>
-      <span style="opacity:0.3;">·</span>
-      <span style="color:#ffcc80;">${fmtCoord(p.z)}</span>
-    `
 
     // Inline edit form: the one the history drawer uses too (./detection-edit-form.ts).
     // A draft typed before a re-render reopens here, with what was typed.
@@ -725,38 +751,10 @@ export class SidePanel {
       if (show) labelInput.focus()
     })
 
-    if (factsText) info.append(row1, desc, factsEl, posBadge, editForm)
-    else info.append(row1, desc, posBadge, editForm)
+    if (factsText) info.append(row1, desc, factsEl, editForm)
+    else info.append(row1, desc, editForm)
 
-    // Confidence ring / select indicator on right
-    const ring = document.createElement('div')
-    ring.title = isSelected ? 'Deselect' : `${conf}% — tap to select`
-    ring.style.cssText = 'flex-shrink:0;padding-top:2px;cursor:pointer;'
-    const r = 12, stroke = 2.5, circ = 2 * Math.PI * (r - stroke / 2)
-
-    if (isSelected) {
-      ring.innerHTML = `
-        <svg width="${r * 2}" height="${r * 2}" viewBox="0 0 ${r * 2} ${r * 2}">
-          <circle cx="${r}" cy="${r}" r="${r - stroke / 2}" fill="#72ddd4" stroke="#72ddd4" stroke-width="${stroke}"/>
-          <text x="${r}" y="${r + 4}" text-anchor="middle" fill="#000" font-size="10" font-weight="bold">✓</text>
-        </svg>`
-    } else {
-      ring.innerHTML = `
-        <svg width="${r * 2}" height="${r * 2}" viewBox="0 0 ${r * 2} ${r * 2}">
-          <circle cx="${r}" cy="${r}" r="${r - stroke / 2}"
-            fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="${stroke}"/>
-          <circle cx="${r}" cy="${r}" r="${r - stroke / 2}"
-            fill="none" stroke="${color}" stroke-width="${stroke}"
-            stroke-dasharray="${circ}" stroke-dashoffset="${circ * (1 - conf / 100)}"
-            stroke-linecap="round" transform="rotate(-90 ${r} ${r})"/>
-        </svg>`
-    }
-    ring.addEventListener('click', (e) => {
-      e.stopPropagation()
-      this.store.toggleSelect(key)
-    })
-
-    card.append(imgWrap, info, ring)
+    card.append(imgWrap, info, editBtn)
     return card
   }
 }

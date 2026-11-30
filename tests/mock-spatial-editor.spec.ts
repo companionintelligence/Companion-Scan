@@ -165,6 +165,29 @@ test.describe('Spatial Editor v1', () => {
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
+  test('with no link, as the Mac app starts it, the editor opens the Place holding the newest scan', async ({ page }) => {
+    const state = await mockPlace(page, LINKS)
+    const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    const place = worldFixture(state, LINKS) as { scans: Array<Record<string, unknown>> }
+    const placeWorld = {
+      ...place,
+      worldId: 'world-project-proj-default',
+      shareSlug: 'project-proj-default',
+      projectId: 'proj-default',
+      scans: place.scans.map((scan) => ({ ...scan, projectId: 'proj-default', capturedAt: STAMP })),
+    }
+    // The scanner files unassigned walks in the Unassigned Place's world; `default` holds nothing.
+    await page.route(/\/project-locations(\?.*)?$/, (route) => json(route, [
+      { projectId: 'proj-default', name: 'Unassigned', lat: null, lng: null, address: null, scanCount: 1, capturedAt: STAMP },
+    ]))
+    await page.route(/\/worlds\/default(\?.*)?$/, (route) => json(route, { ...worldFixture(state, LINKS), scans: [] }))
+    await page.route(/\/worlds\/project-proj-default\/(share|jobs|comments|patches)(\?.*)?$/, (route) => json(route, []))
+    await page.route(/\/worlds\/project-proj-default(\?.*)?$/, (route) => json(route, placeWorld))
+
+    await page.goto('/viewer.html?mock=editor')
+    await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+  })
+
   test('the top bar names the product and shows scans, layers and job progress', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)

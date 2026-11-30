@@ -48,6 +48,9 @@ public final class SplatSolver: @unchecked Sendable {
     public let settings: SolveSettings
     /// For tests: train this many iterations instead of the recommendation for the frame count.
     public var iterationsOverride: Int?
+    /// The capture held exposure and white balance still. High quality then fits no per-frame gain: over a long run
+    /// the gains drift and shift the splat's colours (held-out PSNR 17.8 dB against 19.4 without, 74 frames).
+    public var exposureLocked = false
     /// For measuring quality: leave every Nth view out of training and log its PSNR and SSIM afterwards. 0, the
     /// default, trains on every view.
     public var evalHoldoutEvery = 0
@@ -119,7 +122,8 @@ public final class SplatSolver: @unchecked Sendable {
 
         let log = SolveLog(url: pending.root.appendingPathComponent("solve.log"))
         defer { log.close() }
-        log.write("=== solve of \(frameCount) frames, \(iterations) iterations, \(settings.gaussianCap) Gaussians at most, "
+        log.write("=== solve of \(frameCount) frames, \(settings.quality.rawValue) quality, \(iterations) iterations, "
+            + "\(settings.gaussianCap) Gaussians at most, "
             + "recovery copy: \(dataset != nil ? "saved" : "none") ===")
 
         var progress = SolveProgress(iterations: iterations)
@@ -149,9 +153,13 @@ public final class SplatSolver: @unchecked Sendable {
                     iterations: iterations,
                     strategy: CaptureTraining.AppPreset.strategy(iterations: iterations, cap: cap),
                     evalHoldoutEvery: evalHoldoutEvery,
-                    maxInitGaussians: CaptureTraining.AppPreset.initialGaussianCap(cap: cap),
+                    trainingViewCap: settings.trainingViewCap(frameCount: frameCount),
+                    maxInitGaussians: settings.initialGaussians,
+                    fineResample: settings.fineResample,
+                    finalResample: settings.finalResample,
                     outputPLY: store.url(id, "ply"),
                     thumbnailPNG: store.url(id, "png"),
+                    photometricGains: settings.quality == .high && exposureLocked ? nil : CaptureTraining.AppPreset.photometricGains,
                     onThermalThrottle: events.thermal,
                     onPreview: events.preview,
                     log: note

@@ -10,11 +10,12 @@
  * the split a shared helper prevents happening again.
  */
 import { expect, type Page } from '@playwright/test'
+import { AUTO_CAPTURE_KEY } from '../../src/shared/storage-keys'
 
 /**
  * Dismiss the Place picker that a Scan tap now opens.
  *
- * "Skip for now" is the proceed-without-a-Place path (the button formerly
+ * "Continue without a place" is the proceed-without-a-Place path (the button formerly
  * labelled "Cancel"); AR starts from there. Split out from startArScan for the
  * callers that cannot use the whole sequence — they navigate differently, or
  * assert something between the boot and the tap — so those still share this
@@ -53,13 +54,20 @@ export interface StartArScanOptions {
    * permission, a failing session — or that do their own best-effort wait.
    */
   waitForPoints?: boolean
+  /**
+   * Leave auto-capture on, as the app has it by default. Off unless asked, so a spec decides which photos are taken;
+   * with it on, photos are not uploaded until the scan is stopped.
+   */
+  autoCapture?: boolean
 }
 
 /**
  * Boot the mock AR runtime and drive it to a live, point-accumulating scan.
  */
 export async function startArScan(page: Page, options: StartArScanOptions = {}): Promise<void> {
-  const { url = '/?mock=xr8', confirmLowQuality, waitForPoints = true } = options
+  const { url = '/?mock=xr8', confirmLowQuality, waitForPoints = true, autoCapture = false } = options
+
+  if (!autoCapture) await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
 
   if (confirmLowQuality !== undefined) {
     page.on('dialog', (dialog) => {

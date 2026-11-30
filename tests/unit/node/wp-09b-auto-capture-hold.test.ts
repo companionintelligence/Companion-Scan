@@ -83,6 +83,67 @@ test('a page that gives no hold is never held: the first tick captures, as it al
   auto.disable()
 })
 
+test('a slow walk adds up: the next capture is 0.35 m from the last one, however many ticks that takes', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { provider, walkTo } = walker()
+  const taken: number[] = []
+  let x = 0
+  const auto = new AutoCapture(provider, async () => { taken.push(x) }, { minIntervalMs: 0, pollIntervalMs: POLL_MS })
+  auto.enable()
+  // 0.1 m a tick is a slow walk: no single tick moves far enough, the walk does.
+  for (let i = 0; i <= 9; i++) {
+    x = i / 10
+    walkTo(x)
+    t.mock.timers.tick(POLL_MS)
+    await flush()
+  }
+  assert.deepEqual(taken, [0, 0.4, 0.8])
+  auto.disable()
+})
+
+test('turning on the spot captures once the view has turned 35 degrees from the last capture', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let yaw = 0
+  const provider = {
+    isTracking: () => true,
+    getPose: () => ({
+      position: { x: 0, y: 1.5, z: 0 },
+      rotation: { x: 0, y: Math.sin((yaw * Math.PI) / 360), z: 0, w: Math.cos((yaw * Math.PI) / 360) },
+    }),
+  } as unknown as ARProvider
+  const taken: number[] = []
+  const auto = new AutoCapture(provider, async () => { taken.push(yaw) }, { minIntervalMs: 0, pollIntervalMs: POLL_MS })
+  auto.enable()
+  for (yaw = 0; yaw <= 90; yaw += 10) {
+    t.mock.timers.tick(POLL_MS)
+    await flush()
+  }
+  assert.deepEqual(taken, [0, 40, 80])
+  auto.disable()
+})
+
+test('while the page has too many photos waiting, a tick takes none, and takes up again once it has room', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { provider, walkTo } = walker()
+  let full = true
+  let asked = 0
+  const auto = new AutoCapture(provider, async () => { asked++ }, { minIntervalMs: 0, pollIntervalMs: POLL_MS })
+  auto.busy = () => full
+  auto.enable()
+  for (let i = 1; i <= 3; i++) {
+    walkTo(i)
+    t.mock.timers.tick(POLL_MS)
+    await flush()
+  }
+  assert.equal(asked, 0)
+  assert.equal(auto.captureCount, 0)
+  full = false
+  t.mock.timers.tick(POLL_MS)
+  await flush()
+  assert.equal(asked, 1)
+  auto.disable()
+})
+
 test('the hold is read at each tick, so it can come and go while auto-capture stays on', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const { provider, walkTo } = walker()

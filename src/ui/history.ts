@@ -7,11 +7,12 @@
  * edited, and be deleted.
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
-import { icon } from './icons'
+import { iconLabel } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
 import { categoryColor } from './category-color.ts'
 import { buildDetectionEditForm } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
+import { dragSheetToClose } from './sheet-drag.ts'
 
 /** Delete's title on a read-only page (MAIN10-5). The delete is refused there, so the control says where to do it. */
 const READ_ONLY_DELETE_TITLE = 'The scan is open in another tab, so sessions can be deleted only from there.'
@@ -48,6 +49,9 @@ export class SessionHistory {
     // line a tap on it reached no handler and was lost without a word.
     this.trigger.disabled = false
     document.getElementById('history-close')?.addEventListener('click', () => this.close())
+    const header = document.getElementById('history-header')
+    const panel = document.getElementById('history-panel')
+    if (header && panel) dragSheetToClose(header, panel, () => this.close())
 
     // Close on backdrop tap
     this.drawer.addEventListener('click', (e) => {
@@ -152,11 +156,11 @@ export class SessionHistory {
     const what = `${s.count} object${s.count === 1 ? '' : 's'}`
 
     const loadBtn = document.createElement('button')
-    loadBtn.textContent = '↩'
+    loadBtn.textContent = 'Load'
     // Not "into view": the objects an earlier run saved are not drawn in this run's view (see _buildDetectionRow).
     loadBtn.title = 'Open this session'
     loadBtn.setAttribute('aria-label', `Load session from ${dateStr}, ${what}`)
-    loadBtn.className = 'ci-icon-btn ci-icon-btn--sm'
+    loadBtn.className = 'ci-inline-btn ci-inline-btn--primary history-action'
     loadBtn.addEventListener('click', async (e) => {
       e.stopPropagation()
       loadBtn.style.opacity = '0.5'
@@ -190,11 +194,10 @@ export class SessionHistory {
     })
 
     const delBtn = document.createElement('button')
-    delBtn.innerHTML = icon('trash', { size: '15px' })
+    delBtn.innerHTML = iconLabel('trash', 'Delete', { size: '14px' })
     delBtn.title = 'Delete session'
     delBtn.setAttribute('aria-label', `Delete session from ${dateStr}, ${what}`)
-    delBtn.className = 'ci-icon-btn ci-icon-btn--sm'
-    delBtn.style.color = '#ffb7b7'
+    delBtn.className = 'ci-inline-btn ci-inline-btn--danger history-action'
     if (this.readOnly) {
       delBtn.disabled = true
       delBtn.title = READ_ONLY_DELETE_TITLE

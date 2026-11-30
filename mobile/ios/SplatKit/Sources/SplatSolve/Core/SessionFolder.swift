@@ -94,6 +94,8 @@ public enum SessionFolder {
         var cy: Double?
         /// The runtime's scale mode, as the scanner stamps it (src/world/scale-mode.ts).
         var scaleMode: String?
+        /// The camera's exposure was locked for this frame, as the iOS app reports it.
+        var exposureLocked = false
     }
 
     /// Camera-to-world, OpenGL camera axes (x right, y up, looking down -z).
@@ -123,6 +125,8 @@ public enum SessionFolder {
         /// Used frames with fx and fy of their own, and ones whose focal length came from the field of view.
         public var reportedLens = 0
         public var fovLens = 0
+        /// Used frames taken with the exposure locked.
+        public var lockedExposure = 0
         public var sourceWidth = 0
         public var sourceHeight = 0
         public var width = 0
@@ -199,6 +203,7 @@ public enum SessionFolder {
             record.cy = positive(intrinsics["cy"])
         }
         record.scaleMode = object["scaleMode"] as? String
+        record.exposureLocked = (object["exposure"] as? [String: Any])?["locked"] as? Bool ?? false
         return record
     }
 
@@ -330,6 +335,7 @@ public enum SessionFolder {
         frames = picked.map { frames[$0] }
         report.used = frames.count
         report.reportedLens = frames.filter(\.lens.reported).count
+        report.lockedExposure = frames.filter(\.record.exposureLocked).count
         report.fovLens = frames.count - report.reportedLens
         report.arbitraryScale = frames.contains { isArbitraryScale($0.record.scaleMode) }
         return (frames, report)
