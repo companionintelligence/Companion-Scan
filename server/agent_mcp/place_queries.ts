@@ -14,7 +14,8 @@
  * (server/thing_match.ts): moved when two sightings are at least THING_MOVED_MIN_M apart; gone when a later scan's walk
  * passed within THING_COVERAGE_RADIUS_M of where it stood and did not see it; new when an earlier scan's walk passed that
  * close and did not see it. A Thing's stored `changeKind` says only what the last matching run did, so it is not used
- * for a question about a date, and nothing sets `removed` yet.
+ * for a question about a date, and nothing sets `removed` yet. A placed scan the stored Things do not hold yet (placed
+ * after the Understand step last ran) is left out until the step runs again, and the answer names it.
  */
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { AreaKind, PlaceArea, ThingObservation, Vec3 } from '../../src/world/types.ts'
@@ -239,6 +240,10 @@ function walkedNear(walk: ReadonlyArray<{ x: number; z: number }>, at: Vec3): bo
 /**
  * What changed in the Place frame from `since` on: objects that moved, went missing or appeared, judged from the
  * sightings of the placed scans made before it and from it on.
+ *
+ * `notMatched` are placed scans whose sightings `things` does not hold yet (`PlaceObjects.scansNotMatched`): placed
+ * after the Understand step last matched the stored Things. They are left out, on both sides of the date, until the step
+ * runs again: in a comparison, a walk whose sightings are missing has passed every object near it without seeing it.
  */
 export function changesSince(
   things: readonly PlaceThing[],
@@ -246,25 +251,42 @@ export function changesSince(
   since: number,
   index: PlaceIndex,
   placementOf: (sighting: ThingObservation) => ReturnType<typeof placementBasis>,
+  notMatched: readonly string[] = [],
 ): ChangesSince {
   const notes: string[] = []
+  const waiting = new Set(notMatched)
   const placed = scans.filter((input) => scanTakesPartInThingMatching(input.scan))
     .filter((input) => Number.isFinite(timeOf(input.scan.capturedAt)))
     .sort((a, b) => timeOf(a.scan.capturedAt) - timeOf(b.scan.capturedAt))
   const before = placed.filter((input) => timeOf(input.scan.capturedAt) < since)
   const after = placed.filter((input) => timeOf(input.scan.capturedAt) >= since)
   const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: input.scan.name || input.scan.filename, capturedAt: input.scan.capturedAt ?? null })
+  // Every placed scan on each side is listed, and only the matched ones are compared.
   const result: ChangesSince = { since: new Date(since).toISOString(), scansSince: after.map(scanRef), scansBefore: before.length, changes: [], notes }
-  if (after.length === 0) {
-    notes.push('No scan placed in this Place was made since then, so there is nothing to compare.')
+  const matched = (input: ScanInput) => !waiting.has(input.scan.scanId)
+  const leftOut = placed.filter((input) => !matched(input))
+  if (leftOut.length > 0) {
+    const names = leftOut.map((input) => `"${input.scan.name || input.scan.filename}"`).join(', ')
+    notes.push(leftOut.length === 1
+      ? `${names} is left out until the Spatial Editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
+      : `${names} are left out until the Spatial Editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)
+  }
+  const comparedBefore = before.filter(matched)
+  const comparedAfter = after.filter(matched)
+  if (comparedAfter.length === 0) {
+    notes.push(after.length > 0
+      ? 'No scan placed in this Place since then has been matched yet, so there is nothing to compare.'
+      : 'No scan placed in this Place was made since then, so there is nothing to compare.')
     return result
   }
-  if (before.length === 0) {
-    notes.push('No scan placed in this Place was made before then, so there is nothing to compare the later scans with.')
+  if (comparedBefore.length === 0) {
+    notes.push(before.length > 0
+      ? 'No scan placed in this Place before then has been matched yet, so there is nothing to compare the later scans with.'
+      : 'No scan placed in this Place was made before then, so there is nothing to compare the later scans with.')
     return result
   }
-  const walksBefore = before.map((input) => ({ input, walk: walkInPlace(input) }))
-  const walksAfter = after.map((input) => ({ input, walk: walkInPlace(input) }))
+  const walksBefore = comparedBefore.map((input) => ({ input, walk: walkInPlace(input) }))
+  const walksAfter = comparedAfter.map((input) => ({ input, walk: walkInPlace(input) }))
   let firstSeenUnwalked = 0
   for (const thing of things) {
     const o = thing.object

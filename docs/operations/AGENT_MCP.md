@@ -9,7 +9,7 @@ agent's model provider. Read [What an agent's model can see](#what-an-agents-mod
 
 | | |
 | --- | --- |
-| Endpoint | `POST /api/mcp`, MCP Streamable HTTP, stateless, JSON answers (`server/agent_mcp/mcp_server.ts`) |
+| Endpoint | `POST /api/mcp`, MCP Streamable HTTP, stateless, JSON answers (`server/agent_mcp/mcp_server.ts`). A GET or DELETE is answered 405: there is no stream to open and no session to end, and a client that asks for a stream stops asking (`tests/unit/server/agent_mcp_server.test.ts`) |
 | Key | A Place's **agent key** (made for one agent; it expires, and the owner can revoke it) or its **viewer** token (the view-only share link's `token=`), as `Authorization: Bearer <key>`. Several Places: their keys comma-separated in one header. See [Keys](#keys). |
 | Setup page | `/agents.html`, from the editor's **Share > Connect an AI agent** (`src/agents/`) |
 | Same shape as | The Companion Hub and Companion Memory MCP servers in CI-Agent-Sync's `.agent-configs/mcp/registry.yaml`: a `url` ending in `/api/mcp` and a Bearer header |
@@ -98,7 +98,7 @@ allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
 | `inventory` | Object facts by Area: category, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label and Area ("How many chairs are in the living room?"). |
-| `get_3d_model` | Paths of the whole-Place glTF export (when one was made) and each scan's GLB, fetched with the same key. |
+| `get_3d_model` | Paths of the whole-Place glTF export (when one was made) and each scan's GLB, both routes of the Place's world (`/worlds/<place>/export.glb` and `/worlds/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off (`tests/unit/server/agent_mcp_routes.test.ts`). One key per request there: a header that lists several Places' keys is not taken. |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
 
 Every id a tool takes is one another tool returns: `place` from `list_places`, `scan`, `frame` and `area` from
@@ -149,8 +149,9 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
 - **Objects** are Things: the world's stored Things for scans placed in the Place, else `runThingCorrespondence` run in
   memory and never written. A scan not placed in the Place is matched on its own, so two such scans of one room count its
   objects twice, and the answer says so. A sighting placed by guess (`placement: 'fallback'`) is counted apart, and
-  people and hands are left out. A placed scan added since the stored Things were last matched is named in the notes,
-  since its objects are not counted until they are.
+  people and hands are left out, after the Understand step too, though its stored Things keep them: a stored Thing seen
+  only by guess is no object, and one also seen measured is where it was measured. A placed scan added since the stored
+  Things were last matched is named in the notes, since its objects are not counted until they are.
 - **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
   scan and GLB node, so they are the same on every request; the matcher's own are random.
 - **Where an object is** is where it was last seen: the newest sighting's position, which is also the figure's evidence.
@@ -159,7 +160,8 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
 - **Floor area**, per scan, from the best source it has: the floor-plan job's plan, then the runtime's floor planes, then
   the floor the walk saw (grid cells near the path, near objects placed by depth, and along the line of sight to them).
   The last is a rough, low-confidence figure, usually under the true area, and says so. Scans are added up only when all
-  are placed in the Place and none is a footprint; otherwise the largest is given.
+  are placed in the Place and none is a footprint; otherwise the largest is given, and the notes say which of the two
+  held.
 - **Colours** of objects are the vision model's; the frame palette is k-means over 16 sampled frames, each brightened
   first so a dim room does not read as brown and black.
 - **Areas** are the Place's own hierarchy, as people set it up (`Project.areas`, or the floors and rooms of an older
@@ -173,7 +175,10 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   seeing it, and *new* when an earlier walk passed that close without seeing it; both are low-confidence guesses, since
   the vision model misses things. An object first seen where no earlier walk went is not called new, and the answer
   counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
-  `changeKind` says only what the last matching run did, so it is not used for a question about a date.
+  `changeKind` says only what the last matching run did, so it is not used for a question about a date. A placed scan
+  added since the Understand step last ran is left out of the comparison until the step runs again, and the notes name
+  it: none of its sightings is in a stored Thing yet, so its walk would seem to have passed every object without seeing
+  it (`tests/unit/server/agent_mcp_server.test.ts`).
 
 ## What an agent's model can see
 
@@ -191,7 +196,10 @@ never a position on the Earth.
 
 **Never copied into an answer:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
 this server's address or host name, GPS positions and the georeference, member tokens and member records (only the expiry
-of the agent's own key), comments and edit notes, and scans filed under another Place.
+of the agent's own key), comments and edit notes, and scans filed under another Place. A world that is no Place's (the
+default world) answers only for scans filed under none, whatever its file lists: a default world built by an older
+build while every stored scan was filed under a Place can list some of them, and keeps them, since nothing migrates it
+(`tests/unit/server/agent_mcp_routes.test.ts`).
 
 Every answer then goes through the scan assist redaction (`server/assist/assist_redaction.ts`): every street address the
 server stores for a Place or its scans, the presented keys and every member token of the worlds read are removed wherever

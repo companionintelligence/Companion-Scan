@@ -51,6 +51,15 @@ before(async () => {
   await fs.writeFile(path.join(worldsDir, 'project-p1.json'), JSON.stringify(placeWorld))
   await fs.writeFile(path.join(scansDir, 'scan-mine.json'), JSON.stringify({ projectId: 'p1', detections: [] }))
   await fs.writeFile(path.join(scansDir, 'scan-moved.json'), JSON.stringify({ projectId: 'p2', detections: [] }))
+  // A world that is no Place's (the default world), whose file lists a scan filed under a Place, as an older build saved
+  // it when it built the world while every stored scan was filed under a Place (F2), beside one filed under none.
+  await fs.writeFile(path.join(worldsDir, 'default.json'), JSON.stringify(worldFile('default', 'Default World Scan', ['scan-borrowed', 'scan-unfiled'], '2026-11-27T02:00:00.000Z')))
+  await fs.writeFile(path.join(scansDir, 'scan-borrowed.json'), JSON.stringify({ projectId: 'p1', detections: [{ label: 'sofa', confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 2 }, placement: 'depth' }] }))
+  await fs.writeFile(path.join(scansDir, 'scan-borrowed.glb'), Buffer.alloc(1024))
+  await fs.mkdir(path.join(sessionsDir, 'sess-scan-borrowed'), { recursive: true })
+  await solidJpeg(path.join(sessionsDir, 'sess-scan-borrowed', 'kf-00000.jpg'), [245, 244, 240])
+  await fs.writeFile(path.join(scansDir, 'scan-unfiled.json'), JSON.stringify({ detections: [] }))
+  await fs.writeFile(path.join(scansDir, 'scan-unfiled.glb'), Buffer.alloc(512))
   await fs.writeFile(path.join(worldsDir, 'home.world.glb'), Buffer.alloc(2048))
   await fs.writeFile(path.join(scansDir, 'scan-home.glb'), Buffer.alloc(4096))
   await fs.writeFile(path.join(scansDir, 'scan-home.json'), JSON.stringify({ detections: [{ label: 'chair', confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 1 }, placement: 'depth' }] }))
@@ -160,9 +169,10 @@ test('frames are numbered by their place among the kept frames, so a gap in the 
 test('model links: the whole-Place export when there is one, and each scan GLB on disk', async () => {
   const src = source(['home', 'office'])
   const [home, office] = await src.places()
+  // Both are the world's own routes, which take the Place's key; /scans/ needs a Companion session once sign-in is on.
   assertEquals((await src.modelLinks(home!)).map((l) => [l.format, l.path, l.bytes]), [
     ['world-glb', '/worlds/home/export.glb', 2048],
-    ['scan-glb', '/scans/scan-home.glb', 4096],
+    ['scan-glb', '/worlds/home/scans/scan-home.glb', 4096],
   ])
   assertEquals(await src.modelLinks(office!), [], 'no export and no GLB on disk')
 })
@@ -171,6 +181,15 @@ test("a Place's world answers only for the scans still filed under that Place", 
   const src = source(['project-p1'])
   const [place] = await src.places()
   assertEquals((await src.scans(place!)).map((input) => input.scan.scanId), ['scan-mine'])
+})
+
+test('a world that is no Place\'s answers only for scans filed under no Place, whatever its file lists (F2)', async () => {
+  const src = source(['default'])
+  const [world] = await src.places()
+  assertEquals(world?.shareSlug, 'default')
+  assertEquals((await src.scans(world!)).map((input) => input.scan.scanId), ['scan-unfiled'], 'a scan filed under a Place is never read for it')
+  assertEquals((await src.modelLinks(world!)).map((link) => link.label), ['scan-unfiled walk'], 'nor offered as a download')
+  assertEquals(await src.palette(world!, 'scan-borrowed'), null, 'nor its frames')
 })
 
 test('redaction cuts the stored address, the presented key and every member token of the worlds read', async () => {

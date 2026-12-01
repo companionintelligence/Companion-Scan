@@ -278,6 +278,7 @@ import { recordEpoch } from '../src/shared/keyframe-epoch.ts'
 import { formatSetupBanner } from '../src/shared/model-catalog.ts'
 import { ALIGN_SCAN_NEEDS_TWO_SCANS, healPlaceholderJobs, placeholderJobResult } from '../src/shared/placeholder-jobs.ts'
 import {
+  belongsToWorldProject,
   ensureWorldProjectCollections,
   placeScanTransform,
   scanProjectId,
@@ -1291,23 +1292,26 @@ app.get('/scans/:filename', async (c) => {
   if (!filename.endsWith('.glb')) {
     return c.json({ error: 'Only .glb files are served' }, 400)
   }
-
-  const filePath = `${SCANS_DIR}/${filename}`
-  try {
-    const data = await readBytes(filePath)
-    return new Response(data, {
-      headers: {
-        'Content-Type': 'model/gltf-binary',
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
-        // Session-guarded once sign-in is on, so no shared cache may keep it.
-        'Cache-Control': 'private, no-store',
-      },
-    })
-  } catch {
-    return c.json({ error: 'Scan not found' }, 404)
-  }
+  return await scanGlbResponse(filename, c.req.header('origin')) ?? c.json({ error: 'Scan not found' }, 404)
 })
+
+/**
+ * A stored scan's GLB as a download, or null when the file is not there. GET /scans/:filename serves it, and so does
+ * GET /worlds/:slug/scans/:filename for the scans of one world. `filename` is already checked to be a bare `.glb` name.
+ */
+async function scanGlbResponse(filename: string, origin: string | undefined): Promise<Response | null> {
+  const data = await readBytes(`${SCANS_DIR}/${filename}`).catch(() => null)
+  if (!data) return null
+  return new Response(data, {
+    headers: {
+      'Content-Type': 'model/gltf-binary',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      ...originResponseHeaders(origin, ORIGIN_ALLOWLIST),
+      // Behind a Companion session once sign-in is on, or a world's token, so no shared cache may keep it.
+      'Cache-Control': 'private, no-store',
+    },
+  })
+}
 
 // ── Scan deletion ─────────────────────────────────────────────────────────────
 // What a deletion takes, in what order and when it refuses is in server/scan_deletion.ts; the routes call it.
@@ -3143,8 +3147,11 @@ async function synthesizeWorld(slug: string, projectId: string | null = null): P
     .filter(scan => shouldIncludeStoredScanInWorld(projectId, scan, shouldIncludeInWorld))
     .slice(0, 24)
   // The legacy default world can offer a few stored scans before any project
-  // exists. A named project must never borrow scans from another project.
-  const source = included.length > 0 || projectId !== null ? included : stored.slice(0, 8)
+  // exists: those too slight to pass `shouldIncludeInWorld`. Like a named
+  // project's world, it never borrows a scan filed under a project. It used to
+  // take up to 8 of them when every stored scan was filed, and its keys read them.
+  const unfiled = stored.filter(scan => scanProjectId(scan.meta) === null)
+  const source = included.length > 0 || projectId !== null ? included : unfiled.slice(0, 8)
   const now = new Date().toISOString()
   const project = projectId === null ? null : (await loadProjects()).find(item => item.projectId === projectId) ?? null
   const projectName = project?.name ?? null
@@ -7075,6 +7082,25 @@ app.get('/worlds/:slug/export.glb', async (c) => {
       'Cache-Control': 'private, no-store',
     },
   })
+})
+
+// One of the world's scan GLBs, under the export's rule above: a viewer's token wherever strict world auth is on, and no
+// token only on an install that is open by design. It is the file GET /scans/:filename serves, which needs a Companion
+// session once sign-in is on, and an agent's key is a member token of the world, never a session: get_3d_model gives this
+// path instead (server/agent_mcp/place_source.ts). Only a scan the world lists and that is filed under its Place (for a
+// world that is no Place's, under none) is served, which is the rule the agent's reads keep, so another Place's scan
+// that a world's file still lists is not.
+app.get('/worlds/:slug/scans/:filename', async (c) => {
+  const world = await findWorld(c.req.param('slug'))
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'viewer')
+  if (denied) return denied
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || !world.scans.some((scan) => scan.filename === filename)) return c.json({ error: 'Scan not found' }, 404)
+  const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
+  const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
+  if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))) return c.json({ error: 'Scan not found' }, 404)
+  return await scanGlbResponse(filename, c.req.header('origin')) ?? c.json({ error: 'Scan not found' }, 404)
 })
 
 // A summary is kept with the capture session it describes, so it goes when that session or its scan does, and when
