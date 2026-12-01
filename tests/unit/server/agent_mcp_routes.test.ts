@@ -1,0 +1,126 @@
+/**
+ * The agent MCP endpoint against the real server (server_core_harness.ts), for what server/main.ts decides: which scans
+ * the default world takes when it is built (F2 of the 2026-11-30 end-to-end test), and whether the model files
+ * get_3d_model points at download with the agent's key once sign-in is on (F5). The agent's side is the SDK's own client
+ * over the real Streamable HTTP transport.
+ */
+import { assert, assertEquals } from './assert.ts'
+import { test } from 'node:test'
+import * as fs from 'node:fs/promises'
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+
+import { defaultWorldTokens, type RunningServer, SIGN_IN_ON, startServer, worldTokens } from './server_core_harness.ts'
+
+type Structured = Record<string, unknown>
+
+/** One tool's answer to an agent holding `key`, through the SDK client. A refusal throws. */
+async function callTool(server: RunningServer, key: string, name: string, args: Record<string, unknown> = {}): Promise<Structured> {
+  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/api/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${key}` } },
+  })
+  const client = new Client({ name: 'test-agent', version: '1.0.0' })
+  await client.connect(transport)
+  try {
+    await client.listTools()
+    const result = await client.callTool({ name, arguments: args }) as { isError?: boolean; content: Array<{ text?: string }>; structuredContent?: Structured }
+    if (result.isError) throw new Error(`${name} refused: ${result.content[0]?.text}`)
+    return result.structuredContent!
+  } finally {
+    await client.close()
+  }
+}
+
+/** A stored scan as an upload leaves it: its GLB and its sidecar. */
+async function storedScan(scansDir: string, base: string, sidecar: Record<string, unknown>): Promise<void> {
+  await fs.writeFile(`${scansDir}/${base}.glb`, new Uint8Array(2048))
+  await fs.writeFile(`${scansDir}/${base}.json`, JSON.stringify(sidecar))
+}
+
+const place = (projectId: string, name: string) => ({ projectId, name, createdAt: 1, updatedAt: 1, floors: [] })
+
+const sofa = { label: 'sofa', confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 2 }, placement: 'depth' }
+
+async function worldFile(server: RunningServer, slug: string): Promise<Structured & { scans: Array<Structured & { filename: string }> }> {
+  return JSON.parse(await fs.readFile(`${server.worldsDir}/${slug}.json`, 'utf8'))
+}
+
+test('the default world takes no scan filed under a Place, and an agent never reads one an older build listed there (F2)', async () => {
+  const server = await startServer({ AGENT_MCP: '1' }, async ({ scansDir, projectsFile }) => {
+    await fs.writeFile(projectsFile, JSON.stringify([place('p1', 'Test Home')]))
+    // Every scan with a sidecar is filed under the Place: the default world is first built while that is so (on the test
+    // install, by the first upload's optimize job).
+    await storedScan(scansDir, '1800000000000_home-walk', { projectId: 'p1', scanName: 'Home walk', capturedAt: '2026-11-10T18:00:00.000Z', detections: [sofa] })
+    // From before Places: too small to pass as a scan, and filed under none, which the default world may still offer.
+    await fs.writeFile(`${scansDir}/1700000000000_old.glb`, new Uint8Array(100))
+  })
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const tokens = await defaultWorldTokens(server)
+    assertEquals((await worldFile(server, 'default')).scans.map((s) => s.filename), ['1700000000000_old.glb'], why('only the scan filed under no Place'))
+    const own = await callTool(server, tokens['viewer']!, 'describe_place')
+    assertEquals((own['scans'] as Structured[]).map((s) => s['name']), ['old'], why('describe_place'))
+
+    // A default world an older build saved with the Place's scan in it: its file is left as it is (no migration), and
+    // the agent's reads still keep to the scans filed under no Place.
+    const home = await worldFile(server, 'project-p1').catch(async () => {
+      assertEquals((await server.get('/worlds/project-p1')).status, 200, why('the Place\'s world is built on first read'))
+      return await worldFile(server, 'project-p1')
+    })
+    const borrowed = home.scans.find((s) => s.filename === '1800000000000_home-walk.glb')
+    assert(borrowed !== undefined, why('the Place\'s world holds its scan'))
+    const saved = await worldFile(server, 'default')
+    saved.scans.push(borrowed)
+    await fs.writeFile(`${server.worldsDir}/default.json`, JSON.stringify(saved, null, 2))
+    // A read refreshes the world: a world with no Place keeps every scan its file lists that still passes for a scan (the
+    // tiny one from before Places does not, and goes, as it always has).
+    assertEquals((await server.get('/worlds/default')).status, 200)
+    assert((await worldFile(server, 'default')).scans.some((s) => s.filename === '1800000000000_home-walk.glb'), why('the saved row stays'))
+    const read = await callTool(server, tokens['viewer']!, 'describe_place')
+    assert(!JSON.stringify(read['scans']).includes('home-walk'), why(`the agent does not read it: ${JSON.stringify(read['scans'])}`))
+    assertEquals(((read['objectCount'] as Structured)['value']), 0, why('nor count its objects'))
+    const models = await callTool(server, tokens['viewer']!, 'get_3d_model')
+    assert(!JSON.stringify(models['files']).includes('home-walk'), why('nor offer its GLB'))
+    assertEquals((await server.get('/worlds/default/scans/1800000000000_home-walk.glb', { bearer: tokens['viewer'] })).status, 404, why('nor serve it on the world\'s scan route'))
+  } finally {
+    await server.stop()
+  }
+})
+
+test('with sign-in on, every file get_3d_model lists downloads with the agent\'s key, and only for its own Place (F5)', async () => {
+  const server = await startServer({ ...SIGN_IN_ON, AGENT_MCP: '1' }, async ({ scansDir, worldsDir, projectsFile }) => {
+    await fs.writeFile(projectsFile, JSON.stringify([place('p1', 'Test Home'), place('p2', 'Test Office')]))
+    await storedScan(scansDir, '1800000000000_home-walk', { projectId: 'p1', scanName: 'Home walk', capturedAt: '2026-11-10T18:00:00.000Z', detections: [sofa] })
+    await storedScan(scansDir, '1800000000100_office-walk', { projectId: 'p2', scanName: 'Office walk', capturedAt: '2026-11-11T10:00:00.000Z', detections: [sofa] })
+    // What the export-world job leaves (its bytes are the composer's business).
+    await fs.writeFile(`${worldsDir}/project-p1.world.glb`, new Uint8Array(1024))
+  })
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    // A single world's read stays open with sign-in on; it builds the Place's world, whose view-only link is an agent key.
+    assertEquals((await server.get('/worlds/project-p1')).status, 200, why('build the home\'s world'))
+    assertEquals((await server.get('/worlds/project-p2')).status, 200, why('build the office\'s world'))
+    const key = (await worldTokens(server, 'project-p1'))['viewer']!
+    const otherKey = (await worldTokens(server, 'project-p2'))['viewer']!
+
+    const files = (await callTool(server, key, 'get_3d_model'))['files'] as Array<{ path: string; format: string; bytes?: number }>
+    assertEquals(files.map((f) => f.format).sort(), ['scan-glb', 'world-glb'], why('the export and the scan'))
+    for (const file of files) {
+      assert(file.path.startsWith('/') && !file.path.includes('://'), `a path, not a URL: ${file.path}`)
+      const reply = await server.get(file.path, { bearer: key })
+      assertEquals(reply.status, 200, why(`${file.format} ${file.path} with the agent's key: ${reply.text.slice(0, 200)}`))
+      assertEquals(reply.headers.get('content-type'), 'model/gltf-binary')
+      assertEquals(reply.body.length, file.bytes, `${file.path}: the size get_3d_model gave`)
+    }
+
+    const scanPath = files.find((f) => f.format === 'scan-glb')!.path
+    assertEquals((await server.get(scanPath)).status, 401, why('no key: sign-in is on, so a scan is no open read'))
+    assertEquals((await server.get(scanPath, { bearer: otherKey })).status, 403, why('the office\'s key does not open the home'))
+    const office = scanPath.replace(/[^/]+$/, '1800000000100_office-walk.glb')
+    assertEquals((await server.get(office, { bearer: key })).status, 404, why('the office\'s scan is not one of the home\'s'))
+    assertEquals((await server.get('/scans/1800000000000_home-walk.glb', { bearer: key })).status, 401, why('/scans itself still needs a Companion session'))
+  } finally {
+    await server.stop()
+  }
+})

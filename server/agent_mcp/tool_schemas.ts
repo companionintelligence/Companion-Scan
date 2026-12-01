@@ -162,8 +162,8 @@ export const findObjectOutput = {
 export const whatChangedOutput = {
   place,
   since: z.string().describe('The date the changes are counted from.'),
-  scansSince: z.array(scanRef).describe('The placed scans made since then, which the changes come from.'),
-  scansBefore: z.number().int().describe('How many placed scans were made before then, which they are compared with.'),
+  scansSince: z.array(scanRef).describe('The placed scans made since then, which the changes come from, but for any the notes say is left out until the Understand step has matched it.'),
+  scansBefore: z.number().int().describe('How many placed scans were made before then, which they are compared with, but for any the notes say is left out.'),
   changes: z.array(z.object({
     id: z.string(),
     label: z.string(),

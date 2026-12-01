@@ -87,6 +87,12 @@ export interface PlaceObjects {
   unplacedSightings: Record<string, number>
   /** Scans that are not in the Place frame: their objects are counted per scan, so one object seen by two of them counts twice. */
   scansOutsidePlaceFrame: string[]
+  /**
+   * Placed scans with sightings that the world's stored Things do not hold yet: placed after the Understand step last
+   * matched the Place's objects, so nothing they saw is in an object until it runs again. None when the matcher ran in
+   * memory, which takes every placed scan.
+   */
+  scansNotMatched: string[]
   notes: string[]
 }
 
@@ -257,16 +263,25 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
     for (const s of sightings) placements.set(s.like.targetId, s.placement)
     return sightings
   }
+  const scansNotMatched: string[] = []
 
   if (placed.length > 0) {
     const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), unplacedSightings, people) }))
     if (world.things.length > 0) {
+      // The stored job files every sighting that has a position, those the capture placed by guess too (main.ts
+      // `detectionLikesForWorld`). Here a guess is counted apart, as in the run in memory below, which never sees one: its
+      // observation is left out, and with it a Thing that has no other, so that no object stands where only a guess put it.
+      const guessed = (o: ThingObservation) => placements.get(o.targetId) === 'fallback'
+      const observations = world.thingObservations.filter((o) => !guessed(o))
+      const guessedOnly = new Set(world.thingObservations.filter(guessed).map((o) => o.thingId))
+      for (const o of observations) guessedOnly.delete(o.thingId)
       things.push(...world.things
-        .filter((thing) => !NOT_PLACE_CONTENTS.has(thing.canonicalLabel))
-        .map((thing) => toPlaceThing(thing, world.thingObservations, 'place', placements)))
+        .filter((thing) => !NOT_PLACE_CONTENTS.has(thing.canonicalLabel) && !guessedOnly.has(thing.thingId))
+        .map((thing) => toPlaceThing(thing, observations, 'place', placements)))
       // A scan placed since the stored job last ran has sightings that no stored Thing holds yet.
       const matchedScans = new Set(world.thingObservations.map((o) => o.scanId))
-      const unmatched = measured.filter(({ input, likes }) => likes.length > 0 && !matchedScans.has(input.scan.scanId)).length
+      for (const { input, likes } of measured) if (likes.length > 0 && !matchedScans.has(input.scan.scanId)) scansNotMatched.push(input.scan.scanId)
+      const unmatched = scansNotMatched.length
       if (unmatched > 0) {
         notes.push(`${unmatched} placed scan${unmatched === 1 ? ' was' : 's were'} added after this Place's objects were last matched, so ${unmatched === 1 ? 'its objects are' : 'their objects are'} not counted yet: the Spatial Editor's Understand step matches them.`)
       }
@@ -301,6 +316,7 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
     placementOf: (sighting) => placementBasis(placements.get(sighting.targetId)),
     unplacedSightings,
     scansOutsidePlaceFrame: outside.map((input) => input.scan.scanId),
+    scansNotMatched,
     notes,
   }
 }
@@ -425,7 +441,8 @@ function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
 /**
  * How much floor the Place has. Per scan, the best source it has: a floor plan, then the runtime's floor planes, then
  * the footprint of the walk. The Place's figure is the sum only when every scan is placed in the Place and none came
- * from the footprint; otherwise scans may cover the same rooms, so it is the largest single scan, said as such.
+ * from the footprint; otherwise scans may cover the same rooms, so it is the largest single scan, said as such, with
+ * whichever of the two reasons held.
  */
 export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimate {
   const perScan: ScanArea[] = []
@@ -474,7 +491,17 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
     const largest = perScan.reduce((a, b) => (b.area.value > a.area.value ? b : a))
     area = largest.area
     combined = perScan.length > 1 ? 'largest' : 'one-scan'
-    if (perScan.length > 1) notes.push(`The largest single scan ("${largest.name}"). The scans are not all placed in this Place, so they may cover the same rooms and are not added up.`)
+    if (perScan.length > 1) {
+      // The reasons the rule above found, each only when it holds: one used to be given for the other.
+      const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => `"${s.name}"`)
+      const reasons = [
+        ...(allPlaced ? [] : ['they are not all placed in this Place, so they may cover the same rooms']),
+        ...(footprints.length === 0 ? [] : [footprints.length === 1
+          ? `${footprints[0]} has only the rough footprint of its walk, which may take in rooms the others cover`
+          : `${footprints.join(', ')} have only the rough footprints of their walks, which may take in rooms the others cover`]),
+      ]
+      notes.push(`The largest single scan ("${largest.name}"). The scans are not added up because ${reasons.join(', and because ')}.`)
+    }
   }
   if (area.method === 'scan-footprint') {
     notes.push('Rough: the floor the scan saw around the walked path and the objects it placed. Walls were not measured, so rooms only glimpsed count partly and the true area is usually larger.')

@@ -20,6 +20,8 @@ import {
   type PlaceSource,
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
+import { runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
+import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
 import type { PlaceArea, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 
 function scan(scanId: string, name: string): ScanManifest {
@@ -60,7 +62,25 @@ const WALK = Array.from({ length: 9 }, (_, i) => ({ x: i * 0.5, z: 0 }))
 /** A flat scanned twice, both scans placed: between them the lamp moved and the drill went. */
 const FLAT = world('flat', 'Flat', [placedScan('flat-1', '2026-11-01T18:00:00.000Z'), placedScan('flat-2', '2026-11-20T18:00:00.000Z')])
 
+/**
+ * A house after the Spatial Editor's Understand step (thing correspondence) matched its first two walks into stored
+ * Things, as the stored job files them, and a third walk placed since then that saw everything where the second left it.
+ */
+const HOUSE_1: ScanInput = {
+  scan: placedScan('house-1', '2026-11-01T18:00:00.000Z'),
+  meta: { detections: [d('lamp', 3, 1), d('drill', 2, 0.5), d('sofa', 1, 2)] },
+  cameraPath: WALK,
+}
+const HOUSE_2: ScanInput = { scan: placedScan('house-2', '2026-11-20T18:00:00.000Z'), meta: { detections: [d('lamp', 3.5, 1), d('sofa', 1, 2)] }, cameraPath: WALK }
+const HOUSE_3: ScanInput = { scan: placedScan('house-3', '2026-11-28T19:00:00.000Z'), meta: { detections: [d('lamp', 3.5, 1), d('sofa', 1, 2)] }, cameraPath: WALK }
+const understood = runThingCorrespondence(
+  { worldId: 'world-house', things: [], thingObservations: [] },
+  [HOUSE_1, HOUSE_2].flatMap((input) => thingLikesForScan(input.scan, readSidecarDetections(input.meta['detections']))),
+)
+const HOUSE = { ...world('house', 'House', [HOUSE_1.scan, HOUSE_2.scan, HOUSE_3.scan]), things: understood.things, thingObservations: understood.observations } as WorldProject
+
 const INPUTS: Record<string, ScanInput[]> = {
+  house: [HOUSE_1, HOUSE_2, HOUSE_3],
   home: [{
     scan: HOME.scans[0]!,
     meta: {
@@ -88,7 +108,8 @@ function fakeSource(worlds: WorldProject[]): PlaceSource {
     keyExpiresAt: (w) => (w.shareSlug === 'home' ? '2026-12-29T00:00:00.000Z' : null),
     scans: async (w) => INPUTS[w.shareSlug] ?? [],
     areas: async (w) => (w.shareSlug === 'office' ? [] : HOME_AREAS),
-    palette: async () => ({
+    // As the file source does: a scan id that is none of the Place's scans has no frames to read.
+    palette: async (w, scanId) => (scanId && !(INPUTS[w.shareSlug] ?? []).some((input) => input.scan.scanId === scanId) ? null : {
       swatches: [{ name: 'off-white', hex: '#e8e2d4', share: 0.6 }, { name: 'brown', hex: '#785032', share: 0.4 }],
       upper: [{ name: 'off-white', hex: '#e8e2d4', share: 0.9 }],
       lower: [{ name: 'brown', hex: '#785032', share: 0.8 }],
@@ -471,5 +492,66 @@ test("describe_place lists the Place's Areas, whose ids the other tools take", a
   const client = await connect({ worlds: [HOME] })
   const place = structured(await client.callTool({ name: 'describe_place', arguments: {} }))
   assertEquals((place['areas'] as Structured[]).map((a) => [a['area'], a['kind'], a['parent']]), [['area-home', 'site', null], ['area-living', 'room', 'area-home'], ['area-study', 'room', 'area-home']])
+  await client.close()
+})
+
+test('GET and DELETE are 405 on this stateless endpoint, so a connected client opens no stream and does not poll (F1)', async () => {
+  const opts: AgentMcpOptions = { source: fakeSource([HOME]), photos: false, version: '9.9.9' }
+  for (const method of ['GET', 'DELETE']) {
+    const response = await handleAgentMcpRequest(new Request('https://scan.example.ts.net:5173/api/mcp', { method, headers: { Accept: 'text/event-stream' } }), opts)
+    assertEquals([method, response.status, response.headers.get('allow')], [method, 405, 'POST'])
+  }
+  // The SDK's own client asks for a standalone stream once it is connected; a 405 is its sign that there is none. A stream
+  // that opened and closed at once was asked for again every second, for as long as the agent stayed connected.
+  const methods: string[] = []
+  const transport = new StreamableHTTPClientTransport(new URL('https://scan.example.ts.net:5173/api/mcp'), {
+    fetch: (url, init) => {
+      methods.push(init?.method ?? 'GET')
+      return handleAgentMcpRequest(new Request(url, init), opts)
+    },
+  })
+  const client = new Client({ name: 'test-agent', version: '1.0.0' })
+  await client.connect(transport)
+  open.push(client)
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assertEquals(methods.filter((m) => m === 'GET').length, 1, methods.join(' '))
+  await client.close()
+})
+
+test('what_changed leaves out a placed walk the Understand step has not matched yet, instead of calling all it passed gone (F3)', async () => {
+  const client = await connect({ worlds: [HOUSE] })
+  const call = async (args: Record<string, unknown>) => structured(await client.callTool({ name: 'what_changed', arguments: args }))
+  const leftOut = (notes: unknown) => (notes as string[]).some((n) => n.includes('"house-3 walk"') && n.includes('Understand'))
+
+  const scansSince = (answer: Structured) => (answer['scansSince'] as Structured[]).map((s) => s['scan'])
+
+  // Walk 3 saw the lamp and the sofa where walk 2 left them, and its sightings are in no stored Thing yet. It is the scan
+  // since the 26th, and it is not compared.
+  const since26 = await call({ since: '2026-11-26' })
+  assertEquals([since26['changes'], scansSince(since26)], [[], ['house-3']], JSON.stringify(since26['changes']))
+  assert(leftOut(since26['notes']), (since26['notes'] as string[]).join(' | '))
+  assert((since26['notes'] as string[]).some((n) => n.includes('not counted yet')), 'describe_place\'s note is passed on too')
+  const latest = await call({})
+  assertEquals(latest['changes'], [], 'what the newest placed scan changed, before it is matched: nothing can be said yet')
+  assert(leftOut(latest['notes']), (latest['notes'] as string[]).join(' | '))
+
+  // The walks that are matched still compare: since the 10th the lamp moved and the drill went.
+  const since10 = await call({ since: '2026-11-10' })
+  assertEquals((since10['changes'] as Structured[]).map((c) => [c['label'], c['change'], (c['at'] as Structured)['scan']]).sort(), [['drill', 'removed', 'house-2'], ['lamp', 'moved', 'house-2']])
+  assertEquals([scansSince(since10), since10['scansBefore']], [['house-2', 'house-3'], 1])
+  assert(leftOut(since10['notes']), (since10['notes'] as string[]).join(' | '))
+  await client.close()
+})
+
+test('room_colors with a scan id that is none of the Place\'s says so, and does not claim the Place keeps no frames (F6)', async () => {
+  const client = await connect({ worlds: [HOME] })
+  const result = await client.callTool({ name: 'room_colors', arguments: { scan: 'scan-does-not-exist' } }) as { isError?: boolean; structuredContent: Structured }
+  assertEquals(result.isError, undefined)
+  const answer = result.structuredContent
+  assertEquals(answer['framePalette'], null)
+  const notes = answer['notes'] as string[]
+  assert(notes.some((n) => n.includes('"scan-does-not-exist"') && n.includes('describe_place')), notes.join(' | '))
+  assert(!notes.some((n) => n.includes('No camera frames are kept')), notes.join(' | '))
+  assert(((answer['objectColors'] as Structured)['overall'] as unknown[]).length > 0, 'the object colours do not depend on the scan')
   await client.close()
 })

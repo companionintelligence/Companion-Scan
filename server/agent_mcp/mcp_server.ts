@@ -99,7 +99,10 @@ export interface PlaceSource {
   places(): Promise<WorldProject[]>
   /** When the key that opened `world` for this caller expires: null for one that does not (a view-only link's). */
   keyExpiresAt(world: WorldProject): string | null
-  /** One Place's scans with their sidecars, floor plans and walked paths: only those filed under that Place. */
+  /**
+   * One Place's scans with their sidecars, floor plans and walked paths: only those filed under that Place, and for a
+   * world that is no Place's, only those filed under none, whatever its file lists.
+   */
   scans(world: WorldProject): Promise<ScanInput[]>
   /** The Place's Areas, as people set them up (none for a world that is no Place's). */
   areas(world: WorldProject): Promise<PlaceArea[]>
@@ -333,8 +336,12 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   }, async ({ place, scan }) => {
     const world = await resolvePlace(source, place)
     if (typeof world === 'string') return refusal(world)
-    const { objects } = placeObjects(world, await source.scans(world))
-    const palette = await source.palette(world, scan)
+    const scans = await source.scans(world)
+    const { objects } = placeObjects(world, scans)
+    // The scan asked for, matched as its frames are looked up: by its id, its file or its name. The object colours do not
+    // depend on it, so a scan that is none of this Place's leaves only the palette out, and the notes say why.
+    const named = scan ? scans.find((input) => input.scan.scanId === scan || input.scan.filename === scan || input.scan.name === scan) ?? null : null
+    const palette = scan && !named ? null : await source.palette(world, scan)
     return answer(source, [world], {
       place: world.shareSlug,
       objectColors: objectColors(objects),
@@ -350,14 +357,18 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
         : null,
       notes: [
         'framePalette is the share of pixels in the sampled camera frames. The upper part of a frame is mostly wall and ceiling and the lower part floor and furniture, but neither is measured per surface. Dim frames are brightened first; warm lamplight still tints colours towards brown and amber.',
-        ...(palette ? [] : ['No camera frames are kept for this Place\'s scans, so there is no frame palette.']),
+        ...(palette ? [] : [
+          scan && !named ? `No scan "${scan}" is in this Place, so there is no frame palette: describe_place lists its scans.`
+            : named ? `No camera frames are kept for "${named.scan.name || named.scan.filename}", so there is no frame palette.`
+            : 'No camera frames are kept for this Place\'s scans, so there is no frame palette.',
+        ]),
       ],
     })
   })
 
   server.registerTool('get_3d_model', {
     title: 'Get the 3D model',
-    description: 'Where to download a Place\'s 3D model: the whole-Place glTF export when one has been made, and each scan\'s own GLB, as paths on the server this connection uses.',
+    description: 'Where to download a Place\'s 3D model: the whole-Place glTF export when one has been made, and each scan\'s own GLB, as paths on the server this connection uses, which take this Place\'s key.',
     inputSchema: { place: placeArg },
     outputSchema: get3dModelOutput,
     annotations: { title: 'Get the 3D model', ...READ_ONLY },
@@ -369,7 +380,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       place: world.shareSlug,
       files: links,
       notes: [
-        'Paths are on the server this connection uses: fetch them from the same address, with the same Authorization header.',
+        'Paths are on the server this connection uses: fetch them from the same address, with this Place\'s key as `Authorization: Bearer <key>`. A header that lists several Places\' keys is not taken there: send the one key.',
         'glTF binary (.glb) in metres, y up. Detected objects are boxes, with their label and facts in each node\'s extras.',
         ...(links.some((l) => l.format === 'world-glb') ? [] : ['No whole-Place export has been made yet: run "Export world" in the Spatial Editor to add one.']),
       ],
@@ -410,7 +421,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('what_changed', {
     title: 'What changed',
-    description: 'What moved, went missing or appeared in a Place since a date, from the scans placed in the Place: each change with the scan that showed it, how far a moved object went, and the sightings behind it. Omit `since` for what the newest placed scan changed.',
+    description: 'What moved, went missing or appeared in a Place since a date, from the scans placed in the Place: each change with the scan that showed it, how far a moved object went, and the sightings behind it. A placed scan added since the Spatial Editor\'s Understand step last ran is left out until the step runs again, and the notes name it. Omit `since` for what the newest placed scan changed.',
     inputSchema: {
       place: placeArg,
       since: z.string().max(40).optional().describe('A date or a time, e.g. "2026-11-22" or "2026-11-22T18:00:00Z". Omit for what the newest placed scan changed.'),
@@ -430,8 +441,8 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       from = Math.max(...placed.map((input) => Date.parse(input.scan.capturedAt ?? '')).filter(Number.isFinite))
       if (!Number.isFinite(from)) return refusal('No scan placed in this Place has a capture date, so there is nothing to compare. Pass `since` to choose a date.')
     }
-    const { things, placementOf, notes } = placeObjects(world, scans)
-    const changes = changesSince(things, scans, from, placeIndex(scans, await source.areas(world)), placementOf)
+    const { things, placementOf, scansNotMatched, notes } = placeObjects(world, scans)
+    const changes = changesSince(things, scans, from, placeIndex(scans, await source.areas(world)), placementOf, scansNotMatched)
     const notPlaced = scans.filter((input) => !scanTakesPartInThingMatching(input.scan))
     return answer(source, [world], {
       place: world.shareSlug,
@@ -599,8 +610,22 @@ export function agentMcpUnauthorized(message: string): Response {
   })
 }
 
+/**
+ * The answer to anything but a POST. This endpoint is stateless, so it keeps no stream for a GET to open and no session
+ * for a DELETE to end. The SDK's server transport would answer a GET with a stream the per-request server closes at once,
+ * and the SDK's client opens a closed stream again a second later, for as long as the agent stays connected. A 405 is
+ * how the protocol says there is no stream, and the client then stops asking.
+ */
+function agentMcpMethodNotAllowed(): Response {
+  return new Response(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }), {
+    status: 405,
+    headers: { 'Content-Type': 'application/json', Allow: 'POST', 'Cache-Control': 'private, no-store' },
+  })
+}
+
 /** Answers one MCP request with a server built for this caller. */
 export async function handleAgentMcpRequest(request: Request, options: AgentMcpOptions): Promise<Response> {
+  if (request.method !== 'POST') return agentMcpMethodNotAllowed()
   const server = buildAgentMcpServer(options)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
