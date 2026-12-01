@@ -24,6 +24,9 @@ import {
   SQFT_PER_M2,
 } from '../../../server/agent_mcp/place_facts.ts'
 import { EVIDENCE_MAX, figure, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
+import { changesSince, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
+import { normalizeThingLabel, runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
+import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
 import type { ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
 
 function scanManifest(overrides: Partial<ScanManifest> & Pick<ScanManifest, 'scanId'>): ScanManifest {
@@ -192,6 +195,59 @@ test('a placed scan that no stored Thing holds yet is named, so its objects are 
   const b: ScanInput = { scan: placed('scan-b'), meta: { detections: [detection('chair', 4, 4)] } }
   const { notes } = placeObjects(world([thing], [obs]), [a, b])
   assert(notes.some((n) => n.startsWith('1 placed scan was added after')), notes.join(' | '))
+})
+
+/** What the Understand step stores for these scans: every sidecar detection with a position, as main.ts's stored job files them. */
+function understand(...inputs: ScanInput[]) {
+  const result = runThingCorrespondence(world(), inputs.flatMap((input) => thingLikesForScan(input.scan, readSidecarDetections(input.meta['detections']))))
+  return world(result.things, result.observations)
+}
+
+test('after the Understand step, a sighting placed by guess is still no object, and is counted apart once (F4)', () => {
+  const a: ScanInput = {
+    scan: { ...placed('scan-a'), capturedAt: '2026-11-10T18:00:00.000Z' },
+    meta: { detections: [detection('sofa', 1, 2), detection('remote control', 6, 0, { placement: 'fallback' }), detection('person', 2, 2)] },
+    cameraPath: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
+  }
+  const stored = understand(a)
+  assert(stored.things.length >= 3, 'the stored job keeps the guessed sighting and the person')
+  const { objects, unplacedSightings, notes } = placeObjects(stored, [a])
+  assertEquals(objects.map((o) => o.label), ['sofa'], 'as before the step: neither the guess nor the person is an object')
+  assertEquals(unplacedSightings, { [normalizeThingLabel('remote control')]: 1 }, 'counted apart, and only there')
+  assert(notes.some((n) => n.includes('1 sighting was left out')), notes.join(' | '))
+
+  // Nothing is called gone for having been guessed: a later walk past the guessed spot finds no object to miss there.
+  const b: ScanInput = { scan: { ...placed('scan-b'), capturedAt: '2026-11-20T18:00:00.000Z' }, meta: { detections: [detection('sofa', 1, 2)] }, cameraPath: a.cameraPath }
+  const both = understand(a, b)
+  const facts = placeObjects(both, [a, b])
+  const changes = changesSince(facts.things, [a, b], Date.parse('2026-11-15'), placeIndex([a, b], []), facts.placementOf)
+  assertEquals(changes.changes, [])
+})
+
+test('after the Understand step, a stored Thing seen once by guess and once measured is where it was measured (F4)', () => {
+  const a: ScanInput = { scan: { ...placed('scan-a'), capturedAt: '2026-11-10T18:00:00.000Z' }, meta: { detections: [detection('lamp', 3, 1)] } }
+  const b: ScanInput = { scan: { ...placed('scan-b'), capturedAt: '2026-11-20T18:00:00.000Z' }, meta: { detections: [detection('lamp', 3.2, 1.1, { placement: 'fallback' })] } }
+  const stored = understand(a, b)
+  assertEquals(stored.things.length, 1, 'the matcher merged the guess into the measured lamp')
+  const { objects } = placeObjects(stored, [a, b])
+  assertEquals(objects.map((o) => [o.label, o.sightings, o.scanIds, o.position.value, o.position.method]), [['lamp', 1, ['scan-a'], { x: 3, y: 0.4, z: 1 }, 'depth']])
+})
+
+test('floor area: the note gives the reason the scans are not added up, not one that does not hold (F7)', () => {
+  const plan = (scanId: string, name: string, areaM2: number): ScanInput => ({ scan: { ...placed(scanId), name }, meta: {}, floorPlan: { areaM2, roomCount: 1, units: 'm' } })
+  // All three placed in the Place; the hall was walked by phone, with no floor planes, so it has only its footprint.
+  const hall: ScanInput = { scan: { ...placed('hall'), name: 'Hall walk' }, meta: { detections: [] }, cameraPath: Array.from({ length: 21 }, (_, i) => ({ x: i * 0.1, z: 0 })) }
+  const area = estimateFloorArea([plan('living', 'Living room walk', 21), hall, plan('kitchen', 'Kitchen walk', 10.5)])
+  assertEquals([area.area?.value, area.combined], [21, 'largest'])
+  const note = area.notes.find((n) => n.includes('not added up'))
+  assert(note !== undefined, area.notes.join(' | '))
+  assert(!note.includes('not all placed'), note)
+  assert(note.includes('"Living room walk"') && note.includes('"Hall walk"') && note.includes('footprint'), note)
+
+  // Scans that are not all placed say that, and only that.
+  const loose = estimateFloorArea([plan('living', 'Living room walk', 21), { ...plan('den', 'Den walk', 9), scan: scanManifest({ scanId: 'den', name: 'Den walk' }) }])
+  const looseNote = loose.notes.find((n) => n.includes('not added up'))!
+  assert(looseNote.includes('not all placed') && !looseNote.includes('footprint'), looseNote)
 })
 
 let seq = 0

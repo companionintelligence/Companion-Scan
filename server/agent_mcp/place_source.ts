@@ -115,15 +115,17 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
 
   async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
     const inputs: ScanInput[] = []
-    const listed = new Set(world.scans.map((s) => s.filename))
     for (const scan of world.scans) {
       if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
       const base = baseOf(scan.filename)
       const meta = await readJson(path.join(deps.scansDir, `${base}.json`))
-      // A Place's world answers only for scans still filed under that Place: a scan moved to another Place stays in the
-      // old world's file until something refreshes it (the same rule the world refresh uses).
+      // A Place's world answers only for scans still filed under that Place, and a world that is no Place's (the default
+      // world) only for scans filed under none. A world's file can list others: a scan moved to another Place stays in
+      // the old world's file until something refreshes it, and the refresh keeps every scan a world with no Place lists
+      // (`belongsToWorldProject` given the listing), which is how a default world an older build made while every scan
+      // was filed still holds them. Without the listing, the rule is the scan's own filing alone.
       const fields = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta as Record<string, unknown> : {}
-      if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(fields), listed, scan.filename)) continue
+      if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(fields))) continue
       let floorPlan: ScanInput['floorPlan'] = null
       try {
         const text = await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8')
@@ -289,7 +291,14 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       for (const { scan } of await scanInputsCached(world)) {
         try {
           const stat = await fs.stat(path.join(deps.scansDir, scan.filename))
-          links.push({ label: scan.name || scan.filename, path: `/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb', bytes: stat.size })
+          // The world's own route, which takes the Place's key as the export's does. /scans/:filename needs a Companion
+          // session once sign-in is on, and an agent's key is never one.
+          links.push({
+            label: scan.name || scan.filename,
+            path: `/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.filename)}`,
+            format: 'scan-glb',
+            bytes: stat.size,
+          })
         } catch { /* a session-backed scan with no GLB */ }
       }
       return links
