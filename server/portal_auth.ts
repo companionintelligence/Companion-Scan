@@ -30,6 +30,11 @@
  *                                        shell's Bearer token, or a Portal-issued Bearer JWT (JWKS-verified).
  *                                        Every branch applies PORTAL_OIDC_ALLOWED_EMAILS
  *   POST /authenticate/logout          → clears the session cookie
+ *   POST /authenticate/device/code     → sign in with a code, for apps that cannot finish a browser redirect
+ *   POST /authenticate/device/token      (the Unity apps on a headset or phone): the OAuth device grant shape,
+ *   GET|POST /authenticate/device        RFC 8628. The device shows a code and a QR, the person approves it on this
+ *                                        server's page after the usual web sign-in, and the device's poll gets the
+ *                                        same session token as the shell exchange. See device_sign_in.ts
  *
  * Env (names follow CI-Server / CI-Common):
  *   PORTAL_OIDC_ENABLED        master switch (default: off). On without OIDC_ISSUER_URL, the server
@@ -49,6 +54,7 @@
  */
 import type { Context, Hono } from 'hono'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { registerDeviceSignIn } from './device_sign_in.ts'
 import { readTextCapped } from './wp-a-body.ts'
 import { HitLimiter, remoteAddressOf } from './wp-a-client-logs.ts'
 
@@ -421,6 +427,8 @@ export interface PortalAuthDeps {
   ownerDestination: () => Promise<string>
   /** Carries discovery and the Portal's token and userinfo calls. Tests pass a stub. */
   fetch?: typeof fetch
+  /** The clock for code sign-ins (device_sign_in.ts): their five minutes and the poll interval. Tests pass their own. */
+  now?: () => number
 }
 
 const STATE_COOKIE = 'oidc_state'
@@ -568,6 +576,21 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const now = Date.now()
     for (const [code, entry] of shellCodes) if (entry.expiresAt < now) shellCodes.delete(code)
   }
+
+  // Sign in with a code (device_sign_in.ts). The approving browser uses the web sign-in below; the device collects the
+  // same signed session a shell exchange hands out. The approval page reads the session cookie only, never a Bearer
+  // header or `?token=`, so a link cannot carry someone's session into it.
+  registerDeviceSignIn(app, {
+    baseUrl: (c) => resolveBaseUrl(c, cfg),
+    webSession: async (c) => {
+      const token = cookie(c, SESSION_COOKIE)
+      return token ? await sessionClaimsFor(token, cfg) : null
+    },
+    issueToken: (claims) => signSession(claims, cfg.sessionSecret),
+    sessionTtlSec: cfg.sessionTtlSec,
+    secret: cfg.sessionSecret,
+    now: deps.now,
+  })
 
   // 1. Initiate: PKCE + state cookies, redirect to Portal authorize.
   app.get('/authenticate/oidc', async (c) => {
