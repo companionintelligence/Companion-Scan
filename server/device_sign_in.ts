@@ -1,0 +1,603 @@
+/**
+ * device_sign_in.ts — sign in with a code, for apps that cannot finish a browser redirect themselves: the
+ * companion-unity apps on a Quest 3, an XREAL Aura or a phone, where a sign-in that leaves the app for a
+ * browser and comes back through a URL scheme is awkward or impossible.
+ *
+ * The shape is OAuth 2.0's Device Authorization Grant (RFC 8628):
+ *   1. The device asks for a code (POST /authenticate/device/code) and shows it, with a QR of the approval page.
+ *   2. The person opens that page on a phone or laptop, signs in with their Companion Account the usual way
+ *      (portal_auth.ts, GET /authenticate/oidc), checks the code matches the one on the device, and approves.
+ *   3. The device polls (POST /authenticate/device/token) and gets the same signed session token a shell
+ *      sign-in gets from POST /authenticate/shell/exchange, to send as `Authorization: Bearer`.
+ * Because it is the standard grant, the same client can later sign in at the Companion Account provider itself,
+ * once that provider's own device grant hands back a token this server can check.
+ *
+ * Routes (registered by registerPortalAuth, so only while PORTAL_OIDC_ENABLED=1; /authenticate/* is never behind
+ * the session guard in main.ts):
+ *   POST /authenticate/device/code   → { device_code, user_code, verification_uri, verification_uri_complete,
+ *                                        expires_in, interval }
+ *   POST /authenticate/device/token  → { access_token, token_type, expires_in, email, name }, or an RFC 8628 error
+ *   GET  /authenticate/device        → the approval page; sends a browser without a session to sign in first
+ *   POST /authenticate/device        → approve or deny, from that page
+ *
+ * The limits are tight on purpose. A code lives five minutes, long enough to reach for a phone and short enough
+ * that a photographed QR goes stale. A user code is 8 letters from a 22-letter alphabet with no digits and no I,
+ * L, O or U, so it reads aloud and across a room without 0/O or 1/I mix-ups. The device must poll no faster than
+ * the interval; each early poll adds 5 seconds to it (`slow_down`), and the third burns the code. The device code
+ * is a bearer credential, so only its SHA-256 is kept, in memory: a restart sends a waiting device back for a new
+ * code, as it does a shell sign-in.
+ *
+ * Approving is a consent step, not a formality (RFC 8628 §5.4, remote phishing: someone starts a sign-in on their
+ * own device and sends you the link). The page names the app, shows what the device says it is (labelled as its own
+ * claim), the address the request came from and the code, and connects nothing until both boxes are ticked: the
+ * code is on a device I have with me, and I started this sign-in.
+ */
+import type { Context, Hono } from 'hono'
+import type { SessionClaims } from './portal_auth.ts'
+import { readTextCapped } from './wp-a-body.ts'
+import { HitLimiter, remoteAddressOf } from './wp-a-client-logs.ts'
+
+// ── Parameters ────────────────────────────────────────────────────────────────
+
+export const DEVICE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_code'
+/** How long a code waits for someone to approve it. */
+export const DEVICE_CODE_TTL_MS = 5 * 60_000
+/** The wait a device starts with between polls. */
+export const POLL_INTERVAL_MS = 5_000
+/** What each `slow_down` adds to the wait (RFC 8628 §3.5: "MUST increase its polling interval by 5 seconds"). */
+export const SLOW_DOWN_STEP_MS = 5_000
+/** The early poll that burns the code instead of slowing it down. A client that ignores the interval this often is
+ * being driven, and what is being driven is a guess at a device code. */
+export const MAX_SLOW_DOWNS = 3
+/** A–Z without I, L, O and U. No digits, so no 0/O or 1/I confusion on a headset across a room. */
+export const USER_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ'
+export const USER_CODE_LENGTH = 8
+/** Codes waiting at once. A household has a handful of devices; past this, a new code waits for old ones to expire. */
+export const MAX_PENDING_CODES = 32
+/**
+ * The apps that may ask for a code, and the name the approval page gives each. Fixed constants, like the shell return
+ * URLs in portal_auth.ts. An app id is not a secret, so any caller can claim one; the list keeps the page's words
+ * true for the apps that exist and refuses ids nobody uses.
+ */
+export const DEVICE_CLIENTS: Readonly<Record<string, string>> = {
+  'companion-unity-scan': 'Companion Scan (Unity app)',
+  'companion-unity-compass': 'Companion Compass (Unity app)',
+  'companion-unity-avatar': 'Companion Avatar (Unity app)',
+}
+
+const DEVICE_CODE_BYTES = 32
+/** A device code as it is handed out: 32 random bytes, base64url, 43 characters. */
+const DEVICE_CODE_SHAPE = /^[A-Za-z0-9_-]{43}$/
+/** What the device says about itself is cut to this many characters before anyone sees it. */
+const DEVICE_TEXT_MAX = 64
+const MAX_BODY_BYTES = 4096
+/** New codes per connection address. Charged on every request: there is no live credential to exempt. */
+const CODE_REQUESTS_PER_WINDOW = 20
+const CODE_REQUEST_WINDOW_MS = 10 * 60_000
+/** Polls that name no live code, per address. A real poll names a live code and is never charged (see the handler). */
+const UNKNOWN_POLLS_PER_WINDOW = 60
+const UNKNOWN_POLL_WINDOW_MS = 60_000
+/** Approval page loads and posts, per address. */
+const PAGE_REQUESTS_PER_WINDOW = 60
+const PAGE_WINDOW_MS = 5 * 60_000
+
+// ── Codes ─────────────────────────────────────────────────────────────────────
+
+/**
+ * A user code, by rejection sampling: 256 is not a multiple of 22, so `byte % 22` would make the first fourteen
+ * letters slightly likelier than the rest. Bytes at or above the largest multiple of 22 are skipped instead.
+ * Returned without the hyphen; formatUserCode adds it for display.
+ */
+export function generateUserCode(): string {
+  const n = USER_CODE_ALPHABET.length
+  const limit = 256 - (256 % n)
+  let code = ''
+  while (code.length < USER_CODE_LENGTH) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(16))) {
+      if (byte < limit && code.length < USER_CODE_LENGTH) code += USER_CODE_ALPHABET[byte % n]
+    }
+  }
+  return code
+}
+
+/** `WDJBMJHT` as `WDJB-MJHT`, the way the device and the page both show it. */
+export function formatUserCode(code: string): string {
+  return code.length === USER_CODE_LENGTH ? `${code.slice(0, 4)}-${code.slice(4)}` : code
+}
+
+/**
+ * What someone typed, folded to the stored form: upper case, and anything outside the alphabet dropped (the hyphen,
+ * spaces, a mistyped O). A wrong letter then reads as "that code isn't valid", never as a form error.
+ */
+export function normalizeUserCode(input: string): string {
+  let code = ''
+  for (const ch of input.toUpperCase()) if (USER_CODE_ALPHABET.includes(ch)) code += ch
+  return code
+}
+
+function b64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** A device code: 32 random bytes, base64url. The device holds it; this server keeps only its hash. */
+export function generateDeviceCode(): string {
+  return b64url(crypto.getRandomValues(new Uint8Array(DEVICE_CODE_BYTES)))
+}
+
+/**
+ * SHA-256 of a device code, as hex: the only form this server keeps. No salt or stretching is needed, because the
+ * input is 32 random bytes; there is no dictionary to run against it.
+ */
+export async function hashDeviceCode(deviceCode: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(deviceCode))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * What a device says about itself (its name, its platform), made safe to show beside a security question: control,
+ * zero-width and direction-override characters become spaces, runs of space collapse, and it is cut to 64 characters
+ * (whole code points, so a cut never splits one). It is still the device's own claim, and the page says so.
+ */
+/** Control, zero-width, line-separator and direction-override code points: invisible, or able to reorder the text. */
+function isInvisible(codePoint: number): boolean {
+  return codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f) ||
+    (codePoint >= 0x200b && codePoint <= 0x200f) || (codePoint >= 0x2028 && codePoint <= 0x202e) ||
+    (codePoint >= 0x2060 && codePoint <= 0x2069) || codePoint === 0xfeff
+}
+
+export function cleanDeviceText(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  let flat = ''
+  for (const ch of value) flat += isInvisible(ch.codePointAt(0) ?? 0) ? ' ' : ch
+  flat = flat.replace(/\s+/g, ' ').trim()
+  return Array.from(flat).slice(0, DEVICE_TEXT_MAX).join('').trim()
+}
+
+// ── Pending sign-ins ──────────────────────────────────────────────────────────
+
+type GrantStatus = 'pending' | 'approved' | 'denied'
+
+interface Grant {
+  /** SHA-256 of the device code. */
+  hash: string
+  userCode: string
+  clientId: string
+  deviceName: string
+  devicePlatform: string
+  /** The connection address this server saw the code request come from. */
+  requestAddress: string
+  issuedAt: number
+  expiresAt: number
+  status: GrantStatus
+  /** Who approved it, once approved. The token is signed from these at the poll that collects it. */
+  claims: SessionClaims | null
+  /** The current required wait between polls. Grows by SLOW_DOWN_STEP_MS on each `slow_down`. */
+  intervalMs: number
+  /** When the last accepted poll arrived; null before the first. An early poll does not move it. */
+  lastPollAt: number | null
+  slowDowns: number
+}
+
+/** The sign-ins waiting for someone, by device-code hash and by user code. In memory on purpose (see the header). */
+class PendingGrants {
+  private readonly byHash = new Map<string, Grant>()
+  private readonly byCode = new Map<string, Grant>()
+
+  /** Sign-ins still inside their five minutes. Only these count against MAX_PENDING_CODES. */
+  liveCount(now: number): number {
+    let live = 0
+    for (const grant of this.byHash.values()) if (grant.expiresAt > now) live++
+    return live
+  }
+
+  add(grant: Grant): void {
+    this.byHash.set(grant.hash, grant)
+    this.byCode.set(grant.userCode, grant)
+  }
+
+  delete(grant: Grant): void {
+    this.byHash.delete(grant.hash)
+    this.byCode.delete(grant.userCode)
+  }
+
+  withHash(hash: string): Grant | undefined {
+    return this.byHash.get(hash)
+  }
+
+  withUserCode(code: string): Grant | undefined {
+    return this.byCode.get(code)
+  }
+
+  /**
+   * Forgets sign-ins five minutes after they expired, approved or not. Until then an expired one stays, so a device
+   * that polls late hears "expired" rather than "unknown"; nothing else treats it as live (every reader checks
+   * expiresAt). New codes are only made while fewer than MAX_PENDING_CODES are live, so at most twice that are kept.
+   */
+  sweep(now: number): void {
+    for (const grant of [...this.byHash.values()]) if (grant.expiresAt + DEVICE_CODE_TTL_MS <= now) this.delete(grant)
+  }
+}
+
+// ── Wiring ────────────────────────────────────────────────────────────────────
+
+export interface DeviceSignInDeps {
+  /** This server's public origin for the request, the one the OIDC redirect URI uses (portal_auth.ts resolveBaseUrl). */
+  baseUrl: (c: Context) => string
+  /**
+   * The browser's own Companion session, read from the session cookie only and only for an allowlisted account.
+   * Never a Bearer header or a `?token=`: the approval page is a browser page, and a link must not carry a session
+   * into it.
+   */
+  webSession: (c: Context) => Promise<SessionClaims | null>
+  /** Signs the session token the device collects, exactly as a shell sign-in's is signed. */
+  issueToken: (claims: SessionClaims) => Promise<string>
+  /** How long that token lasts, in seconds (PortalAuthConfig.sessionTtlSec). */
+  sessionTtlSec: number
+  /** Keys the approval form's anti-forgery token. */
+  secret: string
+  /** The clock. Tests pass their own. */
+  now?: () => number
+}
+
+/** The token response and every error from the device routes: never cached, by a browser or a proxy. */
+function noStore(c: Context): void {
+  c.header('Cache-Control', 'no-store')
+  c.header('Pragma', 'no-cache')
+}
+
+/** An RFC 6749 §5.2 error, the shape RFC 8628 §3.5 uses for every poll answer but success. */
+function oauthError(c: Context, error: string, description?: string, status: 400 | 413 | 429 | 503 = 400) {
+  return c.json(description ? { error, error_description: description } : { error }, status)
+}
+
+/** A JSON or form-encoded body as string fields, or null when it is over the cap. Anything unreadable is empty. */
+async function readParams(c: Context): Promise<Record<string, string> | null> {
+  const raw = await readTextCapped(c.req.raw, MAX_BODY_BYTES).catch(() => '')
+  if (raw === null) return null
+  const params: Record<string, string> = {}
+  if ((c.req.header('content-type') ?? '').includes('application/x-www-form-urlencoded')) {
+    for (const [key, value] of new URLSearchParams(raw)) params[key] = value
+    return params
+  }
+  try {
+    const body: unknown = JSON.parse(raw)
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      for (const [key, value] of Object.entries(body)) if (typeof value === 'string') params[key] = value
+    }
+  } catch { /* not JSON: an empty body, refused by the handler like any body that names nothing */ }
+  return params
+}
+
+function isDeviceClient(clientId: string): boolean {
+  return Object.hasOwn(DEVICE_CLIENTS, clientId)
+}
+
+async function hmac(secret: string, text: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+  )
+  return b64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text))))
+}
+
+/** Equal length and equal characters, with no early exit on the first difference. */
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+/**
+ * The approval form's anti-forgery token: bound to the signed-in account and to this one sign-in, so a form made
+ * for one code or one account approves nothing else. The session cookie is SameSite=Lax, which already keeps it off
+ * a cross-site post; this is the second lock.
+ */
+function formToken(secret: string, session: SessionClaims, grant: Grant): Promise<string> {
+  return hmac(secret, `device-approve|${session.sub}|${grant.userCode}|${grant.issuedAt}`)
+}
+
+/**
+ * True when the browser says the approval post came from another site. Fetch Metadata first, which current browsers
+ * send; then Origin. A post with neither is let through to the token and cookie checks, which still hold.
+ */
+function crossSitePost(c: Context, baseUrl: string): boolean {
+  const site = c.req.header('sec-fetch-site')
+  if (site) return site !== 'same-origin'
+  const origin = c.req.header('origin')
+  if (!origin || origin === 'null') return false
+  try {
+    return origin !== new URL(baseUrl).origin
+  } catch {
+    return true
+  }
+}
+
+export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
+  const clock = deps.now ?? Date.now
+  const grants = new PendingGrants()
+  const codeLimiter = new HitLimiter(CODE_REQUESTS_PER_WINDOW, CODE_REQUEST_WINDOW_MS)
+  const unknownPollLimiter = new HitLimiter(UNKNOWN_POLLS_PER_WINDOW, UNKNOWN_POLL_WINDOW_MS)
+  const pageLimiter = new HitLimiter(PAGE_REQUESTS_PER_WINDOW, PAGE_WINDOW_MS)
+
+  // 1. A device asks for a code. Open before sign-in, like every /authenticate route, so it is bounded twice: per
+  //    address, and in the number of codes waiting at once.
+  app.post('/authenticate/device/code', async (c) => {
+    noStore(c)
+    const now = clock()
+    if (!codeLimiter.allow(remoteAddressOf(c.env), now)) {
+      c.header('Retry-After', String(CODE_REQUEST_WINDOW_MS / 1000))
+      return oauthError(c, 'temporarily_unavailable', 'Too many sign-in codes asked for. Wait a few minutes.', 429)
+    }
+    const params = await readParams(c)
+    if (params === null) return oauthError(c, 'invalid_request', 'The request is too large.', 413)
+    const clientId = params['client_id'] ?? ''
+    if (!isDeviceClient(clientId)) return oauthError(c, 'invalid_client', 'This app cannot sign in with a code.')
+    grants.sweep(now)
+    if (grants.liveCount(now) >= MAX_PENDING_CODES) {
+      c.header('Retry-After', '60')
+      return oauthError(c, 'temporarily_unavailable', 'Too many sign-ins are waiting. Try again in a minute.', 503)
+    }
+    const deviceCode = generateDeviceCode()
+    let userCode = generateUserCode()
+    // 35.7 bits against at most MAX_PENDING_CODES live codes: a clash is all but impossible, and a fresh draw fixes it.
+    while (grants.withUserCode(userCode)) userCode = generateUserCode()
+    grants.add({
+      hash: await hashDeviceCode(deviceCode),
+      userCode,
+      clientId,
+      deviceName: cleanDeviceText(params['device_name']),
+      devicePlatform: cleanDeviceText(params['device_platform']),
+      requestAddress: remoteAddressOf(c.env),
+      issuedAt: now,
+      expiresAt: now + DEVICE_CODE_TTL_MS,
+      status: 'pending',
+      claims: null,
+      intervalMs: POLL_INTERVAL_MS,
+      lastPollAt: null,
+      slowDowns: 0,
+    })
+    const verificationUri = `${deps.baseUrl(c)}/authenticate/device`
+    return c.json({
+      device_code: deviceCode,
+      user_code: userCode,
+      verification_uri: verificationUri,
+      verification_uri_complete: `${verificationUri}?user_code=${userCode}`,
+      expires_in: DEVICE_CODE_TTL_MS / 1000,
+      interval: POLL_INTERVAL_MS / 1000,
+    })
+  })
+
+  // 2. The device polls. A poll that names a live code is the sign-in itself and is never charged to the address
+  //    budget (a household's devices may share one address behind a router or a proxy); its control is the
+  //    slow_down ladder. A poll that names no live code is junk, and is charged.
+  app.post('/authenticate/device/token', async (c) => {
+    noStore(c)
+    const now = clock()
+    const params = await readParams(c)
+    if (params === null) return oauthError(c, 'invalid_request', 'The request is too large.', 413)
+    if (params['grant_type'] !== DEVICE_GRANT_TYPE) return oauthError(c, 'unsupported_grant_type')
+    const deviceCode = params['device_code'] ?? ''
+    const grant = DEVICE_CODE_SHAPE.test(deviceCode) ? grants.withHash(await hashDeviceCode(deviceCode)) : undefined
+    if (!grant) {
+      if (!unknownPollLimiter.allow(remoteAddressOf(c.env), now)) {
+        c.header('Retry-After', String(UNKNOWN_POLL_WINDOW_MS / 1000))
+        return oauthError(c, 'slow_down', 'Too many sign-in attempts. Wait a minute and start again.', 429)
+      }
+      return oauthError(c, 'invalid_grant', 'Unknown or used code. Start again.')
+    }
+    // Checked before the sweep, so a device that comes back late hears "expired", not "unknown".
+    if (grant.expiresAt <= now) {
+      grants.delete(grant)
+      return oauthError(c, 'expired_token', 'The code expired. Start again.')
+    }
+    grants.sweep(now)
+    if (params['client_id'] !== grant.clientId) return oauthError(c, 'invalid_grant', 'This code belongs to another app.')
+    if (grant.lastPollAt !== null && now - grant.lastPollAt < grant.intervalMs) {
+      grant.slowDowns += 1
+      if (grant.slowDowns >= MAX_SLOW_DOWNS) {
+        grants.delete(grant)
+        return oauthError(c, 'access_denied', 'Polled too often. Start again.')
+      }
+      grant.intervalMs += SLOW_DOWN_STEP_MS
+      return oauthError(c, 'slow_down')
+    }
+    grant.lastPollAt = now
+    if (grant.status === 'pending') return oauthError(c, 'authorization_pending')
+    grants.delete(grant) // single use, approved or denied
+    if (grant.status === 'denied' || !grant.claims) return oauthError(c, 'access_denied', 'The sign-in was denied.')
+    const claims: SessionClaims = { ...grant.claims, exp: Math.floor(now / 1000) + deps.sessionTtlSec }
+    return c.json({
+      access_token: await deps.issueToken(claims),
+      token_type: 'Bearer',
+      expires_in: deps.sessionTtlSec,
+      email: claims.email,
+      name: claims.name ?? null,
+    })
+  })
+
+  // 3. The approval page, on the person's phone or laptop. A browser without a session signs in first and comes
+  //    back here with the code still in the address.
+  app.get('/authenticate/device', async (c) => {
+    const now = clock()
+    if (!pageLimiter.allow(remoteAddressOf(c.env), now)) {
+      c.header('Retry-After', String(PAGE_WINDOW_MS / 1000))
+      return page(c, 429, 'Too many tries', problemBody('Too many tries from here. Wait a few minutes and open the link again.'))
+    }
+    const typed = c.req.query('user_code') ?? ''
+    const userCode = normalizeUserCode(typed)
+    const session = await deps.webSession(c)
+    if (!session) {
+      const back = userCode ? `/authenticate/device?user_code=${userCode}` : '/authenticate/device'
+      return c.redirect(`/authenticate/oidc?redirect=${encodeURIComponent(back)}`, 302)
+    }
+    grants.sweep(now)
+    if (!typed) return page(c, 200, 'Connect a device', enterCodeBody(session))
+    const grant = grants.withUserCode(userCode)
+    if (!grant || grant.status !== 'pending' || grant.expiresAt <= now) {
+      return page(c, 200, 'Connect a device', enterCodeBody(session, typed,
+        'That code isn’t valid now. Codes last five minutes and work once: check the device for a new one.'))
+    }
+    return page(c, 200, 'Connect a device', consentBody(session, grant, await formToken(deps.secret, session, grant),
+      deps.sessionTtlSec, now))
+  })
+
+  // 4. Approve or deny, from that page.
+  app.post('/authenticate/device', async (c) => {
+    const now = clock()
+    if (!pageLimiter.allow(remoteAddressOf(c.env), now)) {
+      c.header('Retry-After', String(PAGE_WINDOW_MS / 1000))
+      return page(c, 429, 'Too many tries', problemBody('Too many tries from here. Wait a few minutes and open the link again.'))
+    }
+    if (crossSitePost(c, deps.baseUrl(c))) {
+      return page(c, 403, 'Not sent from this page', problemBody('This form only works from its own page. Open the link on the device again.'))
+    }
+    const session = await deps.webSession(c)
+    if (!session) return c.redirect('/authenticate/device', 303)
+    const params = await readParams(c)
+    if (params === null) return page(c, 413, 'Too large', problemBody('That request was too large.'))
+    grants.sweep(now)
+    const grant = grants.withUserCode(normalizeUserCode(params['user_code'] ?? ''))
+    if (!grant || grant.status !== 'pending' || grant.expiresAt <= now) {
+      return page(c, 410, 'Code expired', problemBody('That code isn’t valid now. Codes last five minutes and work once: check the device for a new one.'))
+    }
+    if (!sameText(params['form_token'] ?? '', await formToken(deps.secret, session, grant))) {
+      return page(c, 403, 'Page out of date', problemBody('This page is out of date, or belongs to another account. Open the link again.'))
+    }
+    // That check awaited. Another tab may have decided this code meanwhile, or the device burned it: look again.
+    if (grant.status !== 'pending' || grants.withUserCode(grant.userCode) !== grant) {
+      return page(c, 410, 'Code expired', problemBody('That code isn’t valid now. Codes last five minutes and work once: check the device for a new one.'))
+    }
+    const client = DEVICE_CLIENTS[grant.clientId]
+    if (params['decision'] === 'deny') {
+      grant.status = 'denied'
+      console.log(`[device-sign-in] ${session.email} denied a code sign-in for ${client}`)
+      return page(c, 200, 'Denied', resultBody('Denied', 'That device can’t sign in with this code. If you didn’t expect it, you don’t need to do anything else.'))
+    }
+    if (params['decision'] !== 'approve') return page(c, 400, 'Connect a device', problemBody('Choose Connect this device or Deny.'))
+    if (params['on_my_device'] !== 'yes' || params['i_started'] !== 'yes') {
+      return page(c, 400, 'Connect a device', consentBody(session, grant, await formToken(deps.secret, session, grant),
+        deps.sessionTtlSec, now, 'Tick both boxes to connect this device, or choose Deny.'))
+    }
+    grant.status = 'approved'
+    grant.claims = { sub: session.sub, email: session.email, name: session.name, exp: 0 }
+    console.log(`[device-sign-in] ${session.email} signed in ${client} with a code`)
+    return page(c, 200, 'Device connected', resultBody('Device connected',
+      'Go back to your device: it finishes signing in within a few seconds. You can close this page.'))
+  })
+}
+
+// ── The page ──────────────────────────────────────────────────────────────────
+
+/** Every value that reaches the page goes through this, the device's own words above all. */
+function esc(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+function page(c: Context, status: 200 | 400 | 403 | 410 | 413 | 429, title: string, body: string) {
+  noStore(c)
+  // A consent page must not be framed (a click on "Connect" could be stolen), and nothing on it loads from anywhere.
+  c.header('Content-Security-Policy',
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+  c.header('X-Frame-Options', 'DENY')
+  // The code is in the address; keep it off any other site's logs.
+  c.header('Referrer-Policy', 'same-origin')
+  c.header('X-Content-Type-Options', 'nosniff')
+  return c.html(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${esc(title)} · Companion Scan</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1b1d21; --muted: #5d6470; --bg: #f5f6f8; --card: #fff; --line: #d9dde3;
+    --accent: #0a6358; --accent-fg: #fff; --warn: #8a4b00; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e9ecf0; --muted: #a3abb7; --bg: #121417; --card: #1b1e23;
+    --line: #2e333b; --accent: #4fc3b0; --accent-fg: #062b26; --warn: #f0b35c; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 30rem; margin: 0 auto; padding: 2rem 1rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.5rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  p { margin: .75rem 0; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .code { font: 600 2rem/1.2 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: .12em;
+    text-align: center; padding: .75rem; border: 1px dashed var(--line); border-radius: 8px; margin: 1rem 0; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 1rem 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  label { display: flex; gap: .6rem; align-items: flex-start; margin: .75rem 0; }
+  input[type=checkbox] { width: 1.2rem; height: 1.2rem; margin-top: .15rem; flex: none; }
+  input[type=text] { width: 100%; font: 600 1.4rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .1em;
+    text-transform: uppercase; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--fg); }
+  .buttons { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: 1.25rem; }
+  button { font: inherit; font-weight: 600; padding: .7rem 1.1rem; border-radius: 8px; border: 1px solid var(--accent);
+    background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+  button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
+  .problem { color: var(--warn); font-weight: 600; }
+</style>
+</head>
+<body><main><div class="card">
+${body}
+</div></main></body>
+</html>`, status)
+}
+
+function problemBody(message: string): string {
+  return `<h1>Connect a device</h1>\n<p class="problem">${esc(message)}</p>`
+}
+
+function resultBody(heading: string, message: string): string {
+  return `<h1>${esc(heading)}</h1>\n<p>${esc(message)}</p>`
+}
+
+function enterCodeBody(session: SessionClaims, typed = '', problem?: string): string {
+  return `<h1>Connect a device</h1>
+<p class="muted">Signed in as ${esc(session.email)}</p>
+${problem ? `<p class="problem">${esc(problem)}</p>` : ''}
+<form method="get" action="/authenticate/device">
+  <p><label for="user_code" style="display:block;margin:0 0 .4rem">Enter the code your headset or phone shows</label>
+  <input type="text" id="user_code" name="user_code" value="${esc(typed)}" placeholder="XXXX-XXXX" maxlength="24"
+    autocomplete="off" autocapitalize="characters" spellcheck="false" required></p>
+  <div class="buttons"><button type="submit">Continue</button></div>
+</form>`
+}
+
+function lifetimeText(seconds: number): string {
+  const days = Math.round(seconds / 86_400)
+  if (days >= 1) return days === 1 ? '1 day' : `${days} days`
+  const hours = Math.max(1, Math.round(seconds / 3_600))
+  return hours === 1 ? '1 hour' : `${hours} hours`
+}
+
+function consentBody(
+  session: SessionClaims, grant: Grant, token: string, sessionTtlSec: number, now: number, problem?: string,
+): string {
+  const said = [grant.deviceName, grant.devicePlatform].filter(Boolean).join(' · ') || 'It gave no description'
+  const minutesLeft = Math.max(1, Math.ceil((grant.expiresAt - now) / 60_000))
+  return `<h1>Connect a device</h1>
+<p class="muted">Signed in as ${esc(session.email)}</p>
+${problem ? `<p class="problem">${esc(problem)}</p>` : ''}
+<p>Check that this is the code showing on your device:</p>
+<div class="code">${esc(formatUserCode(grant.userCode))}</div>
+<dl>
+  <dt>App</dt><dd>${esc(DEVICE_CLIENTS[grant.clientId] ?? grant.clientId)}</dd>
+  <dt>Device</dt><dd>${esc(said)}<br><span class="muted">as the device describes itself, which it could fake</span></dd>
+  <dt>Asked from</dt><dd>${esc(grant.requestAddress)}<br><span class="muted">the address this server saw</span></dd>
+  <dt>Code expires</dt><dd>in ${minutesLeft} min</dd>
+</dl>
+<p>If you connect it, that device can use this scanner as you for ${lifetimeText(sessionTtlSec)}, or until you sign out on it.</p>
+<form method="post" action="/authenticate/device">
+  <input type="hidden" name="user_code" value="${esc(grant.userCode)}">
+  <input type="hidden" name="form_token" value="${esc(token)}">
+  <label><input type="checkbox" name="on_my_device" value="yes" required> <span>This code is showing on a device I have with me.</span></label>
+  <label><input type="checkbox" name="i_started" value="yes" required> <span>I started this sign-in myself.</span></label>
+  <div class="buttons">
+    <button type="submit" name="decision" value="approve">Connect this device</button>
+    <button type="submit" name="decision" value="deny" class="secondary" formnovalidate>Deny</button>
+  </div>
+</form>
+<p class="muted">If someone sent you this link or code, choose Deny.</p>`
+}
