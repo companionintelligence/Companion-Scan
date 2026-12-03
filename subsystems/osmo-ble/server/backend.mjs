@@ -68,7 +68,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * pass `{ runOwned: true }`, so the run itself is not blocked.
  */
 let gridRunning = false;
-/** Set by POST /api/grid-stop; the run loop checks it between positions and unwinds cleanly. */
+/**
+ * Set by POST /api/grid-stop. The run checks it before and after every position, and before it
+ * parks between stations (awaitStation), and unwinds cleanly at the first of those it reaches.
+ */
 let gridCancelRequested = false;
 /**
  * Non-null while a multi-station run is PARKED between domes, waiting for the operator to
@@ -685,6 +688,12 @@ async function awaitStation({ nextStation, stationsPlanned, emit, maxWaitMs = ST
   // station to remember to distrust. Every way out of this park (advance, stop, timeout) goes
   // through this line.
   invalidateArc(`the capture parked for the move to station ${nextStation}; the arc moves with the tripod`);
+  // A grid-stop that arrived while the stop above was being written found no gate to release,
+  // so all it did was set gridCancelRequested and answer "Scan will stop after the current
+  // position". End the run here, on the seam between stations, rather than park with that stop
+  // pending. Nothing awaits between this check and the gate below, so a later stop finds the
+  // gate and releases it.
+  if (gridCancelRequested) return 'stop';
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const since = Date.now();
@@ -1700,6 +1709,15 @@ const routes = {
         }
 
         for (const [i, target] of stationGrid.entries()) {
+          // Checked before every move, not only after each capture (below). A stop that arrived
+          // before a station's first position (while the phone's MCP session was opening, for one)
+          // was answered "after the current position" with no position under way, so it ends the
+          // run here rather than after one more.
+          if (gridCancelRequested) {
+            incompleteReason = `Stopped by request during station ${station} of ${stationsPlanned}, `
+              + `after ${summary.positions} of ${perStation} position(s) in it.`;
+            break;
+          }
           const stationPosition = i + 1;
           position++;
           emit({ phase: 'moving', position, total, station, stationLabel: summary.label, stationPosition, perStation, target });

@@ -15,7 +15,8 @@
  *
  * What it does not reach: backend.mjs's ordering of awaits, its registration and cancellation of outside motions,
  * and the run loop. Those are the model's assumptions, read from the code and covered by the subsystem's own
- * server tests (subsystems/osmo-ble/server/wp-f*.test.mjs).
+ * server tests (subsystems/osmo-ble/server/wp-f*.test.mjs, and grid-stop-pending.test.mjs for a stop that lands
+ * as the run parks).
  *
  * Traces: spec/quint/traces/gimbal/*.itf.json, which are committed, and the directory in GIMBAL_ITF_DIR when the
  * spec gate (npm run spec:gimbal) has written fresh seeded ones. No trace is a failure, not a pass.

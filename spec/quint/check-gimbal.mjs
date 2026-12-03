@@ -6,7 +6,7 @@
 //   node spec/quint/check-gimbal.mjs --refresh-fixtures  rewrite spec/quint/traces/gimbal from a seeded run
 //
 // SPEC_SEED overrides the seed, and QUINT_SERVER_PORT the Apalache port (8846). Every step requires its exit code
-// and its result line; the planted bug (module gimbalInterlockBug) must fail.
+// and its result line; the planted bugs (modules gimbalInterlockBug and gimbalInterlockLostStop) must fail.
 
 import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -73,6 +73,10 @@ for (const name of observations) {
 gate.step('the planted bug (gimbalInterlockBug) is caught', quint, [
   'run', '--main', 'gimbalInterlockBug', MODEL, '--seed', SEED, '--max-samples', String(RUN.samples), '--max-steps', String(RUN.steps), '--verbosity', '1',
 ], { code: 1, lines: [/\[violation\]/, /❌ (parkedScanHasAtMostOneOutsideDriver|parkedOutsideDriveIsAlone)/] })
+
+gate.step('the planted lost stop (gimbalInterlockLostStop) is caught', quint, [
+  'run', '--main', 'gimbalInterlockLostStop', MODEL, '--invariant', 'aPendingStopNeverParks', '--seed', SEED, '--max-samples', String(RUN.samples), '--max-steps', String(RUN.steps), '--verbosity', '1',
+], { code: 1, lines: [/\[violation\]/, /❌ aPendingStopNeverParks/] })
 
 // Seeded traces with the action and picks of every step, replayed against the code.
 const traces = scratchDir('gimbal-itf')
