@@ -4,11 +4,16 @@
  *
  * The API server keeps scans/, worlds/, summaries/ and projects.json in the repo root, the folder Vite serves. The
  * proxy sends /scans and /worlds to the API server, which asks for a member token, but a proxy route matches the
- * address as sent: /Worlds/default.json and /%77orlds/default.json went to the file server instead, which opened
- * worlds/default.json on a case-insensitive disk and answered 200 with the world's member tokens, and /summaries was
- * never proxied. vite.config.ts now sets server.fs.deny (FILE_SERVER_DENY), Vite's own list included. The secrets are
- * the ones a machine keeps inside the repo: .mcp.local.json, .claude/, and the Android release signing files in
- * mobile/android/ (keystore.properties holds the keystore's passwords), which Vite's own list does not cover.
+ * address as sent, before percent-decoding: /%77orlds/default.json went to the file server instead, which decoded it
+ * and opened worlds/default.json on every OS, answering 200 with the world's member tokens; on a case-insensitive disk
+ * /Worlds/default.json did the same; and /summaries was never proxied. vite.config.ts now sets server.fs.deny
+ * (FILE_SERVER_DENY), Vite's own list included. The secrets are the ones a machine keeps inside the repo:
+ * .mcp.local.json, .claude/, and the Android release signing files in mobile/android/ (keystore.properties holds the
+ * keystore's passwords), which Vite's own list does not cover.
+ *
+ * The data is not only the names typed out below: a file is also planted wherever server/main.ts keeps data unless
+ * told otherwise (SERVER_DATA, each `process.env.<NAME>_DIR` or `_FILE` default in the repo), and must be refused. A
+ * default that moves, or a new one, fails here until FILE_SERVER_DENY covers it.
  *
  * Vite runs here for real, from the repo's vite.config.ts, on port 0 with nothing listening behind its proxy. The data
  * is planted in a scratch folder that stands in for the repo root (the config is evaluated there, as `npm run dev`
@@ -22,7 +27,7 @@
  */
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { createServer as createNetServer } from 'node:net'
@@ -52,9 +57,29 @@ function closedPort(): Promise<number> {
 process.env.TAILSCALE_HOSTNAME = '127.0.0.1'
 process.env.API_TARGET = `http://127.0.0.1:${await closedPort()}`
 
+/**
+ * Where the API server keeps its data unless told otherwise, read from server/main.ts: each `process.env.<NAME>_DIR`
+ * or `_FILE` it gives a default in the repo, as [name, path]. STATIC_DIR is left out: dist/ is the built app, which
+ * `vite preview` serves.
+ */
+const SERVER_DATA = [...readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
+  .matchAll(/process\.env\.(\w+_(?:DIR|FILE))\s*\?\?\s*'\.\/([^']+)'/g)]
+  .map(([, name, path]) => [name!, path!.replace(/\/+$/, '')] as const)
+  .filter(([name]) => name !== 'STATIC_DIR')
+/** A file in each folder of SERVER_DATA, and each file itself. */
+const SERVER_DATA_FILES = SERVER_DATA.map(([name, path]) => (name.endsWith('_DIR') ? `${path}/x.json` : path))
+
+/**
+ * `file` as an address that reaches the file server and opens that file on every disk: its first letter
+ * percent-encoded. No proxy route matches it, since a route matches the address as sent, and the file server decodes
+ * the address before it opens a file.
+ */
+const pastTheProxy = (file: string) => `/%${file.charCodeAt(0).toString(16).toUpperCase()}${file.slice(1)}`
+
 /** What every planted file holds, so a response that returns one is told apart from Vite's own pages. */
 const PLANTED = `planted-${process.pid}-${Date.now()}`
 const PLANTED_FILES = [
+  ...SERVER_DATA_FILES,
   'worlds/default.json',
   'worlds/page.html',
   'scans/scan-1/model.json',
@@ -153,12 +178,22 @@ async function assertRefused(port: number, root: string, paths: string[]): Promi
 /** `root` as a /@fs/ address, each segment percent-encoded. */
 const viaFs = (root: string) => `/@fs${root.split('/').map(encodeURIComponent).join('/')}`
 
+test('the data planted here includes where server/main.ts keeps it unless told otherwise', () => {
+  // If main.ts writes its defaults another way, this fails rather than reading none and planting only the names below.
+  const names = SERVER_DATA.map(([name]) => name)
+  for (const name of ['SCANS_DIR', 'WORLDS_DIR', 'SUMMARIES_DIR', 'PROJECTS_FILE']) {
+    assert.ok(names.includes(name), `server/main.ts no longer gives ${name} a default in the shape read here (read: ${names.join(', ')})`)
+  }
+})
+
 test('every spelling of the data folders, projects.json and the secret files is refused, under a root with glob characters in its name', async () => {
   // The deny patterns hold the root's path, so its brackets, braces, commas and +@! must be read as themselves.
   const root = standIn('ks fi (x) [y] {a,b} +@!')
   const { server, port } = await startVite(root)
   try {
     await assertRefused(port, root, [
+      // A file wherever server/main.ts keeps data by default, spelled so that it reaches the file server.
+      ...SERVER_DATA_FILES.map(pastTheProxy),
       // The review's two spellings: a capital letter, and a percent-encoded one, under a folder the proxy sends on.
       '/Worlds/default.json',
       '/%77orlds/default.json',

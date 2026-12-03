@@ -180,15 +180,16 @@ for (const route of ['/rtc-signal', '/events']) {
 // summaries/ and projects.json in the repo root are the defaults of SCANS_DIR, WORLDS_DIR, SUMMARIES_DIR and
 // PROJECTS_FILE (server/main.ts). The proxy above sends /scans and /worlds to the API server, which asks for a member
 // token, but a proxy route matches the address as sent, case for case and before percent-decoding, and /summaries is
-// not proxied at all. Every other spelling reached the file server, which on a case-insensitive disk (macOS, Windows)
-// opens /Worlds/default.json or /%77orlds/default.json as worlds/default.json, and handed it to anyone who could reach
-// the port. So the file server refuses those names in the repo root itself, in each spelling such a disk opens as the
-// same name, and with them test:box's .test-run/ (the same data, under test) and the secrets a machine can keep inside
-// the repo: .mcp.local.json and .claude/ in its root, and in any folder the Android release signing files
-// (mobile/android/keystore.properties holds the keystore's passwords, beside *.jks or *.keystore keystores; see
-// mobile/README.md, "Publishing"). Certificates, keys, .env files and .git are on Vite's own list, kept below. A data
-// folder one of those variables moves elsewhere inside the repo is not covered.
-// tests/unit/node/wp-vite-file-server.test.ts holds this list.
+// not proxied at all. Every other spelling reached the file server, which decodes the address before it opens a file:
+// /%77orlds/default.json opened worlds/default.json on every OS, and on a case-insensitive disk (macOS, Windows)
+// /Worlds/default.json did too. It handed them to anyone who could reach the port. So the file server refuses those
+// names in the repo root itself, in each spelling a case-insensitive disk opens as the same name, and with them
+// test:box's .test-run/ (the same data, under test) and the secrets a machine can keep inside the repo: .mcp.local.json
+// and .claude/ in its root, and in any folder the Android release signing files (mobile/android/keystore.properties
+// holds the keystore's passwords, beside *.jks or *.keystore keystores; see mobile/README.md, "Publishing").
+// Certificates, keys, .env files and .git are on Vite's own list, kept below. A data folder one of those variables
+// moves elsewhere inside the repo is not covered. tests/unit/node/wp-vite-file-server.test.ts holds this list, and
+// plants a file wherever server/main.ts keeps data by default, so a default that moves, or a new one, fails it.
 
 // Letters a case-insensitive disk opens as an ASCII letter, or a pair of them, that picomatch's `nocase` (how Vite
 // matches server.fs.deny) does not: APFS folds case the Unicode way, so ſ is s, the Kelvin sign is k, ß is ss and ﬁ
