@@ -13,6 +13,8 @@ The four build targets the owner asked for on 2026-11-23, how each one is built,
 
 The target list named RealityKit for iOS. On 2026-11-23 the owner chose SceneKit instead ([0003](0003-ios-renderer.md)). ARKit-CoreLocation renders with SceneKit, and the repo has no RealityKit code.
 
+> **As built, noted 2026-12-03.** The iOS geo view has used neither ARKit-CoreLocation nor SceneKit since [ADR 0017](../../adr/0017-ios-geo-view-on-arkit-geo-tracking.md) (#312, `e8bd5d8`, 2026-11-24). `GeoViewController.swift` runs ARKit geo tracking (`ARGeoTrackingConfiguration`, an `ARGeoAnchor` per Place) where ARKit has coverage at the phone's location, and world tracking aligned to gravity and heading, with labels placed from GPS and the compass, elsewhere. It draws in RealityKit's `ARView`, as the scanner's view does (ADR 0012). ARKit-CoreLocation is out of the project. The iOS rows in this README and tickets 0003 and 0006 keep what was decided and built on 2026-11-23.
+
 None of the four targets has run on a device.
 
 ## What the parallel build tree supplies

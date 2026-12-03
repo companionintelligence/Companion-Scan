@@ -16,7 +16,18 @@
  */
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { InferenceRouter, WebGpuInferenceError } from '../../../src/inference/router.ts'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  InferenceRouter,
+  NO_WEBGPU_REASON,
+  ON_DEVICE_IN_BUILD,
+  ON_DEVICE_NOT_IN_APP_REASON,
+  WebGpuInferenceError,
+} from '../../../src/inference/router.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
 // ─── Browser-global stubs ──────────────────────────────────────────────────
 // router.ts assumes a browser: a Worker constructor, navigator.gpu for
@@ -100,7 +111,7 @@ async function flushMicrotasks(turns = 5): Promise<void> {
 
 // ─── Capability check ───────────────────────────────────────────────────────
 
-test('hasWebGPU: an adapter check after probeWebGPU(), not a build flag', async () => {
+test('hasWebGPU: in the web build, an adapter check after probeWebGPU()', async () => {
   setGpuSupported(true)
   const router = new InferenceRouter()
   assert.equal(router.hasWebGPU, false, 'nothing is claimed before the probe has run')
@@ -111,6 +122,74 @@ test('hasWebGPU: an adapter check after probeWebGPU(), not a build flag', async 
   const withoutGpu = new InferenceRouter()
   assert.equal(await withoutGpu.probeWebGPU(), false)
   assert.equal(withoutGpu.hasWebGPU, false)
+})
+
+// ─── The apps: no on-device path in the build ──────────────────────────────
+
+test('an app build offers no on-device path: no adapter is asked for, a stored "webgpu" resolves to server, and no worker starts', async () => {
+  let asked = 0
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { gpu: { requestAdapter: async () => { asked++; return { limits: {} } } } },
+    configurable: true,
+    writable: true,
+  })
+  ;(globalThis as unknown as { localStorage: unknown }).localStorage = new FakeStorage()
+  const storage = globalThis.localStorage as unknown as FakeStorage
+  storage.setItem('infer-mode', 'webgpu')
+  const workers = FakeWorker.instances.length
+
+  // The app builds leave the runtime out (scripts/native/build-web.mjs, ON_DEVICE_RUNTIME), with a WebView that has WebGPU.
+  const app = new InferenceRouter({ onDeviceInBuild: false })
+  assert.equal(await app.probeWebGPU(), false)
+  assert.equal(app.hasWebGPU, false, 'so the panel shows no model row and the toggle disabled')
+  assert.equal(asked, 0, 'the WebView is not asked for an adapter')
+  await app.init()
+  assert.equal(app.path, 'server')
+  app.setMode('webgpu')
+  assert.equal(app.path, 'server', 'the toggle cannot turn it on')
+  assert.equal(FakeWorker.instances.length, workers, 'no worker is started')
+  assert.equal(storage.getItem('infer-mode'), 'webgpu', 'the preference is kept, as on a device without WebGPU')
+
+  // Control: Node runs router.ts as the web build does (no VITE_DISABLE_PWA), and the same device and preference get the path.
+  assert.equal(ON_DEVICE_IN_BUILD, true)
+  const web = new InferenceRouter()
+  await web.init()
+  assert.equal(web.path, 'webgpu')
+  assert.equal(asked, 1)
+  assert.equal(FakeWorker.instances.length, workers + 1)
+})
+
+test('the reason the panel gives for its disabled On-device toggle fits the build, and an app\'s says where photos go', async () => {
+  // An app build, in a WebView that has WebGPU: what is missing is the app's on-device path, not the WebView's WebGPU.
+  setGpuSupported(true)
+  const app = new InferenceRouter({ onDeviceInBuild: false })
+  await app.probeWebGPU()
+  assert.equal(app.onDeviceUnavailableReason, 'On-device detection is only in the web app. This app sends photos to your Scan server for analysis.')
+  assert.equal(app.onDeviceUnavailableReason, ON_DEVICE_NOT_IN_APP_REASON)
+  assert.doesNotMatch(ON_DEVICE_NOT_IN_APP_REASON, /WebGPU|browser/, 'it does not blame the WebView')
+
+  // The web build in a browser with no adapter: the browser's WebGPU is what is missing.
+  setGpuSupported(false)
+  const web = new InferenceRouter({ onDeviceInBuild: true })
+  await web.probeWebGPU()
+  assert.equal(web.onDeviceUnavailableReason, 'This browser has no WebGPU support')
+  assert.equal(web.onDeviceUnavailableReason, NO_WEBGPU_REASON)
+  // With an adapter there is nothing to explain, and the toggle is enabled.
+  setGpuSupported(true)
+  const capable = new InferenceRouter()
+  await capable.probeWebGPU()
+  assert.equal(capable.onDeviceUnavailableReason, null)
+
+  // The scanner hands the router's reason to the side panel, as its webGPUUnavailableReason, and words none of its own.
+  const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(main, /\n {4}router\.onDeviceUnavailableReason,\n {4}resetScanner,\n {2}\)\n {2}panel\.mount\(\)/)
+  assert.doesNotMatch(main, /no WebGPU support/)
+  // The panel puts it on the disabled toggle, and under it in place of the mode's own line, whose server words
+  // ("Sends photos to your Scan server for analysis.") an app would otherwise lose: so the app's reason keeps them.
+  const panel = readFileSync(join(ROOT, 'src/ui/panel.ts'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(panel, /this\._aiWebGPUBtn\.title = this\.webGPUUnavailableReason\n/)
+  assert.match(panel, /return this\.webGPUUnavailableReason\n\s*\?\? \(mode === 'server'\n\s*\? 'Sends photos to your Scan server for analysis\.'/)
+  assert.match(ON_DEVICE_NOT_IN_APP_REASON, /sends photos to your Scan server for analysis\.$/)
 })
 
 // ─── Un-gating: the stored preference wave 04 preserved is honoured ────────

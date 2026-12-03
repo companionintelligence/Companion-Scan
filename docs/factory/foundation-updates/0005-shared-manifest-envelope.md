@@ -4,7 +4,7 @@
 > **Commit style:** `refactor(manifests): one PipelineManifest envelope, imported everywhere`
 > **Design:** this ticket is the spec
 > **Dependencies:** None — but coordinate with 0004 if it moves files into `src/shared/`
-> **Status:** ✅ Done — merged via [PR #73](https://github.com/companionintelligence/CI-Spatial/pull/73)
+> **Status:** ✅ Done — merged via [PR #73](https://github.com/companionintelligence/Companion-Scan/pull/73)
 > (commit `3a7ad1d`, plus a review follow-up `5c2b47a`), 2026-08-16. 0004 did not move
 > `lingbot_map_ply.ts` into `src/shared/`, so that coordination note turned out to be
 > moot. This ticket's implementation surfaced a general hazard significant enough to

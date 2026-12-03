@@ -419,6 +419,11 @@ export interface DeleteSentFramesResult {
   deleted: number
   /** Sessions the server no longer had, which is as good as deleted. */
   alreadyGone: number
+  /**
+   * Sessions the server has taken on but not yet removed (202): a job was still reading their frames, and they go as soon as
+   * it has ended. They stay on the list, so the next press asks again, and are counted as deleted once the server says 404.
+   */
+  pending: number
   /** Sessions the server refused or could not remove, or whose answer never came. */
   failed: number
   /** True when the server could not be reached: nothing past the first miss was tried. */
@@ -431,16 +436,17 @@ export interface DeleteSentFramesResult {
 
 /**
  * Asks the server in use to delete each session this phone sent to it. A session that is gone (404) is done. One the
- * server will not delete because it is a scan's own source (409) is dropped from the ledger and counted as failed: it is
- * not this phone's streamed frames and is deleted with its scan. A network failure stops the run, so an offline phone does
- * not wait out a timeout per session. What the server removed or no longer had leaves the ledger; the rest stays for a retry.
- * Sessions sent to another Scan server are not asked about, and stay.
+ * server has taken on but must finish once a job reading it has ended (202) is not done yet: it stays, and is asked about
+ * again on the next press. One the server will not delete because it is a scan's own source (409) is dropped from the
+ * ledger and counted as failed: it is not this phone's streamed frames and is deleted with its scan. A network failure
+ * stops the run, so an offline phone does not wait out a timeout per session. What the server removed or no longer had
+ * leaves the ledger; the rest stays for a retry. Sessions sent to another Scan server are not asked about, and stay.
  */
 export async function deleteSentFrames(
   ledger: KeyframeSessionLedger,
   fetchFn: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<DeleteSentFramesResult> {
-  const result: DeleteSentFramesResult = { deleted: 0, alreadyGone: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }
+  const result: DeleteSentFramesResult = { deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }
   const done: string[] = []
   for (const sessionId of ledger.ids()) {
     let response: Response
@@ -453,7 +459,10 @@ export async function deleteSentFrames(
       result.offline = true
       break
     }
-    if (response.ok) {
+    if (response.status === 202) {
+      // Hidden on the server from now on, and deleted when the job reading it has ended: kept, to be asked about again.
+      result.pending += 1
+    } else if (response.ok) {
       result.deleted += 1
       done.push(sessionId)
     } else if (response.status === 404) {
@@ -488,10 +497,19 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   if (!hadAny) {
     return `This phone does not remember sending frames to this server. Frames sent by another phone, or before this phone kept a list, go when their scan is deleted.${result.elsewhere > 0 ? ` ${ledgerNote({ elsewhere: result.elsewhere, forgotten: 0 })}` : ''}`
   }
-  if (result.offline) return `Could not reach your server. Nothing more was deleted.${tail}`
+  // Not "deleted": the server has only taken these on (202), and says 404 once they are gone.
+  const waiting = result.pending > 0 ? ` ${pendingText(result.pending)}` : ''
+  if (result.offline) return `Could not reach your server. Nothing more was deleted.${waiting}${tail}`
   const removed = result.deleted + result.alreadyGone
-  if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${tail}`
-  return (removed === 1 ? 'Deleted the frames from 1 scan session on your server.' : `Deleted the frames from ${removed} scan sessions on your server.`) + tail
+  if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${waiting}${tail}`
+  if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`
+  return (removed === 1 ? 'Deleted the frames from 1 scan session on your server.' : `Deleted the frames from ${removed} scan sessions on your server.`) + waiting + tail
+}
+
+/** What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. */
+function pendingText(pending: number): string {
+  const sessions = pending === 1 ? '1 scan session' : `${pending} scan sessions`
+  return `The frames from ${sessions} are hidden on your server and will be deleted when the job reading them ends. Press again to check.`
 }
 
 // ── The service worker's offline queue ──────────────────────────────────────

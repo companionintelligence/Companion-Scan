@@ -63,7 +63,7 @@ static server in `web/server.mjs`.
 
 ## Multi-station capture — the scan that actually reconstructs
 
-This gimbal is a third capture path for CI-Spatial, beside 8th Wall SLAM and native WebXR: a
+This gimbal is a third capture path for Companion Scan, beside 8th Wall SLAM and native WebXR: a
 tripod stands still, the gimbal sweeps a dome from that spot, the operator picks the tripod up
 and carries it somewhere else, and it sweeps again. No AR runtime, no SLAM, no ARCore. That
 matters because the test phone (XREAL Beam Pro) has no ARCore at all, so WebXR is permanently
@@ -437,17 +437,17 @@ the gimbal at all (see below). Positioning is **closed-loop** (speed corrections
 telemetry) because the absolute-angle opcode is dead: always check `converged` in the result
 rather than assuming a call that returned without erroring reached its target.
 
-### As a subsystem for CI-Spatial
+### As a subsystem for Companion-Scan
 
-This lives at `subsystems/osmo-ble/` inside the CI-Spatial repo as its gimbal-control
+This lives at `subsystems/osmo-ble/` inside the Companion-Scan repo as its gimbal-control
 subsystem — registered via the repo root's `.mcp.json`, with the integration contract documented
-in `../../docs/operations/GIMBAL_INTEGRATION.md`. Key finding from that integration: CI-Spatial's scanner
+in `../../docs/operations/GIMBAL_INTEGRATION.md`. Key finding from that integration: Companion Scan's scanner
 client auto-captures purely off the phone's own tracked movement (distance/rotation thresholds),
 so no signaling between this subsystem and the scanner client is needed for a basic sweep —
 physically moving the phone via `gimbal_sweep` is sufficient on its own. For an exact photo
 count instead, the backend orchestrates the whole run itself: `POST /api/grid-capture`, driven by
 `npm run cli -- grid` or the web UI's **Run scan**, moves the gimbal and takes each photo on the
-phone. Only the CLI's `--ingest` then posts the photos to CI-Spatial's own `/ingest-photos`. The
+phone. Only the CLI's `--ingest` then posts the photos to Companion Scan's own `/ingest-photos`. The
 web UI's Run scan leaves them on the phone, linked from each result row, and with Capture set to
 **Scanner app** it takes none: the phone's scanner page captures its own pose-tagged keyframes.
 See `GIMBAL_INTEGRATION.md`'s grid-capture section.

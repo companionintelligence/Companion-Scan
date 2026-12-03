@@ -1,6 +1,6 @@
-# Test Infrastructure Guide — CI-Spatial
+# Test Infrastructure Guide — Companion-Scan
 
-This guide details the test architecture, configuration, commands, and setups for testing the **CI-Spatial** project.
+This guide details the test architecture, configuration, commands, and setups for testing the **Companion-Scan** project.
 
 ---
 

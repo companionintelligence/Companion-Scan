@@ -4,7 +4,7 @@
 > **Commit style:** `docs(config): sync env-var docs, fix stale repo names, freeze protected identifiers`
 > **Design:** this ticket is the spec
 > **Dependencies:** None
-> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/CI-Spatial/pull/71)
+> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/Companion-Scan/pull/71)
 > (commit `1af3686`), 2026-08-16. The product-naming Open Question below is still
 > genuinely unresolved and continues to block the cosmetic renames in this wave
 > README's "Explicitly deferred" section.

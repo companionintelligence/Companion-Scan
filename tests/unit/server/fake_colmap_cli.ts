@@ -6,8 +6,13 @@
  * Not a test file: `npm run test:server` runs only `*.test.ts`. It reads and writes the files the command line names and nothing else, and opens no
  * connection.
  */
+import { answerHelp } from './colmap_help_fixtures.ts'
 import { fakeColmap, type SolverFrame, type V3 } from './sfm_fixtures.ts'
 import * as fs from 'node:fs/promises'
+
+// The server reads which options a COLMAP takes from `<command> -h` before it runs one (server/colmap/colmap_options.ts):
+// this one answers as a COLMAP 3.13 would.
+if (await answerHelp(process.argv.slice(2))) process.exit(0)
 
 const worldPath = process.env.FAKE_COLMAP_WORLD
 if (!worldPath) {

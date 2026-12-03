@@ -59,8 +59,9 @@ function countedBody(
  * Parse a multipart or urlencoded request body under `maxBytes`. Resolves to
  * `null` when the body is over the cap. A body that is not form data throws, as
  * `formData()` does. `Response.formData()` holds the whole upload in memory, so
- * the byte cap is what bounds that memory. The 1.5 GB photo and video defaults
- * are a memory risk to review.
+ * the byte cap is what bounds that memory. The video and photo ingests, whose
+ * caps are 1.5 GB, write their uploads to disk as they arrive instead
+ * (server/multipart_stream.ts).
  */
 export async function readFormDataCapped(req: Request, maxBytes: number): Promise<FormData | null> {
   if (declaredLengthExceeds(req.headers, maxBytes)) return null
@@ -93,23 +94,37 @@ export async function readTextCapped(req: Request, maxBytes: number): Promise<st
 }
 
 /**
- * Why a photo upload is refused before any photo is written, or `null` when it may be written.
+ * Whether a Content-Type header names JSON: `application/json`, with any parameters (a charset).
  *
- * The total bytes of an upload are capped, but the number of parts is not. A large body of tiny
- * parts would write one file per part, so the count and the size of each part are checked first.
- * Each limit is a whole number: a count above `maxCount` is refused, and so is any part above
- * `maxPartBytes`.
+ * A web page on another site may send a form or `text/plain` here with no CORS preflight, and
+ * with sign-in off the server took such a body for the JSON it spelled (S-06 of the 2026-12-02 iOS
+ * review). `application/json` is not one of the types a page may send that way, so a JSON route
+ * that requires it puts a request from another site to the CORS preflight first.
+ */
+export function isJsonContentType(value: string | null | undefined): boolean {
+  return (value ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json'
+}
+
+/**
+ * Why a photo upload is refused, or `null` when it may be kept.
+ *
+ * The total bytes of an upload are capped, but that does not bound the number of parts. A large
+ * body of tiny parts would write one file per part, so the count and the size of each part are
+ * capped too. POST /ingest-photos writes no photo past the count and cuts a photo off at the size
+ * cap as it arrives (server/multipart_stream.ts), then asks this of the tally of every photo part
+ * it was sent, written or not: how many, and the bytes of the largest. It removes the photos it
+ * wrote when this refuses. Each limit is a whole number: a count above `maxCount` is refused, and
+ * so is a largest part above `maxPartBytes`.
  */
 export function photoUploadRefusal(
-  parts: readonly { size: number }[],
+  photos: { count: number; largest: number },
   limits: { maxCount: number; maxPartBytes: number },
 ): string | null {
-  if (parts.length > limits.maxCount) {
-    return `too many photos: ${parts.length} sent, at most ${limits.maxCount} per upload`
+  if (photos.count > limits.maxCount) {
+    return `too many photos: ${photos.count} sent, at most ${limits.maxCount} per upload`
   }
-  const largest = parts.reduce((max, part) => Math.max(max, part.size), 0)
-  if (largest > limits.maxPartBytes) {
-    return `a photo is ${largest} bytes; the limit is ${limits.maxPartBytes} bytes per photo`
+  if (photos.largest > limits.maxPartBytes) {
+    return `a photo is ${photos.largest} bytes; the limit is ${limits.maxPartBytes} bytes per photo`
   }
   return null
 }

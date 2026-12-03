@@ -231,7 +231,30 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
 
 /**
+ * localStorage key: whether the scanner takes the room with Apple's RoomPlan as a scan ends, `'on'` or `'off'`, on an
+ * iPhone with LiDAR (src/ar/room-model.ts). A prototype, R-18 of the 2026-12-02 iOS review: absent means off. Written
+ * when the person toggles Room in More. The name is the one wave 23's plan gives its room-model setting
+ * (docs/factory/23-roomplan-capture/0003-room-scene.md), which writes the same two values. Frozen from here on: renaming it
+ * turns Room off again for everyone who turned it on.
+ */
+export const ROOM_MODEL_KEY = 'companion-scan-room-model'
+
+/**
  * sessionStorage key: what the last Stop saved (counts of photos, objects and frames, and where it went), carried over
  * the reload so the start screen can say it once. Read and removed on the next start.
  */
 export const LAST_SAVED_SCAN_KEY = 'companion-scan-last-saved'
+
+/**
+ * localStorage key: set to '1' once a phone app has logged its launch-timing line (src/shared/launch-timing.ts), so
+ * the line of a later launch does not say it is the first. Not user data. Renaming it makes the next launch of every
+ * installed app say "first launch" once, which would mislead a start-up time read from it (device row N-01).
+ */
+export const LAUNCHED_KEY = 'companion-scan-launched'
+
+/**
+ * sessionStorage key: set to '1' by the first page of a phone app's run that logs the launch-timing line
+ * (src/shared/launch-timing.ts). The WebView keeps it across the run's reloads and page changes and starts the next run
+ * without it, so a later page of the same run says "page load", not "relaunch". Not user data.
+ */
+export const LAUNCH_SESSION_KEY = 'companion-scan-launch-session'

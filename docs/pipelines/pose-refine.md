@@ -128,13 +128,12 @@ in words. If the keyframes changed since the solve, the result is not used and t
 COLMAP 4.1.1 without CUDA, 32 views of 640x480, recorded poses with 2.5 cm of noise per axis and about 0.8 degrees
 of yaw noise (`pose_refine_toy.test.ts`): position RMS error went from 4.4 cm to 0.9 cm and orientation RMS error
 from 0.88 to 0.23 degrees. At 24 views the walk was too sparse and the run was refused. This is a rendered room with
-no blur and no rolling shutter; it says the plumbing is right, not what a real room will do.
+no blur and no rolling shutter; it says the plumbing is right, not what a real room will do. The first measurement
+went through a wrapper script that renamed two options for 4.x; on 2026-12-02 the stage ran Homebrew's 4.1.1 directly,
+passing the names that binary lists, and gave the same numbers (`COLMAP_E2E=1`, all three toy tests passed).
 
 ## Limitations
 
-- **COLMAP 4.x needs a wrapper.** The shared command builders use COLMAP 3.13 option names
-  (`--SiftExtraction.max_image_size`, matcher type `SIFT`), which 4.1.1 rejects. This affects every COLMAP stage, not
-  only this one. The measurement above used a wrapper script that renames those two options.
 - A very long session can need more pairs than the pair list allows (`MAX_PAIRS`, 20,000), and is then skipped.
 - The editor has no control for either job: both are queued through the API.
 - The turn of the result is only as good as the recorded orientations on average. An error every frame shares (a

@@ -57,6 +57,7 @@ import {
   writeRunnerManifest,
 } from '../run_with_deadline.ts'
 import { lingBotCloudCollapsed } from './splat_train_dataset.ts'
+import { underExitWithParent } from '../subprocess.ts'
 import * as fs from 'node:fs/promises'
 import { makeTempDir } from '../fs_util.ts'
 export type { SplatDetectManifest }
@@ -419,9 +420,13 @@ async function defaultSpawn(
   extraEnv: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<{ code: number; stderr: string; timeoutReason: string | null }> {
+  // splat_analyzer's scripts are not this repo's, so they cannot watch their stdin as its workers do: they run under
+  // server/exit_with_parent.ts, which watches it for them, in a process group of its own. A deadline kills that group
+  // whole, the server stops it when the server stops, and it stops itself when the server is gone (subprocess.ts).
+  const worker = underExitWithParent('splat-detect', bin, args)
   const output = await runWithDeadline(
-    bin,
-    { args, env: extraEnv, stdout: 'piped', stderr: 'piped' },
+    worker.bin,
+    { ...worker.options, env: extraEnv, stdout: 'piped', stderr: 'piped' },
     budgetFromEnv('SPLAT_DETECT_TIMEOUT_MS', DEFAULT_DETECT_TIMEOUT_MS),
     KILL_GRACE_MS,
     signal,

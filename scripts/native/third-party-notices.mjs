@@ -31,7 +31,8 @@
  *     behind the APK.
  *   - Components no package manager knows: the vendored XR Engine (mobile, except a build that forces
  *     WebXR, which leaves it out: scripts/native/build-web.mjs, bundlesEngine), the Draco decoder,
- *     the onnxruntime-web WASM files, qrcodegen, and the WebView2 loader (Windows).
+ *     qrcodegen, and the WebView2 loader (Windows). No app carries the onnxruntime-web WASM files
+ *     (build-web.mjs, ON_DEVICE_RUNTIME).
  *   - Data the bundle includes by its module: the World Magnetic Model coefficients (NOAA NCEI), when
  *     the web bundle holds src/world/wmm<year>-coefficients.ts (addBundledData).
  *   - The Quest app (--shell quest): every library in its release APK, direct or transitive, from its
@@ -430,17 +431,8 @@ function addVendored(notices, shell, targets, engineBundled) {
     source: 'https://github.com/google/draco',
     note: existsSync(join(draco, 'README.md')) ? 'The three.js copy states the Apache License 2.0 in its README.' : undefined,
   }, apacheText())
-  const ort = readJson(join(ROOT, 'node_modules', 'onnxruntime-web', 'package.json')).version
-  const ortTexts = licenceFiles(join(ROOT, 'node_modules', 'onnxruntime-web'))
-  notices.add({
-    group: 'vendored',
-    name: 'onnxruntime-web WebAssembly runtime (Microsoft), copied to ort/',
-    version: ort,
-    licence: 'MIT',
-    source: 'https://github.com/microsoft/onnxruntime',
-    note: (ortTexts.length ? '' : `${suppliedNote('package', SUPPLIED_TEXTS['npm:onnxruntime-web'])} `)
-      + `The WebAssembly build also contains third-party code, which onnxruntime lists with its licences in https://github.com/microsoft/onnxruntime/blob/v${ort}/ThirdPartyNotices.txt.`,
-  }, ortTexts.length ? ortTexts : SUPPLIED_TEXTS['npm:onnxruntime-web'].map(suppliedText))
+  // No onnxruntime-web WebAssembly (public/ort): every app build leaves the on-device runtime out
+  // (scripts/native/build-web.mjs, ON_DEVICE_RUNTIME), and its module list with it.
   const qr = readFileSync(join(ROOT, 'src', 'third-party', 'qrcodegen', 'qrcodegen.ts'), 'utf8')
   const qrHeader = qr.match(/^\/\*([\s\S]*?)\*\//)?.[1].split('\n').map((line) => line.replace(/^\s*\* ?/, '')).join('\n').trim()
   notices.add({

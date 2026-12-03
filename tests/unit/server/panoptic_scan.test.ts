@@ -27,6 +27,7 @@ import {
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { reportingInterpreter } from './fake_worker.ts'
 
 const seg = (over: Record<string, unknown> = {}) => ({
   label: 'chair',
@@ -172,6 +173,24 @@ test('a session with no keyframes is skipped, and says how to fix it', async () 
     const m = await runPanopticScan({ sessionDir: dir, python: '/bin/sh', panopticDir: dir })
     assertEquals(m.status, 'skipped')
     assertStringIncludes(m.remediation ?? '', 'Stream keyframes')
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('the worker is started in a process group of its own, with a stdin pipe that closes when the server goes', { skip: process.platform === 'win32' }, async () => {
+  // So the server stops it, and what it started, when the server stops, and the worker stops itself if the server is
+  // killed outright (server/subprocess.ts, scripts/_exit_with_parent.py).
+  const dir = await makeTempDir()
+  try {
+    await fs.writeFile(`${dir}/panoptic_worker.py`, '')
+    await fs.writeFile(`${dir}/kf-00000.jpg`, 'x')
+    const python = await reportingInterpreter(dir)
+    const m = await runPanopticScan({ sessionDir: dir, python: python.bin, panopticDir: dir })
+    assertEquals(m.status, 'error', 'the stand-in exits 1')
+    const started = await python.report()
+    assertEquals(started.pgid, started.pid, 'the worker leads a process group of its own')
+    assertEquals(started.stdin, 'pipe')
   } finally {
     await fs.rm(dir, { recursive: true })
   }

@@ -4,7 +4,7 @@
 > **Commit style:** `refactor(viewer): import the shared PLY parser instead of a copied one`
 > **Design:** this ticket is the spec
 > **Dependencies:** None
-> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/CI-Spatial/pull/71)
+> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/Companion-Scan/pull/71)
 > (commit `dcfa7b9`), 2026-08-16. `LingBotMapManifest`'s declaration in
 > `src/viewer/lingbot-map.ts` shifted from line 19 to line 20 (one import line added)
 > — 0005 cites the old line number, re-grep before relying on it there.

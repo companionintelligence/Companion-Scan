@@ -12,6 +12,7 @@
  *     from an upload is the only real geometry it has;
  *   - what the splat and person jobs wrote (the suffixes main.ts serves as splat artifacts) and a person scan's `.4d/` folder;
  *   - what panoptic-lift wrote: `.panoptic.detections.json` and `.panoptic-lift.manifest.json`;
+ *   - the RoomPlan room the iOS app sent with it, `.roomplan.json` (server/room_plan.ts);
  *   - its interactive assets' `.interactive/` folder: the GLBs and delivery reports, and the PhysAg3D case folders that hold
  *     a copy of the keyframe each was made from (server/physag3d/asset_files.ts); a case folder under PHYSAG3D_RUNS_DIR goes
  *     with the session whose frame it copied (`removeSessionCopies`);
@@ -22,42 +23,51 @@
  *
  * ## The order, and what a failure leaves
  *
- * 1. Mark the scan as being deleted, then cancel the jobs waiting for it and refuse (409) while one is running on it
- *    (server/scan_job_guard.ts). Nothing has been removed yet, so a refusal costs nothing: a running job is looked for first,
- *    and nothing is cancelled when one is found. A failure later on has cancelled the jobs that were waiting, which were queued
- *    for a scan that is being deleted.
+ * 1. Mark the scan as being deleted, cancel the jobs waiting for it, and ask the ones running on it to stop
+ *    (server/scan_job_guard.ts). A deletion is never refused because a job is running (C-01: the phone that withdraws its
+ *    consent was told 409 and the frames and the model stayed). It waits a short while (`STOP_WAIT_MS`) for those jobs to
+ *    end. When one has not, the deletion is kept: a `scan-delete` WorldJob, which the pump runs as soon as the last of them
+ *    has ended and before any other job, and which a restart runs first (main.ts). The reply is then a 202 that says so,
+ *    and until the job has run the scan stays marked: no job starts on it, and none of it is listed or served. The world
+ *    exports that hold a copy of it are removed before that reply. Asked again, the delete answers 202 while it waits and
+ *    404 once it is gone.
  * 2. The sessions, then the scan's own files, then the worlds. A scan that stays because something could not be removed
  *    keeps every link to what is left, so deleting it again finishes the job: the reply is a 500 with counts, never a
  *    200 over a file that is still there. A file that is already gone counts as removed, so a repeated delete succeeds.
  *
+ * A job that ends after it was asked to stop has written nothing that stays: the deletion runs after it, and takes what it
+ * wrote. `DELETE /scans?confirm=delete-all` is the exception, as it always was: it refuses (409) while a job runs on any scan,
+ * and removes nothing, because it is not a withdrawal of one scan but a person clearing the server.
+ *
  * Replies name no path. A reason, if there is one, is an error's name.
  */
 import { INTERACTIVE_ASSET_DIR_SUFFIX } from './physag3d/asset_files.ts'
+import { within } from './run_with_deadline.ts'
 import { safeSlug, scanIdFor } from './scan_id.ts'
 import {
+  holdDeletion,
   type RunningScanJob,
   markEveryScanBeingDeleted,
   markScansBeingDeleted,
+  markSessionsBeingDeleted,
+  releaseDeletion,
+  scanDeletionKey,
+  scanFilesBeingDeleted,
+  stopWaitMs,
 } from './scan_job_guard.ts'
 import {
   deleteAllSessions,
   deleteScanSessions,
   type RemoveSessionCopies,
   scanSessionDeletionBody,
+  scanSessionsToDelete,
   UNPUBLISHED_UPLOAD_MAX_AGE_MS,
 } from './session_deletion.ts'
 import { PART_SUFFIX } from './world/scan_store.ts'
+import { ROOM_PLAN_SUFFIX } from './room_plan.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
 
-/**
- * How long a delete waits for the upload's own optimize-scan job to finish before it answers 409. Adopted, not
- * measured (ADR 0005 rule 5): the optimizer takes a few seconds on a room scan on this server; a delete that finds one
- * still running after this long is told to try again, like one that finds a splat job.
- */
-const OPTIMIZE_SETTLE_MAX_MS = 15_000
-/** How often that wait looks again. */
-const OPTIMIZE_SETTLE_POLL_MS = 100
 
 /** What the optimizer writes beside a scan, by suffix. */
 const OPTIMIZER_SUFFIXES = ['.opt.glb', '.lod1.glb', '.lod2.glb', '.manifest.json'] as const
@@ -72,12 +82,18 @@ const LINGBOT_GLB_SUFFIX = '.lingbot.glb'
  */
 const PANOPTIC_LIFT_SUFFIXES = ['.panoptic.detections.json', '.panoptic-lift.manifest.json'] as const
 
+/**
+ * The RoomPlan room the upload kept beside the scan (server/room_plan.ts). Taken here whatever main.ts serves, for the reason
+ * panoptic-lift's files are: it describes the scan's room. main.ts serves it too, so it is in `splatSuffixes` as well.
+ */
+const ROOM_SUFFIXES = [ROOM_PLAN_SUFFIX] as const
+
 /** The folder under the scans directory that SenseNova jobs write into, one folder per job. */
 const SENSENOVA_DIR = '.sensenova'
 
 /** The reply a route sends: a status and a body, so the route is a few lines. */
 export interface ScanDeleteReply {
-  status: 200 | 400 | 404 | 409 | 500
+  status: 200 | 202 | 400 | 404 | 409 | 500
   body: Record<string, unknown>
 }
 
@@ -92,6 +108,22 @@ export interface ScanDeletionDeps {
    * SenseNova jobs wrote a folder for it.
    */
   claimJobs(filename: string): Promise<{ running: RunningScanJob[]; senseNovaJobIds: string[] }>
+  /**
+   * Asks the jobs `jobIds` to stop, and resolves when every one of them has ended, however it ended (main.ts: the pump's
+   * `stop`, with `StoppedForDeletion`). A job that is not running has ended.
+   */
+  stopJobs(jobIds: readonly string[]): Promise<void>
+  /**
+   * Keeps the deletion for later: records a `scan-delete` job for the scan, to run as soon as the jobs `after` have ended,
+   * before any other job (main.ts, the pump's `enqueueFirst`). One per scan: asked again, it is the job already there. The
+   * marks that keep the scan from being worked on, listed or served are held by the caller until that job has run.
+   */
+  finishLater(filename: string, after: readonly string[]): Promise<void>
+  /**
+   * How long to wait for the running jobs to end before the deletion is kept for later. When left out, `STOP_WAIT_MS` or
+   * the environment's `DELETE_STOP_WAIT_MS` (scan_job_guard.ts `stopWaitMs`).
+   */
+  stopWaitMs?: number
   /**
    * Removes the world exports that hold a copy of the scan's geometry (`<world>.world.glb`, built on demand by a job), whether or
    * not the world they came from still lists the scan (a scan that was moved to another Place leaves the export of the world it
@@ -172,6 +204,7 @@ export async function removeScanFiles(opts: {
     ...OPTIMIZER_SUFFIXES,
     LINGBOT_GLB_SUFFIX,
     ...PANOPTIC_LIFT_SUFFIXES,
+    ...ROOM_SUFFIXES,
     ...opts.splatSuffixes,
   ])].map((suffix) => `${scansDir}/${base}${suffix}`)
   for (const path of derivedFiles) count(await removeEntry(path, false), () => (result.derived += 1))
@@ -205,21 +238,29 @@ export async function deleteScan(filename: string, deps: ScanDeletionDeps): Prom
   const lift = markScansBeingDeleted([scanIdFor(filename), filename])
   try {
     let claim = await deps.claimJobs(filename)
-    // Every upload queues an optimize-scan job that starts at once and takes a few seconds. A delete sent right after an
-    // upload (a script, a test, a person who saw it was the wrong file) would meet it: wait for such a job, for a bounded
-    // time, and look again. Any other running job (a splat or a COLMAP run can take hours) is not waited for.
-    const settleUntil = Date.now() + OPTIMIZE_SETTLE_MAX_MS
-    while (claim.running.length > 0 && claim.running.every((job) => job.type === 'optimize-scan') && Date.now() < settleUntil) {
-      await new Promise((resolve) => setTimeout(resolve, OPTIMIZE_SETTLE_POLL_MS))
-      claim = await deps.claimJobs(filename)
-    }
     if (claim.running.length > 0) {
-      return {
-        status: 409,
-        body: {
-          error: 'This scan is still being processed, so it was not deleted. Try again when the job has finished.',
-          running: claim.running,
-        },
+      // Every upload starts an optimize-scan job at once, so a withdrawal right after a scan was sent meets one; a splat or
+      // a COLMAP run can take hours. Each is asked to stop, and waited for a short while.
+      const asked = claim.running
+      const ended = await within(deps.stopJobs(asked.map((job) => job.jobId)).then(() => true), deps.stopWaitMs ?? stopWaitMs(), false)
+      // Looked at again whether or not they ended: a job queued meanwhile is cancelled, and a SenseNova job that stopped is a
+      // finished one now, whose folder goes with the scan.
+      claim = await deps.claimJobs(filename)
+      if (!ended || claim.running.length > 0) {
+        const running = [...new Map([...asked, ...claim.running].map((job) => [job.jobId, job])).values()]
+        await keepForLater(filename, running, deps)
+        return {
+          status: 202,
+          body: {
+            ok: true,
+            pending: true,
+            filename,
+            message: 'A job was still working on this scan. It has been asked to stop, and the scan, everything made from it ' +
+              'and its camera frames will be deleted as soon as it has ended. Until then none of it is listed or served. ' +
+              'Ask again to see when it is gone: the answer is then 404.',
+            running,
+          },
+        }
       }
     }
     const keyframes = await deleteScanSessions({
@@ -279,6 +320,67 @@ export async function deleteScan(filename: string, deps: ScanDeletionDeps): Prom
   } finally {
     lift()
   }
+}
+
+/**
+ * Holds the marks of a scan whose deletion is kept for later, until `releaseScanDeletion`: the scan's own, and those of the
+ * sessions its deletion will take, so that from now on no job starts on it and none of it, frames included, is listed or
+ * served. The route calls it when it answers 202, and main.ts at boot for each `scan-delete` job a restart found. Holding
+ * one that is held already changes nothing.
+ */
+export async function holdScanDeletion(filename: string, dirs: { scansDir: string; sessionsDir: string }): Promise<void> {
+  const liftScan = markScansBeingDeleted([scanIdFor(filename), filename])
+  let sessions: string[] = []
+  try {
+    sessions = await scanSessionsToDelete({ ...dirs, filename })
+  } catch (error) {
+    // The frames are hidden only as a courtesy until the deletion runs, and the deletion finds them itself.
+    console.error(`[scan delete] could not read which sessions go with a scan (${errorKind(error)})`)
+  }
+  const liftSessions = markSessionsBeingDeleted(sessions)
+  holdDeletion(scanDeletionKey(filename), () => {
+    liftScan()
+    liftSessions()
+  })
+}
+
+/** Lifts what `holdScanDeletion` held, once the deletion it was kept for has run, whatever it came to. */
+export function releaseScanDeletion(filename: string): void {
+  releaseDeletion(scanDeletionKey(filename))
+}
+
+/**
+ * Records the deletion as a job to finish once `running` have ended, holding the scan's marks till then. The world exports
+ * that hold a copy of the scan go now: an export is a file anyone who can see its world may fetch, and it is built again on
+ * request. The scan was found, since a job is working on it.
+ */
+async function keepForLater(filename: string, running: readonly RunningScanJob[], deps: ScanDeletionDeps): Promise<void> {
+  await holdScanDeletion(filename, deps)
+  try {
+    await deps.dropWorldExports(filename, true)
+    await deps.finishLater(filename, running.map((job) => job.jobId))
+  } catch (error) {
+    // Nothing will run to lift them, so they are lifted here, and the 500 says the scan was not deleted.
+    releaseScanDeletion(filename)
+    throw error
+  }
+}
+
+/**
+ * Whether a file name under `/scans` is the scan being deleted or one of the files made from it: its GLB, the optimizer's,
+ * LingBot-Map's, panoptic-lift's, its RoomPlan room, the splat and person files (`splatSuffixes`), the scan's base name, and the folders
+ * served under `/scans/<folder>/<file>`: a person sequence's frames (`.4d`) and the interactive assets. main.ts answers 404
+ * for it, as for a scan that is gone.
+ */
+export function isServedFileOfScanBeingDeleted(name: string, splatSuffixes: readonly string[]): boolean {
+  for (const filename of scanFilesBeingDeleted()) {
+    const base = filename.replace(/\.glb$/, '')
+    if (name === filename || name === base || name === `${base}.json`) return true
+    if (name === `${base}.4d` || name === `${base}${INTERACTIVE_ASSET_DIR_SUFFIX}`) return true
+    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...ROOM_SUFFIXES, ...splatSuffixes]
+    if (suffixes.some((suffix) => name === `${base}${suffix}`)) return true
+  }
+  return false
 }
 
 /** What `DELETE /scans?confirm=delete-all` is asked to do in the worlds. */

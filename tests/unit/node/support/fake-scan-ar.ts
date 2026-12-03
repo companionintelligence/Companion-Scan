@@ -37,7 +37,7 @@ export interface FakePlugin extends ScanARPlugin {
   nextHit: NativeHitSample
   startFails: string | null
   startOptions: Array<{ depth: boolean; hitGrid: number; worldMap?: string }>
-  worldMapResult: 'loaded' | 'missing' | 'unreadable' | null
+  worldMapResult: 'loaded' | 'missing' | 'unreadable' | 'rejected' | null
   saves: string[]
 }
 

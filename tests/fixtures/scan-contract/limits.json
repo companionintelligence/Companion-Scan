@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "about": "The numbers both sides hold to. uploadScanMaxBytes caps the whole multipart body of POST /upload-scan; a client keeps its GLB at or under uploadScanMaxGlbBytes, leaving uploadScanMetadataRoomBytes for the sidecar (checked up to sidecarMaxCheckedChars) and the form's framing. A client's /infer timeout is at least inferClientTimeoutMinMs: the server waits up to inferModelLoadWaitMs for its model, then gives it inferTimeoutMs. An upload key longer than uploadKeyMaxChars names nothing.",
+  "uploadScanMaxBytes": 300000000,
+  "uploadScanMetadataRoomBytes": 10000000,
+  "uploadScanMaxGlbBytes": 290000000,
+  "sidecarMaxCheckedChars": 8000000,
+  "uploadKeyHeader": "Idempotency-Key",
+  "uploadReplayedHeader": "Idempotent-Replayed",
+  "uploadReplayWindowMs": 900000,
+  "uploadKeyMaxChars": 200,
+  "keyframeMaxBytes": 12000000,
+  "maxKeyframesPerSession": 2000,
+  "inferMaxImageBytes": 12000000,
+  "inferModelLoadWaitMs": 15000,
+  "inferTimeoutMs": 60000,
+  "inferClientTimeoutMinMs": 90000,
+  "sceneSources": ["webxr", "arcore", "arkit", "meta-openxr"]
+}

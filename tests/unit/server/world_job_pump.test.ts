@@ -94,6 +94,119 @@ test('WorldJobPump: a slow first dispatch does not block enqueue() itself, only 
   }
 })
 
+// ── Stopping a job for a deletion, and the deletion that runs after it ─────────
+// A withdrawal asks the job working on a scan to stop and queues the scan's deletion to run as soon as that job has
+// ended (server/scan_deletion.ts). The pump is what knows which dispatch is running, so these are its part.
+
+test('WorldJobPump: stop() aborts the running dispatch with its reason and resolves once that dispatch has ended', async () => {
+  const seen: unknown[] = []
+  const started = Promise.withResolvers<void>()
+  const pump = new WorldJobPump(async (_slug, jobId, signal) => {
+    if (jobId !== 'job-a') return
+    started.resolve()
+    // A runner that takes the signal: it stops on it, a moment later, the way stopIfOverdue does at its next check.
+    await new Promise<void>((resolve) => signal!.addEventListener('abort', () => setTimeout(resolve, 20), { once: true }))
+    seen.push(signal!.reason)
+  })
+  pump.enqueue('default', 'job-a')
+  await started.promise
+  assert(pump.isRunning('job-a'))
+  assertEquals(pump.isRunning('job-b'), false)
+  const reason = new Error('the scan is being deleted')
+  await pump.stop('job-a', reason)
+  assertEquals(seen, [reason], 'the runner saw the reason it was given, and had ended when stop() resolved')
+  assertEquals(pump.isRunning('job-a'), false)
+  // A job that is not running has nothing to stop: resolved at once, nothing thrown.
+  await pump.stop('job-a', reason)
+  await pump.stop('never-queued', reason)
+  while (pump.isWorking) await sleep(5)
+})
+
+test('WorldJobPump: enqueueFirst() runs a job as soon as the dispatches it names have ended, before the jobs already waiting', async () => {
+  const events: string[] = []
+  const releaseA = Promise.withResolvers<void>()
+  const startedA = Promise.withResolvers<void>()
+  const pump = new WorldJobPump(async (_slug, jobId) => {
+    events.push(`start:${jobId}`)
+    if (jobId === 'job-a') {
+      startedA.resolve()
+      await releaseA.promise
+    }
+    events.push(`end:${jobId}`)
+  })
+  pump.enqueue('default', 'job-a')
+  pump.enqueue('default', 'job-b')
+  await startedA.promise
+  pump.enqueueFirst('default', 'delete', ['job-a', 'not-running'])
+  await sleep(10)
+  assertEquals(events, ['start:job-a'], 'nothing else starts while job-a runs')
+  assertEquals(pump.pendingCount, 1, 'the deletion is held aside, not in the queue, until job-a has ended')
+  releaseA.resolve()
+  while (pump.isWorking) await sleep(5)
+  assertEquals(events, ['start:job-a', 'end:job-a', 'start:delete', 'end:delete', 'start:job-b', 'end:job-b'])
+})
+
+test('WorldJobPump: enqueueFirst() with nothing to wait for goes to the front of the queue at once', async () => {
+  const events: string[] = []
+  const releaseA = Promise.withResolvers<void>()
+  const startedA = Promise.withResolvers<void>()
+  const pump = new WorldJobPump(async (_slug, jobId) => {
+    events.push(`start:${jobId}`)
+    if (jobId === 'job-a') {
+      startedA.resolve()
+      await releaseA.promise
+    }
+  })
+  pump.enqueue('default', 'job-a')
+  pump.enqueue('default', 'job-b')
+  await startedA.promise
+  pump.enqueueFirst('default', 'delete')
+  assertEquals(pump.pendingCount, 2)
+  releaseA.resolve()
+  while (pump.isWorking) await sleep(5)
+  assertEquals(events, ['start:job-a', 'start:delete', 'start:job-b'])
+})
+
+test('WorldJobPump: a job waiting for a dispatch that ran on past its grace period starts when that dispatch ends, not before', async () => {
+  const events: string[] = []
+  const releaseA = Promise.withResolvers<void>()
+  const startedA = Promise.withResolvers<void>()
+  // The pump's deadline messages are expected here, so they are muted.
+  const muted = mock.method(console, 'error', () => {})
+  try {
+    // job-a is a runner that cannot stop (one of RUNNERS_WITHOUT_SIGNAL): it ignores its signal.
+    const pump = new WorldJobPump(async (_slug, jobId) => {
+      events.push(`start:${jobId}`)
+      if (jobId === 'job-a') {
+        startedA.resolve()
+        await releaseA.promise
+      }
+      events.push(`end:${jobId}`)
+    }, { deadlineMs: 5, graceMs: 5 })
+    pump.enqueue('default', 'job-a')
+    await startedA.promise
+    pump.enqueueFirst('default', 'delete', ['job-a'])
+    pump.enqueue('default', 'job-b')
+    // The queue gives up on job-a after its deadline and grace period and moves on; the deletion goes on waiting for job-a.
+    while (pump.isWorking) await sleep(5)
+    assertEquals(events, ['start:job-a', 'start:job-b', 'end:job-b'])
+    assert(pump.isRunning('job-a'), 'job-a is still running past its grace period')
+    let stopped = false
+    const stopping = pump.stop('job-a', new Error('asked')).then(() => {
+      stopped = true
+    })
+    await sleep(10)
+    assertEquals(stopped, false, 'a runner that cannot stop is not reported stopped while it runs')
+    releaseA.resolve()
+    await stopping
+    const until = Date.now() + 2000
+    while (events.at(-1) !== 'end:delete' && Date.now() < until) await sleep(5)
+    assertEquals(events, ['start:job-a', 'start:job-b', 'end:job-b', 'end:job-a', 'start:delete', 'end:delete'])
+  } finally {
+    muted.mock.restore()
+  }
+})
+
 // ── Required test 2: boot-time recovery ───────────────────────────────────────
 // "kill the process mid-job (simulate by writing a world JSON with a job
 // stuck in processing and an old updatedAt), restart, confirm recovery

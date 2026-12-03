@@ -20,7 +20,7 @@ reached through the same resolver, and each reports what it actually used.
 | Stage | NVIDIA (CUDA) | AMD (ROCm) | Apple (MPS) | Intel (XPU) | CPU |
 | --- | --- | --- | --- | --- | --- |
 | Ollama vision inference (`server/inference.ts`) | Supported | Supported (ROCm); Vulkan is opt-in | Supported (Metal) | Experimental (Vulkan, opt-in) | Supported |
-| Panoptic segmentation, Mask2Former (`scripts/panoptic_worker.py`) | fp16. **Verified** on RTX 3070, 2026-11-12 | fp16 via ROCm torch. Unverified | fp16. Unverified | fp32 until measured. Unverified | fp32 |
+| Panoptic segmentation, Mask2Former (`scripts/panoptic_worker.py`) | fp16. **Verified** on RTX 3070, 2026-11-12 | fp16 via ROCm torch. Unverified | fp32 until measured. Unverified | fp32 until measured. Unverified | fp32 |
 | Detection service, Grounding DINO (`scripts/grounding_dino_server.py`) | fp16 autocast. **Verified** on RTX 3070, 2026-11-25: base model, 150–180 ms for a 512 px frame once warm, 1.9 GiB of GPU memory | fp16 autocast via ROCm torch. Unverified | fp32; autocast is not used on MPS. Unverified | fp16 autocast. Unverified | fp32. Unmeasured |
 | LingBot-Map (`scripts/lingbot_map_worker.py`) | fp16 autocast. Unverified here (no checkpoint on this box) | fp16 autocast via ROCm torch. Unverified | fp32; autocast is not used on MPS | fp32 until measured. Unverified | fp32 |
 | Brush splat training (wgpu) | Vulkan | Vulkan | Metal | Vulkan. Unverified | Not usable |
@@ -62,11 +62,14 @@ The standard PyPI torch wheel includes MPS.
 uv pip install --python ~/.venvs/cv-gpu/bin/python torch torchvision
 ```
 
-- The panoptic and LingBot workers set `PYTORCH_ENABLE_MPS_FALLBACK=1`. An operator op that
+- The panoptic and LingBot workers and the detection service set `PYTORCH_ENABLE_MPS_FALLBACK=1`
+  before torch loads (`tests/unit/python/test_grounding_dino_server.py`). An operator op that
   MPS lacks then falls back to CPU rather than aborting the run. Export a different value to
   override it.
-- LingBot runs in fp32 on MPS. fp16 autocast is wired for CUDA and XPU only, because autocast
-  on MPS has not been run in this repo.
+- The panoptic worker loads Mask2Former in fp32 on MPS, and LingBot runs in fp32 there, until
+  fp16 is measured on Apple silicon (`_mps_result` in `scripts/_torch_device.py`;
+  `tests/unit/python/test_torch_device.py`). fp16 autocast is wired for CUDA and XPU only, because
+  autocast on MPS has not been run in this repo.
 - Spirula has no macOS build referenced here, so it is not an option on a Mac. Brush needs
   Metal. Untested.
 
@@ -113,7 +116,7 @@ cd scripts && ~/.venvs/cv-gpu/bin/python -c "import torch; from _torch_device im
 | `PANOPTIC_DEVICE` | Panoptic device: `auto` (default), `cpu`, `cuda`, `cuda:N`, `mps`, `xpu`. Read by `server/panoptic/panoptic_scan.ts` |
 | `LINGBOT_MAP_DEVICE` | LingBot device: `auto`, `cpu`, `cuda`, `mps`, `xpu`. Read by `server/lingbot-map/lingbot_map.ts` |
 | `GDINO_DEVICE` | Detection service device: `auto` (default), `cpu`, `cuda`, `cuda:N`, `mps`, `xpu`. Read by `scripts/grounding_dino_server.py` |
-| `PYTORCH_ENABLE_MPS_FALLBACK` | Set to `1` by the workers unless already exported. Unsupported MPS ops fall back to CPU |
+| `PYTORCH_ENABLE_MPS_FALLBACK` | Set to `1` by the workers and the detection service unless already exported. Unsupported MPS ops fall back to CPU |
 | `HIP_VISIBLE_DEVICES` | AMD device selection (ROCm) |
 | `ZE_AFFINITY_MASK` | Intel device selection (Level Zero) |
 | `OLLAMA_VULKAN` | Ollama's experimental Vulkan path, for AMD and Intel |
@@ -147,7 +150,7 @@ the tailnet. The Scan server can use it as its `/infer` engine too (`INFERENCE_M
   "confidence", "bbox": [x, y, w, h]}]}` in pixels of the frame as sent, plus `model`, `device`
   and `inference_ms`. `GET /health` reports whether the model has loaded, and why not.
 - **Clients.** The ZeroShot detector in the Unity avatar prototype sends and reads this contract
-  ([`ZeroShotDetector.cs`](https://github.com/companionintelligence/CI-Spatial-Agent-Unity/blob/3a8b2b607bb1578d0793a6f1c646cd7f4f9f6ef1/Assets/Scripts/ZeroShot/ZeroShotDetector.cs),
+  ([`ZeroShotDetector.cs`](https://github.com/companionintelligence/companion-agent-unity/blob/3a8b2b607bb1578d0793a6f1c646cd7f4f9f6ef1/Assets/Scripts/ZeroShot/ZeroShotDetector.cs),
   branch `pr/scaffold2`). Point its `ZeroShotBackendConfig`'s `endpointUrl` here. With
   `GDINO_TOKEN` set, also turn on its `useBearerAuth` and put the token in `apiKey`. The
   prototype's own development server can forward to this service (`ZERO_SHOT_BACKEND=forward`

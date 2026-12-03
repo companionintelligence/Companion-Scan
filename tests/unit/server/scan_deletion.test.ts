@@ -4,10 +4,12 @@
  *
  * What these hold: what a deletion takes (the GLB, its sidecar, the optimizer's files, LingBot-Map's point cloud, the splat and
  * person files, the 4D folder, the SenseNova folders of the scan's own jobs, its sessions) and what it leaves (another scan whose
- * name begins the same way, a folder outside `.sensenova`); the order (the worlds go last, after every file); that a refusal
- * (a job running, a bad name) removes nothing; that a failure is a 500 with counts and no path, keeps the scan in its worlds and
- * lets a second try finish; that the scan is marked as being deleted while it is, and not after; and that clearing everything
- * leaves the sessions folder, the Places' photos and a scan that is still arriving.
+ * name begins the same way, a folder outside `.sensenova`); the order (the worlds go last, after every file); that a bad name is
+ * refused and removes nothing; that a job running on the scan never refuses the deletion (C-01): it is asked to stop, and the
+ * scan goes once it has ended, or the deletion is kept for later (202) with nothing removed yet and the scan held as being
+ * deleted, hidden, until it has run; that a failure is a 500 with counts and no path, keeps the scan in its worlds and lets a
+ * second try finish; that the scan is marked as being deleted while it is, and not after; and that clearing everything leaves
+ * the sessions folder, the Places' photos and a scan that is still arriving, and is refused while a job runs.
  *
  * tests/unit/server/keyframe_routes.test.ts runs the same module through the real server, with real jobs.
  */
@@ -18,10 +20,12 @@ import {
   deleteAllScans,
   deleteScan,
   isPlainScanFilename,
+  isServedFileOfScanBeingDeleted,
+  releaseScanDeletion,
   removeScanFiles,
   type ScanDeletionDeps,
 } from '../../../server/scan_deletion.ts'
-import { jobIsForScanBeingDeleted } from '../../../server/scan_job_guard.ts'
+import { jobIsForScanBeingDeleted, scanIsBeingDeleted, sessionIsBeingDeleted } from '../../../server/scan_job_guard.ts'
 import { UNPUBLISHED_UPLOAD_MAX_AGE_MS } from '../../../server/session_deletion.ts'
 import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
 import * as fs from 'node:fs/promises'
@@ -53,6 +57,11 @@ async function withTree(run: (tree: Tree) => Promise<void>): Promise<void> {
   } finally {
     await fs.rm(root, { recursive: true }).catch(() => undefined)
   }
+}
+
+/** The names directly in `dir`, sorted. */
+async function namesIn(dir: string): Promise<string[]> {
+  return (await fs.readdir(dir)).sort()
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -110,6 +119,8 @@ function fakeDeps(tree: Tree, calls: Calls, overrides: Partial<ScanDeletionDeps>
       calls.order.push('claim')
       return { running: [], senseNovaJobIds: [] }
     },
+    stopJobs: async () => undefined,
+    finishLater: async () => undefined,
     dropWorldExports: async () => {
       calls.order.push('exports')
       return 0
@@ -244,24 +255,153 @@ test('a world export that was removed counts as the scan having been there', asy
   })
 })
 
-// ── Refusals remove nothing ─────────────────────────────────────────────────────
+// ── A job running on the scan never refuses the deletion (C-01) ────────────────
 
-test('a job running on the scan refuses the deletion, names the job, and removes nothing', async () => {
+test('a job running on the scan is asked to stop, and once it has ended the scan goes: a withdrawal is never told to try again', async () => {
   await withTree(async (tree) => {
-    const made = await makeScanWithEverything(tree.scans, MINE)
+    await makeScanWithEverything(tree.scans, MINE)
     await makeSession(tree.sessions, S1, { glbFilename: MINE })
     const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
+    let running = [{ jobId: 'job-7', type: 'optimize-scan' }]
+    const stopped: string[][] = []
     const reply = await deleteScan(MINE, fakeDeps(tree, calls, {
-      claimJobs: async () => ({ running: [{ jobId: 'job-7', type: 'splat-train' }], senseNovaJobIds: [] }),
+      claimJobs: async () => {
+        calls.order.push('claim')
+        return { running, senseNovaJobIds: [] }
+      },
+      stopJobs: async (jobIds) => {
+        stopped.push([...jobIds])
+        // The job takes its signal and ends: the pump's stop() resolves once it has.
+        running = []
+      },
+      finishLater: async () => {
+        throw new Error('nothing is kept for later when the job ended in time')
+      },
     }))
-    assertEquals(reply.status, 409)
-    assertStringIncludes(String(reply.body['error']), 'still being processed')
-    assertEquals(reply.body['running'], [{ jobId: 'job-7', type: 'splat-train' }])
-    for (const name of made) assert(await exists(`${tree.scans}/${name}`), `${name} is still there`)
-    assert(await exists(`${tree.sessions}/${S1}`))
-    assertEquals(calls.order, [], 'no world was touched')
+    assertEquals(reply.status, 200, JSON.stringify(reply.body))
+    assertEquals(stopped, [['job-7']], 'the running job was asked to stop, once')
+    assertEquals(calls.order.slice(0, 2), ['claim', 'claim'], 'the jobs were looked at again once it had ended')
+    assertEquals(await namesIn(tree.scans), ['sessions'], 'the scan and everything made from it went')
+    assertFalse(await exists(`${tree.sessions}/${S1}`), 'and its camera frames')
+    assertFalse(scanIsBeingDeleted(MINE), 'nothing is held after a deletion that finished')
   })
 })
+
+test('a job that has not stopped within the wait keeps the deletion for later: 202, nothing removed yet, the scan and its frames held as being deleted until the deletion has run', async () => {
+  await withTree(async (tree) => {
+    const made = await makeScanWithEverything(tree.scans, MINE)
+    await makeScanWithEverything(tree.scans, SIBLING)
+    await makeSession(tree.sessions, S1, { glbFilename: MINE })
+    await makeSession(tree.sessions, S2, { glbFilename: SIBLING })
+    const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
+    const kept: Array<{ filename: string; after: readonly string[] }> = []
+    const exportsDropped: Array<{ filename: string; scanFound: boolean }> = []
+    const reply = await deleteScan(MINE, fakeDeps(tree, calls, {
+      claimJobs: async () => ({ running: [{ jobId: 'job-7', type: 'place-register' }], senseNovaJobIds: [] }),
+      // A runner that cannot stop (one of RUNNERS_WITHOUT_SIGNAL): the pump's stop() does not resolve while it runs.
+      stopJobs: () => new Promise<void>(() => {}),
+      dropWorldExports: async (filename, scanFound) => {
+        exportsDropped.push({ filename, scanFound })
+        assert(scanIsBeingDeleted(MINE), 'held before its exports go, so a new export cannot take it in between')
+        return 1
+      },
+      finishLater: async (filename, after) => {
+        kept.push({ filename, after })
+        assert(scanIsBeingDeleted(MINE), 'the scan is held before the job that finishes it can run')
+      },
+      stopWaitMs: 20,
+    }))
+    try {
+      assertEquals(reply.status, 202)
+      assertEquals(reply.body['pending'], true)
+      assertEquals(reply.body['running'], [{ jobId: 'job-7', type: 'place-register' }])
+      assertStringIncludes(String(reply.body['message']), 'as soon as it has ended')
+      assertEquals(kept, [{ filename: MINE, after: ['job-7'] }], 'the deletion is kept, to run once that job has ended')
+      // An export is a copy anyone who can see its world may fetch, so it does not wait for the job: it goes before the 202,
+      // as for a scan that was found (a job is working on it).
+      assertEquals(exportsDropped, [{ filename: MINE, scanFound: true }])
+      for (const name of made) assert(await exists(`${tree.scans}/${name}`), `${name} waits for the job, not removed under it`)
+      assertFalse(calls.order.includes('worlds'), 'and the worlds are not touched yet')
+      // Held until the deletion has run: no job starts on the scan, and nothing of it, frames included, is served.
+      assert(jobIsForScanBeingDeleted({ scanId: scanIdFor(MINE) }), 'no new job starts on the scan')
+      assert(scanIsBeingDeleted(MINE))
+      const base = MINE.replace(/\.glb$/, '')
+      // `.4d` and `.interactive` are folders served under /scans/<folder>/<file>: a person sequence's frames, the assets.
+      for (const name of [MINE, `${base}.opt.glb`, `${base}.lod1.glb`, `${base}.lingbot.glb`, `${base}.splat.ply`, `${base}.4d`, `${base}.interactive`, base]) {
+        assert(isServedFileOfScanBeingDeleted(name, SPLAT), `${name} is not served`)
+      }
+      assert(sessionIsBeingDeleted(S1), 'the frames only it names are not served either')
+      assertFalse(sessionIsBeingDeleted(S2), 'another scan\'s frames are')
+      const siblingBase = SIBLING.replace(/\.glb$/, '')
+      for (const name of [SIBLING, `${siblingBase}.opt.glb`, `${siblingBase}.splat.ply`, `${siblingBase}.4d`]) {
+        assertFalse(isServedFileOfScanBeingDeleted(name, SPLAT), `${name}, another scan's, is served`)
+      }
+    } finally {
+      releaseScanDeletion(MINE)
+    }
+    assertFalse(scanIsBeingDeleted(MINE), 'released once the deletion has run')
+    assertFalse(sessionIsBeingDeleted(S1))
+    assertFalse(jobIsForScanBeingDeleted({ scanId: scanIdFor(MINE) }))
+  })
+})
+
+test('asked again while it waits, the deletion is still 202 and held once: one release lets it go', async () => {
+  await withTree(async (tree) => {
+    await makeScanWithEverything(tree.scans, MINE)
+    const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
+    const waiting = () => fakeDeps(tree, calls, {
+      claimJobs: async () => ({ running: [{ jobId: 'job-7', type: 'splat-train' }], senseNovaJobIds: [] }),
+      stopJobs: () => new Promise<void>(() => {}),
+      stopWaitMs: 5,
+    })
+    assertEquals((await deleteScan(MINE, waiting())).status, 202)
+    assertEquals((await deleteScan(MINE, waiting())).status, 202)
+    releaseScanDeletion(MINE)
+    assertFalse(scanIsBeingDeleted(MINE), 'a second ask does not stack a second hold the job would never lift')
+  })
+})
+
+test('a deletion that cannot be kept for later is a 500 that names no path, and holds nothing', async () => {
+  await withTree(async (tree) => {
+    await makeScanWithEverything(tree.scans, MINE)
+    const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
+    const { result: reply, logged } = await quiet(() => deleteScan(MINE, fakeDeps(tree, calls, {
+      claimJobs: async () => ({ running: [{ jobId: 'job-7', type: 'splat-train' }], senseNovaJobIds: [] }),
+      stopJobs: () => new Promise<void>(() => {}),
+      finishLater: () => Promise.reject(Object.assign(new Error(`write '${tree.root}/worlds/default.json'`), { code: 'ENOSPC' })),
+      stopWaitMs: 5,
+    })))
+    assertEquals(reply.status, 500)
+    assertFalse(JSON.stringify(reply.body).includes(tree.root))
+    assertEquals(logged, ['[scan delete] stopped on an error (ENOSPC)'])
+    assertFalse(scanIsBeingDeleted(MINE), 'nothing would ever lift a hold for a job that was never queued')
+    assert(await exists(`${tree.scans}/${MINE}`), 'and the scan is still here, as the 500 says')
+  })
+})
+
+test('a deletion kept for later whose exports cannot be removed is a 500 that names no path, holds nothing and keeps no job', async () => {
+  await withTree(async (tree) => {
+    await makeScanWithEverything(tree.scans, MINE)
+    const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
+    const kept: string[] = []
+    const { result: reply, logged } = await quiet(() => deleteScan(MINE, fakeDeps(tree, calls, {
+      claimJobs: async () => ({ running: [{ jobId: 'job-7', type: 'export-world' }], senseNovaJobIds: [] }),
+      stopJobs: () => new Promise<void>(() => {}),
+      dropWorldExports: () => Promise.reject(Object.assign(new Error(`unlink '${tree.root}/worlds/default.world.glb'`), { code: 'EACCES' })),
+      finishLater: async (filename) => {
+        kept.push(filename)
+      },
+      stopWaitMs: 5,
+    })))
+    assertEquals(reply.status, 500)
+    assertFalse(JSON.stringify(reply.body).includes(tree.root))
+    assertEquals(logged, ['[scan delete] stopped on an error (EACCES)'])
+    assertEquals(kept, [], 'no deletion is kept whose answer says it failed')
+    assertFalse(scanIsBeingDeleted(MINE), 'and nothing is held that no job would lift')
+  })
+})
+
+// ── Refusals remove nothing ─────────────────────────────────────────────────────
 
 test('a name that is not a plain scan name is refused before any file is looked at', async () => {
   await withTree(async (tree) => {
@@ -367,9 +507,15 @@ test('the scan is marked as being deleted while the deletion runs, by id and by 
     assertEquals(marks, [true, true], 'marked when jobs were looked at, and still when the exports went')
     assertFalse(jobIsForScanBeingDeleted(byId) || jobIsForScanBeingDeleted(byFilename), 'lifted after a deletion')
 
-    const refused = await deleteScan(MINE, fakeDeps(tree, calls, { claimJobs: async () => ({ running: [{ jobId: 'j', type: 'splat-train' }], senseNovaJobIds: [] }) }))
-    assertEquals(refused.status, 409)
-    assertFalse(jobIsForScanBeingDeleted(byId), 'lifted after a refusal')
+    const kept = await deleteScan(MINE, fakeDeps(tree, calls, {
+      claimJobs: async () => ({ running: [{ jobId: 'j', type: 'splat-train' }], senseNovaJobIds: [] }),
+      stopJobs: () => new Promise<void>(() => {}),
+      stopWaitMs: 5,
+    }))
+    assertEquals(kept.status, 202)
+    assert(jobIsForScanBeingDeleted(byId) && jobIsForScanBeingDeleted(byFilename), 'held while the deletion waits for the job')
+    releaseScanDeletion(MINE)
+    assertFalse(jobIsForScanBeingDeleted(byId), 'lifted once the deletion kept for later has run')
 
     const { result: failed } = await quiet(() => deleteScan(MINE, fakeDeps(tree, calls, { claimJobs: () => Promise.reject(new Error('boom')) })))
     assertEquals(failed.status, 500)

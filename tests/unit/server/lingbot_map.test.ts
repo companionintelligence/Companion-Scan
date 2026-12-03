@@ -21,6 +21,7 @@ import {
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { reportingInterpreter } from './fake_worker.ts'
 
 // `true` is /usr/bin/true on macOS and /bin/true on Linux. The tests spawn it as the
 // "python" so the worker exits 0 without doing any work.
@@ -198,3 +199,20 @@ test('the backend the worker actually used is read back off its manifest', async
       await fs.rm(tmp, { recursive: true })
     }
   })
+
+test('the worker is started in a process group of its own, with a stdin pipe that closes when the server goes', { skip: process.platform === 'win32' }, async () => {
+  // So the server stops it, and what it started, when the server stops, and the worker stops itself if the server is
+  // killed outright (server/subprocess.ts, scripts/_exit_with_parent.py).
+  const tmp = await makeTempDir({ prefix: 'lingbot-test-' })
+  try {
+    const sessionDir = `${tmp}/sess-test-abcd`
+    await fs.mkdir(sessionDir, { recursive: true })
+    const python = await reportingInterpreter(tmp)
+    await runLingBotMapReconstruction({ sessionDir, scriptPath: `${tmp}/missing.py`, python: python.bin })
+    const started = await python.report()
+    assertEquals(started.pgid, started.pid, 'the worker leads a process group of its own')
+    assertEquals(started.stdin, 'pipe')
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})

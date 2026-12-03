@@ -4,7 +4,8 @@
  * request with the caller's `canRead`, so a Place the caller's tokens do not open is never read at all.
  *
  * main.ts supplies the directories and its own world and session lookups, so this module repeats none of its rules
- * (ADR 0001) and tests/unit/server/agent_mcp_place_source.test.ts runs it on a temporary directory.
+ * (ADR 0001) and tests/unit/server/agent_mcp_place_source.test.ts runs it on a temporary directory. A scan or a session
+ * whose deletion has been asked for is left out as the routes leave it out (`beingDeleted`).
  */
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -32,6 +33,13 @@ export interface FilePlaceSourceDeps {
   readPlaces(): Promise<Project[] | null>
   /** The keys this request presented: cut from every answer wherever they appear. */
   presentedTokens: readonly string[]
+  /**
+   * What of a scan is being deleted (C-01, server/scan_deletion.ts, server/session_deletion.ts), also while the deletion
+   * waits for a job to stop: `scan` when the scan is, and then nothing of it is read or named, the world's export included;
+   * `frames` when only the camera frames of its session are, and then the scan is described without them; null when
+   * neither. None given: nothing is.
+   */
+  beingDeleted?(scan: { filename: string; sessionId?: string | null }): 'scan' | 'frames' | null
 }
 
 /** The two address strings a geo pose may hold (as the scan assist reads collect them). */
@@ -117,6 +125,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     const inputs: ScanInput[] = []
     for (const scan of world.scans) {
       if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
+      const deleting = deps.beingDeleted?.(scan) ?? null
+      if (deleting === 'scan') continue
       const base = baseOf(scan.filename)
       const meta = await readJson(path.join(deps.scansDir, `${base}.json`))
       // A Place's world answers only for scans still filed under that Place, and a world that is no Place's (the default
@@ -141,7 +151,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
           }
         }
       } catch { /* no floor plan */ }
-      const session = await deps.sessionDir(scan.sessionId)
+      const session = deleting === 'frames' ? null : await deps.sessionDir(scan.sessionId)
       inputs.push({
         scan,
         meta: fields,
@@ -176,6 +186,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       ? own.filter((s) => s.scanId === scanId || s.filename === scanId || s.name === scanId)
       : [...own].sort((a, b) => (b.capturedAt ?? '').localeCompare(a.capturedAt ?? ''))
     for (const scan of candidates) {
+      // Asked again: a deletion asked for after this request read the Place's scans hides their frames from then on.
+      if (deps.beingDeleted?.(scan)) continue
       const dir = await deps.sessionDir(scan.sessionId)
       if (!dir) continue
       const files = await keyframeFiles(dir)
@@ -284,10 +296,14 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
 
     async modelLinks(world): Promise<ModelLink[]> {
       const links: ModelLink[] = []
-      try {
-        const stat = await fs.stat(path.join(deps.worldsDir, `${world.shareSlug}.world.glb`))
-        links.push({ label: `${world.name} (whole Place)`, path: `/worlds/${encodeURIComponent(world.shareSlug)}/export.glb`, format: 'world-glb', bytes: stat.size })
-      } catch { /* no export yet */ }
+      // The export can hold a copy of a scan being deleted, and its route serves none until that deletion has run.
+      const exportWithheld = world.scans.some((scan) => typeof scan?.filename === 'string' && deps.beingDeleted?.(scan) === 'scan')
+      if (!exportWithheld) {
+        try {
+          const stat = await fs.stat(path.join(deps.worldsDir, `${world.shareSlug}.world.glb`))
+          links.push({ label: `${world.name} (whole Place)`, path: `/worlds/${encodeURIComponent(world.shareSlug)}/export.glb`, format: 'world-glb', bytes: stat.size })
+        } catch { /* no export yet */ }
+      }
       for (const { scan } of await scanInputsCached(world)) {
         try {
           const stat = await fs.stat(path.join(deps.scansDir, scan.filename))

@@ -3,7 +3,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { describePair, refusal, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
+import { describePair, refusal, renewCommandFor, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
 
 // The name used when nothing says what this machine is called: reachable from this machine only. A neutral name,
 // never a real machine's (the repository is public). server/origin.ts FALLBACK_HOSTNAME is the same value.
@@ -62,10 +62,16 @@ if (HOSTNAME_SOURCE === 'default') {
   )
 }
 
-// The API server the proxy forwards to: 127.0.0.1, where it listens unless LISTEN_HOST says otherwise
-// (server/listen_host.ts). Overridable so test harnesses can point one Vite instance at an isolated
-// server (e.g. API_TARGET=http://127.0.0.1:8100), and for a server that LISTEN_HOST put on one other address.
-const API_TARGET = process.env.API_TARGET ?? 'http://127.0.0.1:8000'
+// The API server the proxy forwards to. It listens on 127.0.0.1 unless LISTEN_HOST says otherwise
+// (server/listen_host.ts), and the name localhost reaches it there: Node tries each address the name resolves to. The
+// name, not the address, because the proxy sends the target's host as the Host header (changeOrigin). With
+// APP_BASE_URL unset the API builds its sign-in addresses from the page's host, which the proxy forwards (xfwd, below),
+// and from that Host header only when it cannot use the forwarded one (server/forwarded.ts): a sign-in started at
+// https://localhost:5173 on this machine then still comes back to localhost, whose cookies the browser holds.
+// Overridable so test harnesses can point one Vite instance at an isolated server (e.g.
+// API_TARGET=http://localhost:8100), and for a server that LISTEN_HOST put on one other address.
+// tests/unit/server/listen_host.test.ts holds the default.
+const API_TARGET = process.env.API_TARGET ?? 'http://localhost:8000'
 const WS_TARGET = API_TARGET.replace(/^http/, 'ws')
 
 // The HTTPS cert phones get: of the pairs `tailscale cert` left for HOSTNAME, the newest one fit to serve.
@@ -82,11 +88,11 @@ for (const pair of certificate.pairs) {
 if (chosen) {
   console.log('[vite] Using Tailscale HTTPS cert — trusted on all Tailscale devices')
   if (certificate.state === 'expiring') {
-    console.warn(`[vite] The cert ${describePair(chosen, HOSTNAME)}. Renew it: tailscale cert ${HOSTNAME}`)
+    console.warn(`[vite] The cert ${describePair(chosen, HOSTNAME)}. Renew it: ${renewCommandFor(certificate)}`)
   }
 } else if (certificate.state === 'none') {
   console.warn('[vite] Tailscale cert not found, using self-signed cert (untrusted on iOS)')
-  console.warn(`[vite] Run: tailscale cert ${HOSTNAME}`)
+  console.warn(`[vite] Run: ${renewCommandFor(certificate)}`)
 }
 
 /**
@@ -94,8 +100,9 @@ if (chosen) {
  * whose pairs are all unfit stops the start with the command that renews them, rather than handing phones a cert they
  * refuse; `vite build` carries no cert, so it only warns. The places a pair can be are watched, also while Vite serves
  * its self-signed cert, and a pair renewed there, or the first one issued there, reaches new connections through the
- * server's setSecureContext: neither needs a restart. A server left running also warns when the cert it serves enters
- * its last 30 days, and when it expires.
+ * server's setSecureContext: neither needs a restart. The choice is made again every hour too, so a pair that becomes
+ * valid later, or another in place of one that expires, is served the same way. A server left running also warns when
+ * the cert it serves enters its last 30 days, and when it expires.
  */
 function tailscaleCertificate() {
   type Logger = { info: (message: string) => void; warn: (message: string) => void }
@@ -148,12 +155,28 @@ const PROXIED_ROUTES = [
   '/api/mcp', // the agent MCP server (server/agent_mcp/), so agents reach it at the page's HTTPS address
 ]
 
+// Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy adds X-Forwarded-For (the
+// client's address), X-Forwarded-Proto (`https`) and X-Forwarded-Host (the name the page was opened at). The API
+// believes them from a proxy on this machine (server/forwarded.ts) and uses them for the address it sends a sign-in
+// back to, for its per-address budgets and the address the approval page names, for a cookie's Secure flag, and for the
+// base of share links. Vite would pass on an X-Forwarded-Host the client sent in place of its own, and add its entries
+// after the client's own X-Forwarded-For and -Proto, so the client's copies are dropped first: `bypass` runs before the
+// proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. `vite preview`
+// takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the real API server.
+const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
+function dropClientForwarding(req: { headers: Record<string, unknown> }): undefined {
+  for (const name of CLIENT_FORWARDING_HEADERS) delete req.headers[name]
+  return undefined
+}
+
 const proxy: Record<string, object> = {}
 for (const route of PROXIED_ROUTES) {
   proxy[route] = {
     target: API_TARGET,
     changeOrigin: true,
     secure: false,
+    xfwd: true,
+    bypass: dropClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route}]`, err))
     },
@@ -165,6 +188,8 @@ for (const route of ['/rtc-signal', '/events']) {
     ws: true,
     changeOrigin: true,
     secure: false,
+    xfwd: true,
+    bypass: dropClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route} ws]`, err))
     },
@@ -175,15 +200,19 @@ for (const route of ['/rtc-signal', '/events']) {
 // summaries/ and projects.json in the repo root are the defaults of SCANS_DIR, WORLDS_DIR, SUMMARIES_DIR and
 // PROJECTS_FILE (server/main.ts). The proxy above sends /scans and /worlds to the API server, which asks for a member
 // token, but a proxy route matches the address as sent, case for case and before percent-decoding, and /summaries is
-// not proxied at all. Every other spelling reached the file server, which on a case-insensitive disk (macOS, Windows)
-// opens /Worlds/default.json or /%77orlds/default.json as worlds/default.json, and handed it to anyone who could reach
-// the port. So the file server refuses those names in the repo root itself, in each spelling such a disk opens as the
-// same name, and with them test:box's .test-run/ (the same data, under test) and the secrets a machine can keep inside
-// the repo: .mcp.local.json and .claude/ in its root, and in any folder the Android release signing files
-// (mobile/android/keystore.properties holds the keystore's passwords, beside *.jks or *.keystore keystores; see
-// mobile/README.md, "Publishing"). Certificates, keys, .env files and .git are on Vite's own list, kept below. A data
-// folder one of those variables moves elsewhere inside the repo is not covered.
-// tests/unit/node/wp-vite-file-server.test.ts holds this list.
+// not proxied at all. Every other spelling reached the file server, which decodes the address before it opens a file:
+// /%77orlds/default.json opened worlds/default.json on every OS, and on a case-insensitive disk (macOS, Windows)
+// /Worlds/default.json did too. It handed them to anyone who could reach the port. So the file server refuses those
+// names in the repo root itself, in each spelling a case-insensitive disk opens as the same name, and with them
+// test:box's .test-run/ (the same data, under test), .runtime/ (the records of the API server's running workers, each
+// with its command line, scan and session paths among them: WORKER_GROUPS_DIR, server/subprocess.ts) and the secrets a
+// machine can keep inside the repo: .mcp.local.json and .claude/ in its root, and in any folder the Android release signing files (mobile/android/keystore.properties
+// holds the keystore's passwords, beside *.jks or *.keystore keystores; see mobile/README.md, "Publishing") and the key
+// that signs sign-in sessions (.session-secret, which the server keeps in the worlds folder: server/session_secret.ts).
+// Certificates, keys, .env files and .git are on Vite's own list, kept below. A data folder one of those variables
+// moves elsewhere inside the repo is not covered, the session key aside. tests/unit/node/wp-vite-file-server.test.ts
+// holds this list, and plants a file wherever server/main.ts keeps data by default, so a default that moves, or a new
+// one, fails it.
 
 // Letters a case-insensitive disk opens as an ASCII letter, or a pair of them, that picomatch's `nocase` (how Vite
 // matches server.fs.deny) does not: APFS folds case the Unicode way, so ſ is s, the Kelvin sign is k, ß is ss and ﬁ
@@ -235,7 +264,7 @@ const FILE_SERVER_DENY = [
   `**/.${foldedGlob('git')}/**`,
   // Each name in the repo root with anything after it (projects.json.bak, or worlds. that Windows opens as worlds),
   // and everything under it.
-  ...['scans', 'worlds', 'summaries', 'projects.json', '.test-run', '.mcp.local.json', '.claude']
+  ...['scans', 'worlds', 'summaries', 'projects.json', '.test-run', '.runtime', '.mcp.local.json', '.claude']
     .map((name) => `${SERVED_ROOT}/${foldedGlob(name)}*{,/**}`),
   // Windows also opens a name by its short 8.3 alias (SUMMAR~1 is summaries, ENV~1 is .env, GIT~1 is .git): any name
   // in the repo root with a ~ and a digit in it, and everything under it.
@@ -244,6 +273,8 @@ const FILE_SERVER_DENY = [
   // (Vite puts **/ before it). keystore.properties and the keystores, each with anything after it, as above.
   `${foldedGlob('keystore.properties')}*`,
   ...['jks', 'keystore'].map((extension) => `*.${foldedGlob(extension)}*`),
+  // The session key, in any folder, with anything after it: worlds/ above holds it, and so may a WORLDS_DIR elsewhere.
+  `${foldedGlob('.session-secret')}*`,
 ]
 
 // main.ts's static handler rewrites `/editor` (the Spatial Editor's canonical
@@ -377,7 +408,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: VITE_PORT,
-    https: tsCert ?? true,
+    // No Tailscale certificate: left unset, and basicSsl() above fills in a self-signed one.
+    https: tsCert ?? undefined,
     allowedHosts: [HOSTNAME],
     // Tell HMR client to use the Tailscale hostname so iPhones can reach the
     // WebSocket. Without this, Vite falls back to localhost which is unreachable
@@ -385,14 +417,13 @@ export default defineConfig({
     // (VITE_PORT, or the next free port if that one is busy).
     hmr: { host: HOSTNAME },
     proxy,
-    // Vite answers CORS preflights itself, before the proxy above reaches the API server. The Capacitor
-    // shells call the API from capacitor://localhost (iOS) or https://localhost (Android), and the
-    // desktop shell from tauri://localhost (macOS, Linux) or http(s)://tauri.localhost (Windows), so
-    // without this a shell's JSON request fails its preflight here in dev. Vite's own localhost
-    // pattern is kept, and it already covers tauri.localhost. server/origin.ts lists the same origins.
-    cors: {
-      origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'capacitor://localhost', 'tauri://localhost'],
-    },
+    // Vite answers no CORS itself, so a request to a proxied route gets the API server's answer: the shells'
+    // origins (capacitor://localhost, https://localhost, tauri://localhost, http(s)://tauri.localhost), the
+    // tailnet name and APP_BASE_URL, and localhost or LAN pages only with ALLOW_DEV_ORIGINS=1 (server/origin.ts).
+    // Vite's own answer came first and admitted any localhost origin on any port, a page the API refuses, and the
+    // API's Access-Control-Allow-Credentials then let it read the reply (S-09 of the 2026-12-02 iOS review).
+    // `vite preview` takes this setting too. The pages Vite serves call these routes from their own origin.
+    cors: false,
     // The API server's data and this machine's secrets, refused under any spelling: FILE_SERVER_DENY above.
     fs: { deny: FILE_SERVER_DENY },
     // These are runtime data stores written by the API server (uploaded scans,
@@ -404,6 +435,7 @@ export default defineConfig({
     watch: {
       ignored: [
         '**/.test-run/**',
+        '**/.runtime/**',
         '**/scans/**',
         '**/worlds/**',
         '**/summaries/**',

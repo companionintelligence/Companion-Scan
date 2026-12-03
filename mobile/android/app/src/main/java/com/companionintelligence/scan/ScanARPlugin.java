@@ -61,7 +61,7 @@ import java.util.Arrays;
  * Camera permission: start() asks for android.permission.CAMERA through Capacitor's permission
  * alias "camera" before it opens the session. A refusal rejects start() with "Camera permission was
  * not granted", and the page then starts the web runtime. (On iOS there is no such step: ARKit asks for
- * the camera itself when the session runs, and a refusal arrives as the `error` event.)
+ * the camera itself when the session runs, and a refusal arrives as the `failed` event.)
  *
  * Planes: plane finding is on (horizontal and vertical), and besides serving the hit tests the planes
  * are sent to the page as `planes` events (ScanARRenderer), which capabilities() announces with
@@ -73,8 +73,9 @@ import java.util.Arrays;
  * sensor's pose, "relative to the image readout", and differs from it by a multiple of 90° about Z.
  *
  * Capacitor calls handleOnPause(), handleOnResume() and handleOnDestroy() with the activity, and the
- * AR session follows them. Not yet run on a device. The Gradle build compiles it; a real ARCore phone
- * has not exercised it.
+ * AR session follows them. It calls removeAllListeners() when the WebView loads another page, and the
+ * session ends with the page that ran it. Not yet run on a device. The Gradle build compiles it; a real
+ * ARCore phone has not exercised it.
  */
 @CapacitorPlugin(
     name = "ScanAR",
@@ -99,6 +100,11 @@ public class ScanARPlugin extends Plugin {
     private boolean activityResumed;
     /** The origin this AR session placed, or null. Set on the GL thread, and cleared when the session is released. */
     private volatile OriginAnchorStore.Record sessionOrigin;
+    /**
+     * Counts the pages the bridge has let go (removeAllListeners). start() reads it on the plugin's thread and hands it to the UI
+     * thread, so a start that a page reset overtook on its way there starts nothing. Written on the UI thread only.
+     */
+    private volatile int pageGeneration;
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -128,6 +134,27 @@ public class ScanARPlugin extends Plugin {
     protected void handleOnDestroy() {
         rejectWaitingInstall("The app closed before ARCore finished installing.");
         releaseAR();
+    }
+
+    /**
+     * Capacitor calls this, with no call, when the WebView starts to load another page (a link, a reload): Bridge.reset(),
+     * from BridgeWebViewClient.onPageStarted, drops the old page's listeners and saved calls. The page's AR session ends here
+     * too, as stop() ends it. Nothing else would end it: a page that is going cannot count on its own stop() getting through
+     * (src/main.ts asks on pagehide, the last moment it runs), and a session left running holds the camera with no page to
+     * show it to. The first page load resets the bridge as well, and finds nothing to end. A navigation to a #fragment is not
+     * a page load (WebViewClient.onPageStarted), so it ends nothing. The page's own removeAllListeners() call is the other
+     * method, Capacitor's, and ends nothing: only the iOS plugin ends its session on that one.
+     */
+    @Override
+    public void removeAllListeners() {
+        super.removeAllListeners();
+        // Before the release, so a start() still on its way to the UI thread finds the page gone and starts nothing.
+        pageGeneration++;
+        // onPageStarted runs on the UI thread, where runOnUiThread runs this at once; anywhere else it is queued there.
+        getActivity().runOnUiThread(() -> {
+            rejectWaitingInstall("The page that started AR has gone.");
+            releaseAR();
+        });
     }
 
     /** Parks the GL loop and pauses the session, so the camera is released. Runs on the UI thread. */
@@ -217,11 +244,20 @@ public class ScanARPlugin extends Plugin {
     public void start(PluginCall call) {
         final boolean wantDepth = Boolean.TRUE.equals(call.getBoolean("depth", false));
         final int hitGrid = ScanARRules.clampHitGrid(call.getInt("hitGrid", ScanARRules.DEFAULT_HIT_GRID));
-        getActivity().runOnUiThread(() -> startOnUiThread(call, wantDepth, hitGrid));
+        final int generation = pageGeneration;
+        getActivity().runOnUiThread(() -> startOnUiThread(call, wantDepth, hitGrid, generation));
     }
 
-    /** start() on the UI thread, where begin(), stop() and the lifecycle hooks run too, so a start never races a stop. */
-    private void startOnUiThread(PluginCall call, boolean wantDepth, int hitGrid) {
+    /**
+     * start() on the UI thread, where begin(), stop() and the lifecycle hooks run too, so a start never races a stop. A page
+     * reset between start() and this (`generation` is the count start() read) has released AR already, for a page that has
+     * gone: nothing is started for it.
+     */
+    private void startOnUiThread(PluginCall call, boolean wantDepth, int hitGrid, int generation) {
+        if (generation != pageGeneration) {
+            call.reject("The page that started AR has gone.");
+            return;
+        }
         ScanARRenderer current = renderer;
         int runningGrid = current != null ? current.hitGrid() : hitGrid;
         switch (ScanARRules.startPlan(current != null, depthRequested, runningGrid, wantDepth, hitGrid)) {
@@ -306,6 +342,11 @@ public class ScanARPlugin extends Plugin {
 
     @PermissionCallback
     private void cameraPermissionCallback(PluginCall call) {
+        // No call: the page that asked has gone while the prompt was up, and the bridge's reset dropped its call
+        // (removeAllListeners). Nothing is started for it.
+        if (call == null) {
+            return;
+        }
         if (getPermissionState(CAMERA_ALIAS) == PermissionState.GRANTED) {
             begin(call);
         } else {

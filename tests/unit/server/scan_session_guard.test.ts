@@ -1,7 +1,8 @@
 /**
  * scan_session_guard.test.ts — the Scan's API refuses a request without an allowlisted Companion
- * session, whether the session comes as the browser cookie, a Bearer token or a `token` query
- * parameter. Public routes stay open. Runs with the rest of the unit suite: npm run test:server
+ * session, which comes as the browser cookie or a Bearer token. A `token` query parameter carries a
+ * URL token, for one path and one use, never the session (A-03). Public routes stay open. Runs with
+ * the rest of the unit suite: npm run test:server
  */
 import { Hono } from 'hono'
 import {
@@ -9,7 +10,12 @@ import {
   requireScanSession,
   SESSION_COOKIE,
   signSession,
+  signUrlToken,
+  URL_TOKEN_TTL_SEC,
+  urlTokenCovers,
+  urlTokenPath,
   type PortalAuthConfig,
+  type UrlTokenUse,
 } from '../../../server/portal_auth.ts'
 import { test } from 'node:test'
 
@@ -40,8 +46,12 @@ function appWithGuard(cfg: PortalAuthConfig): Hono {
   const guard = requireScanSession(cfg)
   app.use('/scans', guard)
   app.use('/scans/*', guard)
+  app.use('/events', guard)
   app.get('/scans', (c) => c.json({ scans: [] }))
   app.get('/scans/:name', (c) => c.json({ name: c.req.param('name') }))
+  app.delete('/scans/:name', (c) => c.json({ deleted: c.req.param('name') }))
+  // The socket route answers the upgrade GET; a test can only see that the guard let it through.
+  app.get('/events', (c) => c.text('upgrade'))
   app.get('/health', (c) => c.json({ status: 'ok' }))
   return app
 }
@@ -76,10 +86,11 @@ test('a Bearer token for an allowlisted account reaches the route (the app)', as
   assertEquals(res.status, 200, 'status')
 })
 
-test('a token query parameter reaches the route (media and sockets)', async () => {
+test('a session in the token query parameter is refused: a URL carries a URL token, never the session (A-03)', async () => {
   const token = await sessionFor(ALLOWED)
-  const res = await appWithGuard(config()).request(`/scans?token=${token}`)
-  assertEquals(res.status, 200, 'status')
+  assertEquals((await appWithGuard(config()).request(`/scans?token=${token}`)).status, 401, 'a GET')
+  const socket = await appWithGuard(config()).request(`/events?token=${token}`, { headers: { upgrade: 'websocket' } })
+  assertEquals(socket.status, 401, 'a socket')
 })
 
 test('a session for an account off the allowlist is refused', async () => {
@@ -128,4 +139,91 @@ test('configs built without SESSION_SECRET in one process share a key, so sign-i
     headers: { authorization: `Bearer ${token}` },
   })
   assertEquals(res.status, 200, 'status')
+})
+
+// ── URL tokens (A-03) ──────────────────────────────────────────────────────────────────────────
+
+/** A URL token for `path` and `use`, made from a session of `email`, as POST /authenticate/url-token makes one. */
+async function urlTokenFor(path: string, use: UrlTokenUse, email = ALLOWED, exp = Math.floor(Date.now() / 1000) + URL_TOKEN_TTL_SEC): Promise<string> {
+  return await signUrlToken({ typ: 'url', sub: 'user-1', email, path, use, exp }, SECRET)
+}
+
+/** A socket's opening GET, as a browser sends it. */
+const UPGRADE = { headers: { upgrade: 'websocket', connection: 'Upgrade' } }
+
+test('a URL token reaches the path it was made for and the paths below it, and no other', async () => {
+  const app = appWithGuard(config())
+  const token = await urlTokenFor('/scans/shot-1.json', 'get')
+  assertEquals((await app.request(`/scans/shot-1.json?token=${token}`)).status, 200, 'its own path')
+  assertEquals((await app.request(`/scans/shot-2.json?token=${token}`)).status, 401, 'a sibling')
+  assertEquals((await app.request(`/scans?token=${token}`)).status, 401, 'the folder above')
+  const folder = await urlTokenFor('/scans', 'get')
+  assertEquals((await app.request(`/scans?token=${folder}`)).status, 200, 'a folder token, on the folder')
+  assertEquals((await app.request(`/scans/shot-1.json?token=${folder}`)).status, 200, 'and below it')
+  const prefix = await urlTokenFor('/scan', 'get')
+  assertEquals((await app.request(`/scans?token=${prefix}`)).status, 401, 'a scope covers whole segments, not the start of a name')
+})
+
+test("a URL token whose path ends in '.' opens every file of that name, so one token opens a scan's files", async () => {
+  const app = appWithGuard(config())
+  const token = await urlTokenFor('/scans/shot-1.', 'get')
+  for (const name of ['shot-1.las', 'shot-1.json', 'shot-1.floorplan.dxf']) {
+    assertEquals((await app.request(`/scans/${name}?token=${token}`)).status, 200, name)
+  }
+  assertEquals((await app.request(`/scans/shot-10.las?token=${token}`)).status, 401, 'another scan')
+  assertEquals((await app.request(`/scans/shot-1.las/../shot-2.las?token=${token}`)).status, 401, 'a dot segment is resolved first')
+})
+
+test('a URL token is for one use: a GET token opens no socket, a socket token serves no GET, and neither writes', async () => {
+  const app = appWithGuard(config())
+  const get = await urlTokenFor('/events', 'get')
+  const socket = await urlTokenFor('/events', 'socket')
+  assertEquals((await app.request(`/events?token=${socket}`, UPGRADE)).status, 200, 'a socket token opens the socket')
+  assertEquals((await app.request(`/events?token=${get}`, UPGRADE)).status, 401, 'a GET token does not')
+  assertEquals((await app.request(`/events?token=${socket}`)).status, 401, 'a socket token is not a GET')
+  const scan = await urlTokenFor('/scans/shot-1.json', 'get')
+  assertEquals((await app.request(`/scans/shot-1.json?token=${scan}`, { method: 'HEAD' })).status, 200, 'a HEAD is a GET')
+  assertEquals((await app.request(`/scans/shot-1.json?token=${scan}`, { method: 'DELETE' })).status, 401, 'a DELETE is neither')
+})
+
+test('a URL token past its minutes, or of an account since taken off the allowlist, is refused', async () => {
+  const app = appWithGuard(config())
+  const expired = await urlTokenFor('/scans', 'get', ALLOWED, Math.floor(Date.now() / 1000) - 1)
+  assertEquals((await app.request(`/scans?token=${expired}`)).status, 401, 'expired')
+  const removed = await urlTokenFor('/scans', 'get', 'someone-else@example.com')
+  assertEquals((await app.request(`/scans?token=${removed}`)).status, 401, 'off the allowlist')
+})
+
+test('a URL token is never a session, and a session is never a URL token', async () => {
+  const app = appWithGuard(config())
+  const token = await urlTokenFor('/scans', 'get')
+  assertEquals((await app.request('/scans', { headers: { authorization: `Bearer ${token}` } })).status, 401, 'as Bearer')
+  assertEquals((await app.request('/scans', { headers: { cookie: `${SESSION_COOKIE}=${token}` } })).status, 401, 'as the cookie')
+  // The claims of a URL token, signed with the session key: the URL token key is derived from it, never the same.
+  const withSessionKey = await signSession({ typ: 'url', sub: 'user-1', email: ALLOWED, path: '/scans', use: 'get', exp: Math.floor(Date.now() / 1000) + 60 } as never, SECRET)
+  assertEquals((await app.request(`/scans?token=${withSessionKey}`)).status, 401, 'signed with the session key')
+  const otherKey = await signUrlToken({ typ: 'url', sub: 'user-1', email: ALLOWED, path: '/scans', use: 'get', exp: Math.floor(Date.now() / 1000) + 60 }, 'another-secret')
+  assertEquals((await app.request(`/scans?token=${otherKey}`)).status, 401, "another server's key")
+})
+
+test('urlTokenPath: a server path as a URL carries it, normalised, with no query, fragment or sign-in route', () => {
+  for (const ok of ['/scans/shot-1.', '/scans/a%20b.json', '/events', '/sessions/sess-1/', '/rtc-signal']) {
+    assertEquals(urlTokenPath(ok), ok, ok)
+  }
+  for (const bad of [
+    undefined, '', '/', 'scans', '//evil.example/x', '/scans?x=1', '/scans#f', '/scans\\x', '/scans/a b', '/scans/\tx',
+    '/scans/../worlds', '/scans/./x', '/scans/%2e%2e/worlds', '/authenticate/whoami', '/authenticate', `/${'a'.repeat(512)}`,
+  ]) {
+    assertEquals(urlTokenPath(bad), null, String(bad))
+  }
+})
+
+test('urlTokenCovers: the path itself, whole segments below it, and names after a trailing dot or slash', () => {
+  assertEquals(urlTokenCovers('/scans/a.', '/scans/a.las'), true)
+  assertEquals(urlTokenCovers('/scans/a.', '/scans/ab.las'), false)
+  assertEquals(urlTokenCovers('/scans/', '/scans/anything'), true)
+  assertEquals(urlTokenCovers('/events', '/events'), true)
+  assertEquals(urlTokenCovers('/events', '/events/x'), true)
+  assertEquals(urlTokenCovers('/events', '/eventsx'), false)
+  assertEquals(urlTokenCovers('/events', '/event'), false)
 })

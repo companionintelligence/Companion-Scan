@@ -1,9 +1,10 @@
 /**
  * The Capacitor shell's configuration (mobile/capacitor.config.ts): HTTPS only,
  * pinch-zoom on in both shells, the bundle from mobile/www, and the app id the
- * native projects build with. Also the iOS app's privacy manifest, which must
- * declare what docs/operations/PRIVACY.md section 9 answers Apple, and why the
- * iOS app shows no motion prompt.
+ * native projects build with. Also how each app keeps its session token from
+ * reaching another phone through a backup, the iOS app's privacy manifest,
+ * which must declare what docs/operations/PRIVACY.md section 9 answers Apple,
+ * and why neither app shows a motion prompt.
  *
  * Run: npm run test:mobile-config
  */
@@ -61,6 +62,42 @@ test('the Android app stays out of backup and device-to-device transfer, which w
   }
 })
 
+// The iOS counterpart (A-03). An iPhone backup holds the app's web storage, which stays in it: the saved server, Places and
+// the upload queue are the person's own work, and none of it holds a token (the queue never stores Authorization:
+// tests/unit/node/wp-14-scanner-ui-page-queue.test.ts). The session token is a Keychain item bound to this device
+// (ThisDeviceOnly). A backup carries it only encrypted to this phone, so a backup restored to another phone, or a move to a
+// new one, holds no usable session, and the app there asks the person to sign in
+// (tests/unit/node/shell_session_keychain.test.ts); restored to the same phone, the session comes back.
+// docs/operations/PRIVACY.md and mobile/README.md say so, and Checklist D's row S3 checks it on a phone.
+test('the iOS app keeps its session token in the Keychain, ThisDeviceOnly: a backup restored to another phone holds no usable session', () => {
+  const plugin = read('mobile/ios/App/App/ScanKeychainPlugin.swift')
+  assert.match(plugin, /kSecClass as String: kSecClassGenericPassword/)
+  const accessibility = [...plugin.matchAll(/\bkSecAttrAccessible\w*/g)].map((m) => m[0])
+  assert.deepEqual(
+    [...new Set(accessibility)],
+    ['kSecAttrAccessible', 'kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly'],
+    'every item it writes is ThisDeviceOnly: unusable on any other phone',
+  )
+  assert.doesNotMatch(plugin, /kSecAttrSynchronizable/, 'not synced through iCloud Keychain')
+  assert.match(plugin, /public let jsName = "ScanKeychain"/)
+  assert.deepEqual([...plugin.matchAll(/CAPPluginMethod\(name: "([A-Za-z]+)"/g)].map((m) => m[1]), ['get', 'set', 'remove'])
+
+  // Registered by the bridge, as ScanAR is, and compiled into the app target.
+  assert.match(read('mobile/ios/App/App/ScanBridgeViewController.swift'), /bridge\?\.registerPluginInstance\(ScanKeychainPlugin\(\)\)/)
+  const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj')
+  const buildFile = project.match(/(\w{24}) \/\* ScanKeychainPlugin\.swift in Sources \*\/ = \{isa = PBXBuildFile; fileRef = (\w{24}) /)
+  assert.ok(buildFile, 'a build file for the plugin')
+  assert.match(project, new RegExp(`${buildFile[2]} /\\* ScanKeychainPlugin\\.swift \\*/ = \\{isa = PBXFileReference; [^}]*path = ScanKeychainPlugin\\.swift;`))
+  const sources = project.match(/\/\* Sources \*\/ = \{\s*isa = PBXSourcesBuildPhase;[\s\S]*?files = \(([\s\S]*?)\);/)?.[1] ?? ''
+  assert.match(sources, /ScanARPlugin\.swift in Sources/, "the app target's Sources phase was read")
+  assert.ok(sources.includes(`${buildFile[1]} /* ScanKeychainPlugin.swift in Sources */`), "in the app target's Sources phase")
+
+  // The web side asks that plugin for the session, under the key the session has always had.
+  const store = read('src/shared/shell-session-store.ts')
+  assert.match(store, /Plugins\?: \{ ScanKeychain\?: KeychainPlugin \}/)
+  assert.match(store, /plugin\.set\(\{ key: SHELL_SESSION_KEY/)
+})
+
 // docs/operations/PRIVACY.md (sections 2, 5 and 10) says the app never deletes an ARKit world map (ADR 0010). If this
 // fails because a way to delete one was added, that page and its open item change with it.
 test('the iOS app never deletes a saved world map: it only rotates the previous copy of one', () => {
@@ -81,6 +118,76 @@ test('the iOS app never deletes a saved world map: it only rotates the previous 
   assert.deepEqual(methods.filter((method) => /(delete|remove|clear|forget|reset).*map/i.test(method)), [], 'the page is given no way to delete one')
 })
 
+/** One method of the iOS plugin, to the closing brace the source indents by four spaces, without its `//` comments. */
+function swiftMethod(source: string, declaration: string): string {
+  const from = source.indexOf(declaration)
+  assert.notEqual(from, -1, `the plugin declares ${declaration}`)
+  return source.slice(from, source.indexOf('\n    }\n', from)).replace(/\/\/[^\n]*/g, '')
+}
+
+// A map can be tens of megabytes, and the app keeps one previous copy of it (above). Two saves at once would race on the file and
+// on that copy, and a save the app's leaving the front cuts off would wait, suspended, for the app to come back. Read, not run:
+// the check is on an iPhone, Checklist D row 19 in docs/testing/DEVICE_TESTING.md.
+test('the iOS app saves a world map one save at a time, off the main queue, with time to finish once the app has left the front', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const save = swiftMethod(plugin, 'private func saveCurrentWorldMap(named name: String, completion: @escaping (String?, Int) -> Void) {')
+  // A save asked for while one runs waits for it, then runs from the top, so it looks at the session afresh.
+  assert.match(save, /\{\n\s*guard !isSavingWorldMap else \{\s*savesWaiting\.append \{ \[weak self\] in\s*self\?\.saveCurrentWorldMap\(named: name, completion: completion\)\s*\}\s*return\s*\}/)
+  const begins = save.indexOf('isSavingWorldMap = true')
+  assert.ok(begins > save.indexOf('switch frame.worldMappingStatus'), 'it is under way once the session allows it')
+  assert.ok(save.indexOf('let backgroundTime = BackgroundTime(named: "ScanAR world map")') > begins, 'with background time from then')
+  // Every way a save that has begun ends goes through finish(): the flag cleared, the time given back, the caller told, the next
+  // save started.
+  assert.match(save, /let finish: \(String\?, Int\) -> Void = \{ error, bytes in\s*self\.isSavingWorldMap = false\s*backgroundTime\.end\(\)\s*completion\(error, bytes\)\s*self\.runWaitingSaves\(\)\s*\}/)
+  assert.doesNotMatch(save.slice(begins), /\bcompletion\("/, 'once begun, a save answers through finish() only')
+  assert.match(swiftMethod(plugin, 'private func runWaitingSaves() {'), /while !isSavingWorldMap, !savesWaiting\.isEmpty \{\s*savesWaiting\.removeFirst\(\)\(\)\s*\}/)
+  const time = plugin.slice(plugin.indexOf('private final class BackgroundTime {'), plugin.indexOf('private static func loadWorldMap('))
+  assert.match(time, /task = UIApplication\.shared\.beginBackgroundTask\(withName: name\) \{[^}]*self\.end\(\)\s*\}/, 'iOS ends it when the time is up')
+  assert.match(time, /guard task != \.invalid else \{ return \}\s*UIApplication\.shared\.endBackgroundTask\(task\)\s*task = \.invalid/, 'and it is ended once')
+  // A map ARKit never hands over holds nothing up for ever: after the wait the save answers that it failed, and the saves and the
+  // stop() behind it go on.
+  assert.match(save, /DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ saveTimeout\) \{\s*guard !answered else \{ return \}\s*answered = true\s*finish\(/)
+  // ARKit's answer is read on the main queue, as the wait is. A map that comes after the wait is still written, unless a save has
+  // begun since (writeLateWorldMap): a slow handover costs the wait, and not the scan's map, which stop() would otherwise lose.
+  assert.match(save, /session\.getCurrentWorldMap \{ map, error in\s*DispatchQueue\.main\.async \{\s*let seconds = Date\(\)\.timeIntervalSince\(askedAt\)\s*guard !answered else \{\s*self\.writeLateWorldMap\(map, named: name, save: number, after: seconds\)\s*return\s*\}\s*answered = true/)
+  assert.match(save, /isSavingWorldMap = true\s*savesBegun \+= 1\s*let number = savesBegun\n/, 'each save that asks ARKit for a map is counted')
+  const swift = plugin.replace(/\/\/[^\n]*/g, '')
+  assert.equal([...swift.matchAll(/savesBegun \+= 1/g)].length, 1, 'there alone')
+  const late = swiftMethod(plugin, 'private func writeLateWorldMap(_ map: ARWorldMap?, named name: String, save number: Int, after seconds: TimeInterval) {')
+  assert.match(late, /\{\n\s*guard let map = map, savesBegun == number else \{[^}]*return\s*\}/, 'not written over a newer save, nor when ARKit gave none')
+  assert.match(late, /let backgroundTime = BackgroundTime\(named: "ScanAR late world map"\)\s*worldMapQueue\.async \{\s*let written = ScanARPlugin\.writeWorldMap\(map, named: name\)\s*DispatchQueue\.main\.async \{[^}]*backgroundTime\.end\(\)\s*\}/, 'written on worldMapQueue, with background time of its own')
+  assert.doesNotMatch(late, /isSavingWorldMap|finish\(|completion\(/, 'the save it came for has answered already, and the next has gone on')
+  // Archived and written on the queue every save and load uses, and told on the main queue.
+  const queued = save.indexOf('self.worldMapQueue.async {')
+  assert.ok(queued > 0, 'written on worldMapQueue')
+  assert.doesNotMatch(save.slice(0, queued), /NSKeyedArchiver|data\.write|writeWorldMap/, 'nothing is archived or written before')
+  assert.match(save.slice(queued), /^self\.worldMapQueue\.async \{\s*let written = ScanARPlugin\.writeWorldMap\(map, named: name\)\s*DispatchQueue\.main\.async \{\s*ScanARPlugin\.logHandover\(after: seconds, written: written\)\s*finish\(written\.error, written\.bytes\)/, 'the written map and a failed write are both told on the main queue')
+  const write = swiftMethod(plugin, 'private static func writeWorldMap(_ map: ARWorldMap, named name: String) -> (error: String?, bytes: Int) {')
+  assert.match(write, /NSKeyedArchiver\.archivedData\([\s\S]*try data\.write\(to: url, options: \.atomic\)\s*return \(nil, data\.count\)/)
+  assert.match(write, /\} catch \{\s*return \("Could not save the world map: /)
+  assert.equal([...swift.matchAll(/\bwriteWorldMap\(/g)].length, 3, 'declared once, and called by a save and by a late map')
+
+  // The autosave also runs as the app is about to leave the front, while the session still tracks, and skips while a save runs:
+  // leaving sends willResignActive and didEnterBackground, and ARKit's interruption follows, all of the same moment.
+  assert.match(swiftMethod(plugin, 'private func startAutosave() {'), /\[UIApplication\.willResignActiveNotification, UIApplication\.didEnterBackgroundNotification\]\.map \{ name in/)
+  assert.match(swiftMethod(plugin, 'private func autosaveNow() {'), /\{\n\s*guard !isSavingWorldMap, let name = autosaveName else \{ return \}/)
+  // stop() saves through the same function, so its save waits for the autosave under way instead of racing it.
+  assert.match(swiftMethod(plugin, 'private func endSession(then completion: @escaping () -> Void) {'), /saveCurrentWorldMap\(named: name\) \{ _, _ in\s*self\.finishEndingSession\(\)/)
+})
+
+test('the iOS app reads a saved world map off the main queue, and a start with other options saves the running map before it ends it', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const begin = swiftMethod(plugin, 'private func beginStart(_ call: CAPPluginCall, _ request: StartRequest) {')
+  assert.equal([...plugin.replace(/\/\/[^\n]*/g, '').matchAll(/\bloadWorldMap\(/g)].length, 2, 'declared once and read in one place')
+  assert.match(begin, /isStartingSession = true\s*let ends = sessionEnds\s*worldMapQueue\.async \{\s*let map = ScanARPlugin\.loadWorldMap\(named: name\)\s*DispatchQueue\.main\.async \{/, 'read on the world-map queue, after any save of it')
+  assert.match(plugin, /\n {4}private static func loadWorldMap\(named name: String\) -> WorldMapLoad \{/, 'static, so it touches no state of the plugin off the main queue')
+  // A stop, or a page that went, while the map was read: the session is not started.
+  assert.match(begin, /self\.isStartingSession = false\s*if self\.sessionEnds == ends \{\s*self\.runSession\(call, request, map: map\)\s*\} else \{\s*call\.reject\("The scan was stopped before it started\."\)\s*\}\s*self\.runAfterEnd\(\)/)
+  // A running session with other options ends as stop() ends it, which saves a named Place's map first, and the start waits.
+  assert.match(begin, /if arView != nil \{[\s\S]*?call\.resolve\(startResult\(\)\)\s*return\s*\}\s*endSession \{\}\s*afterSessionEnds\(call\) \{\s*self\.beginStart\(call, request\)\s*\}\s*return\s*\}/)
+  assert.doesNotMatch(begin, /tearDown\(\)|\.pause\(\)/, 'with no teardown of its own that would skip the save')
+})
+
 test('the Capacitor app id matches the Android applicationId and the iOS bundle id', () => {
   assert.equal(config.appId, 'com.companionintelligence.scan')
   assert.match(read('mobile/android/app/build.gradle'), /applicationId "com\.companionintelligence\.scan"/)
@@ -92,7 +199,7 @@ test('the Capacitor app id matches the Android applicationId and the iOS bundle 
 type PlistValue = string | boolean | PlistValue[] | { [key: string]: PlistValue }
 
 /**
- * Reads a property list of dict, array, key, string, true and false, which is all a privacy manifest holds. Anything else
+ * Reads a property list of dict, array, key, string, true and false, which is all a privacy manifest or the app's Info.plist holds. Anything else
  * (a number, a date, data) fails the test rather than being read wrong.
  */
 function parsePlist(xml: string): PlistValue {
@@ -277,4 +384,85 @@ test("Capacitor's web view grants WebKit's request for device orientation and mo
     assert.ok(linked.includes(file), `Capacitor's sources were read: ${file}`)
   }
   assert.deepEqual(linked.filter((path) => CORE_MOTION.test(read(path))), [])
+})
+
+// ── The encryption export question ───────────────────────────────────────────
+
+/**
+ * Cryptography in native code: an import of a cryptography library on a line that is not a comment (CryptoKit, swift-crypto's
+ * Crypto, CommonCrypto, CryptoSwift, OpenSSL, libsodium), or a call that encrypts with CommonCrypto or a Security key. The
+ * Keychain is not on the list: it is the system's own encryption.
+ */
+const NATIVE_CRYPTOGRAPHY = /^[^\n/]*(?:\bimport\b|#include\b)[^\n/]*\b(?:CryptoKit|Crypto|CommonCrypto|CryptoSwift|OpenSSL|openssl|Sodium|sodium)\b|\bCCCrypt\w*\s*\(|\bSecKey(?:CreateEncryptedData|CreateDecryptedData|Encrypt|Decrypt)\b/m
+
+/** The page's own TypeScript and JavaScript under `dir`, from the repo root. */
+function pageSources(dir: string): string[] {
+  return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = `${dir}/${entry.name}`
+    if (entry.isDirectory()) return pageSources(path)
+    return /\.(?:ts|js|mjs)$/.test(entry.name) ? [path] : []
+  })
+}
+
+// docs/targets/ios.md (Entry points and files, Export compliance) says Info.plist answers App Store Connect's encryption
+// question: ITSAppUsesNonExemptEncryption is false, because all the app's encryption is Apple's (HTTPS through WebKit, and the
+// system sheet the sign-in runs in) and its own code only hashes. If this fails, look at that answer again before changing
+// either: a cipher in the app's own code, even a standard one, can change it.
+test("Info.plist says the iOS app uses no non-exempt encryption, and the app's own code encrypts nothing", () => {
+  const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
+  assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'a boolean false: no encryption beyond what the system does')
+
+  const own = [...nativeSources('mobile/ios/App/App'), ...nativeSources('mobile/ios/SplatKit')]
+  assert.ok(own.includes('mobile/ios/App/App/ScanARPlugin.swift'), "the app's native sources were read")
+  assert.deepEqual(own.filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))), [], 'no native code of the app has cryptography of its own')
+
+  const page = [...pageSources('src'), ...readdirSync(ROOT).filter((name) => name.endsWith('.html'))]
+  const webCrypto = page.flatMap((path) => [...read(path).matchAll(/\bsubtle\s*\.\s*(\w+)/g)].map((m) => `${path}: ${m[1]}`))
+  assert.ok(webCrypto.length > 0, 'the WebCrypto calls were found (the sign-in hashes its PKCE verifier)')
+  assert.deepEqual(webCrypto.filter((use) => !use.endsWith(': digest')), [], 'the page uses WebCrypto only to hash')
+})
+
+test('the Capacitor the app links has no cryptography but the SHA-256 hash of its app id', {
+  skip: capacitorMissing.length ? `not installed: ${capacitorMissing.join(', ')} (run npm ci in mobile/)` : false,
+}, () => {
+  const appUUID = `${CAPACITOR_IOS}/Capacitor/Capacitor/AppUUID.swift`
+  assert.deepEqual(CAPACITOR_NATIVE.flatMap(nativeSources).filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))), [appUUID], 'one file imports CommonCrypto')
+  assert.deepEqual([...new Set(read(appUUID).match(/\bCC_\w+/g))].sort(), ['CC_LONG', 'CC_SHA256', 'CC_SHA256_DIGEST_LENGTH'], 'to hash, which is not encryption')
+})
+
+// scripts/device-preflight.mjs fails without any of these. The motion string stays although no motion prompt comes (above).
+test('Info.plist keeps the purpose strings device:preflight checks, the motion one included', () => {
+  const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
+  const preflight = read('scripts/device-preflight.mjs')
+  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMotionUsageDescription']) {
+    assert.ok(preflight.includes(`'${key}'`), `device:preflight checks ${key}`)
+    const purpose = info[key]
+    assert.ok(typeof purpose === 'string' && purpose.trim().length > 0, `${key} is in Info.plist, with words`)
+  }
+})
+
+// Its message for a missing string said the app crashes on "that permission prompt", the motion string's included.
+test("device:preflight's reason for the motion string names no prompt that shows it", () => {
+  const preflight = read('scripts/device-preflight.mjs')
+  const motion = /\['NSMotionUsageDescription', "([^"]+)"\]/.exec(preflight)?.[1]
+  assert.ok(motion, 'the motion string has a reason of its own')
+  assert.match(motion, /^no prompt\b/)
+  assert.doesNotMatch(preflight, /crashes on that permission prompt/)
+})
+
+// docs/targets/android-arcore.md (Run, step 3) and docs/testing/DEVICE_TEST_KIT.md (the Android phone's step 4) say no motion
+// prompt comes in the Android app: it asks for no permission but these, and the page asks for motion only where the browser
+// offers requestPermission, which only WebKit does (src/ui/platform-advice.ts).
+test('the Android app asks for no motion permission, and the page asks for motion only where requestPermission exists', () => {
+  // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
+  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
+  assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.CAMERA', 'android.permission.INTERNET'])
+  const main = read('src/main.ts')
+  for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
+    assert.ok(main.includes(`(${event} as unknown as PermAPI).requestPermission?.()`), `${event}'s request is made only where it exists`)
+  }
+  // And no other request, guarded or not, outside comments.
+  const code = main.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n')
+  assert.deepEqual([...code.matchAll(/\brequestPermission(\?\.)?\(/g)].map((m) => m[1] ?? 'unguarded'), ['?.', '?.'])
 })

@@ -121,6 +121,9 @@ function baseEnv(root: string): Record<string, string> {
     PROJECTS_FILE: `${root}/projects.json`,
     STATIC_DIR: `${root}/no-static-bundle`,
     PHYSAG3D_RUNS_DIR: `${root}/physag3d-runs`,
+    // The records of the worker groups it runs, which its boot reads too: not the checkout's .runtime/worker-groups,
+    // where a dev server's records are.
+    WORKER_GROUPS_DIR: `${root}/worker-groups`,
     INFERENCE_MODE: 'mock',
     TAILSCALE_HOSTNAME: 'scan.test',
     // No GPU or reconstruction tool is ever found: a job that reaches one skips.

@@ -4,7 +4,7 @@
 > **Commit style:** `refactor(jobs): rename jobs.ts ScanManifest to OptimizeScanManifest`
 > **Design:** this ticket is the spec
 > **Dependencies:** None — but must land before 0006 (both touch `jobs.ts`)
-> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/CI-Spatial/pull/71)
+> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/Companion-Scan/pull/71)
 > (commit `1e4cfe0`), 2026-08-16. Unblocks 0006.
 
 ## Goal

@@ -7,7 +7,8 @@
  *         `project-<id>` are still built on first read; POST /worlds makes the rest.
  *   F-04  With strict world auth off, the jobs that send data off the box or delete it need an editor token or a
  *         Companion session. The others keep the open default.
- *   F-05  A Companion session sent as Bearer or ?token= is never answered 403 "invalid world token" on a world route.
+ *   F-05  A Companion session sent as Bearer is never answered 403 "invalid world token" on a world route. A session
+ *         in ?token= is not read as one (A-03): a URL carries a member token or nothing.
  *
  * Strict world auth covers the /worlds/<slug> routes only. The README ("Strict world authorisation") says what the
  * Place, scan and process-scan routes still allow, and the last tests here hold those sentences.
@@ -165,11 +166,14 @@ test('world access, an install open by design', async (t) => {
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' })).status, 202)
     })
 
-    await t.test('F-05: a session as Bearer or ?token= is not a bad world token', async () => {
+    await t.test('F-05: a session as Bearer is not a bad world token; in ?token= it is no session (A-03)', async () => {
       for (const path of ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs']) {
         assertEquals((await server.get(path, { bearer: session })).status, 200, why(`${path}, session as Bearer`))
-        assertEquals((await server.get(path, { token: session })).status, 200, why(`${path}, session as ?token=`))
+        assertEquals((await server.get(path, { token: session })).status, 403, why(`${path}, session as ?token=`))
       }
+      // Nor does a session in the URL count for the jobs a session may start (F-04).
+      const purge = { type: 'keyframe-purge', payload: { dryRun: false } }
+      assertEquals((await server.post('/worlds/default/jobs', purge, { token: session })).status, 403, why('a purge, session as ?token='))
       assertEquals((await server.get('/worlds/default/share', { bearer: session })).status, 200, 'share, session as Bearer')
       const patch = await server.post('/worlds/default/patches', { scope: 'world', targetId: 'note', notes: 'from a shell' }, { bearer: session })
       assertEquals(patch.status, 200, why('an open install takes a patch with a session, as with no token'))

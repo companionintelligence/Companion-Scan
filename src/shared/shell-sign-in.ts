@@ -6,7 +6,14 @@
  * server's origin, so the shell cannot carry it. Sign-in runs in the system browser instead: the
  * browser sheet on a phone, the default browser on a desktop. The server ends it by handing the
  * app a one-time code through the app's own URL scheme. The shell trades that code, with the PKCE
- * verifier only it holds, for a session token, and sends the token as a Bearer header.
+ * verifier only it holds, for a session token, and sends the token as a Bearer header, never in a
+ * URL (A-03). The token is kept in the iOS Keychain, or in localStorage in the other shells
+ * (src/shared/shell-session-store.ts). A URL that cannot carry a header gets a URL token instead
+ * (src/shared/url-token.ts).
+ *
+ * The sign-in also carries a random state of the app's own, which the server hands back beside the
+ * code. Any web page can open a link to the app's scheme, so a return whose state is not the one the
+ * app sent is ignored, and the sign-in in progress keeps its verifier (A-11).
  *
  * The server half is server/portal_auth.ts (SHELL_RETURN_URL, DESKTOP_RETURN_URL and
  * POST /authenticate/shell/exchange). The Portal only ever redirects to the Scan server's own
@@ -18,11 +25,12 @@ import {
   apiUrl,
   isDesktopShell,
   isNativeShell,
-  SHELL_SESSION_KEY,
   SHELL_SIGN_IN_CODES_KEY,
   SHELL_SIGN_IN_PENDING_KEY,
+  shellSessionReady,
   shellSessionToken,
 } from './api-base.ts'
+import { dropShellSession, keepShellSession } from './shell-session-store.ts'
 
 /** The phone app's URL scheme and sign-in host. Keep in step with SHELL_RETURN_URL in server/portal_auth.ts. */
 export const SHELL_RETURN_PREFIX = 'com.companionintelligence.scan://auth'
@@ -36,7 +44,6 @@ export const DESKTOP_RETURN_PREFIX = 'computer.ci.scan.desktop://auth'
 
 const PENDING_KEY = SHELL_SIGN_IN_PENDING_KEY
 const CODES_KEY = SHELL_SIGN_IN_CODES_KEY
-const TOKEN_KEY = SHELL_SESSION_KEY
 /** A sign-in that has not come back to the app in this long is abandoned. */
 const PENDING_TTL_MS = 10 * 60_000
 /** How many of the latest return codes the app remembers, so that none is finished twice. */
@@ -118,19 +125,32 @@ function writeStorage(key: string, value: string | null): boolean {
 /**
  * The server path that starts a shell sign-in, with the shell's PKCE challenge. `shell=1` is the
  * phone app, as it always was; `shell=desktop` makes the server return to the desktop app instead.
+ * `state`, when given, is handed back beside the code (A-11). Both are base64url, so neither needs escaping.
  */
-export function shellSignInPath(challenge: string, app: 'phone' | 'desktop' = 'phone'): string {
-  return `/authenticate/oidc?shell=${app === 'desktop' ? 'desktop' : '1'}&challenge=${challenge}`
+export function shellSignInPath(challenge: string, app: 'phone' | 'desktop' = 'phone', state?: string): string {
+  const withState = state ? `&state=${state}` : ''
+  return `/authenticate/oidc?shell=${app === 'desktop' ? 'desktop' : '1'}&challenge=${challenge}${withState}`
 }
 
-/** The verifier of a sign-in the app started recently, or null. */
-function pendingVerifier(): string | null {
+/**
+ * A sign-in the app started recently: its verifier, and the state its return carries. The state is null for a
+ * sign-in saved by a build from before the state.
+ */
+interface PendingSignIn {
+  verifier: string
+  state: string | null
+  /** The stored record, so a sign-in finished late clears only itself, never a newer one. */
+  raw: string
+}
+
+function pendingSignIn(): PendingSignIn | null {
   const raw = readStorage(PENDING_KEY)
   if (!raw) return null
   try {
-    const pending = JSON.parse(raw) as { verifier?: unknown; startedAt?: unknown }
+    const pending = JSON.parse(raw) as { verifier?: unknown; state?: unknown; startedAt?: unknown }
     const fresh = typeof pending.startedAt === 'number' && Date.now() - pending.startedAt < PENDING_TTL_MS
-    return fresh && typeof pending.verifier === 'string' ? pending.verifier : null
+    if (!fresh || typeof pending.verifier !== 'string') return null
+    return { verifier: pending.verifier, state: typeof pending.state === 'string' ? pending.state : null, raw }
   } catch {
     return null
   }
@@ -147,7 +167,7 @@ function systemBrowser(): ((url: string) => Promise<void>) | null {
 }
 
 /**
- * Opens the server's sign-in in the system browser. The verifier waits in storage
+ * Opens the server's sign-in in the system browser. The verifier and the state wait in storage
  * until the app comes back. Throws if this build cannot open the system browser, or if
  * the verifier cannot be saved: the return could not finish, so the browser stays shut.
  */
@@ -155,10 +175,11 @@ export async function beginShellSignIn(): Promise<void> {
   const open = systemBrowser()
   if (!open) throw new Error('This build cannot open the system browser')
   const { verifier, challenge } = await createShellPkce()
-  if (!writeStorage(PENDING_KEY, JSON.stringify({ verifier, startedAt: Date.now() }))) {
+  const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
+  if (!writeStorage(PENDING_KEY, JSON.stringify({ verifier, state, startedAt: Date.now() }))) {
     throw new Error('The sign-in could not be saved on this device')
   }
-  await open(apiUrl(shellSignInPath(challenge, isDesktopShell() ? 'desktop' : 'phone')))
+  await open(apiUrl(shellSignInPath(challenge, isDesktopShell() ? 'desktop' : 'phone', state)))
 }
 
 /** The one-time code in a return to the app, or null when it has none of the shape the server makes. */
@@ -169,6 +190,50 @@ function returnCode(url: string): string | null {
   } catch {
     return null
   }
+}
+
+/** The state in a return to the app, or null when it carries none. An empty `state=` is a state, and matches none. */
+function returnState(url: string): string | null {
+  try {
+    return new URL(url).searchParams.get('state')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * How trading a code ended: with the session token; `refused`, when the server answered that the code or the verifier
+ * is not good (a 4xx), which is also how a forged code ends; or `failed`, when no answer about the code came (the server
+ * could not be reached, or answered 5xx, or a success without a token).
+ *
+ * A 429 is a refusal too. The server answers it only for a code it does not hold, once the caller's budget for those is
+ * spent: a code it holds is exempt (POST /authenticate/shell/exchange in server/portal_auth.ts; "a live code still
+ * exchanges from an address whose budget is spent" in tests/unit/server/portal_auth.test.ts). Behind a reverse proxy
+ * that budget is one for every caller, so a stranger can spend it, and a forged return must still be ignored then.
+ */
+type CodeExchange = { kind: 'token'; token: string } | { kind: 'refused' } | { kind: 'failed' }
+
+/** Trades `code`, with this app's verifier, for a session token. */
+async function exchangeCode(code: string, verifier: string): Promise<CodeExchange> {
+  let res: Response
+  try {
+    res = await fetch(apiUrl('/authenticate/shell/exchange'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, verifier }),
+      credentials: 'omit',
+    })
+  } catch {
+    return { kind: 'failed' }
+  }
+  const body = await res.json().catch(() => null) as { token?: unknown } | null
+  if (res.ok && typeof body?.token === 'string') return { kind: 'token', token: body.token }
+  return res.status >= 400 && res.status < 500 ? { kind: 'refused' } : { kind: 'failed' }
+}
+
+/** The phone's browser sheet belongs to the app and is closed. A desktop's browser is the person's own. */
+function closeBrowserSheet(): void {
+  void plugins().Browser?.close().catch(() => undefined)
 }
 
 /**
@@ -193,36 +258,47 @@ function seenBefore(code: string): boolean {
  * shell now holds a session, false when the sign-in failed, and null when `url` is not
  * a return for a sign-in this app started (a duplicate, a stale launch URL, or any other link).
  *
- * Two kinds of link are ignored, and leave a sign-in in progress as it was:
+ * These links are ignored, and leave a sign-in in progress as it was, verifier and all:
  * - A link to the app's scheme without a code of the shape the server sends. Any web page can
  *   open such a link, and it must not cancel the person's sign-in.
  * - A code the app was handed before. On every page load the desktop app's deep-link plugin
  *   hands over the last link of the process again (getCurrent()), and the phone app its launch
  *   URL. A return that already ended one sign-in would otherwise take the verifier of the next.
+ * - A state other than the one this sign-in sent (A-11).
+ *
+ * A return with this sign-in's state uses the verifier up, whatever the server answers. A return
+ * with no state is what a server from before the state sends, and also what a forged link can look
+ * like. Its code is tried, and the verifier is used up only when the server accepts it:
+ * - A code the server refuses (a 4xx, 429 included) is a forged one, or one that has lapsed. That
+ *   return is ignored: a forged code is refused (the server bound each code to this app's challenge).
+ * - An exchange that gets no answer about the code (the server cannot be reached, or answers 5xx)
+ *   is a failed sign-in: the sheet closes and the person is told. The verifier stays, so a real
+ *   return that comes after a forged one still finishes.
  */
 export async function finishShellSignIn(url: string): Promise<boolean | null> {
   if (!url.startsWith(`${returnPrefix()}?`)) return null
   const code = returnCode(url)
   if (!code || seenBefore(code)) return null
-  const verifier = pendingVerifier()
-  if (!verifier) return null
-  writeStorage(PENDING_KEY, null)
-  // The phone's browser sheet belongs to the app and is closed. A desktop's browser is the person's own.
-  void plugins().Browser?.close().catch(() => undefined)
-  try {
-    const res = await fetch(apiUrl('/authenticate/shell/exchange'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, verifier }),
-      credentials: 'omit',
-    })
-    const body = await res.json().catch(() => null) as { token?: unknown } | null
-    if (!res.ok || typeof body?.token !== 'string') return false
+  const pending = pendingSignIn()
+  if (!pending) return null
+  const state = returnState(url)
+  if (state !== null && state !== pending.state) return null
+  // Read before the exchange: the person could change the server while it is on the wire, and a
+  // session is kept with the server that issued it.
+  const server = apiBase()
+  if (state !== null) {
+    writeStorage(PENDING_KEY, null)
+    closeBrowserSheet()
+    const exchange = await exchangeCode(code, pending.verifier)
     // Signed in only once the token is kept: without it the shell has no session to use.
-    return writeStorage(TOKEN_KEY, body.token)
-  } catch {
-    return false
+    return exchange.kind === 'token' && await keepShellSession(server, exchange.token)
   }
+  const exchange = await exchangeCode(code, pending.verifier)
+  if (exchange.kind === 'refused') return null
+  closeBrowserSheet()
+  if (exchange.kind === 'failed') return false
+  if (readStorage(PENDING_KEY) === pending.raw) writeStorage(PENDING_KEY, null)
+  return await keepShellSession(server, exchange.token)
 }
 
 /**
@@ -230,7 +306,9 @@ export async function finishShellSignIn(url: string): Promise<boolean | null> {
  * account since removed from the allowlist) clears it. Outside a shell there is no token.
  */
 export async function shellSignedIn(fetchFn: typeof fetch = fetch): Promise<boolean> {
-  const token = isNativeShell() ? readStorage(TOKEN_KEY) : null
+  if (!isNativeShell()) return false
+  await shellSessionReady()
+  const token = shellSessionToken()
   if (!token) return false
   try {
     const res = await fetchFn(apiUrl('/authenticate/whoami'), {
@@ -240,7 +318,7 @@ export async function shellSignedIn(fetchFn: typeof fetch = fetch): Promise<bool
     })
     // Clear only the token this check sent. A sign-in that finished while the check was in flight has
     // stored a newer one, and this refusal of the old one must not erase it.
-    if ((res.status === 401 || res.status === 403) && readStorage(TOKEN_KEY) === token) writeStorage(TOKEN_KEY, null)
+    if (res.status === 401 || res.status === 403) await dropShellSession(token)
     return res.ok
   } catch {
     return false
@@ -286,16 +364,23 @@ let sessionFetchInstalled = false
  * server is read on every request, because the person can change it while the app runs, and a
  * request to any other origin never gets the token. `server` defaults to the current Scan server
  * (apiBase()); tests pass their own.
+ *
+ * On iOS the session is read from the Keychain once per page, which takes a moment: a fetch made
+ * before that waits for it. An XMLHttpRequest cannot wait (its header is set when it opens), so it
+ * takes the session read so far. The read starts here, as the module loads, and the XHR uploads
+ * start from files the person picks, well after it has finished.
  */
 export function installShellSession(server: string | (() => string) = apiBase): void {
   if (sessionFetchInstalled || !isNativeShell() || typeof globalThis.fetch !== 'function') return
   sessionFetchInstalled = true
+  void shellSessionReady()
   const toServer = (url: string): boolean => {
     const origin = typeof server === 'function' ? server() : server
     return origin !== '' && url.startsWith(`${origin}/`)
   }
   const nativeFetch = globalThis.fetch.bind(globalThis)
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    await shellSessionReady()
     const token = shellSessionToken()
     const url = input instanceof Request ? input.url : String(input)
     if (!token || !toServer(url)) return nativeFetch(input, init)

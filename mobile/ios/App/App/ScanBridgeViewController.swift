@@ -2,11 +2,12 @@ import Capacitor
 import UIKit
 
 /// The Scan shell's bridge view controller. Capacitor finds npm plugins from the generated config, but
-/// a plugin written in this app target has to be registered here, so this subclass registers ScanAR
-/// when the bridge loads.
+/// a plugin written in this app target has to be registered here, so this subclass registers ScanAR,
+/// and ScanKeychain, where the web app keeps its session, when the bridge loads.
 class ScanBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ScanARPlugin())
+        bridge?.registerPluginInstance(ScanKeychainPlugin())
     }
 
     /// Portrait only. The native camera view is fitted to the portrait overlay rect, and a rotation

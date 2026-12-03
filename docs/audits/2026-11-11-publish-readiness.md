@@ -1,4 +1,4 @@
-# Publish readiness: CI-Spatial (Companion Scan), 2026-11-11
+# Publish readiness: Companion-Scan, 2026-11-11
 
 Scope: every server, client, AR, viewer, native-shell, build, legal and tooling area (16 areas). Method: one mapper per area, two independent finders per area (correctness; security, privacy and UX), adversarial skeptics for every blocker, high and medium candidate, then a completeness critic. The audit was read-only: no tests, no type checks and no HTTP requests were run.
 

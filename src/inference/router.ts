@@ -7,8 +7,8 @@
  *
  * WebGPU path (opt-in via settings):
  *   Spawns a Web Worker running LFM2.5-VL-1.6B-ONNX on-device
- *   (./lfm-driver-web.ts, wave 05 ticket 0003), gated only by the browser's
- *   actual WebGPU support — see `hasWebGPU` below. Wave 04 ticket 0004
+ *   (./lfm-driver-web.ts, wave 05 ticket 0003), gated in the web app only by
+ *   the browser's actual WebGPU support — see `hasWebGPU` below. Wave 04 ticket 0004
  *   gated this behind a build-time flag while the driver could not run at
  *   all; wave 05 ticket 0004
  *   (docs/factory/05-on-device-inference/0004-ungate-toggle-and-fallback-policy.md)
@@ -19,6 +19,12 @@
  *   Failure is now reported to the caller as a typed WebGpuInferenceError
  *   instead: no image crosses the network on a capture the UI says stayed
  *   on-device.
+ *
+ * The apps leave the WebGPU path out (ON_DEVICE_IN_BUILD below): no app
+ * carries the model weights it runs, so `hasWebGPU` is false in an app build
+ * whatever the WebView offers, and the panel never offers the path there. It
+ * says why in the app's own words (`onDeviceUnavailableReason`), not the
+ * browser's.
  *
  * User preference persists in localStorage key 'infer-mode' ('server' | 'webgpu').
  * A stored 'webgpu' is resolved to server at read time (never overwritten)
@@ -80,6 +86,32 @@ const WORKER_TIMEOUT_READY_MS = 45_000
 const WEBGPU_PROBE_TIMEOUT_MS = 2_000
 
 /**
+ * Whether this build carries the on-device path. The app builds (scripts/native/build-web.mjs, the only builds that
+ * set VITE_DISABLE_PWA) do not. The worker runs on model weights that no app carries (NATIVE_EXCLUDED there), so it
+ * could never load in an app, and that script leaves the worker and its onnxruntime-web WebAssembly out of the bundle
+ * (ON_DEVICE_RUNTIME there, about 55 MB). The bundler folds this to a constant, so an app's main chunk does not
+ * name the worker either. The hosted web app and the dev server keep the path.
+ */
+export const ON_DEVICE_IN_BUILD = !import.meta.env?.VITE_DISABLE_PWA
+
+export interface InferenceRouterOptions {
+  /**
+   * Whether the on-device path may be offered at all. Default: ON_DEVICE_IN_BUILD. False makes the router of an
+   * app build: the browser is not asked for an adapter, and `hasWebGPU` stays false.
+   */
+  onDeviceInBuild?: boolean
+}
+
+/**
+ * Why an app build offers no on-device path. The side panel shows it on the disabled toggle and, in place of the
+ * mode's own line, under it (src/ui/panel.ts, _aiNoteText), so it also says where the photos go, as that line does.
+ */
+export const ON_DEVICE_NOT_IN_APP_REASON = 'On-device detection is only in the web app. This app sends photos to your Scan server for analysis.'
+
+/** Why the web build offers no on-device path in a browser that has no WebGPU adapter. */
+export const NO_WEBGPU_REASON = 'This browser has no WebGPU support'
+
+/**
  * Ask the browser for a WebGPU adapter. `navigator.gpu` on its own is not enough:
  * a browser can expose it with no usable adapter, and the on-device path would
  * then fail on every capture. A probe that rejects, or runs past the timeout,
@@ -116,12 +148,19 @@ export class InferenceRouter {
   private _webGpuAdapter: unknown | null = null
   /** The one probe, shared by every caller, so requestAdapter() is asked once. */
   private _webGpuProbe: Promise<boolean> | null = null
+  /** False in an app build, which has no on-device path (ON_DEVICE_IN_BUILD). */
+  private readonly onDeviceInBuild: boolean
+
+  constructor(options: InferenceRouterOptions = {}) {
+    this.onDeviceInBuild = options.onDeviceInBuild ?? ON_DEVICE_IN_BUILD
+  }
 
   /**
-   * True if this browser exposes a WebGPU adapter, as found by probeWebGPU().
+   * True if this browser exposes a WebGPU adapter, as found by probeWebGPU(),
+   * in a build that carries the on-device path. Always false in an app build.
    *
-   * This is a device-capability check, not a feature flag — every route into
-   * the worker funnels through this getter (init(), setMode(), the panel's
+   * Where the build carries the path, this is a device-capability check, not
+   * a feature flag — every route into the worker funnels through this getter (init(), setMode(), the panel's
    * toggle state, and the HUD failure copy in main.ts), so a device that
    * cannot run the on-device path never gets offered it, and never silently
    * re-gains it later (docs/factory/05-on-device-inference/
@@ -135,6 +174,16 @@ export class InferenceRouter {
   }
 
   /**
+   * Why the panel's On-device toggle is disabled, or null when `hasWebGPU` is true: in an app build, that the app
+   * has no on-device path; in the web build, that the browser has no WebGPU. src/main.ts hands it to the side panel.
+   * Like `hasWebGPU`, read it once probeWebGPU() has resolved.
+   */
+  get onDeviceUnavailableReason(): string | null {
+    if (this.hasWebGPU) return null
+    return this.onDeviceInBuild ? NO_WEBGPU_REASON : ON_DEVICE_NOT_IN_APP_REASON
+  }
+
+  /**
    * Find out once whether this browser has a WebGPU adapter, and cache the
    * answer. Resolves to what `hasWebGPU` reports from then on. Safe to call
    * more than once: the browser is asked only the first time, and init()
@@ -142,7 +191,9 @@ export class InferenceRouter {
    */
   probeWebGPU(): Promise<boolean> {
     if (!this._webGpuProbe) {
-      this._webGpuProbe = probeWebGpuAdapter().then((adapter) => {
+      // An app build has no on-device path to offer, so the browser is not asked.
+      const probe = this.onDeviceInBuild ? probeWebGpuAdapter() : Promise.resolve(null)
+      this._webGpuProbe = probe.then((adapter) => {
         this._webGpuAdapter = adapter
         return this.hasWebGPU
       })
@@ -187,6 +238,9 @@ export class InferenceRouter {
   }
 
   private _spawnWorker(): void {
+    // Never reached in an app build, where hasWebGPU is false. Returning on the build constant as well lets the
+    // bundler drop the worker's URL from an app's main chunk, so the bundle names no file the app build leaves out.
+    if (!ON_DEVICE_IN_BUILD) return
     this.modelReady = false
     this.worker = new Worker(new URL('./webgpu.worker.ts', import.meta.url), { type: 'module' })
     this.worker.addEventListener('message', this.handleWorkerMessage.bind(this))

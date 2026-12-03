@@ -21,16 +21,20 @@ import { isIP } from 'node:net'
 
 export const LISTEN_HOST_ENV = 'LISTEN_HOST'
 
-/** This machine only. vite.config.ts's API_TARGET and the cscan-web unit's health wait use the same address. */
+/**
+ * This machine only. vite.config.ts's default API_TARGET, http://localhost:8000, reaches it (Node tries each address
+ * the name resolves to), and the cscan-web unit's health wait asks this address itself.
+ */
 export const DEFAULT_LISTEN_HOST = '127.0.0.1'
 
 export type ListenHostSetting = { host: string; problem: null } | { host: null; problem: string }
 
 /**
  * The listen address LISTEN_HOST asks for, or why it cannot be used. Unset or blank is the default, and so is
- * `localhost`: Node would listen on whichever address the name resolves to first, `::1` on macOS, where Vite's proxy
- * does not look. An IPv6 address may come in brackets, and is kept in its shortest spelling. A host name is refused,
- * because it would listen on whatever one address it resolved to that day.
+ * `localhost`: Node would listen on whichever one address the name resolves to first, often `::1`, which a caller that
+ * asks 127.0.0.1 misses, as the cscan-web unit's health wait (http://127.0.0.1:$PORT/health) does. An IPv6 address may
+ * come in brackets, and is kept in its shortest spelling. A host name is refused, because it would listen on whatever
+ * one address it resolved to that day.
  */
 export function resolveListenHost(raw: string | null | undefined): ListenHostSetting {
   const value = (raw ?? '').trim()

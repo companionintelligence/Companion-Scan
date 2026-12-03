@@ -171,6 +171,8 @@ function scanDeps(tree: Tree): ScanDeletionDeps {
     sessionsDir: tree.sessions,
     splatSuffixes: [],
     claimJobs: async () => ({ running: [], senseNovaJobIds: [] }),
+    stopJobs: async () => undefined,
+    finishLater: async () => undefined,
     dropWorldExports: async () => 0,
     removeFromWorlds: async () => 0,
   }

@@ -150,7 +150,7 @@ test('the Android plugin\'s planes reach the provider\'s sceneGraph, in the epoc
   assert.equal(scene.snapshot().planes[0]!.epoch, provider.getFrameEpoch!())
   provider.stop()
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(plugin.removed, 6, 'the planes listener goes with the other five')
+  assert.equal(plugin.removed, 8, 'the planes listener goes with the other seven')
   assert.equal(provider.sceneGraph, scene, 'kept after the session, for an export made after it')
   plugin.emit('planes', event([planeOf('arplane-7', 'VERTICAL', [2, 1, 0], [S, 0, 0, S])]))
   assert.equal(scene.counts().planes, 4, 'nothing is read once the session has stopped')

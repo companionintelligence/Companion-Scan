@@ -4,7 +4,7 @@
 > **Commit style:** `refactor(shared): central storage-key constants + cv-palette sync test`
 > **Design:** this ticket is the spec
 > **Dependencies:** None
-> **Status:** ✅ Done — merged via [PR #73](https://github.com/companionintelligence/CI-Spatial/pull/73)
+> **Status:** ✅ Done — merged via [PR #73](https://github.com/companionintelligence/Companion-Scan/pull/73)
 > (commit `43f896c`), 2026-08-16. `video/capture.config.mjs:315` (mentioned in Goal as
 > another site with the `'companion-scan-onboarded'` literal) was intentionally left
 > untouched — it was never in this ticket's own Files impacted / Files to change list.

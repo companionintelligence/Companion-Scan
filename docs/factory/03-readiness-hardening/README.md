@@ -46,7 +46,7 @@ unrelated defects into an unrelated ticket's scope.
 
 **Both closed the same day, before either was ever picked up for implementation.** A
 parallel session ran an independent code review of the same codebase and landed
-[PR #114](https://github.com/companionintelligence/CI-Spatial/pull/114) fixing both
+[PR #114](https://github.com/companionintelligence/Companion-Scan/pull/114) fixing both
 exact bugs, merged to `main` while this branch was still open. The overlap surfaced as
 a real `git` merge conflict (both sides independently added
 `SceneEditor.selectObject()`) when rebasing this branch onto `main` — see each ticket's

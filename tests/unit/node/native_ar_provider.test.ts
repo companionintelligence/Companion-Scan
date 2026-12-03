@@ -7,9 +7,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { NativeARProvider, worldMapNameFor } from '../../../src/ar/native.ts'
+import { NativeARProvider, worldMapNameFor, type NativeSessionFailure } from '../../../src/ar/native.ts'
 import type { ARProvider, RawFrame } from '../../../src/ar/provider.ts'
 import type { NativeFrame, NativeHitSample } from '../../../src/ar/native-bridge.ts'
+import type { FrameDiscontinuity } from '../../../src/ar/frame-epoch.ts'
 import { startFailureVerdict } from '../../../src/ar/preflight.ts'
 import { imagePointToViewportPoint, resolveDetections } from '../../../src/spatial/resolver.ts'
 import type { RawDetection } from '../../../src/inference/prompt.ts'
@@ -17,6 +18,7 @@ import * as THREE from 'three'
 import {
   FRAME_S,
   IDENTITY,
+  ScriptedPhone,
   fakeCanvas,
   fakePlugin,
   fakeRenderer,
@@ -209,7 +211,8 @@ test('a failed start without a fallback rejects, and removes every listener it a
   plugin.startFails = 'camera permission denied'
   const provider = new NativeARProvider(options(plugin))
   await assert.rejects(provider.start(fakeCanvas()), /camera permission denied/)
-  assert.equal(plugin.removed, 5)
+  // pose, points, hits, tracking, error, failed and reset.
+  assert.equal(plugin.removed, 7)
   assert.equal(provider.activeRuntime(), 'idle')
   assert.equal(plugin.stopped, 0, 'a session that never started is not stopped')
 })
@@ -260,7 +263,7 @@ test('when the native session fails to start, the web runtime takes over and ans
   assert.equal(fallbackBuilt, 1)
   assert.equal(provider.activeRuntime(), 'fallback')
   assert.equal(provider.nativeFailure(), 'ARCore session could not be created')
-  assert.equal(plugin.removed, 5, 'the native listeners are removed before the fallback starts')
+  assert.equal(plugin.removed, 7, 'the native listeners are removed before the fallback starts')
   assert.equal(provider.getPose().position.x, 4)
   assert.equal(provider.trackingStatus(), 'LIMITED')
   assert.equal(provider.getCameraFovY(), 42)
@@ -288,7 +291,7 @@ test('stop ends the native session, removes the listeners, and disposes the rend
   provider.stop()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(plugin.stopped, 1)
-  assert.equal(plugin.removed, 5)
+  assert.equal(plugin.removed, 7)
   assert.equal(renderer.disposed, 1)
   assert.equal(provider.activeRuntime(), 'idle')
 })
@@ -373,7 +376,7 @@ test('stop asks the plugin to stop before it removes a listener, and removes the
   assert.equal(plugin.listenerCount('pose'), 1)
   release()
   await settle()
-  assert.equal(plugin.removed, 5, 'every listener goes once the plugin has answered')
+  assert.equal(plugin.removed, 7, 'every listener goes once the plugin has answered')
   assert.equal(plugin.listenerCount('pose'), 0)
   assert.equal(provider.activeRuntime(), 'idle')
 })
@@ -416,7 +419,7 @@ test('an event that reaches the listeners after stop() began is dropped: the ses
 })
 
 test('a planes event that reaches its listener after stop() began is dropped, and the scene kept for the export stays as it was', async () => {
-  // The planes listener stays up until the plugin answers, as the other five do, and the scene outlives the stop for an export made
+  // The planes listener stays up until the plugin answers, as the other seven do, and the scene outlives the stop for an export made
   // after it (tests/unit/node/native_scene.test.ts), so a plane the ending session sent late would otherwise be written into it.
   const plugin = fakePlugin()
   plugin.capabilities = async () => ({ platform: 'ios', engine: 'arkit', supported: true, depth: false, worldMap: true, planes: true })
@@ -703,4 +706,290 @@ test('after a hand-over the web runtime\'s own mapping is the wrapper\'s; one wi
   await bare.start(fakeCanvas())
   const mapped = bare.imagePointToHitTestPoint(0.2, 0.3, FRAME, WINDOW)
   assert.ok(Math.abs(mapped.x - 0.0131) < 1e-3 && Math.abs(mapped.y - 0.3) < 1e-9, `no contract, so the window cover-crop: ${JSON.stringify(mapped)}`)
+})
+
+// ── ARKit failing the session, starting it again in a new frame, and a stop during a start ─────────────────────────────
+
+/** What the iOS plugin sends when ARKit fails the session (ScanARPlugin.swift, tellFailure): no more poses, then why. */
+function failSession(plugin: ReturnType<typeof fakePlugin>, code: number, message: string): void {
+  plugin.emit('tracking', { state: 'notAvailable' })
+  plugin.emit('failed', { code, domain: 'com.apple.arkit.error', message })
+}
+
+test('a session ARKit fails while it runs ends: the provider stops, refuses captures with the reason, and tells the page once', async () => {
+  const plugin = fakePlugin()
+  // The plugin answers stop() only when the test lets it, so every check below runs while the provider is still stopping.
+  const { calls, release } = slowStop(plugin)
+  const provider = new NativeARProvider(options(plugin))
+  const verdicts: string[] = []
+  provider.onPreflightVerdict((verdict) => verdicts.push(verdict.headline))
+  const failures: NativeSessionFailure[] = []
+  provider.onSessionFailed((failure) => failures.push(failure))
+  await provider.start(fakeCanvas())
+  plugin.emit('pose', { timestamp: 1, transform: translation(1, 2, 3), projection: perspective(60, 0.75), tracking: 'normal' })
+  plugin.emit('hits', { timestamp: 1, cols: 1, rows: 1, samples: [{ hit: true, position: [0, 1, -2], rotation: [0, 0, 0, 1], distance: 2.24 }] })
+  plugin.emit('points', { timestamp: 1, points: [0, 0, -2] })
+  const told = verdicts.length
+  failSession(plugin, 200, 'World tracking has encountered a fatal error.')
+  assert.deepEqual(failures, [{ message: 'World tracking has encountered a fatal error.', code: 200, domain: 'com.apple.arkit.error', beforeFirstPose: false }])
+  assert.deepEqual(calls, ['start', 'stop'], 'the provider stops at once: the plugin has ended the session, and this ends the page side')
+  assert.equal(verdicts.length, told, 'a session that ran is not a start that failed')
+  assert.equal(provider.trackingStatus(), 'NOT_AVAILABLE')
+  assert.equal(provider.hitTest(0.5, 0.5), null, 'the hit grid of the failed session is gone')
+  assert.deepEqual(provider.featurePoints(), [], 'and so are its points')
+  await assert.rejects(provider.captureFrame(100), /AR stopped: World tracking has encountered a fatal error\./)
+  assert.equal(await provider.hitTestAsync(0.5, 0.5), null)
+  assert.equal(await provider.captureDepth(), null)
+  await assert.rejects(provider.saveWorldMap('room-7'), /AR stopped/)
+  assert.equal(plugin.captures, 0, 'nothing is asked of a session that failed')
+  assert.equal(plugin.hitCalls.length, 0)
+  assert.deepEqual(plugin.saves, [])
+  // Anything more of that session is not heard: its events are dropped, and its listeners go once the plugin has answered.
+  plugin.emit('failed', { code: 200, domain: 'com.apple.arkit.error', message: 'again' })
+  assert.equal(failures.length, 1)
+  release()
+  await settle()
+  assert.equal(provider.activeRuntime(), 'idle')
+  assert.equal(plugin.listenerCount('failed'), 0)
+})
+
+test('a failure before the first pose is a start that failed: a camera ARKit was not allowed reads as one, in any language', async () => {
+  const startWith = async (code: number, message: string) => {
+    const plugin = fakePlugin()
+    const provider = new NativeARProvider(options(plugin))
+    const verdicts: Array<{ outcome: string; headline: string; routeToUpload?: boolean }> = []
+    provider.onPreflightVerdict((verdict) => verdicts.push(verdict))
+    const failures: NativeSessionFailure[] = []
+    provider.onSessionFailed((failure) => failures.push(failure))
+    await provider.start(fakeCanvas())
+    const before = verdicts.length
+    failSession(plugin, code, message)
+    assert.equal(verdicts.length, before + 1, 'told when the failure arrives, not after the first-pose timeout')
+    assert.deepEqual(failures.map((failure) => failure.beforeFirstPose), [true], 'and the page is told there is no scan to end')
+    assert.equal(plugin.stopped, 1)
+    return verdicts.at(-1)!
+  }
+  // ARError.Code.cameraUnauthorized, in words startFailureVerdict() has no pattern for (a phone set to German).
+  const refused = await startWith(103, 'Kamerazugriff wurde verweigert.')
+  assert.equal(refused.outcome, 'unavailable')
+  assert.equal(refused.headline, startFailureVerdict(new Error('camera permission denied')).headline)
+  assert.equal(refused.routeToUpload, true)
+  // Any other failure is AR that could not start.
+  const sensor = await startWith(102, 'Ein Sensor ist ausgefallen.')
+  assert.equal(sensor.headline, startFailureVerdict(new Error('Ein Sensor ist ausgefallen.')).headline)
+  assert.notEqual(sensor.headline, refused.headline)
+})
+
+test('the next start is a new session: what the failed one refused is answered again', async () => {
+  const plugin = fakePlugin()
+  const provider = new NativeARProvider(options(plugin))
+  await provider.start(fakeCanvas())
+  failSession(plugin, 102, 'A sensor failed.')
+  await settle()
+  assert.equal(provider.activeRuntime(), 'idle')
+  await provider.start(fakeCanvas())
+  assert.equal(provider.activeRuntime(), 'native')
+  assert.equal((await provider.captureFrame(100)).width, 4)
+  assert.equal(plugin.captures, 1)
+})
+
+test('a reset from the iOS plugin is one new epoch, before the first pose of the new frame, and each run is counted once', async () => {
+  const run = async (reset: boolean) => {
+    const plugin = fakePlugin()
+    const provider = new NativeARProvider(options(plugin))
+    const shifts: FrameDiscontinuity[] = []
+    provider.onFrameDiscontinuity((shift) => shifts.push(shift))
+    await provider.start(fakeCanvas())
+    const phone = new ScriptedPhone(plugin)
+    phone.walk(30)
+    plugin.emit('points', { timestamp: phone.t, points: [0, 0, -2] })
+    plugin.emit('hits', { timestamp: phone.t, cols: 1, rows: 1, samples: [{ hit: true, position: [0, 1, -2], rotation: [0, 0, 0, 1], distance: 2.24 }] })
+    const epoch = provider.getFrameEpoch!()
+    // Half a second away (the app in the background), and ARKit starts the session again: the new frame's origin is where the
+    // phone is now, 1.4 m from the old one's.
+    phone.track('notAvailable')
+    phone.t += 0.5
+    if (reset) plugin.emit('reset', { timestamp: phone.t, session: 2, reason: 'interruption' })
+    const afterReset = provider.getFrameEpoch!()
+    const grid = provider.hitTest(0.5, 0.5)
+    const points = provider.featurePoints()
+    phone.x = 0
+    phone.send()
+    phone.walk(10)
+    // The same reset again, as a repeated event would bring it, and a reset of a run already counted.
+    if (reset) {
+      plugin.emit('reset', { timestamp: phone.t, session: 2, reason: 'interruption' })
+      plugin.emit('reset', { timestamp: phone.t, session: 1, reason: 'interruption' })
+    }
+    return { epoch, afterReset, grid, points, end: provider.getFrameEpoch!(), shifts }
+  }
+  // Without the event the poses alone do not show this restart: a 1.4 m step over a half-second gap is one a hand could make.
+  const unseen = await run(false)
+  assert.equal(unseen.end, unseen.epoch)
+  const seen = await run(true)
+  assert.equal(seen.afterReset, seen.epoch + 1, 'the new epoch begins with the reset, before the new frame has a pose')
+  assert.equal(seen.shifts.at(-1)!.cause, 'reset')
+  assert.equal(seen.grid, null, 'the hit grid read in the old frame is dropped')
+  assert.deepEqual(seen.points, [], 'and so are the points')
+  assert.equal(seen.end, seen.epoch + 1, "the new frame's own poses, and the repeated events, start nothing more")
+})
+
+test('a saved map ARKit refused reads `rejected`: from the start, or from a reset when the refusal came after the start answered', async () => {
+  const plugin = fakePlugin()
+  plugin.worldMapResult = 'rejected'
+  const provider = new NativeARProvider(options(plugin, { worldMap: 'room-7' }))
+  await provider.start(fakeCanvas())
+  assert.equal(provider.worldMapState(), 'rejected')
+
+  const later = fakePlugin()
+  later.worldMapResult = 'loaded'
+  const second = new NativeARProvider(options(later, { worldMap: 'room-7' }))
+  await second.start(fakeCanvas())
+  assert.equal(second.worldMapState(), 'loaded')
+  later.emit('reset', { timestamp: 5, session: 2, reason: 'worldMapRejected', worldMap: 'rejected' })
+  assert.equal(second.worldMapState(), 'rejected')
+})
+
+test('a refused map starts a new epoch only when tracking had read NORMAL before it: until then nothing was recorded in its frame', async () => {
+  // Checklist D row 17 expects what this shows. A session started from a saved map reads limited.relocalizing until ARKit has
+  // matched the map, so the usual refusal comes before tracking has read NORMAL, and FrameEpochTracker.noteReset ignores a reset
+  // before that.
+  const run = async (before: 'no pose' | 'relocalizing' | 'normal') => {
+    const plugin = fakePlugin()
+    plugin.worldMapResult = 'loaded'
+    const provider = new NativeARProvider(options(plugin, { worldMap: 'room-7' }))
+    const shifts: FrameDiscontinuity[] = []
+    provider.onFrameDiscontinuity((shift) => shifts.push(shift))
+    const lines: string[] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => { lines.push(args.map(String).join(' ')) }
+    try {
+      await provider.start(fakeCanvas())
+      const phone = new ScriptedPhone(plugin)
+      if (before === 'relocalizing') phone.walk(20, 0.3, 'limited.relocalizing')
+      if (before === 'normal') phone.walk(20, 0.3, 'normal')
+      const epoch = provider.getFrameEpoch!()
+      phone.t += FRAME_S
+      plugin.emit('reset', { timestamp: phone.t, session: 2, reason: 'worldMapRejected', worldMap: 'rejected' })
+      const afterReset = provider.getFrameEpoch!()
+      // The new run tracks from a fresh frame, whose origin is where the phone is now.
+      phone.x = 0
+      phone.send()
+      phone.walk(20, 0.3)
+      return { epoch, afterReset, end: provider.getFrameEpoch!(), shifts, lines, worldMap: provider.worldMapState() }
+    } finally {
+      console.warn = warn
+    }
+  }
+  for (const before of ['no pose', 'relocalizing'] as const) {
+    const early = await run(before)
+    assert.equal(early.worldMap, 'rejected', `${before}: the refusal is still read`)
+    assert.ok(early.lines.some((line) => line.includes('[native-ar] the native session started again in a new frame: worldMapRejected')), `${before}: and logged`)
+    assert.equal(early.afterReset, early.epoch, `${before}: no new epoch at the reset`)
+    assert.equal(early.end, early.epoch, `${before}: nor when the new run tracks: the scan stays in its first epoch`)
+    assert.deepEqual(early.shifts, [], `${before}: no discontinuity`)
+    assert.ok(!early.lines.some((line) => line.includes('frame discontinuity')), `${before}: and no discontinuity line`)
+  }
+  const late = await run('normal')
+  assert.equal(late.worldMap, 'rejected')
+  assert.equal(late.afterReset, late.epoch + 1, 'after NORMAL, the refusal starts one new epoch, at the reset')
+  assert.deepEqual(late.shifts.map((shift) => shift.cause), ['reset'])
+  assert.ok(late.lines.some((line) => /^\[native-ar\] frame discontinuity \d+: reset/.test(line)), 'and logs the discontinuity line')
+  assert.equal(late.end, late.epoch + 1, 'and only the one')
+})
+
+/**
+ * The fake plugin with a start() that answers only when the test lets it, as the iOS plugin answers a start with a saved map
+ * once ARKit has taken the map or refused it. `refuse` makes it reject, as the iOS plugin rejects a start a stop overtook.
+ */
+function heldStart(plugin: ReturnType<typeof fakePlugin>): { calls: string[]; answer: (refuse?: string) => void } {
+  const calls: string[] = []
+  let answer: (refuse?: string) => void = () => {}
+  const start = plugin.start.bind(plugin)
+  plugin.start = (options) => {
+    calls.push('start')
+    return new Promise((resolve, reject) => {
+      answer = (refuse) => (refuse ? reject(new Error(refuse)) : start(options).then(resolve, reject))
+    })
+  }
+  const stop = plugin.stop.bind(plugin)
+  plugin.stop = () => {
+    calls.push('stop')
+    return stop()
+  }
+  return { calls, answer: (refuse) => answer(refuse) }
+}
+
+const SESSION_EVENTS = ['pose', 'points', 'hits', 'tracking', 'error', 'failed', 'reset']
+
+test('a stop while the plugin is starting reaches the plugin after the start, and the session the start answers with is not run', async () => {
+  const plugin = fakePlugin()
+  const { calls, answer } = heldStart(plugin)
+  let renderers = 0
+  let fallbacks = 0
+  const canvas = fakeCanvas()
+  const provider = new NativeARProvider(options(plugin, {
+    createRenderer: () => {
+      renderers += 1
+      return fakeRenderer()
+    },
+    fallback: async () => {
+      fallbacks += 1
+      return webProvider({ pose: 1 })
+    },
+  }))
+  const started = provider.start(canvas)
+  await settle()
+  assert.deepEqual(calls, ['start'])
+  provider.stop()
+  assert.deepEqual(calls, ['start', 'stop'], 'the plugin is asked to stop, after the start it is still answering')
+  answer()
+  await started
+  await settle()
+  assert.equal(provider.activeRuntime(), 'idle', 'the session the start answered with is not run')
+  assert.equal(renderers, 0)
+  assert.equal(canvas.style.width, undefined, 'and the canvas is not placed over it')
+  assert.equal(fallbacks, 0, 'nothing failed, so the web runtime does not take over')
+  for (const event of SESSION_EVENTS) assert.equal(plugin.listenerCount(event), 0, `the ${event} listener is gone`)
+})
+
+test('a start the plugin refuses because a stop overtook it is not a failure: nothing takes over', async () => {
+  const plugin = fakePlugin()
+  const { calls, answer } = heldStart(plugin)
+  let fallbacks = 0
+  const provider = new NativeARProvider(options(plugin, {
+    fallback: async () => {
+      fallbacks += 1
+      return webProvider({ pose: 1 })
+    },
+  }))
+  const started = provider.start(fakeCanvas())
+  await settle()
+  provider.stop()
+  answer('The scan was stopped before it started.')
+  await started
+  await settle()
+  assert.deepEqual(calls, ['start', 'stop'])
+  assert.equal(fallbacks, 0)
+  assert.equal(provider.nativeFailure(), null)
+  assert.equal(provider.activeRuntime(), 'idle')
+  for (const event of SESSION_EVENTS) assert.equal(plugin.listenerCount(event), 0, `the ${event} listener is gone`)
+})
+
+test('a stop before the start has reached the plugin means the start never does', async () => {
+  const plugin = fakePlugin()
+  let answer = () => {}
+  plugin.capabilities = () => new Promise((resolve) => {
+    answer = () => resolve({ platform: 'ios', engine: 'arkit', supported: true, depth: false, worldMap: true, planes: true })
+  })
+  const provider = new NativeARProvider(options(plugin))
+  const started = provider.start(fakeCanvas())
+  await settle()
+  provider.stop()
+  answer()
+  await started
+  await settle()
+  assert.equal(plugin.started, 0, 'no session is started for a page that has stopped')
+  assert.equal(provider.activeRuntime(), 'idle')
+  for (const event of [...SESSION_EVENTS, 'planes']) assert.equal(plugin.listenerCount(event), 0, `the ${event} listener is gone`)
 })

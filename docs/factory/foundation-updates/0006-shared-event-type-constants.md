@@ -4,7 +4,7 @@
 > **Commit style:** `refactor(events): shared /events message-type constants`
 > **Design:** this ticket is the spec
 > **Dependencies:** 0003 (both edit `jobs.ts` — land 0003 first)
-> **Status:** ✅ Done — merged via [PR #73](https://github.com/companionintelligence/CI-Spatial/pull/73)
+> **Status:** ✅ Done — merged via [PR #73](https://github.com/companionintelligence/Companion-Scan/pull/73)
 > (commit `9eb43cc`), 2026-08-16. Adding `src/shared/events.ts`'s import to `main.ts`
 > shifted line numbers below it — `viteBaseUrlFromEnv` (0010's concern) is now at
 > `main.ts:1455`, not `1457`; re-grep before trusting either number.

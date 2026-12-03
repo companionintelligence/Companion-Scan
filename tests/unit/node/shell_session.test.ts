@@ -1,21 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SHELL_SESSION_KEY, shellSessionToken, withSessionToken } from '../../../src/shared/api-base.ts'
+import * as apiBase from '../../../src/shared/api-base.ts'
+import { SHELL_SESSION_KEY, shellSessionToken } from '../../../src/shared/api-base.ts'
 import { installShellSession } from '../../../src/shared/shell-sign-in.ts'
 
-test('withSessionToken: no token leaves the URL as it is', () => {
-  assert.equal(withSessionToken('wss://scan.example/events', null), 'wss://scan.example/events')
-})
-
-test('withSessionToken: adds the token as a query parameter', () => {
-  assert.equal(withSessionToken('wss://scan.example/events', 'abc'), 'wss://scan.example/events?token=abc')
-})
-
-test('withSessionToken: keeps an existing query and encodes the token', () => {
-  assert.equal(
-    withSessionToken('/rtc-signal?role=phone&room=r1', 'a+b/c'),
-    '/rtc-signal?role=phone&room=r1&token=a%2Bb%2Fc',
-  )
+test('the session goes in no URL: api-base has no helper that puts it in one (A-03)', () => {
+  // withSessionToken put the session in a socket or media URL. A URL carries a URL token now (src/shared/url-token.ts).
+  assert.equal('withSessionToken' in apiBase, false)
 })
 
 test('shellSessionToken: no token outside a native shell, even when storage holds one', () => {

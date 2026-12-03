@@ -591,10 +591,13 @@ jobs API.
 LingBot-Map venv has), `FLOORPLAN_AUTO` (default on; `0` stops the chain),
 `FLOORPLAN_MIN_WALL_M` (shorter segments are dropped, in the plan's units,
 default 0.5; a job's `payload.minWallM` wins), `FLOORPLAN_WORKER` (another copy
-of the script), `FLOORPLAN_TIMEOUT_MS` (default 600000). No cloud, a cloud its
-LingBot run judged degenerate, a capture the cloud cannot be fitted to, an
-interpreter that is not found, a missing worker or an interpreter without
-numpy → a `skipped` manifest with the fix; a worker crash, a timeout or a run
+of the script; put `scripts/_exit_with_parent.py` beside it, or the worker says
+on stderr that it will not stop if the server is killed,
+`tests/unit/python/test_exit_with_parent.py`), `FLOORPLAN_TIMEOUT_MS` (default
+600000). No cloud, a cloud its LingBot run judged degenerate, a capture the cloud
+cannot be fitted to, an interpreter that is not found, a missing worker or an
+interpreter without numpy → a `skipped` manifest with the fix; a worker crash, a
+timeout or a run
 that wrote no plan (the JSON and SVG) → an `error` manifest with the stderr tail. A failed run
 leaves the plan files already there; its manifest records the failure, as
 splat-detect's does. `GET /capabilities` lists the stage as `floor-plan`, on

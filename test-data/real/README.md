@@ -34,7 +34,7 @@ materially above zero and a fabricating one does not.
 capture conditions.**
 
 Wave 04 ticket 0003 (`fix(capture): persist the frame before inference runs`, merged as
-[#117](https://github.com/companionintelligence/CI-Spatial/pull/117)) has landed, so
+[#117](https://github.com/companionintelligence/Companion-Scan/pull/117)) has landed, so
 option 1 (sampling frames from ordinary real captures) is no longer blocked by captures
 being destroyed on inference failure. It is still blocked by two things this ticket does
 not solve: (a) `CaptureRecord.blob` lives client-side in IndexedDB

@@ -160,7 +160,9 @@ for (const shell of ['capacitor', 'tauri'] as const) {
       assert.equal(apiUrl('/projects'), 'https://scan.example.ts.net/projects')
       assert.equal(apiCredentials(), 'include')
       storage.set(SHELL_SESSION_KEY, 'tok')
-      assert.equal(wsUrl('/events'), 'wss://scan.example.ts.net/events?token=tok')
+      // The session goes in the Authorization header only. A socket's URL carries a URL token, which
+      // src/shared/url-token.ts signedWsUrl asks for (A-03).
+      assert.equal(wsUrl('/events'), 'wss://scan.example.ts.net/events', 'no session in a socket URL')
       assert.equal(editorPath('?project=p1'), '/viewer.html?project=p1', 'a shell has no /editor rewrite')
     })
   })

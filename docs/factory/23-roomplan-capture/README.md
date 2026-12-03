@@ -4,7 +4,15 @@ Planned on 2026-11-29 from a comparison with room-capture products and from the 
 the [mobile room-scan parity review](../../audits/2026-11-27-mobile-room-scan-parity.md). On a LiDAR iPhone, Apple's
 [RoomPlan](https://developer.apple.com/documentation/roomplan) runs on the scan's own ARKit session and gives measured
 walls, doors, windows, openings and furniture. They go into the room scene the server already draws floor plans from.
-Nothing is built.
+Nothing of this plan is built.
+
+A prototype is, for R-18 of the 2026-12-02 iOS review: **Room**, off by default. With it on, on a LiDAR iPhone, Stop runs
+RoomPlan on the scan's own session after the walk, and RoomPlan's room goes up with the scan and is kept beside it as
+`<scan>.roomplan.json`, which nothing reads yet ([docs/targets/ios.md](../../targets/ios.md),
+`tests/unit/node/native_ar_room_plan.test.ts`, `tests/unit/server/room_plan.test.ts`). It uses this plan's names, the
+capability `roomPlan` and `ROOM_MODEL_KEY`, but not its design: RoomPlan runs after the walk, not beside it, and its room
+does not enter the room scene. Its device run (Checklist D row 23) answers some of 0001's questions: how long RoomPlan
+takes to build a room, and whether its room stays in the scan's frame.
 
 ## Why little else has to change
 

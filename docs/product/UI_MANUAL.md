@@ -1,4 +1,4 @@
-# CI-Spatial — UI/UX Manual
+# Companion Scan — UI/UX Manual
 
 > **Current product model:** the scanner and uploader start with a Place
 > selection, optionally choose an Area, and open the Companion Scan Spatial
@@ -7,7 +7,7 @@
 > owns guided processing and review. See [PLACE_SCAN_DESIGN.md](PLACE_SCAN_DESIGN.md)
 > for the authoritative UX contract.
 
-A surface-by-surface guide to every screen and interactive control in CI-Spatial:
+A surface-by-surface guide to every screen and interactive control in Companion Scan:
 the mobile AR scanner (`index.html` + `src/main.ts` + `src/ui/*`), the WebXR landing
 page (`webxr.html`), the phone smoke-test page (`public/smoke.html`), and the desktop
 Companion Scan Spatial Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`).

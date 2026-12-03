@@ -181,7 +181,7 @@ Automated capture:
                                           One subdirectory per station, plus a manifest.json
                                           rewritten as each frame lands — stop after 3 of 5
                                           stations and what is on disk is still 3 whole domes.
-       [--ingest URL]                     POST them to a CI-Spatial /ingest-photos when done
+       [--ingest URL]                     POST them to a Companion Scan /ingest-photos when done
        [--movement-only] [--dwell ms]     Sweep WITHOUT taking photos — the phone's scanner
                                           web app captures pose-tagged keyframes instead.
                                           Those AR poses are metric (device VIO), which is what

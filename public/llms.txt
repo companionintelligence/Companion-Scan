@@ -11,6 +11,6 @@ Companion Scan is part of the Companion Intelligence platform (https://ci.comput
 
 ## Optional
 
-- [Source code](https://github.com/companionintelligence/CI-Spatial): project README and documentation
+- [Source code](https://github.com/companionintelligence/Companion-Scan): project README and documentation
 - [Companion Intelligence documentation](https://docs.ci.computer/): platform documentation
 - [Companion Intelligence](https://ci.computer/): the platform this app belongs to

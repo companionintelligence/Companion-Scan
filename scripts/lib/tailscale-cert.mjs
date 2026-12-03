@@ -13,20 +13,26 @@
  * - of the rest, the newest one valid now whose key matches is served, with a warning when it ends within
  *   EXPIRY_WARNING_DAYS;
  * - when the host has certificate files and none is fit to serve (expired, not valid yet, a key that does not match,
- *   a file that is not a certificate), Vite does not start, and prints the command that renews the pair;
+ *   a file that is not a certificate), Vite does not start, and prints the command that renews the pair and the folder
+ *   to run it in;
  * - with no pair for the host, Vite serves its self-signed certificate, as before;
- * - a pair issued or renewed in any of those places while Vite runs is served from then on, without a restart, also
- *   when Vite started on its self-signed certificate; and a Vite left running warns when the pair it serves enters
- *   its last EXPIRY_WARNING_DAYS, and again when it expires (watchCertificate).
+ * - while Vite runs, that choice is made again whenever a file in those places changes, and every hour, so the pair
+ *   served is still the newest one valid then: a pair issued or renewed in any of the places is served without a
+ *   restart, also when Vite started on its self-signed certificate, as soon as it is fit to serve (a renewal not yet
+ *   valid on this machine's clock is reported once, and served at the first hourly check after it becomes valid), and
+ *   when the pair served expires, another one fit to serve takes its place. A Vite left running warns when the pair it
+ *   serves enters its last EXPIRY_WARNING_DAYS, and again when it expires (watchCertificate).
  *
- * Renewing on a schedule is not done here: on a Linux box deploy/systemd/cscan-cert.timer does it, and
- * scripts/check-cert.mjs stops cscan-web before its build when no pair is fit to serve.
+ * Renewing on a schedule is not done here: on a Linux box deploy/systemd/cscan-cert.timer does it, on a Mac the
+ * cscan-cert LaunchAgent runs scripts/renew-cert.mjs, and scripts/check-cert.mjs stops cscan-web before its build when
+ * no pair is fit to serve.
  * tests/unit/node/wp-tailscale-cert.test.ts holds this, with fixed certificates in tests/fixtures/tailscale-cert/.
  */
 import { X509Certificate, createPrivateKey } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
+import path from 'node:path'
 import tls from 'node:tls'
 
 /** A certificate that ends within this many days is still served, with a warning to renew it. */
@@ -59,11 +65,63 @@ const RELOAD_SETTLE_MS = 500
 const DATE_CHECK_MS = 60 * 60 * 1000
 
 /**
- * The command that writes a fresh pair for `host` into the working folder, the last place certificateLocations names.
+ * The command that writes a fresh pair for `host` into `cwd`, the working folder Vite reads, which is the last place
+ * certificateLocations names. On Linux `tailscale cert` writes into the folder it runs in, so the command goes there
+ * first, written for a POSIX shell. On a Mac the App Store build writes into its container wherever it runs, so the
+ * command is scripts/renew-cert.mjs, which asks either build for the pair on stdout and writes it into the folder it
+ * runs in, the repo root, as the cscan-cert LaunchAgent does. On Windows neither cmd, which takes single quotes as they
+ * are, nor Windows PowerShell, which has no &&, runs a `cd`, so the folder is named in words. `cwd` null gives the bare
+ * command, for a box whose folder is not known here.
+ * @param {string} host
+ * @param {string | null} [cwd]
+ * @param {string} [platform]
+ */
+export function renewCommand(host, cwd = process.cwd(), platform = process.platform) {
+  const command = `tailscale cert ${host}`
+  if (cwd === null) return command
+  if (platform === 'darwin') return `cd ${shellWord(cwd)} && TAILSCALE_HOSTNAME=${shellWord(host)} node scripts/renew-cert.mjs`
+  return platform === 'win32' ? `${command}, run in ${cwd}` : `cd ${shellWord(cwd)} && ${command}`
+}
+
+/**
+ * What renews the pair of a box that runs the services and brings a refused cscan-web back, as check-cert.mjs says it
+ * after a refusal: the cscan-cert unit on Linux (deploy/systemd), which starts a failed cscan-web again; on a Mac the
+ * cscan-cert LaunchAgent (deploy/launchd), after which launchd starts cscan-web again within its 30 s ThrottleInterval.
+ * @param {string} [platform]
+ */
+export function renewServiceCommand(platform = process.platform) {
+  return platform === 'darwin'
+    ? 'launchctl kickstart gui/$(id -u)/com.companionintelligence.cscan-cert, which renews it; cscan-web starts again within 30 s'
+    : 'systemctl --user start cscan-cert, which renews it and starts cscan-web again if it has failed'
+}
+
+/**
+ * renewCommand for `selection`'s host, run in the folder of its last place: the working folder as it was when
+ * certificateLocations named the places, whatever it is when the command is printed.
+ * @param {Selection} selection
+ */
+export function renewCommandFor({ host, locations }) {
+  const last = locations.at(-1)
+  return renewCommand(host, last === undefined ? null : path.dirname(last))
+}
+
+/**
+ * Where and how to renew `host`'s pair, for a machine that does not know the box's folder: from the box's repo root,
+ * or through cscan-cert on a box that runs the systemd units.
  * @param {string} host
  */
-export function renewCommand(host) {
-  return `tailscale cert ${host}`
+function renewOnTheBox(host) {
+  return `on the box that serves the app, from its repo root: ${renewCommand(host, null)}, or ` +
+    'systemctl --user start cscan-cert on a systemd box'
+}
+
+/**
+ * `text` as one word of a POSIX shell command: as it is when a shell reads each of its characters as itself, else in
+ * single quotes, a single quote in it written as '\''.
+ * @param {string} text
+ */
+function shellWord(text) {
+  return /^[\w./:@%+,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`
 }
 
 /**
@@ -220,25 +278,27 @@ function unfitPairs(selection) {
  */
 export function refusal(selection) {
   return `No HTTPS certificate for ${selection.host} is fit to serve (${unfitPairs(selection)}), and phones refuse one ` +
-    `that is not, so \`vite\` and \`vite preview\` will not start. Renew it, then start again: ${renewCommand(selection.host)}`
+    `that is not, so \`vite\` and \`vite preview\` will not start. Renew it, then start again: ${renewCommandFor(selection)}`
 }
 
 /**
  * The `https certificate` row of `npm run device:preflight`, as [status, detail]: PASS for a pair fit to serve; WARN
  * for one that ends within EXPIRY_WARNING_DAYS, or for no pair at all (Vite then serves a self-signed certificate,
- * which iOS does not trust); FAIL when Vite will not start.
+ * which iOS does not trust); FAIL when Vite will not start. Where pairs were read, the command that renews them runs in
+ * this machine's working folder, the last of the places (renewCommandFor). With none, this may not be the box (the
+ * preflight reads the files here when it cannot tell), so the row says how to issue one on the box, as
+ * servedCertificateRow does.
  * @param {Selection} selection
  * @returns {['PASS' | 'WARN' | 'FAIL', string]}
  */
 export function certificateRow(selection) {
   const { host, state, chosen, pairs } = selection
-  const renew = renewCommand(host)
-  if (chosen && state === 'expiring') return ['WARN', `${describePair(chosen, host)}. Renew it: ${renew}`]
+  if (chosen && state === 'expiring') return ['WARN', `${describePair(chosen, host)}. Renew it: ${renewCommandFor(selection)}`]
   if (chosen) return ['PASS', describePair(chosen, host)]
   if (state === 'blocked') return ['FAIL', refusal(selection)]
   const leftOut = pairs.map((pair) => ` (${describePair(pair, host)})`).join('')
   return ['WARN', `none for ${host} where Vite looks on this machine${leftOut}: Vite serves a self-signed one, ` +
-    `which iOS does not trust. On the box that serves the app: ${renew}`]
+    `which iOS does not trust. Issue one ${renewOnTheBox(host)}`]
 }
 
 /**
@@ -291,7 +351,8 @@ export async function servedCertificateRow(host, port, { now = Date.now(), timeo
   }
   const served = { ...assessCertificate({ cert }, host, now), certFile: `the certificate ${where} serves` }
   const said = describePair(served, host)
-  const renew = `Renew it on the box that serves the app: ${renewCommand(host)}`
+  // The box's folder is not known from here.
+  const renew = `Renew it ${renewOnTheBox(host)}`
   switch (served.status) {
     case 'valid': return ['PASS', said]
     case 'expiring': return ['WARN', `${said}. ${renew}`]
@@ -306,12 +367,17 @@ export async function servedCertificateRow(host, port, { now = Date.now(), timeo
  * the pair it picks to `apply` (vite.config.ts passes the server's setSecureContext; connections already open keep the
  * old certificate). That holds when Vite started with no pair (`selection.state` none) too: the first pair fit to serve
  * then takes the place of Vite's self-signed certificate, as when cscan-cert.timer issues the first one. A pick that
- * is not fit to serve is not handed over: the certificate being served stays, and `log.warn` says why.
+ * is not fit to serve is not handed over: the certificate being served stays, and `log.warn` says why. A newer pair
+ * passed over because it is not valid yet is reported once, since that points at this machine's clock.
  *
- * Every `dateCheck` ms the dates of the pair being served are read against `now` (ms since the epoch), and `log.warn`
- * says once when it enters its last EXPIRY_WARNING_DAYS and once when it expires, each time with the command that
- * renews it: a Vite left running, as `npm start` is on a Mac where nothing renews the pair, would otherwise pass both
- * in silence. Returns a function that stops the polling.
+ * Every `dateCheck` ms it selects again as well, because a pair turns fit, or the one served unfit, with no file
+ * changing: a renewal that was not valid yet when it landed is served once it is, and when the pair served expires,
+ * the newest other pair fit to serve takes its place. That selection says nothing when it keeps the pair it has, but
+ * for a pick that does not load, which it says once. Then the dates of the pair being served are read against `now`
+ * (ms since the epoch), and `log.warn` says once when it enters its last EXPIRY_WARNING_DAYS and once when it expires,
+ * each time with the command that renews it in the folder the places were read from: a Vite left running, as
+ * `npm start` is on a Mac where nothing renews the pair, would otherwise pass both in silence. Returns a function that
+ * stops the polling.
  * @param {Selection} selection
  * @param {(pair: Pair) => void} apply
  * @param {{
@@ -331,6 +397,7 @@ export function watchCertificate(selection, apply, {
   log = console,
 } = {}) {
   const { host, locations } = selection
+  const renew = renewCommandFor(selection)
   /** The pair being served, or null while Vite serves its self-signed certificate. */
   let served = selection.chosen
   /**
@@ -338,6 +405,25 @@ export function watchCertificate(selection, apply, {
    * warned about a pair that was expiring when it started, and reload() about one that was when it came in.
    */
   let reported = served?.status
+  /** A pair by its file and start date, so what is said of it once is not said again. */
+  const keyOf = (/** @type {Pair} */ pair) => `${pair.certFile} ${pair.validFrom?.toISOString()}`
+  /** The newer pairs reported as not valid yet. */
+  const early = new Set()
+  /** The pairs reported as not loading. */
+  const unloadable = new Set()
+  /**
+   * Says, once for each, which pairs in `next` are not valid yet. Such a pair was issued after any pair fit to serve,
+   * so it is a newer one passed over: a renewal waiting on this machine's clock, which is likely behind.
+   * @param {Selection} next
+   */
+  function reportEarly(next) {
+    for (const pair of next.pairs) {
+      const key = keyOf(pair)
+      if (pair.status !== 'not-yet-valid' || early.has(key)) continue
+      early.add(key)
+      log.warn(`[vite] Serving the older HTTPS certificate until the newer one is valid: ${describePair(pair, host)}`)
+    }
+  }
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer
   /**
@@ -350,12 +436,19 @@ export function watchCertificate(selection, apply, {
     timer = setTimeout(reload, settle)
     timer.unref?.()
   }
-  function reload() {
+  /**
+   * Selects again, and serves the pick when it is not the pair being served. `quiet` is the clock's run (checkDates),
+   * which comes back every hour: it says nothing when it keeps what it has, which checkDates goes on to warn about, and
+   * says of a pick that does not load once, where a file change says it each time.
+   * @param {{ quiet?: boolean }} [options]
+   */
+  function reload({ quiet = false } = {}) {
     const next = selectCertificate(host, { locations, now: now() })
     const kept = served ? 'Kept the HTTPS certificate being served' : 'Kept the self-signed HTTPS certificate'
     if (!next.chosen) {
+      if (quiet) return
       const why = next.state === 'blocked'
-        ? `none for ${host} is fit to serve (${unfitPairs(next)}). Renew it: ${renewCommand(host)}`
+        ? `none for ${host} is fit to serve (${unfitPairs(next)}). Renew it: ${renew}`
         : served
           ? `no pair for ${host} is left in the places it was read from`
           // With nothing served from these places, a change worth a line is a pair for another name.
@@ -363,34 +456,49 @@ export function watchCertificate(selection, apply, {
       if (why) log.warn(`[vite] ${kept}: ${why}`)
       return
     }
-    if (served && next.chosen.cert.equals(served.cert) && next.chosen.key.equals(served.key)) return
-    try {
-      apply(next.chosen)
-    } catch (err) {
-      log.warn(`[vite] ${kept}: ${next.chosen.certFile} did not load (${err instanceof Error ? err.message : err})`)
-      return
+    if (!served || !next.chosen.cert.equals(served.cert) || !next.chosen.key.equals(served.key)) {
+      try {
+        apply(next.chosen)
+      } catch (err) {
+        const key = keyOf(next.chosen)
+        if (!quiet || !unloadable.has(key)) {
+          log.warn(`[vite] ${kept}: ${next.chosen.certFile} did not load (${err instanceof Error ? err.message : err})`)
+        }
+        unloadable.add(key)
+        return
+      }
+      // A file change brought a renewal; the clock brings a pair that became valid, or another in place of one that
+      // expired.
+      const what = !served
+        ? 'the Tailscale HTTPS certificate in place of the self-signed one'
+        : quiet ? 'the newest HTTPS certificate fit to serve today' : 'the renewed HTTPS certificate'
+      served = next.chosen
+      reported = served.status
+      log.info(`[vite] Now serving ${what}, ${describePair(served, host)}`)
+      if (next.state === 'expiring') log.warn(`[vite] Renew it: ${renew}`)
     }
-    const what = served ? 'the renewed HTTPS certificate' : 'the Tailscale HTTPS certificate in place of the self-signed one'
-    served = next.chosen
-    reported = served.status
-    log.info(`[vite] Now serving ${what}, ${describePair(served, host)}`)
-    if (next.state === 'expiring') log.warn(`[vite] Renew it: ${renewCommand(host)}`)
+    reportEarly(next)
   }
   function checkDates() {
+    // A pair can turn fit, or the one served unfit, with no file changing: select again on the clock as well.
+    reload({ quiet: true })
     if (!served) return
     const pair = { ...served, ...assessCertificate(served, host, now()) }
     if (pair.status === reported || (pair.status !== 'expiring' && pair.status !== 'expired')) return
     reported = pair.status
     log.warn(pair.status === 'expiring'
-      ? `[vite] The HTTPS certificate being served ends soon (${describePair(pair, host)}). Renew it: ${renewCommand(host)}`
+      ? `[vite] The HTTPS certificate being served ends soon (${describePair(pair, host)}). Renew it: ${renew}`
       : `[vite] The HTTPS certificate being served has expired, and phones refuse it (${describePair(pair, host)}). ` +
-        `Renew it: ${renewCommand(host)}`)
+        `Renew it: ${renew}`)
   }
   // Every place, not only the served pair's: a renewal can land in another one, as a plain `tailscale cert <host>` in
   // the repo root does after the pair in Tailscale's own folder expired, and with no pair at the start these are where
   // the first one lands. A missing file is polled until it appears.
   const files = locations.flatMap((base) => [`${base}.crt`, `${base}.key`])
   for (const file of files) fs.watchFile(file, { interval, persistent: false }, changed)
+  // vite.config.ts serves the pair it chose and says nothing of a newer one that waits: say it now, not at the first
+  // check.
+  if (served) reportEarly(selection)
   const dates = setInterval(checkDates, dateCheck)
   dates.unref?.()
   return () => {

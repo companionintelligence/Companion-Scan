@@ -89,8 +89,11 @@ COPY scripts/lingbot_map_worker.py ./scripts/lingbot_map_worker.py
 # 'skipped' with a copy hint at run time, which reads like a missing GPU tool
 # rather than a missing file. Keep it beside the workers.
 COPY scripts/_torch_device.py ./scripts/_torch_device.py
-# The floor-plan job runs this on LINGBOT_MAP_PYTHON over the cloud LingBot-Map wrote. It needs only numpy and
-# imports no sibling.
+# The repo's Python workers import this sibling to stop when the server is gone. Without it they still run, and say
+# on stderr that they will not stop if the server is killed.
+COPY scripts/_exit_with_parent.py ./scripts/_exit_with_parent.py
+# The floor-plan job runs this on LINGBOT_MAP_PYTHON over the cloud LingBot-Map wrote. It needs only numpy, and of
+# its siblings only _exit_with_parent.py.
 COPY scripts/floor_plan_worker.py ./scripts/floor_plan_worker.py
 COPY scripts/ingest-video.mjs ./scripts/ingest-video.mjs
 COPY scripts/ingest-photos.mjs ./scripts/ingest-photos.mjs

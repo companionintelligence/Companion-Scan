@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "call": "GET /health",
+  "about": "Whether the server answers, and its vision model's state. Open on every install, sign-in on or off.",
+  "request": { "body": "none", "signIn": "never" },
+  "reply": {
+    "status": [200],
+    "fields": {
+      "status": "string",
+      "model": "string",
+      "engineLoadState": "string"
+    },
+    "values": {
+      "status": ["ok"],
+      "engineLoadState": ["loading", "ready", "failed"]
+    },
+    "example": { "status": "ok", "model": "mock/color-blob-v1", "engineLoadState": "ready" }
+  }
+}

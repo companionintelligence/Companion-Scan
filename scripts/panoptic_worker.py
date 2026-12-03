@@ -206,7 +206,26 @@ def resolve_thing_split(raw, id2label: dict[int, str]):
     )
 
 
+def _exit_with_parent() -> None:
+    """Stop this worker when the server that started it is gone (_exit_with_parent.py, deployed beside it)."""
+    try:
+        try:
+            from _exit_with_parent import exit_with_parent
+        except ImportError:
+            # A sibling, found as _torch_device.py is when this directory is not on sys.path (python -P or -I).
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from _exit_with_parent import exit_with_parent
+    except ImportError:
+        print(
+            "panoptic worker: _exit_with_parent.py is not beside this worker, so it keeps running if the server is killed",
+            file=sys.stderr,
+        )
+        return
+    exit_with_parent("panoptic worker")
+
+
 def main() -> int:
+    _exit_with_parent()
     # Unsupported ops fall back to CPU on Apple MPS instead of aborting the run.
     # Set before torch is imported; a no-op on CUDA, ROCm, XPU and CPU.
     import os

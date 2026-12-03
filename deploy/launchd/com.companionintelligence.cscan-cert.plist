@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Companion Scan: Tailscale HTTPS certificate renewal (scripts/renew-cert.mjs), as a LaunchAgent on a Mac. The Linux
+  twins are deploy/systemd/cscan-cert.service and cscan-cert.timer. Installed by scripts/install-services.sh, which
+  fills in the paths as for cscan-server.
+
+  Runs at log-in and every Monday at 04:17; a Mac asleep then runs it when it wakes. launchd does not catch up a run
+  missed while the Mac was off, as the timer's Persistent=true does, so the run at log-in stands in for that. A run
+  that failed (Tailscale not up yet at log-in, say) is tried again an hour later. `tailscale cert` asks for a new
+  certificate only when the one it holds nears its end.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.companionintelligence.cscan-cert</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__REPO__/scripts/launchd-service.sh</string>
+    <string>cert</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CSCAN_ENV_FILE</key>
+    <string>__ENV_FILE__</string>
+    <key>CSCAN_NODE</key>
+    <string>__NODE__</string>
+    <key>CSCAN_NPM</key>
+    <string>__NPM__</string>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>1</integer>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>17</integer>
+  </dict>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>3600</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__LOGS__/cert.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOGS__/cert.log</string>
+</dict>
+</plist>
