@@ -1,6 +1,8 @@
 /**
  * F-27 on the merge of server-core (0001) and server-runners (0002), held in the source: every runner whose driver
- * takes `signal` is handed the pump's, and RUNNERS_WITHOUT_SIGNAL names only the three that compute in this process.
+ * takes `signal` is handed the pump's, and RUNNERS_WITHOUT_SIGNAL names only the three whose drivers take none, which
+ * compute in this process (all but place-register's opt-in photo method, whose COLMAP children stop at their own
+ * budget).
  * wp-runners-signal-pump.test.ts shows one of them stopping for real.
  *
  * Run: node --test tests/unit/server/wp-runners-signal-callsites.test.ts
@@ -49,7 +51,7 @@ test('each of those runners passes the signal on to its driver', () => {
   }
 })
 
-test('RUNNERS_WITHOUT_SIGNAL names only the runners that compute in this process', () => {
+test('RUNNERS_WITHOUT_SIGNAL names only the runners whose drivers take no signal', () => {
   // From the `= [` of the declaration (past its `readonly WorldJobType[]` annotation) to the list's closing bracket.
   const open = MAIN.indexOf('= [', MAIN.indexOf('const RUNNERS_WITHOUT_SIGNAL'))
   const list = MAIN.slice(open, MAIN.indexOf('\n]', open))

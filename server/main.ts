@@ -4141,11 +4141,13 @@ function sleepUnlessOverdue(ms: number, signal: AbortSignal | undefined): Promis
 /**
  * The runners that cannot take the pump's signal (F-27). Each waits on a driver in another module whose options have no
  * `signal`: all three compute in this process rather than in a child or a remote service, so there is nothing for a
- * signal to kill. For these the pump's deadline only records the outcome (failOverdueWorldJob), and the next job may
- * start while the overdue one winds down. The drivers are server-runners' (wave 14 ticket 0002). Every driver that
- * spawns a child or calls a service takes `signal` since that ticket, and is passed it at its call site below: its
- * child is killed (run_with_deadline.ts) or its requests are cut short, and the driver reports the run as failed, which
- * the runner records as its own outcome.
+ * signal to kill, except place-register's photo method, which is off unless PLACE_REGISTER_SFM=1: its COLMAP children
+ * stop only at their own budget, each step's COLMAP_TIMEOUT_MS within the run's PLACE_REGISTER_SFM_TIMEOUT_MS
+ * (runSfmRegistration, server/register/place_register_sfm.ts). For these the pump's deadline only records the outcome
+ * (failOverdueWorldJob), and the next job may start while the overdue one winds down. The drivers are server-runners'
+ * (wave 14 ticket 0002). Every other driver that spawns a child or calls a service takes `signal` since that ticket,
+ * and is passed it at its call site below: its child is killed (run_with_deadline.ts) or its requests are cut short,
+ * and the driver reports the run as failed, which the runner records as its own outcome.
  */
 const RUNNERS_WITHOUT_SIGNAL: readonly WorldJobType[] = [
   'splat-align', // server/splat/splat_align.ts
