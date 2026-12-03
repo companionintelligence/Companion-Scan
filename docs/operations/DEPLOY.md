@@ -64,6 +64,7 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 | `TAILSCALE_HOSTNAME` | HTTPS hostname phones use (must match the cert) |
 | `ALLOWED_ORIGIN_PREFIX` | Origin accepted by CORS + used in share links |
 | `PORT` | API server port (default 8000) |
+| `LISTEN_HOST` | Address the API server listens on (default `127.0.0.1`, this box only; see **Who can reach the API**, below) |
 | `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` |
 | `OLLAMA_MODEL` | vision model tag (install candidates with `npm run setup:models`, pick with `npm run bench:models`) |
 | `OLLAMA_NO_THINK` | `auto` (default) \| `think-false` \| `prefill`: how a thinking model is kept from reasoning (see [Switching the vision model](#switching-the-vision-model)) |
@@ -82,6 +83,35 @@ unless `GDINO_PYTHON` names another interpreter. It reads the `GDINO_*` settings
 file. Its default `GDINO_HOST=127.0.0.1` serves this box only; set it to the box's Tailscale address
 (`tailscale ip -4`) to serve the tailnet without exposing the LAN. Logs: `journalctl --user -u
 cscan-gdino -f`. Setup and contract: [GPU_BACKENDS.md](GPU_BACKENDS.md#the-detection-service-grounding-dino).
+
+**Who can reach the API.** `cscan-server` listens on `127.0.0.1:8000` unless `LISTEN_HOST` names
+another address (`server/listen_host.ts`), so only this box reaches port 8000, the API's own
+plain-HTTP port. Phones and browsers come in through `cscan-web` on `:5173`, which forwards the API
+routes to it (`vite.config.ts`). Before `LISTEN_HOST`, the server listened on every interface (S-03
+of the 2026-12-02 iOS review). After an update, a caller on another machine that used port 8000
+itself gets connection refused: a Quest or Android development build pointed at `http://<box>:8000`,
+a 4D service whose `FDANYONE_CALLBACK_BASE` is `http://<box>:8000`, or `API_URL=http://<box>:8000`
+from a laptop (`device:preflight`, `test:house`). Point it at `https://<box>.ts.net:5173`, or set
+`LISTEN_HOST`: `0.0.0.0` for every interface, or the box's Tailscale address (`tailscale ip -4`) for
+the tailnet without the LAN. With one address, set `API_TARGET=http://<that address>:8000` in the
+env file too, because `cscan-web` looks for the API on `127.0.0.1` (and its start waits up to a
+minute for `http://127.0.0.1:$PORT/health` before going on without it). A value that is not an IP
+address stops the server at start. The Docker image sets `LISTEN_HOST=0.0.0.0`, since its published
+port is the way in. Tests: `tests/unit/server/listen_host.test.ts`,
+`tests/unit/server/listen_host_server.test.ts`.
+
+**Sign-in is what protects the scans.** The loopback default closes port 8000 and nothing else.
+`cscan-web` listens on every interface and forwards the scan, Place, session and job routes, so with
+sign-in off, when no route asks who is calling, anyone on the same LAN or tailnet who reaches `:5173`
+can still read, change and delete every scan and Place, `DELETE /scans?confirm=delete-all` included
+(`tests/unit/server/listen_host.test.ts` reads the bind and the routes from `vite.config.ts` and
+`package.json`). On a network you share, turn sign-in on (`PORTAL_OIDC_ENABLED` with
+`OIDC_ISSUER_URL`): the data routes then ask for a Companion session, and `/scans` answers 401
+without one (`tests/unit/server/listen_host_server.test.ts`). Or firewall `:5173` so only the
+tailnet reaches it. With `LISTEN_HOST` off the loopback address and sign-in off, the server prints
+`WARNING: LISTEN_HOST is …` at start and serves anyway: refusing to start would break the boxes that
+open the port on purpose. In Docker the published port is the only way in, so publishing it on
+`127.0.0.1` or a private network (`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
 
 ## Day-to-day
 

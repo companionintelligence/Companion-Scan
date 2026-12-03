@@ -481,6 +481,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 
 | Variable | Default | Effect | Companion Hub |
 |---|---|---|---|
+| `LISTEN_HOST` | `127.0.0.1`, this machine only | The address the API listens on. Phones and browsers reach the API through Vite's HTTPS port, which forwards to it there. `0.0.0.0` (every interface) or one address of this machine lets other machines call port 8000 itself; with sign-in off the server then prints a warning at start, and serves anyway. The default closes port 8000 only: Vite's HTTPS port listens on every interface and forwards the scan and Place routes, so with sign-in off anyone who reaches it can still read and delete every scan. Sign-in is what protects them. A value that is not an IP address stops the server at start ([DEPLOY.md](docs/operations/DEPLOY.md#configuration); `tests/unit/server/listen_host.test.ts`, `tests/unit/server/listen_host_server.test.ts`). | The Docker image sets `0.0.0.0`: the container's port is the way in. |
 | `INFERENCE_MODE` | `ollama` | Engine: `ollama`, `onnx`, `mock` or `grounding-dino` (which also needs `GDINO_URL`, and `GDINO_TOKEN` when the service has one). | Not set by the Hub. |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama address. A bare `host:port` is accepted. | From the Hub's AI settings (`hub_integration.inference`). |
 | `OLLAMA_MODEL` | `qwen3-vl:4b` | Vision model to run. If that tag is not pulled, the server uses a substitute, and `/health` reports the one in use. | From the Hub's AI settings (`vision_model`). |
@@ -732,7 +733,7 @@ One file of the server suite runs on its own with `node --test` (e.g. `node --te
 
 ## Server API
 
-All endpoints are served by the API server on `:8000` and proxied through Vite on `:5173`.
+All endpoints are served by the API server on `:8000` and proxied through Vite on `:5173`. Port 8000 answers this machine only unless [`LISTEN_HOST`](#settings-the-server-reads) opens it, so from another machine use `:5173`.
 
 The full, canonical route table lives in [docs/architecture.md](docs/architecture.md); the most-used endpoints:
 
@@ -833,7 +834,7 @@ export LINGBOT_MAP_MODEL_PATH=~/models/lingbot-map/checkpoint.pt
 **Triggering a reconstruction.** The server exposes the `lingbot-map-reconstruct` world job type. Enqueue one against a scan that has a finalized session:
 
 ```bash
-curl -X POST http://<host>:8000/worlds/default/jobs \
+curl -X POST http://localhost:8000/worlds/default/jobs \
   -H 'Content-Type: application/json' \
   -d '{"type":"lingbot-map-reconstruct","scanId":"<scanId>"}'
 ```

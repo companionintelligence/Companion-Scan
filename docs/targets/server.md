@@ -10,7 +10,10 @@ their own; each is pointed at a Scan server by its https address.
   keyframes, Places and worlds, edit patches, jobs, inference, sign-in, live events (`/events`)
   and WebRTC signalling. The canonical route table is in
   [architecture.md](../architecture.md#api-routes--interface-specification); the most used routes
-  are in [README.md](../../README.md#server-api).
+  are in [README.md](../../README.md#server-api). It listens on `127.0.0.1`, this machine only,
+  unless `LISTEN_HOST` names another address; the Docker image sets `0.0.0.0`
+  ([DEPLOY.md](../operations/DEPLOY.md#configuration), `server/listen_host.ts`,
+  `tests/unit/server/listen_host_server.test.ts`).
 - **Behind Vite.** Phones and browsers reach the API through Vite on `:5173`, which serves the web
   app over HTTPS and proxies the API routes, in development (`npm run dev`) and in production
   (`vite preview`, [DEPLOY.md](../operations/DEPLOY.md)).

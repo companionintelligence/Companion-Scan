@@ -105,6 +105,11 @@ COPY --from=web /web/dist ./dist
 # Persist scans (uploads + optimized artifacts + keyframe sessions) and worlds:
 #   docker run -v scans:/app/scans -v worlds:/app/worlds ...
 
+# Every interface of the container, so the published port reaches the server. Outside a container it listens on
+# 127.0.0.1 unless LISTEN_HOST says otherwise (server/listen_host.ts). With sign-in off it prints a warning at start
+# and serves anyway: publish the port on 127.0.0.1 or a private network (docker run -p 127.0.0.1:8000:8000), or turn
+# sign-in on (docs/operations/DEPLOY.md).
+ENV LISTEN_HOST=0.0.0.0
 EXPOSE 8000
 
 # Node runs the TypeScript as it is, stripping its types: there is no build step.

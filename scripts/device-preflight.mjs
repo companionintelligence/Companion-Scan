@@ -10,7 +10,8 @@
  *                                                                       # from a dev machine: that box's API, directly
  *
  * Off the box without API_URL, the direct API check warns instead of failing when the proxy check reached
- * the box's API (scripts/lib/preflight-api.mjs).
+ * the box's API (scripts/lib/preflight-api.mjs). The box's port 8000 answers another machine only when the box
+ * sets LISTEN_HOST: its API listens on 127.0.0.1 by default (server/listen_host.ts).
  *
  * The host is named the way the server, vite.config.ts and `npm run qr` name it: TAILSCALE_HOSTNAME,
  * then VITE_HOSTNAME, then the Tailscale CLI's own DNS name.
@@ -90,7 +91,8 @@ async function checkDirectApi(host, ts, proxyHealthy) {
   const verdict = directApiVerdict({ reached, explicit, onThisBox, proxyHealthy })
   if (verdict === 'WARN') {
     detail = `nothing answers ${url}, and ${host} is not this machine: the proxy check above reached its API. ` +
-      `To check that API directly, set API_URL (for example API_URL=http://${host}:8000)`
+      `To check that API directly, run this on ${host}, or set API_URL (for example API_URL=http://${host}:8000) ` +
+      'once that box sets LISTEN_HOST: its API listens on 127.0.0.1 by default'
   }
   record(verdict, 'api server (direct)', detail)
 }

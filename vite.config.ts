@@ -62,9 +62,10 @@ if (HOSTNAME_SOURCE === 'default') {
   )
 }
 
-// The API server the proxy forwards to. Overridable so test harnesses can
-// point one Vite instance at an isolated server (e.g. API_TARGET=http://localhost:8100).
-const API_TARGET = process.env.API_TARGET ?? 'http://localhost:8000'
+// The API server the proxy forwards to: 127.0.0.1, where it listens unless LISTEN_HOST says otherwise
+// (server/listen_host.ts). Overridable so test harnesses can point one Vite instance at an isolated
+// server (e.g. API_TARGET=http://127.0.0.1:8100), and for a server that LISTEN_HOST put on one other address.
+const API_TARGET = process.env.API_TARGET ?? 'http://127.0.0.1:8000'
 const WS_TARGET = API_TARGET.replace(/^http/, 'ws')
 
 // The HTTPS cert phones get: of the pairs `tailscale cert` left for HOSTNAME, the newest one fit to serve.
