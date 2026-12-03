@@ -3998,9 +3998,14 @@ function shareLinks(
   return links
 }
 
-/** Whether `token` is a valid session of an allowlisted Companion Account (server/portal_auth.ts). */
-async function isCompanionSession(token: string): Promise<boolean> {
-  return (await sessionClaimsFor(token, scanAuthCfg)) !== null
+/**
+ * Asks whether a token is a valid session of an allowlisted Companion Account (server/portal_auth.ts) sent as the
+ * Bearer header of `authorization`. A session in `?token=` is not one (A-03): a URL is logged and passed on, so only a
+ * world's member token is read from there.
+ */
+function companionSessionIn(authorization: string | undefined): (token: string) => Promise<boolean> {
+  const bearer = worldRequestTokens(null, authorization)[0]
+  return async (token) => token === bearer && (await sessionClaimsFor(token, scanAuthCfg)) !== null
 }
 
 type WorldRequest = {
@@ -4009,9 +4014,10 @@ type WorldRequest = {
 }
 
 /**
- * The gate every world route passes (server/world/world_access.ts): who is calling — a member token of this world, a
- * Companion session, or nothing — read from `?token=` and the Bearer header alike, and the refusal when that caller may
- * not use a route that accepts `minimumRole`. A valid session is never a 403 "invalid world token" (F-05).
+ * The gate every world route passes (server/world/world_access.ts): who is calling — a member token of this world, read
+ * from `?token=` and the Bearer header alike, a Companion session, read from the Bearer header only (A-03), or nothing —
+ * and the refusal when that caller may not use a route that accepts `minimumRole`. A valid session sent as Bearer is
+ * never a 403 "invalid world token" (F-05).
  *
  * `requireToken` asks for a member token on every install, whatever WORLD_STRICT_AUTH says: a caller with none is a 401 on an
  * open install too. Only the owner's routes of a Place's visual maps pass it (server/vps/vps_map_routes.ts, ADR 0018).
@@ -4022,7 +4028,8 @@ async function worldAccess(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
-  const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), c.req.header('authorization')), isCompanionSession)
+  const authorization = c.req.header('authorization')
+  const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
   const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict })
   return { caller, denied: denial ? c.json(denial.body, denial.status) : null }

@@ -147,24 +147,28 @@ those origins (`server/origin.ts`). The app signs in the way the phone app does,
 through the person's default browser:
 
 1. The account control at the foot of the editor's Navigate menu ("Connect account")
-   opens the server's sign-in in the default browser, with `shell=desktop` and a PKCE
-   challenge the app made (`src/shared/shell-sign-in.ts`). With no Scan server set, it
-   asks for one first.
+   opens the server's sign-in in the default browser, with `shell=desktop`, a PKCE
+   challenge and a random state the app made (`src/shared/shell-sign-in.ts`). With no
+   Scan server set, it asks for one first.
 2. After CI-Portal, the server sends the browser to
-   `computer.ci.scan.desktop://auth?code=…`, a one-time code that lasts 60 seconds
-   (`DESKTOP_RETURN_URL` in `server/portal_auth.ts`).
+   `computer.ci.scan.desktop://auth?code=…&state=…`, a one-time code that lasts 60
+   seconds and the app's state (`DESKTOP_RETURN_URL` in `server/portal_auth.ts`).
 3. The installers register that scheme for the app (`plugins.deep-link` in
    `src-tauri/tauri.conf.json`). On Windows and Linux the link starts a second copy of
    the app, which hands it to the running one (`tauri-plugin-single-instance`) and
    quits. On macOS the system delivers it to the running app.
 4. The app trades the code and its verifier at `POST /authenticate/shell/exchange` for
    a session token, keeps it in the WebView's storage, and sends it as
-   `Authorization: Bearer`.
+   `Authorization: Bearer`, never in a URL. A picture, a download link or a live socket,
+   which cannot send a header, carries a URL token of five minutes instead, for that path
+   or that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 
 The deep-link plugin hands every page the process's last link again, so the app keeps the
 latest codes it was handed and ignores any it has seen: a return that ended one sign-in
 never ends the next. A link to the scheme without a code of the server's shape is ignored
-too, so a web page that opens one cannot cancel a sign-in in progress.
+too, so a web page that opens one cannot cancel a sign-in in progress, and so is a return
+whose state is not the one the app sent: the sign-in in progress keeps its verifier and
+still finishes (`tests/unit/node/shell_sign_in.test.ts`).
 
 CI-Portal redirects only to the Scan server's own `/authenticate/oidc/callback`, so the
 scheme needs no Portal registration. A server with sign-in off needs none of this: the

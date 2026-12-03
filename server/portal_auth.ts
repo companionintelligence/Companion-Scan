@@ -25,7 +25,12 @@
  *                                        ends in DESKTOP_RETURN_URL instead
  *   GET  /authenticate/oidc?shell=quest&challenge=…  → the same, for the Quest app (meta/). The callback
  *                                        ends in QUEST_RETURN_URL
+ *   GET  /authenticate/oidc?shell=…&challenge=…&state=…  → an app may add its own state, which the callback
+ *                                        hands back beside the code (A-11)
  *   POST /authenticate/shell/exchange  → { code, verifier } → { token, email, name }, the shell's session
+ *   POST /authenticate/url-token       → { path, use } → { token, expiresIn }: a token of a few minutes for one
+ *                                        path and one use (`get`, or `socket` for a WebSocket), for the URLs
+ *                                        that cannot carry a header. Signed in by cookie or Bearer only (A-03)
  *   GET  /authenticate/whoami          → { sub, email, name } for a valid session; also accepts the
  *                                        shell's Bearer token, or a Portal-issued Bearer JWT (JWKS-verified).
  *                                        Every branch applies PORTAL_OIDC_ALLOWED_EMAILS
@@ -285,6 +290,15 @@ export async function signSession(claims: SessionClaims, secret: string): Promis
 }
 
 export async function verifySession(token: string, secret: string): Promise<SessionClaims | null> {
+  const claims = await signedPayload(token, await hmacKey(secret)) as SessionClaims | null
+  if (!claims) return null
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) return null
+  if (typeof claims.sub !== 'string' || typeof claims.email !== 'string') return null
+  return claims
+}
+
+/** The JSON a `payload.signature` token carries, when `key` signed it. Says nothing yet about what the claims are. */
+async function signedPayload(token: string, key: CryptoKey): Promise<Record<string, unknown> | null> {
   const dot = token.lastIndexOf('.')
   if (dot <= 0) return null
   const payload = token.slice(0, dot)
@@ -297,20 +311,124 @@ export async function verifySession(token: string, secret: string): Promise<Sess
     sig = new Uint8Array(new ArrayBuffer(raw.length))
     for (let i = 0; i < raw.length; i++) sig[i] = raw.charCodeAt(i)
   } catch { return null }
-  const valid = await crypto.subtle.verify('HMAC', await hmacKey(secret), sig, new TextEncoder().encode(payload))
+  const valid = await crypto.subtle.verify('HMAC', key, sig, new TextEncoder().encode(payload))
   if (!valid) return null
-  let claims: SessionClaims
   try {
     // The payload was signed as UTF-8 bytes; atob yields latin-1, so decode
     // through TextDecoder or any non-ASCII name comes back as mojibake.
     const raw = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
     const bytes = new Uint8Array(raw.length)
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-    claims = JSON.parse(new TextDecoder().decode(bytes)) as SessionClaims
+    const claims = JSON.parse(new TextDecoder().decode(bytes)) as unknown
+    return claims !== null && typeof claims === 'object' ? claims as Record<string, unknown> : null
   } catch { return null }
-  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) return null
-  if (typeof claims.sub !== 'string' || typeof claims.email !== 'string') return null
-  return claims
+}
+
+// ── URL tokens (A-03) ─────────────────────────────────────────────────────────
+//
+// A media element, a download link and a WebSocket cannot send a header, so the app used to put its seven-day session
+// in their URLs, where logs, history and shared links keep it. Now it puts a URL token there instead: a few minutes
+// long, for one path and one use, signed with a key derived from the session key. The session guard accepts one only
+// on the request it was made for, and nothing else accepts one at all.
+
+/** What a URL token is for: a plain GET (or HEAD), or the GET that opens a WebSocket. */
+export type UrlTokenUse = 'get' | 'socket'
+
+export interface UrlTokenClaims {
+  typ: 'url'
+  sub: string
+  email: string
+  /** The path the token covers ({@link urlTokenCovers}). */
+  path: string
+  use: UrlTokenUse
+  exp: number
+}
+
+/** How long a URL token lives, at most. Never past the session it was made from. */
+export const URL_TOKEN_TTL_SEC = 300
+/** The longest path a URL token may name. */
+const URL_TOKEN_MAX_PATH = 512
+/** What POST /authenticate/url-token reads: a path and a use, well under this. */
+const URL_TOKEN_MAX_BODY_BYTES = 4096
+
+/**
+ * The key URL tokens are signed with: an HMAC of a fixed label under the session key. It is never the session key, so
+ * a URL token never passes as a session, and a session never passes as a URL token.
+ */
+async function urlTokenKey(secret: string): Promise<CryptoKey> {
+  const derived = await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('companion-scan url token v1'))
+  return await crypto.subtle.importKey('raw', derived, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+}
+
+export async function signUrlToken(claims: UrlTokenClaims, secret: string): Promise<string> {
+  const payload = b64url(new TextEncoder().encode(JSON.stringify(claims)))
+  const sig = await crypto.subtle.sign('HMAC', await urlTokenKey(secret), new TextEncoder().encode(payload))
+  return `${payload}.${b64url(new Uint8Array(sig))}`
+}
+
+export async function verifyUrlToken(token: string, secret: string): Promise<UrlTokenClaims | null> {
+  const claims = await signedPayload(token, await urlTokenKey(secret))
+  if (!claims || claims['typ'] !== 'url') return null
+  if (typeof claims['exp'] !== 'number' || claims['exp'] * 1000 < Date.now()) return null
+  if (typeof claims['sub'] !== 'string' || typeof claims['email'] !== 'string') return null
+  if (typeof claims['path'] !== 'string' || urlTokenPath(claims['path']) === null) return null
+  if (claims['use'] !== 'get' && claims['use'] !== 'socket') return null
+  return claims as unknown as UrlTokenClaims
+}
+
+/**
+ * `path` when a URL token may name it, else null. It is a server path as a URL carries it: percent-encoded, already
+ * normalised (no `.` or `..` segment, nothing the URL parser would change), with no query, fragment, backslash or
+ * control character, and at most URL_TOKEN_MAX_PATH long. `/` alone would cover every route, and the sign-in routes
+ * never take one, so neither is accepted.
+ */
+export function urlTokenPath(path: unknown): string | null {
+  if (typeof path !== 'string' || path.length < 2 || path.length > URL_TOKEN_MAX_PATH) return null
+  if (!path.startsWith('/') || path.startsWith('//')) return null
+  if (/[\x00-\x20\x7f?#\\]/.test(path)) return null
+  let normalised: string
+  try {
+    normalised = new URL(path, 'http://path.invalid').pathname
+  } catch {
+    return null
+  }
+  if (normalised !== path || path.startsWith('/authenticate')) return null
+  return path
+}
+
+/**
+ * Whether a URL token for `scope` covers a request for `pathname` (the request's own pathname, percent-encoded as it
+ * came). It covers the path itself and the paths below it. A scope that ends in `.` covers every name that starts with
+ * it, so one token opens the files of one scan (`/scans/<name>.` covers `<name>.las`, `<name>.dxf`, `<name>.json`), and
+ * one that ends in `/` covers everything below that folder.
+ */
+export function urlTokenCovers(scope: string, pathname: string): boolean {
+  if (pathname === scope) return true
+  if (!pathname.startsWith(scope)) return false
+  return scope.endsWith('/') || scope.endsWith('.') || pathname.charAt(scope.length) === '/'
+}
+
+/** What a request is, as a URL token's use: the GET that opens a WebSocket, a plain GET or HEAD, or neither. */
+function requestUse(c: Context): UrlTokenUse | null {
+  const upgrade = (c.req.header('upgrade') ?? '').toLowerCase() === 'websocket'
+  if (c.req.method === 'GET' && upgrade) return 'socket'
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') && !upgrade) return 'get'
+  return null
+}
+
+/** The account a URL token speaks for, when it was made for this request and its account is still allowlisted. */
+async function urlTokenClaimsFor(c: Context, token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+  const claims = await verifyUrlToken(token, cfg.sessionSecret)
+  if (!claims || !isAllowedEmail(cfg, claims.email)) return null
+  if (requestUse(c) !== claims.use) return null
+  let pathname: string
+  try {
+    pathname = new URL(c.req.url).pathname
+  } catch {
+    return null
+  }
+  if (!urlTokenCovers(claims.path, pathname)) return null
+  return { sub: claims.sub, email: claims.email, exp: claims.exp }
 }
 
 /**
@@ -324,8 +442,8 @@ export function isAllowedEmail(cfg: PortalAuthConfig, email: string | undefined 
 
 /**
  * The claims of one token when it is a valid session of an allowlisted account, else null. The one test every reader of
- * a session applies: the guard below, whoami, and main.ts's world routes, which are asked a session as Bearer or
- * `?token=` by a signed-in shell and must not read it as a bad world token (F-05).
+ * a session applies: the guard below, whoami, and main.ts's world routes, which are sent a session as Bearer by a
+ * signed-in shell and must not read it as a bad world token (F-05).
  */
 export async function sessionClaimsFor(token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const claims = await verifySession(token, cfg.sessionSecret)
@@ -333,23 +451,32 @@ export async function sessionClaimsFor(token: string, cfg: PortalAuthConfig): Pr
 }
 
 /**
- * Who is calling, as a Companion Account session: the session cookie in a browser, the shell's
- * Bearer token in the app, or the same token as a `token` query parameter, for media and
- * WebSocket URLs that cannot carry a header. Only an allowlisted email counts.
+ * The Companion Account session a request carries in a header: the session cookie in a browser, or the shell's Bearer
+ * token in the app. Never one in the URL. Only an allowlisted email counts.
  */
-export async function scanSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+async function headerSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const candidates: string[] = []
   const sess = cookie(c, SESSION_COOKIE)
   if (sess) candidates.push(sess)
   const auth = c.req.header('authorization')
   if (auth?.startsWith('Bearer ')) candidates.push(auth.slice(7))
-  const queryToken = c.req.query('token')
-  if (queryToken) candidates.push(queryToken)
   for (const token of candidates) {
     const claims = await sessionClaimsFor(token, cfg)
     if (claims) return claims
   }
   return null
+}
+
+/**
+ * Who is calling, as a Companion Account: a session in a header ({@link headerSessionFor}), or a URL token in the `token`
+ * query parameter, for the media and WebSocket URLs that cannot carry a header. A URL token counts only on the path and
+ * for the use it was made for. A session in the query counts for nothing (A-03). Only an allowlisted email counts.
+ */
+export async function scanSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+  const session = await headerSessionFor(c, cfg)
+  if (session) return session
+  const queryToken = c.req.query('token')
+  return queryToken ? await urlTokenClaimsFor(c, queryToken, cfg) : null
 }
 
 /**
@@ -463,6 +590,12 @@ export const QUEST_RETURN_URL = 'com.companionintelligence.scan.quest://auth'
  * sets none and is unchanged.
  */
 const SHELL_APP_COOKIE = 'oidc_shell_app'
+/**
+ * The app's own `state`, when it sent one beside its challenge. The callback hands it back with the code, so the
+ * app can tell the return of the sign-in it started from a link to its URL scheme, which any web page can open
+ * (A-11). An app that sends none (the Quest app) gets its return without one, as before.
+ */
+const SHELL_STATE_COOKIE = 'oidc_shell_state'
 
 /**
  * The app a shell sign-in returns to: `shell=1` is the phone app (the value it has always sent),
@@ -600,8 +733,13 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const shell = shellReturn !== null
     const shellChallenge = c.req.query('challenge') ?? ''
     if (shell && !PKCE_SHAPE.test(shellChallenge)) return c.text('Shell sign-in needs a PKCE challenge', 400)
+    // The app's state is optional, and has the verifier's shape when it is sent: 32 random bytes, base64url.
+    const shellState = c.req.query('state') ?? ''
+    if (shell && shellState !== '' && !PKCE_SHAPE.test(shellState)) return c.text('Shell sign-in state is malformed', 400)
     if (shell) setCookie(c, SHELL_CHALLENGE_COOKIE, shellChallenge, HANDSHAKE_TTL_SEC, '/authenticate')
     else clearCookie(c, SHELL_CHALLENGE_COOKIE, '/authenticate')
+    if (shell && shellState !== '') setCookie(c, SHELL_STATE_COOKIE, shellState, HANDSHAKE_TTL_SEC, '/authenticate')
+    else clearCookie(c, SHELL_STATE_COOKIE, '/authenticate')
     // Which app gets the code back. The desktop and Quest apps are marked with their `shell` value; the phone app's
     // sign-in sets nothing and is unchanged.
     if (shellReturn === DESKTOP_RETURN_URL || shellReturn === QUEST_RETURN_URL) {
@@ -705,8 +843,10 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const shellChallenge = cookie(c, SHELL_CHALLENGE_COOKIE)
     // The marked app's fixed URL; no mark (or a mark that names no app) is the phone app, as before.
     const appReturn = shellReturnFor(cookie(c, SHELL_APP_COOKIE)) ?? SHELL_RETURN_URL
+    const shellState = cookie(c, SHELL_STATE_COOKIE)
     clearCookie(c, SHELL_CHALLENGE_COOKIE, '/authenticate')
     clearCookie(c, SHELL_APP_COOKIE, '/authenticate')
+    clearCookie(c, SHELL_STATE_COOKIE, '/authenticate')
     if (shellChallenge && PKCE_SHAPE.test(shellChallenge)) {
       // The shell's origin never receives the session cookie, which belongs to this server's origin.
       // It gets a one-time code instead, and trades it, with its own verifier, for the session token.
@@ -716,7 +856,9 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       clearCookie(c, REDIRECT_COOKIE, '/authenticate')
       const app = appReturn === DESKTOP_RETURN_URL ? 'desktop app' : appReturn === QUEST_RETURN_URL ? 'Quest app' : 'shell'
       console.log(`[portal-auth] ${profile.email} signed in via Companion Account (${app})`)
-      return c.redirect(`${appReturn}?code=${shellCode}`, 302)
+      // The app's state goes back beside the code. Both are base64url, so neither needs escaping.
+      const back = shellState && PKCE_SHAPE.test(shellState) ? `&state=${shellState}` : ''
+      return c.redirect(`${appReturn}?code=${shellCode}${back}`, 302)
     }
 
     setCookie(c, SESSION_COOKIE, await signSession(claims, cfg.sessionSecret), cfg.sessionTtlSec)
@@ -818,6 +960,27 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       } catch { /* fall through to 401 */ }
     }
     return c.json({ error: 'Not signed in' }, 401)
+  })
+
+  // 4. URL tokens (A-03): for the URLs that cannot carry a header. Made only for a session in a header, never for a URL
+  // token, so one cannot be stretched into another, and never past the session's own end.
+  app.post('/authenticate/url-token', async (c) => {
+    const session = await headerSessionFor(c, cfg)
+    if (!session) return c.json({ error: 'Not signed in' }, 401)
+    const raw = await readTextCapped(c.req.raw, URL_TOKEN_MAX_BODY_BYTES).catch(() => '')
+    if (raw === null) return c.json({ error: 'Request too large.' }, 413)
+    let body: { path?: unknown; use?: unknown } | null = null
+    try {
+      body = JSON.parse(raw)
+    } catch { /* not JSON: refused below */ }
+    const path = urlTokenPath(body?.path)
+    const use = body?.use === 'get' || body?.use === 'socket' ? body.use : null
+    if (!path || !use) return c.json({ error: 'A URL token names one server path and its use, get or socket.' }, 400)
+    const now = Math.floor(Date.now() / 1000)
+    const exp = Math.min(now + URL_TOKEN_TTL_SEC, session.exp)
+    const token = await signUrlToken({ typ: 'url', sub: session.sub, email: session.email, path, use, exp }, cfg.sessionSecret)
+    c.header('Cache-Control', 'no-store')
+    return c.json({ token, expiresIn: exp - now })
   })
 
   app.post('/authenticate/logout', (c) => {

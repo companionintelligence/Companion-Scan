@@ -56,6 +56,26 @@ backup too; nothing in the scanner asks it to yet. The scanner has no analytics,
 Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`,
 `mobile/ios/SplatKit/Package.swift`).
 
+**The sign-in on the device.** A phone or desktop app signed in to a Companion Account keeps a session token, which
+lasts seven days (`sessionTtlSec` in `server/portal_auth.ts`). The iOS app keeps it in the Keychain, readable after the
+phone's first unlock and bound to this phone (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
+`mobile/ios/App/App/ScanKeychainPlugin.swift`). An iCloud or computer backup carries that item only encrypted to this
+phone, so a backup restored to another iPhone holds no usable session, and the app there asks the person to sign in
+(`tests/unit/node/mobile_shell_config.test.ts`, `tests/unit/node/shell_session_keychain.test.ts`; on a phone, row S3 of
+Checklist D in `docs/testing/DEVICE_TESTING.md`, not run yet). Restored to the same phone, after an erase for example,
+the session comes back with the backup, as Apple restores a `ThisDeviceOnly` Keychain item to the device it came from
+(Apple Platform Security, keychain data protection). An iOS build from before this kept the token in the web view's
+storage. The first launch of this one moves it into the Keychain and removes the old copy (the same Keychain test), but
+a backup made before that can still hold a token of that time. Everything else the iOS app keeps in its web view
+(captures, Places, settings, the saved server and the offline queue) stays in its backups: it is the person's own work,
+a restored phone would lose it otherwise, and none of it holds a token (the queue never stores the Authorization header:
+`tests/unit/node/wp-14-scanner-ui-page-queue.test.ts`). The Android app keeps the token in its web storage, as before,
+and keeps all of its data out of backups and device-to-device transfer (`tests/unit/node/mobile_shell_config.test.ts`).
+The desktop app keeps it in its web view's storage. No app puts the session in a URL: a picture, a download link or a
+live socket, which cannot send a header, carries a URL token instead, made by the server for that path (or that scan's
+files) and that kind of request alone, and good for five minutes (`POST /authenticate/url-token`;
+`tests/unit/server/scan_session_guard.test.ts`, `tests/unit/node/url_token.test.ts`).
+
 **The iOS app's "Make a splat on this iPhone" sends nothing** (`mobile/ios/SplatKit`, ARKit capture and 3D Gaussian splat
 training on the phone). No code in the package makes a network request or reads the location, and no server route takes a
 splat. What it keeps on the phone:

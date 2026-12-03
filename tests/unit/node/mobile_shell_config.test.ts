@@ -1,9 +1,10 @@
 /**
  * The Capacitor shell's configuration (mobile/capacitor.config.ts): HTTPS only,
  * pinch-zoom on in both shells, the bundle from mobile/www, and the app id the
- * native projects build with. Also the iOS app's privacy manifest, which must
- * declare what docs/operations/PRIVACY.md section 9 answers Apple, and why the
- * iOS app shows no motion prompt.
+ * native projects build with. Also how each app keeps its session token from
+ * reaching another phone through a backup, the iOS app's privacy manifest,
+ * which must declare what docs/operations/PRIVACY.md section 9 answers Apple,
+ * and why the iOS app shows no motion prompt.
  *
  * Run: npm run test:mobile-config
  */
@@ -59,6 +60,42 @@ test('the Android app stays out of backup and device-to-device transfer, which w
     const excluded = [...body.matchAll(/<exclude domain="([a-z_]+)" path="\." \/>/g)].map((m) => m[1])
     assert.deepEqual(excluded, domains, `${section}: every domain is excluded whole`)
   }
+})
+
+// The iOS counterpart (A-03). An iPhone backup holds the app's web storage, which stays in it: the saved server, Places and
+// the upload queue are the person's own work, and none of it holds a token (the queue never stores Authorization:
+// tests/unit/node/wp-14-scanner-ui-page-queue.test.ts). The session token is a Keychain item bound to this device
+// (ThisDeviceOnly). A backup carries it only encrypted to this phone, so a backup restored to another phone, or a move to a
+// new one, holds no usable session, and the app there asks the person to sign in
+// (tests/unit/node/shell_session_keychain.test.ts); restored to the same phone, the session comes back.
+// docs/operations/PRIVACY.md and mobile/README.md say so, and Checklist D's row S3 checks it on a phone.
+test('the iOS app keeps its session token in the Keychain, ThisDeviceOnly: a backup restored to another phone holds no usable session', () => {
+  const plugin = read('mobile/ios/App/App/ScanKeychainPlugin.swift')
+  assert.match(plugin, /kSecClass as String: kSecClassGenericPassword/)
+  const accessibility = [...plugin.matchAll(/\bkSecAttrAccessible\w*/g)].map((m) => m[0])
+  assert.deepEqual(
+    [...new Set(accessibility)],
+    ['kSecAttrAccessible', 'kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly'],
+    'every item it writes is ThisDeviceOnly: unusable on any other phone',
+  )
+  assert.doesNotMatch(plugin, /kSecAttrSynchronizable/, 'not synced through iCloud Keychain')
+  assert.match(plugin, /public let jsName = "ScanKeychain"/)
+  assert.deepEqual([...plugin.matchAll(/CAPPluginMethod\(name: "([A-Za-z]+)"/g)].map((m) => m[1]), ['get', 'set', 'remove'])
+
+  // Registered by the bridge, as ScanAR is, and compiled into the app target.
+  assert.match(read('mobile/ios/App/App/ScanBridgeViewController.swift'), /bridge\?\.registerPluginInstance\(ScanKeychainPlugin\(\)\)/)
+  const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj')
+  const buildFile = project.match(/(\w{24}) \/\* ScanKeychainPlugin\.swift in Sources \*\/ = \{isa = PBXBuildFile; fileRef = (\w{24}) /)
+  assert.ok(buildFile, 'a build file for the plugin')
+  assert.match(project, new RegExp(`${buildFile[2]} /\\* ScanKeychainPlugin\\.swift \\*/ = \\{isa = PBXFileReference; [^}]*path = ScanKeychainPlugin\\.swift;`))
+  const sources = project.match(/\/\* Sources \*\/ = \{\s*isa = PBXSourcesBuildPhase;[\s\S]*?files = \(([\s\S]*?)\);/)?.[1] ?? ''
+  assert.match(sources, /ScanARPlugin\.swift in Sources/, "the app target's Sources phase was read")
+  assert.ok(sources.includes(`${buildFile[1]} /* ScanKeychainPlugin.swift in Sources */`), "in the app target's Sources phase")
+
+  // The web side asks that plugin for the session, under the key the session has always had.
+  const store = read('src/shared/shell-session-store.ts')
+  assert.match(store, /Plugins\?: \{ ScanKeychain\?: KeychainPlugin \}/)
+  assert.match(store, /plugin\.set\(\{ key: SHELL_SESSION_KEY/)
 })
 
 // docs/operations/PRIVACY.md (sections 2, 5 and 10) says the app never deletes an ARKit world map (ADR 0010). If this

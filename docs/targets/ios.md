@@ -8,7 +8,8 @@ is [mobile/README.md](../../mobile/README.md).
 
 - The shell bundles the web app and talks to the person's own Scan server, whose https address is
   set in the app ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
-- `ScanBridgeViewController` registers one plugin, `ScanAR` (`ScanARPlugin.swift`). It runs an ARKit
+- `ScanBridgeViewController` registers two plugins: `ScanAR` (`ScanARPlugin.swift`), and `ScanKeychain`
+  (`ScanKeychainPlugin.swift`), where the web app keeps its Companion session (below). ScanAR runs an ARKit
   world-tracking session and shows the camera in RealityKit's `ARView` beneath the web view,
   which is transparent while the session runs. The camera image is fitted whole inside the web view
   ("contain"), and the scanner draws its Three.js scene over it from the native pose and
@@ -40,7 +41,13 @@ is [mobile/README.md](../../mobile/README.md).
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
   cannot install it. Sign-in runs in the system browser sheet and comes back on
-  `com.companionintelligence.scan://auth`.
+  `com.companionintelligence.scan://auth`, with a state of the app's own that a return must carry
+  (`tests/unit/node/shell_sign_in.test.ts`). The session token is kept in the Keychain, on this
+  phone only (`AfterFirstUnlockThisDeviceOnly`), so a backup restored to another phone holds none
+  and the app there asks to sign in again (`tests/unit/node/shell_session_keychain.test.ts`,
+  `tests/unit/node/mobile_shell_config.test.ts`). The token goes in the Authorization header only:
+  a picture, a download link or a socket carries a URL token of five minutes, for that path or
+  that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
   "Make a splat on this iPhone" on the start screen captures with ARKit and trains a 3D Gaussian
   splat on the phone's GPU (iPhone 12 or later), with nothing uploaded. The editor shows it, and the
@@ -74,9 +81,13 @@ is [mobile/README.md](../../mobile/README.md).
   `Info.plist`. On 2026-11-25 `9872ccb` was built on a Mac with Xcode 27.2: for the Simulator, where
   it started, and for a device, development-signed with the owner's team
   ([Builds of 9872ccb](README.md#builds-of-9872ccb-2026-11-25)). No workflow builds for a device.
-- **Sign-in: on the simulator only.** The full round trip, the status row after a restart and the
-  return from the sheet ran on the iOS simulator against a local stand-in for the Portal, not the
-  real one ([mobile/README.md](../../mobile/README.md#companion-account-sign-in)).
+- **Sign-in: not run as it is now.** Before the Keychain store and the state check (A-03, A-11),
+  the full round trip, the status row after a restart and the return from the sheet ran on the iOS
+  Simulator, against a local stand-in for the Portal, not the real one
+  ([mobile/README.md](../../mobile/README.md#companion-account-sign-in)). The current sign-in (the
+  session in the Keychain, the state, the URL tokens) has run on neither the Simulator nor a phone:
+  rows S1 to S4 of [Checklist D](../testing/DEVICE_TESTING.md#d-sign-in--the-companion-session-on-the-iphone)
+  are its check.
 - **Splat solve: compiled, not run on a phone.** On 2026-11-29 the app with the splat solve compiled
   for devices and the Simulator, unsigned, with Xcode 27.2; no CI run has built it. A solve of a
   synthetic capture ran on a Mac's GPU
@@ -90,7 +101,7 @@ is [mobile/README.md](../../mobile/README.md).
 |---|---|
 | Shell config | `mobile/capacitor.config.ts` (`appId` `com.companionintelligence.scan`) |
 | Xcode project | `mobile/ios/App/App.xcodeproj`, with the local Swift packages `mobile/ios/App/CapApp-SPM` and `mobile/ios/SplatKit` |
-| Bridge and plugin | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift` |
+| Bridge and plugins | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift`, `mobile/ios/App/App/ScanKeychainPlugin.swift` (the session; its web side is `src/shared/shell-session-store.ts`) |
 | Entitlements | `mobile/ios/App/App/App.entitlements` (increased memory limit, for the splat solve) |
 | Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted: the collected data types of [PRIVACY.md](../operations/PRIVACY.md#9-store-answers-draft-after-section-1) section 9, for a developer who hosts the server, and the required-reason APIs of the splat solve) |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
@@ -157,8 +168,9 @@ From [mobile/README.md](../../mobile/README.md#not-done):
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
   default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device, and
   nothing reads the stored depth yet (`FrameObservation.depthUrl`).
-- The session token is in the WebView's `localStorage`; it should move to the Keychain before a
-  store build.
+- The Keychain store of the session (`ScanKeychainPlugin.swift`) has not been built by Xcode, nor run on a device or
+  the Simulator: a sign-in there, an update from a build that kept the token in `localStorage`, and a backup restored
+  to another iPhone, which should ask for sign-in again, are still to be tried (Checklist D, rows S1 to S3).
 - The notices file is generated once for both shells, so on iOS it still carries the Android-only
   ARCore sentence.
 - `PrivacyInfo.xcprivacy` is a draft: its collected data types assume the developer hosts the

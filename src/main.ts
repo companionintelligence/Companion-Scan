@@ -101,7 +101,8 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
-import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionToken, withSessionToken } from './shared/api-base.ts'
+import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
@@ -2895,8 +2896,8 @@ function setAutosaveStatus(text: string): void {
 function revealDownloadLink(uploadedFilename: string): void {
   const link = document.getElementById('export-download-link') as HTMLAnchorElement | null
   if (!link) return
-  // A shell cannot send the session header on a link, so its token rides in the URL there.
-  link.href = withSessionToken(apiUrl(`/scans/${encodeURIComponent(uploadedFilename)}`), shellSessionToken())
+  // A link sends no header, so in a shell it carries a URL token for this scan, never the session (src/shared/url-token.ts).
+  link.href = signedHref(`/scans/${encodeURIComponent(uploadedFilename)}`, '')
   // Hint the save-as name; same-origin, so the browser honours it.
   link.download = uploadedFilename
   link.style.display = 'inline-block'

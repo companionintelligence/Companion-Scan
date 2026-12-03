@@ -128,6 +128,7 @@ test('a sign-in opens the server in the browser, and its return trades the code 
     assert.equal(opened.searchParams.get('shell'), '1')
     const challenge = opened.searchParams.get('challenge')!
 
+    // This return carries no state, as from a server older than the state: the code is tried, and the server takes it.
     assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}`), true)
     const exchange = shell.requests[0]!
     assert.equal(exchange.url.endsWith('/authenticate/shell/exchange'), true)
@@ -145,13 +146,161 @@ test('a sign-in opens the server in the browser, and its return trades the code 
   }
 })
 
-test('an exchange the server refuses is a failed sign-in, and the pending sign-in is dropped', async () => {
+/** The state the app sent with the sign-in it opened: the server hands it back beside the code. */
+function sentState(opened: string): string {
+  return new URL(opened, 'https://unused.invalid').searchParams.get('state') ?? ''
+}
+
+test("an exchange the server refuses, for this sign-in's own return, is a failed sign-in, and the pending sign-in is dropped", async () => {
   const shell = installShell(() => Response.json({ error: 'Sign-in expired. Start again.' }, { status: 400 }))
   try {
     await beginShellSignIn()
-    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}`), false)
-    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}`), null, 'nothing is pending any more')
+    const state = sentState(shell.opened[0]!)
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), false)
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${'B'.repeat(43)}&state=${state}`), null, 'nothing is pending any more')
     assert.equal(shell.storage.has(TOKEN_KEY), false)
+  } finally {
+    shell.restore()
+  }
+})
+
+// ── The app's own state (A-11): a link to the app's scheme that any page can open does not end the sign-in ──────
+
+test('a sign-in sends a random state of its own beside the challenge, and keeps it with the verifier', async () => {
+  const shell = installShell(() => new Response('{}', { status: 200 }))
+  try {
+    await beginShellSignIn()
+    await beginShellSignIn()
+    const [first, second] = shell.opened.map(sentState)
+    assert.match(first!, /^[A-Za-z0-9_-]{43}$/, 'the shape the server accepts')
+    assert.notEqual(first, second, 'a new one for every sign-in')
+    const pending = JSON.parse(shell.storage.get(PENDING_KEY) ?? '{}') as { state?: string }
+    assert.equal(pending.state, second)
+    assert.equal(shellSignInPath('C'.repeat(43), 'phone', second), `/authenticate/oidc?shell=1&challenge=${'C'.repeat(43)}&state=${second}`)
+  } finally {
+    shell.restore()
+  }
+})
+
+test("a return with this sign-in's state finishes it, and closes the browser sheet", async () => {
+  const shell = installShell(singleUseExchange())
+  try {
+    await beginShellSignIn()
+    const state = sentState(shell.opened[0]!)
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), true)
+    assert.equal(shell.storage.get(TOKEN_KEY), 'token-for-A')
+    assert.equal(shell.storage.has(PENDING_KEY), false, 'the verifier is used up')
+    assert.equal(shell.closed(), 1)
+  } finally {
+    shell.restore()
+  }
+})
+
+test('a forged return with another state is ignored: nothing is sent, the verifier stays, and the real return still finishes', async () => {
+  const shell = installShell(singleUseExchange())
+  try {
+    await beginShellSignIn()
+    const state = sentState(shell.opened[0]!)
+    const pending = shell.storage.get(PENDING_KEY)
+    for (const forged of [`${'S'.repeat(43)}`, '', `${state}x`]) {
+      assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${'F'.repeat(43)}&state=${forged}`), null, forged)
+    }
+    assert.equal(shell.requests.length, 0, 'no code was exchanged, so the verifier never left the app')
+    assert.equal(shell.storage.get(PENDING_KEY), pending, 'the sign-in in progress keeps its verifier')
+    assert.equal(shell.closed(), 0, 'and its browser sheet')
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), true, "the server's return still finishes it")
+  } finally {
+    shell.restore()
+  }
+})
+
+test('a forged return with no state is tried, refused, and ignored: the verifier stays until the server accepts a code', async () => {
+  // The server's exchange: only the code it issued to this sign-in trades. A code it does not hold is refused with a 400,
+  // or with a 429 once the budget for such codes is spent, which a stranger can do behind a reverse proxy
+  // (server/portal_auth.ts). A code it holds is never charged to that budget.
+  const shell = installShell((url, body) => {
+    if (!url.endsWith('/authenticate/shell/exchange')) throw new Error(`unexpected request to ${url}`)
+    if (body?.['code'] === CODE) return Response.json({ token: 'session-token' })
+    return body?.['code'] === 'G'.repeat(43)
+      ? Response.json({ error: 'Too many sign-in attempts. Wait a minute and start again.' }, { status: 429 })
+      : Response.json({ error: 'Sign-in expired. Start again.' }, { status: 400 })
+  })
+  try {
+    await beginShellSignIn()
+    const state = sentState(shell.opened[0]!)
+    const pending = shell.storage.get(PENDING_KEY)
+    for (const forged of ['F', 'G']) {
+      assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${forged.repeat(43)}`), null, `a code the server never issued (${forged})`)
+    }
+    assert.equal(shell.requests.length, 2, 'both were tried')
+    assert.equal(shell.storage.get(PENDING_KEY), pending, 'the sign-in in progress keeps its verifier')
+    assert.equal(shell.closed(), 0, 'and its browser sheet')
+    assert.equal(shell.storage.has(TOKEN_KEY), false)
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), true, "the server's return still finishes it")
+    assert.equal(shell.storage.get(TOKEN_KEY), 'session-token')
+  } finally {
+    shell.restore()
+  }
+})
+
+test('a return with no state whose exchange gets no answer is a failed sign-in: the sheet closes, and the verifier stays for the real return', async () => {
+  // What a server from before the state sends, on a bad connection: the fetch throws, or the server answers 5xx.
+  let answer: 'unreachable' | 503 | 'ok' = 'unreachable'
+  const shell = installShell((url) => {
+    if (!url.endsWith('/authenticate/shell/exchange')) throw new Error(`unexpected request to ${url}`)
+    if (answer === 'unreachable') throw new TypeError('Load failed')
+    if (answer !== 'ok') return Response.json({ error: 'Try again later.' }, { status: answer })
+    return Response.json({ token: 'session-token' })
+  })
+  try {
+    await beginShellSignIn()
+    const state = sentState(shell.opened[0]!)
+    const pending = shell.storage.get(PENDING_KEY)
+    for (const [letter, failure] of [['B', 'unreachable'], ['C', 503]] as const) {
+      answer = failure
+      assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${letter.repeat(43)}`), false, `${failure}: the sign-in failed, and the app says so`)
+      assert.equal(shell.storage.get(PENDING_KEY), pending, `${failure}: the verifier stays`)
+    }
+    assert.equal(shell.closed(), 2, 'the browser sheet is closed each time, as it was before the state')
+    assert.equal(shell.storage.has(TOKEN_KEY), false)
+    answer = 'ok'
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), true, "the server's return still finishes it")
+    assert.equal(shell.storage.get(TOKEN_KEY), 'session-token')
+  } finally {
+    shell.restore()
+  }
+})
+
+test('the app hears of the failure: a return with no state whose exchange fetch throws reaches onFinished as false', async () => {
+  const shell = installShell(() => { throw new TypeError('Load failed') })
+  const listeners: Array<(event: { url: string }) => void> = []
+  const capacitor = (globalThis as { Capacitor?: { Plugins: Record<string, unknown> } }).Capacitor!
+  capacitor.Plugins['App'] = {
+    addListener: async (_event: 'appUrlOpen', listener: (event: { url: string }) => void) => { listeners.push(listener) },
+    getLaunchUrl: async () => undefined,
+  }
+  try {
+    await beginShellSignIn()
+    const results: boolean[] = []
+    await initShellSignIn((signedIn) => { results.push(signedIn) })
+    assert.equal(listeners.length, 1)
+    listeners[0]!({ url: `${SHELL_RETURN_PREFIX}?code=${CODE}` })
+    await new Promise((settle) => setTimeout(settle, 20))
+    assert.deepEqual(results, [false], 'so the status row says the sign-in failed')
+    assert.equal(shell.closed(), 1, 'and the sheet is not left open')
+  } finally {
+    shell.restore()
+  }
+})
+
+test('a sign-in saved by a build from before the state finishes with the return a server sends without one', async () => {
+  const shell = installShell(() => Response.json({ token: 'session-token' }))
+  try {
+    shell.storage.set(PENDING_KEY, JSON.stringify({ verifier: 'v'.repeat(43), startedAt: Date.now() }))
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${'B'.repeat(43)}&state=${'S'.repeat(43)}`), null, 'it sent no state, so a return with one is not its own')
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}`), true)
+    assert.equal(shell.storage.has(PENDING_KEY), false)
+    assert.equal(shell.storage.get(TOKEN_KEY), 'session-token')
   } finally {
     shell.restore()
   }
@@ -341,6 +490,21 @@ test('desktop: a sign-in opens the default browser, and its return trades the co
     const exchange = shell.requests[0]!
     assert.equal(exchange.url, 'https://scan.example.ts.net/authenticate/shell/exchange')
     assert.equal(await s256(exchange.body?.['verifier'] as string), challenge)
+    assert.equal(shell.storage.get(TOKEN_KEY), 'desktop-token')
+  } finally {
+    shell.restore()
+  }
+})
+
+test("desktop: a return with another state is ignored, and the one with this sign-in's state finishes it", async () => {
+  const shell = installDesktop(exchangeOk)
+  try {
+    await beginShellSignIn()
+    const state = sentState(shell.opened[0]!)
+    assert.match(state, /^[A-Za-z0-9_-]{43}$/)
+    assert.equal(await finishShellSignIn(`${DESKTOP_RETURN_PREFIX}?code=${'F'.repeat(43)}&state=${'S'.repeat(43)}`), null)
+    assert.equal(shell.requests.length, 0)
+    assert.equal(await finishShellSignIn(`${DESKTOP_RETURN_PREFIX}?code=${CODE}&state=${state}`), true)
     assert.equal(shell.storage.get(TOKEN_KEY), 'desktop-token')
   } finally {
     shell.restore()
