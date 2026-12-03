@@ -62,10 +62,15 @@ if (HOSTNAME_SOURCE === 'default') {
   )
 }
 
-// The API server the proxy forwards to: 127.0.0.1, where it listens unless LISTEN_HOST says otherwise
-// (server/listen_host.ts). Overridable so test harnesses can point one Vite instance at an isolated
-// server (e.g. API_TARGET=http://127.0.0.1:8100), and for a server that LISTEN_HOST put on one other address.
-const API_TARGET = process.env.API_TARGET ?? 'http://127.0.0.1:8000'
+// The API server the proxy forwards to. It listens on 127.0.0.1 unless LISTEN_HOST says otherwise
+// (server/listen_host.ts), and the name localhost reaches it there: Node tries each address the name resolves to. The
+// name, not the address, because the proxy sends the target's host as the Host header (changeOrigin), and with
+// APP_BASE_URL unset the API builds its sign-in addresses from that header (resolveBaseUrl, server/portal_auth.ts): a
+// sign-in started at https://localhost:5173 on this machine then comes back to localhost, whose cookies the browser
+// holds. Overridable so test harnesses can point one Vite instance at an isolated server (e.g.
+// API_TARGET=http://localhost:8100), and for a server that LISTEN_HOST put on one other address.
+// tests/unit/server/listen_host.test.ts holds the default.
+const API_TARGET = process.env.API_TARGET ?? 'http://localhost:8000'
 const WS_TARGET = API_TARGET.replace(/^http/, 'ws')
 
 // The HTTPS cert phones get: of the pairs `tailscale cert` left for HOSTNAME, the newest one fit to serve.

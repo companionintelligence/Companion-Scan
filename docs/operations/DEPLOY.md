@@ -94,11 +94,11 @@ a 4D service whose `FDANYONE_CALLBACK_BASE` is `http://<box>:8000`, or `API_URL=
 from a laptop (`device:preflight`, `test:house`). Point it at `https://<box>.ts.net:5173`, or set
 `LISTEN_HOST`: `0.0.0.0` for every interface, or the box's Tailscale address (`tailscale ip -4`) for
 the tailnet without the LAN. With one address, set `API_TARGET=http://<that address>:8000` in the
-env file too, because `cscan-web` looks for the API on `127.0.0.1` (and its start waits up to a
-minute for `http://127.0.0.1:$PORT/health` before going on without it). A value that is not an IP
-address stops the server at start. The Docker image sets `LISTEN_HOST=0.0.0.0`, since its published
-port is the way in. Tests: `tests/unit/server/listen_host.test.ts`,
-`tests/unit/server/listen_host_server.test.ts`.
+env file too, because `cscan-web` looks for the API at `localhost`, which is `127.0.0.1` or `::1`
+(and its start waits up to a minute for `http://127.0.0.1:$PORT/health` before going on without
+it). A value that is not an IP address stops the server at start. The Docker image sets
+`LISTEN_HOST=0.0.0.0`, since its published port is the way in. Tests:
+`tests/unit/server/listen_host.test.ts`, `tests/unit/server/listen_host_server.test.ts`.
 
 **Sign-in is what protects the scans.** The loopback default closes port 8000 and nothing else.
 `cscan-web` listens on every interface and forwards the scan, Place, session and job routes, so with

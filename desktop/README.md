@@ -49,7 +49,7 @@ app never loads the 8th Wall engine, and its bundle leaves it out.
 - `npm run dev` serves the app from `vite.http.config.ts` on port 5199, because the
   main Vite config serves HTTPS with a certificate the webview does not trust. It starts
   Vite only (`beforeDevCommand` in `src-tauri/tauri.conf.json`), which proxies the Scan
-  server's routes to `API_TARGET`, `http://127.0.0.1:8000` unless set. The dev window's origin
+  server's routes to `API_TARGET`, `http://localhost:8000` unless set. The dev window's origin
   is `http://localhost:5199` (`devUrl`), and a Scan server admits a localhost origin only when it
   runs with `ALLOW_DEV_ORIGINS=1` (`server/origin.ts`). Without the flag it answers the editor's
   `/events` and `/rtc-signal` WebSockets with 403 and logs
