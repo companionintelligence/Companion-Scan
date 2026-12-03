@@ -142,10 +142,11 @@ beforeEach(() => {
 });
 
 /**
- * A two-station run whose park prompt is answered with Continue as soon as it appears, as the Gimbal page's button, a
- * CLI run with --yes or a curl would. With `stopDuringTheParkWrite`, a grid-stop is sent while the park's first stop
- * write is held, and the write is released once the stop has been answered. Without it, the stop is sent once the run
- * is parked, and nothing advances. Returns the frames written after the stop was answered, for the first case.
+ * A two-station run and one grid-stop. With `stopDuringTheParkWrite`, the stop is sent while the park's first stop
+ * write is held, the write is released once the stop has been answered, and a park prompt, if one still appears, is
+ * answered with Continue at once, as the Gimbal page's button, a CLI run with --yes or a curl would. Without it, the
+ * stop is sent once the run is parked, and nothing advances. `afterTheStop` is what was written after the stop was
+ * answered, in the first case.
  */
 async function twoStationRun({ stopDuringTheParkWrite }) {
   const phases = [];
