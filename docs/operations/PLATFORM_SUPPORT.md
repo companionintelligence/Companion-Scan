@@ -26,9 +26,9 @@ where it looked would have cost the same hours in a nicer format.
 
 ## What was measured, and where
 
-The **VERIFIED** rows below all come from one host, probed on 2026-08-30, when the server and
-this report still ran on Deno. Since wave 18 the report runs on Node and its first line names the
-Node version (`node 26.13.1`) where this one names Deno's:
+The **VERIFIED** rows below for Linux x86_64 all come from one host, probed on 2026-08-30, when
+the server and this report still ran on Deno. Since wave 18 the report runs on Node and its first
+line names the Node version (`node 26.13.1`) where this one names Deno's:
 
 > Ubuntu 26.04.1 LTS, Linux 7.0.0-30-generic x86_64, Deno 2.9.5,
 > NVIDIA GeForce RTX 4080 Laptop GPU, driver 610.57.04, 12282 MiB.
@@ -63,17 +63,46 @@ per-interpreter fact, not a per-machine one, and `server/lingbot-map/lingbot_map
 defaults to the bare `python3`. Any table that reported "torch: yes" for this host would be
 lying about the process that actually needs it.
 
+The ones for macOS (Apple Silicon) come from one Mac on 2026-12-02, running the server from `main`
+at `b0771b4` with `npm start`:
+
+> macOS 27.2.1 (Darwin 27.2.0), Apple M2 Max, 96 GiB, Node 26.13.1.
+
+- Vite 8.1.6 served the app over HTTPS with the Mac's Tailscale certificate, at
+  `https://<host>.ts.net:5173`, and proxied the API on `:8000`.
+- Detection ran with `INFERENCE_MODE=ollama` on a local Ollama with `gemma4:e4b`. A cold
+  `POST /infer` took 12.5 s and gave its boxes as fractions of the image.
+- `npm run device:preflight`: 17 pass, 2 warn (no app shell bundle built yet, no Android APK),
+  0 fail.
+- `npm run test:server`: 3,254 tests, 3,240 pass, 0 fail, 14 skipped (the opt-in ones:
+  `COLMAP_E2E`, `BRUSH_E2E`, the WMM grid and the real-capture fixtures), in 6 min 41 s.
+- `npm run smoke:pipeline` stopped on an import of `pipeline.ts` from where it lived before it
+  moved to `server/`, and passed with that import corrected, as `scripts/smoke-pipeline.mjs` has
+  it now.
+- A script outside this repository made the calls the Unity iPhone app (companion-unity) makes
+  for one scan, through the HTTPS proxy, with sign-in off: `GET /health`,
+  `GET /authenticate/status`, `POST /sessions`, a keyframe with the iPhone's meta,
+  `POST /upload-scan`, finalize, `POST /infer`, the keyframe fetch, and withdrawal
+  (`DELETE /scans/:filename`, then `DELETE /sessions/:id`). Each got the answer the app expects.
+  Only that happy path ran: `GET /sessions` and `POST /detect` (the detection service on `:8010`)
+  were not called, the sign-in routes were not called with sign-in off, and no edge case was
+  tried (a slow or refused delete, a retried upload, a missing keyframe index).
+- `GET /capabilities` found ffmpeg and ffprobe 9.0.2, COLMAP 4.1.1 (Homebrew), python3 3.14.7 and
+  node on `PATH`, and the splat-transform CLI in `node_modules`. No job ran through them. COLMAP
+  4.1.1, run by hand, refused an option every COLMAP stage passes (the COLMAP row below). Brush,
+  the SplatKit solver and the other GPU tools were not installed.
+
 ## Operating systems
 
 | | Linux x86_64 | macOS (Apple Silicon) | macOS (Intel) | Windows |
 | --- | --- | --- | --- | --- |
-| API server (Node) + Vite frontend | **VERIFIED** | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Tool resolution (`server/capabilities.ts`) | **VERIFIED** | UNVERIFIED | UNVERIFIED | UNVERIFIED — both branches unit-tested, never run on Windows |
+| API server (Node) + Vite frontend | **VERIFIED** | **VERIFIED** on one M2 Max, 2026-12-02 (above): HTTPS through Vite, detection on Ollama, the unit suite, and the Unity iPhone app's calls for one scan, on the happy path | UNVERIFIED | UNVERIFIED |
+| Tool resolution (`server/capabilities.ts`) | **VERIFIED** | **VERIFIED** for the tools it found, 2026-12-02 (above): all on `PATH` but the bundled splat-transform CLI. The home-directory fallbacks are untested on a Mac | UNVERIFIED | UNVERIFIED — both branches unit-tested, never run on Windows |
 | ffmpeg / ffprobe ingest | **VERIFIED** (7.0.2) | UNVERIFIED (`brew install ffmpeg` lands on PATH) | UNVERIFIED | UNVERIFIED |
-| COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | UNVERIFIED (`brew install colmap`) | UNVERIFIED | UNVERIFIED |
+| COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | **Known not to work with Homebrew's COLMAP.** `brew install colmap` installs 4.x, and on 2026-12-02 its 4.1.1 refused `--SiftExtraction.max_image_size`, which every COLMAP stage passes to `feature_extractor` (`featureExtractorArgs` in `server/colmap/colmap_poses.ts`; `tests/unit/server/splat_train_colmap_args.test.ts`). The stages need 3.13 ([COLMAP_SETUP.md](COLMAP_SETUP.md)), which is UNVERIFIED on a Mac | UNVERIFIED | UNVERIFIED |
 | Brush splat training | **VERIFIED** — one session, from a synthetic walkthrough video, trained end to end on 2026-08-30 (15k iterations, 37.5 MB `.ply`, 166 s; ADR 0007), and the probe found and version-stamped it | UNVERIFIED (needs Metal) | UNVERIFIED | UNVERIFIED |
 | Spirula splat training | **VERIFIED** (binary + version only) | **Known not to work** — releases are `ubuntu-vulkan-x86_64` | Known not to work | UNVERIFIED |
-| Panoptic / splat-detect / LingBot-Map workers | **VERIFIED** (panoptic venv only) | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Panoptic / splat-detect / LingBot-Map workers | **VERIFIED** (panoptic venv only) | Panoptic and LingBot-Map UNVERIFIED. splat-detect **known not to work** as set up here: [its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA | As on Apple Silicon | UNVERIFIED |
 
 "VERIFIED (binary + version only)" means the probe found and version-stamped the tool on this
 box. It does **not** mean a capture was pushed through it. Brush is the one trainer that was:
@@ -132,7 +161,8 @@ device on a single-GPU AMD box. On a multi-GPU AMD box, set it to choose the car
 
 ### Apple Silicon
 
-No Apple hardware was available, so everything in this section is UNVERIFIED by reading:
+The 2026-12-02 run on an M2 Max ([above](#what-was-measured-and-where)) checked the server, not
+what this section describes, so everything in it is still UNVERIFIED by reading:
 
 - The report detects Apple Silicon from `platform === 'darwin' && arch === 'aarch64'`, read from
   `process.platform` and `process.arch` (Node's `arm64` is reported as `aarch64`, `hostArch` in
@@ -195,6 +225,8 @@ server — it resolves ffmpeg from the `PATH` it started with, not the one in yo
 | --- | --- |
 | Brush or Spirula on a CPU-only host | Both need a Vulkan (or Metal) device. |
 | Spirula on macOS | Releases are `ubuntu-vulkan-x86_64`; no macOS build is referenced in this repo. |
+| The COLMAP stages with COLMAP 4.x (`brew install colmap`, or an unpinned conda-forge install) | 4.x dropped `--SiftExtraction.max_image_size`, which every COLMAP stage passes to `feature_extractor` (`featureExtractorArgs` in `server/colmap/colmap_poses.ts`; `tests/unit/server/splat_train_colmap_args.test.ts`). Homebrew's 4.1.1 refused it on a Mac on 2026-12-02. Install 3.13 ([COLMAP_SETUP.md](COLMAP_SETUP.md)). |
+| splat-detect on macOS | [Its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA. |
 | 4D person capture on this fleet | `person-4d-reconstruct` needs ~44 GiB on one CUDA device. It delegates off-box by design and reports `skipped` with a hint when unconfigured — ADR 0006, `docs/pipelines/4d-person.md`. |
 | ffprobe missing while ffmpeg is present | `scripts/ingest-video.mjs` guards on ffmpeg and then calls ffprobe, so a single-binary install passes the guard and fails after it. The report gives them separate rows for this reason. |
 

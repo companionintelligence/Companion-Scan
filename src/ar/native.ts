@@ -350,6 +350,13 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
    * session, iOS once ARKit has answered getCurrentWorldMap, which it always does, and the map is written.
    */
   private stopping: Promise<void> | null = null
+  /**
+   * Whether the native events are read: set as the listeners are added, and cleared at once when a teardown begins, before
+   * the plugin is asked to stop. The listeners stay until the plugin has answered (teardownNative says why), and an event
+   * that reaches them meanwhile, sent before the plugin stopped or still on its way over the bridge, is of a session that is
+   * ending, and is dropped.
+   */
+  private sessionEvents = false
   private nativeRunning = false
   /** Whether the running native session was started with depth: asked for, and reported by the device. */
   private depthRunning = false
@@ -488,6 +495,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const plugin = this.plugin
     if (!plugin) throw new Error('the ScanAR plugin is not available in this build')
     // Listen before starting, so the first pose cannot be lost in between.
+    this.sessionEvents = true
     this.handles = await Promise.all([
       plugin.addListener('pose', (e) => this.onPose(e)),
       plugin.addListener('points', (e) => this.onPoints(e)),
@@ -553,7 +561,15 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     stopping.then(settled, settled)
   }
 
+  /**
+   * Asks the plugin to stop first, and removes the listeners only once it has answered, when it sends no more events. The iOS
+   * plugin's listener list is changed on Capacitor's bridge queue while the plugin walks it on the main queue to send an event,
+   * with no lock between the two (CAPPlugin.m), so a removal while events still flow can fail natively. And the plugin is asked
+   * before anything here waits: a page that is going away, whose pagehide teardown calls stop() (src/capture/scan-teardown.ts),
+   * may run nothing after that.
+   */
   private async teardownNative(): Promise<void> {
+    this.sessionEvents = false
     if (this.verdictTimer !== null) {
       clearTimeout(this.verdictTimer)
       this.verdictTimer = null
@@ -564,8 +580,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     }
     const handles = this.handles
     this.handles = []
-    await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)))
     if (this.nativeRunning && this.plugin) await this.plugin.stop().catch(() => undefined)
+    await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)))
     this.nativeRunning = false
     this.depthRunning = false
     this.keyframeJpeg = false
@@ -603,7 +619,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   // ── Native events ─────────────────────────────────────────────────────────
 
   private onPose(event: NativePoseEvent): void {
-    if (!this.nativeRunning) return
+    if (!this.sessionEvents || !this.nativeRunning) return
     if (!isMatrix16(event.transform)) {
       console.warn('[native-ar] dropped a pose event with a malformed transform')
       return
@@ -690,7 +706,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   }
 
   private onPoints(event: NativePointsEvent): void {
-    if (!this.nativeRunning || !Array.isArray(event.points)) return
+    if (!this.sessionEvents || !this.nativeRunning || !Array.isArray(event.points)) return
     for (let i = 0; i + 2 < event.points.length; i += 3) {
       if (this.pendingPoints.length >= POINT_BUFFER_LIMIT) break
       const p = { x: event.points[i], y: event.points[i + 1], z: event.points[i + 2] }
@@ -700,18 +716,19 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
 
   /** A `planes` event, recorded in the epoch of the frame it was read in. */
   private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
-    if (!this.nativeRunning || this.nativeScene !== scene) return
+    if (!this.sessionEvents || !this.nativeRunning || this.nativeScene !== scene) return
     scene.onPlanes(event, this.epochAt(frameClockMs(event?.timestamp)))
   }
 
   private onHits(event: NativeHitsEvent): void {
-    if (!this.nativeRunning) return
+    if (!this.sessionEvents || !this.nativeRunning) return
     const { cols, rows, samples } = event
     if (!(cols > 0 && rows > 0) || !Array.isArray(samples) || samples.length !== cols * rows) return
     this.hitGrid = { cols, rows, samples }
   }
 
   private onTracking(state: string): void {
+    if (!this.sessionEvents) return
     const status = trackingStatusFromNative(state)
     this.tracking = status
     this.logTracking(status, trackingReasonFromNative(state))
@@ -750,6 +767,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
    * first-pose timeout. After the first pose it is only logged: the session was running.
    */
   private onNativeError(message: string): void {
+    if (!this.sessionEvents) return
     console.warn('[native-ar]', message)
     if (this.firstPoseAt !== null || this.cameraError !== null || this.delegate) return
     this.cameraError = message

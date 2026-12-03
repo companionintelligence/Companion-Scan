@@ -115,6 +115,8 @@ cd ~/brush && cargo build --release -p brush-cli      # 4m28s on an RTX 4080 lap
 curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj bin/micromamba
 export MAMBA_ROOT_PREFIX=$HOME/.local/micromamba
 ./bin/micromamba create -y -n colmap -c conda-forge colmap   # got COLMAP 3.13.0 with CUDA
+# Unpinned, that line can get 4.x, which the COLMAP stages cannot use. Pin "colmap=3.13"
+# (docs/operations/COLMAP_SETUP.md).
 ```
 
 The resulting paths, which is what `BRUSH_BIN` / `COLMAP_BIN` want:

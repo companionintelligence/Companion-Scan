@@ -44,7 +44,7 @@ the per-job-type table behind them are in `src/shared/capture-suggestions.ts`.
          "command": "node",
          "args": ["/path/to/Companion-Scan/subsystems/scan-assist/server/mcp-server.mjs"],
          "env": {
-           "SCAN_ASSIST_URL": "https://scan.example.ts.net:8000",
+           "SCAN_ASSIST_URL": "https://scan.example.ts.net:5173",
            "SCAN_ASSIST_PROJECT_ID": "proj-1700000000000",
            "SCAN_ASSIST_TOKEN": "${SCAN_ASSIST_TOKEN}"
          }
@@ -58,7 +58,7 @@ the per-job-type table behind them are in `src/shared/capture-suggestions.ts`.
 | Variable | Read by | Meaning |
 | --- | --- | --- |
 | `SCAN_ASSIST` | Scan server | `1` mounts the assist reads. Anything else leaves them off. |
-| `SCAN_ASSIST_URL` | MCP server | The Scan server's address. The token travels to it in a header, so use HTTPS, loopback or your tailnet. |
+| `SCAN_ASSIST_URL` | MCP server | The Scan server's address. The token travels to it in a header, so use HTTPS, loopback or your tailnet. From another machine that is the HTTPS page address (port 5173), which forwards `/worlds`: the API's own port, 8000, answers its own machine only unless the Scan server sets `LISTEN_HOST` (`tests/unit/server/listen_host_server.test.ts`). |
 | `SCAN_ASSIST_PROJECT_ID` | MCP server | The one Place to read. |
 | `SCAN_ASSIST_TOKEN` | MCP server | That Place's viewer member token. |
 

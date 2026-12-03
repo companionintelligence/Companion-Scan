@@ -48,6 +48,12 @@ Do this **before** walking into the house. All from the laptop; the server box s
    All green. This confirms the server is healthy, the engine is ready, the world
    has scanner+editor members, the `splat-train`/`lingbot-map-reconstruct`/
    `splat-detect` job types are live, and `/ingest-video` is wired.
+
+   The server's port 8000 answers the laptop only when the box sets `LISTEN_HOST`
+   (`0.0.0.0`, or its Tailscale address; `.env.example`): by default the API listens
+   on `127.0.0.1` (`tests/unit/server/listen_host_server.test.ts`). Without it, use the
+   HTTPS page port, which forwards every route this test calls:
+   `API_URL=https://<server-host>.<tailnet>.ts.net:5173`.
 2. **Links:**
    ```sh
    npm run links:house
@@ -96,6 +102,7 @@ Upload either way:
 - **Scanner:** the **Upload video** control → `POST /ingest-video`.
 - **curl (from the laptop):**
   ```sh
+  # Port 8000 needs LISTEN_HOST on the box (Phase 0); https://<server-host>.<tailnet>.ts.net:5173 works without it.
   curl -X POST http://<server-host>.<tailnet>.ts.net:8000/ingest-video \
     -F video=@floor1.mp4 -F name='Downstairs (video)' -F fps=2
   # → 202 { sessionId, scanId, jobId, frameCount }

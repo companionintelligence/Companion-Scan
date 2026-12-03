@@ -1,15 +1,16 @@
 /**
  * What a native release depends on in the repository: one version across the desktop and Android
  * apps (scripts/native/check-versions.mjs), and an Android release build that is signed only from
- * the environment or the git-ignored keystore.properties, and is never debuggable.
+ * the environment or the git-ignored keystore.properties, and is never debuggable. Also the test
+ * steps of the workflows, Server CI's pipeline smoke test among them.
  *
  * Run: npm run test:native-release
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { androidVersionCode, appVersions, iosBuildNumber, versionProblems } from '../../../scripts/native/check-versions.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -258,4 +259,25 @@ test("the Android and Quest workflows check each release build's dependency lock
     'the Quest step runs once the SDK packages its Gradle build needs are in')
   assert.doesNotMatch(stepNamed(quest, 'Check the release dependency lock against Gradle'), /Native Release/,
     'no workflow builds the Quest release APK, so the message does not say one does')
+})
+
+// Nothing ran the pipeline smoke test (`npm run smoke:pipeline`, scripts/smoke-pipeline.mjs) until Server CI did, so it went on
+// importing ../pipeline.ts for as long as that module had been in server/, and nobody saw. Server CI runs only when started by
+// hand, so this test, which `npm run verify` runs, keeps the step in the workflow and the script's own imports where they resolve.
+test('Server CI runs the pipeline smoke test after the server suite, and every file the smoke test imports by path exists', () => {
+  const job = workflowJobs(read('.github/workflows/server-ci.yml').replace(/\r\n/g, '\n'))['server-test']
+  assert.ok(job, 'Server CI has its server-test job')
+  const suite = job.indexOf('\n        run: npm run test:server\n')
+  const smoke = job.indexOf('\n      - name: Pipeline smoke test\n        run: npm run smoke:pipeline\n')
+  assert.ok(suite > 0, 'the job runs the server suite')
+  assert.ok(smoke > suite, 'and the pipeline smoke test after it')
+  assert.doesNotMatch(stepNamed(job, 'Pipeline smoke test'), /continue-on-error|\n {8}if:/, 'whose failure fails the job')
+
+  assert.equal(JSON.parse(read('package.json')).scripts['smoke:pipeline'], 'node scripts/smoke-pipeline.mjs')
+  const script = join(ROOT, 'scripts/smoke-pipeline.mjs')
+  const imports = [...readFileSync(script, 'utf8').matchAll(/\b(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)].map((m) => m[1]!)
+  for (const specifier of imports) {
+    assert.ok(existsSync(fileURLToPath(new URL(specifier, pathToFileURL(script)))), `scripts/smoke-pipeline.mjs imports ${specifier}, which is not there`)
+  }
+  assert.ok(imports.length > 0, 'the imports were read: the smoke test imports the pipeline by path')
 })

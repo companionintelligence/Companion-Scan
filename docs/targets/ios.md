@@ -24,9 +24,11 @@ is [mobile/README.md](../../mobile/README.md).
 - **Capture for reconstruction** ([mobile/README.md](../../mobile/README.md#keyframes-on-ios)).
   Exposure and white balance lock a second after tracking turns normal, with the shutter near
   1/250 s. Keyframes are encoded once at the upload size and carry the lens, exposure and blur; a
-  frame blurred past 3 px waits for a sharper one, for at most 4 tries or 1.5 s; and a session's
-  first 300 keyframes are 0.15 m or 10° apart. The lock and the blur estimate follow Splatelier's
-  approach (Apache-2.0), reimplemented. Compiled; not run on a device.
+  frame blurred past 4.5 px of its 1920 px JPEG (3 px at the 1280 px web keyframe size, scaled; web
+  frames carry no blur estimate and are never held back) waits for a sharper one, for at most 4
+  tries or 1.5 s (`tests/unit/node/wp-ios-capture.test.ts`); and a session's first 300 keyframes
+  are 0.15 m or 10° apart. The lock and the blur estimate follow Splatelier's approach
+  (Apache-2.0), reimplemented. Compiled; not run on a device.
 - **World maps** (ADR 0010). `saveWorldMap({ name })` keeps an ARKit world map on the phone, under
   the Place's slug from `?world=`, and `start({ worldMap })` relocalizes into it. A named session
   autosaves every minute, when the app goes to the background, when ARKit is interrupted, and on
@@ -90,7 +92,7 @@ is [mobile/README.md](../../mobile/README.md).
 | Xcode project | `mobile/ios/App/App.xcodeproj`, with the local Swift packages `mobile/ios/App/CapApp-SPM` and `mobile/ios/SplatKit` |
 | Bridge and plugin | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift` |
 | Entitlements | `mobile/ios/App/App/App.entitlements` (increased memory limit, for the splat solve) |
-| Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted, no collected data types; the required-reason APIs of the splat solve) |
+| Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted: the collected data types of [PRIVACY.md](../operations/PRIVACY.md#9-store-answers-draft-after-section-1) section 9, for a developer who hosts the server, and the required-reason APIs of the splat solve) |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
 | Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. `src/ui/queue-notice.ts` words its notices. Not run on a device |
 | Not used | `ArSessionPlugin.swift` is in the tree, unregistered, and not in the Xcode target ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#ar-in-the-shells)) |
@@ -119,16 +121,20 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
    beats the build's.
 2. Tap Walk the room: the location prompt comes as the Place picker opens, not at launch (in the
    app WebKit names the page "localhost" in it). Pick or create a Place, and confirm. The camera
-   and motion prompts should follow.
+   prompt should follow. No motion prompt comes: Capacitor's web view grants the page device
+   orientation and motion without asking (`WebViewDelegationHandler.swift` in `@capacitor/ios`
+   8.6.0), and no native code uses Core Motion, so the motion string in `Info.plist` is never
+   shown (`tests/unit/node/mobile_shell_config.test.ts`). Not yet seen on a device.
 3. To drive the plugin, turn on Web Inspector on the phone (Settings, Safari, Advanced) and use
    the console from Safari's Develop menu on the Mac.
 
 ## Test
 
 - [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) in
-  DEVICE_TESTING.md, rows 1 to 13: the camera fit, tracking, a wall hit test, backgrounding, world
-  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder and the blur gate. Use
-  an iPhone with LiDAR for the depth rows and one without for the rest.
+  DEVICE_TESTING.md, rows 1 to 14: the camera fit, tracking, a wall hit test, backgrounding, world
+  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder, the blur gate, and
+  leaving a scan without End scan (row 14: the camera goes off, and the geo view and the splat
+  capture open). Use an iPhone with LiDAR for the depth rows and one without for the rest.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
@@ -155,6 +161,7 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   store build.
 - The notices file is generated once for both shells, so on iOS it still carries the Android-only
   ARCore sentence.
-- `PrivacyInfo.xcprivacy` is a draft: the privacy policy and the App Privacy answers are open.
+- `PrivacyInfo.xcprivacy` is a draft: its collected data types assume the developer hosts the
+  server, which the owner has not decided (PRIVACY.md section 1), and the privacy policy is open.
 - The App Store and TestFlight need the owner's Apple account. A bare wrapper around an AR app is a
   high review risk under Apple 4.2.1, and the store gates ask for measurement first.

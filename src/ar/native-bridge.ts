@@ -228,9 +228,11 @@ export interface NativePlanesEvent {
 }
 
 /**
- * A change of tracking state that is not a pose: the session has stopped giving poses (ARKit interrupted, ARCore paused with the
- * app), which is the one thing a pose event cannot say. It carries no `timestamp`, so the page dates it by the last pose it saw.
- * Every other state arrives inside the next pose event's `tracking`.
+ * The session's tracking state. Both plugins send it each time the state changes (ARKit's `cameraDidChangeTrackingState`; on
+ * Android, when ARCore's state or failure reason differs from the last frame's), and send `notAvailable` when the session stops
+ * giving poses (ARKit interrupted, ARCore paused with the app), which no pose event can say. The page takes each as the current
+ * state, as it does a pose event's `tracking`. The event carries no `timestamp`, so the page dates a `notAvailable` by the last
+ * pose it saw, for the tracking epochs (tests/unit/node/wp-09b-native-provider.test.ts).
  */
 export interface NativeTrackingEvent {
   state: string
@@ -275,9 +277,10 @@ export interface ScanARPlugin {
    */
   getOriginAnchor?(): Promise<{ anchor: NativeOriginAnchor | null }>
   /**
-   * Opens the full-screen geo view: ARKit-CoreLocation on SceneKit, one label per Place at its pin (ADR 0014,
-   * docs/factory/15-ar-runtime-targets/0006-ios-geo-view.md). iOS only, and refused while a scan session runs,
-   * because ARKit runs one session at a time. Optional: the Android plugin has no such method.
+   * Opens the full-screen geo view, one label per Place at its pin: ARKit geo tracking where Apple has coverage, and
+   * elsewhere world tracking placed by GPS and the compass, drawn in RealityKit (GeoViewController.swift, ADR 0017). iOS
+   * only, and refused while a scan session runs, because ARKit runs one session at a time. Optional: the Android plugin
+   * has no such method.
    */
   openGeoView?(options: { places: Array<{ name: string; lat: number; lng: number }> }): Promise<{ shown: number }>
   /** Closes the geo view if it is open. iOS only, like openGeoView. */

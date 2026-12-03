@@ -3,7 +3,8 @@
  *
  * In a browser and in the Android shell it runs on locar.js, with the one placement rule of ./locar-placement.ts
  * (exact ENU, declination turned into the compass frame). In the iOS shell it hands the pins to the native geo view
- * instead: ScanAR.openGeoView, ARKit-CoreLocation on SceneKit (docs/factory/15-ar-runtime-targets/0006-ios-geo-view.md).
+ * instead: ScanAR.openGeoView, ARKit geo tracking where Apple has coverage and GPS and the compass elsewhere, drawn in
+ * RealityKit (GeoViewController.swift, ADR 0017).
  *
  * It reads GET /project-locations, the map's own pins route, and uses only each Place's id, name and pin. It writes
  * nothing. It is a viewer, not a capture path: GPS places content to metres, so it finds a Place but cannot align a

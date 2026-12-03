@@ -34,7 +34,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
 | **Measured depth maps**: a depth image from a device's own depth camera (a Quest's environment depth, for one), with that camera's pose and intrinsics. **No app in this repository sends one yet**; the server accepts it | With a keyframe | The same request, stored as `kf-NNNNN.sensor-depth.png` beside the frame, and served like it | `server/keyframe_sensor_depth.ts`, `tests/unit/server/keyframe_routes.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
-| **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
+| **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, ARKit planes in the iOS app, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the iOS app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/ar/native-scene.ts` (the Android and iOS apps' planes, `tests/unit/node/native_scene.test.ts`), `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
 | **Each object's facts**: its name, description, category, brand, model, condition, colours, materials, dimensions, mass, capacity and estimated value, as far as they are known, and for each whether the vision model estimated it, the AR runtime measured it (a furniture box) or a person typed it. Objects a person added by hand, with where they put them | With the scan, when the person exports; the editor's edits each time the person saves one | `POST /upload-scan`, `POST /worlds/:slug/patches` | `src/export/gltf.ts`, `src/viewer/` |
 | One photo per capture, for object detection; the model's answer now includes each object's estimated name, colours, materials, size and weight | When the person captures, in server detection mode (the default). Not sent in on-device mode | `POST /infer` | `src/inference/server.ts`, `src/inference/router.ts` |
 | One object's picture (its crop from a capture, or a render of it), for the model to describe it | When the person asks the editor to fill in an object's details with AI | `POST /infer` with `mode=describe` | `src/viewer/` |
@@ -408,6 +408,7 @@ the developer hosts):
 |---|---|---|---|---|
 | Photos or videos (keyframes, reference photos, uploads) | Yes | Yes | No | App functionality |
 | Precise location | Yes | Yes | No | App functionality |
+| Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface) | Yes | Yes | No | App functionality |
 | Other user content (scans, detected objects, summaries) | Yes | Yes | No | App functionality |
 | Other data: the Place names, addresses and notes | Yes | Yes | No | App functionality |
 | Identifiers, usage data, diagnostics, contacts | No | | | |
@@ -415,12 +416,15 @@ the developer hosts):
 The iOS splat capture adds nothing to these answers: what it captures and makes stays on the phone unless the person shares it
 (section 2).
 
-`PrivacyInfo.xcprivacy` is drafted (`mobile/ios/App/App/`, in the Xcode project's Resources) with no collected data types. Its
-required-reason API declarations are those of the on-device splat solve (system boot time 35F9.1, file timestamps C617.1,
-disk space E174.1); Xcode's privacy report on an archive may name more. The draft's comment lists what the owner must decide
+`PrivacyInfo.xcprivacy` is drafted (`mobile/ios/App/App/`, in the Xcode project's Resources). It declares each row above
+that says Yes as the row has it: collected, linked to the person, not used for tracking, for app functionality. So it answers
+for a developer who hosts (`tests/unit/node/mobile_shell_config.test.ts` keeps it and this table the same). Its required-reason API
+declarations are those of the on-device splat solve (system boot time 35F9.1, file timestamps C617.1, disk space E174.1);
+Xcode's privacy report on an archive may name more. The draft's comment lists what the owner must decide
 (`mobile/README.md`, Not done).
 
-**Google Play Data safety:** the same rows. Data shared with third parties: precise location (Nominatim, to look up an address),
+**Google Play Data safety:** the same rows (Play has no type for environment scanning, so the room model would go with the
+other user content). Data shared with third parties: precise location (Nominatim, to look up an address),
 and the approximate map area (CARTO). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a
 frame someone picks for a `thing-interactive-asset` job is shared with the owner's agent service and GPU host (section 7), and the
 answer must say so. Encryption in transit follows the server's HTTPS (Tailscale

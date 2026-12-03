@@ -177,6 +177,11 @@ writeFileSync(
 )
 launch('vite', 'npx', ['vite', '--config', NOWATCH_CONFIG, '--host', '--port', String(VITE_PORT), '--strictPort'], {
   API_TARGET: API_URL,
+  // The box is reached at https://localhost only, so Vite is named localhost, as scripts/video-stage.mjs names its own.
+  // Named for this machine's Tailscale host instead, it would serve that host's certificate, and refuse to start
+  // when that one has expired (vite.config.ts): a run that needs no trusted certificate would end "vite exited early".
+  // With no pair for localhost, Vite serves its self-signed certificate, which the probes below accept.
+  TAILSCALE_HOSTNAME: 'localhost',
 })
 
 // TLS probe against the dev cert (hostname mismatch on localhost is expected)

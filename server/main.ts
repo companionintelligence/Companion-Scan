@@ -240,6 +240,7 @@ import {
   requireScanSession,
   sessionClaimsFor,
 } from './portal_auth.ts'
+import { LISTEN_HOST_ENV, listeningLine, openListenWarning, resolveListenHost } from './listen_host.ts'
 import {
   HOSTNAME_FALLBACK_WARNING,
   isAllowedOrigin as isAllowedByList,
@@ -361,6 +362,15 @@ if (SIGN_IN_PROBLEM) {
 }
 
 const PORT = Number(process.env.PORT ?? 8000)
+// The address the API listens on: 127.0.0.1, this machine only, unless LISTEN_HOST opens it to others (the Docker image
+// sets 0.0.0.0). A value that is not an address would leave nothing to listen on: stop here, with the reason, instead.
+// server/listen_host.ts says why the default changed.
+const LISTEN = resolveListenHost(process.env[LISTEN_HOST_ENV])
+if (LISTEN.host === null) {
+  console.error(`[server] ${LISTEN.problem}`)
+  process.exit(1)
+}
+const LISTEN_HOST = LISTEN.host
 // Vite dev-server port. Same variable name and default as vite.config.ts's read of
 // process.env.VITE_PORT — deliberately parallel one-liners (see docs/foundation-updates/0002
 // for the hostname precedent this follows), not a shared module.
@@ -708,7 +718,9 @@ const scanAuthCfg = portalAuthConfig()
 // and the guard admits it on exactly those two GET routes (portal_auth.ts isPersonClipFetch). server/person4d sends the
 // same token to the service.
 const FDANYONE_TOKEN = process.env.FDANYONE_TOKEN ?? ''
-if (scanAuthCfg.enabled || process.env.SCAN_REQUIRE_AUTH === '1') {
+// Whether the guard below goes in. The start-up warning for an API other machines can reach reads it too (serve, below).
+const SESSION_GUARD_ON = scanAuthCfg.enabled || process.env.SCAN_REQUIRE_AUTH === '1'
+if (SESSION_GUARD_ON) {
   const sessionGuard = requireScanSession(scanAuthCfg, (c) => isPersonClipFetch(c, FDANYONE_TOKEN))
   for (const path of SESSION_GUARDED_PATHS) {
     app.use(path, sessionGuard)
@@ -3758,10 +3770,14 @@ function clientBaseUrl(c: { req: { url: string; header: (name: string) => string
  * The base URL the 4d-capture subsystem fetches clips from.
  *
  * It runs on another machine, so a relative path is useless to it and
- * `localhost` is actively wrong. This is the API origin — port 8000, not Vite's
- * 5173 — reachable over the tailnet. `FDANYONE_CALLBACK_BASE` overrides it for
- * deployments where the subsystem reaches this server by a different name than
- * the browser does.
+ * `localhost` is actively wrong. The default names the API's own port, 8000,
+ * not Vite's 5173, and asks it for https, but the API speaks plain HTTP: every
+ * fetch from the default fails its TLS handshake, whatever LISTEN_HOST says
+ * (server/listen_host.ts). So `FDANYONE_CALLBACK_BASE` must be set: to the
+ * HTTPS page origin, whose /sessions routes Vite forwards here, or to
+ * http://<host>:$PORT with LISTEN_HOST open to the subsystem. .env.example and
+ * docs/pipelines/4d-person.md say so, and tests/unit/server/listen_host.test.ts
+ * holds them to this default.
  */
 function person4dCallbackBase(): string {
   const override = process.env.FDANYONE_CALLBACK_BASE
@@ -8401,7 +8417,7 @@ scheduleKeyframeRetention(process.env[KEYFRAME_RETENTION_ENV], () => enqueueKeyf
 
 const server = serve({
   fetch: app.fetch,
-  hostname: '0.0.0.0',
+  hostname: LISTEN_HOST,
   port: PORT,
   // Request and Response stay Node's own classes, so a handler and the modules it calls see one kind of each.
   overrideGlobalObjects: false,
@@ -8409,7 +8425,10 @@ const server = serve({
   serverOptions: { requestTimeout: 0 },
 }, (info) => {
   // The test harnesses read the port from this line when PORT=0.
-  console.log(`Listening on http://0.0.0.0:${info.port}/ (http://localhost:${info.port}/)`)
+  console.log(listeningLine(LISTEN_HOST, info.port))
+  // When other machines can reach every route and none asks who is calling, say so once, and keep serving.
+  const openWarning = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON)
+  if (openWarning) console.warn(`[server] ${openWarning}`)
 })
 injectWebSocket(server)
 // Deno pinged idle WebSockets and closed the ones that stopped answering; ws does not (server/ws_heartbeat.ts).

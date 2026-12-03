@@ -8,6 +8,9 @@ Type=oneshot
 WorkingDirectory=__REPO__
 EnvironmentFile=%h/.config/cscan/env
 ExecStart=/bin/sh -c 'tailscale cert --cert-file "__REPO__/${TAILSCALE_HOSTNAME}.crt" --key-file "__REPO__/${TAILSCALE_HOSTNAME}.key" "${TAILSCALE_HOSTNAME}"'
-# vite preview reads the cert only at startup
-ExecStartPost=-/usr/bin/systemctl --user try-restart cscan-web.service
+# A running vite preview serves the cert this writes without a restart, the first one too when it started on its
+# self-signed cert (vite.config.ts). One that would not start for want of a fit cert ends failed after a few tries
+# (cscan-web.service's start limit): start that one again, clearing its count of refused starts first so the start is
+# not refused for coming too soon. A unit stopped on purpose is left alone.
+ExecStartPost=-/bin/sh -c '/usr/bin/systemctl --user is-failed --quiet cscan-web.service && /usr/bin/systemctl --user reset-failed cscan-web.service && /usr/bin/systemctl --user restart cscan-web.service'
 SyslogIdentifier=cscan-cert

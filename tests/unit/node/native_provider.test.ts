@@ -1279,6 +1279,40 @@ test('the plugin is registered under the name the web side looks it up by, and a
   assert.match(java, /result\.put\("planes", true\);/, 'and the Android plugin announces it')
 })
 
+// mobile/README.md (Native AR capture, Events) gives the most points one `points` event carries. Each plugin sends every step-th
+// point of ARKit's or ARCore's cloud, from the first, where the step is the cloud's size over 1,500 rounded down (Swift's and
+// Java's integer division) and at least 1. So a cloud one short of twice that keeps a step of 1 and goes whole.
+test('a points event carries up to 2,999 points: both plugins thin a cloud by a whole-number step toward 1,500, as mobile/README.md says', () => {
+  const swift = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const renderer = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')
+  const target = 1500
+
+  assert.match(swift, new RegExp(`\\n {4}private let pointsPerEvent = ${target}\\n`))
+  assert.match(swift, /notifyListeners\("points", data: \[[^\n]*"points": flatPoints\(cloud\.points\)\]\)/, 'the iOS event is flatPoints of the cloud')
+  const flat = bodyOf(swift, /private func flatPoints\(_ points: \[SIMD3<Float>\]\) -> \[Double\]/)
+  assert.match(flat, /let step = max\(1, points\.count \/ pointsPerEvent\)/)
+  assert.match(flat, /var index = 0\s+while index < points\.count \{[^{}]*index \+= step\s*\}/, 'every step-th point, from the first')
+
+  assert.match(renderer, new RegExp(`\\n {4}private static final int POINTS_PER_EVENT = ${target};\\n`))
+  assert.match(renderer, /JSObject points = pointsEvent\(frame\);[\s\S]{0,80}?plugin\.emit\("points", points\);/, 'the Android event is pointsEvent of the frame')
+  const event = bodyOf(renderer, /private JSObject pointsEvent\(Frame frame\)/)
+  assert.match(event, /int step = Math\.max\(1, count \/ POINTS_PER_EVENT\);/)
+  assert.match(event, /for \(int i = 0; i < count; i \+= step\) \{/, 'every step-th point, from the first')
+
+  // The two loops as written, over every cloud size up to a hundred times the target.
+  const sent = (count: number) => Math.ceil(count / Math.max(1, Math.trunc(count / target)))
+  let most = 0
+  for (let count = 0; count <= 100 * target; count++) most = Math.max(most, sent(count))
+  assert.equal(most, 2 * target - 1, 'one short of twice the target')
+  assert.equal(sent(2 * target - 1), 2 * target - 1, 'the cloud that size goes whole')
+  assert.equal(sent(2 * target), target, 'and one point more halves it')
+
+  const events = read('mobile/README.md').split('\n').find((line) => line.startsWith('- Events: '))
+  assert.ok(events, 'mobile/README.md lists the events')
+  const says = `toward ${target.toLocaleString('en-US')}, so an event carries up to ${most.toLocaleString('en-US')} points`
+  assert.ok(events.includes(says), `mobile/README.md says "${says}": ${events}`)
+})
+
 // Skipped while the shells are main's (ADR 0009, the ScanAR plugin): they register no ArSessionPlugin. The goal-integration
 // plugin's sources and this provider stay in the tree, unregistered, until the owner decides whether the two native designs both
 // stay. If they do, the shells register both and this test is the check that they do (it runs the same checks the ScanAR test

@@ -8,7 +8,9 @@
  * emits a markdown table of:
  *   - role-tokenized scanner + viewer links (each role's share link; agent keys are not listed),
  *   - tokenless scanner/viewer/smoke/webxr/health URLs (open when
- *     WORLD_STRICT_AUTH is off, which is the box default).
+ *     WORLD_STRICT_AUTH is off, which is the box default). Every one is on the
+ *     HTTPS page port, health included: Vite forwards /health to the API, whose
+ *     own port answers its machine only (server/listen_host.ts).
  * Plus a second table of box-side commands (logs, journal, GPU).
  *
  * The token lives in the URL query param `token`; the world's shareSlug (usually
@@ -121,7 +123,7 @@ function urlForSelector(selector, ctx) {
   const tokenless = {
     smoke: `${base}/smoke.html`,
     webxr: `${base}/webxr.html`,
-    health: `${base.replace(`:${VITE_PORT}`, ':8000')}/health`,
+    health: `${base}/health`,
     'scanner-open': `${base}/scanner.html?world=${slug}`,
     'viewer-open': `${base}/viewer.html?world=${slug}`,
   }
@@ -137,7 +139,6 @@ function main() {
   const slug = world.shareSlug ?? 'default'
   const { hostname, source } = resolveHostname()
   const base = `https://${hostname}:${VITE_PORT}`
-  const apiBase = `https://${hostname}:8000`
   const byRole = tokensByRole(world)
 
   if (qr) {
@@ -173,7 +174,7 @@ function main() {
   console.log(`| Viewer | ${base}/viewer.html?world=${slug} |`)
   console.log(`| Smoke test | ${base}/smoke.html |`)
   console.log(`| WebXR | ${base}/webxr.html |`)
-  console.log(`| Server health | ${apiBase}/health |`)
+  console.log(`| Server health | ${base}/health |`)
 
   console.log('\n## Box-side commands (run on beta-1 over SSH)\n')
   console.log('| What | Command |')

@@ -3,11 +3,23 @@
 <plist version="1.0">
 <dict>
     <!--
-        DRAFT for the owner. The technical keys are here. The collected data types are not decided yet.
+        DRAFT for the owner. NSPrivacyCollectedDataTypes gives the Apple App Privacy answers of
+        docs/operations/PRIVACY.md section 9, and tests/unit/node/mobile_shell_config.test.ts keeps the two the
+        same: photos or videos, precise location, environment scanning (the room's planes and meshes a scan
+        carries), other user content and other data, each linked to the person, not used for tracking, and for
+        app functionality.
+
+        Those are the answers for a Scan server the developer runs for other people. Who runs it is the owner's
+        decision (PRIVACY.md section 1). If each person runs their own, the developer collects none of it
+        (section 9), though the precise location still goes to a third party, OpenStreetMap Nominatim, for the
+        street-address lookup (section 7). Change this list, PRIVACY.md and App Store Connect's answers together.
+
+        Not declared, for the owner and counsel to settle: the account token of Companion Account sign-in
+        (section 9 answers identifiers "No"), the map area a tile host learns from its tiles (section 7), and
+        whether a Place's address is Apple's "physical address" rather than other data.
+
         Before any App Store build:
-        - fill NSPrivacyCollectedDataTypes so it matches the App Privacy answers in App Store Connect. The
-          candidates are location (the street-address lookup), photos or video (captures sent to the Scan
-          server), and the account token (Companion Account sign-in);
+        - make the App Privacy answers in App Store Connect match this list;
         - run Xcode's privacy report on an archive, to see which required-reason APIs the app and its SDKs use,
           and add their reasons to NSPrivacyAccessedAPITypes.
 
@@ -22,7 +34,68 @@
     <key>NSPrivacyTrackingDomains</key>
     <array/>
     <key>NSPrivacyCollectedDataTypes</key>
-    <array/>
+    <array>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypePhotosorVideos</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypePreciseLocation</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeEnvironmentScanning</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherDataTypes</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+    </array>
     <key>NSPrivacyAccessedAPITypes</key>
     <array>
         <dict>

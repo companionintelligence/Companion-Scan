@@ -5,14 +5,20 @@
  *   node scripts/smoke-pipeline.mjs
  *
  * Builds a synthetic scan GLB (point cloud + triangle box, mirroring what the
- * mobile exporter produces), runs pipeline.ts on it, and asserts that the
+ * mobile exporter produces), runs server/pipeline.ts on it, and asserts that the
  * optimized artifact + LODs come back smaller, loadable, and stat-consistent.
+ *
+ * Server CI runs it after the server suite (.github/workflows/server-ci.yml).
+ * Until then nothing ran it, so it went on importing ../pipeline.ts for as long
+ * as that path had been gone (the server modules moved to server/). npm run
+ * verify does not run it, but tests/unit/node/native_release.test.ts checks that
+ * Server CI does and that every file it imports by path exists.
  */
 import assert from 'node:assert/strict'
 import { Document, NodeIO } from '@gltf-transform/core'
 import { KHRDracoMeshCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
 import draco3d from 'draco3dgltf'
-import { optimizeScan } from '../pipeline.ts'
+import { optimizeScan } from '../server/pipeline.ts'
 
 const POINT_COUNT = 20_000
 

@@ -38,6 +38,7 @@ import { AutoCapture } from './capture/auto-capture'
 import { KeyframeStreamer } from './capture/keyframes'
 import { mountKeyframeFrames } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
+import { armScanTeardown } from './capture/scan-teardown.ts'
 
 /**
  * Holds the screen awake for as long as AR is running. Acquired only after
@@ -1980,7 +1981,8 @@ async function main() {
 
   // Best-effort teardown when the tab goes away. pagehide is the only
   // teardown event that fires reliably on iOS Safari (beforeunload does not) —
-  // stop streams and finalize the keyframe session, fire-and-forget.
+  // stop streams and the AR session and finalize the keyframe session,
+  // fire-and-forget (src/capture/scan-teardown.ts).
   //
   // The broadcaster is only constructed further down (after the AR provider has
   // started), so it is reached through this nullable ref rather than the `const`
@@ -2136,10 +2138,10 @@ async function main() {
 
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
-  window.addEventListener('pagehide', () => {
-    try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[teardown] rtc', e) }
-    try { if (autoCapture.enabled) autoCapture.disable() } catch (e) { console.warn('[teardown] autoCapture', e) }
-    try {
+  armScanTeardown(window, [
+    ['rtc', () => { if (rtc?.isRunning) rtc.stop() }],
+    ['autoCapture', () => { if (autoCapture.enabled) autoCapture.disable() }],
+    ['keyframes', () => {
       if (kfStreamer.active) {
         void kfStreamer.stop({
           glbFilename: currentSessionGlbFilename,
@@ -2149,7 +2151,15 @@ async function main() {
           qualitySummary: currentQualitySummary(),
         })
       }
-    } catch (e) { console.warn('[teardown] keyframes', e) }
+    }],
+    // Last, as End scan stops it. In the shells ARKit and ARCore run in the app, and leaving by a link or a reload would
+    // leave them running, with the camera.
+    ['AR', () => provider.stop()],
+  ], () => {
+    // Shown again from the back/forward cache, with all of the above torn down: start again, as End scan does, and
+    // without the leave guard asking about a scan that has already gone.
+    endingScan = true
+    window.location.reload()
   })
 
   // Confirmation guards when navigating away from an active scan session
