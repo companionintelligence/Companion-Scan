@@ -818,6 +818,10 @@ async function defaultSpawn(
 ): Promise<PhysAg3DSpawnResult> {
   const output = await runWithDeadline(
     bin,
+    // Not in a process group of its own, unlike the other Python runners (subprocess.ts). execute.py is what stops its
+    // worker at PhysAg3D's budget, and the worker runs in a session of its own that no group stop reaches: a server
+    // that stopped execute.py as it stopped could leave the worker running with nothing to stop it. A requeued PhysAg3D
+    // job does not run again (Never twice, above), so a restart does not start a second run beside one left running.
     { args, env, clearEnv: true, stdin: 'null', stdout: 'piped', stderr: 'piped' },
     deadlineMs,
     KILL_GRACE_MS,

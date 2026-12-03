@@ -46,6 +46,7 @@ import {
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
+import { colmap411Help, helpListing, helpReader } from './colmap_help_fixtures.ts'
 
 type Spawn = NonNullable<Parameters<typeof runColmapJointPoses>[0]['_spawn']>
 
@@ -343,6 +344,46 @@ function stubColmap(models: StubModels = {}, failWhen?: (args: string[]) => stri
 }
 
 const tidy = async (dir: string) => await fs.rm(dir, { recursive: true })
+
+// ─── The COLMAP it is given ──────────────────────────────────────────────────
+
+test('a joint solve passes COLMAP 4.1.1 its own option names, and skips a COLMAP without one before any step', async () => {
+  const dir = await makeTempDir()
+  try {
+    const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 6, pose: walk(0) })
+    const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
+    const solve = async (help: Parameters<typeof helpReader>[0]) => {
+      const stub = stubColmap()
+      const result = await runColmapJointPoses({
+        outDir: `${dir}/joint`,
+        sessions: [
+          { sessionDir: a, placement: { sessionToProject: IDENTITY, epoch: 0 } },
+          { sessionDir: b, placement: { sessionToProject: IDENTITY, epoch: 0 } },
+        ],
+        colmapBin: process.execPath,
+        _spawn: stub.spawn,
+        _colmapHelp: helpReader(help),
+      })
+      return { stub, result }
+    }
+
+    const four = await solve(colmap411Help)
+    assertEquals(four.result.status, 'ok', four.result.manifest.error ?? four.result.manifest.skippedReason)
+    for (const call of four.stub.calls.filter((c) => c[0] === 'feature_extractor')) {
+      assertEquals(call[call.indexOf('--FeatureExtraction.max_image_size') + 1], '1600')
+      assert(!call.includes('--SiftExtraction.max_image_size'))
+    }
+    const match = four.stub.calls.find((c) => c[0] === 'matches_importer' || c[0] === 'exhaustive_matcher')!
+    assertEquals(match[match.indexOf('--FeatureMatching.type') + 1], 'SIFT_BRUTEFORCE')
+    assertEquals(four.result.manifest.params.matcherType, 'SIFT_BRUTEFORCE')
+
+    const lacking = await solve((command) => (command === 'mapper' ? helpListing(['--database_path']) : colmap411Help(command)))
+    assertEquals([lacking.result.status, lacking.stub.calls.length], ['skipped', 0])
+    assert(lacking.result.manifest.skippedReason?.includes('mapper --image_path'), lacking.result.manifest.skippedReason)
+  } finally {
+    await tidy(dir)
+  }
+})
 
 // ─── The layout and the cameras COLMAP is given ──────────────────────────────
 

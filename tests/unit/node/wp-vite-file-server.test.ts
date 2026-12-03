@@ -14,10 +14,13 @@
  * the repo. Vite's own list covers none of them.
  *
  * The data is not only the names typed out below: a file is also planted wherever server/main.ts keeps data unless
- * told otherwise (SERVER_DATA, each `process.env.<NAME>_DIR` or `_FILE` default in the repo), and must be refused. A
- * default that moves, or a new one, fails here until FILE_SERVER_DENY covers it.
+ * told otherwise (SERVER_DATA, each `process.env.<NAME>_DIR` or `_FILE` default in the repo, written with a leading
+ * `./` or without one), and must be refused. A default that moves, or a new one, fails here until FILE_SERVER_DENY
+ * covers it. The worker-group records (WORKER_GROUPS_DIR, .runtime/worker-groups: each running worker's command line,
+ * with the scan and session paths it works on) were such a default, written without `./`, which this read missed and
+ * Vite served (integration review of the 2026-12-03 batch).
  *
- * Vite runs here for real, from the repo's vite.config.ts, on port 0 with nothing listening behind its proxy. The data
+ * Vite runs here for real, from the repo's vite.config.ts, on a free port with nothing listening behind its proxy. The data
  * is planted in a scratch folder that stands in for the repo root (the config is evaluated there, as `npm run dev`
  * evaluates it in the repo root), so nothing is written into this checkout, whose data folders may be a live server's.
  * A spelling this disk opens as a planted file must get 403; one it does not open (a case-sensitive disk, or a
@@ -42,7 +45,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), 'vite-file-server-')))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
 
-/** A port nothing listens on, so the proxy's requests to the API server are refused at once. */
+/**
+ * A port nothing listens on now: the one the system hands out for port 0, given back at once. The proxy's requests to
+ * the API server there are refused at once. The dev server listens on one too, with strictPort: given port 0 itself,
+ * Vite's dev server reads it as no port and takes 5173 (`startServer` in Vite's node chunk), the port a Mac's own Scan
+ * server serves on.
+ */
 function closedPort(): Promise<number> {
   return new Promise((done, fail) => {
     const probe = createNetServer()
@@ -61,11 +69,11 @@ process.env.API_TARGET = `http://127.0.0.1:${await closedPort()}`
 
 /**
  * Where the API server keeps its data unless told otherwise, read from server/main.ts: each `process.env.<NAME>_DIR`
- * or `_FILE` it gives a default in the repo, as [name, path]. STATIC_DIR is left out: dist/ is the built app, which
- * `vite preview` serves.
+ * or `_FILE` it gives a default in the repo (a relative path, with or without a leading `./`), as [name, path].
+ * STATIC_DIR is left out: dist/ is the built app, which `vite preview` serves.
  */
 const SERVER_DATA = [...readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
-  .matchAll(/process\.env\.(\w+_(?:DIR|FILE))\s*\?\?\s*'\.\/([^']+)'/g)]
+  .matchAll(/process\.env\.(\w+_(?:DIR|FILE))\s*\?\?\s*'(?:\.\/)?((?!\.\.?\/)[^'\/][^']*)'/g)]
   .map(([, name, path]) => [name!, path!.replace(/\/+$/, '')] as const)
   .filter(([name]) => name !== 'STATIC_DIR')
 /** A file in each folder of SERVER_DATA, and each file itself. */
@@ -92,6 +100,10 @@ const PLANTED_FILES = [
   'projects.json',
   'projects.json.bak',
   '.test-run/scans/scan-1.json',
+  // A running worker's record (WORKER_GROUPS_DIR's default; SERVER_DATA plants x.json there too), and what
+  // scripts/setup-sensenova-wsl.sh keeps beside it.
+  '.runtime/worker-groups/4242.json',
+  '.runtime/sensenova/setup.log',
   '.mcp.local.json',
   '.claude/settings.local.json',
   // Android release signing, where mobile/README.md ("Publishing") and mobile/.gitignore put it.
@@ -147,7 +159,7 @@ async function startVite(root: string) {
     logLevel: 'silent',
     clearScreen: false,
     optimizeDeps: { ...config.optimizeDeps, noDiscovery: true, include: [] },
-    server: { ...config.server, host: '127.0.0.1', port: 0, strictPort: false, watch: null, hmr: false },
+    server: { ...config.server, host: '127.0.0.1', port: await closedPort(), strictPort: true, watch: null, hmr: false },
   })
   await server.listen()
   return { server, port: (server.httpServer!.address() as AddressInfo).port }
@@ -188,7 +200,7 @@ const viaFs = (root: string) => `/@fs${root.split('/').map(encodeURIComponent).j
 test('the data planted here includes where server/main.ts keeps it unless told otherwise', () => {
   // If main.ts writes its defaults another way, this fails rather than reading none and planting only the names below.
   const names = SERVER_DATA.map(([name]) => name)
-  for (const name of ['SCANS_DIR', 'WORLDS_DIR', 'SUMMARIES_DIR', 'PROJECTS_FILE']) {
+  for (const name of ['SCANS_DIR', 'WORLDS_DIR', 'SUMMARIES_DIR', 'PROJECTS_FILE', 'WORKER_GROUPS_DIR']) {
     assert.ok(names.includes(name), `server/main.ts no longer gives ${name} a default in the shape read here (read: ${names.join(', ')})`)
   }
 })
@@ -226,6 +238,11 @@ test('every spelling of the data folders, projects.json and the secret files is 
       '/.test-run/scans/scan-1.json',
       '/.TEST-RUN/scans/scan-1.json',
       '/.te%EF%AC%86-run/scans/scan-1.json', // ﬆ, which APFS opens as st
+      '/.runtime/worker-groups/4242.json',
+      '/.RUNTIME/worker-groups/4242.json',
+      '/.Runtime/worker-groups/4242.json?raw',
+      '/%2Eruntime/worker-groups/4242.json',
+      '/.runtime/sensenova/setup.log',
       '/.mcp.local.json',
       '/.MCP.LOCAL.JSON',
       '/.claude/settings.local.json',
@@ -285,6 +302,7 @@ test('a /@fs/ address is refused too, including one that spells the root itself 
       `${viaFs(root)}/Worlds/default.json`,
       `${viaFs(root)}/summaries/summary.json`,
       `${viaFs(root)}/.claude/settings.local.json`,
+      `${viaFs(root)}/.runtime/worker-groups/4242.json`,
       `${viaFs(root)}/worlds/.session-secret`,
       `${viaFs(root)}/data/worlds/.session-secret`,
       `${viaFs(root)}/mobile/android/keystore.properties`,

@@ -185,8 +185,9 @@ for (const route of ['/rtc-signal', '/events']) {
 // /%77orlds/default.json opened worlds/default.json on every OS, and on a case-insensitive disk (macOS, Windows)
 // /Worlds/default.json did too. It handed them to anyone who could reach the port. So the file server refuses those
 // names in the repo root itself, in each spelling a case-insensitive disk opens as the same name, and with them
-// test:box's .test-run/ (the same data, under test) and the secrets a machine can keep inside the repo: .mcp.local.json
-// and .claude/ in its root, and in any folder the Android release signing files (mobile/android/keystore.properties
+// test:box's .test-run/ (the same data, under test), .runtime/ (the records of the API server's running workers, each
+// with its command line, scan and session paths among them: WORKER_GROUPS_DIR, server/subprocess.ts) and the secrets a
+// machine can keep inside the repo: .mcp.local.json and .claude/ in its root, and in any folder the Android release signing files (mobile/android/keystore.properties
 // holds the keystore's passwords, beside *.jks or *.keystore keystores; see mobile/README.md, "Publishing") and the key
 // that signs sign-in sessions (.session-secret, which the server keeps in the worlds folder: server/session_secret.ts).
 // Certificates, keys, .env files and .git are on Vite's own list, kept below. A data folder one of those variables
@@ -244,7 +245,7 @@ const FILE_SERVER_DENY = [
   `**/.${foldedGlob('git')}/**`,
   // Each name in the repo root with anything after it (projects.json.bak, or worlds. that Windows opens as worlds),
   // and everything under it.
-  ...['scans', 'worlds', 'summaries', 'projects.json', '.test-run', '.mcp.local.json', '.claude']
+  ...['scans', 'worlds', 'summaries', 'projects.json', '.test-run', '.runtime', '.mcp.local.json', '.claude']
     .map((name) => `${SERVED_ROOT}/${foldedGlob(name)}*{,/**}`),
   // Windows also opens a name by its short 8.3 alias (SUMMAR~1 is summaries, ENV~1 is .env, GIT~1 is .git): any name
   // in the repo root with a ~ and a digit in it, and everything under it.
@@ -415,6 +416,7 @@ export default defineConfig({
     watch: {
       ignored: [
         '**/.test-run/**',
+        '**/.runtime/**',
         '**/scans/**',
         '**/worlds/**',
         '**/summaries/**',

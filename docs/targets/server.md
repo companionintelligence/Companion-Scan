@@ -73,8 +73,10 @@ someone ran it and read the output:
   [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#what-was-measured-and-where). Intel Macs
   and Windows are UNVERIFIED.
 - **Tools on the Mac**, probed the same day: ffmpeg, ffprobe, COLMAP 4.1.1 (Homebrew) and python3
-  were found, and no job ran through them. The COLMAP stages need COLMAP 3.13, not 4.x
-  ([PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#operating-systems)). Brush, the SplatKit
+  were found. Later that day the COLMAP stages, now passing the option names the installed COLMAP
+  lists, solved rendered rooms with that 4.1.1 (the `COLMAP_E2E=1` tests, 6 of 6, and 8 of 8 on
+  2026-12-03 with the colmap-poses job's own solve added;
+  [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#operating-systems)). Brush, the SplatKit
   solver and the other GPU tools were not installed. They are UNVERIFIED on a Mac, except Spirula
   and splat-detect, which are known not to work there (below).
 - **Tools on the Linux host**, probed on 2026-08-30. ffmpeg ingest and the COLMAP pose solve are
@@ -83,9 +85,9 @@ someone ran it and read the output:
   version-stamped only.
 - **Panoptic segmentation** is VERIFIED end to end on a different GPU, an RTX 3070, on 2026-11-12.
 - **Known not to work:** Brush or Spirula on a CPU-only host, Spirula on macOS, splat-detect on
-  macOS (its setup builds CUDA kernels), the COLMAP stages with COLMAP 4.x (which
-  `brew install colmap` installs), and 4D person capture on this fleet (it needs about 44 GiB on
-  one CUDA device, so it delegates off-box).
+  macOS (its setup builds CUDA kernels), the COLMAP stages with COLMAP 3.12 (Ubuntu's apt
+  package), and 4D person capture on this fleet (it needs about 44 GiB on one CUDA device, so it
+  delegates off-box).
 - **PhysAg3D interactive asset (opt-in, not run here).** The `thing-interactive-asset` job hands
   one keyframe to an operator-configured PhysAg3D controller. That controller uses its own agent
   service and a GPU host with at least 28 GiB free, and makes an articulated, simulated asset of a
@@ -144,6 +146,16 @@ erasable TypeScript, and a type-only import must say `type`, which that check en
   [README.md](../../README.md#first-run-setup-status-and-settings). Where each external tool is
   found, and how to install it, is in
   [README.md](../../README.md#reconstruction-toolchain-all-optional).
+- Stopping the server stops the Python workers it started, with what they started: each runs in a
+  process group of its own, which the server stops on SIGINT, SIGTERM, SIGHUP and exit. A server
+  killed outright leaves a record of each in `WORKER_GROUPS_DIR` (`.runtime/worker-groups/` by
+  default), and the next start stops any still running before it requeues their jobs, and logs
+  `[workers] stopped process group …` (`tests/unit/server/worker_groups_server.test.ts`). The
+  workers also stop as soon as the server that started them is gone: the repo's own (panoptic,
+  LingBot-Map, floor plan) by themselves, splat-detect's and SenseNova's under
+  `server/exit_with_parent.ts` (`tests/unit/server/process_groups.test.ts`,
+  `tests/unit/python/test_exit_with_parent.py`). Not covered: PhysAg3D's `execute.py`, the native
+  tools (COLMAP, Brush, Spirula; SplatKit stops itself) and Windows.
 
 Ask a running box what it has: `GET /health` reports the inference engine, and `GET /capabilities`
 (or `node server/capabilities.ts` from a shell) reports every external

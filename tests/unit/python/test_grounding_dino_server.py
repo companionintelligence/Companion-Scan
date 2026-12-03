@@ -169,6 +169,41 @@ class ConfigurationTest(unittest.TestCase):
         self.assertIn("GDINO_PORT", str(caught.exception))
 
 
+class _RecordTorchImport:
+    """A meta path finder that, when `torch` is imported, notes the MPS fallback setting and stops the import."""
+
+    def __init__(self):
+        self.seen = []
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "torch":
+            self.seen.append(os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK"))
+            raise ImportError("no torch in this test")
+        return None
+
+
+class MpsFallbackTest(unittest.TestCase):
+    def _construct(self, environ):
+        finder = _RecordTorchImport()
+        saved = sys.modules.pop("torch", None)
+        sys.meta_path.insert(0, finder)
+        try:
+            with mock.patch.dict(os.environ, environ, clear=True):
+                with self.assertRaises(ImportError):
+                    gd.GroundingDinoDetector("a-model", "auto")
+        finally:
+            sys.meta_path.remove(finder)
+            if saved is not None:
+                sys.modules["torch"] = saved
+        return finder.seen
+
+    def test_the_mps_fallback_is_on_before_torch_is_imported(self):
+        self.assertEqual(self._construct({}), ["1"])
+
+    def test_an_operators_own_setting_is_kept(self):
+        self.assertEqual(self._construct({"PYTORCH_ENABLE_MPS_FALLBACK": "0"}), ["0"])
+
+
 class FakeDetector:
     device_label = "fake (test, fp32)"
 

@@ -34,6 +34,7 @@ import {
   type resolveParams,
 } from './colmap_poses.ts'
 import { type ColmapImage, parseImagesBin } from './colmap_model.ts'
+import type { ColmapSpelling } from './colmap_options.ts'
 import { countSessionModels, type JointFrame, jointReaderArgs, type SessionCameraPrior } from './colmap_sessions.ts'
 import { formatMatchList, type ImagePair, type PairImage, planMatching } from '../register/pair_list.ts'
 import { frameKey } from '../register/session_priors.ts'
@@ -52,7 +53,10 @@ export interface ColmapContext {
    * session keeps it, as `<sessionId>/kf-NNNNN.jpg`; nothing is linked or copied.
    */
   imageRoot: string
-  params: Pick<ReturnType<typeof resolveParams>, 'featureType' | 'matcherType' | 'maxImageSize'>
+  /** As `spellParams` (colmap_options.ts) gives them: the matcher type and the longest image edge named as this COLMAP names them. */
+  params: Pick<ReturnType<typeof resolveParams>, 'featureType' | 'matcherType' | 'maxImageSize'> & {
+    maxImageSizeOption?: ColmapSpelling['maxImageSizeOption']
+  }
   spawn: ColmapSpawn
   /** Each step's output is appended here. It can name paths, so it is for the caller to scrub, never to log. */
   logs: string[]

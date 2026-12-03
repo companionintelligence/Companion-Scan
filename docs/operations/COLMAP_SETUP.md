@@ -36,7 +36,7 @@ build.
 
 ## Installing it (no sudo, ~5 min, no compiling)
 
-Pin the version. The stages need COLMAP 3.13:
+Pin the version. 3.13 is the one this install has been run with:
 
 ```bash
 # micromamba itself, if absent — a single static binary, no sudo
@@ -48,13 +48,18 @@ Pin the version. The stages need COLMAP 3.13:
 The env on this box was created unpinned on 2026-08-26 and resolved to 3.13.0
 ([splat-train.md](../pipelines/splat-train.md)). conda-forge has had 4.x since 2026-03 (4.0.1,
 uploaded 2026-03-16 in CPU and CUDA builds; 4.2.1 is the newest on 2026-12-02, by conda-forge's
-file list on anaconda.org), and an unpinned create can resolve to it. 4.x will not do: it dropped
-`--SiftExtraction.max_image_size`, which every COLMAP stage passes to `feature_extractor`
-(`featureExtractorArgs` in `server/colmap/colmap_poses.ts`;
-`tests/unit/server/splat_train_colmap_args.test.ts`). On 2026-12-02 Homebrew's COLMAP 4.1.1
-refused it on a Mac. 3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` options. On a
-Mac, conda-forge's 3.13.0 (it builds `osx-arm64` and `osx-64`) is the way to get 3.13 instead of
-`brew install colmap`. Nobody has run it on a Mac.
+file list on anaconda.org), and an unpinned create can resolve to it. 4.x renamed two things the
+stages pass, and the stages pass whichever names the installed COLMAP lists
+([Option names: 3.13 and 4.x](#option-names-313-and-4x)), so 3.13 and 4.1.1 both work. 4.0 and
+4.2 have not been run. 3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` options, and
+`GET /capabilities` shows the COLMAP stages as not ready on it, naming the options it lacks.
+
+On a Mac, `brew install colmap` works: Homebrew's 4.1.1 (built without CUDA) ran the
+`COLMAP_E2E=1` tests on an M2 Max on 2026-12-02 (the joint solve, the photo method of
+`place-register` and the pose refinement; 6 passed in 90 s), and on 2026-12-03 with the
+colmap-poses job's own single-session solve added (8 passed in 102 s;
+[PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md#what-was-measured-and-where)). conda-forge also builds
+3.13.0 for `osx-arm64` and `osx-64`, which nobody has run on a Mac.
 
 That is the whole install. conda-forge ships a **prebuilt CUDA binary**
 (`colmap-3.13.0-cuda_129h1e19e12_4`) with Ceres, Eigen, FLANN and the CUDA
@@ -82,23 +87,43 @@ Every option spelling the code passes was checked against this build's own
 
 | Subcommand | Options the code passes |
 |---|---|
-| `feature_extractor` | `--ImageReader.single_camera`, `--ImageReader.camera_model`, `--FeatureExtraction.type`, `--FeatureExtraction.use_gpu`, `--SiftExtraction.max_image_size` |
-| `exhaustive_matcher` | `--FeatureMatching.type`, `--FeatureMatching.use_gpu` |
+| `feature_extractor` | `--ImageReader.single_camera`, `--ImageReader.camera_model`, `--ImageReader.camera_params` (when the keyframes report a lens: [colmap-poses.md](../pipelines/colmap-poses.md#the-lens)), `--FeatureExtraction.type`, `--FeatureExtraction.use_gpu`, `--SiftExtraction.max_image_size` (`--FeatureExtraction.max_image_size` on 4.x) |
+| `exhaustive_matcher` | `--FeatureMatching.type` (`SIFT`; `SIFT_BRUTEFORCE` on 4.x), `--FeatureMatching.use_gpu` |
 | `mapper` | `--Mapper.init_min_num_inliers`, `--Mapper.abs_pose_min_num_inliers`, `--Mapper.min_num_matches`, `--Mapper.init_min_tri_angle`, `--Mapper.tri_min_angle` |
 
 A solve over several sessions (`runColmapJointPoses`, see
 [`place-register.md`](../pipelines/place-register.md)) passes the same options, except that
-`feature_extractor` is called once per session with `--image_list_path`,
-`--ImageReader.single_camera_per_folder` and `--ImageReader.camera_params` in place of
-`--ImageReader.single_camera`, and that it matches with `matches_importer` (`--match_list_path`,
-`--match_type pairs`, `--FeatureMatching.type`, `--FeatureMatching.use_gpu`) unless every pair is
-wanted. All of those are in this build's `-h` output, and the `COLMAP_E2E=1` toy test runs them
-against 3.13.0 (checked 2026-11-17: exit 0, three sessions on three cameras).
+`feature_extractor` is called once per session, with `--image_list_path` and
+`--ImageReader.single_camera_per_folder` in place of `--ImageReader.single_camera` and that
+session's own `--ImageReader.camera_params`, and that it matches with `matches_importer`
+(`--match_list_path`, `--match_type pairs`, `--FeatureMatching.type`, `--FeatureMatching.use_gpu`)
+unless every pair is wanted. All of those are in this build's `-h` output, and the
+`COLMAP_E2E=1` toy test runs them against 3.13.0 (checked 2026-11-17: exit 0, three sessions on
+three cameras).
 
 The 3.13 option-namespace move (`max_image_size` stayed under `SiftExtraction`
 while `type`/`use_gpu` moved to `FeatureExtraction`) is the one that bites, and
 it is already handled — the comment in `featureExtractorArgs`
 (`server/colmap/colmap_poses.ts`) records what the wrong spelling looked like.
+
+### Option names: 3.13 and 4.x
+
+4.x finished that move, and renamed the matcher type the stages ask for:
+
+| What | COLMAP 3.13 | COLMAP 4.x |
+|---|---|---|
+| The longest image edge | `--SiftExtraction.max_image_size` | `--FeatureExtraction.max_image_size` |
+| SIFT features matched by brute force | `--FeatureMatching.type SIFT` | `--FeatureMatching.type SIFT_BRUTEFORCE` |
+
+Each refuses the other's spelling and stops the step with exit 1. So the server reads which
+options the installed binary takes from its own `<command> -h`, once per binary (again when the
+file changes), and passes those names (`server/colmap/colmap_options.ts`;
+`tests/unit/server/colmap_options.test.ts`, `tests/unit/server/splat_train_colmap_args.test.ts`).
+`COLMAP_MATCHER_TYPE=SIFT` or `SIFT_BRUTEFORCE` is passed under the binary's own spelling too. A
+binary that lacks an option a stage passes makes that stage `skipped`, naming the option, before
+any step runs, and `GET /capabilities` shows the stage as not ready with the same words
+(`tests/unit/server/capabilities.test.ts`). Every other option is spelled the same in 4.1.1's help;
+the help Homebrew's 4.1.1 printed is kept in `tests/fixtures/colmap-help/4.1.1/`.
 
 ## GPU is off on purpose, and it is not the bottleneck
 

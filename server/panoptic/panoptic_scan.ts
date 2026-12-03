@@ -44,6 +44,7 @@ import {
 import { locateTool, runnerToolLookup } from '../exec_probe.ts'
 import { sampleEvenly } from '../sample_even.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from '../run_with_deadline.ts'
+import { REPO_WORKER } from '../subprocess.ts'
 import {
   formatSegmentSummary,
   MIN_SEGMENT_PIXELS,
@@ -201,7 +202,7 @@ async function defaultSpawn(
 ): Promise<{ code: number; stderr: string; timeoutReason: string | null }> {
   const out = await runWithDeadline(
     bin,
-    { args, env, stdout: 'piped', stderr: 'piped' },
+    { ...REPO_WORKER, args, env, stdout: 'piped', stderr: 'piped' },
     budgetFromEnv('PANOPTIC_TIMEOUT_MS', DEFAULT_PANOPTIC_TIMEOUT_MS),
     KILL_GRACE_MS,
     signal,

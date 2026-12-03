@@ -55,6 +55,7 @@ import * as fs from 'node:fs/promises'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
 import { runCommand } from '../../../server/subprocess.ts'
+import { reportingInterpreter } from './fake_worker.ts'
 
 const PYTHON = await floorPlanPython()
 /** Any file that exists and is executable, to stand in for an interpreter the `_spawn` seam never runs. */
@@ -349,6 +350,22 @@ function dxfWallLines(dxf: string): number[][] {
       return [10, 20, 11, 21].map((code) => Number(codes.get(code)))
     })
 }
+
+test('runFloorPlan starts the worker in a process group of its own, with a stdin pipe that closes when the server goes', { skip: process.platform === 'win32' }, async () => {
+  // So the server stops it when the server stops, and the worker stops itself if the server is killed outright
+  // (server/subprocess.ts, scripts/_exit_with_parent.py).
+  const { tmp, session } = await makeSession(TINY_PLY)
+  try {
+    const python = await reportingInterpreter(tmp)
+    const result = await runFloorPlan({ sessionDir: session, ...outputs(tmp), python: python.bin, workerPath: python.bin })
+    assertEquals(result.status, 'error', 'the stand-in exits 1')
+    const started = await python.report()
+    assertEquals(started.pgid, started.pid, 'the worker leads a process group of its own')
+    assertEquals(started.stdin, 'pipe')
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
 
 // ── Through the seam: ok, skip and error ────────────────────────────────────
 

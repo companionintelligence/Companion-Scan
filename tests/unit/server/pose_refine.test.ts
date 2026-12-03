@@ -31,6 +31,8 @@ import { dedupeKeyFor, jobNeedsScan, REQUEST_ONLY_JOB_TYPES } from '../../../ser
 import type { PoseRefineManifest } from '../../../src/world/manifests.ts'
 import { type FakeRefine, type FakeRefineOptions, fakeRefineColmap, fileOf, FOCAL, type TruePose, truthRing, writePosedSession, type WriteOptions } from './pose_refine_fixtures.ts'
 import { SOLVER, turnAbout } from './sfm_fixtures.ts'
+import { colmap411Help, helpListing, helpReader } from './colmap_help_fixtures.ts'
+import { STAGE_OPTIONS } from '../../../server/colmap/colmap_options.ts'
 import { gaussian, lookAtGl, type M3, matMul, mulberry32, mulVec, ringViews, transpose, type V3 } from './toy_sfm_scene.ts'
 
 const SESSION = 'sess-pose-refine'
@@ -466,6 +468,30 @@ test('without COLMAP the run is skipped with the fix, nothing is spawned, and an
     assert(result.manifest.remediation)
     assertEquals([fake.calls.length, result.exitCode], [0, 0])
     assert((await loadRefinedPoses(sessionDir)).ok)
+  })
+})
+
+test('COLMAP 4.1.1 is passed its own option names, and a COLMAP without one the refinement passes is skipped', async () => {
+  await withSession(async ({ sessionDir, run }) => {
+    const { fake, result } = await run({}, { _colmapHelp: helpReader(colmap411Help) })
+    const extract = fake.calls.find((call) => call[0] === 'feature_extractor')!
+    assertEquals(argOf(extract, '--FeatureExtraction.max_image_size'), '1600')
+    assertFalse(extract.includes('--SiftExtraction.max_image_size'))
+    assertEquals(argOf(fake.calls.find((call) => call[0] === 'matches_importer')!, '--FeatureMatching.type'), 'SIFT_BRUTEFORCE')
+    assertEquals(result.manifest.params.matcherType, 'SIFT_BRUTEFORCE')
+    const earlier = (await loadRefinedPoses(sessionDir)).ok
+
+    // A triangulator without the option that keeps two-view tracks: nothing is spawned, and an earlier refinement stays.
+    const lacking = helpReader((command) =>
+      command === 'point_triangulator'
+        ? helpListing(STAGE_OPTIONS.point_triangulator.filter((option) => option !== '--Mapper.tri_ignore_two_view_tracks'))
+        : colmap411Help(command)
+    )
+    const skipped = await run({}, { _colmapHelp: lacking })
+    assertEquals([skipped.result.status, skipped.result.exitCode, skipped.fake.calls.length], ['skipped', 0, 0])
+    assertStringIncludes(skipped.result.manifest.skippedReason!, 'point_triangulator --Mapper.tri_ignore_two_view_tracks')
+    assertStringIncludes(skipped.result.manifest.remediation!, 'COLMAP 3.13 or 4.x')
+    assertEquals((await loadRefinedPoses(sessionDir)).ok, earlier)
   })
 })
 

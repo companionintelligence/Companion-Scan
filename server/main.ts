@@ -375,7 +375,7 @@ import type {
 } from '../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { runCommand } from './subprocess.ts'
+import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
 import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
@@ -8887,6 +8887,16 @@ async function enqueueKeyframePurgeJob(payload: { dryRun: boolean }): Promise<vo
 // server starts accepting requests.
 // A run of the photo method that died with the server left COLMAP's database and model of camera frames behind: gone first.
 await sweepAllWorkDirs(PROJECT_MEDIA_DIR)
+// A worker that a killed server left running is stopped before its job is requeued below, so the job does not run
+// twice at once; from here on, the Python workers this server starts are stopped when it stops (server/subprocess.ts).
+// The records are kept per server state, as SCANS_DIR is: a test server gives its own (tests/unit/server/server_core_harness.ts).
+const WORKER_GROUPS_DIR = process.env.WORKER_GROUPS_DIR ?? './.runtime/worker-groups'
+for (const left of await stopLeftoverProcessGroups(WORKER_GROUPS_DIR)) {
+  if (left.outcome === 'stopped' || left.outcome === 'running') {
+    console.warn(`[workers] ${left.outcome === 'stopped' ? 'stopped' : 'could not stop'} process group ${left.pid}, left running by server ${left.serverPid}: ${left.command.join(' ')}`)
+  }
+}
+stopProcessGroupsOnExit(WORKER_GROUPS_DIR)
 await recoverWorldJobsOnBoot()
 scheduleKeyframeRetention(process.env[KEYFRAME_RETENTION_ENV], () => enqueueKeyframePurgeJob({ dryRun: false }))
 
