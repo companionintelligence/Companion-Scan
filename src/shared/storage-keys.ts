@@ -235,3 +235,17 @@ export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
  * the reload so the start screen can say it once. Read and removed on the next start.
  */
 export const LAST_SAVED_SCAN_KEY = 'companion-scan-last-saved'
+
+/**
+ * localStorage key: set to '1' once a phone app has logged its launch-timing line (src/shared/launch-timing.ts), so
+ * the line of a later launch does not say it is the first. Not user data. Renaming it makes the next launch of every
+ * installed app say "first launch" once, which would mislead a start-up time read from it (device row N-01).
+ */
+export const LAUNCHED_KEY = 'companion-scan-launched'
+
+/**
+ * sessionStorage key: set to '1' by the first page of a phone app's run that logs the launch-timing line
+ * (src/shared/launch-timing.ts). The WebView keeps it across the run's reloads and page changes and starts the next run
+ * without it, so a later page of the same run says "page load", not "relaunch". Not user data.
+ */
+export const LAUNCH_SESSION_KEY = 'companion-scan-launch-session'

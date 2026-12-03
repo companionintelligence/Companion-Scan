@@ -465,6 +465,14 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return this.failure
   }
 
+  /**
+   * Why ARKit stopped the native session (the `failed` event, onSessionFailed), or null when it has not since the last start.
+   * This provider has stopped by then, so activeRuntime() reads `idle` as before a start: this tells the two apart.
+   */
+  sessionFailed(): string | null {
+    return this.sessionFailure
+  }
+
   /** `native` while the ARKit / ARCore session runs, `fallback` once the web runtime has taken over. */
   activeRuntime(): 'native' | 'fallback' | 'idle' {
     if (this.delegate) return 'fallback'

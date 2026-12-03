@@ -6,8 +6,11 @@ iPad Safari, which have no WebXR AR.
 ## What it is
 
 - `index.html` loads the engine, `public/xr.js`, with the `slam` chunk preloaded, on every load
-  except three: `?ar=webxr` (the [WebXR path](web-webxr.md)), `?mock=xr8` (the scripted engine the
-  tests use), and the desktop app, which carries no engine.
+  except these. `?ar=webxr` (the [WebXR path](web-webxr.md)), `?mock=xr8` (the scripted engine the
+  tests use), the desktop app and the WebXR-only Android build load no engine; those two apps carry
+  none. The iOS app loads the engine without the preload, unless `?ar=8thwall` or an 8th Wall build
+  asks for it: it scans with ARKit, and `src/ar/eighthwall.ts` loads the chunk only if 8th Wall
+  takes over the scan (`tests/unit/node/desktop_engine_state.test.ts`).
 - `src/main.ts` waits for the engine and starts the scanner on the 8th Wall provider,
   `src/ar/eighthwall.ts`. If the engine does not arrive, the scanner tries WebXR, which Safari does
   not have.

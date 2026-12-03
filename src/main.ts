@@ -39,6 +39,8 @@ import { KeyframeStreamer } from './capture/keyframes'
 import { mountKeyframeFrames } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
 import { armScanTeardown } from './capture/scan-teardown.ts'
+import { personClipBlocked } from './capture/clip-camera'
+import { logLaunchTiming } from './shared/launch-timing'
 
 /**
  * Holds the screen awake for as long as AR is running. Acquired only after
@@ -537,6 +539,8 @@ async function main() {
   // end of section 1. It used to get only a status line, and was lost.
   // The desktop app's button stays as the top of main() left it: unavailable, saying why (FN-019).
   if (!desktopApp) setStartButtonState('ready')
+  // The phone apps say how long that took, for device row N-01 (src/shared/launch-timing.ts).
+  if (isNativeShell() && !desktopApp) logLaunchTiming()
 
   // ── 1. Store + scan accumulators ────────────────────────────────────────────
   // The role was settled at the top of main(), before anything was wired (MAIN9-1, MAIN10-1). A
@@ -930,8 +934,9 @@ async function main() {
       : undefined,
     // Wave 05 ticket 0004 — the toggle is always offered, but a device
     // without WebGPU gets told specifically why it's disabled instead of
-    // just failing on use (this ticket's Acceptance Criteria).
-    router.hasWebGPU ? null : 'This browser has no WebGPU support',
+    // just failing on use (this ticket's Acceptance Criteria). An app says
+    // that the app has no on-device path, and where its photos go.
+    router.onDeviceUnavailableReason,
     resetScanner,
   )
   panel.mount()
@@ -1752,18 +1757,26 @@ async function main() {
   // (FN-028, FN-108). The take is new for each recording, and this page's member id is the same for all of them.
   let clipTake: ClipTake | null = null
   let clipClientId: string | null = null
+  // While the apps' native AR session has the scan it holds the camera, and a clip cannot open it
+  // (src/capture/clip-camera.ts). The button stays, dimmed, with the reason as its title, and a tap says why.
+  const clipEngine = nativeProbe?.engine ?? null
+  const personClipReason = () => personClipBlocked(provider, clipEngine)
 
   const setPersonCaptureUI = (recording: boolean, label: string) => {
     const btn = document.getElementById('person-capture-btn') as HTMLButtonElement | null
     if (btn) {
+      const blocked = recording ? null : personClipReason()
       btn.classList.toggle('active', recording)
-      btn.title = recording ? `Recording a person · ${label}` : 'Record a person (4D capture)'
+      if (blocked) btn.setAttribute('aria-disabled', 'true')
+      else btn.removeAttribute('aria-disabled')
+      btn.title = recording ? `Recording a person · ${label}` : blocked ?? 'Record a person (4D capture)'
       const state = btn.querySelector('.rail-state')
-      if (state) state.textContent = recording ? 'Recording' : ''
+      if (state) state.textContent = recording ? 'Recording' : blocked ? 'Off' : ''
     }
     const countEl = document.getElementById('person-capture-count')
     if (countEl) countEl.textContent = recording ? label : ''
   }
+  setPersonCaptureUI(false, '')
 
   const stopPersonCapture = async () => {
     if (!clipRecorder) return
@@ -1829,6 +1842,12 @@ async function main() {
       void stopPersonCapture()
       return
     }
+    const blocked = personClipReason()
+    if (blocked) {
+      setPersonCaptureUI(false, '')
+      overlay.setStatus(`✕ ${blocked}`)
+      return
+    }
     clipStarting = true
     clipStopAsked = false
     void (async () => {
@@ -1837,7 +1856,7 @@ async function main() {
         const { ClipRecorder } = await import('./capture/clip-recorder')
         const take = mintClipTake(clipClientId)
         clipClientId = take?.clientId ?? clipClientId
-        const recorder = new ClipRecorder(provider, { takeId: take?.takeId ?? null, clientId: take?.clientId ?? null })
+        const recorder = new ClipRecorder(provider, { takeId: take?.takeId ?? null, clientId: take?.clientId ?? null, engine: clipEngine })
         recorder.onStatus = (status) => {
           if (status.state === 'starting') {
             overlay.setStatus(status.message)
@@ -2234,6 +2253,8 @@ async function main() {
       if (failure.beforeFirstPose) return
       arStopped = true
       autoCapture.paused = true
+      // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
+      if (!clipRecorder) setPersonCaptureUI(false, '')
       // A scan already ending goes on ending, under its own status line. If it stays open ("Keep the scan open"), it says then
       // that AR stopped (stopScan).
       if (endingScan) return
@@ -2308,6 +2329,8 @@ async function main() {
     overlay.setStatus(verdict.headline)
     return
   }
+  // A native session that could not start has handed the scan to the web runtime, which leaves the camera to a person clip.
+  if (!clipRecorder) setPersonCaptureUI(false, '')
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
   store.startArRun()

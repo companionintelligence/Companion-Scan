@@ -18,7 +18,14 @@ is [mobile/README.md](../../mobile/README.md).
   native runtime and the status line reads "ARKit ready", which says only that it was chosen. A
   phone without ARKit starts on 8th Wall (`public/xr.js`, bundled unmodified). A native session
   that fails to start hands the same canvas to 8th Wall, then WebXR. `?ar=webxr` and `?ar=8thwall`
-  keep their web runtimes.
+  keep their web runtimes. The app loads 8th Wall's engine at launch without its SLAM part
+  (`xr-slam.js`, 5.5 MB), which 8th Wall loads when it takes over; the web app and the Android app
+  load both at once (`tests/unit/node/desktop_engine_state.test.ts`; Checklist D row 22).
+- **Person capture is off while ARKit runs the scan.** ARKit holds the camera, which the person
+  clip's own camera stream would need, so the action rail's person button is dimmed and a tap says
+  why. It comes back if the scan falls back to 8th Wall. If ARKit stops the session during a
+  scan, it stays off, and the button and a tap say that AR stopped, until a new scan
+  (`tests/unit/node/person_clip_camera.test.ts`; Checklist D rows 21 and 22).
 - `ScanAR` hands the page camera frames (`captureFrame`, a portrait JPEG with pose, projection,
   lens, exposure and a motion-blur estimate), exact hit tests (`hitTest`), pose, feature-point and
   hit-grid events, and LiDAR depth on a phone that has it.
@@ -122,6 +129,7 @@ is [mobile/README.md](../../mobile/README.md).
 | Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted: the collected data types of [PRIVACY.md](../operations/PRIVACY.md#9-store-answers-draft-after-section-1) section 9, for a developer who hosts the server, and the required-reason APIs of the splat solve) |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
 | Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. `src/ui/queue-notice.ts` words its notices. Not run on a device |
+| Export compliance | `mobile/ios/App/App/Info.plist` answers App Store Connect's encryption question: `ITSAppUsesNonExemptEncryption` is false. All the app's encryption is Apple's (HTTPS through WebKit, and the system sheet the sign-in runs in), and its own code only hashes, with SHA-256 (`tests/unit/node/mobile_shell_config.test.ts`) |
 | Not used | `ArSessionPlugin.swift` is in the tree, unregistered, and not in the Xcode target ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#ar-in-the-shells)) |
 
 ## Build
@@ -169,6 +177,15 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
   using the web runtime:` means it fell back to 8th Wall.
+- Launch time (Checklist D row 20): the app logs one console line each time the scanner's Start
+  button is ready,
+  `[launch] first launch: Start ready <ms> ms after the page began loading (first paint <ms> ms; page began <time>)`.
+  It says `first launch` the first time the app runs on the phone (an update keeps the mark, so
+  delete the app first), `relaunch` once the app is quit and opened again, and `page load` when the
+  scanner loads again in the same run, such as the reload after End scan or the way back from the
+  editor. Only the first two are launches (`tests/unit/node/launch_timing.test.ts`). Time before
+  the page began is the app's and WebKit's own start, which the page cannot see: the device
+  console's timestamps place the line against the app's launch.
 - Without a device: `npm run test:native-ar` and `npm run test:splat-solve` (the web side against a
   fake plugin), and `npm run device:preflight`, which checks the iOS manifest, the permission keys
   and the Swift syntax. The splat solve's own tests run on a Mac
@@ -196,3 +213,15 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   server, which the owner has not decided (PRIVACY.md section 1), and the privacy policy is open.
 - The App Store and TestFlight need the owner's Apple account. A bare wrapper around an AR app is a
   high review risk under Apple 4.2.1, and the store gates ask for measurement first.
+- The app still carries about 24 MB of 8th Wall's engine that it never loads: `xr-face.js`
+  (7.7 MB) and `resources/face-model.tflite`, `face-mesh-model.tflite` and `face-ear-model.tflite`
+  (4.1 MB), for the engine's face effects, and `resources/semantics-worker.js` and
+  `semantics-model.tflite` (7.5 MB) and `media-worker.js` (5 MB), for its sky layers and its video
+  recorder. The scanner asks the engine for none of them: it loads the SLAM chunk alone, uses none
+  of those modules, and the engine imports the face chunk only when asked for it
+  (`tests/unit/node/native_build.test.ts`). No device run has yet checked that the engine never
+  fetches the two workers. They stay because the XR Engine License Agreement allows the engine only
+  "in the original form" (section 1.1), and `scripts/native/check-xr-engine.mjs` stops a mobile
+  build that lacks any of its files. Whether the apps may leave them out is open, as part of the
+  owner's sign-off on the licence ([mobile/README.md](../../mobile/README.md#gates), *xr.js
+  licence*); until then the bundle carries more than iOS loads.

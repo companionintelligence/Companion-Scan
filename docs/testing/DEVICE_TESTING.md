@@ -326,6 +326,22 @@ map name from the page's `?world=` Place (never `default`), so these rows are
 the check of relocalization until the Place flow is confirmed on a phone (see
 ADR 0010).
 
+**The app around the scan.** Rows 20 to 22 time the app's start and check which runtime may have the camera.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 20 | Launch time (N-01 of the iOS review). Delete the app, install a debug build, and launch it from the home screen while a screen recording with a clock runs. Read the console in Web Inspector, or launch with `xcrun devicectl device process launch --console --terminate-existing --device <id> com.companionintelligence.scan` in place of the tap. Quit the app from the app switcher and launch it again, then run `location.reload()` in the console. Make one of the launches with Xcode's debugger detached: install with `xcrun devicectl device install app`, not Xcode's Run | The start screen shows within 5 s of the tap, both times. The console has one line each time the Start button is ready: `[launch] first launch: Start ready <ms> ms after the page began loading (first paint <ms> ms; page began <time>)` on the first launch, `[launch] relaunch: …` after the relaunch, and `[launch] page load: …` after the reload. Write down the three times, the time from the tap to the start screen in the recording, and which launches had the debugger attached. A first launch that stays blank for long, as the Simulator's did for over a minute, is a finding: record it in Web Inspector's Timelines tab |
+| 21 | Person capture while ARKit scans. Tap Walk the room, pick a Place, and walk until tracking reads NORMAL. Tap **More** and look at the Person button, then tap it. Read `document.getElementById('person-capture-btn').title` in the console | The Person button is dimmed and reads Off. The tap shows `✕ Person capture is off while ARKit runs the scan: both need the camera` in the status line and does nothing else: no camera prompt, no recording, and the camera picture keeps moving. Tracking stays NORMAL, with no `[native-ar] trackingStatus: NOT_AVAILABLE` line. The title is the same sentence, without the ✕ |
+| 22 | 8th Wall in the app. With Web Inspector's Network tab open, run `location.reload()` and wait at the start screen, then run `await XR8.loadChunk('slam')`. Next, run `location.assign('/?ar=8thwall')`, tap Walk the room, pick a Place and walk until tracking reads NORMAL. Tap **More**, then **Person**; wait 6 s and tap **Person** again. Wherever a native start fails in another row (`[native-ar] the native session did not start; using the web runtime:`), look at the Person button there too | At the start screen the Network tab lists `xr.js` and no `xr-slam.js`, and the `loadChunk` call fetches `xr-slam.js` and resolves. With `?ar=8thwall` the status line reads "8th Wall ready", the console shows `[8thwall] Camera status:` lines, then `[8thwall] trackingStatus: NORMAL`, and no `[native-ar] trackingStatus:` line. The Person button is not dimmed and has no Off, and the first tap reaches the recorder: record whether it records ("Recording a person") and whether 8th Wall keeps tracking, as Checklist C1 asks. After a failed native start the button is not dimmed either, and `xr-slam.js` is fetched only then |
+
+Rows 20 to 22 check on the phone what the tests read in the code. Row 20: the scanner logs one launch line each time its
+Start button is ready: `first launch` until this phone has logged one, then `relaunch` in a new run of the app and
+`page load` within a run (`tests/unit/node/launch_timing.test.ts`). Row 21: while the native runtime has the scan, the
+Person button is off and a tap never asks for the camera (`tests/unit/node/person_clip_camera.test.ts`). Row 22: the iOS
+app loads the engine without its SLAM chunk, which `src/ar/eighthwall.ts` loads when 8th Wall starts
+(`tests/unit/node/desktop_engine_state.test.ts`), and a scan on 8th Wall offers person capture again
+(`person_clip_camera.test.ts`). Not run on a device.
+
 Row 14 checks on the phone what `tests/unit/node/wp-leave-scanner.test.ts` reads in the code: the page stops the AR
 provider on `pagehide`, and the plugin ends its session itself when the web view loads another page, after it saves a
 named Place's map. Not run on a device.
@@ -410,6 +426,16 @@ wall, a downward one the ceiling, an upward one the floor when it lies within 15
 other upward plane a raised surface with no tag. Planes alone cannot see the object itself, so a detection is placed on
 them (`src/spatial/scene-raycast.ts`) only when ARCore's hit test and feature points miss it, and they ride in the
 scan's upload as its `sceneGraph`. Nothing about them has run on a device.
+
+**Person capture beside ARCore.** Row 16 checks which runtime may have the camera, as Checklist D row 21 does on iOS.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 16 | Person capture while ARCore scans. Start AR as in row 4 and walk until tracking reads NORMAL. Tap **More** and look at the Person button, then tap it. Do the same on the 8th Wall build (row 12) | Under ARCore the Person button is dimmed and reads Off. The tap shows `✕ Person capture is off while ARCore runs the scan: both need the camera` in the status line and does nothing else: no camera prompt, no recording, and the camera picture keeps moving, with no `[native-ar] trackingStatus: NOT_AVAILABLE` line. On the 8th Wall build the button is not dimmed and the tap reaches the recorder: record whether it records and whether 8th Wall keeps tracking, as Checklist C1 asks |
+
+Row 16 checks on the device what `tests/unit/node/person_clip_camera.test.ts` reads in the code: while ARCore has the
+scan, from the moment the native runtime is chosen, the Person button is off and a tap never asks for the camera; on a
+web runtime it is on. Not run on a device.
 
 ## Checklist F — Meta Quest 3 scene scanner (WebXR, `/quest.html`)
 

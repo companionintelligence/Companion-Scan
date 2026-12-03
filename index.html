@@ -85,7 +85,7 @@
       required, but NOT open source — see the licence note at the top of
       src/ar/eighthwall.ts before shipping this in a paid product.
       Download from https://8th.io/xrjs and place in public/xr.js
-      data-preload-chunks="slam" eagerly loads SLAM/world-tracking.
+      data-preload-chunks="slam" eagerly loads SLAM/world-tracking, except in the iOS app (see below).
     -->
     <script>
       // AR engine selection:
@@ -108,7 +108,11 @@
           const xrScript = document.createElement('script')
           xrScript.async = true
           xrScript.src = '/xr.js'
-          xrScript.dataset.preloadChunks = 'slam'
+          // The iOS app scans with ARKit and starts the engine only when a native session cannot start, and then
+          // src/ar/eighthwall.ts loads the SLAM chunk itself. So unless a runtime is forced, the app does not
+          // preload that 5.5 MB chunk, and its WebAssembly, at every launch. Capacitor's bridge is there before any page script.
+          const iosAppNativeFirst = window.Capacitor?.getPlatform?.() === 'ios' && !params.get('ar') && !buildRuntime
+          if (!iosAppNativeFirst) xrScript.dataset.preloadChunks = 'slam'
           // main.ts reads this to tell a download still in flight from one that failed.
           xrScript.dataset.state = 'loading'
           xrScript.addEventListener('load', () => { xrScript.dataset.state = 'loaded' })
@@ -1256,6 +1260,8 @@
       }
 
       #scanner-action-rail > [hidden] { display: none; }
+      /* A control that cannot run here stays, dimmed, and a tap says why: the person clip while the apps' native AR has the camera. */
+      #scanner-action-rail > [aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
 
       #scanner-action-rail .rail-caption {
         color: var(--ci-text);

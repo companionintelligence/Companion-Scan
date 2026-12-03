@@ -199,7 +199,7 @@ test('the Capacitor app id matches the Android applicationId and the iOS bundle 
 type PlistValue = string | boolean | PlistValue[] | { [key: string]: PlistValue }
 
 /**
- * Reads a property list of dict, array, key, string, true and false, which is all a privacy manifest holds. Anything else
+ * Reads a property list of dict, array, key, string, true and false, which is all a privacy manifest or the app's Info.plist holds. Anything else
  * (a number, a date, data) fails the test rather than being read wrong.
  */
 function parsePlist(xml: string): PlistValue {
@@ -384,4 +384,59 @@ test("Capacitor's web view grants WebKit's request for device orientation and mo
     assert.ok(linked.includes(file), `Capacitor's sources were read: ${file}`)
   }
   assert.deepEqual(linked.filter((path) => CORE_MOTION.test(read(path))), [])
+})
+
+// ── The encryption export question ───────────────────────────────────────────
+
+/**
+ * Cryptography in native code: an import of a cryptography library on a line that is not a comment (CryptoKit, swift-crypto's
+ * Crypto, CommonCrypto, CryptoSwift, OpenSSL, libsodium), or a call that encrypts with CommonCrypto or a Security key. The
+ * Keychain is not on the list: it is the system's own encryption.
+ */
+const NATIVE_CRYPTOGRAPHY = /^[^\n/]*(?:\bimport\b|#include\b)[^\n/]*\b(?:CryptoKit|Crypto|CommonCrypto|CryptoSwift|OpenSSL|openssl|Sodium|sodium)\b|\bCCCrypt\w*\s*\(|\bSecKey(?:CreateEncryptedData|CreateDecryptedData|Encrypt|Decrypt)\b/m
+
+/** The page's own TypeScript and JavaScript under `dir`, from the repo root. */
+function pageSources(dir: string): string[] {
+  return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = `${dir}/${entry.name}`
+    if (entry.isDirectory()) return pageSources(path)
+    return /\.(?:ts|js|mjs)$/.test(entry.name) ? [path] : []
+  })
+}
+
+// docs/targets/ios.md (Entry points and files, Export compliance) says Info.plist answers App Store Connect's encryption
+// question: ITSAppUsesNonExemptEncryption is false, because all the app's encryption is Apple's (HTTPS through WebKit, and the
+// system sheet the sign-in runs in) and its own code only hashes. If this fails, look at that answer again before changing
+// either: a cipher in the app's own code, even a standard one, can change it.
+test("Info.plist says the iOS app uses no non-exempt encryption, and the app's own code encrypts nothing", () => {
+  const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
+  assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'a boolean false: no encryption beyond what the system does')
+
+  const own = [...nativeSources('mobile/ios/App/App'), ...nativeSources('mobile/ios/SplatKit')]
+  assert.ok(own.includes('mobile/ios/App/App/ScanARPlugin.swift'), "the app's native sources were read")
+  assert.deepEqual(own.filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))), [], 'no native code of the app has cryptography of its own')
+
+  const page = [...pageSources('src'), ...readdirSync(ROOT).filter((name) => name.endsWith('.html'))]
+  const webCrypto = page.flatMap((path) => [...read(path).matchAll(/\bsubtle\s*\.\s*(\w+)/g)].map((m) => `${path}: ${m[1]}`))
+  assert.ok(webCrypto.length > 0, 'the WebCrypto calls were found (the sign-in hashes its PKCE verifier)')
+  assert.deepEqual(webCrypto.filter((use) => !use.endsWith(': digest')), [], 'the page uses WebCrypto only to hash')
+})
+
+test('the Capacitor the app links has no cryptography but the SHA-256 hash of its app id', {
+  skip: capacitorMissing.length ? `not installed: ${capacitorMissing.join(', ')} (run npm ci in mobile/)` : false,
+}, () => {
+  const appUUID = `${CAPACITOR_IOS}/Capacitor/Capacitor/AppUUID.swift`
+  assert.deepEqual(CAPACITOR_NATIVE.flatMap(nativeSources).filter((path) => NATIVE_CRYPTOGRAPHY.test(read(path))), [appUUID], 'one file imports CommonCrypto')
+  assert.deepEqual([...new Set(read(appUUID).match(/\bCC_\w+/g))].sort(), ['CC_LONG', 'CC_SHA256', 'CC_SHA256_DIGEST_LENGTH'], 'to hash, which is not encryption')
+})
+
+// scripts/device-preflight.mjs fails without any of these. The motion string stays although no motion prompt comes (above).
+test('Info.plist keeps the purpose strings device:preflight checks, the motion one included', () => {
+  const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
+  const preflight = read('scripts/device-preflight.mjs')
+  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMotionUsageDescription']) {
+    assert.ok(preflight.includes(`'${key}'`), `device:preflight checks ${key}`)
+    const purpose = info[key]
+    assert.ok(typeof purpose === 'string' && purpose.trim().length > 0, `${key} is in Info.plist, with words`)
+  }
 })

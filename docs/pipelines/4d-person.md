@@ -78,6 +78,7 @@ so today every multi-clip take densifies. The single-clip path does not depend o
 | Path | Role |
 | --- | --- |
 | `src/capture/clip-recorder.ts` | `MediaRecorder` lifecycle, codec negotiation, camera teardown |
+| `src/capture/clip-camera.ts` | whether a clip can have the camera: not in the Android and iOS apps while the scan runs on the phone's own AR, which holds it (`tests/unit/node/person_clip_camera.test.ts`) |
 | `src/capture/clip-validation.ts` | 4DAnyone's input rules, checked on device |
 | `src/capture/pose-track.ts` | timestamped pose sampling; `medianSpeedMps` |
 | `src/capture/clock-sync.ts` | NTP-style offset estimation |

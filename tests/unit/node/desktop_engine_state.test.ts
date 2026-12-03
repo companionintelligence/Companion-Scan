@@ -319,29 +319,54 @@ test('source shape: one reason feeds the overlay, the start screen and the Start
   )
 })
 
+type LoaderScript = { src?: string; dataset: Record<string, string> }
+
 /**
  * index.html's engine loader, the plain script near the top of its <head>, run against stand-ins for the page it reads:
  * `search` is the address's query, `buildRuntime` the content of the scan-ar-runtime meta tag vite.config.ts writes for
- * a build that forces a runtime (null for no tag), and `tauri` whether the desktop app's webview runs it. Returns the
- * scripts it asked for.
+ * a build that forces a runtime (null for no tag), and `window` the globals a shell gives the page before its scripts
+ * (`__TAURI_INTERNALS__` in the desktop app, Capacitor's bridge in the phone apps). Returns the scripts it added.
  */
-function loaderRequests(search: string, buildRuntime: string | null, tauri: boolean): string[] {
+function runLoader(search: string, buildRuntime: string | null, window: Record<string, unknown>): LoaderScript[] {
   const html = read('index.html')
   const start = html.indexOf('      // AR engine selection:')
   assert.notEqual(start, -1, 'index.html has the engine loader')
   const body = html.slice(start, html.indexOf('</script>', start))
-  const requested: string[] = []
+  const added: LoaderScript[] = []
   const document = {
     querySelector: (selector: string) => (selector === 'meta[name="scan-ar-runtime"]' && buildRuntime !== null
       ? { getAttribute: (name: string) => (name === 'content' ? buildRuntime : null) }
       : null),
     createElement: () => ({ dataset: {}, addEventListener: () => {} }),
-    head: { appendChild: (element: { src?: string }) => { requested.push(String(element.src)) } },
+    head: { appendChild: (element: LoaderScript) => { added.push(element) } },
     addEventListener: () => {},
   }
-  new Function('location', 'document', 'window', body)({ search }, document, tauri ? { __TAURI_INTERNALS__: {} } : {})
-  return requested
+  new Function('location', 'document', 'window', body)({ search }, document, window)
+  return added
 }
+
+/** The scripts the loader asked for, in a browser or a phone app (`tauri` false) or in the desktop app. */
+function loaderRequests(search: string, buildRuntime: string | null, tauri: boolean): string[] {
+  return runLoader(search, buildRuntime, tauri ? { __TAURI_INTERNALS__: {} } : {}).map((element) => String(element.src))
+}
+
+test('the iOS app loads the engine for its fallback but does not preload the SLAM chunk, which every other page that loads it does', () => {
+  const ios = { Capacitor: { getPlatform: () => 'ios' } }
+  const android = { Capacitor: { getPlatform: () => 'android' } }
+  const engine = (search: string, build: string | null, window: Record<string, unknown>) =>
+    runLoader(search, build, window).find((element) => element.src === '/xr.js')
+  assert.equal(engine('', null, {})?.dataset.preloadChunks, 'slam', 'a browser')
+  assert.equal(engine('', null, android)?.dataset.preloadChunks, 'slam', 'the Android app, whose ARCore may be missing')
+  const app = engine('', null, ios)
+  assert.ok(app, 'the iOS app still loads xr.js: a native session that cannot start hands over to the engine')
+  assert.equal(app.dataset.preloadChunks, undefined, 'without the 5.5 MB chunk, at every launch, on a phone that scans with ARKit')
+  assert.equal(app.dataset.state, 'loading', 'waitForXR8 still follows the download')
+  assert.equal(engine('?ar=8thwall', null, ios)?.dataset.preloadChunks, 'slam', 'an iOS page forced to 8th Wall starts on it')
+  assert.equal(engine('', '8thwall', ios)?.dataset.preloadChunks, 'slam', 'and so does an 8th Wall build')
+  // The provider loads the chunk when it starts, and xr.js reads data-preload-chunks for what to load before it is ready.
+  assert.match(read('src/ar/eighthwall.ts'), /\n {4}await XR8\.loadChunk\('slam'\)\n/)
+  assert.match(read('public/xr.js'), /getAttribute\("data-preload-chunks"\)/)
+})
 
 test('engineExpected is the decision index.html makes when it requests xr.js, for every page, app and build', () => {
   for (const ar of [null, 'webxr', '8thwall']) {

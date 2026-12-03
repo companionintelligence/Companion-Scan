@@ -19,6 +19,10 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   is missing. A native session that was supported and still fails to start hands the same canvas to
   8th Wall, then WebXR. `?ar=webxr` and `?ar=8thwall` keep their web runtimes
   (`src/ar/runtime-select.ts`).
+- **Person capture is off while ARCore runs the scan.** ARCore holds the camera, which the person
+  clip's own camera stream would need, so the action rail's person button is dimmed from the
+  moment the native runtime is chosen, and a tap says why. It comes back if the scan falls back to
+  8th Wall (`tests/unit/node/person_clip_camera.test.ts`; Checklist E row 16).
 - ARCore can still be checking when the app starts, so the page asks again: at most five times, a
   second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`).
 - ARCore is optional (the `com.google.ar.core` meta-data is `optional`), so the app installs on

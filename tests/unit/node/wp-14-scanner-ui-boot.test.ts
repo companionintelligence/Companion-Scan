@@ -337,7 +337,8 @@ test('FN-028, FN-108: a person clip is recorded and uploaded in a take, with thi
     () => { throw new TypeError('crypto.randomUUID is not a function') }, newClientId, { warn() {} },
   ) as (clientId: string | null) => unknown
   assert.equal(noCrypto(null), null, 'a browser that cannot mint ids sends the clip without a take, as before')
-  assert.match(mainBody, /new ClipRecorder\(provider, \{ takeId: take\?\.takeId \?\? null, clientId: take\?\.clientId \?\? null \}\)/)
+  // The engine names the phone's AR in the recorder's refusal (tests/unit/node/person_clip_camera.test.ts).
+  assert.match(mainBody, /new ClipRecorder\(provider, \{ takeId: take\?\.takeId \?\? null, clientId: take\?\.clientId \?\? null, engine: clipEngine \}\)/)
   assert.match(mainBody, /takeId: take\?\.takeId \?\? null,\n\s+clientId: take\?\.clientId \?\? null,\n\s+onProgress:/, 'the upload names the same take')
 })
 

@@ -31,7 +31,9 @@ app never loads the 8th Wall engine, and its bundle leaves it out.
 - `npm run build` runs `scripts/native/build-web.mjs desktop` first. That is the root
   Vite build with `VITE_DISABLE_PWA=1` (no service worker, no web manifest) into
   `desktop/dist`, without `xr.js`, `xr-slam.js`, `xr-face.js` and `resources/`, and
-  without the model weights and test files no app ships. It refuses a `.env` file that
+  without the model weights and test files no app ships, or the on-device inference
+  runtime that runs only on those weights (`ort/` and the WebGPU worker; the app never
+  offers on-device inference, `tests/unit/node/inference_router.test.ts`). It refuses a `.env` file that
   sets a `VITE_` variable, so no local setting is baked in, and it writes
   `THIRD-PARTY-NOTICES.txt` and `LICENSE.txt` into the bundle.
 - Links stay inside the app only when they are its own pages. The start screen's editor
