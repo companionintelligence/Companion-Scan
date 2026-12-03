@@ -87,6 +87,14 @@ at `b0771b4` with `npm start`:
   Only that happy path ran: `GET /sessions` and `POST /detect` (the detection service on `:8010`)
   were not called, the sign-in routes were not called with sign-in off, and no edge case was
   tried (a slow or refused delete, a retried upload, a missing keyframe index).
+- Those calls are now `tests/unit/server/scan_contract.test.ts`, in `npm run test:server`: a
+  spawned server with the mock engine, with the requests and the reply fields the app reads taken
+  from `tests/fixtures/scan-contract/`. It adds a retried upload (answered from the first by its
+  `Idempotency-Key`), a missing keyframe index (404, and `GET /sessions/:id` lists the indices
+  held), a keyframe with a measured depth map (`depth` and `meta.depth`), the size caps, and the
+  guarded routes with sign-in on. companion-unity's
+  `ScanContractTests` and `ScanSidecarContractTests` check the app's requests against a copy of
+  the same files.
 - `GET /capabilities` found ffmpeg and ffprobe 9.0.2, COLMAP 4.1.1 (Homebrew), python3 3.14.7 and
   node on `PATH`, and the splat-transform CLI in `node_modules`. No job ran through them. COLMAP
   4.1.1, run by hand, refused an option every COLMAP stage passes (the COLMAP row below). Brush,

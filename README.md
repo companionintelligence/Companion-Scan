@@ -749,7 +749,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET`, `POST` | `/authenticate/device` | The approval page for a code. A browser without a session signs in first and comes back to the same code. The page shows the code, the app, what the device says it is and the address it asked from, and connects nothing until both boxes are ticked. |
 | `POST` | `/infer` | Multipart `image` → `RawDetection[]` |
 | `POST` | `/process-scan` | Sync scan analysis: `object-count`, `scene-description`, `floor-plan` |
-| `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/` |
+| `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/`. An optional `Idempotency-Key` header (at most 200 printable characters) names the upload: a repeat with the same key, file and metadata within 15 minutes gets the first reply with `Idempotent-Replayed: true`, and nothing is stored or queued again. The keys are kept in memory, at most 256, so a restart forgets them (`server/scan_upload_replay.ts`; `tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`) |
 | `GET` | `/scans` | Returns JSON array of `{ filename, size, uploadedAt }` |
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs). A job working on the scan is asked to stop; when it has not ended within a few seconds the delete answers 202, hides the scan at once and finishes when the job ends, and asking again answers 404 once it is gone ([PRIVACY.md](docs/operations/PRIVACY.md#5-deletion)) |
 | `GET` | `/scans/:filename/capture-review` | Read-only review of what is recorded about one scan: findings `{code, severity, evidence, suggestion}`, with missing evidence reported as unavailable. Behind the Companion session guard, when it is on, like the rest of `/scans`. See [docs/architecture.md](docs/architecture.md#capture-review) |
@@ -758,6 +758,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and prunes world manifests |
 | `POST` | `/ingest-video` | Video-upload → session scan (no `.glb` on disk) |
 | `GET` | `/sessions` | Lists sessions |
+| `GET` | `/sessions/:id` | One session's record, plus `keyframeIndices`: the indices of the frames it holds, ascending. A keyframe whose upload failed leaves a gap (`tests/unit/server/scan_contract.test.ts`) |
 | `GET` | `/sessions/:id/…` | Session sidecars: `lingbot-map.manifest.json`, `.point-cloud.ply`, `.poses.json`, keyframe JPEGs |
 | `POST` | `/upload-summary` | Stores a scan summary |
 | `GET` | `/scan-locations` | Returns geo-located scan positions |

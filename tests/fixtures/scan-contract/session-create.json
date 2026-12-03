@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "call": "POST /sessions",
+  "about": "Opens a capture session. The client keeps its sessionId for the keyframes, the finalize and the withdrawal.",
+  "request": {
+    "body": "json",
+    "signIn": "guarded",
+    "fields": {},
+    "example": {}
+  },
+  "reply": {
+    "status": [201],
+    "fields": { "sessionId": "string" },
+    "example": { "sessionId": "sess-6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b" }
+  }
+}

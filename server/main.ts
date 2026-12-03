@@ -2,7 +2,7 @@
  * Companion Scan's API server — Hono on Node 26 (@hono/node-server), on :8000
  *
  * POST /infer              multipart { image: File }   → RawDetection[]
- * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }
+ * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job }]
  * GET  /scans/:filename    → model/gltf-binary (source or derived artifact)
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
@@ -16,7 +16,7 @@
  * POST /sessions                       → { sessionId } — begin keyframe capture session
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
- * GET  /sessions/:id                   → session record
+ * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
  * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload is made from); ?withScans=1 takes the scans made from them too
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
@@ -119,7 +119,7 @@ import {
   remoteAddressOf,
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
-import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, writeKeyframe } from './wp-a-keyframes.ts'
+import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import {
   deleteSessionWithScans,
@@ -294,6 +294,7 @@ import {
   sanitiseUploadMetadata,
 } from './world/patch_validate.ts'
 import { storeUploadedScan } from './world/scan_store.ts'
+import { ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
@@ -1042,6 +1043,9 @@ app.post('/client-logs', async (c) => {
 
 // ── Scan file storage ─────────────────────────────────────────────────────────
 
+/** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
+const scanUploads = new ScanUploadReplays()
+
 app.post('/upload-scan', async (c) => {
   console.log('[server] /upload-scan route triggered')
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
@@ -1059,11 +1063,23 @@ app.post('/upload-scan', async (c) => {
     .replace(/^[._-]+/, '') || 'scan'
   const safeName = rawName.endsWith('.glb') ? rawName : `${rawName}.glb`
 
+  let upload: UploadClaim | undefined
   try {
     const buffer = await file.arrayBuffer()
 
     // Optional metadata JSON alongside the .glb
     const metaRaw = form.get('metadata')
+    // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
+    // nothing is stored or queued again (server/scan_upload_replay.ts).
+    upload = await scanUploads.claim(
+      uploadReplayKey(c.req.header(UPLOAD_KEY_HEADER), new Uint8Array(buffer), typeof metaRaw === 'string' ? metaRaw : null),
+      (earlier) => fs.stat(`${SCANS_DIR}/${earlier.filename}`).then(() => true, () => false),
+    )
+    if (upload.replay) {
+      console.log(`[scan] ${upload.replay.filename} was sent again with the same key and bytes: answered as before, nothing stored`)
+      c.header(UPLOAD_REPLAYED_HEADER, 'true')
+      return c.json(upload.replay)
+    }
     // Never a 4xx for the transform: public/sw.js deletes a queued upload on any 4xx but 401, 403, 408 and 429,
     // so refusing it would lose a scan the phone was told is safe. It is set aside and flagged instead.
     const sanitised = metaRaw && typeof metaRaw === 'string' ? sanitiseUploadMetadata(metaRaw) : null
@@ -1094,15 +1110,20 @@ app.post('/upload-scan', async (c) => {
     const addedTo = sanitised ? scanProjectIdOfText(sanitised.metadata) : null
     broadcast({ type: EVENT.SCAN_ADDED, filename, size: buffer.byteLength }, scopeOfSlug(addedTo ? projectWorldSlug(addedTo) : 'default', addedTo))
 
-    return c.json({
+    const reply = {
       filename,
       size: buffer.byteLength,
       job: job.jobId,
       ...(projectTransformRejected ? { projectTransformRejected } : {}),
-    })
+    }
+    upload.stored(reply)
+    return c.json(reply)
   } catch (err) {
     console.error('[scan upload error]', err)
     return c.json({ error: 'Internal server error' }, 500)
+  } finally {
+    // An upload that stopped before its reply is forgotten, so its retry stores it.
+    upload?.release()
   }
 })
 
@@ -2693,11 +2714,15 @@ app.post('/ingest-photos', async (c) => {
 app.get('/sessions/:id', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   if (!dir) return c.json({ error: 'Invalid session id' }, 400)
+  let record: Record<string, unknown>
   try {
-    return c.json(JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')))
+    record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
   } catch {
     return c.json({ error: 'Session not found' }, 404)
   }
+  // The indices of the frames it holds. A keyframe whose upload failed leaves a gap, so a viewer asks for these rather
+  // than for 0 to keyframeCount - 1 (wp-a-keyframes.ts).
+  return c.json({ ...record, keyframeIndices: await storedKeyframeIndices(dir) })
 })
 
 app.get('/sessions', async (c) => {

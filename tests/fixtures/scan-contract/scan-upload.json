@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "call": "POST /upload-scan",
+  "about": "The scan's GLB and its sidecar (scan-sidecar.json). The whole body is at most uploadScanMaxBytes (limits.json). A client that may send an upload again names it with the uploadKeyHeader header: a repeat with the same key and the same bytes within uploadReplayWindowMs gets the first upload's reply, with uploadReplayedHeader set, and stores and queues nothing. companion-unity's key is its session id (no-session when it has none), a colon, and the SHA-256 of the GLB in lowercase hex.",
+  "request": {
+    "body": "form",
+    "signIn": "guarded",
+    "headers": { "Idempotency-Key": "{sessionId or no-session}:{sha256 of the GLB, lowercase hex}" },
+    "parts": {
+      "file": { "kind": "file", "required": true, "contentType": "model/gltf-binary", "fileName": "{name}.glb" },
+      "metadata": { "kind": "json", "required": false, "shape": "scan-sidecar.json" }
+    }
+  },
+  "reply": {
+    "status": [200],
+    "fields": {
+      "filename": "string",
+      "size": "integer",
+      "job": "string",
+      "projectTransformRejected": "string?"
+    },
+    "example": { "filename": "1764670530000_ios-scan-2026-12-02T10-15-30.glb", "size": 2048, "job": "job-6f1c2a9e" }
+  }
+}
