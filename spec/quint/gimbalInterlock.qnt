@@ -31,7 +31,7 @@
  * A move ends (converges, times out or jams) at a moment the environment picks.
  */
 module gimbalInterlockModel {
-  // ── Parameter ────────────────────────────────────────────────────────────────────────────────────
+  // ── Parameters ───────────────────────────────────────────────────────────────────────────────────
 
   /**
    * F5-1: while a scan is parked, a move or probe the backend started is still driving the motors, so a
@@ -39,6 +39,14 @@ module gimbalInterlockModel {
    * module gimbalInterlockBug below, which the gate requires to fail.
    */
   const PARKED_REFUSES_SECOND_DRIVER: bool
+
+  /**
+   * awaitStation honours a grid-stop that arrived while its first stopMotors() was in flight, before stationGate was
+   * set: that stop found no gate, so it only set gridCancelRequested and answered "after the current position". True is
+   * the code: the park returns 'stop' and the run ends there. False is the planted bug (the park before it checked),
+   * which parks with the stop pending, kept in the module gimbalInterlockLostStop below, which the gate requires to fail.
+   */
+  const PARK_HONOURS_A_PENDING_STOP: bool
 
   // ── Constants, from the code ─────────────────────────────────────────────────────────────────────
 
@@ -122,8 +130,11 @@ module gimbalInterlockModel {
 
   // ── The capture and the outside controllers ──────────────────────────────────────────────────────
 
-  /** gridRunning and stationGate: not running, sweeping a station, or parked between stations. */
-  type CapPhase = CapIdle | CapSweep | CapParked
+  /**
+   * gridRunning and stationGate: not running, sweeping a station, writing the stop that starts a park (awaitStation's
+   * first stopMotors(), with stationGate still null), or parked between stations.
+   */
+  type CapPhase = CapIdle | CapSweep | CapParking | CapParked
 
   /**
    * One closed-loop move (driveClosedLoop): none running, at the top of a tick, or with a speed pulse out
@@ -444,7 +455,10 @@ module gimbalInterlockModel {
     },
   }
 
-  /** The run starts a closed-loop move: a grid position, or one step of its own arc probe. */
+  /**
+   * The run starts a closed-loop move: a grid position, or one step of its own arc probe. Not with a stop pending: the
+   * loop checks gridCancelRequested before every position, and the probe before every step.
+   */
   action captureMoveBegin = all {
     cap.phase == CapSweep,
     cap.loop == NoMove,
@@ -504,14 +518,27 @@ module gimbalInterlockModel {
     },
   }
 
-  /** Between stations the run parks (awaitStation): a stop, then the gate. */
+  /**
+   * Between stations the run parks (awaitStation). First its stop, which is awaited before stationGate is set, so a
+   * grid-stop can land in between. The loop checked gridCancelRequested after the station's last position.
+   */
   action capturePark = all {
     cap.phase == CapSweep,
     cap.loop == NoMove,
     not(cap.cancel),
-    cap' = { ...cap, phase: CapParked },
+    cap' = { ...cap, phase: CapParking },
     wire' = stopMotorsWire(CaptureStop),
     link' = link, ctl' = ctl, event' = Quiet,
+  }
+
+  /** The park's stop has been written. A stop that landed meanwhile ends the run here; otherwise the gate is set. */
+  action captureParkGate = all {
+    cap.phase == CapParking,
+    if (cap.cancel and PARK_HONOURS_A_PENDING_STOP) all {
+      cap' = CAP_IDLE, wire' = stopMotorsWire(CaptureStop), link' = link, ctl' = ctl, event' = Quiet,
+    } else all {
+      cap' = { ...cap, phase: CapParked }, wire' = wire, link' = link, ctl' = ctl, event' = Quiet,
+    },
   }
 
   /** The park's heartbeat: another stop every STATION_HEARTBEAT_MS. */
@@ -675,6 +702,7 @@ module gimbalInterlockModel {
     captureAbort,
     captureOwnFrame,
     capturePark,
+    captureParkGate,
     parkHeartbeat,
     captureFinish,
     gridAdvance,
@@ -698,12 +726,18 @@ module gimbalInterlockModel {
   val sent = wire.last
   val fromOutside = sent.src == Command or sent.src == ProbeFrame or sent.src == OutsideLoop
 
+  /** The run owns the motors: sweeping a station, or writing the stop that starts its park (stationGate still null). */
+  pure def owns(p: CapPhase): bool = p == CapSweep or p == CapParking
+
   /** While a scan sweeps (gridRunning, not parked), no outside frame that drives the motors goes out. */
   invariant noOutsideDriveWhileScanSweeps =
-    (fromOutside and isDrive(sent.frame)) implies sent.capPhase != CapSweep
+    (fromOutside and isDrive(sent.frame)) implies not(owns(sent.capPhase))
 
   /** A sweeping scan has no outside driver registered: the doors and the interlock keep a second controller off. */
-  invariant sweepingScanHasNoOutsideDriver = cap.phase == CapSweep implies activeDrivers == 0
+  invariant sweepingScanHasNoOutsideDriver = owns(cap.phase) implies activeDrivers == 0
+
+  /** A stop the backend has acknowledged never leaves the run parked: it ends the run at the next seam. */
+  invariant aPendingStopNeverParks = parked implies not(cap.cancel)
 
   /** While a scan is parked, at most one outside move or probe drives the motors. */
   invariant parkedScanHasAtMostOneOutsideDriver = parked implies activeDrivers <= 1
@@ -778,14 +812,24 @@ module gimbalInterlockModel {
   observation moveAdmittedAfterItsLinkWent = SLOTS.exists(s => ctl.get(s).registered and ctl.get(s).checkedEpoch < ctl.get(s).epoch)
   /** A speed pulse landed between POST /api/disconnect's stop and its teardown, so the latch outlived the link. */
   observation latchedAtOperatorDisconnect = event == LatchedAtTeardown
+  /** A grid-stop landed while the park's stop was being written, before stationGate was set. */
+  observation stopLandedWhileParking = cap.phase == CapParking and cap.cancel
 }
 
 /** The code. */
 module gimbalInterlock {
-  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = true).*
+  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = true, PARK_HONOURS_A_PENDING_STOP = true).*
 }
 
 /** The planted bug: a parked scan lets a second outside driver in, as before F5-1. The gate requires it to fail. */
 module gimbalInterlockBug {
-  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = false).*
+  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = false, PARK_HONOURS_A_PENDING_STOP = true).*
+}
+
+/**
+ * The planted lost stop: a stop acknowledged during the park's first stop write is ignored and the run parks with it
+ * pending, as before the park checked for one. The gate requires aPendingStopNeverParks to fail.
+ */
+module gimbalInterlockLostStop {
+  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = true, PARK_HONOURS_A_PENDING_STOP = false).*
 }
