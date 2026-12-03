@@ -74,6 +74,10 @@ gate.step('the planted bug (gimbalInterlockBug) is caught', quint, [
   'run', '--main', 'gimbalInterlockBug', MODEL, '--seed', SEED, '--max-samples', String(RUN.samples), '--max-steps', String(RUN.steps), '--verbosity', '1',
 ], { code: 1, lines: [/\[violation\]/, /❌ (parkedScanHasAtMostOneOutsideDriver|parkedOutsideDriveIsAlone)/] })
 
+gate.step('the planted lost stop (gimbalInterlockLostStop) is caught', quint, [
+  'run', '--main', 'gimbalInterlockLostStop', MODEL, '--invariant', 'aPendingStopNeverParks', '--seed', SEED, '--max-samples', String(RUN.samples), '--max-steps', String(RUN.steps), '--verbosity', '1',
+], { code: 1, lines: [/\[violation\]/, /❌ aPendingStopNeverParks/] })
+
 // Seeded traces with the action and picks of every step, replayed against the code.
 const traces = scratchDir('gimbal-itf')
 const mbt = gate.step(`quint run --mbt: ${MBT.traces} traces of ${MBT.steps} steps`, quint, [

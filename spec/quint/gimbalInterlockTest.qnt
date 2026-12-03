@@ -10,7 +10,7 @@
  * fails the run, which is what makes a deadlock visible.
  */
 module gimbalInterlockTest {
-  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = true).* from "./gimbalInterlock"
+  import gimbalInterlockModel(PARKED_REFUSES_SECOND_DRIVER = true, PARK_HONOURS_A_PENDING_STOP = true).* from "./gimbalInterlock"
 
   // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -35,6 +35,7 @@ module gimbalInterlockTest {
     captureMoveEnd,
     captureAbort,
     captureFinish,
+    captureParkGate,
     all { parked, gridStop },
     nondet s = oneOf(SLOTS)
     any { moveAdmit(s), outsidePulseEnd(s), outsideMoveEnd(s), probeStop(s), outsideFinish(s) },
@@ -49,6 +50,7 @@ module gimbalInterlockTest {
       .then(linkStreaming)
       .then(captureStart)
       .then(capturePark)
+      .then(captureParkGate)
       .expect(parked)
       .then(moveRequest(1))
       .then(moveAdmit(1))
@@ -65,6 +67,19 @@ module gimbalInterlockTest {
       .then(outsideFinish(1))
       .then(gridAdvance)
       .expect(cap.phase == CapSweep)
+
+  /** A grid-stop that lands while the park's stop is being written is answered "after the current position", and ends the run there. */
+  run stopDuringTheParkWriteEndsTheRunTest =
+    init
+      .then(connectBegin)
+      .then(linkStreaming)
+      .then(captureStart)
+      .then(capturePark)
+      .expect(cap.phase == CapParking and not(parked))
+      .then(gridStop)
+      .expect(stopLandedWhileParking)
+      .then(captureParkGate)
+      .expect(cap.phase == CapIdle and wire.last.src == CaptureStop and wire.last.frame == Stop)
 
   /** While the scan sweeps, an outside speed, a move and a probe's drive frame are all refused; a stop goes out. */
   run sweepingScanRefusesOutsideDriveTest =
