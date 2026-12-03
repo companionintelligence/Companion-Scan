@@ -30,7 +30,8 @@ colour-blob scene.
    scanner URL: `https://<deploy-host>.<tailnet>.ts.net:5173/`.
 3. Do not use `?mock=xr8`, `?mock=webxr`, or `?onboarding=0`. Those routes can render
    simulated camera pixels or bypass the permission flow.
-4. Start a new session and grant camera and motion permissions. Resolve every OS
+4. Start a new session and grant the camera permission. Chrome on Android asks nothing for
+   motion; only WebKit does (`src/ui/platform-advice.ts`). Resolve every OS
    permission prompt before continuing. If permission is denied, stop and repeat
    step 2 rather than treating the HUD as a working camera.
 5. Tap `Start AR`, then wait for the status to become `Tracking — tap to capture`.

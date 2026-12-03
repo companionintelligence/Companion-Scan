@@ -238,6 +238,8 @@ test('FN-009: the motion refusal names Safari\'s setting in a browser and the ap
   assert.equal(motionDenialNotice(null), SAFARI_MOTION_DENIAL)
   assert.equal(motionDenialNotice('ios'), IOS_APP_MOTION_DENIAL)
   assert.doesNotMatch(IOS_APP_MOTION_DENIAL, /Safari/)
+  // No motion prompt comes in the app (mobile_shell_config.test.ts), so the line does not tell the person to answer one.
+  assert.doesNotMatch(IOS_APP_MOTION_DENIAL, /\b(?:when asked|allow|prompt)\b/i)
   assert.match(SAFARI_MOTION_DENIAL, /Motion & Orientation/, 'tests/mock-motion-permission.spec.ts reads this')
   assert.match(mainBody, /const denialNotice = motionDenialNotice\(appShell\(\)\)/)
 })

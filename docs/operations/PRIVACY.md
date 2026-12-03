@@ -331,8 +331,9 @@ contact other services, and the brief for this note said there are none. That is
 |---|---|---|---|
 | **OpenStreetMap Nominatim** (`nominatim.openstreetmap.org`) | The phone's latitude and longitude, to six decimal places (about 0.1 m), the page's origin as Referer, and a fixed User-Agent | Each address lookup, once a GPS fix exists and this device has answered yes to the one-time card that asks whether to look up the street address (the answer is kept under `companion-scan-geocode-consent`; a no sends nothing, and a different geocoder host is asked again). The iOS location prompt says the app "looks up its street address" | `src/geo/geo-tracker.ts` (documented there as F117) |
 | **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`) | The device's IP address and user agent, to serve the Manrope typeface | When a page loads, unless offline | `index.html`, `viewer.html` |
-| **CARTO map tiles** (`basemaps.cartocdn.com`) | Which map tiles are requested, so roughly where the map is centred, and the IP address | When the history drawer's map or the editor's map is shown | `src/main.ts`, `src/viewer/geomap.ts` |
+| **A map tile host**, only one the Scan server names (`MAP_TILE_SOURCE`; none by default, and no provider is built in since #270 took CARTO out on 2026-11-17) | Which map tiles are requested, so roughly where the map is looking, the IP address, the User-Agent and the page's origin as Referer | When the history drawer's map or the editor's map is shown, and, for a host other than the Scan server, only after this device has said yes to the one-time question about it | `src/geo/tile-source.ts`, `src/geo/basemap-layer.ts` (`tests/unit/node/tile_source.test.ts`) |
 | **Google Play Services for AR (ARCore)**, Android app only | Whatever Google's service collects, under Google's privacy policy | While AR runs | Disclosed in the app's Legal notices (`src/ui/legal-notices.ts`) |
+| **Apple's ARKit geo tracking**, iOS app only | Whatever ARKit sends Apple, under Apple's privacy policy, to check its coverage at the phone's position and download its localization imagery there: both need a network connection (`ARConfiguration.h` in the iOS SDK). **Not verified** what the request carries | When the person opens the geo view (Places around you) on a phone that supports geo tracking, once location is allowed | `mobile/ios/App/App/GeoViewController.swift` (ADR 0017) |
 
 **Not verified:** whether the vendored 8th Wall XR Engine (`public/xr.js`) makes any network request of its own. It cannot be
 read for this (the licence bars it and counsel has not answered), so it needs a network capture on a device (below).
@@ -452,12 +453,16 @@ The iOS splat capture adds nothing to these answers: what it captures and makes 
 that says Yes as the row has it: collected, linked to the person, not used for tracking, for app functionality. So it answers
 for a developer who hosts (`tests/unit/node/mobile_shell_config.test.ts` keeps it and this table the same). Its required-reason API
 declarations are those of the on-device splat solve (system boot time 35F9.1, file timestamps C617.1, disk space E174.1);
-Xcode's privacy report on an archive may name more. The draft's comment lists what the owner must decide
-(`mobile/README.md`, Not done).
+Xcode's privacy report on an archive may name more. Read again on 2026-12-03: the app's own Swift reads a file date
+(`PendingCapture.swift`) and free space (`SplatSolver.swift`), MLX calls `fstat` and binds `systemUptime`, and nothing in
+the app, Capacitor 8.6.0, mlx-swift 0.33.0 or spz-swift 2.1.0 reads `UserDefaults`, which would need CA92.1; Capacitor's own
+manifests declare no such API. The draft's
+comment lists what the owner must decide (`mobile/README.md`, Not done). What the iOS app sends, and to whom, is set out
+by Apple's data types at the end of section 10, for that decision.
 
 **Google Play Data safety:** the same rows (Play has no type for environment scanning, so the room model would go with the
 other user content). Data shared with third parties: precise location (Nominatim, to look up an address),
-and the approximate map area (CARTO). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a
+and the approximate map area (a tile host the Scan server names, once the person allows it; section 7). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a
 frame someone picks for a `thing-interactive-asset` job is shared with the owner's agent service and GPU host (section 7), and the
 answer must say so. Encryption in transit follows the server's HTTPS (Tailscale
 certificates); the app refuses a plain-http Scan server address (`src/ui/server-setting.ts`). Deletion: the routes in section 5;
@@ -469,6 +474,7 @@ there is no account to delete.
 |---|---|---|
 | Who runs the server, which sets the store labels (section 1) | Owner | Decision |
 | The App Privacy and Data safety answers for Companion Account sign-in (email address, name, user ID), a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
+| What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking, Google Fonts and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
 | The retention period (section 4), default today: keep | Owner | Decision |
 | `NSCameraUsageDescription` text (section 8) | Owner | Decision, then an edit in `mobile/ios` |
 | A scan-delete control in the editor, and whether Things and their observations stay after their scan is deleted (section 5) | Owner | Decision |
@@ -480,3 +486,33 @@ there is no account to delete.
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |
+
+**Draft: what the iOS app sends off the phone, and to whom** (for the decision on `PrivacyInfo.xcprivacy` above). Read
+from the code on 2026-12-03: the page the app shows (`src/`, in its web view) and the app's own Swift (`mobile/ios/App/App`,
+`mobile/ios/SplatKit`). Each row gives Apple's App Privacy data type, with its key in a privacy manifest. "Linked" and
+"Tracking" are this draft's reading for a developer who hosts the Scan server with sign-in on (section 1), for the owner and
+counsel to settle. "Declared" says whether the manifest declares that type today. Nothing here changes the manifest. Every
+request the page makes also carries the phone's IP address and, unless it sets its own (the Nominatim lookup), the web view's
+User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
+
+| To | What | When | Apple data type (manifest key) | Linked | Tracking | Declared |
+|---|---|---|---|---|---|---|
+| Scan server | Camera frames (keyframes), a Place's two reference photos, the photos, videos and person clips the person picks, one photo per capture for detection, and an object's picture for the model to describe | As section 2 says; frames only after this device's yes (section 3) | Photos or Videos (`NSPrivacyCollectedDataTypePhotosorVideos`) | Yes | No | Yes |
+| Scan server | Where each scan was taken (latitude, longitude, accuracy, compass bearing), the phone's fix when a Place is created (`POST /projects`, `geoPose`), the position in an exported summary, and a Place's position on the map (`PUT /projects/:id/georeference`, `src/world/georef-client.ts`) | When the person exports a scan or a summary, creates a Place, or sets the Place's position | Precise Location (`NSPrivacyCollectedDataTypePreciseLocation`) | Yes | No | Yes |
+| Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room with the scan it ended; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes and meshes, not depth |
+| Scan server | Scans (point cloud, camera path, floor height), detected objects with their crops, each object's facts, the editor's edits, review comments, session summaries | When the person exports, saves an edit or a review comment, or exports a summary | Other User Content (`NSPrivacyCollectedDataTypeOtherUserContent`) | Yes | No | Yes |
+| Scan server | A Place's name, notes, floors and areas; a scan's street address and a Place's address | When the person creates or edits a Place; with an exported scan | Other Data Types (`NSPrivacyCollectedDataTypeOtherDataTypes`); the addresses may be Physical Address (`NSPrivacyCollectedDataTypePhysicalAddress`) instead, the open question above | Yes | No | As Other Data Types |
+| Scan server | The Companion Account session token, as a Bearer header on every signed-in request; it carries the account's email address, name and id (`sub`), and the server logs the email at sign-in (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | No |
+| Scan server | The phone's console log, with the User-Agent (`POST /client-logs`, `src/debug/remote-log.ts`) | Only with `?debug=remote` or the `remote-log` storage switch, which no screen of the app sets | Other Diagnostic Data (`NSPrivacyCollectedDataTypeOtherDiagnosticData`) | Yes | No | No |
+| Companion Portal | What the person enters on the Portal's sign-in pages, in the browser sheet the app opens for them; the app's page never sees it (`src/shared/shell-sign-in.ts`) | When the person signs in | The Portal's own account data (Email Address, Name, User ID); whether data entered in that sheet is the app's to declare is for counsel | Yes | No | No |
+| OpenStreetMap Nominatim | The phone's latitude and longitude to six decimal places, the page's origin as Referer and a fixed User-Agent (section 7) | Each address lookup, after this device's one-time yes | Precise Location | No: no token, account or device identifier goes with it | No | The type is declared, for the Scan server's copy; the manifest's comment names Nominatim |
+| Apple, ARKit geo tracking | What ARKit sends to check its coverage and fetch localization imagery at the phone's position (section 7) | In the geo view, on a phone that supports geo tracking | Precise or Coarse Location, if Apple's own service is the developer's to declare at all | Not by the app | No | No |
+| A map tile host the Scan server names | The addresses of the tiles a map shows, so roughly where it is looking (section 7) | When a map is shown, after this device's yes for that host | Coarse Location (`NSPrivacyCollectedDataTypeCoarseLocation`), if a map's area counts as the person's location | No | No | No |
+| Google Fonts | The IP address and User-Agent, to serve the Manrope typeface (section 7) | When a page loads with a network | None of Apple's types, on this reading | No | No | No |
+| Google's STUN servers, and the editor that watches | The phone's network addresses (STUN); the live camera picture, with the scan's points, detections and pose, to the editor over WebRTC, signalled through the Scan server (`src/rtc/broadcaster.ts`) | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default), while the live view runs | Photos or Videos, for the picture, if a stream nothing keeps counts as collected | Yes, for the picture | No | The type is declared |
+| The 8th Wall engine (`public/xr.js`) | **Not verified** (section 7) | `index.html` loads and runs `xr.js` at every launch of the scanner page; the engine tracks only when the native session cannot start. The network capture must cover both | Not known until a network capture (the Device row above) | | | |
+
+Not sent: what the splat capture records and makes stays on the phone unless the person shares a splat through iOS's share
+sheet, to wherever they choose, and the ARKit world maps never leave the phone (section 2). A link the person opens, such as a
+map credit, sends what any visit to that page sends: the Google Maps link beside a Place or in a summary also gives Google
+that position, to six decimal places (`src/viewer/geomap.ts`, `src/export/summary.ts`).

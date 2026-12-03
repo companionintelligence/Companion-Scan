@@ -59,7 +59,8 @@ export interface KeyframeStreamerOptions {
   pollIntervalMs?: number
   /**
    * The most estimated motion blur, in pixels of the JPEG, a keyframe is sent with at once (default
-   * MAX_MOTION_BLUR_PX). Only a runtime that estimates it (ARProvider.captureKeyframe) is gated.
+   * NATIVE_MAX_MOTION_BLUR_PX, 4.5 px of 1920, where the runtime encodes its own keyframes, and MAX_MOTION_BLUR_PX,
+   * 3 px, elsewhere). Only a runtime that estimates it (ARProvider.captureKeyframe) is gated.
    */
   maxMotionBlurPx?: number
   /**
@@ -118,7 +119,10 @@ export const DENSE_KEYFRAME_CADENCE = { minDistanceM: 0.15, minRotationDeg: 10, 
  */
 export const DENSE_KEYFRAMES_PER_SESSION = 300
 
-/** The motion blur, pixels of the uploaded JPEG, above which a keyframe waits for a sharper one (Splatelier drops over about 3). */
+/**
+ * The motion blur, pixels of a 1280 px JPEG, above which a keyframe waits for a sharper one (Splatelier drops over about
+ * 3). The native iOS app's 1920 px keyframes are held to NATIVE_MAX_MOTION_BLUR_PX, this scaled to their size.
+ */
 export const MAX_MOTION_BLUR_PX = 3
 /**
  * The size and quality of a keyframe the runtime encodes itself (the native iOS app): the camera's full frame, since

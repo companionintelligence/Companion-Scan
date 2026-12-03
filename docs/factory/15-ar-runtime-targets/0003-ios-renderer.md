@@ -5,6 +5,8 @@
 > **Design:** The survey of ARKit-CoreLocation at `develop` and of `mobile/ios/App/App/` is summarised in the [wave README](README.md).
 > **Dependencies:** None
 
+> **Superseded by ADR 0017.** The geo view this decision chose SceneKit for is now ARKit geo tracking, with a GPS and compass fallback, drawn in RealityKit (`GeoViewController.swift`). ARKit-CoreLocation is removed. The decision below is kept as it was made on 2026-11-23.
+
 ## Goal
 
 Choose how the iOS target renders the AR view with ARKit-CoreLocation's geo layer.

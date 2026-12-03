@@ -99,7 +99,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// The most planes in one event, and the most outline vertices of one, as the Android plugin sends.
     private static let maxPlanes = 100
     private static let maxPlaneVertices = 64
-    /// Feature points sent per points event, at most.
+    /// What a points event thins the feature-point cloud toward, not a cap: `flatPoints` sends every step-th point, the
+    /// step being the cloud's size over this, rounded down and at least 1, so an event carries up to 2,999 points
+    /// (tests/unit/node/native_provider.test.ts).
     private let pointsPerEvent = 1500
     private let jpegQuality: CGFloat = 0.85
     private let nearM: CGFloat = 0.01

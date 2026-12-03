@@ -4,7 +4,7 @@
  * native projects build with. Also how each app keeps its session token from
  * reaching another phone through a backup, the iOS app's privacy manifest,
  * which must declare what docs/operations/PRIVACY.md section 9 answers Apple,
- * and why the iOS app shows no motion prompt.
+ * and why neither app shows a motion prompt.
  *
  * Run: npm run test:mobile-config
  */
@@ -439,4 +439,30 @@ test('Info.plist keeps the purpose strings device:preflight checks, the motion o
     const purpose = info[key]
     assert.ok(typeof purpose === 'string' && purpose.trim().length > 0, `${key} is in Info.plist, with words`)
   }
+})
+
+// Its message for a missing string said the app crashes on "that permission prompt", the motion string's included.
+test("device:preflight's reason for the motion string names no prompt that shows it", () => {
+  const preflight = read('scripts/device-preflight.mjs')
+  const motion = /\['NSMotionUsageDescription', "([^"]+)"\]/.exec(preflight)?.[1]
+  assert.ok(motion, 'the motion string has a reason of its own')
+  assert.match(motion, /^no prompt\b/)
+  assert.doesNotMatch(preflight, /crashes on that permission prompt/)
+})
+
+// docs/targets/android-arcore.md (Run, step 3) and docs/testing/DEVICE_TEST_KIT.md (the Android phone's step 4) say no motion
+// prompt comes in the Android app: it asks for no permission but these, and the page asks for motion only where the browser
+// offers requestPermission, which only WebKit does (src/ui/platform-advice.ts).
+test('the Android app asks for no motion permission, and the page asks for motion only where requestPermission exists', () => {
+  // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
+  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
+  assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.CAMERA', 'android.permission.INTERNET'])
+  const main = read('src/main.ts')
+  for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
+    assert.ok(main.includes(`(${event} as unknown as PermAPI).requestPermission?.()`), `${event}'s request is made only where it exists`)
+  }
+  // And no other request, guarded or not, outside comments.
+  const code = main.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n')
+  assert.deepEqual([...code.matchAll(/\brequestPermission(\?\.)?\(/g)].map((m) => m[1] ?? 'unguarded'), ['?.', '?.'])
 })
