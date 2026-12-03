@@ -27,9 +27,17 @@ import { budgetFromEnv, describeBudget, within } from '../run_with_deadline.ts'
 
 /**
  * Runs one job to a terminal state. `signal` aborts when the pump's deadline
- * passes. The abort is inert until the signal is forwarded: main.ts's dispatch
- * drops it, so no runner receives it yet. Until then an overrunning dispatch is
- * only waited for, up to the grace period.
+ * passes. main.ts's dispatch forwards it to every runner except the three in
+ * RUNNERS_WITHOUT_SIGNAL (tests/unit/server/wp-runners-signal-callsites.test.ts,
+ * tests/unit/server/server_core_jobs.test.ts). A runner whose driver spawns a
+ * child or calls a service has that child killed or those requests cut short
+ * (tests/unit/server/wp-runners-signal.test.ts,
+ * tests/unit/server/wp-runners-signal-pump.test.ts). One that computes in this
+ * process (optimize-scan, export-world, thing-correspondence, keyframe-purge,
+ * the placeholder types) stops at its next check: stopIfOverdue in main.ts, or
+ * the purge's own check between sessions. The three in RUNNERS_WITHOUT_SIGNAL
+ * wait on drivers that take no signal, so an overrunning dispatch of one of
+ * those is only waited for, up to the grace period.
  */
 export type PumpDispatch = (slug: string, jobId: string, signal?: AbortSignal) => Promise<void>
 
@@ -99,9 +107,10 @@ export class WorldJobPump {
           // Awaited before the loop dequeues the next entry, so at most one
           // WorldJob is `processing` at a time. The exception is a dispatch still
           // running after its grace period (see _runWithDeadline): the loop starts
-          // the next job while that one winds down. The pump never kills a child.
-          // It only aborts the signal, which no runner receives yet (see PumpDispatch above).
-          // A timed-out child is killed by its runner's own deadline (run_with_deadline.ts).
+          // the next job while that one winds down. The pump never kills a child
+          // itself. It aborts the signal, and a runner with a child that it was
+          // forwarded to kills the child on it (see PumpDispatch above); a child also
+          // dies at its runner's own stage deadline (run_with_deadline.ts).
           await this._runWithDeadline(next.slug, next.jobId)
         } catch (err) {
           console.error(`[world-jobs] pump dispatch failed for ${next.jobId}:`, err)
@@ -115,10 +124,11 @@ export class WorldJobPump {
   /**
    * One dispatch under the pump's deadline (F29, F36).
    *
-   * Past the deadline the dispatch's signal aborts. The abort is inert until the
-   * signal is forwarded: main.ts's dispatch drops it, so no runner receives it and
-   * none stops its child on it. The queue waits up to the grace period for the
-   * dispatch to settle, and then moves on whether or not it has.
+   * Past the deadline the dispatch's signal aborts. A runner that main.ts forwards
+   * it to kills its child, cuts its requests short or stops at its next check, and
+   * records its own failure; one of RUNNERS_WITHOUT_SIGNAL runs on (see PumpDispatch
+   * above). The queue waits up to the grace period for the dispatch to settle, and
+   * then moves on whether or not it has.
    *
    * `onDeadline` is told only when the dispatch is still running after the grace
    * period. That is a deliberate choice. Told at the deadline, the caller would

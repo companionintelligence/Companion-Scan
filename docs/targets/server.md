@@ -51,15 +51,29 @@ their own; each is pointed at a Scan server by its https address.
 From [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md), where a row is VERIFIED only when
 someone ran it and read the output:
 
-- **The server and the Vite frontend: VERIFIED on Linux x86_64**, on one host. macOS and Windows
-  are UNVERIFIED.
-- **Tools on that host**, probed on 2026-08-30. ffmpeg ingest and the COLMAP pose solve are
+- **The server and the Vite frontend: VERIFIED on Linux x86_64**, on one host, **and on macOS on
+  Apple Silicon**, on one Mac (an M2 Max, 2026-12-02, at `b0771b4`). There Vite served HTTPS with
+  the Tailscale certificate, detection ran on a local Ollama, and the unit suite passed. With
+  sign-in off, the calls the Unity iPhone app makes for one scan (health, sign-in status, session,
+  keyframe, upload, finalize, infer, keyframe fetch and both deletes) got the answers the app
+  expects. Only that happy path ran: `GET /sessions` and `POST /detect` were not called, nor were
+  the sign-in routes. The run is recorded in
+  [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#what-was-measured-and-where). Intel Macs
+  and Windows are UNVERIFIED.
+- **Tools on the Mac**, probed the same day: ffmpeg, ffprobe, COLMAP 4.1.1 (Homebrew) and python3
+  were found, and no job ran through them. The COLMAP stages need COLMAP 3.13, not 4.x
+  ([PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#operating-systems)). Brush, the SplatKit
+  solver and the other GPU tools were not installed. They are UNVERIFIED on a Mac, except Spirula
+  and splat-detect, which are known not to work there (below).
+- **Tools on the Linux host**, probed on 2026-08-30. ffmpeg ingest and the COLMAP pose solve are
   VERIFIED. Brush trained one session end to end there on 2026-08-30, from a synthetic
   walkthrough video (166 s, recorded in ADR 0007). Spirula is VERIFIED as found and
   version-stamped only.
 - **Panoptic segmentation** is VERIFIED end to end on a different GPU, an RTX 3070, on 2026-11-12.
-- **Known not to work:** Brush or Spirula on a CPU-only host, Spirula on macOS, and 4D person
-  capture on this fleet (it needs about 44 GiB on one CUDA device, so it delegates off-box).
+- **Known not to work:** Brush or Spirula on a CPU-only host, Spirula on macOS, splat-detect on
+  macOS (its setup builds CUDA kernels), the COLMAP stages with COLMAP 4.x (which
+  `brew install colmap` installs), and 4D person capture on this fleet (it needs about 44 GiB on
+  one CUDA device, so it delegates off-box).
 - **PhysAg3D interactive asset (opt-in, not run here).** The `thing-interactive-asset` job hands
   one keyframe to an operator-configured PhysAg3D controller. That controller uses its own agent
   service and a GPU host with at least 28 GiB free, and makes an articulated, simulated asset of a
@@ -70,9 +84,10 @@ someone ran it and read the output:
   - See [physag3d.md](../pipelines/physag3d.md) and
     [ticket 0011](../factory/13-device-targets/0011-physag3d-interactive-asset-job.md). Unit tests
     only; no real run.
-- **CI.** `npm run typecheck:server` and `npm run test:server` run in
+- **CI.** `npm run typecheck:server`, `npm run test:server` and `npm run smoke:pipeline` run in
   `.github/workflows/server-ci.yml` only when started by hand. The pre-push hook runs
-  `npm run verify` locally.
+  `npm run verify` locally. That leaves the smoke test out, but checks that Server CI runs it and
+  that every file it imports by path exists (`tests/unit/node/native_release.test.ts`).
 
 ## Entry points and files
 
@@ -150,9 +165,15 @@ Without a device:
   artifact, and change nothing. Several runners complete as `skipped`, with a hint, when their
   tool is not configured.
 - With sign-in off, which is the default, anyone who can reach the server can read and write
-  scans unless `SCAN_REQUIRE_AUTH=1` is set. World reads are open by default, and
+  scans. `SCAN_REQUIRE_AUTH=1` is no way to protect such a server: it puts the session guard on
+  the data, write and compute routes, and with sign-in off nobody can get a session, so those
+  routes answer 401 to every request, the apps' included
+  (`tests/unit/server/keyframe_routes.test.ts`, `tests/unit/server/data_lifecycle_route.test.ts`).
+  A server others can reach needs sign-in on. World reads are open by default, and
   `WORLD_STRICT_AUTH=1` requires capability tokens for protected world actions.
-- On Windows the runners build their fallback tool paths from `HOME`, which Windows does not
-  usually set: set the per-tool variables (`COLMAP_BIN`, `BRUSH_BIN`, ...) there.
+- On Windows the runners and the capability report build their fallback tool paths from `HOME`,
+  then `USERPROFILE`, which Windows sets (`resolveHome` in `server/exec_probe.ts`,
+  `tests/unit/server/capabilities.test.ts`). Nobody has run them on Windows, so the per-tool
+  variables (`COLMAP_BIN`, `BRUSH_BIN`, ...) stay the recommended setting there.
 - The `memory-push` job does not call Companion Memory's `ingest/finish` step yet
   ([COMPANION_HUB.md](../operations/COMPANION_HUB.md#companion-memory)).

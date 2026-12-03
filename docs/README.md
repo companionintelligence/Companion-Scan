@@ -49,7 +49,7 @@ description it fits rather than at this level.
 | [targets/android-arcore.md](targets/android-arcore.md) | The Android app on its own ARCore session (`ScanAR`), with 8th Wall and WebXR as the fallback. |
 | [targets/android-8thwall.md](targets/android-8thwall.md) | The Android app built with `VITE_AR_RUNTIME=8thwall`, which starts on the 8th Wall engine. |
 | [targets/meta-quest.md](targets/meta-quest.md) | The native Meta Quest app: planned, no code yet. |
-| [targets/ios.md](targets/ios.md) | The iOS app on ARKit (`ScanAR`, a SceneKit view today), with its world maps. |
+| [targets/ios.md](targets/ios.md) | The iOS app on ARKit (`ScanAR`, drawn with RealityKit, ADR 0012), with its world maps. |
 | [targets/server.md](targets/server.md) | The common Scan server: the Node API, the `WorldJob` system, the reconstruction and splat pipeline, and inference. |
 
 The desktop app, the one target that does not capture, is documented in
