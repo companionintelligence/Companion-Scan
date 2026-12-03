@@ -180,7 +180,7 @@ export class KeyframeConsentController {
     const { ledger, streamer } = this.deps
     const sessions = ledger.count
     if (sessions === 0) {
-      return deleteResultText({ deleted: 0, alreadyGone: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }, false)
+      return deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }, false)
     }
     const running = () => streamer.active || streamer.isTransitioning
     if (!this.deps.confirmDelete(running(), sessions)) return ''

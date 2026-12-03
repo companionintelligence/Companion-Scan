@@ -100,7 +100,10 @@ uv pip install --python ~/.venvs/panoptic/bin/python torch torchvision transform
 # (where `python3 -m venv` already works, that plus pip install of the same
 #  five packages is equivalent — uv is only avoiding the ensurepip problem.)
 
-mkdir -p ~/panoptic && cp scripts/panoptic_worker.py scripts/_torch_device.py ~/panoptic/
+mkdir -p ~/panoptic && cp scripts/panoptic_worker.py scripts/_torch_device.py scripts/_exit_with_parent.py ~/panoptic/
+# _exit_with_parent.py stops the worker when the server that started it is gone, even a server killed outright.
+# Without it the worker still runs, and says on stderr that it will not stop then
+# (tests/unit/python/test_exit_with_parent.py).
 
 export PANOPTIC_PYTHON=~/.venvs/panoptic/bin/python
 export PANOPTIC_DIR=~/panoptic

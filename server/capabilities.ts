@@ -68,6 +68,14 @@ import {
   whichPath,
 } from './exec_probe.ts'
 import { runWithDeadline } from './run_with_deadline.ts'
+import {
+  type ColmapCommand,
+  type ColmapOptions,
+  colmapOptionsProblem,
+  keptColmapOptions,
+  readColmapOptions,
+  STAGE_COMMANDS,
+} from './colmap/colmap_options.ts'
 import { configFromEnv as memoryPushConfigFromEnv } from './memory_push.ts'
 import { FDANYONE_HOST_REMEDIATION } from './person4d/person_4d.ts'
 import { describeWorkerHealth, VPS_WORKER_REMEDIATION, VPS_WORKER_UNSET, vpsWorkerConfig } from './vps/vps_worker.ts'
@@ -142,6 +150,12 @@ export interface ToolCapability {
   reachable?: boolean
   /** A `service` row's answer, or why it gave none. */
   detail?: string
+  /**
+   * The colmap row only: what this COLMAP's own help says about the options the COLMAP stages pass it, and the names
+   * they pass them under (server/colmap/colmap_options.ts). Read when probed with versions on; with versions off, the
+   * answer already read for this binary, if it has not changed since. Absent when neither.
+   */
+  colmapOptions?: ColmapOptions
 }
 
 export type GpuVendor = 'nvidia' | 'amd' | 'apple'
@@ -167,10 +181,12 @@ export interface PipelineCapability {
   status: PipelineStatus
   /** Tool ids this stage cannot run without. */
   requires: string[]
-  /** The subset of `requires` that is missing. Empty iff status is 'ready'. */
+  /** The subset of `requires` that is missing, or found but unusable (`hint` says why). Empty iff status is 'ready'. */
   missing: string[]
   /** Things that will run but probably not as intended (e.g. no torch, no GPU). */
   warnings: string[]
+  /** Why a found tool cannot run this stage, and what to do: a COLMAP whose options are not the ones the stage passes. */
+  hint?: string
 }
 
 /**
@@ -810,6 +826,13 @@ export function parseTorchProbe(stdout: string): TorchReport {
  * "runs but not as you meant" band: a torch-less interpreter or a CPU-only box
  * is not a missing tool, and calling it `blocked` would be as wrong as calling
  * it ready.
+ *
+ * A COLMAP stage is ready only when the colmap row's `colmapOptions` says the
+ * commands it runs take every option it passes them: COLMAP stops on an option
+ * it does not know, so a found COLMAP of another release (3.12, say) blocks the
+ * stage, with `hint` saying which option and what to install. A row without
+ * `colmapOptions` (versions off, and nothing read yet) is judged on `found`, as
+ * every other row is.
  */
 export function assessPipelines(
   tools: ToolCapability[],
@@ -840,7 +863,20 @@ export function assessPipelines(
     return []
   }
 
-  const stages: Array<{ id: string; label: string; requires: string[]; warn?: () => string[] }> = [
+  // A COLMAP that is found but lacks an option a stage passes would stop on it with exit 1; its job skips, saying so.
+  const colmapUnusable = (commands: readonly ColmapCommand[]) => {
+    const options = byId.get('colmap')?.colmapOptions
+    return options ? colmapOptionsProblem(options, commands) : null
+  }
+
+  const stages: Array<{
+    id: string
+    label: string
+    requires: string[]
+    warn?: () => string[]
+    /** The COLMAP commands the stage runs, whose options this COLMAP must take. */
+    colmap?: readonly ColmapCommand[]
+  }> = [
     {
       // Video only: /ingest-photos runs neither tool.
       id: 'ingest-video',
@@ -851,11 +887,13 @@ export function assessPipelines(
       id: 'colmap-poses',
       label: 'COLMAP pose solve (CPU)',
       requires: ['colmap'],
+      colmap: STAGE_COMMANDS['colmap-poses'],
     },
     {
       id: 'pose-refine',
       label: 'Refine capture poses with COLMAP (CPU)',
       requires: ['colmap'],
+      colmap: STAGE_COMMANDS['pose-refine'],
     },
     {
       id: 'splat-train',
@@ -864,7 +902,7 @@ export function assessPipelines(
       // Brush needs poses, and neither pose source is itself required: a
       // session captured with poses already has them.
       warn: () => [
-        ...(found('colmap') || found('lingbot-map-python')
+        ...((found('colmap') && !colmapUnusable(STAGE_COMMANDS['colmap-poses'])) || found('lingbot-map-python')
           ? []
           : ['No pose source installed — only sessions that arrive with poses can train.']),
         ...vulkanWarnings('Brush'),
@@ -970,13 +1008,15 @@ export function assessPipelines(
 
   return stages.map((s) => {
     const missing = s.requires.filter((id) => !found(id))
+    const unusable = missing.length === 0 && s.colmap ? colmapUnusable(s.colmap) : null
     return {
       id: s.id,
       label: s.label,
-      status: missing.length === 0 ? 'ready' : 'blocked',
+      status: missing.length === 0 && !unusable ? 'ready' : 'blocked',
       requires: s.requires,
-      missing,
+      missing: unusable ? ['colmap'] : missing,
       warnings: s.warn ? s.warn() : [],
+      ...(unusable ? { hint: `${unusable.skippedReason}. ${unusable.remediation}` } : {}),
     }
   })
 }
@@ -1035,6 +1075,25 @@ export async function probeCapabilities(opts: CapabilityProbeOptions = {}): Prom
         const v = out ? spec.version.parse(out.stdout, out.stderr) : null
         if (v) tool.version = v
       }
+    }
+    if (spec.id === 'colmap' && resolved.found && resolved.path) {
+      // The help of each command the COLMAP stages run, read once per binary (colmap_options.ts). A replaced `_run` is
+      // asked for it like any other subprocess, and nothing it says is kept.
+      const path = resolved.path
+      const colmapOptions = !wantVersions
+        ? await keptColmapOptions(path)
+        : await readColmapOptions(path, {
+          timeoutMs,
+          ...(opts._run
+            ? {
+              _readHelp: async (bin: string, command: ColmapCommand) => {
+                const out = await run(bin, [command, '-h'])
+                return out ? { text: `${out.stdout}\n${out.stderr}`, code: out.code } : { problem: `\`${command} -h\` could not be run` }
+              },
+            }
+            : {}),
+        })
+      if (colmapOptions) tool.colmapOptions = colmapOptions
     }
     tools.push(tool)
   }
@@ -1415,6 +1474,10 @@ export function formatCapabilityReport(report: CapabilityReport): string {
       const state = t.reachable === undefined ? 'not probed' : t.reachable ? 'reachable' : 'UNREACHABLE'
       lines.push(`          ${state}: ${t.detail ?? ''}`)
     }
+    if (t.colmapOptions) {
+      const { maxImageSizeOption, siftMatcherType } = t.colmapOptions.spelling
+      lines.push(`          passes: ${maxImageSizeOption}, --FeatureMatching.type ${siftMatcherType}`)
+    }
     if (t.remediation) lines.push(`          fix: ${t.remediation}`)
   }
   lines.push('')
@@ -1435,6 +1498,7 @@ export function formatCapabilityReport(report: CapabilityReport): string {
   lines.push('PIPELINES')
   for (const p of report.pipelines) {
     lines.push(`  ${p.status === 'ready' ? 'READY  ' : 'BLOCKED'} ${p.id.padEnd(24)} ${p.status === 'ready' ? '' : `missing: ${p.missing.join(', ')}`}`)
+    if (p.hint) lines.push(`          fix: ${p.hint}`)
     for (const w of p.warnings) lines.push(`          warn: ${w}`)
   }
   return lines.join('\n')

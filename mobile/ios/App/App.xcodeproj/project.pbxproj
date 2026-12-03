@@ -18,10 +18,12 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E01 /* ScanARPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E03 /* ScanARPlugin.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E02 /* ScanBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E04 /* ScanBridgeViewController.swift */; };
+		7B3C5E1A0D2F4C6B8E9A1001 /* ScanKeychainPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B3C5E1A0D2F4C6B8E9A1002 /* ScanKeychainPlugin.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E05 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E06 /* PrivacyInfo.xcprivacy */; };
 		5E0A1C2D3E4F5A6B7C8D9E07 /* GeoViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E08 /* GeoViewController.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E11 /* GeoMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E12 /* GeoMath.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E21 /* ScanARPlugin+SplatSolve.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0A1C2D3E4F5A6B7C8D9E22 /* ScanARPlugin+SplatSolve.swift */; };
+		6157DC851EB7EAE7AB680272 /* ScanARPlugin+RoomPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF45E78790FCE58C219DD234 /* ScanARPlugin+RoomPlan.swift */; };
 		5E0A1C2D3E4F5A6B7C8D9E24 /* SplatSolve in Frameworks */ = {isa = PBXBuildFile; productRef = 5E0A1C2D3E4F5A6B7C8D9E25 /* SplatSolve */; };
 /* End PBXBuildFile section */
 
@@ -38,10 +40,12 @@
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E03 /* ScanARPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanARPlugin.swift; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E04 /* ScanBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanBridgeViewController.swift; sourceTree = "<group>"; };
+		7B3C5E1A0D2F4C6B8E9A1002 /* ScanKeychainPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanKeychainPlugin.swift; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E06 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E08 /* GeoViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoViewController.swift; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E12 /* GeoMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoMath.swift; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E22 /* ScanARPlugin+SplatSolve.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+SplatSolve.swift"; sourceTree = "<group>"; };
+		EF45E78790FCE58C219DD234 /* ScanARPlugin+RoomPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanARPlugin+RoomPlan.swift"; sourceTree = "<group>"; };
 		5E0A1C2D3E4F5A6B7C8D9E23 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -82,7 +86,9 @@
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E03 /* ScanARPlugin.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E22 /* ScanARPlugin+SplatSolve.swift */,
+				EF45E78790FCE58C219DD234 /* ScanARPlugin+RoomPlan.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E04 /* ScanBridgeViewController.swift */,
+				7B3C5E1A0D2F4C6B8E9A1002 /* ScanKeychainPlugin.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E08 /* GeoViewController.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E12 /* GeoMath.swift */,
 				5E0A1C2D3E4F5A6B7C8D9E06 /* PrivacyInfo.xcprivacy */,
@@ -187,7 +193,9 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				5E0A1C2D3E4F5A6B7C8D9E01 /* ScanARPlugin.swift in Sources */,
 				5E0A1C2D3E4F5A6B7C8D9E21 /* ScanARPlugin+SplatSolve.swift in Sources */,
+				6157DC851EB7EAE7AB680272 /* ScanARPlugin+RoomPlan.swift in Sources */,
 				5E0A1C2D3E4F5A6B7C8D9E02 /* ScanBridgeViewController.swift in Sources */,
+				7B3C5E1A0D2F4C6B8E9A1001 /* ScanKeychainPlugin.swift in Sources */,
 				5E0A1C2D3E4F5A6B7C8D9E07 /* GeoViewController.swift in Sources */,
 				5E0A1C2D3E4F5A6B7C8D9E11 /* GeoMath.swift in Sources */,
 			);

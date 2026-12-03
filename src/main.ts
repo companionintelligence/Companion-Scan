@@ -12,6 +12,8 @@
  */
 import { createEighthWallProvider } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
+import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
+import { roomPlanSurfaceCount } from './world/room-plan.ts'
 import { probeNativeAR } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe } from './ar/runtime-select'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
@@ -39,6 +41,8 @@ import { KeyframeStreamer } from './capture/keyframes'
 import { mountKeyframeFrames } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
 import { armScanTeardown } from './capture/scan-teardown.ts'
+import { personClipBlocked } from './capture/clip-camera'
+import { logLaunchTiming } from './shared/launch-timing'
 
 /**
  * Holds the screen awake for as long as AR is running. Acquired only after
@@ -92,7 +96,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { newPlaceTypeOptionsHtml } from './project/new-place-type.ts'
-import type { AreaKind, PlaceArea, PlaceType, Vec3 } from './world/types'
+import type { AreaKind, PlaceArea, PlaceType, RoomPlanRoom, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -101,7 +105,8 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
-import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionToken, withSessionToken } from './shared/api-base.ts'
+import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
@@ -536,6 +541,8 @@ async function main() {
   // end of section 1. It used to get only a status line, and was lost.
   // The desktop app's button stays as the top of main() left it: unavailable, saying why (FN-019).
   if (!desktopApp) setStartButtonState('ready')
+  // The phone apps say how long that took, for device row N-01 (src/shared/launch-timing.ts).
+  if (isNativeShell() && !desktopApp) logLaunchTiming()
 
   // ── 1. Store + scan accumulators ────────────────────────────────────────────
   // The role was settled at the top of main(), before anything was wired (MAIN9-1, MAIN10-1). A
@@ -758,6 +765,10 @@ async function main() {
   // the fresh filename in hand locally — only for the two paths that don't.
   let currentSessionGlbFilename: string | undefined
 
+  // The room RoomPlan took as Stop ended this scan (captureRoomForScan), which the save sends with it. Null before that, and
+  // whenever Room is off or not offered (src/ar/room-model.ts), so every other save is what it was.
+  let roomForUpload: RoomPlanRoom | null = null
+
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
   const scanHost = createScanHost({
@@ -765,7 +776,7 @@ async function main() {
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
     exportScan: async () => exportToGLB(
-      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
+      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, roomPlan: roomForUpload },
       { download: false, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
     ),
     recordUploaded: async (filename) => {
@@ -929,8 +940,9 @@ async function main() {
       : undefined,
     // Wave 05 ticket 0004 — the toggle is always offered, but a device
     // without WebGPU gets told specifically why it's disabled instead of
-    // just failing on use (this ticket's Acceptance Criteria).
-    router.hasWebGPU ? null : 'This browser has no WebGPU support',
+    // just failing on use (this ticket's Acceptance Criteria). An app says
+    // that the app has no on-device path, and where its photos go.
+    router.onDeviceUnavailableReason,
     resetScanner,
   )
   panel.mount()
@@ -1737,6 +1749,22 @@ async function main() {
     }
   })
 
+  // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
+  // R-18 of the 2026-12-02 iOS review (src/ar/room-model.ts): with Room on, Stop takes the room with Apple's RoomPlan before
+  // the save (captureRoomForScan). The button shows only where the plugin says RoomPlan runs (an iPhone with LiDAR), and
+  // Room stays off until the person turns it on.
+  const roomModelBtn = document.getElementById('room-model-btn')
+  if (roomModelBtn && roomModelOffered(nativeProbe, nativeActive)) {
+    roomModelBtn.hidden = false
+    showToggleState(roomModelBtn, roomModelWanted())
+    roomModelBtn.addEventListener('click', () => {
+      rememberRoomModel(!roomModelWanted())
+      const on = roomModelWanted()
+      showToggleState(roomModelBtn, on)
+      overlay.setStatus(on ? 'Room on\n• RoomPlan takes the room when you tap Stop' : 'Room off')
+    })
+  }
+
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
   //
   // A capture *mode*, so it lives on the action rail beside the other toggles
@@ -1751,18 +1779,26 @@ async function main() {
   // (FN-028, FN-108). The take is new for each recording, and this page's member id is the same for all of them.
   let clipTake: ClipTake | null = null
   let clipClientId: string | null = null
+  // While the apps' native AR session has the scan it holds the camera, and a clip cannot open it
+  // (src/capture/clip-camera.ts). The button stays, dimmed, with the reason as its title, and a tap says why.
+  const clipEngine = nativeProbe?.engine ?? null
+  const personClipReason = () => personClipBlocked(provider, clipEngine)
 
   const setPersonCaptureUI = (recording: boolean, label: string) => {
     const btn = document.getElementById('person-capture-btn') as HTMLButtonElement | null
     if (btn) {
+      const blocked = recording ? null : personClipReason()
       btn.classList.toggle('active', recording)
-      btn.title = recording ? `Recording a person · ${label}` : 'Record a person (4D capture)'
+      if (blocked) btn.setAttribute('aria-disabled', 'true')
+      else btn.removeAttribute('aria-disabled')
+      btn.title = recording ? `Recording a person · ${label}` : blocked ?? 'Record a person (4D capture)'
       const state = btn.querySelector('.rail-state')
-      if (state) state.textContent = recording ? 'Recording' : ''
+      if (state) state.textContent = recording ? 'Recording' : blocked ? 'Off' : ''
     }
     const countEl = document.getElementById('person-capture-count')
     if (countEl) countEl.textContent = recording ? label : ''
   }
+  setPersonCaptureUI(false, '')
 
   const stopPersonCapture = async () => {
     if (!clipRecorder) return
@@ -1803,6 +1839,8 @@ async function main() {
         takeId: take?.takeId ?? null,
         clientId: take?.clientId ?? null,
         onProgress: pct => overlay.setStatus(`Uploading clip · ${pct}%`),
+        // A busy server or a dropped connection: the clip is sent again after the wait (src/capture/clip-upload.ts).
+        onRetry: r => overlay.setStatus(`Clip upload waiting · ${r.reason}\n• Trying again in ${r.waitSeconds} s (try ${r.attempt} of ${r.attempts})`),
       })
       const advisory = verdict.advisories[0]
       overlay.setStatus(
@@ -1828,6 +1866,12 @@ async function main() {
       void stopPersonCapture()
       return
     }
+    const blocked = personClipReason()
+    if (blocked) {
+      setPersonCaptureUI(false, '')
+      overlay.setStatus(`✕ ${blocked}`)
+      return
+    }
     clipStarting = true
     clipStopAsked = false
     void (async () => {
@@ -1836,7 +1880,7 @@ async function main() {
         const { ClipRecorder } = await import('./capture/clip-recorder')
         const take = mintClipTake(clipClientId)
         clipClientId = take?.clientId ?? clipClientId
-        const recorder = new ClipRecorder(provider, { takeId: take?.takeId ?? null, clientId: take?.clientId ?? null })
+        const recorder = new ClipRecorder(provider, { takeId: take?.takeId ?? null, clientId: take?.clientId ?? null, engine: clipEngine })
         recorder.onStatus = (status) => {
           if (status.state === 'starting') {
             overlay.setStatus(status.message)
@@ -2059,9 +2103,42 @@ async function main() {
     }
   }
 
+  /**
+   * With Room on, where the native session can (NativeARProvider.canCaptureRoom), RoomPlan takes the room on this scan's own
+   * session before the save, which sends it with the scan. A photo still being taken or read first gets the time the save
+   * gives it, since it needs the session. The session ends with the room capture, however that ends: AR has stopped under the
+   * scan, as after a failure, so a scan kept open after a failed save says so and takes nothing more. With Room off, or where
+   * it is not offered, nothing here runs.
+   */
+  async function captureRoomForScan(): Promise<void> {
+    if (!roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
+    const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
+    while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
+    overlay.setStatus('Capturing the room with RoomPlan…', 'sticky')
+    const room = await provider.captureRoom()
+    if (room.outcome !== 'unavailable') {
+      arStopped = true
+      autoCapture.paused = true
+      // The Person button's title, and the line a tap on it writes, now say that AR stopped, as after a failure.
+      if (!clipRecorder) setPersonCaptureUI(false, '')
+    }
+    if (room.outcome === 'kept') {
+      roomForUpload = room.room
+      console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out`)
+    } else {
+      console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
+    }
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'RoomPlan did not keep the room. Saving the scan…'
+    overlay.setStatus(told, 'sticky')
+  }
+
   // True while the question is up, so a second tap does not stack another.
   let askingToStop = false
-  endScanBtn.addEventListener('click', async () => {
+  // Set once AR has stopped under the scan (onSessionFailed, below): there is no scanning to go back to, so Stop ends the scan
+  // without asking, and a Stop question already up leaves auto-capture paused.
+  let arStopped = false
+  const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
+  async function stopScan(): Promise<void> {
     if (endingScan) {
       endWithoutSaving?.()
       return
@@ -2071,7 +2148,7 @@ async function main() {
     autoCapture.paused = true
     const tally = scanTally()
     const waiting = tally.unread && !readOnlyScanner ? tally.unread : 0
-    const stop = await askSheet({
+    const stop = arStopped || await askSheet({
       title: 'Stop scanning?',
       lines: readOnlyScanner
         ? ['This tab only shows the scan.']
@@ -2081,7 +2158,8 @@ async function main() {
       cancel: 'Keep scanning',
     })
     askingToStop = false
-    autoCapture.paused = false
+    // AR may have stopped while the question was up: "Keep scanning" then goes back to a scanner with nothing to capture.
+    autoCapture.paused = arStopped
     if (!stop || endingScan) return
     endingScan = true
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
@@ -2091,7 +2169,8 @@ async function main() {
     endScanBtn.disabled = true
     setStopText('Saving…')
     overlay.setStatus('Saving the scan…', 'sticky')
-    // A read-only tab has no scan of its own to save.
+    // With Room on, RoomPlan takes the room first, and the save carries it. A read-only tab has no scan of its own to save.
+    if (!readOnlyScanner) await captureRoomForScan()
     const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
     const endAnyway = outcome !== 'failed' || await askSheet({
       title: 'The server did not take it',
@@ -2105,6 +2184,8 @@ async function main() {
       endScanBtn.disabled = false
       setStopText(END_SCAN_LABEL)
       if (autoWasOn) autoCapture.enable()
+      // AR may have stopped while the scan was ending (onSessionFailed, below), which said nothing then: it says so now.
+      if (arStopped) overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
       queueAutoSave()
       return
     }
@@ -2134,7 +2215,8 @@ async function main() {
     // Long enough to read what happened to the scan before the page reloads.
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, 800 - (Date.now() - savedAt))))
     window.location.reload()
-  })
+  }
+  endScanBtn.addEventListener('click', () => void stopScan())
 
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
@@ -2217,6 +2299,33 @@ async function main() {
   // signal (a WebXR runtime with no backing AR service rejects requestSession()
   // instead, which the catch below classifies).
   provider.onPreflightVerdict?.((verdict) => applyPreflightVerdict(verdict, overlay))
+  // ARKit can stop the session under a running scan (NativeARProvider.onSessionFailed): no more poses are coming, and the provider
+  // has stopped. The person is told why, and the scan ends as Stop ends it, saved first. Before the first pose there is no scan to
+  // end, and the verdict above has said why.
+  if (provider instanceof NativeARProvider) {
+    provider.onSessionFailed((failure) => {
+      if (failure.beforeFirstPose) return
+      arStopped = true
+      autoCapture.paused = true
+      // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
+      if (!clipRecorder) setPersonCaptureUI(false, '')
+      // A scan already ending goes on ending, under its own status line. If it stays open ("Keep the scan open"), it says then
+      // that AR stopped (stopScan).
+      if (endingScan) return
+      overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
+      // The Stop question is up: its own answer to stop ends the scan, and a sheet over it could not (stopScan waits for the
+      // question). "Keep scanning" goes back to this status line, and the next Stop ends the scan without asking.
+      if (askingToStop) return
+      void askSheet({
+        title: 'AR stopped',
+        lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
+        confirm: 'Save and end',
+        cancel: 'Not now',
+      }).then((end) => {
+        if (end) void stopScan()
+      })
+    })
+  }
   // Also before start(): the log must hear every discontinuity from the first frame on.
   scanFrameEpochs.attach(provider)
   reanchor.attach(provider)
@@ -2274,6 +2383,8 @@ async function main() {
     overlay.setStatus(verdict.headline)
     return
   }
+  // A native session that could not start has handed the scan to the web runtime, which leaves the camera to a person clip.
+  if (!clipRecorder) setPersonCaptureUI(false, '')
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
   store.startArRun()
@@ -2895,8 +3006,8 @@ function setAutosaveStatus(text: string): void {
 function revealDownloadLink(uploadedFilename: string): void {
   const link = document.getElementById('export-download-link') as HTMLAnchorElement | null
   if (!link) return
-  // A shell cannot send the session header on a link, so its token rides in the URL there.
-  link.href = withSessionToken(apiUrl(`/scans/${encodeURIComponent(uploadedFilename)}`), shellSessionToken())
+  // A link sends no header, so in a shell it carries a URL token for this scan, never the session (src/shared/url-token.ts).
+  link.href = signedHref(`/scans/${encodeURIComponent(uploadedFilename)}`, '')
   // Hint the save-as name; same-origin, so the browser honours it.
   link.download = uploadedFilename
   link.style.display = 'inline-block'

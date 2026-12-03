@@ -87,8 +87,8 @@ test('LISTEN_HOST unset: 127.0.0.1 answers over plain HTTP only, this machine\'s
   try {
     assertMatch(server.log(), new RegExp(`Listening on http://127\\.0\\.0\\.1:${server.port}/ \\(http://localhost:${server.port}/\\)`))
     assertEquals((await server.get('/health')).status, 200)
-    // A TLS handshake fails: so every fetch from the 4D callback's default base, https://<host>:$PORT, fails too,
-    // whatever LISTEN_HOST says, and the docs say to set FDANYONE_CALLBACK_BASE (listen_host.test.ts holds them to it).
+    // A TLS handshake fails: so an https:// 4D callback base on this port would fail every fetch, whatever LISTEN_HOST
+    // says. Its default is the HTTPS page origin instead, and the docs pair this port with http:// (listen_host.test.ts).
     const tls = await tryTls('127.0.0.1', server.port)
     assert(tls !== 'secure', 'the API port completed a TLS handshake')
     t.diagnostic(`a TLS handshake with the API port: ${tls}`)

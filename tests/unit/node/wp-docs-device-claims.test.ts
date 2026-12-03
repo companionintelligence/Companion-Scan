@@ -375,8 +375,10 @@ const arSessionRegistered = [...plugins.android, ...plugins.ios, ...plugins.xcod
 
 test('the shells register ScanAR, and ArSession only where this test says it is not', () => {
   assert.deepEqual(plugins.android, ['ScanARPlugin'], 'the Android shell registers one plugin')
-  assert.deepEqual(plugins.ios, ['ScanARPlugin'], 'the iOS shell registers one plugin')
+  // ScanKeychain keeps the iOS app's session (A-03): it runs no AR, so the documents below need not name it.
+  assert.deepEqual(plugins.ios, ['ScanARPlugin', 'ScanKeychainPlugin'], 'the iOS shell registers ScanAR, and ScanKeychain for its session')
   assert.ok(plugins.xcodeTarget.includes('ScanARPlugin'), 'the iOS target compiles ScanARPlugin.swift')
+  assert.ok(plugins.xcodeTarget.includes('ScanKeychainPlugin'), 'the iOS target compiles ScanKeychainPlugin.swift')
   // If this fails, the owner has registered ArSession: every document below that says it is unregistered must change.
   assert.equal(arSessionRegistered, false, 'ArSession is registered: the documents say it is not')
 })

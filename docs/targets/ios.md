@@ -8,7 +8,8 @@ is [mobile/README.md](../../mobile/README.md).
 
 - The shell bundles the web app and talks to the person's own Scan server, whose https address is
   set in the app ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
-- `ScanBridgeViewController` registers one plugin, `ScanAR` (`ScanARPlugin.swift`). It runs an ARKit
+- `ScanBridgeViewController` registers two plugins: `ScanAR` (`ScanARPlugin.swift`), and `ScanKeychain`
+  (`ScanKeychainPlugin.swift`), where the web app keeps its Companion session (below). ScanAR runs an ARKit
   world-tracking session and shows the camera in RealityKit's `ARView` beneath the web view,
   which is transparent while the session runs. The camera image is fitted whole inside the web view
   ("contain"), and the scanner draws its Three.js scene over it from the native pose and
@@ -17,7 +18,14 @@ is [mobile/README.md](../../mobile/README.md).
   native runtime and the status line reads "ARKit ready", which says only that it was chosen. A
   phone without ARKit starts on 8th Wall (`public/xr.js`, bundled unmodified). A native session
   that fails to start hands the same canvas to 8th Wall, then WebXR. `?ar=webxr` and `?ar=8thwall`
-  keep their web runtimes.
+  keep their web runtimes. The app loads 8th Wall's engine at launch without its SLAM part
+  (`xr-slam.js`, 5.5 MB), which 8th Wall loads when it takes over; the web app and the Android app
+  load both at once (`tests/unit/node/desktop_engine_state.test.ts`; Checklist D row 22).
+- **Person capture is off while ARKit runs the scan.** ARKit holds the camera, which the person
+  clip's own camera stream would need, so the action rail's person button is dimmed and a tap says
+  why. It comes back if the scan falls back to 8th Wall. If ARKit stops the session during a
+  scan, it stays off, and the button and a tap say that AR stopped, until a new scan
+  (`tests/unit/node/person_clip_camera.test.ts`; Checklist D rows 21 and 22).
 - `ScanAR` hands the page camera frames (`captureFrame`, a portrait JPEG with pose, projection,
   lens, exposure and a motion-blur estimate), exact hit tests (`hitTest`), pose, feature-point and
   hit-grid events, and LiDAR depth on a phone that has it.
@@ -31,16 +39,33 @@ is [mobile/README.md](../../mobile/README.md).
   (Apache-2.0), reimplemented. Compiled; not run on a device.
 - **World maps** (ADR 0010). `saveWorldMap({ name })` keeps an ARKit world map on the phone, under
   the Place's slug from `?world=`, and `start({ worldMap })` relocalizes into it. A named session
-  autosaves every minute, when the app goes to the background, when ARKit is interrupted, and on
-  stop. `default` never gets a map. Maps are excluded from backups and never uploaded.
+  autosaves every minute, as the app leaves the front and when it goes to the background, when
+  ARKit is interrupted, and on stop. `default` never gets a map. Maps are excluded from backups and
+  never uploaded. Saves run one at a time, each with background time from iOS to finish, and maps
+  are read and written off the main queue; a map ARKit hands over after the 10 s a save waits is
+  still written, and each save logs how long ARKit took
+  (`tests/unit/node/mobile_shell_config.test.ts`; Checklist D row 19). A map ARKit refuses is not
+  used: the session runs again without it, and the start says `rejected`
+  (`tests/unit/node/wp-leave-scanner.test.ts`; row 17).
 - An ARKit interruption (backgrounding, or another app on the camera) is reported as tracking
   `notAvailable`. When it ends, a session for a named Place relocalizes into the Place's map, so
   the scan stays in the Place's coordinates; any other session restarts at once in a new frame
-  (`sessionShouldAttemptRelocalization`, since wave 14).
+  (`sessionShouldAttemptRelocalization`, since wave 14), and the plugin's `reset` event starts a new
+  epoch on the page (`tests/unit/node/native_ar_provider.test.ts`; Checklist D row 4).
+- When ARKit fails the session, the plugin sends `failed` with ARKit's error code and ends the
+  session as `stop()` does; the scanner stops the scan and offers to save it, and a camera the
+  person refused reads as refused in any language (`tests/unit/node/wp-leave-scanner.test.ts`,
+  `tests/unit/node/native_ar_provider.test.ts`; Checklist D row 16).
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
   cannot install it. Sign-in runs in the system browser sheet and comes back on
-  `com.companionintelligence.scan://auth`.
+  `com.companionintelligence.scan://auth`, with a state of the app's own that a return must carry
+  (`tests/unit/node/shell_sign_in.test.ts`). The session token is kept in the Keychain, on this
+  phone only (`AfterFirstUnlockThisDeviceOnly`), so a backup restored to another phone holds none
+  and the app there asks to sign in again (`tests/unit/node/shell_session_keychain.test.ts`,
+  `tests/unit/node/mobile_shell_config.test.ts`). The token goes in the Authorization header only:
+  a picture, a download link or a socket carries a URL token of five minutes, for that path or
+  that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
   "Make a splat on this iPhone" on the start screen captures with ARKit and trains a 3D Gaussian
   splat on the phone's GPU (iPhone 12 or later), with nothing uploaded. The editor shows it, and the
@@ -48,7 +73,9 @@ is [mobile/README.md](../../mobile/README.md).
   Compiled; not run on a device.
 - **RealityKit: compiled, not run on a device.** Since 2026-11-23 the native view is RealityKit's
   `ARView` in camera mode `.ar`, and the plugin still configures and runs the session itself. Hit
-  samples are ARKit raycasts through the view. The JavaScript contract did not change. Until then
+  samples are ARKit raycasts: `hitTest` through the view, and the hit grid from the camera through
+  the overlay's cells, cast by the session off the main queue (`tests/unit/node/native_provider.test.ts`;
+  Checklist D row 15 measures its cost). The JavaScript contract did not change. Until then
   the view was SceneKit's `ARSCNView`. The iOS Simulator job compiled it on commit `20b2e46` (run
   45247696203), and again on the merged tree (`81e437c`, run 45260987425). See
   [ADR 0012](../adr/0012-the-ios-shell-draws-its-native-ar-view-with-realitykit.md) and
@@ -57,7 +84,27 @@ is [mobile/README.md](../../mobile/README.md).
   `ScanAR` methods, `openGeoView` and `closeGeoView`, and it shows one label per Place at its pin. It
   runs ARKit geo tracking where Apple offers it, with a GPS and compass fallback, drawn in RealityKit.
   ARKit runs one session at a time, so the geo view and a scan refuse to open while the other runs.
-  Compiled; not run on a device.
+  It opens only when nothing is shown over the app, such as a sign-in sheet, and refuses at once
+  otherwise, so its call is always answered, and the geo-view page offers it again once that is
+  closed (`tests/unit/node/wp-leave-scanner.test.ts`; Checklist D row 18). Compiled; not run on a
+  device.
+- **Room (RoomPlan), a prototype** (R-18 of the 2026-12-02 iOS review; `ScanARPlugin+RoomPlan.swift`), off by default.
+  On an iPhone with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`), the
+  scanner's More sheet has a **Room** button; on the web, on Android and on an iPhone without LiDAR there is none. With
+  Room on, Stop opens Apple's RoomPlan screen on the scan's own ARKit session before the save. The person walks the
+  walls, taps Done and then Keep room, and the room goes up with the scan as the upload's `roomPlan` part: its walls,
+  doors, windows, openings and floors, each with RoomPlan's dimensions, transform and confidence, and RoomPlan's data
+  version, without furniture. When RoomPlan takes the session the scan's events stop and a named Place's map is saved
+  first, and the page ends the session after the room, however the person left RoomPlan's screen. The room says
+  `frame: "scan"` only when an anchor placed before RoomPlan ran is still where it was and tracking never started again,
+  so its transforms are in the frame of the scan's poses; otherwise it says `"unverified"`. The server keeps the room
+  beside the scan as `<base>.roomplan.json`, serves it with the scan's other files and deletes it with the scan; a room
+  it cannot read is left out, and the scan is stored as it would be without one. With Room off, or where it is not
+  offered, a scan is what it always was (`tests/unit/node/native_ar_room_plan.test.ts`,
+  `tests/unit/server/room_plan.test.ts`; Checklist D row 23). Nothing reads the room yet: the floor plan is still drawn
+  from the scan's planes, and whether RoomPlan's room replaces them for rooms is the team's decision after a device run.
+  Wave 23 ([23-roomplan-capture](../factory/23-roomplan-capture/README.md)) plans RoomPlan beside the walk instead, and
+  is not built. Not run on a device.
 
 ## Status
 
@@ -74,9 +121,13 @@ is [mobile/README.md](../../mobile/README.md).
   `Info.plist`. On 2026-11-25 `9872ccb` was built on a Mac with Xcode 27.2: for the Simulator, where
   it started, and for a device, development-signed with the owner's team
   ([Builds of 9872ccb](README.md#builds-of-9872ccb-2026-11-25)). No workflow builds for a device.
-- **Sign-in: on the simulator only.** The full round trip, the status row after a restart and the
-  return from the sheet ran on the iOS simulator against a local stand-in for the Portal, not the
-  real one ([mobile/README.md](../../mobile/README.md#companion-account-sign-in)).
+- **Sign-in: not run as it is now.** Before the Keychain store and the state check (A-03, A-11),
+  the full round trip, the status row after a restart and the return from the sheet ran on the iOS
+  Simulator, against a local stand-in for the Portal, not the real one
+  ([mobile/README.md](../../mobile/README.md#companion-account-sign-in)). The current sign-in (the
+  session in the Keychain, the state, the URL tokens) has run on neither the Simulator nor a phone:
+  rows S1 to S4 of [Checklist D](../testing/DEVICE_TESTING.md#d-sign-in--the-companion-session-on-the-iphone)
+  are its check.
 - **Splat solve: compiled, not run on a phone.** On 2026-11-29 the app with the splat solve compiled
   for devices and the Simulator, unsigned, with Xcode 27.2; no CI run has built it. A solve of a
   synthetic capture ran on a Mac's GPU
@@ -90,11 +141,12 @@ is [mobile/README.md](../../mobile/README.md).
 |---|---|
 | Shell config | `mobile/capacitor.config.ts` (`appId` `com.companionintelligence.scan`) |
 | Xcode project | `mobile/ios/App/App.xcodeproj`, with the local Swift packages `mobile/ios/App/CapApp-SPM` and `mobile/ios/SplatKit` |
-| Bridge and plugin | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift` |
+| Bridge and plugins | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift`, `mobile/ios/App/App/ScanARPlugin+RoomPlan.swift` (Room, the RoomPlan prototype), `mobile/ios/App/App/ScanKeychainPlugin.swift` (the session; its web side is `src/shared/shell-session-store.ts`) |
 | Entitlements | `mobile/ios/App/App/App.entitlements` (increased memory limit, for the splat solve) |
 | Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted: the collected data types of [PRIVACY.md](../operations/PRIVACY.md#9-store-answers-draft-after-section-1) section 9, for a developer who hosts the server, and the required-reason APIs of the splat solve) |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
 | Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. `src/ui/queue-notice.ts` words its notices. Not run on a device |
+| Export compliance | `mobile/ios/App/App/Info.plist` answers App Store Connect's encryption question: `ITSAppUsesNonExemptEncryption` is false. All the app's encryption is Apple's (HTTPS through WebKit, and the system sheet the sign-in runs in), and its own code only hashes, with SHA-256 (`tests/unit/node/mobile_shell_config.test.ts`) |
 | Not used | `ArSessionPlugin.swift` is in the tree, unregistered, and not in the Xcode target ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#ar-in-the-shells)) |
 
 ## Build
@@ -131,16 +183,31 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
 ## Test
 
 - [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) in
-  DEVICE_TESTING.md, rows 1 to 14: the camera fit, tracking, a wall hit test, backgrounding, world
-  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder, the blur gate, and
+  DEVICE_TESTING.md, rows 1 to 19: the camera fit, tracking, a wall hit test, backgrounding, world
+  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder, the blur gate,
   leaving a scan without End scan (row 14: the camera goes off, and the geo view and the splat
-  capture open). Use an iPhone with LiDAR for the depth rows and one without for the rest.
+  capture open), the hit grid's cost over a 10-minute walk (row 15), ARKit failing the session
+  (row 16), a saved map ARKit refuses (row 17), the geo view with a sheet open (row 18), and leaving
+  the app while a map is being saved (row 19). Use an iPhone with LiDAR for the depth rows and one
+  without for the rest.
+- Room, the RoomPlan prototype (Checklist D row 23): on a LiDAR iPhone, a room taken at Stop and stored beside the
+  scan, its walls against a tape measure, how long RoomPlan takes to build the room, and whether the room is in the
+  scan's frame; on an iPhone without LiDAR, no Room button.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
   using the web runtime:` means it fell back to 8th Wall.
+- Launch time (Checklist D row 20): the app logs one console line each time the scanner's Start
+  button is ready,
+  `[launch] first launch: Start ready <ms> ms after the page began loading (first paint <ms> ms; page began <time>)`.
+  It says `first launch` the first time the app runs on the phone (an update keeps the mark, so
+  delete the app first), `relaunch` once the app is quit and opened again, and `page load` when the
+  scanner loads again in the same run, such as the reload after End scan or the way back from the
+  editor. Only the first two are launches (`tests/unit/node/launch_timing.test.ts`). Time before
+  the page began is the app's and WebKit's own start, which the page cannot see: the device
+  console's timestamps place the line against the app's launch.
 - Without a device: `npm run test:native-ar` and `npm run test:splat-solve` (the web side against a
-  fake plugin), and `npm run device:preflight`, which checks the iOS manifest, the permission keys
+  fake plugin; `test:native-ar` includes Room, `tests/unit/node/native_ar_room_plan.test.ts`), and `npm run device:preflight`, which checks the iOS manifest, the permission keys
   and the Swift syntax. The splat solve's own tests run on a Mac
   ([VENDORED.md](../../mobile/ios/SplatKit/VENDORED.md)).
 
@@ -154,14 +221,30 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   No server route stores a splat, so it stays on the phone unless the person shares it.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
+- Room, the RoomPlan prototype, has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to
+  build a room and how its walls compare with a tape measure are Checklist D row 23's. Nothing reads the stored room
+  yet, and its default (off) and whether it replaces plane detection for rooms are the owners' to decide.
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
   default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device, and
   nothing reads the stored depth yet (`FrameObservation.depthUrl`).
-- The session token is in the WebView's `localStorage`; it should move to the Keychain before a
-  store build.
+- The Keychain store of the session (`ScanKeychainPlugin.swift`) has not been built by Xcode, nor run on a device or
+  the Simulator: a sign-in there, an update from a build that kept the token in `localStorage`, and a backup restored
+  to another iPhone, which should ask for sign-in again, are still to be tried (Checklist D, rows S1 to S3).
 - The notices file is generated once for both shells, so on iOS it still carries the Android-only
   ARCore sentence.
 - `PrivacyInfo.xcprivacy` is a draft: its collected data types assume the developer hosts the
   server, which the owner has not decided (PRIVACY.md section 1), and the privacy policy is open.
 - The App Store and TestFlight need the owner's Apple account. A bare wrapper around an AR app is a
   high review risk under Apple 4.2.1, and the store gates ask for measurement first.
+- The app still carries about 24 MB of 8th Wall's engine that it never loads: `xr-face.js`
+  (7.7 MB) and `resources/face-model.tflite`, `face-mesh-model.tflite` and `face-ear-model.tflite`
+  (4.1 MB), for the engine's face effects, and `resources/semantics-worker.js` and
+  `semantics-model.tflite` (7.5 MB) and `media-worker.js` (5 MB), for its sky layers and its video
+  recorder. The scanner asks the engine for none of them: it loads the SLAM chunk alone, uses none
+  of those modules, and the engine imports the face chunk only when asked for it
+  (`tests/unit/node/native_build.test.ts`). No device run has yet checked that the engine never
+  fetches the two workers. They stay because the XR Engine License Agreement allows the engine only
+  "in the original form" (section 1.1), and `scripts/native/check-xr-engine.mjs` stops a mobile
+  build that lacks any of its files. Whether the apps may leave them out is open, as part of the
+  owner's sign-off on the licence ([mobile/README.md](../../mobile/README.md#gates), *xr.js
+  licence*); until then the bundle carries more than iOS loads.

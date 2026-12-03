@@ -2,13 +2,13 @@
  * Companion Scan's API server — Hono on Node 26 (@hono/node-server), on :8000
  *
  * POST /infer              multipart { image: File }   → RawDetection[]
- * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }
+ * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job }]
  * GET  /scans/:filename    → model/gltf-binary (source or derived artifact)
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
  * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
- * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions
+ * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone)
  * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset)
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
  * GET  /jobs               → Job[]   (processing queue state)
@@ -16,14 +16,17 @@
  * POST /sessions                       → { sessionId } — begin keyframe capture session
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
- * GET  /sessions/:id                   → session record
- * DELETE /sessions/:id                → remove one session's camera frames (404 once gone, 409 for the session an upload is made from)
+ * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
+ * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload is made from); ?withScans=1 takes the scans made from them too
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
  * POST /sessions/:id/known-distances   JSON { knownDistances: [{ from, to, metres }] } → { sessionId, measurements }
- * POST /ingest-video      multipart { video: File, name?, fps?, projectId?, areaId? } → 202 { sessionId, scanId, jobId, frameCount }
+ * POST /ingest-video      multipart { video: File, name?, fps?, projectId?, areaId? } → 202 { sessionId, scanId, jobId, frameCount } | 413 (over INGEST_MAX_VIDEO_BYTES bytes)
  * POST /ingest-photos     multipart { files: File[], name?, projectId?, areaId?, stations?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, droppedBlurry } | 413 (over INGEST_MAX_PHOTOS_BYTES bytes, over INGEST_MAX_PHOTOS_COUNT photos, or a photo over UPLOAD_MAX_FRAME_BYTES) | 422 (stations sent, cannot reconstruct)
+ *   Both write the upload to disk as it arrives, answer 408 when it stops arriving for 2 minutes or arrives slower than
+ *   32 KiB a second on average after its first minute, 413 past their part caps, and 503 with Retry-After when
+ *   INGEST_MAX_CONCURRENT uploads are already being taken (server/multipart_stream.ts, ingest_slots.ts).
  * POST /upload-summary     multipart { file: File(.md), sessionId? } → { filename, sessionId } (kept with that session, or in unlinked/)
  * POST /process-scan       JSON { filename, action, sessionId? } → { action, result }
  * POST /client-logs        JSON { entries: [{ ts, level, msg, stack?, url? }], ua? } → 204 | 413 (over CLIENT_LOG_MAX_ENTRIES entries, or a body over 16 KiB)
@@ -55,7 +58,8 @@
  *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG, or the measured depth PNG beside it
  *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json,
  *        pose-refine.manifest.json, pose-refine.poses.json  → a session's reconstruction files
- *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files)
+ *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files, and
+ *                                          the RoomPlan room the iOS app sent with the scan)
  *   GET  /projects/:id/world             → a Place's world
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
  *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /export.glb; POST /patches,
@@ -63,6 +67,10 @@
  *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
  *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
+ *
+ * On every route, a request whose Host header names no host this server answers to gets 421 (server/host_check.ts).
+ * The POST and PATCH routes that read JSON answer 415 to a body that is not blank and not sent as application/json
+ * (sentAsJson, below). A browser asks before it sends a PUT or DELETE to another site, so those are left as they were.
  *
  * Legacy shims, kept for compatibility (FN-110):
  *   - worldJobToLegacyJob and broadcastLegacyJobUpdate: the retired JobQueue's Job shape, for GET /jobs, GET /jobs/:id,
@@ -106,7 +114,11 @@ import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } 
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
 import { rangedResponse, readFileRange } from './http_range.ts'
-import { photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
+import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
+import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
+import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
+import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
+import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { rewriteEditorPath } from './wp-a-static.ts'
 import {
@@ -119,13 +131,38 @@ import {
   remoteAddressOf,
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
-import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, writeKeyframe } from './wp-a-keyframes.ts'
+import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
-import { deleteStreamedSession } from './session_deletion.ts'
-import { deleteAllScans, deleteScan } from './scan_deletion.ts'
+import {
+  deleteSessionWithScans,
+  deleteStreamedSession,
+  holdSessionDeletion,
+  releaseSessionDeletion,
+  type SessionDeletionJobs,
+  type SessionDeleteReply,
+} from './session_deletion.ts'
+import {
+  deleteAllScans,
+  deleteScan,
+  holdScanDeletion,
+  isServedFileOfScanBeingDeleted,
+  releaseScanDeletion,
+  type ScanDeletionDeps,
+  type ScanDeleteReply,
+} from './scan_deletion.ts'
 import { removeAllSummaries, removeSessionSummaries, storeSummary } from './scan_summaries.ts'
 import { person4dClipExtras, type Person4DClipExtras } from './scan_take_clips.ts'
-import { jobIsForScanBeingDeleted, SCAN_BEING_DELETED_NOTE } from './scan_job_guard.ts'
+import {
+  isDeletionJob,
+  jobIsForScanBeingDeleted,
+  jobIsForSessionBeingDeleted,
+  SCAN_BEING_DELETED_NOTE,
+  scanIsBeingDeleted,
+  SESSION_BEING_DELETED_NOTE,
+  sessionIsBeingDeleted,
+  StoppedForDeletion,
+  whatOfScanIsBeingDeleted,
+} from './scan_job_guard.ts'
 import { scanWorldSide } from './scan_world_side.ts'
 import {
   type KeepWorld,
@@ -239,8 +276,19 @@ import {
   registerPortalAuth,
   requireScanSession,
   sessionClaimsFor,
+  setFallbackSessionSecret,
+  signInEnabled,
 } from './portal_auth.ts'
+import { sessionSecretAtBoot } from './session_secret.ts'
 import { LISTEN_HOST_ENV, listeningLine, openListenWarning, resolveListenHost } from './listen_host.ts'
+import {
+  type ForwardedRequestLike,
+  forwardedView,
+  ignoredProxiesLine,
+  signInAddressWarning,
+  TRUSTED_PROXIES_VARIABLE,
+  trustedProxies,
+} from './forwarded.ts'
 import {
   HOSTNAME_FALLBACK_WARNING,
   isAllowedOrigin as isAllowedByList,
@@ -269,6 +317,9 @@ import {
   sanitiseUploadMetadata,
 } from './world/patch_validate.ts'
 import { storeUploadedScan } from './world/scan_store.ts'
+import { ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
+import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
+import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
@@ -336,7 +387,7 @@ import type {
 } from '../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { runCommand } from './subprocess.ts'
+import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
 import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
@@ -464,12 +515,21 @@ const PERSON_THUMBNAIL_FPS = 1
 // header is absent, by the bytes as they arrive.
 const INGEST_MAX_VIDEO_BYTES = Number(process.env.INGEST_MAX_VIDEO_BYTES ?? '') || 1_500_000_000
 // /ingest-photos guard: the whole photo upload, in bytes. The default is the count cap (1000) at 1.5 MB a
-// photo, so a full 512-photo tripod capture at about 1 MB a photo is admitted. Refused before any photo is written.
+// photo, so a full 512-photo tripod capture at about 1 MB a photo is admitted. Refused by Content-Length before
+// any photo is written, or once the bytes that arrive pass it, and then the photos written so far are removed.
 const INGEST_MAX_PHOTOS_BYTES = Number(process.env.INGEST_MAX_PHOTOS_BYTES ?? '') || 1_500_000_000
 // /ingest-photos: most photos one upload may carry. A tripod capture tops out at 8 spots (STATION_MAX)
 // of 64 photos a sweep (SWEEP_MAX_FRAMES), 512 in all, so 1000 leaves room for a gallery set. Each photo
-// is also capped at UPLOAD_MAX_FRAME_BYTES. Both are checked before any photo is written.
+// is also capped at UPLOAD_MAX_FRAME_BYTES. No photo past the count is written, a photo is cut off at its
+// cap, and an upload over either is refused and the photos written for it removed.
 const INGEST_MAX_PHOTOS_COUNT = Number(process.env.INGEST_MAX_PHOTOS_COUNT ?? '') || 1000
+// /ingest-video and /ingest-photos: the parts a body may have besides its photos. A video upload has ten at most
+// (video, poseTrack and eight text fields), and a photo upload six text fields, so 32 leaves room for a client's
+// own extras while a body of many tiny parts is refused before it costs any memory (server/multipart_stream.ts).
+const INGEST_SPARE_PARTS = 32
+// /ingest-video and /ingest-photos together: most uploads taken at once (server/ingest_slots.ts). Default 16,
+// twice MAX_TAKE_MEMBERS, since a take's phones upload their clips together and a walkthrough may be ingesting.
+const INGEST_MAX_CONCURRENT = ingestSlotLimit(process.env[INGEST_MAX_CONCURRENT_ENV])
 // Deadline for each ingest script (node). When it passes, the node child is sent SIGKILL. A walkthrough
 // video or a photo upload then fails with the reason rather than waiting forever. A person-mode video keeps
 // its clip and continues with zero frames. Each takes an env override. Only that child is signalled:
@@ -541,6 +601,20 @@ function isAllowedOrigin(origin: string): boolean {
 
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
+}
+
+// Sign-in sessions outlast a restart: with sign-in on and SESSION_SECRET unset, the key that signs them is made on the
+// first start and kept in the worlds folder, and read back on every later one (server/session_secret.ts). Here, before
+// the configs that sign and check sessions are built below.
+const BOOT_SESSION_SECRET = await sessionSecretAtBoot({
+  signInOn: portalAuthConfig().enabled,
+  sessionSecret: process.env.SESSION_SECRET,
+  worldsDir: WORLDS_DIR,
+})
+if (BOOT_SESSION_SECRET.secret !== null) setFallbackSessionSecret(BOOT_SESSION_SECRET.secret)
+if (BOOT_SESSION_SECRET.note !== null) {
+  if (BOOT_SESSION_SECRET.warn) console.warn(`[server] ${BOOT_SESSION_SECRET.note}`)
+  else console.log(`[server] ${BOOT_SESSION_SECRET.note}`)
 }
 
 // ── Event broadcast hub (/events WebSocket) ───────────────────────────────────
@@ -658,15 +732,40 @@ class JsonBodyTooLargeError extends Error {
   }
 }
 
+/** Thrown by `jsonBody` for a body that is not sent as JSON; app.onError answers 415. */
+class JsonContentTypeError extends Error {
+  constructor() {
+    super('request body is not sent as application/json')
+    this.name = 'JsonContentTypeError'
+  }
+}
+
+/** The answer to a JSON route's body sent as anything else (415). */
+const NOT_JSON_BODY = { error: 'Send the body as JSON, with Content-Type: application/json.', code: 'unsupported-media-type' }
+
+/**
+ * Whether a body read as text may be taken for JSON (S-06 of the 2026-12-02 iOS review): it is blank, or it came with
+ * Content-Type: application/json (isJsonContentType, server/wp-a-body.ts). A page on another site can send `text/plain`
+ * or a form here with no CORS preflight, and with sign-in off such a body was read as the JSON it spelled. A blank body
+ * is taken whatever it is sent as, because the web page opens a session with an empty POST /sessions and no
+ * Content-Type (src/capture/keyframes.ts). So a POST with no body from another site still reaches its route, as a
+ * multipart upload does: sign-in is what stops those.
+ */
+function sentAsJson(req: Request, text: string): boolean {
+  return text.trim() === '' || isJsonContentType(req.headers.get('content-type'))
+}
+
 /**
  * A JSON request body, read under the cap POST /worlds/:slug/patches has always had (PLACE_JSON_MAX_BYTES, 1 MB),
  * counted as it arrives (server/wp-a-body.ts), for the routes that used to call `c.req.json()` with no cap at all
  * (FN-112). A body that is not JSON, or cannot be read, reads as `{}`, as `c.req.json().catch(() => ({}))` did; a body
- * over the cap throws `JsonBodyTooLargeError`, which app.onError answers with a 413.
+ * over the cap throws `JsonBodyTooLargeError`, which app.onError answers with a 413; and a body that is not blank and
+ * not sent as application/json throws `JsonContentTypeError`, which it answers with a 415 (sentAsJson).
  */
 async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
   const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES).catch(() => '')
   if (text === null) throw new JsonBodyTooLargeError()
+  if (!sentAsJson(c.req.raw, text)) throw new JsonContentTypeError()
   if (text.trim() === '') return {}
   try {
     return JSON.parse(text)
@@ -678,6 +777,7 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 app.onError((err, c) => {
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
   console.error('[server-error]', err)
   // The detail stays in the log. A file error's message names the server path it failed on, which is no client's
   // business (FN-118), so the reply is generic.
@@ -686,6 +786,34 @@ app.onError((err, c) => {
 
 // Request log: the path only. Tokens travel in query strings, so a logged query is a logged credential.
 app.use(redactedRequestLogger())
+// DNS rebinding (S-06 of the 2026-12-02 iOS review): a request whose Host header names neither this machine nor a name
+// it is configured with is answered 421 before any route or socket upgrade runs. server/host_check.ts says which names
+// are answered, and the log says once for each refused name how to allow it.
+const HOST_ALLOWLIST = hostAllowlist({
+  // On a Companion Hub the app is reached by the names the Hub sets in its env, which its Traefik routers match on
+  // (HUB_APP_HOST_VARIABLES). Unset anywhere else.
+  names: [TAILSCALE_HOSTNAME, ...HUB_APP_HOST_VARIABLES.map((name) => process.env[name])],
+  // FDANYONE_CALLBACK_BASE is where the 4D subsystem fetches clips from, so its host names this machine too.
+  urls: [ALLOWED_ORIGIN_PREFIX, portalAuthConfig().publicBaseUrl, process.env.FDANYONE_CALLBACK_BASE],
+  // And on a Hub the names that reach the app past Traefik: the Hub's list for it (HUB_GATEWAY_ALLOWED_HOSTS: its
+  // tailnet names, host.docker.internal, its LAN names), or on a Hub that writes none, the entries that name no
+  // particular Hub.
+  hubHosts: hubAllowedHosts(process.env),
+})
+app.use(hostGuard(HOST_ALLOWLIST, (line) => console.warn(`[server] ${line}`)))
+
+// Who the client is behind a proxy (C-02 of the 2026-12-02 iOS review): X-Forwarded-For, -Proto and -Host are believed
+// from a proxy on this machine (Vite) and from the ones HUB_TRUSTED_PROXY_CIDRS lists (a Companion Hub writes Traefik's
+// address and its edge hops there), and from no one else. A forwarded host must be one of the names above. Sign-in reads
+// them for the address it sends people back to, its per-address budgets and a cookie's Secure flag, and the share links
+// for their base (clientBaseUrl). server/forwarded.ts has the rules.
+const TRUSTED_PROXIES = trustedProxies(process.env[TRUSTED_PROXIES_VARIABLE])
+const IGNORED_PROXIES = ignoredProxiesLine(TRUSTED_PROXIES)
+if (IGNORED_PROXIES) console.warn(`[server] ${IGNORED_PROXIES}`)
+if (TRUSTED_PROXIES.ranges.length > 0) {
+  console.log(`[server] Forwarded headers are believed from this machine and from ${TRUSTED_PROXIES_VARIABLE}: ${TRUSTED_PROXIES.ranges.join(', ')}`)
+}
+const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
 app.use(
   cors({
     origin: (origin) => {
@@ -729,6 +857,36 @@ if (SESSION_GUARD_ON) {
   // The world list and creation need a session. A single world's reads stay as designed, and its
   // writes need that world's token.
   app.use('/worlds', sessionGuard)
+}
+
+// A scan or a capture session whose deletion has been asked for is gone to every reader from that moment, and also while
+// the deletion waits for a job to stop (C-01, server/scan_deletion.ts, server/session_deletion.ts): nothing of it is served,
+// and no frame is taken into a session being deleted. A DELETE goes through, so asking again says whether it is gone yet.
+// After the session guard, so a caller without a session learns nothing from the difference.
+app.use('/scans/*', async (c, next) => {
+  if (c.req.method === 'DELETE') return next()
+  const name = firstPathPart(c.req.path, '/scans/')
+  if (name && isServedFileOfScanBeingDeleted(name, SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
+  return next()
+})
+app.use('/sessions/*', async (c, next) => {
+  if (c.req.method === 'DELETE') return next()
+  const id = firstPathPart(c.req.path, '/sessions/')
+  if (id && sessionIsBeingDeleted(id)) return c.json({ error: 'Session not found' }, 404)
+  return next()
+})
+
+/** The first part of `path` after `prefix`, decoded, or null when there is none or it cannot be decoded. */
+function firstPathPart(path: string, prefix: string): string | null {
+  if (!path.startsWith(prefix)) return null
+  const raw = path.slice(prefix.length).split('/')[0] ?? ''
+  try {
+    return raw ? decodeURIComponent(raw) : null
+  } catch {
+    return null
+  }
 }
 
 app.get('/health', (c) => c.json({
@@ -952,6 +1110,7 @@ app.post('/client-logs', async (c) => {
   // Refused before it is read when declared over the body cap, and cut off there if it arrives without a length.
   const raw = await readTextCapped(c.req.raw, CLIENT_LOG_MAX_BODY_BYTES)
   if (raw === null) return c.json({ error: 'Log payload too large' }, 413)
+  if (!sentAsJson(c.req.raw, raw)) return c.json(NOT_JSON_BODY, 415)
 
   let body: { entries?: unknown; ua?: unknown }
   try {
@@ -987,6 +1146,9 @@ app.post('/client-logs', async (c) => {
 
 // ── Scan file storage ─────────────────────────────────────────────────────────
 
+/** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
+const scanUploads = new ScanUploadReplays()
+
 app.post('/upload-scan', async (c) => {
   console.log('[server] /upload-scan route triggered')
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
@@ -1004,15 +1166,37 @@ app.post('/upload-scan', async (c) => {
     .replace(/^[._-]+/, '') || 'scan'
   const safeName = rawName.endsWith('.glb') ? rawName : `${rawName}.glb`
 
+  let upload: UploadClaim | undefined
   try {
     const buffer = await file.arrayBuffer()
 
     // Optional metadata JSON alongside the .glb
     const metaRaw = form.get('metadata')
+    // The RoomPlan room the iOS app may send with the scan (R-18, a prototype, off by default; server/room_plan.ts).
+    const roomRaw = form.get(ROOM_PLAN_PART)
+    // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
+    // nothing is stored or queued again (server/scan_upload_replay.ts).
+    upload = await scanUploads.claim(
+      uploadReplayKey(
+        c.req.header(UPLOAD_KEY_HEADER),
+        new Uint8Array(buffer),
+        typeof metaRaw === 'string' ? metaRaw : null,
+        typeof roomRaw === 'string' ? roomRaw : null,
+      ),
+      (earlier) => fs.stat(`${SCANS_DIR}/${earlier.filename}`).then(() => true, () => false),
+    )
+    if (upload.replay) {
+      console.log(`[scan] ${upload.replay.filename} was sent again with the same key and bytes: answered as before, nothing stored`)
+      c.header(UPLOAD_REPLAYED_HEADER, 'true')
+      return c.json(upload.replay)
+    }
     // Never a 4xx for the transform: public/sw.js deletes a queued upload on any 4xx but 401, 403, 408 and 429,
     // so refusing it would lose a scan the phone was told is safe. It is set aside and flagged instead.
     const sanitised = metaRaw && typeof metaRaw === 'string' ? sanitiseUploadMetadata(metaRaw) : null
     const projectTransformRejected = sanitised?.rejected ?? null
+    // Never a 4xx for the room either: one that is not kept leaves the scan as it would be without it, and the reply says why.
+    const room = uploadedRoomPlan(roomRaw)
+    const roomPlanRejected = room && 'rejected' in room ? room.rejected : null
 
     // A millisecond timestamp does NOT guarantee uniqueness, so the name is claimed atomically and disambiguated on a
     // real collision. The sidecar is stored before the .glb can be listed, and the .glb appears whole: a read of the
@@ -1023,10 +1207,16 @@ app.post('/upload-scan', async (c) => {
       safeName,
       bytes: new Uint8Array(buffer),
       sidecar: sanitised?.metadata ?? null,
+      room: room && 'text' in room ? room.text : null,
     })
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB)`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
+    const roomPlanFile = room && 'text' in room ? filename.replace(/\.glb$/, ROOM_PLAN_SUFFIX) : null
+    if (room && 'text' in room) {
+      console.log(`[scan] Saved the RoomPlan room of ${filename}: ${room.surfaces} surfaces${room.dropped ? `, ${room.dropped} left out as not well formed` : ''}`)
+    }
+    if (roomPlanRejected) console.warn(`[scan] Did not keep the RoomPlan room sent with ${filename}: ${roomPlanRejected}`)
 
     // Every uploaded scan is optimized automatically (quantize/Draco/LODs)
     const job = await enqueueOptimizeScanJob(filename)
@@ -1039,15 +1229,22 @@ app.post('/upload-scan', async (c) => {
     const addedTo = sanitised ? scanProjectIdOfText(sanitised.metadata) : null
     broadcast({ type: EVENT.SCAN_ADDED, filename, size: buffer.byteLength }, scopeOfSlug(addedTo ? projectWorldSlug(addedTo) : 'default', addedTo))
 
-    return c.json({
+    const reply = {
       filename,
       size: buffer.byteLength,
       job: job.jobId,
       ...(projectTransformRejected ? { projectTransformRejected } : {}),
-    })
+      ...(roomPlanFile ? { roomPlan: roomPlanFile } : {}),
+      ...(roomPlanRejected ? { roomPlanRejected } : {}),
+    }
+    upload.stored(reply)
+    return c.json(reply)
   } catch (err) {
     console.error('[scan upload error]', err)
     return c.json({ error: 'Internal server error' }, 500)
+  } finally {
+    // An upload that stopped before its reply is forgotten, so its retry stores it.
+    upload?.release()
   }
 })
 
@@ -1092,6 +1289,8 @@ app.get('/scans', async (c) => {
     for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
       if (isDerivedScanFile(entry.name)) continue
+      // Its deletion has been asked for, and may be waiting for a job to stop (server/scan_deletion.ts).
+      if (scanIsBeingDeleted(entry.name)) continue
       const stat = await fs.stat(`${SCANS_DIR}/${entry.name}`)
       let optimized = false
       try {
@@ -1171,14 +1370,20 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
 })
 
 // GET /scans/:filename/capture-review, read-only. Registered before /scans/:base/:frame, which would answer it with a 404.
-registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, safeScanName, isDerivedScanFile })
+// A scan being deleted is answered 404 by the `/scans/*` guard above; a session whose frames are being deleted is not read
+// (C-01).
+registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, safeScanName, isDerivedScanFile, sessionIsBeingDeleted })
 
 // The reads of the Scan assist MCP server (subsystems/scan-assist/): one Place, to its viewer token, read-only. Off
 // unless SCAN_ASSIST=1, because what they answer may be passed on to a hosted model (server/assist/assist_routes.ts).
+// They read the files themselves, so they are told what is being deleted, as the agent's reads are (C-01).
 if (process.env.SCAN_ASSIST === '1') {
   // PROJECTS_FILE is declared further down; this reads it only when a request asks.
   const readPlaces = () => readRegistry(PROJECTS_FILE)
-  registerAssistRoutes(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces })
+  registerAssistRoutes(app, {
+    scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces,
+    beingDeleted: whatOfScanIsBeingDeleted,
+  })
 }
 
 app.post('/scans/:filename/optimize', async (c) => {
@@ -1233,6 +1438,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
 //   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools, where the worker wrote one
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
+//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan, a prototype (server/room_plan.ts)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
 // is served with the server paths a runner wrote into it cut to file names (jsonWithoutServerPaths).
@@ -1246,6 +1452,8 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
   { suffix: '.splat-align.manifest.json', mime: 'application/json' },
   { suffix: '.floor-plan.manifest.json', mime: 'application/json' },
   { suffix: '.floor-plan.json', mime: 'application/json' },
+  // Written by the upload itself, not a job (server/room_plan.ts). server/scan_deletion.ts takes it whatever is served here.
+  { suffix: ROOM_PLAN_SUFFIX, mime: 'application/json' },
   // Opened as a page in its own right when a person follows the Download link, so it is served with a policy that lets
   // it draw and run nothing (FLOOR_PLAN_SVG_HEADERS). The worker writes only numbers and fixed text into it.
   { suffix: '.floor-plan.svg', mime: 'image/svg+xml' },
@@ -1273,7 +1481,7 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json)}', async (c) => {
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
   const filename = c.req.param('filename')
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)
@@ -1312,6 +1520,8 @@ app.get('/scans/:filename', async (c) => {
  * GET /worlds/:slug/scans/:filename for the scans of one world. `filename` is already checked to be a bare `.glb` name.
  */
 async function scanGlbResponse(filename: string, origin: string | undefined): Promise<Response | null> {
+  // A scan whose deletion has been asked for is served by neither route (server/scan_deletion.ts).
+  if (scanIsBeingDeleted(filename)) return null
   const data = await readBytes(`${SCANS_DIR}/${filename}`).catch(() => null)
   if (!data) return null
   return new Response(data, {
@@ -1340,20 +1550,78 @@ async function removeIfExists(path: string): Promise<boolean> {
 // What a deletion needs from the worlds: the jobs running on the scan, and the exports that hold a copy of it.
 const scanWorlds = scanWorldSide({ mutateWorldFiles, worldExportPath, worldsDir: WORLDS_DIR })
 
+/**
+ * Asks the pump to stop each of `jobIds` for a deletion of what it works on (C-01), and resolves when every one has ended.
+ * The job's note says why it stopped (stopNote).
+ */
+async function stopJobsForDeletion(jobIds: readonly string[], what: 'scan' | 'session'): Promise<void> {
+  const reason = new StoppedForDeletion(what)
+  await Promise.all(jobIds.map((jobId) => worldJobPump.stop(jobId, reason)))
+}
+
+/**
+ * Keeps a deletion for later (server/scan_deletion.ts, server/session_deletion.ts): a `scan-delete` or `session-delete` job
+ * in the default world, which the pump runs as soon as the jobs `after` have ended and before any job waiting. One per scan
+ * or session: a second withdrawal finds the job the first one queued, which is already on its way.
+ */
+async function queueDeletionJob(
+  type: 'scan-delete' | 'session-delete',
+  payload: { filename: string } | { sessionId: string },
+  after: readonly string[],
+): Promise<void> {
+  const { world, value } = await updateWorld('default', (world) => {
+    const before = new Set(world.jobs.map((job) => job.jobId))
+    const job = createWorldJob(world, type, undefined, payload)
+    return { job, created: !before.has(job.jobId) }
+  })
+  if (!value.created) return
+  broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: world.worldId, job: value.job }, scopeOfWorld(world))
+  worldJobPump.enqueueFirst(world.shareSlug, value.job.jobId, after)
+}
+
+/**
+ * What deleting one scan needs, for the route and for the `scan-delete` job that finishes a deletion kept for later. A job
+ * the worlds still say is processing but that the pump is not running (one whose dispatch died before it could record how it
+ * ended) is not waited for: nothing is running to stop.
+ */
+function scanDeletionDeps(
+  finishLater: ScanDeletionDeps['finishLater'] = (filename, after) => queueDeletionJob('scan-delete', { filename }, after),
+): ScanDeletionDeps {
+  return {
+    scansDir: SCANS_DIR,
+    sessionsDir: SESSIONS_DIR,
+    splatSuffixes: SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix),
+    claimJobs: async (name) => {
+      const claim = await scanWorlds.claimJobs(name)
+      return { ...claim, running: claim.running.filter((job) => worldJobPump.isRunning(job.jobId)) }
+    },
+    stopJobs: (jobIds) => stopJobsForDeletion(jobIds, 'scan'),
+    finishLater,
+    dropWorldExports: (name, scanFound) => scanWorlds.dropExportsHolding(name, { scanFound }),
+    removeFromWorlds: removeScanFromWorlds,
+    removeSessionCopies: removeSessionDataElsewhere,
+  }
+}
+
+/** What deleting one session's frames needs from the jobs, for the route and for the `session-delete` job. As above. */
+function sessionDeletionJobs(
+  finishLater: SessionDeletionJobs['finishLater'] = (sessionId, after) => queueDeletionJob('session-delete', { sessionId }, after),
+): SessionDeletionJobs {
+  return {
+    claimJobs: async (sessionId) => (await scanWorlds.claimSessionJobs(sessionId)).filter((job) => worldJobPump.isRunning(job.jobId)),
+    stopJobs: (jobIds) => stopJobsForDeletion(jobIds, 'session'),
+    finishLater,
+  }
+}
+
+// DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
+// finishes as soon as it has ended), 404 (nothing of it is here) or 500. Never 409 for a running job (C-01).
 app.delete('/scans/:filename', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
     return c.json({ error: 'Invalid filename' }, 400)
   }
-  const reply = await deleteScan(filename, {
-    scansDir: SCANS_DIR,
-    sessionsDir: SESSIONS_DIR,
-    splatSuffixes: SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix),
-    claimJobs: (name) => scanWorlds.claimJobs(name),
-    dropWorldExports: (name, scanFound) => scanWorlds.dropExportsHolding(name, { scanFound }),
-    removeFromWorlds: removeScanFromWorlds,
-    removeSessionCopies: removeSessionDataElsewhere,
-  })
+  const reply = await deleteScan(filename, scanDeletionDeps())
   if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
   return c.json(reply.body, reply.status)
 })
@@ -1490,9 +1758,26 @@ app.post('/sessions/:id/keyframes', async (c) => {
 })
 
 // DELETE /sessions/:id — removes one session's camera frames. A phone that withdraws its consent to send frames
-// deletes the ones it sent through this. Behind the same session guard as DELETE /scans/:filename.
+// deletes the ones it sent through this. Behind the same session guard as DELETE /scans/:filename. A job reading the
+// frames is asked to stop, and the answer is 202 when the deletion has to wait for it (server/session_deletion.ts).
+// With ?withScans=1 every scan made from the frames goes too, each as DELETE /scans/:filename deletes it: the phone's
+// upload whose reply was lost was stored under a name the phone never learnt (deleteSessionWithScans).
 app.delete('/sessions/:id', async (c) => {
-  const reply = await deleteStreamedSession(SESSIONS_DIR, c.req.param('id'), { removeCopies: removeSessionDataElsewhere })
+  const id = c.req.param('id')
+  const deleteSession = () => deleteStreamedSession(SESSIONS_DIR, id, {
+    removeCopies: removeSessionDataElsewhere,
+    jobs: sessionDeletionJobs(),
+  })
+  const reply = c.req.query('withScans') !== '1' ? await deleteSession() : await deleteSessionWithScans(id, {
+    scansDir: SCANS_DIR,
+    sessionsDir: SESSIONS_DIR,
+    deleteSession,
+    deleteScan: async (filename) => {
+      const scan = await deleteScan(filename, scanDeletionDeps())
+      if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
+      return scan
+    },
+  })
   return c.json(reply.body, reply.status)
 })
 
@@ -1976,6 +2261,12 @@ app.get('/sessions/:id/known-distances', async (c) => {
   return c.json({ sessionId: c.req.param('id'), measurements: await readKnownDistances(dir) })
 })
 
+// At most INGEST_MAX_CONCURRENT uploads at once, video and photos together, and 503 with Retry-After past that
+// (server/ingest_slots.ts). After the session guard, so an upload that may not be made never takes a slot.
+const ingestSlots = createIngestSlots(INGEST_MAX_CONCURRENT)
+app.use('/ingest-video', ingestSlotGuard(ingestSlots))
+app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
+
 // ── Video ingest — "walk the house shooting normal video" ────────────────────
 //
 // POST /ingest-video   multipart { video: File, name?, fps? }
@@ -1989,101 +2280,114 @@ app.get('/sessions/:id/known-distances', async (c) => {
 const INGEST_VIDEO_SCRIPT = localScriptPath('./scripts/ingest-video.mjs')
 
 app.post('/ingest-video', async (c) => {
-  // Oversized uploads are refused by declared length first, then by the bytes that arrive.
-  let form: FormData | null
-  try {
-    form = await readFormDataCapped(c.req.raw, INGEST_MAX_VIDEO_BYTES)
-  } catch {
-    return c.json({ error: 'expected multipart/form-data with a video field', code: 'bad-request' }, 400)
-  }
-  if (!form) {
-    return c.json({ error: `video exceeds ${INGEST_MAX_VIDEO_BYTES} bytes`, maxBytes: INGEST_MAX_VIDEO_BYTES }, 413)
-  }
-  const video = form.get('video')
-  if (!video || !(video instanceof File)) {
-    return c.json({ error: 'Missing video field (expected a video File)' }, 400)
-  }
-  if (Number.isFinite(video.size) && video.size > INGEST_MAX_VIDEO_BYTES) {
-    return c.json({ error: `video exceeds ${INGEST_MAX_VIDEO_BYTES} bytes`, maxBytes: INGEST_MAX_VIDEO_BYTES }, 413)
-  }
-
-  const nameRaw = form.get('name')
-  const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
-  const projectIdRaw = form.get('projectId')
-  const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
-  const areaIdRaw = form.get('areaId')
-  const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
-  const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
-  if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
-  if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
-    return c.json({ error: 'Selected Area was not found in this Place' }, 404)
-  }
-  const fpsRaw = form.get('fps')
-
-  // Ingest has two modes, and they differ on one load-bearing point: what the
-  // durable artifact is.
-  //
-  //  - 'walkthrough' (the default, and every pre-existing caller) extracts
-  //    keyframes and deletes the video. The keyframe session is the artifact.
-  //  - 'person' KEEPS the clip, because 4DAnyone consumes the video itself
-  //    rather than frames, and extracts only a few thumbnails for the editor.
-  //
-  // Both statements are true; neither generalises. Absent mode is walkthrough,
-  // so every existing client is unaffected.
-  const modeRaw = form.get('mode')
-  const personMode = modeRaw === 'person'
-
-  // `null` means "pass no --fps at all", which is NOT the same as passing the
-  // script's documented 2fps default: without the flag, ingest-video.mjs runs
-  // its adaptive policy (scripts/ingest-video.mjs `resolveFps`) and raises the
-  // sample rate on short clips so they still reach TARGET_MIN_FRAMES = 40.
-  // This route used to hardcode '2', which meant that policy could never fire
-  // from the server — measured: the 16s walkthrough behind
-  // scans/sessions/sess-video-20260830-033839 yielded 32 keyframes, below the
-  // script's own floor, from a route that looked like it was accepting the
-  // default. A caller that supplies fps still wins outright.
-  const fps = typeof fpsRaw === 'string' && Number.isFinite(Number(fpsRaw)) && Number(fpsRaw) > 0
-    ? String(Number(fpsRaw))
-    // A person clip needs thumbnails, not a reconstruction dataset — the clip
-    // is what gets reconstructed, off-box. Sampling it at walkthrough rates
-    // would write hundreds of frames nothing reads, so person mode keeps its
-    // fixed low rate and opts out of the adaptive policy on purpose.
-    : personMode
-    ? String(PERSON_THUMBNAIL_FPS)
-    : null
-
-  const takeIdRaw = form.get('takeId')
-  const takeId = isTakeId(takeIdRaw) ? takeIdRaw : null
-  const clientIdRaw = form.get('clientId')
-  const clientId = isClientId(clientIdRaw) ? clientIdRaw : null
-  const mimeRaw = form.get('mimeType')
-  // The negotiated container differs per device and the extension cannot be
-  // trusted to imply it — Safari and Chrome disagree on both.
-  const clipMime = typeof mimeRaw === 'string' && /^video\/(mp4|webm)(;|$)/.test(mimeRaw)
-    ? mimeRaw
-    : null
-  const poseTrack = form.get('poseTrack')
-
-  // Save the upload to a temp file the ingest script reads, then delete it.
+  // The upload is written to temp files as it arrives (server/multipart_stream.ts), so their names come before the
+  // body is read. The ingest script reads the video, and the `finally` below drops both files however the request ends.
   const tmpDir = `${SCANS_DIR}/tmp`
   await fs.mkdir(tmpDir, { recursive: true })
-  const safeExt = (video.name.match(/\.(mp4|mov|m4v|webm|avi|mkv)$/i)?.[0] ?? '.mp4').toLowerCase()
-  const tmpVideo = `${tmpDir}/ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}${safeExt}`
+  const tmpStem = `${tmpDir}/ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+  let form: StreamedForm | null = null
   try {
-    await fs.writeFile(tmpVideo, new Uint8Array(await video.arrayBuffer()))
-  } catch (err) {
-    console.error('[ingest-video] could not buffer the upload:', err)
-    return c.json({ error: 'could not buffer video' }, 500)
-  }
+    // Oversized uploads are refused by declared length first, then by the bytes that arrive.
+    let videoNamed = false
+    let poseTrackNamed = false
+    try {
+      form = await streamFormToDisk(c.req.raw, {
+        maxBytes: INGEST_MAX_VIDEO_BYTES,
+        maxParts: INGEST_SPARE_PARTS,
+        fields: ['name', 'projectId', 'areaId', 'fps', 'mode', 'takeId', 'clientId', 'mimeType'],
+        // The first video and the first pose track are kept. Any other file is counted and dropped.
+        fileTarget: (part) => {
+          if (part.field === 'video' && !videoNamed) {
+            videoNamed = true
+            const safeExt = (part.filename.match(/\.(mp4|mov|m4v|webm|avi|mkv)$/i)?.[0] ?? '.mp4').toLowerCase()
+            return `${tmpStem}${safeExt}`
+          }
+          if (part.field === 'poseTrack' && !poseTrackNamed) {
+            poseTrackNamed = true
+            return `${tmpStem}.pose-track.json`
+          }
+          return null
+        },
+      })
+    } catch (err) {
+      const failed = ingestUploadFailure(err, {
+        route: 'ingest-video',
+        notForm: 'expected multipart/form-data with a video field',
+        overCap: { error: `video exceeds ${INGEST_MAX_VIDEO_BYTES} bytes`, maxBytes: INGEST_MAX_VIDEO_BYTES },
+        writeFailed: 'could not buffer video',
+      })
+      return c.json(failed.body, failed.status)
+    }
+    const video = form.file('video')
+    if (!video) {
+      return c.json({ error: 'Missing video field (expected a video File)' }, 400)
+    }
+    const tmpVideo = video.path
 
-  // The server names the session, as /ingest-photos does. The script's own default comes from the
-  // file's mtime to the second, so two uploads in the same second would share one session.
-  const mintedSessionId = `sess-video-${uploadStamp()}-${crypto.randomUUID().slice(0, 8)}`
-  if (!isServerSessionId(mintedSessionId)) {
-    return c.json({ error: 'could not mint a session id for this upload' }, 500)
-  }
+    const nameRaw = form.get('name')
+    const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
+    const projectIdRaw = form.get('projectId')
+    const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
+    const areaIdRaw = form.get('areaId')
+    const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
+    const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+    if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
+    if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
+      return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+    }
+    const fpsRaw = form.get('fps')
 
-  try {
+    // Ingest has two modes, and they differ on one load-bearing point: what the
+    // durable artifact is.
+    //
+    //  - 'walkthrough' (the default, and every pre-existing caller) extracts
+    //    keyframes and deletes the video. The keyframe session is the artifact.
+    //  - 'person' KEEPS the clip, because 4DAnyone consumes the video itself
+    //    rather than frames, and extracts only a few thumbnails for the editor.
+    //
+    // Both statements are true; neither generalises. Absent mode is walkthrough,
+    // so every existing client is unaffected.
+    const modeRaw = form.get('mode')
+    const personMode = modeRaw === 'person'
+
+    // `null` means "pass no --fps at all", which is NOT the same as passing the
+    // script's documented 2fps default: without the flag, ingest-video.mjs runs
+    // its adaptive policy (scripts/ingest-video.mjs `resolveFps`) and raises the
+    // sample rate on short clips so they still reach TARGET_MIN_FRAMES = 40.
+    // This route used to hardcode '2', which meant that policy could never fire
+    // from the server — measured: the 16s walkthrough behind
+    // scans/sessions/sess-video-20260830-033839 yielded 32 keyframes, below the
+    // script's own floor, from a route that looked like it was accepting the
+    // default. A caller that supplies fps still wins outright.
+    const fps = typeof fpsRaw === 'string' && Number.isFinite(Number(fpsRaw)) && Number(fpsRaw) > 0
+      ? String(Number(fpsRaw))
+      // A person clip needs thumbnails, not a reconstruction dataset — the clip
+      // is what gets reconstructed, off-box. Sampling it at walkthrough rates
+      // would write hundreds of frames nothing reads, so person mode keeps its
+      // fixed low rate and opts out of the adaptive policy on purpose.
+      : personMode
+      ? String(PERSON_THUMBNAIL_FPS)
+      : null
+
+    const takeIdRaw = form.get('takeId')
+    const takeId = isTakeId(takeIdRaw) ? takeIdRaw : null
+    const clientIdRaw = form.get('clientId')
+    const clientId = isClientId(clientIdRaw) ? clientIdRaw : null
+    const mimeRaw = form.get('mimeType')
+    // The negotiated container differs per device and the extension cannot be
+    // trusted to imply it — Safari and Chrome disagree on both.
+    const clipMime = typeof mimeRaw === 'string' && /^video\/(mp4|webm)(;|$)/.test(mimeRaw)
+      ? mimeRaw
+      : null
+    const poseTrack = form.file('poseTrack')
+
+    // The server names the session, as /ingest-photos does. The script's own default comes from the
+    // file's mtime to the second, so two uploads in the same second would share one session.
+    const mintedSessionId = `sess-video-${uploadStamp()}-${crypto.randomUUID().slice(0, 8)}`
+    if (!isServerSessionId(mintedSessionId)) {
+      return c.json({ error: 'could not mint a session id for this upload' }, 500)
+    }
+
     // Run the ingest script; the LAST stdout line is JSON { sessionId, frameCount, sessionDir }.
     const output = await runWithDeadline('node', {
       args: [
@@ -2156,8 +2460,8 @@ app.post('/ingest-video', async (c) => {
       const sessionPath = `${SESSIONS_DIR}/${sessionId}`
       await fs.copyFile(tmpVideo, `${sessionPath}/${clipName}`)
 
-      if (poseTrack instanceof File) {
-        await fs.writeFile(`${sessionPath}/pose-track.json`, new Uint8Array(await poseTrack.arrayBuffer()))
+      if (poseTrack) {
+        await fs.copyFile(poseTrack.path, `${sessionPath}/pose-track.json`)
       }
 
       // Record take membership and the real container on the session record, so
@@ -2175,7 +2479,7 @@ app.post('/ingest-video', async (c) => {
         record['clipBytes'] = video.size
         if (takeId) record['takeId'] = takeId
         if (clientId) record['clientId'] = clientId
-        if (poseTrack instanceof File) record['poseTrackFile'] = 'pose-track.json'
+        if (poseTrack) record['poseTrackFile'] = 'pose-track.json'
         await fs.writeFile(recordPath, JSON.stringify(record, null, 2))
       } catch (err) {
         console.error('[ingest-video] could not record person clip metadata:', err)
@@ -2215,10 +2519,10 @@ app.post('/ingest-video', async (c) => {
     broadcast({ type: EVENT.VIDEO_INGESTED, sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, scopeOfWorld(world))
     return c.json({ sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, 202)
   } finally {
-    // Always drop the TEMP video. In person mode the clip has already been
-    // copied into the session directory above — that copy is the durable
-    // artifact, and this only removes the upload scratch file.
-    await removeIfExists(tmpVideo)
+    // Always drop the TEMP files. In person mode the clip and its pose track
+    // have already been copied into the session directory above — that copy is
+    // the durable artifact, and this only removes the upload's scratch files.
+    for (const file of form?.files ?? []) await removeIfExists(file.path)
   }
 })
 
@@ -2246,146 +2550,158 @@ function uploadStamp(at: Date = new Date()): string {
 }
 
 app.post('/ingest-photos', async (c) => {
-  // Oversized uploads are refused by declared length first, then by the bytes that arrive.
-  let form: FormData | null
-  try {
-    form = await readFormDataCapped(c.req.raw, INGEST_MAX_PHOTOS_BYTES)
-  } catch {
-    return c.json({ error: 'expected multipart/form-data with a files field', code: 'bad-request' }, 400)
-  }
-  if (!form) {
-    return c.json({ error: `photos exceed ${INGEST_MAX_PHOTOS_BYTES} bytes`, maxBytes: INGEST_MAX_PHOTOS_BYTES }, 413)
-  }
-  const files = form.getAll('files').filter((f): f is File => f instanceof File)
-  if (files.length === 0) {
-    return c.json({ error: 'Missing files field (expected one or more photo Files)' }, 400)
-  }
-  // The byte cap above does not bound the number of parts, and a body of tiny parts would write one
-  // file for each. So the count, and the size of each photo, are checked before anything is written.
-  const photoRefusal = photoUploadRefusal(files, {
-    maxCount: INGEST_MAX_PHOTOS_COUNT,
-    maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
-  })
-  if (photoRefusal) {
-    return c.json({
-      error: photoRefusal,
-      maxCount: INGEST_MAX_PHOTOS_COUNT,
-      maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
-    }, 413)
-  }
-
-  const nameRaw = form.get('name')
-  const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
-  const projectIdRaw = form.get('projectId')
-  const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
-  const areaIdRaw = form.get('areaId')
-  const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
-  const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
-  if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
-  if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
-    return c.json({ error: 'Selected Area was not found in this Place' }, 404)
-  }
-
-  // ── The tripod contract ───────────────────────────────────────────────────
-  //
-  // `stations`: a JSON array of one non-negative integer per entry of `files`,
-  // in the same order, naming the spot in the room each photo was taken from
-  // (`null` for a photo that was not taken from a marked spot). `knownDistances`
-  // (or `measurements`, its legacy name, FN-110): a JSON array of
-  // `{ from, to, metres }` between viewpoint ids `station-<n>`.
-  //
-  // Two fields on a route that already exists, rather than a capture route of
-  // its own (ADR 0001). Neither is required, and a photo upload that sends
-  // neither behaves exactly as it always has. Sending `stations` is what makes
-  // this a *station capture*: it is the difference between a bag of photos and
-  // a set of fixed spots with parallax between them, and everything downstream
-  // — the single-station refusal, the metre stick, the solve that gets queued —
-  // hangs off it. See server/capture/station_dome.ts.
-  const stationsField = form.get('stations')
-  let stations: (number | null)[] | null = null
-  if (typeof stationsField === 'string' && stationsField.trim().length > 0) {
-    let raw: unknown
-    try {
-      raw = JSON.parse(stationsField)
-    } catch {
-      return c.json({ error: 'stations must be a JSON array of spot numbers, one per photo' }, 400)
-    }
-    if (!Array.isArray(raw) || raw.length !== files.length) {
-      return c.json({
-        error: `stations must carry one entry per photo (${files.length} sent, ${Array.isArray(raw) ? raw.length : 'not a list'} given)`,
-      }, 400)
-    }
-    const parsedStations: (number | null)[] = []
-    for (const [i, value] of raw.entries()) {
-      if (value === null) {
-        parsedStations.push(null)
-        continue
-      }
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        return c.json({ error: `stations[${i}] must be a whole spot number of 0 or more` }, 400)
-      }
-      parsedStations.push(value)
-    }
-    stations = parsedStations
-  }
-
-  // `knownDistances`, with `measurements` as the same field under the name the
-  // reading has out loud — see POST /sessions/:id/station-capture.
-  const measurementsField = form.get('knownDistances') ?? form.get('measurements')
-  let measurementsJson: unknown = undefined
-  if (typeof measurementsField === 'string' && measurementsField.trim().length > 0) {
-    try {
-      measurementsJson = JSON.parse(measurementsField)
-    } catch {
-      return c.json({ error: 'knownDistances must be a JSON list of { from, to, metres } readings' }, 400)
-    }
-  }
-  const parsedMeasurements = parseDistanceMeasurements(measurementsJson)
-  if (!parsedMeasurements.ok) return c.json({ error: parsedMeasurements.error }, 400)
-  if (parsedMeasurements.measurements.length > 0 && !stations) {
-    return c.json({
-      error: 'a measured distance names two spots, so the photos have to say which spot each was taken from',
-    }, 400)
-  }
-
-  // Refuse before a single byte is transcoded. `summarizeStationCoverage` is
-  // the one judge of a station layout, so the labels are handed to it in the
-  // shape it reads rather than the rule being restated here — this is the same
-  // verdict the finished session gets below, asked as early as it can be asked.
-  // The operator is still standing next to the tripod at this point.
-  if (stations) {
-    const preflight = assessStationCoverage(
-      summarizeStationCoverage(stations.map(s => JSON.stringify(s === null ? {} : { station: s })).join('\n')),
-    )
-    if (!preflight.ok) {
-      console.warn(`[ingest-photos] refused a station capture up front: ${preflight.verdict} — ${preflight.reason}`)
-      return c.json({ error: preflight.reason, ...preflight }, 422)
-    }
-  }
-
-  // Save the upload to a temp dir the ingest script reads, then delete it.
-  // The index prefix keeps upload order stable for photos without EXIF.
+  // The photos are written to a temp dir as they arrive (server/multipart_stream.ts), so it is made before the body
+  // is read. The ingest script reads it, and the `finally` below removes it however the request ends.
   const tmpDir = `${SCANS_DIR}/tmp/ingest-photos-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   await fs.mkdir(tmpDir, { recursive: true })
   try {
+    // Oversized uploads are refused by declared length first, then by the bytes that arrive. The byte cap does not
+    // bound the number of parts, and a body of tiny parts would write one file for each, so the parts are capped, no
+    // photo past the count cap is written, a photo is cut off at the size cap, and photoUploadRefusal below judges the
+    // tally of every photo part sent. The index prefix keeps upload order stable for photos without EXIF.
+    const photoNames: string[] = []
+    let form: StreamedForm
+    try {
+      form = await streamFormToDisk(c.req.raw, {
+        maxBytes: INGEST_MAX_PHOTOS_BYTES,
+        maxParts: INGEST_MAX_PHOTOS_COUNT + INGEST_SPARE_PARTS,
+        maxFileBytes: UPLOAD_MAX_FRAME_BYTES,
+        fields: ['name', 'projectId', 'areaId', 'stations', 'knownDistances', 'measurements'],
+        fileTarget: (part) => {
+          if (part.field !== 'files' || photoNames.length >= INGEST_MAX_PHOTOS_COUNT) return null
+          const ext = (part.filename.match(/\.(jpe?g|png)$/i)?.[0] ?? '.jpg').toLowerCase()
+          const safeStem = (part.filename.replace(/\.[^.]*$/, '') || 'photo')
+            .replace(/[^a-zA-Z0-9._-]/g, '_')
+            .replace(/\.\./g, '__')
+            .replace(/^[._-]+/, '') || 'photo'
+          const basename = `${String(photoNames.length).padStart(4, '0')}-${safeStem}${ext}`
+          photoNames.push(basename)
+          return `${tmpDir}/${basename}`
+        },
+      })
+    } catch (err) {
+      const failed = ingestUploadFailure(err, {
+        route: 'ingest-photos',
+        notForm: 'expected multipart/form-data with a files field',
+        overCap: { error: `photos exceed ${INGEST_MAX_PHOTOS_BYTES} bytes`, maxBytes: INGEST_MAX_PHOTOS_BYTES },
+        writeFailed: 'could not buffer the photos',
+      })
+      return c.json(failed.body, failed.status)
+    }
+    const photos = form.tally('files')
+    if (photos.count === 0) {
+      return c.json({ error: 'Missing files field (expected one or more photo Files)' }, 400)
+    }
+    const photoRefusal = photoUploadRefusal(photos, {
+      maxCount: INGEST_MAX_PHOTOS_COUNT,
+      maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
+    })
+    if (photoRefusal) {
+      return c.json({
+        error: photoRefusal,
+        maxCount: INGEST_MAX_PHOTOS_COUNT,
+        maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
+      }, 413)
+    }
+
+    const nameRaw = form.get('name')
+    const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
+    const projectIdRaw = form.get('projectId')
+    const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
+    const areaIdRaw = form.get('areaId')
+    const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
+    const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+    if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
+    if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
+      return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+    }
+
+    // ── The tripod contract ───────────────────────────────────────────────────
+    //
+    // `stations`: a JSON array of one non-negative integer per entry of `files`,
+    // in the same order, naming the spot in the room each photo was taken from
+    // (`null` for a photo that was not taken from a marked spot). `knownDistances`
+    // (or `measurements`, its legacy name, FN-110): a JSON array of
+    // `{ from, to, metres }` between viewpoint ids `station-<n>`.
+    //
+    // Two fields on a route that already exists, rather than a capture route of
+    // its own (ADR 0001). Neither is required, and a photo upload that sends
+    // neither behaves exactly as it always has. Sending `stations` is what makes
+    // this a *station capture*: it is the difference between a bag of photos and
+    // a set of fixed spots with parallax between them, and everything downstream
+    // — the single-station refusal, the metre stick, the solve that gets queued —
+    // hangs off it. See server/capture/station_dome.ts.
+    const stationsField = form.get('stations')
+    let stations: (number | null)[] | null = null
+    if (typeof stationsField === 'string' && stationsField.trim().length > 0) {
+      let raw: unknown
+      try {
+        raw = JSON.parse(stationsField)
+      } catch {
+        return c.json({ error: 'stations must be a JSON array of spot numbers, one per photo' }, 400)
+      }
+      if (!Array.isArray(raw) || raw.length !== photos.count) {
+        return c.json({
+          error: `stations must carry one entry per photo (${photos.count} sent, ${Array.isArray(raw) ? raw.length : 'not a list'} given)`,
+        }, 400)
+      }
+      const parsedStations: (number | null)[] = []
+      for (const [i, value] of raw.entries()) {
+        if (value === null) {
+          parsedStations.push(null)
+          continue
+        }
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+          return c.json({ error: `stations[${i}] must be a whole spot number of 0 or more` }, 400)
+        }
+        parsedStations.push(value)
+      }
+      stations = parsedStations
+    }
+
+    // `knownDistances`, with `measurements` as the same field under the name the
+    // reading has out loud — see POST /sessions/:id/station-capture.
+    const measurementsField = form.get('knownDistances') ?? form.get('measurements')
+    let measurementsJson: unknown = undefined
+    if (typeof measurementsField === 'string' && measurementsField.trim().length > 0) {
+      try {
+        measurementsJson = JSON.parse(measurementsField)
+      } catch {
+        return c.json({ error: 'knownDistances must be a JSON list of { from, to, metres } readings' }, 400)
+      }
+    }
+    const parsedMeasurements = parseDistanceMeasurements(measurementsJson)
+    if (!parsedMeasurements.ok) return c.json({ error: parsedMeasurements.error }, 400)
+    if (parsedMeasurements.measurements.length > 0 && !stations) {
+      return c.json({
+        error: 'a measured distance names two spots, so the photos have to say which spot each was taken from',
+      }, 400)
+    }
+
+    // Refuse before a single byte is transcoded. `summarizeStationCoverage` is
+    // the one judge of a station layout, so the labels are handed to it in the
+    // shape it reads rather than the rule being restated here — this is the same
+    // verdict the finished session gets below, asked as early as it can be asked.
+    // The operator is still standing next to the tripod at this point.
+    if (stations) {
+      const preflight = assessStationCoverage(
+        summarizeStationCoverage(stations.map(s => JSON.stringify(s === null ? {} : { station: s })).join('\n')),
+      )
+      if (!preflight.ok) {
+        console.warn(`[ingest-photos] refused a station capture up front: ${preflight.verdict} — ${preflight.reason}`)
+        return c.json({ error: preflight.reason, ...preflight }, 422)
+      }
+    }
+
     // The temp basename is the only name the ingest script ever sees, and it is
     // what it writes back as `sourcePhoto` — so it is the key the station
     // labels are carried on. Positional matching cannot be used downstream:
     // the script re-orders by EXIF capture time and drops blurry frames, so
     // the k-th upload is routinely not the k-th keyframe.
     const stationBySourcePhoto = new Map<string, number>()
-    let index = 0
-    for (const file of files) {
-      const ext = (file.name.match(/\.(jpe?g|png)$/i)?.[0] ?? '.jpg').toLowerCase()
-      const safeStem = (file.name.replace(/\.[^.]*$/, '') || 'photo')
-        .replace(/[^a-zA-Z0-9._-]/g, '_')
-        .replace(/\.\./g, '__')
-        .replace(/^[._-]+/, '') || 'photo'
-      const basename = `${String(index).padStart(4, '0')}-${safeStem}${ext}`
-      await fs.writeFile(`${tmpDir}/${basename}`, new Uint8Array(await file.arrayBuffer()))
+    for (const [index, basename] of photoNames.entries()) {
       const station = stations?.[index]
       if (typeof station === 'number') stationBySourcePhoto.set(basename, station)
-      index += 1
     }
 
     // ── One upload, one session ───────────────────────────────────────────
@@ -2553,18 +2869,23 @@ app.post('/ingest-photos', async (c) => {
 app.get('/sessions/:id', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   if (!dir) return c.json({ error: 'Invalid session id' }, 400)
+  let record: Record<string, unknown>
   try {
-    return c.json(JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')))
+    record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
   } catch {
     return c.json({ error: 'Session not found' }, 404)
   }
+  // The indices of the frames it holds. A keyframe whose upload failed leaves a gap, so a viewer asks for these rather
+  // than for 0 to keyframeCount - 1 (wp-a-keyframes.ts).
+  return c.json({ ...record, keyframeIndices: await storedKeyframeIndices(dir) })
 })
 
 app.get('/sessions', async (c) => {
   // Same sweep the scan listing needs, so it exists once (scan_index.ts) rather than
   // twice. bySessionId preserves the directory's listing order, so this response is unchanged.
   const index = await loadSessionIndex(SESSIONS_DIR)
-  return c.json([...index.bySessionId.values()])
+  // A session whose frames are being deleted is not listed (server/session_deletion.ts).
+  return c.json([...index.bySessionId].filter(([sessionId]) => !sessionIsBeingDeleted(sessionId)).map(([, record]) => record))
 })
 
 // GET /takes/:takeId — the member sessions of one take.
@@ -2578,6 +2899,8 @@ app.get('/takes/:takeId', async (c) => {
   const takeId = c.req.param('takeId')
   if (!isTakeId(takeId)) return c.json({ error: 'Invalid take id' }, 400)
   const index = await loadSessionIndex(SESSIONS_DIR)
+  // A member whose frames are being deleted is not one, as GET /sessions does not list it (server/session_deletion.ts).
+  for (const id of index.byTakeId.get(takeId) ?? []) if (sessionIsBeingDeleted(id)) index.bySessionId.delete(id)
   const sessions = sessionsForTake(index, takeId)
   return c.json({ takeId, memberCount: sessions.length, sessions })
 })
@@ -2610,7 +2933,8 @@ app.post('/takes/:takeId/sync', async (c) => {
   }
 
   const index = await loadSessionIndex(SESSIONS_DIR)
-  const memberIds = index.byTakeId.get(takeId) ?? []
+  // A member whose frames are being deleted is neither counted nor written to, as GET /takes/:takeId does not list it.
+  const memberIds = (index.byTakeId.get(takeId) ?? []).filter((id) => !sessionIsBeingDeleted(id))
   if (memberIds.length === 0) return c.json({ error: 'Take has no member sessions' }, 404)
 
   const measuredAt = new Date().toISOString()
@@ -2678,6 +3002,8 @@ app.get('/scan-locations', async (c) => {
     for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
       if (isDerivedScanFile(entry.name)) continue // .opt/.lodN artifacts have no companion .json
+      // A scan whose deletion has been asked for is not listed, also while it waits for a job to stop (C-01).
+      if (scanIsBeingDeleted(entry.name)) continue
       const metaPath = `${SCANS_DIR}/${entry.name.replace(/\.glb$/, '.json')}`
       let meta: Record<string, unknown> = {}
       try {
@@ -2715,7 +3041,7 @@ app.get('/scan-locations', async (c) => {
 // existing data migrates to project-level locations.
 app.get('/project-locations', async (c) => {
   try {
-    const [projects, scans] = await Promise.all([loadProjects(), listStoredScans()])
+    const [projects, scans] = await Promise.all([loadProjects(), listedStoredScans()])
     return c.json(projects.map((project) => {
       const projectScans = scans.filter((scan) => (scanProjectId(scan.meta) ?? 'proj-default') === project.projectId)
       const newestLocatedScan = projectScans.find((scan) => hasGeoPose(geoPoseFromMeta(scan.meta)))
@@ -2946,6 +3272,15 @@ async function listStoredScans(): Promise<StoredScanInfo[]> {
 
   scans.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
   return scans
+}
+
+/**
+ * The stored scans a reader is shown: a scan whose deletion has been asked for is not one, also while that deletion waits
+ * for a job to stop (C-01, server/scan_deletion.ts). `listStoredScans` itself lists every scan on disk, because a world's
+ * refresh reads it and must not drop a row the deletion has not taken out yet.
+ */
+async function listedStoredScans(): Promise<StoredScanInfo[]> {
+  return (await listStoredScans()).filter((scan) => !scanIsBeingDeleted(scan.filename))
 }
 
 function shouldIncludeInWorld(scan: StoredScanInfo): boolean {
@@ -3743,48 +4078,48 @@ function warnOnScanIdCollision(world: WorldProject): void {
 }
 
 /**
- * Best client-facing base URL: request origin → forwarded host → Vite default. A native shell's
- * origin is its own bundle on the device (capacitor://localhost, tauri://localhost, …), which no one
- * else can open, so a request from a shell gets this server's public address (APP_BASE_URL) when it
- * has one, and otherwise the address the request reached this server at.
+ * Best client-facing base URL: request origin → the origin a trusted proxy forwarded → Vite default.
+ * A native shell's origin is its own bundle on the device (capacitor://localhost, tauri://localhost,
+ * …), which no one else can open, so a request from a shell gets this server's public address
+ * (APP_BASE_URL) when it has one, and otherwise the address the request reached this server at. A
+ * forwarded origin counts only from a proxy the server trusts, for a host it answers to
+ * (server/forwarded.ts): through Vite, the HTTPS page the person opened.
  */
-function clientBaseUrl(c: { req: { url: string; header: (name: string) => string | undefined } }): string {
+function clientBaseUrl(c: ForwardedRequestLike): string {
   const origin = c.req.header('origin')
   if (origin && isAllowedOrigin(origin) && !isNativeShellOrigin(origin)) return origin
   if (origin && isNativeShellOrigin(origin) && ORIGIN_ALLOWLIST.publicOrigin) return ORIGIN_ALLOWLIST.publicOrigin
 
-  const forwardedHost = c.req.header('x-forwarded-host')
-  if (forwardedHost) {
-    const forwardedProto = c.req.header('x-forwarded-proto') ?? 'https'
-    return `${forwardedProto}://${forwardedHost}`
-  }
+  const seen = FORWARDED.read(c)
+  if (seen.forwardedOrigin) return seen.origin
 
   const url = new URL(c.req.url)
   if ((url.hostname === 'localhost' || url.hostname === '127.0.0.1') && url.port === String(PORT)) {
     return viteBaseUrlFromEnv()
   }
-  return `${url.protocol}//${url.host}`
+  return seen.origin
 }
 
 /**
  * The base URL the 4d-capture subsystem fetches clips from.
  *
  * It runs on another machine, so a relative path is useless to it and
- * `localhost` is actively wrong. The default names the API's own port, 8000,
- * not Vite's 5173, and asks it for https, but the API speaks plain HTTP: every
- * fetch from the default fails its TLS handshake, whatever LISTEN_HOST says
- * (server/listen_host.ts). So `FDANYONE_CALLBACK_BASE` must be set: to the
- * HTTPS page origin, whose /sessions routes Vite forwards here, or to
- * http://<host>:$PORT with LISTEN_HOST open to the subsystem. .env.example and
+ * `localhost` is actively wrong. The default is the HTTPS page origin
+ * (viteBaseUrlFromEnv, https://<host>:5173 unless ALLOWED_ORIGIN_PREFIX or
+ * VITE_PORT says otherwise), whose /sessions routes Vite forwards here, so the
+ * subsystem needs no LISTEN_HOST (server/listen_host.ts). The API's own port
+ * speaks plain HTTP: `FDANYONE_CALLBACK_BASE` set to http://<host>:$PORT, with
+ * LISTEN_HOST open to the subsystem, is the other way, and the one the Docker
+ * image needs, since it runs no Vite. .env.example and
  * docs/pipelines/4d-person.md say so, and tests/unit/server/listen_host.test.ts
  * holds them to this default.
  */
 function person4dCallbackBase(): string {
   const override = process.env.FDANYONE_CALLBACK_BASE
   if (override) return override.replace(/\/+$/, '')
-  // With no host found this is the neutral fallback, which the off-box service cannot reach: the boot warning says
-  // so, and FDANYONE_CALLBACK_BASE is the fix.
-  return HOSTNAME_FOUND ? `https://${TAILSCALE_HOSTNAME}:${PORT}` : `http://localhost:${PORT}`
+  // With no host found and no ALLOWED_ORIGIN_PREFIX this names the neutral fallback, which the off-box service cannot
+  // reach: the boot warning says so, and FDANYONE_CALLBACK_BASE is the fix.
+  return viteBaseUrlFromEnv()
 }
 
 function viteBaseUrlFromEnv(): string {
@@ -3803,7 +4138,7 @@ function viteBaseUrlFromEnv(): string {
  * owner is handed the owner link. `shareableRoles` (server/world/world_access.ts) says which.
  */
 function shareLinks(
-  c: { req: { url: string; header: (name: string) => string | undefined } },
+  c: ForwardedRequestLike,
   world: WorldProject,
   roles: readonly MemberRole[],
 ): Partial<Record<MemberRole, string>> {
@@ -3818,9 +4153,14 @@ function shareLinks(
   return links
 }
 
-/** Whether `token` is a valid session of an allowlisted Companion Account (server/portal_auth.ts). */
-async function isCompanionSession(token: string): Promise<boolean> {
-  return (await sessionClaimsFor(token, scanAuthCfg)) !== null
+/**
+ * Asks whether a token is a valid session of an allowlisted Companion Account (server/portal_auth.ts) sent as the
+ * Bearer header of `authorization`. A session in `?token=` is not one (A-03): a URL is logged and passed on, so only a
+ * world's member token is read from there.
+ */
+function companionSessionIn(authorization: string | undefined): (token: string) => Promise<boolean> {
+  const bearer = worldRequestTokens(null, authorization)[0]
+  return async (token) => token === bearer && (await sessionClaimsFor(token, scanAuthCfg)) !== null
 }
 
 type WorldRequest = {
@@ -3829,9 +4169,10 @@ type WorldRequest = {
 }
 
 /**
- * The gate every world route passes (server/world/world_access.ts): who is calling — a member token of this world, a
- * Companion session, or nothing — read from `?token=` and the Bearer header alike, and the refusal when that caller may
- * not use a route that accepts `minimumRole`. A valid session is never a 403 "invalid world token" (F-05).
+ * The gate every world route passes (server/world/world_access.ts): who is calling — a member token of this world, read
+ * from `?token=` and the Bearer header alike, a Companion session, read from the Bearer header only (A-03), or nothing —
+ * and the refusal when that caller may not use a route that accepts `minimumRole`. A valid session sent as Bearer is
+ * never a 403 "invalid world token" (F-05).
  *
  * `requireToken` asks for a member token on every install, whatever WORLD_STRICT_AUTH says: a caller with none is a 401 on an
  * open install too. Only the owner's routes of a Place's visual maps pass it (server/vps/vps_map_routes.ts, ADR 0018).
@@ -3842,7 +4183,8 @@ async function worldAccess(
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
-  const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), c.req.header('authorization')), isCompanionSession)
+  const authorization = c.req.header('authorization')
+  const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
   const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict })
   return { caller, denied: denial ? c.json(denial.body, denial.status) : null }
@@ -4111,17 +4453,28 @@ async function completeJobSoon(slug: string, jobId: string): Promise<void> {
 /** What a job that the pump's deadline stopped says, here and in failOverdueWorldJob. */
 const OVERDUE_NOTE = 'Stopped after it ran past its time limit.'
 
-/** Thrown by `stopIfOverdue`; a runner's catch records it like any other failure. */
-class JobOverdueError extends Error {
-  constructor() {
-    super(OVERDUE_NOTE)
-    this.name = 'JobOverdueError'
+/**
+ * What a job the pump stopped says: that what it was working on is being deleted, when a deletion asked
+ * (StoppedForDeletion, server/scan_job_guard.ts), and otherwise that it ran past its time limit.
+ */
+function stopNote(signal: AbortSignal | undefined): string {
+  return signal?.reason instanceof StoppedForDeletion ? signal.reason.message : OVERDUE_NOTE
+}
+
+/** Thrown by `stopIfOverdue`; a runner's catch records its message like any other failure. */
+class JobStoppedError extends Error {
+  constructor(note: string) {
+    super(note)
+    this.name = 'JobStoppedError'
   }
 }
 
-/** Throws once the pump's deadline has passed, so a runner that can stop does so before its next step (F-27). */
+/**
+ * Throws once the pump has aborted the signal, at its deadline or for a deletion, so a runner that can stop does so before
+ * its next step (F-27, C-01).
+ */
 function stopIfOverdue(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw new JobOverdueError()
+  if (signal?.aborted) throw new JobStoppedError(stopNote(signal))
 }
 
 /** `sleep`, cut short by the pump's deadline. */
@@ -4168,6 +4521,14 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
         job.updatedAt = new Date().toISOString()
         return null
       }
+      // Nor do camera frames being deleted: a job that would read them does not start (server/session_deletion.ts).
+      if (jobIsForSessionBeingDeleted(world, job)) {
+        job.status = 'failed'
+        job.error = SESSION_BEING_DELETED_NOTE
+        job.result = SESSION_BEING_DELETED_NOTE
+        job.updatedAt = new Date().toISOString()
+        return null
+      }
       job.status = 'processing'
       job.workerId = job.type === 'lingbot-map-reconstruct'
         ? 'lingbot-map'
@@ -4207,6 +4568,17 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
 
     if (job.type === 'keyframe-purge') {
       await _runKeyframePurgeJob(slug, jobId, signal)
+      return
+    }
+
+    // A deletion kept for later is not stopped by the deadline: it removes files and is over in seconds.
+    if (job.type === 'scan-delete') {
+      await _runScanDeleteJob(slug, jobId)
+      return
+    }
+
+    if (job.type === 'session-delete') {
+      await _runSessionDeleteJob(slug, jobId)
       return
     }
 
@@ -4332,7 +4704,7 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: current.worldId, job: currentJob }, scopeOfWorld(current))
     } catch (err) {
       console.error('[world-job complete error]', err)
-      if (err instanceof JobOverdueError) await failWorldJob(slug, jobId, OVERDUE_NOTE)
+      if (err instanceof JobStoppedError) await failWorldJob(slug, jobId, err.message)
     }
   } catch (err) {
     console.error('[world-job start error]', err)
@@ -4366,6 +4738,16 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
     recoveredByWorld.push({ worldId: world.worldId, shareSlug: world.shareSlug, projectId: world.projectId ?? null, jobs: recovered })
     return true
   })
+  // A deletion kept for later (C-01) goes before every other job, and the marks it held go up again before any job is handed
+  // to the pump: nothing starts on what it deletes, and none of it is served, from boot until it has run.
+  const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => isDeletionJob(job)).map((job) => ({ shareSlug, job })))
+  for (const { job } of deletions) {
+    const filename = asString(job.payload?.['filename'])
+    const sessionId = asString(job.payload?.['sessionId'])
+    if (job.type === 'scan-delete' && filename) await holdScanDeletion(filename, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR })
+    if (job.type === 'session-delete' && sessionId) holdSessionDeletion(sessionId)
+  }
+  for (const { shareSlug, job } of deletions) worldJobPump.enqueue(shareSlug, job.jobId)
   for (const { worldId, shareSlug, projectId, jobs } of recoveredByWorld) {
     for (const job of jobs) {
       broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId, job }, { worldId, slug: shareSlug, projectId })
@@ -4376,8 +4758,8 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
       // events paired means the rule holds wherever recovery is called from.
       broadcastLegacyJobUpdate(job)
       // Recovery doesn't get its own execution path — it just seeds the
-      // normal pump (ADR 0003 "Crash recovery", step 4).
-      worldJobPump.enqueue(shareSlug, job.jobId)
+      // normal pump (ADR 0003 "Crash recovery", step 4). A deletion is in it already, first.
+      if (!isDeletionJob(job)) worldJobPump.enqueue(shareSlug, job.jobId)
     }
     console.log(`[world-jobs] recovered ${jobs.length} stuck job(s) in world '${shareSlug}'`)
   }
@@ -4446,7 +4828,8 @@ async function scanGlbBytesForExport(filename: string): Promise<Uint8Array | nul
  */
 async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
-    const world = await loadWorld(slug)
+    // As a reader sees the world: a scan whose deletion has been asked for is neither read nor named (C-01).
+    const world = listedWorld(await loadWorld(slug))
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
     for (const scan of world.scans) {
@@ -6474,6 +6857,10 @@ function jobResultFor(job: WorldJob): string {
       // Dead branch at runtime: _runKeyframePurgeJob sets the result itself (counts only) and never calls
       // jobResultFor. Present only so this switch stays exhaustive under `npm run typecheck:server`.
       return 'Camera frames older than the retention period were purged.'
+    case 'scan-delete':
+    case 'session-delete':
+      // Dead branches at runtime, like keyframe-purge's: their runners write the result themselves.
+      return 'Deleted once the job working on it had ended.'
     case 'optimize-scan':
       // Dead branch at runtime: _runOptimizeScanJob always sets
       // currentJob.result itself (the size-reduction note, ADR 0003's
@@ -6523,6 +6910,8 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
         metadata: { sessionId: scan.sessionId, keyframes: scan.qualitySummary?.keyframeCount ?? null },
       }] : []
     case 'keyframe-purge':
+    case 'scan-delete':
+    case 'session-delete':
       // Dead branch at runtime, like optimize-scan's: the runner writes its own result.
       return []
     case 'thing-correspondence':
@@ -6741,6 +7130,9 @@ if (AGENT_MCP) {
       keyExpiresAt: (world) => agentKeyFor(world, tokens)?.expiresAt ?? null,
       readPlaces: () => readRegistry(PROJECTS_FILE),
       presentedTokens: tokens,
+      // As the routes: nothing of a scan being deleted, and no frames of a session being deleted (C-01). The assist reads
+      // are told the same.
+      beingDeleted: whatOfScanIsBeingDeleted,
     })
     if ((await source.places()).length === 0) {
       return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s agent key or view-only link token, and it may have expired or been revoked.')
@@ -6751,7 +7143,7 @@ if (AGENT_MCP) {
 
 app.get('/worlds', async (c) => {
   const worlds: WorldProject[] = []
-  const stored = await listStoredScans().catch(() => [])
+  const stored = await listedStoredScans().catch(() => [])
   try {
     for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
@@ -6762,7 +7154,8 @@ app.get('/worlds', async (c) => {
   } catch { /* directory may not exist yet */ }
   if (worlds.length === 0) worlds.push(await loadWorld('default'))
   worlds.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  return c.json(worlds.map(w => ({
+  // Counted as GET /worlds/:slug lists them: a scan being deleted is not one.
+  return c.json(worlds.map(listedWorld).map(w => ({
     worldId: w.worldId,
     name: w.name,
     shareSlug: w.shareSlug,
@@ -6793,12 +7186,21 @@ app.post('/worlds', async (c) => {
 
 // Every /worlds/:slug route finds its world first and answers 404 when there is none: no request but POST /worlds
 // creates a world (F-03, findWorld). Each then asks worldAccess who is calling (F-05).
+/**
+ * A world as a reader sees it: a scan whose deletion has been asked for is not listed, also while that deletion waits for a
+ * job to stop (C-01, server/scan_deletion.ts). The file is not changed: the deletion takes the row out when it runs.
+ */
+function listedWorld(world: WorldProject): WorldProject {
+  if (!world.scans.some((scan) => scanIsBeingDeleted(scan.filename))) return world
+  return { ...world, scans: world.scans.filter((scan) => !scanIsBeingDeleted(scan.filename)) }
+}
+
 app.get('/worlds/:slug', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(world, caller))
+  return c.json(redactWorldForCaller(listedWorld(world), caller))
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
@@ -6874,6 +7276,7 @@ app.post('/worlds/:slug/patches', async (c) => {
   // A patch is a label, a note or a matrix, and it is stored in the world file that every read parses. The same cap as a Place record.
   const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (text === null) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const body = (parseJsonObject(text) ?? {}) as Partial<EditPatch>
   const targetId = objectKey(body.targetId)
   if (!targetId) return c.json({ error: 'targetId is required' }, 400)
@@ -6933,8 +7336,8 @@ app.post('/worlds/:slug/patches', async (c) => {
   }, { create: false })
   if (outcome.kind === 'refused') return c.json({ error: outcome.error }, outcome.status)
   // A client view: the other members' tokens are not for an editor to read.
-  if (outcome.kind === 'duplicate') return c.json({ ok: true, duplicate: true, patch: outcome.patch, world: redactWorldForCaller(world, caller) })
-  return c.json({ ok: true, patch: outcome.patch, world: redactWorldForCaller(world, caller) })
+  if (outcome.kind === 'duplicate') return c.json({ ok: true, duplicate: true, patch: outcome.patch, world: redactWorldForCaller(listedWorld(world), caller) })
+  return c.json({ ok: true, patch: outcome.patch, world: redactWorldForCaller(listedWorld(world), caller) })
 })
 
 // Take back the last saved move of a scan (an editor action). The undo is itself recorded, as an ordinary scan patch
@@ -6952,6 +7355,7 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
   const actor = caller.member
   const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (text === null) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const request = parseRevertRequest(text)
   if (!request.ok) return c.json({ error: request.message }, 400)
   try {
@@ -6967,7 +7371,7 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
       applyPatchToWorld(world, patch)
       return { patch, reverted: plan.target.patchId, restoredTo: plan.restoredTo }
     }, { create: false })
-    return c.json({ ok: true, ...value, world: redactWorldForCaller(world, caller) })
+    return c.json({ ok: true, ...value, world: redactWorldForCaller(listedWorld(world), caller) })
   } catch (error) {
     if (error instanceof PlacementRefused) return c.json({ error: error.message }, error.status)
     throw error
@@ -7064,7 +7468,10 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
-  if (!scan) return c.json({ error: 'Scan not found' }, 404)
+  // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).
+  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
   // A limit that is not a number is no limit at all, not every keyframe line: it gets the default (FN-123).
   const askedLimit = Number(c.req.query('limit')?.trim() || NaN)
   const limit = Number.isFinite(askedLimit) ? Math.min(2000, Math.max(1, Math.floor(askedLimit))) : 500
@@ -7090,6 +7497,11 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
+  // The deletion of a scan removes the exports that hold it before it answers, also when it has to wait for a job, but a job
+  // that read the scan first can still write one: so while a scan the world lists is being deleted, none is served (C-01).
+  if (world.scans.some((scan) => scanIsBeingDeleted(scan.filename))) {
+    return c.json({ error: 'World export is not available while a scan is being removed from this world. Try again shortly.' }, 404)
+  }
   const data = await readBytes(worldExportPath(slug)).catch(() => null)
   if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
   return new Response(data, {
@@ -7378,6 +7790,7 @@ app.get('/projects', async (c) => {
 app.post('/projects', async (c) => {
   const raw = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (raw === null) return c.json({ error: 'Place is too large' }, 413)
+  if (!sentAsJson(c.req.raw, raw)) return c.json(NOT_JSON_BODY, 415)
   // An unreadable body counts as an empty one, so it is answered by 'name is required' as before.
   let parsed: unknown = {}
   try {
@@ -7426,7 +7839,7 @@ app.get('/projects/:id/world', async (c) => {
   const world = await loadProjectWorld(projectId)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(world, caller))
+  return c.json(redactWorldForCaller(listedWorld(world), caller))
 })
 
 app.get('/projects/:id', async (c) => {
@@ -8283,6 +8696,8 @@ registerPortalAuth(app, portalAuthConfig(), {
     if (!owner) return '/editor?world=default'
     return `/editor?world=${world.shareSlug}&token=${encodeURIComponent(owner.token)}`
   },
+  // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
+  forwarded: FORWARDED,
 })
 
 // ── Companion Memory (CI-Server) ────────────────────────────────────────────
@@ -8380,7 +8795,7 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
     })
     // Past the deadline the pass stopped between sessions: what it removed stays removed, the rest waits for the next.
     if (signal?.aborted) {
-      await failWorldJob(slug, jobId, `${OVERDUE_NOTE} ${summary}`)
+      await failWorldJob(slug, jobId, `${stopNote(signal)} ${summary}`)
       return
     }
     await commitWorldJob(slug, jobId, (job) => {
@@ -8391,6 +8806,109 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
     })
   } catch (err) {
     await failWorldJob(slug, jobId, keyframePurgeFailure(err))
+  }
+}
+
+// ── A deletion kept for later (C-01) ──────────────────────────────────────────
+// DELETE /scans/:filename and DELETE /sessions/:id ask the jobs working on what they delete to stop, and when one has not
+// ended within a short wait they queue one of these to finish the deletion as soon as it has (server/scan_deletion.ts,
+// server/session_deletion.ts). The pump runs it before any job waiting, and a restart runs it first (recoverWorldJobsOnBoot),
+// so a deletion a person asked for is never dropped. Until it has run, what it deletes stays marked: no job starts on it, and
+// none of it is listed or served.
+
+/** Puts a deletion job back at the front of the queue, to run again once the jobs `after` have ended. */
+async function requeueDeletionJob(slug: string, jobId: string, after: readonly string[]): Promise<void> {
+  await commitWorldJob(slug, jobId, (job) => {
+    job.status = 'queued'
+    job.progress = 0
+    job.updatedAt = new Date().toISOString()
+  })
+  worldJobPump.enqueueFirst(slug, jobId, after)
+}
+
+/** Records how a deletion job ended: completed when it removed what was there or found it gone, failed with its reason otherwise. */
+async function settleDeletionJob(
+  slug: string,
+  jobId: string,
+  reply: ScanDeleteReply | SessionDeleteReply,
+  words: { deleted: string; gone: string },
+): Promise<void> {
+  if (reply.status === 200 || reply.status === 404) {
+    await commitWorldJob(slug, jobId, (job) => {
+      job.status = 'completed'
+      job.result = reply.status === 200 ? words.deleted : words.gone
+      job.progress = 1
+      job.updatedAt = new Date().toISOString()
+    })
+    return
+  }
+  const error = reply.body['error']
+  await failWorldJob(slug, jobId, typeof error === 'string' ? error : 'The deletion did not finish. Ask for it again.')
+}
+
+/** `scan-delete`: finishes deleting the scan `payload.filename`, the jobs that were working on it having ended. */
+async function _runScanDeleteJob(slug: string, jobId: string): Promise<void> {
+  const filename = asString((await loadWorld(slug)).jobs.find((job) => job.jobId === jobId)?.payload?.['filename'])
+  if (!filename) {
+    await failWorldJob(slug, jobId, 'payload.filename names no scan.')
+    return
+  }
+  let requeued = false
+  try {
+    // A job on the scan still running now can only be one the pump stopped waiting for after its grace period: it is waited
+    // for again, and this job runs after it.
+    const later: { after?: readonly string[] } = {}
+    const reply = await deleteScan(filename, scanDeletionDeps(async (_filename, after) => {
+      later.after = after
+    }))
+    if (reply.status === 202 && later.after) {
+      await requeueDeletionJob(slug, jobId, later.after)
+      requeued = true
+      return
+    }
+    if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
+    await settleDeletionJob(slug, jobId, reply, {
+      deleted: 'The scan, everything made from it and its camera frames were deleted once the job working on it had ended.',
+      gone: 'The scan was already gone.',
+    })
+  } catch (err) {
+    console.error(`[scan-delete] stopped on an error (${err instanceof Error ? err.name : 'unknown'})`)
+    await failWorldJob(slug, jobId, 'The deletion did not finish. Ask for it again.')
+  } finally {
+    if (!requeued) releaseScanDeletion(filename)
+  }
+}
+
+/** `session-delete`: finishes deleting the camera frames of the session `payload.sessionId`, as `scan-delete` does a scan. */
+async function _runSessionDeleteJob(slug: string, jobId: string): Promise<void> {
+  const sessionId = asString((await loadWorld(slug)).jobs.find((job) => job.jobId === jobId)?.payload?.['sessionId'])
+  if (!sessionId) {
+    await failWorldJob(slug, jobId, 'payload.sessionId names no session.')
+    return
+  }
+  let requeued = false
+  try {
+    const later: { after?: readonly string[] } = {}
+    const reply = await deleteStreamedSession(SESSIONS_DIR, sessionId, {
+      removeCopies: removeSessionDataElsewhere,
+      jobs: sessionDeletionJobs(async (_sessionId, after) => {
+        later.after = after
+      }),
+    })
+    if (reply.status === 202 && later.after) {
+      await requeueDeletionJob(slug, jobId, later.after)
+      requeued = true
+      return
+    }
+    await settleDeletionJob(slug, jobId, reply, {
+      deleted: 'The session\'s camera frames were deleted once the job reading them had ended.',
+      gone: 'The session\'s camera frames were already gone.',
+    })
+  } catch (err) {
+    console.error(`[session-delete] stopped on an error (${err instanceof Error ? err.name : 'unknown'})`)
+    await failWorldJob(slug, jobId, 'The deletion did not finish. Ask for it again.')
+  } finally {
+    if (!requeued) releaseSessionDeletion(sessionId)
   }
 }
 
@@ -8414,6 +8932,16 @@ async function enqueueKeyframePurgeJob(payload: { dryRun: boolean }): Promise<vo
 // server starts accepting requests.
 // A run of the photo method that died with the server left COLMAP's database and model of camera frames behind: gone first.
 await sweepAllWorkDirs(PROJECT_MEDIA_DIR)
+// A worker that a killed server left running is stopped before its job is requeued below, so the job does not run
+// twice at once; from here on, the Python workers this server starts are stopped when it stops (server/subprocess.ts).
+// The records are kept per server state, as SCANS_DIR is: a test server gives its own (tests/unit/server/server_core_harness.ts).
+const WORKER_GROUPS_DIR = process.env.WORKER_GROUPS_DIR ?? './.runtime/worker-groups'
+for (const left of await stopLeftoverProcessGroups(WORKER_GROUPS_DIR)) {
+  if (left.outcome === 'stopped' || left.outcome === 'running') {
+    console.warn(`[workers] ${left.outcome === 'stopped' ? 'stopped' : 'could not stop'} process group ${left.pid}, left running by server ${left.serverPid}: ${left.command.join(' ')}`)
+  }
+}
+stopProcessGroupsOnExit(WORKER_GROUPS_DIR)
 await recoverWorldJobsOnBoot()
 scheduleKeyframeRetention(process.env[KEYFRAME_RETENTION_ENV], () => enqueueKeyframePurgeJob({ dryRun: false }))
 
@@ -8423,14 +8951,25 @@ const server = serve({
   port: PORT,
   // Request and Response stay Node's own classes, so a handler and the modules it calls see one kind of each.
   overrideGlobalObjects: false,
-  // No time limit on a request: Node's default of 300 s would cut off a large upload over a slow link.
-  serverOptions: { requestTimeout: 0 },
+  // No time limit on a request, since Node's default of 300 s would cut off a large upload over a slow link, but 60 s
+  // for its headers, which Node would otherwise leave unlimited too (server/http_server_options.ts).
+  serverOptions: API_SERVER_OPTIONS,
 }, (info) => {
   // The test harnesses read the port from this line when PORT=0.
   console.log(listeningLine(LISTEN_HOST, info.port))
   // When other machines can reach every route and none asks who is calling, say so once, and keep serving.
   const openWarning = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON)
   if (openWarning) console.warn(`[server] ${openWarning}`)
+  // When a sign-in that reaches this port from another machine would be sent back to a plain-HTTP address, say which
+  // setting fixes it (server/forwarded.ts).
+  const signInWarning = signInAddressWarning({
+    signInOn: signInEnabled(portalAuthConfig()),
+    appBaseUrl: portalAuthConfig().publicBaseUrl,
+    listenHost: LISTEN_HOST,
+    port: info.port,
+    example: viteBaseUrlFromEnv(),
+  })
+  if (signInWarning) console.warn(`[server] ${signInWarning}`)
 })
 injectWebSocket(server)
 // Deno pinged idle WebSockets and closed the ones that stopped answering; ws does not (server/ws_heartbeat.ts).

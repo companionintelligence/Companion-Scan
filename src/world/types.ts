@@ -117,6 +117,18 @@ export type WorldJobType =
    * takes its period from the server's environment alone; a dry run may name `payload.days` to preview one.
    */
   | 'keyframe-purge'
+  /**
+   * Finish deleting a scan (`payload.filename`) that was withdrawn while a job was working on it: `DELETE
+   * /scans/:filename` asked that job to stop, answered 202, and queued this to run as soon as the job has ended
+   * (server/scan_deletion.ts). A WorldJob so that the request is kept: a restart runs it before any other job. Queued in
+   * the default world only, by the route, never through the jobs API.
+   */
+  | 'scan-delete'
+  /**
+   * The same for one capture session's camera frames (`payload.sessionId`), after `DELETE /sessions/:id`
+   * (server/session_deletion.ts).
+   */
+  | 'session-delete'
 
 export type WorldJobStatus = 'queued' | 'processing' | 'completed' | 'failed'
 
@@ -1689,6 +1701,58 @@ export interface SceneGraphSummary {
   meshes: SceneMesh[]
   volumes: SceneVolume[]
   roomSetup?: { offered: boolean; started: boolean }
+}
+
+// ─── A RoomPlan room (R-18 of the 2026-12-02 iOS review, a prototype) ────────
+//
+// What Apple's RoomPlan found of the room on an iPhone with LiDAR, on RoomPlan's own screen right after the walk, when the
+// person turned Room on in the scanner's More sheet (off by default). It goes up with the scan as the upload's `roomPlan`
+// part, and the server keeps it beside the scan as `<base>.roomplan.json` (server/room_plan.ts). Each surface is kept as
+// RoomPlan gives it, dimensions and 4×4 transform, because which local axis of a surface is its width is still to be
+// measured on a phone (docs/factory/23-roomplan-capture/0001-device-spike.md). Nothing reads it yet: the floor plan is
+// still drawn from the scan's planes (SceneGraphSummary, above). Read with readRoomPlanRoom (./room-plan.ts).
+
+/** One of RoomPlan's surfaces: a wall, a door, a window, an opening or a floor. */
+export interface RoomPlanSurface {
+  /** RoomPlan's identifier for it, a lowercase UUID. */
+  id: string
+  /** RoomPlan's `dimensions`, metres, in its order (width, height, depth). */
+  dimensions: [number, number, number]
+  /** RoomPlan's `transform`, the surface's pose: 16 numbers, column-major as the native pose events' are, in the room's frame. */
+  transform: number[]
+  confidence: 'high' | 'medium' | 'low'
+  /** A door's: whether RoomPlan saw it open. */
+  isOpen?: boolean
+  /** True when RoomPlan found the wall curved: its dimensions and transform then describe the curve's chord only. */
+  curved?: boolean
+  /** The wall a door, window or opening is in: that wall's `id`. */
+  parentId?: string
+  /** RoomPlan's `polygonCorners`, [x, y, z] metres in the surface's own frame, where it gives them (a floor, a wall that is not a rectangle). */
+  polygonCorners?: Array<[number, number, number]>
+}
+
+/** A room as RoomPlan built it, with what is needed to place it against the scan it came with. */
+export interface RoomPlanRoom {
+  version: 1
+  source: 'roomplan'
+  /** `CapturedRoom.version`: the version of RoomPlan's own room data. Null when the phone did not say. */
+  roomPlanVersion: number | null
+  /** The iOS version of the phone that took it, which says which RoomPlan ran. */
+  osVersion: string | null
+  /** When the person kept the room, ISO 8601. */
+  capturedAt: string | null
+  /**
+   * `scan`: the transforms are in the scan's frame, the ARKit world its poses are in (the frame of its last epoch, when it
+   * had more than one): RoomPlan ran on the scan's own session, an anchor placed before it was still where it was after
+   * it, and tracking never started again in between. `unverified`: one of those did not hold, and nothing relates the
+   * room's frame to the scan's.
+   */
+  frame: 'scan' | 'unverified'
+  walls: RoomPlanSurface[]
+  doors: RoomPlanSurface[]
+  windows: RoomPlanSurface[]
+  openings: RoomPlanSurface[]
+  floors: RoomPlanSurface[]
 }
 
 export interface DetectionObservation {

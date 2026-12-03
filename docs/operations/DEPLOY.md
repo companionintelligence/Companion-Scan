@@ -1,8 +1,9 @@
-# Deploying CI-Spatial as a persistent server (Linux + systemd)
+# Deploying Companion Scan as a persistent server (Linux + systemd, macOS + launchd)
 
 Turn any Linux box on your tailnet into an always-on scan server: production
 web bundle over HTTPS on `:5173`, the API server (Node) on `:8000`, GPU inference via the
-system Ollama service, weekly cert renewal. Nothing here is needed for the
+system Ollama service, weekly cert renewal. A Mac runs the same services as LaunchAgents:
+see [macOS (launchd)](#macos-launchd). Nothing here is needed for the
 laptop dev workflow (`npm start` still works unchanged).
 
 ## Architecture
@@ -61,14 +62,17 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 
 | Var | Meaning |
 |-----|---------|
-| `TAILSCALE_HOSTNAME` | HTTPS hostname phones use (must match the cert) |
-| `ALLOWED_ORIGIN_PREFIX` | Origin accepted by CORS + used in share links |
+| `TAILSCALE_HOSTNAME` | HTTPS hostname phones use (must match the cert); also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`) and, unless `ALLOWED_ORIGIN_PREFIX` is set, the host of the default 4D callback base (`tests/unit/server/ingest_stream_server.test.ts`) |
+| `ALLOWED_ORIGIN_PREFIX` | Origin accepted by CORS + used in share links; its host is also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`), and it is the default 4D callback base (`tests/unit/server/ingest_stream_server.test.ts`) |
 | `PORT` | API server port (default 8000) |
 | `LISTEN_HOST` | Address the API server listens on (default `127.0.0.1`, this box only; see **Who can reach the API**, below) |
 | `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` |
 | `OLLAMA_MODEL` | vision model tag (install candidates with `npm run setup:models`, pick with `npm run bench:models`) |
 | `OLLAMA_NO_THINK` | `auto` (default) \| `think-false` \| `prefill`: how a thinking model is kept from reasoning (see [Switching the vision model](#switching-the-vision-model)) |
 | `CSCAN_SKIP_BUILD` | `1` = skip `vite build` on cscan-web restart |
+| `SESSION_SECRET` | Key that signs sign-in sessions. Unset: made on the first start and kept in the worlds folder (see **Signed-in phones stay signed in**, below) |
+| `APP_BASE_URL` | Public origin sign-in sends people back to. Unset: the page the person opened, as Vite forwards it (see **Where sign-in sends people back to**, below) |
+| `HUB_TRUSTED_PROXY_CIDRS` | Proxies besides this box whose `X-Forwarded-*` headers the API believes (default none; see **Where sign-in sends people back to**, below) |
 | `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH` | reconstruction worker |
 | `HIP_VISIBLE_DEVICES` | GPU for the LingBot worker (`1`; Ollama is pinned to `0` via its own drop-in) |
 | `BRUSH_BIN` | Brush CLI for the `splat-train` job (default `~/brush/target/release/brush-cli`) |
@@ -113,6 +117,61 @@ tailnet reaches it. With `LISTEN_HOST` off the loopback address and sign-in off,
 open the port on purpose. In Docker the published port is the only way in, so publishing it on
 `127.0.0.1` or a private network (`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
 
+**Signed-in phones stay signed in.** A session lasts seven days, and every restart used to end it: with
+`SESSION_SECRET` unset, each start signed sessions with a key of its own (S-05 of the 2026-12-02 iOS review). Now,
+with sign-in on and `SESSION_SECRET` unset or blank, the first start makes the key and keeps it in the server's worlds
+folder (`WORLDS_DIR`) as `.session-secret`, readable by the server's user alone, and every later start reads it back
+(`server/session_secret.ts`). The worlds folder already holds the worlds' member tokens; back it up and protect it
+alike. The key is never logged, and Vite's file server refuses the file under any spelling. `SESSION_SECRET`, when
+set, is used instead, and no file is made. To sign everyone out, stop the server, delete the file and start it again.
+Tests: `tests/unit/server/session_secret.test.ts` (a token from before a restart is accepted after it),
+`tests/unit/node/wp-vite-file-server.test.ts`.
+
+**Where sign-in sends people back to.** Every request `cscan-web` forwards reaches the API from 127.0.0.1, with the
+API's own name as its Host. So Vite says in `X-Forwarded-Host`, `-Proto` and `-For` which page and which client the
+request came from (`xfwd` in `vite.config.ts`, which first drops any such headers the client sent), and the API believes
+them from a loopback address and from the addresses in `HUB_TRUSTED_PROXY_CIDRS` alone (`server/forwarded.ts`). With
+`APP_BASE_URL` unset, a phone that opened `https://<mac>.ts.net:5173` is sent back there by the Companion Account
+redirect, the device sign-in address and the share links; each phone has its own sign-in rate-limit bucket and its own
+address on the device approval page; and the session cookie is `Secure`, since the phone's connection is HTTPS. A
+forwarded host counts only when it is a name the API answers to (below), so a forged one cannot send a sign-in to
+another site. Tests: `tests/unit/server/sign_in_vite_server.test.ts` (the real API behind the real `vite` and
+`vite preview`), `tests/unit/server/forwarded.test.ts`.
+
+A request that reaches the API's port from another machine, which `LISTEN_HOST` off the loopback address allows, brings
+no forwarded header the API believes: its sign-in comes back to `http://` and the name it asked for, which CI-Portal
+does not accept. With sign-in on, `APP_BASE_URL` unset and `LISTEN_HOST` off the loopback address, the server prints
+`WARNING: sign-in is on, APP_BASE_URL is unset …` at start. Behind a reverse proxy of your own on another address, list
+the proxy in `HUB_TRUSTED_PROXY_CIDRS` (`10.0.0.2/32`; a range such as `fd00::/8` works too), or set `APP_BASE_URL` to
+the HTTPS address people open. In Docker, which runs no Vite and sets `LISTEN_HOST=0.0.0.0`, do one or the other. On a
+Companion Hub from v0.3.2 the Hub sets both ([COMPANION_HUB.md](COMPANION_HUB.md#the-proxies-in-front-of-the-app)). Test:
+`tests/unit/server/forwarded_server.test.ts`.
+
+**Which names the API answers to.** A page on another site can point a name it owns at this box
+(DNS rebinding) and have the browser send its requests here, so the API refuses a request whose
+`Host` header names a host it is not reached by with `421`, before any route runs and the WebSocket
+upgrade included (S-06 of the 2026-12-02 iOS review, `server/host_check.ts`). It answers an IP
+address, such as the box's LAN and tailnet addresses; `localhost`, which `cscan-web` names when it
+forwards (`API_TARGET`'s default is `http://localhost:8000`); a name of one label, as a container is reached by on a Docker
+network; `TAILSCALE_HOSTNAME`; the hosts of `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and
+`FDANYONE_CALLBACK_BASE`; and on a Companion Hub the names the Hub writes into the app's env:
+`APP_LOCAL_DOMAIN`, `APP_DOMAIN` and `APP_BASE_HOST`, and the names in `HUB_GATEWAY_ALLOWED_HOSTS`
+(Hub v0.3.17 and later), where one after a leading dot, such as `.ts.net`, stands for every name
+under it. On a Hub that writes no such list the server answers `host.docker.internal` and every
+name under `.ts.net`, `.local`, `.lan`, `.home`, `.home.arpa` and `.internal` instead (see
+`docs/operations/COMPANION_HUB.md`). Each name is answered on any port. The server log names each
+name it refuses, once, and says how to allow it: when callers reach the box by another name, such
+as a LAN DNS name, set `ALLOWED_ORIGIN_PREFIX` to that name's origin, with the scheme and port its
+pages are served on (`https://<name>:5173` through `cscan-web`). That setting is also the base of
+share links and of the default 4D callback, so when the pages are served on another name, set
+`FDANYONE_CALLBACK_BASE` to the origin they are served on. On a Hub the app's env is the Hub's to
+write, so there the line says instead which names the Hub gives.
+The JSON routes also answer `415` to a body not sent as `application/json`, since a page on another
+site may send a form or `text/plain` with no CORS preflight. Neither stops such a page from sending
+a POST with no body, or an upload, to a box its browser can reach: sign-in is what stops those
+(above). Tests: `tests/unit/server/host_check.test.ts`, `tests/unit/server/host_check_server.test.ts`,
+`tests/unit/server/json_body_server.test.ts`.
+
 ## Day-to-day
 
 ```bash
@@ -151,6 +210,90 @@ rebuilds the app before each try (unless `CSCAN_SKIP_BUILD=1`) and tries again 3
 refusal, for as long as no pair is fit to serve. From #350 on, `cscan-web` refuses before the build
 and stays failed after five refused starts in a minute, and `cscan-cert` starts it again once it
 has renewed the pair (`tests/unit/node/wp-tailscale-cert.test.ts`).
+
+## macOS (launchd)
+
+On a Mac the three services run as LaunchAgents: `com.companionintelligence.cscan-server` (the API server),
+`com.companionintelligence.cscan-web` (the built app on `vite preview`, `:5173`) and
+`com.companionintelligence.cscan-cert` (the certificate renewal). Each starts when you log in, so after a restart the
+server is back once you log in, not before. Until S-05 of the 2026-12-02 iOS review the installer set up systemd units
+only, and on a Mac nothing started the server again or renewed its certificate.
+
+```bash
+# 0. Prereqs: Node from nvm (nvm install 26.13.1, the version in .node-version), npm ci in the repo, and the
+#    Tailscale app logged in, with HTTPS certificates on for the tailnet. Keep the repo out of ~/Documents,
+#    ~/Desktop, ~/Downloads and iCloud Drive: macOS keeps a process launchd starts out of those folders.
+ollama list                                               # the models this Mac has pulled
+scripts/install-services.sh --dry-run                     # what it would write and run; it writes and runs nothing
+OLLAMA_MODEL=<a pulled tag> scripts/install-services.sh   # write the agents and load them: they start now
+```
+
+On a Mac `scripts/install-services.sh` runs `scripts/install-services-macos.sh`, which:
+- fills in the templates in `deploy/launchd/` with the repo's path, nvm's Node of `.node-version` (else the `node` on
+  `PATH`) and the `npm` beside it, the env file and the log folder, and writes them to `~/Library/LaunchAgents`;
+- seeds `~/.config/cscan/env` from `deploy/cscan.env.example`, as on Linux, readable by you alone, and keeps one that
+  is there. Its `OLLAMA_MODEL` is the one you give the installer, else `qwen3-vl:4b`, which this Mac may not have
+  pulled;
+- warns when that file turns on `ALLOW_DEV_ORIGINS` or `CLIENT_LOGS_BROADCAST`, which are for dev machines only: the
+  first admits pages on localhost and on every private and tailnet address, the second sends every phone's console
+  records to everyone on the `/events` stream;
+- names the settings the repo's `.env` has that the env file lacks or sets to another value (names only, never
+  values): see **Settings**, below;
+- writes each agent readable by all and writable by you alone, since launchd refuses one that others can write, checks
+  it with `plutil -lint`, then unloads an older copy and loads the new one with `launchctl bootstrap gui/<uid>`, trying
+  again a second later, up to five times, while launchd still holds the copy it unloaded.
+
+`--uninstall` unloads the agents and removes them; the env file, the logs and the data stay. `--no-enable` and
+`--with-gdino` are Linux options.
+
+Each agent runs `scripts/launchd-service.sh`, which reads `~/.config/cscan/env` the way systemd reads an env file
+(nothing in a value is expanded or run) and does what the matching unit does:
+- `cscan-server` waits up to a minute for Ollama when `OLLAMA_HOST` is set, then runs `node server/main.ts`. It is
+  started again 10 s after it stops with an error.
+- `cscan-web` runs `scripts/check-cert.mjs` and stops if no certificate is fit to serve, builds the app unless
+  `CSCAN_SKIP_BUILD=1`, waits up to a minute for the API, then runs `npm run preview`. It is started again 30 s after
+  it stops with an error, so it comes up once the certificate is renewed.
+- `cscan-cert` runs `scripts/renew-cert.mjs` at log-in, every Monday at 04:17 (when the Mac wakes, if it slept then)
+  and an hour after a run that failed. It asks Tailscale for the pair on stdout and writes `<host>.crt` and
+  `<host>.key` into the repo root, the key readable by you alone: the Tailscale app from the App Store writes the files
+  of a plain `tailscale cert` into its own container, which a process launchd starts may not be let into. A running
+  `cscan-web` serves the renewed pair without a restart.
+
+Logs are in `~/Library/Logs/cscan/` (`server.log`, `web.log`, `cert.log`). launchd does not rotate them.
+
+**Settings.** The agents read `~/.config/cscan/env` alone. The repo's `.env`, which `npm run server` reads
+(`--env-file-if-exists=.env`), does not reach them; only the app build reads its `VITE_` values, as any Vite build
+does. So a setting this Mac keeps in `.env` (the model it has pulled, sign-in, `SESSION_SECRET`) must go into the env
+file too. The installer names each one `.env` sets that the env file lacks or sets to another value, and prints no
+value; it leaves out the `VITE_` names and the two dev-only switches above. To change a setting, edit
+`~/.config/cscan/env`, then restart the agent that reads it:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.companionintelligence.cscan-server   # the API: OLLAMA_MODEL, sign-in, data folders
+launchctl kickstart -k gui/$(id -u)/com.companionintelligence.cscan-web      # the app: TAILSCALE_HOSTNAME, VITE_PORT, API_TARGET
+```
+
+```bash
+launchctl print gui/$(id -u)/com.companionintelligence.cscan-server | grep -E 'state|last exit'
+tail -f ~/Library/Logs/cscan/server.log ~/Library/Logs/cscan/web.log
+launchctl kickstart gui/$(id -u)/com.companionintelligence.cscan-cert       # renew the certificate now
+```
+
+**Dev iteration on the same Mac**: the agents and `npm start` want the same ports. Run
+`launchctl bootout gui/$(id -u)/com.companionintelligence.cscan-web`, and the same for `cscan-server`, before
+`npm start`; `scripts/install-services.sh` loads them again. **Updating**: `git pull`, then `launchctl kickstart -k`
+on `cscan-server` and `cscan-web` (which rebuilds the app). Re-run the installer after removing or moving the Node it
+named.
+
+Signed-in phones stay signed in across a restart here too: see **Signed-in phones stay signed in**, above.
+
+Tests: `tests/unit/node/wp-launchd-services.test.ts` and `tests/unit/server/session_secret.test.ts`. The first checks
+the templates; the installer in dry-run mode, and for real under a scratch HOME against stand-in `launchctl` and
+`plutil` (the env file's mode and values, each agent's mode and text, the order it loads them in and its retries, the
+uninstall, the `.env` names); the agents' steps, with stand-in programs; the certificate renewal, against a stand-in
+`tailscale`; and the plists with plutil on a Mac. Nothing in them loads an agent: on the Mac itself, check that the
+agents are back after a restart and a log-in, and that a phone signed in before it is still signed in
+([DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#server-restart-on-the-mac-launchagents)).
 
 ## The public site (scan.ci.computer)
 
@@ -298,9 +441,12 @@ session using [Brush](https://github.com/ArthurBrussee/brush). Full details in
 
 - **Phone gets cert warning** → no cert for the hostname the QR points at, so
   Vite serves a self-signed one: `systemctl --user start cscan-cert`, or
-  `tailscale cert <host>` from the repo root. A running cscan-web serves the
-  new cert within seconds, without a restart
-  (`tests/unit/node/wp-tailscale-cert.test.ts`).
+  `tailscale cert <host>` from the repo root. On a Mac: `launchctl kickstart
+  gui/$(id -u)/com.companionintelligence.cscan-cert`, or
+  `TAILSCALE_HOSTNAME=<host> node scripts/renew-cert.mjs` from the repo root
+  (the App Store Tailscale writes a plain `tailscale cert` into its own
+  container). A running cscan-web serves the new cert within seconds, without
+  a restart (`tests/unit/node/wp-tailscale-cert.test.ts`).
 - **cscan-web will not start, and its journal says no HTTPS certificate is fit
   to serve** → the cert expired, or its key does not match
   (`npm run device:preflight` names the file). A unit installed from #350 on
@@ -310,12 +456,17 @@ session using [Brush](https://github.com/ArthurBrussee/brush). Full details in
   timer does the same (`tests/unit/node/wp-tailscale-cert.test.ts`). An older
   unit rebuilds the app before every refused start and keeps retrying until
   the cert is renewed: re-run the installer (see **A box whose units predate
-  the certificate check**, above).
+  the certificate check**, above). On a Mac, `~/Library/Logs/cscan/web.log`
+  says so, and launchd tries cscan-web again every 30 s: `launchctl kickstart
+  gui/$(id -u)/com.companionintelligence.cscan-cert` renews the cert, and
+  `cert.log` says how that went (`tests/unit/node/wp-launchd-services.test.ts`).
 - **cscan-web's journal says the cert ends soon, or has expired** → a running
   unit says so when its cert enters its last 30 days, and again when it
   expires. `systemctl --user start cscan-cert` renews it, and the running unit
   serves the renewed cert without a restart
-  (`tests/unit/node/wp-tailscale-cert.test.ts`).
+  (`tests/unit/node/wp-tailscale-cert.test.ts`). On a Mac it says so in
+  `~/Library/Logs/cscan/web.log`, and `launchctl kickstart
+  gui/$(id -u)/com.companionintelligence.cscan-cert` renews it.
 - **`/health` shows `engineLoadState: failed`** → Ollama down or model missing:
   `journalctl -u ollama -n 50`; `ollama list`.
 - **ollama.service restart-loops with `bind: address already in use`** → a

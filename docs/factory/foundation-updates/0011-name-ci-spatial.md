@@ -6,10 +6,15 @@
 > **Dependencies:** 0009 (hard — 0009 logs the naming decision as an open question;
 > this ticket implements whichever answer that question gets, and must not start
 > until it's actually answered by an owner)
-> **Status:** ✅ Done — merged via [PR #76](https://github.com/companionintelligence/CI-Spatial/pull/76)
+> **Status:** ✅ Done — merged via [PR #76](https://github.com/companionintelligence/Companion-Scan/pull/76)
 > (commit `b398be1`, plus a manual follow-up `65cdeb1` for
 > `deploy/systemd/cscan-web.service` — see Files impacted), 2026-08-16. Naming
 > decision: **CI-Spatial**, recorded below.
+> **Since then:** GitHub has renamed the repo Companion-Scan. The docs, including the
+> prose this ticket renamed, now use Companion-Scan or Companion Scan (X-02 of the
+> 2026-12-02 iOS review). The identifiers this ticket renamed keep their values.
+> X-02 also changed `deploy/systemd/cscan-web.service` back to Companion Scan, undoing
+> `65cdeb1`, and left `video/storyboard.json`'s `name` and `title` at CI-Spatial.
 
 ## Goal
 

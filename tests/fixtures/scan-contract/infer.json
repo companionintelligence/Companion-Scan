@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "call": "POST /infer",
+  "about": "The server's vision model on one keyframe. bbox is [x1, y1, x2, y2] in fractions of the image from its top left. The server waits up to inferModelLoadWaitMs for its model and gives it inferTimeoutMs (limits.json), so a client waits at least inferClientTimeoutMinMs. A failure is { error, code }; retry says whether a later frame may succeed where this one failed.",
+  "request": {
+    "body": "form",
+    "signIn": "guarded",
+    "parts": {
+      "image": { "kind": "file", "required": true, "contentType": "image/jpeg", "fileName": "capture.jpg" },
+      "mode": { "kind": "text", "required": false, "values": ["detect", "describe"] },
+      "label": { "kind": "text", "required": false }
+    }
+  },
+  "reply": {
+    "status": [200],
+    "fields": {
+      "[]": "object",
+      "[].label": "string",
+      "[].bbox": "array",
+      "[].bbox[]": "number",
+      "[].confidence": "number",
+      "[].description": "string",
+      "[].attributes": "object?"
+    },
+    "example": [
+      {
+        "label": "sofa",
+        "bbox": [0.1, 0.2, 0.5, 0.6],
+        "confidence": 0.92,
+        "description": "grey fabric, three seats",
+        "attributes": { "name": "sofa", "colors": ["grey"], "materials": ["fabric"], "dimensions": "200 x 90 x 85 cm", "mass": "40 kg" }
+      }
+    ],
+    "errorFields": { "error": "string", "code": "string?" },
+    "errors": [
+      { "status": 400, "code": "bad-image", "retry": false },
+      { "status": 400, "code": "bad-request", "retry": false },
+      { "status": 413, "code": "too-large", "retry": false },
+      { "status": 503, "code": "model-loading", "retry": true },
+      { "status": 503, "code": "model-failed", "retry": false },
+      { "status": 504, "code": "timeout", "retry": true }
+    ]
+  }
+}

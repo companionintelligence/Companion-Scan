@@ -20,7 +20,8 @@
  *    read.
  *  - **An element that loads a URL by itself** (an `<img>` texture, a download link). It
  *    cannot send a header, so its one credential is the `token` parameter:
- *    {@link mediaUrl}.
+ *    {@link mediaUrl}. In a native shell that is a URL token for the path, never the
+ *    session itself (A-03, src/shared/url-token.ts).
  *
  * A URL never carries two `token` parameters. Hono's `query('token')` reads the first,
  * so a second one is never read.
@@ -29,7 +30,7 @@
  * gets a token. An absolute URL is someone else's, for example a splat typed into the
  * editor's External splat box, and must not be handed a credential.
  */
-import { apiUrl, shellSessionToken, withTokenParameter } from './api-base.ts'
+import { apiUrl, withTokenParameter } from './api-base.ts'
 
 /** The `token` parameter of a page's query string, or '' when the page has none. */
 export function accessTokenFrom(search: string): string {
@@ -57,13 +58,15 @@ export function addAccessToken(url: string, token: string): string {
  *
  * `/worlds/...` is the world's own route. It checks the world token and no session, so it
  * gets the access token. Any other path is behind the session guard once sign-in is on,
- * and no route there reads a world token, so a native shell's session token goes there
- * when the shell has one, and otherwise the access token. In a browser the session is a
- * cookie, so only the access token is ever added. An absolute URL is returned as it is.
+ * and no route there reads a world token, so a native shell's URL token for the path goes
+ * there when the shell has one (`signedMediaUrl` in src/shared/url-token.ts asks for it),
+ * and otherwise the access token. The session never goes in a URL (A-03). In a browser the
+ * session is a cookie, so only the access token is ever added. An absolute URL is returned
+ * as it is.
  */
-export function mediaUrl(url: string, accessToken: string, sessionToken: string | null = shellSessionToken()): string {
+export function mediaUrl(url: string, accessToken: string, urlToken: string | null = null): string {
   if (!isServerPath(url)) return url
-  const token = url.startsWith('/worlds/') ? accessToken : (sessionToken || accessToken)
+  const token = url.startsWith('/worlds/') ? accessToken : (urlToken || accessToken)
   return withTokenParameter(apiUrl(url), token)
 }
 

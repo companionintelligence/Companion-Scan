@@ -25,7 +25,12 @@
  *                                        ends in DESKTOP_RETURN_URL instead
  *   GET  /authenticate/oidc?shell=quest&challenge=…  → the same, for the Quest app (meta/). The callback
  *                                        ends in QUEST_RETURN_URL
+ *   GET  /authenticate/oidc?shell=…&challenge=…&state=…  → an app may add its own state, which the callback
+ *                                        hands back beside the code (A-11)
  *   POST /authenticate/shell/exchange  → { code, verifier } → { token, email, name }, the shell's session
+ *   POST /authenticate/url-token       → { path, use } → { token, expiresIn }: a token of a few minutes for one
+ *                                        path and one use (`get`, or `socket` for a WebSocket), for the URLs
+ *                                        that cannot carry a header. Signed in by cookie or Bearer only (A-03)
  *   GET  /authenticate/whoami          → { sub, email, name } for a valid session; also accepts the
  *                                        shell's Bearer token, or a Portal-issued Bearer JWT (JWKS-verified).
  *                                        Every branch applies PORTAL_OIDC_ALLOWED_EMAILS
@@ -44,19 +49,27 @@
  *                              endpoints are discovered from it (see discoverPortal)
  *   OIDC_CLIENT_ID             public client id (default: ci-web-xr-scan) — must be
  *                              registered in Portal's PUBLIC_CLIENTS
- *   APP_BASE_URL               this app's stable public origin (Hub-injected);
- *                              falls back to x-forwarded-proto/host, then Host
+ *   APP_BASE_URL               this app's stable public origin (Hub-injected). Unset, the origin the
+ *                              request came in on: from a trusted proxy (Vite on this machine, or one in
+ *                              HUB_TRUSTED_PROXY_CIDRS) its X-Forwarded-Proto and -Host, otherwise the
+ *                              request's own scheme and Host (server/forwarded.ts)
+ *   HUB_TRUSTED_PROXY_CIDRS    proxies besides loopback whose X-Forwarded-* headers are believed: for the
+ *                              address above, the per-address budgets and a cookie's Secure flag. A
+ *                              Companion Hub writes it (forwarded.ts says what it holds)
  *   PORTAL_OIDC_ALLOWED_EMAILS comma-separated account allowlist (empty = reject)
  *   PORTAL_OIDC_JWKS_URI       optional JWKS override (default: the discovered jwks_uri)
  *   PORTAL_OIDC_AUDIENCE       comma-separated accepted aud values (default: client id)
- *   SESSION_SECRET             HMAC key for the session cookie (default: random per
- *                              boot — restarts invalidate sessions)
+ *   SESSION_SECRET             HMAC key for the session cookie and the shells' tokens. Unset or blank,
+ *                              the key main.ts keeps in the worlds folder (session_secret.ts), so
+ *                              sessions outlast a restart; random per process if it could not keep one
  */
 import type { Context, Hono } from 'hono'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { registerDeviceSignIn } from './device_sign_in.ts'
+import { defaultForwardedView, type ForwardedView } from './forwarded.ts'
+import { configuredSessionSecret } from './session_secret.ts'
 import { readTextCapped } from './wp-a-body.ts'
-import { HitLimiter, remoteAddressOf } from './wp-a-client-logs.ts'
+import { HitLimiter } from './wp-a-client-logs.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -75,10 +88,19 @@ export interface PortalAuthConfig {
 }
 
 /**
- * The session key when SESSION_SECRET is unset: random once per process, so every config built in
+ * The session key when SESSION_SECRET is unset or blank: one per process, so every config built in
  * this process signs and checks with the same key. Drawing it per call split sign-in from the guard.
+ * Random until main.ts hands over the key it keeps in the worlds folder (setFallbackSessionSecret).
  */
-const PROCESS_SESSION_SECRET = crypto.randomUUID() + crypto.randomUUID()
+let fallbackSessionSecret = crypto.randomUUID() + crypto.randomUUID()
+
+/**
+ * Make `secret` the key of every config built from now on while SESSION_SECRET is unset or blank. main.ts
+ * calls this once at boot with the kept key (session_secret.ts), before it builds the configs its routes use.
+ */
+export function setFallbackSessionSecret(secret: string): void {
+  fallbackSessionSecret = secret
+}
 
 export function configFromEnv(env: (k: string) => string | undefined = (k) => process.env[k]): PortalAuthConfig {
   const issuerUrl = (env('OIDC_ISSUER_URL') ?? '').replace(/\/+$/, '')
@@ -93,7 +115,7 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
     jwksUri: env('PORTAL_OIDC_JWKS_URI') ?? '',
     audience: (env('PORTAL_OIDC_AUDIENCE') ?? clientId)
       .split(',').map((s) => s.trim()).filter(Boolean),
-    sessionSecret: env('SESSION_SECRET') ?? PROCESS_SESSION_SECRET,
+    sessionSecret: configuredSessionSecret(env('SESSION_SECRET')) ?? fallbackSessionSecret,
     sessionTtlSec: 7 * 24 * 60 * 60,
   }
 }
@@ -285,6 +307,15 @@ export async function signSession(claims: SessionClaims, secret: string): Promis
 }
 
 export async function verifySession(token: string, secret: string): Promise<SessionClaims | null> {
+  const claims = await signedPayload(token, await hmacKey(secret)) as SessionClaims | null
+  if (!claims) return null
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) return null
+  if (typeof claims.sub !== 'string' || typeof claims.email !== 'string') return null
+  return claims
+}
+
+/** The JSON a `payload.signature` token carries, when `key` signed it. Says nothing yet about what the claims are. */
+async function signedPayload(token: string, key: CryptoKey): Promise<Record<string, unknown> | null> {
   const dot = token.lastIndexOf('.')
   if (dot <= 0) return null
   const payload = token.slice(0, dot)
@@ -297,20 +328,124 @@ export async function verifySession(token: string, secret: string): Promise<Sess
     sig = new Uint8Array(new ArrayBuffer(raw.length))
     for (let i = 0; i < raw.length; i++) sig[i] = raw.charCodeAt(i)
   } catch { return null }
-  const valid = await crypto.subtle.verify('HMAC', await hmacKey(secret), sig, new TextEncoder().encode(payload))
+  const valid = await crypto.subtle.verify('HMAC', key, sig, new TextEncoder().encode(payload))
   if (!valid) return null
-  let claims: SessionClaims
   try {
     // The payload was signed as UTF-8 bytes; atob yields latin-1, so decode
     // through TextDecoder or any non-ASCII name comes back as mojibake.
     const raw = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
     const bytes = new Uint8Array(raw.length)
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-    claims = JSON.parse(new TextDecoder().decode(bytes)) as SessionClaims
+    const claims = JSON.parse(new TextDecoder().decode(bytes)) as unknown
+    return claims !== null && typeof claims === 'object' ? claims as Record<string, unknown> : null
   } catch { return null }
-  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) return null
-  if (typeof claims.sub !== 'string' || typeof claims.email !== 'string') return null
-  return claims
+}
+
+// ── URL tokens (A-03) ─────────────────────────────────────────────────────────
+//
+// A media element, a download link and a WebSocket cannot send a header, so the app used to put its seven-day session
+// in their URLs, where logs, history and shared links keep it. Now it puts a URL token there instead: a few minutes
+// long, for one path and one use, signed with a key derived from the session key. The session guard accepts one only
+// on the request it was made for, and nothing else accepts one at all.
+
+/** What a URL token is for: a plain GET (or HEAD), or the GET that opens a WebSocket. */
+export type UrlTokenUse = 'get' | 'socket'
+
+export interface UrlTokenClaims {
+  typ: 'url'
+  sub: string
+  email: string
+  /** The path the token covers ({@link urlTokenCovers}). */
+  path: string
+  use: UrlTokenUse
+  exp: number
+}
+
+/** How long a URL token lives, at most. Never past the session it was made from. */
+export const URL_TOKEN_TTL_SEC = 300
+/** The longest path a URL token may name. */
+const URL_TOKEN_MAX_PATH = 512
+/** What POST /authenticate/url-token reads: a path and a use, well under this. */
+const URL_TOKEN_MAX_BODY_BYTES = 4096
+
+/**
+ * The key URL tokens are signed with: an HMAC of a fixed label under the session key. It is never the session key, so
+ * a URL token never passes as a session, and a session never passes as a URL token.
+ */
+async function urlTokenKey(secret: string): Promise<CryptoKey> {
+  const derived = await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('companion-scan url token v1'))
+  return await crypto.subtle.importKey('raw', derived, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+}
+
+export async function signUrlToken(claims: UrlTokenClaims, secret: string): Promise<string> {
+  const payload = b64url(new TextEncoder().encode(JSON.stringify(claims)))
+  const sig = await crypto.subtle.sign('HMAC', await urlTokenKey(secret), new TextEncoder().encode(payload))
+  return `${payload}.${b64url(new Uint8Array(sig))}`
+}
+
+export async function verifyUrlToken(token: string, secret: string): Promise<UrlTokenClaims | null> {
+  const claims = await signedPayload(token, await urlTokenKey(secret))
+  if (!claims || claims['typ'] !== 'url') return null
+  if (typeof claims['exp'] !== 'number' || claims['exp'] * 1000 < Date.now()) return null
+  if (typeof claims['sub'] !== 'string' || typeof claims['email'] !== 'string') return null
+  if (typeof claims['path'] !== 'string' || urlTokenPath(claims['path']) === null) return null
+  if (claims['use'] !== 'get' && claims['use'] !== 'socket') return null
+  return claims as unknown as UrlTokenClaims
+}
+
+/**
+ * `path` when a URL token may name it, else null. It is a server path as a URL carries it: percent-encoded, already
+ * normalised (no `.` or `..` segment, nothing the URL parser would change), with no query, fragment, backslash or
+ * control character, and at most URL_TOKEN_MAX_PATH long. `/` alone would cover every route, and the sign-in routes
+ * never take one, so neither is accepted.
+ */
+export function urlTokenPath(path: unknown): string | null {
+  if (typeof path !== 'string' || path.length < 2 || path.length > URL_TOKEN_MAX_PATH) return null
+  if (!path.startsWith('/') || path.startsWith('//')) return null
+  if (/[\x00-\x20\x7f?#\\]/.test(path)) return null
+  let normalised: string
+  try {
+    normalised = new URL(path, 'http://path.invalid').pathname
+  } catch {
+    return null
+  }
+  if (normalised !== path || path.startsWith('/authenticate')) return null
+  return path
+}
+
+/**
+ * Whether a URL token for `scope` covers a request for `pathname` (the request's own pathname, percent-encoded as it
+ * came). It covers the path itself and the paths below it. A scope that ends in `.` covers every name that starts with
+ * it, so one token opens the files of one scan (`/scans/<name>.` covers `<name>.las`, `<name>.dxf`, `<name>.json`), and
+ * one that ends in `/` covers everything below that folder.
+ */
+export function urlTokenCovers(scope: string, pathname: string): boolean {
+  if (pathname === scope) return true
+  if (!pathname.startsWith(scope)) return false
+  return scope.endsWith('/') || scope.endsWith('.') || pathname.charAt(scope.length) === '/'
+}
+
+/** What a request is, as a URL token's use: the GET that opens a WebSocket, a plain GET or HEAD, or neither. */
+function requestUse(c: Context): UrlTokenUse | null {
+  const upgrade = (c.req.header('upgrade') ?? '').toLowerCase() === 'websocket'
+  if (c.req.method === 'GET' && upgrade) return 'socket'
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') && !upgrade) return 'get'
+  return null
+}
+
+/** The account a URL token speaks for, when it was made for this request and its account is still allowlisted. */
+async function urlTokenClaimsFor(c: Context, token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+  const claims = await verifyUrlToken(token, cfg.sessionSecret)
+  if (!claims || !isAllowedEmail(cfg, claims.email)) return null
+  if (requestUse(c) !== claims.use) return null
+  let pathname: string
+  try {
+    pathname = new URL(c.req.url).pathname
+  } catch {
+    return null
+  }
+  if (!urlTokenCovers(claims.path, pathname)) return null
+  return { sub: claims.sub, email: claims.email, exp: claims.exp }
 }
 
 /**
@@ -324,8 +459,8 @@ export function isAllowedEmail(cfg: PortalAuthConfig, email: string | undefined 
 
 /**
  * The claims of one token when it is a valid session of an allowlisted account, else null. The one test every reader of
- * a session applies: the guard below, whoami, and main.ts's world routes, which are asked a session as Bearer or
- * `?token=` by a signed-in shell and must not read it as a bad world token (F-05).
+ * a session applies: the guard below, whoami, and main.ts's world routes, which are sent a session as Bearer by a
+ * signed-in shell and must not read it as a bad world token (F-05).
  */
 export async function sessionClaimsFor(token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const claims = await verifySession(token, cfg.sessionSecret)
@@ -333,23 +468,32 @@ export async function sessionClaimsFor(token: string, cfg: PortalAuthConfig): Pr
 }
 
 /**
- * Who is calling, as a Companion Account session: the session cookie in a browser, the shell's
- * Bearer token in the app, or the same token as a `token` query parameter, for media and
- * WebSocket URLs that cannot carry a header. Only an allowlisted email counts.
+ * The Companion Account session a request carries in a header: the session cookie in a browser, or the shell's Bearer
+ * token in the app. Never one in the URL. Only an allowlisted email counts.
  */
-export async function scanSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+async function headerSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const candidates: string[] = []
   const sess = cookie(c, SESSION_COOKIE)
   if (sess) candidates.push(sess)
   const auth = c.req.header('authorization')
   if (auth?.startsWith('Bearer ')) candidates.push(auth.slice(7))
-  const queryToken = c.req.query('token')
-  if (queryToken) candidates.push(queryToken)
   for (const token of candidates) {
     const claims = await sessionClaimsFor(token, cfg)
     if (claims) return claims
   }
   return null
+}
+
+/**
+ * Who is calling, as a Companion Account: a session in a header ({@link headerSessionFor}), or a URL token in the `token`
+ * query parameter, for the media and WebSocket URLs that cannot carry a header. A URL token counts only on the path and
+ * for the use it was made for. A session in the query counts for nothing (A-03). Only an allowlisted email counts.
+ */
+export async function scanSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+  const session = await headerSessionFor(c, cfg)
+  if (session) return session
+  const queryToken = c.req.query('token')
+  return queryToken ? await urlTokenClaimsFor(c, queryToken, cfg) : null
 }
 
 /**
@@ -429,6 +573,12 @@ export interface PortalAuthDeps {
   fetch?: typeof fetch
   /** The clock for code sign-ins (device_sign_in.ts): their five minutes and the poll interval. Tests pass their own. */
   now?: () => number
+  /**
+   * Reads who the client is behind a proxy (forwarded.ts): its address, whether it came over HTTPS, and the origin it
+   * opened. main.ts passes the proxies HUB_TRUSTED_PROXY_CIDRS names and the host names the API answers to. Left out,
+   * loopback is trusted and a forwarded host must be one every install answers to.
+   */
+  forwarded?: ForwardedView
 }
 
 const STATE_COOKIE = 'oidc_state'
@@ -463,6 +613,12 @@ export const QUEST_RETURN_URL = 'com.companionintelligence.scan.quest://auth'
  * sets none and is unchanged.
  */
 const SHELL_APP_COOKIE = 'oidc_shell_app'
+/**
+ * The app's own `state`, when it sent one beside its challenge. The callback hands it back with the code, so the
+ * app can tell the return of the sign-in it started from a link to its URL scheme, which any web page can open
+ * (A-11). An app that sends none (the Quest app) gets its return without one, as before.
+ */
+const SHELL_STATE_COOKIE = 'oidc_shell_state'
 
 /**
  * The app a shell sign-in returns to: `shell=1` is the phone app (the value it has always sent),
@@ -480,8 +636,8 @@ const SHELL_CODE_TTL_MS = 60_000
 /**
  * What POST /authenticate/shell/exchange accepts. The route is open before sign-in, so a stranger can
  * call it. A real body is a code and a verifier, about 110 bytes, and a sign-in makes one request.
- * The budget is per connection address, as for POST /client-logs, and is never charged to a request
- * that names a live code: see the handler.
+ * The budget is per client address (forwarded.ts), and is never charged to a request that names a
+ * live code: see the handler.
  */
 const SHELL_EXCHANGE_MAX_BODY_BYTES = 4096
 const SHELL_EXCHANGE_MAX_PER_WINDOW = 60
@@ -508,8 +664,12 @@ function cookie(c: Context, name: string): string | null {
   return null
 }
 
-function setCookie(c: Context, name: string, value: string, maxAgeSec: number, path = '/') {
-  const secure = new URL(c.req.url).protocol === 'https:' || c.req.header('x-forwarded-proto') === 'https'
+/**
+ * Sets a cookie, Secure when `secure` says the browser's connection is HTTPS. The caller decides from the request as
+ * forwarded.ts reads it, never from an X-Forwarded-Proto a client could send straight to this port: a cookie a browser
+ * gets over HTTPS must not then go out over plain HTTP, and a Secure cookie sent to a plain-HTTP page is dropped.
+ */
+function setCookie(c: Context, name: string, value: string, maxAgeSec: number, secure: boolean, path = '/') {
   c.header('Set-Cookie',
     `${name}=${encodeURIComponent(value)}; Path=${path}; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`,
     { append: true })
@@ -519,12 +679,14 @@ function clearCookie(c: Context, name: string, path = '/') {
   c.header('Set-Cookie', `${name}=; Path=${path}; Max-Age=0; HttpOnly; SameSite=Lax`, { append: true })
 }
 
-/** Resolve this app's externally-reachable origin for redirect_uri construction. */
-export function resolveBaseUrl(c: Context, cfg: PortalAuthConfig): string {
+/**
+ * This app's origin as the person reached it, for the redirect_uri and the device sign-in address: APP_BASE_URL when it
+ * is set; otherwise the origin the request came in on (forwarded.ts), which through Vite on this machine is the HTTPS
+ * page the person opened, and for a request that reached this port from another machine, its own scheme and Host.
+ */
+export function resolveBaseUrl(c: Context, cfg: PortalAuthConfig, forwarded: ForwardedView): string {
   if (cfg.publicBaseUrl) return cfg.publicBaseUrl
-  const proto = c.req.header('x-forwarded-proto') ?? new URL(c.req.url).protocol.replace(':', '')
-  const host = c.req.header('x-forwarded-host') ?? c.req.header('host') ?? new URL(c.req.url).host
-  return `${proto}://${host}`
+  return forwarded.read(c).origin
 }
 
 /** True only when the master switch is on AND an issuer is set. This is what GET /authenticate/status reports. */
@@ -557,6 +719,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   }
   console.log(`[portal-auth] Companion Account sign-in enabled (issuer ${cfg.issuerUrl}, client ${cfg.clientId})`)
   const portalFetch = deps.fetch ?? fetch
+  const forwarded = deps.forwarded ?? defaultForwardedView()
   const metadata = createMetadataCache(cfg.issuerUrl, portalFetch)
   // Read at boot, so the setup log says what CI-Portal offered before anyone signs in.
   void metadata()
@@ -581,7 +744,8 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // same signed session a shell exchange hands out. The approval page reads the session cookie only, never a Bearer
   // header or `?token=`, so a link cannot carry someone's session into it.
   registerDeviceSignIn(app, {
-    baseUrl: (c) => resolveBaseUrl(c, cfg),
+    baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
+    clientAddress: (c) => forwarded.clientAddress(c),
     webSession: async (c) => {
       const token = cookie(c, SESSION_COOKIE)
       return token ? await sessionClaimsFor(token, cfg) : null
@@ -600,21 +764,28 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const shell = shellReturn !== null
     const shellChallenge = c.req.query('challenge') ?? ''
     if (shell && !PKCE_SHAPE.test(shellChallenge)) return c.text('Shell sign-in needs a PKCE challenge', 400)
-    if (shell) setCookie(c, SHELL_CHALLENGE_COOKIE, shellChallenge, HANDSHAKE_TTL_SEC, '/authenticate')
+    // The app's state is optional, and has the verifier's shape when it is sent: 32 random bytes, base64url.
+    const shellState = c.req.query('state') ?? ''
+    if (shell && shellState !== '' && !PKCE_SHAPE.test(shellState)) return c.text('Shell sign-in state is malformed', 400)
+    // The handshake cookies are set on the page the browser is on, so they are Secure when its connection is HTTPS.
+    const secure = forwarded.isHttps(c)
+    if (shell) setCookie(c, SHELL_CHALLENGE_COOKIE, shellChallenge, HANDSHAKE_TTL_SEC, secure, '/authenticate')
     else clearCookie(c, SHELL_CHALLENGE_COOKIE, '/authenticate')
+    if (shell && shellState !== '') setCookie(c, SHELL_STATE_COOKIE, shellState, HANDSHAKE_TTL_SEC, secure, '/authenticate')
+    else clearCookie(c, SHELL_STATE_COOKIE, '/authenticate')
     // Which app gets the code back. The desktop and Quest apps are marked with their `shell` value; the phone app's
     // sign-in sets nothing and is unchanged.
     if (shellReturn === DESKTOP_RETURN_URL || shellReturn === QUEST_RETURN_URL) {
-      setCookie(c, SHELL_APP_COOKIE, c.req.query('shell') ?? '', HANDSHAKE_TTL_SEC, '/authenticate')
+      setCookie(c, SHELL_APP_COOKIE, c.req.query('shell') ?? '', HANDSHAKE_TTL_SEC, secure, '/authenticate')
     } else clearCookie(c, SHELL_APP_COOKIE, '/authenticate')
     const { verifier, challenge } = await createPkcePair()
     const state = createStateNonce()
-    setCookie(c, STATE_COOKIE, state, HANDSHAKE_TTL_SEC, '/authenticate')
-    setCookie(c, PKCE_COOKIE, verifier, HANDSHAKE_TTL_SEC, '/authenticate')
+    setCookie(c, STATE_COOKIE, state, HANDSHAKE_TTL_SEC, secure, '/authenticate')
+    setCookie(c, PKCE_COOKIE, verifier, HANDSHAKE_TTL_SEC, secure, '/authenticate')
     const wanted = safeRelativePath(c.req.query('redirect'))
-    if (wanted) setCookie(c, REDIRECT_COOKIE, wanted, HANDSHAKE_TTL_SEC, '/authenticate')
+    if (wanted) setCookie(c, REDIRECT_COOKIE, wanted, HANDSHAKE_TTL_SEC, secure, '/authenticate')
 
-    const redirectUri = `${resolveBaseUrl(c, cfg)}/authenticate/oidc/callback`
+    const redirectUri = `${resolveBaseUrl(c, cfg, forwarded)}/authenticate/oidc/callback`
     const url = new URL((await metadata()).authorizationEndpoint)
     url.searchParams.set('client_id', cfg.clientId)
     url.searchParams.set('redirect_uri', redirectUri)
@@ -641,7 +812,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     }
     if (!verifier) return c.text('Sign-in session expired — please try again', 400)
 
-    const redirectUri = `${resolveBaseUrl(c, cfg)}/authenticate/oidc/callback`
+    const redirectUri = `${resolveBaseUrl(c, cfg, forwarded)}/authenticate/oidc/callback`
     let tokenResp: Response
     try {
       tokenResp = await portalFetch((await metadata()).tokenEndpoint, {
@@ -705,8 +876,10 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const shellChallenge = cookie(c, SHELL_CHALLENGE_COOKIE)
     // The marked app's fixed URL; no mark (or a mark that names no app) is the phone app, as before.
     const appReturn = shellReturnFor(cookie(c, SHELL_APP_COOKIE)) ?? SHELL_RETURN_URL
+    const shellState = cookie(c, SHELL_STATE_COOKIE)
     clearCookie(c, SHELL_CHALLENGE_COOKIE, '/authenticate')
     clearCookie(c, SHELL_APP_COOKIE, '/authenticate')
+    clearCookie(c, SHELL_STATE_COOKIE, '/authenticate')
     if (shellChallenge && PKCE_SHAPE.test(shellChallenge)) {
       // The shell's origin never receives the session cookie, which belongs to this server's origin.
       // It gets a one-time code instead, and trades it, with its own verifier, for the session token.
@@ -716,10 +889,16 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       clearCookie(c, REDIRECT_COOKIE, '/authenticate')
       const app = appReturn === DESKTOP_RETURN_URL ? 'desktop app' : appReturn === QUEST_RETURN_URL ? 'Quest app' : 'shell'
       console.log(`[portal-auth] ${profile.email} signed in via Companion Account (${app})`)
-      return c.redirect(`${appReturn}?code=${shellCode}`, 302)
+      // The app's state goes back beside the code. Both are base64url, so neither needs escaping.
+      const back = shellState && PKCE_SHAPE.test(shellState) ? `&state=${shellState}` : ''
+      return c.redirect(`${appReturn}?code=${shellCode}${back}`, 302)
     }
 
-    setCookie(c, SESSION_COOKIE, await signSession(claims, cfg.sessionSecret), cfg.sessionTtlSec)
+    // The Portal sends the browser back to redirect_uri and nowhere else, so this request is on that address: when it is
+    // https (APP_BASE_URL is, on a Hub), the browser's connection is too, even when the proxy in front is not one this
+    // server trusts to say so.
+    const secure = forwarded.isHttps(c) || redirectUri.startsWith('https:')
+    setCookie(c, SESSION_COOKIE, await signSession(claims, cfg.sessionSecret), cfg.sessionTtlSec, secure)
     console.log(`[portal-auth] ${profile.email} signed in via Companion Account`)
 
     const wanted = safeRelativePath(cookie(c, REDIRECT_COOKIE))
@@ -731,14 +910,15 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // Open before sign-in, so it is bounded in two ways.
   //  - Memory: the body is counted as it arrives and cut off at the cap, never buffered whole. That comes
   //    first and is the same for every caller, because the body has to be read to see which code it names.
-  //  - Junk: a budget per connection address (HitLimiter, as for POST /client-logs) answers 429. It is
+  //  - Junk: a budget per client address (HitLimiter, as for POST /client-logs) answers 429. It is
   //    charged to every request except one that names a live code, because that request is the sign-in.
-  //    The address is the connection's own, never X-Forwarded-For, which the client sets. Behind a reverse
-  //    proxy (`vite preview` on a phone install, see PROXIED_ROUTES in vite.config.ts, or whatever serves
-  //    a Hub app at its public APP_BASE_URL) that is the proxy's address for every caller, so the budget
-  //    is one bucket for all of them, and a stranger who spends it with 60 junk requests a minute must
-  //    not be able to turn real sign-ins away. A stranger cannot name a live code (32 random bytes), so
-  //    the exemption is no lever for them.
+  //    The address is the connection's own, or behind a proxy this server trusts (Vite on this machine,
+  //    a Hub's Traefik) the client's, from the X-Forwarded-For that proxy wrote (forwarded.ts); never an
+  //    X-Forwarded-For a client sent straight to this port. Behind a proxy it does not trust (a Hub's
+  //    Private VPN, a proxy of your own not listed in HUB_TRUSTED_PROXY_CIDRS) the address is the proxy's
+  //    for every caller, so the budget is one bucket for all of them, and a stranger who spends it with 60
+  //    junk requests a minute must not be able to turn real sign-ins away. A stranger cannot name a live
+  //    code (32 random bytes), so the exemption is no lever for them.
   const shellExchangeLimiter = new HitLimiter(SHELL_EXCHANGE_MAX_PER_WINDOW, SHELL_EXCHANGE_WINDOW_MS)
   app.post('/authenticate/shell/exchange', async (c) => {
     // Refused before it is read when it declares more than the cap, and cut off at the cap when it declares
@@ -754,7 +934,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     // Swept first, so a code past its minute is dead for the budget as well as for the exchange below.
     // Nothing awaits between here and the delete below, so a code that is live for the budget is the one taken.
     sweepShellCodes()
-    if (!shellCodes.has(code) && !shellExchangeLimiter.allow(remoteAddressOf(c.env), Date.now())) {
+    if (!shellCodes.has(code) && !shellExchangeLimiter.allow(forwarded.clientAddress(c), Date.now())) {
       c.header('Retry-After', String(SHELL_EXCHANGE_WINDOW_MS / 1000))
       return c.json({ error: 'Too many sign-in attempts. Wait a minute and start again.' }, 429)
     }
@@ -818,6 +998,27 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       } catch { /* fall through to 401 */ }
     }
     return c.json({ error: 'Not signed in' }, 401)
+  })
+
+  // 4. URL tokens (A-03): for the URLs that cannot carry a header. Made only for a session in a header, never for a URL
+  // token, so one cannot be stretched into another, and never past the session's own end.
+  app.post('/authenticate/url-token', async (c) => {
+    const session = await headerSessionFor(c, cfg)
+    if (!session) return c.json({ error: 'Not signed in' }, 401)
+    const raw = await readTextCapped(c.req.raw, URL_TOKEN_MAX_BODY_BYTES).catch(() => '')
+    if (raw === null) return c.json({ error: 'Request too large.' }, 413)
+    let body: { path?: unknown; use?: unknown } | null = null
+    try {
+      body = JSON.parse(raw)
+    } catch { /* not JSON: refused below */ }
+    const path = urlTokenPath(body?.path)
+    const use = body?.use === 'get' || body?.use === 'socket' ? body.use : null
+    if (!path || !use) return c.json({ error: 'A URL token names one server path and its use, get or socket.' }, 400)
+    const now = Math.floor(Date.now() / 1000)
+    const exp = Math.min(now + URL_TOKEN_TTL_SEC, session.exp)
+    const token = await signUrlToken({ typ: 'url', sub: session.sub, email: session.email, path, use, exp }, cfg.sessionSecret)
+    c.header('Cache-Control', 'no-store')
+    return c.json({ token, expiresIn: exp - now })
   })
 
   app.post('/authenticate/logout', (c) => {

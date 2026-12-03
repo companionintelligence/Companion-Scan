@@ -78,6 +78,7 @@ import {
 import { checkPlacementMatrix } from '../../src/world/scan-placement.ts'
 import { cameraCentres, colmapNotFoundSkip, colmapStepBudgetMs, locateColmapBin, resolveParams, resolveQualityThresholds, frameFingerprint } from '../colmap/colmap_poses.ts'
 import { locationOf, readFrameSize } from '../colmap/colmap_joint.ts'
+import { colmapOptionsFor, colmapOptionsProblem, type HelpReader, spellParams, STAGE_COMMANDS } from '../colmap/colmap_options.ts'
 import { type JointFrame, planSessionFrames, deriveSessionCameraPrior } from '../colmap/colmap_sessions.ts'
 import {
   buildReferenceModel,
@@ -261,6 +262,8 @@ export interface SfmHost {
   colmapBin?: string
   /** Replaces the COLMAP subprocess, for a test. */
   _spawn?: ColmapSpawn
+  /** Replaces the help COLMAP prints, for a test (colmap_options.ts). A replaced `_spawn` without it is taken to be a COLMAP 3.13. */
+  _colmapHelp?: HelpReader
   /** The clock, in milliseconds. */
   now?: () => number
   /** The wall-clock limit of a run. Defaults to `PLACE_REGISTER_SFM_TIMEOUT_MS`, then {@link SFM_WALL_CLOCK_MS}. */
@@ -649,6 +652,12 @@ async function run(host: SfmHost, request: SfmRequest, ctx: RunContext): Promise
     // which every member of it can read.
     return skip('colmap-missing', scrubPaths(`${hint.skippedReason}. ${hint.remediation}`, [colmapBin, workRoot, host.sessionsDir]))
   }
+  // A COLMAP that lacks an option the steps pass has nothing photo matching can use either: the detail says which option.
+  const colmapOptions = await colmapOptionsFor(located.bin, host)
+  const unusable = colmapOptionsProblem(colmapOptions, STAGE_COMMANDS['place-register'])
+  if (unusable) {
+    return skip('colmap-missing', scrubPaths(`${unusable.skippedReason}. ${unusable.remediation}`, [colmapBin, located.bin, workRoot, host.sessionsDir]))
+  }
 
   // The work directory must be somewhere nothing else lives: never a session directory or inside one.
   const workLocation = await locationOf(workRoot)
@@ -658,7 +667,7 @@ async function run(host: SfmHost, request: SfmRequest, ctx: RunContext): Promise
   }
 
   const clock = startWallClock(wallClockMs, now)
-  const params = resolveParams({ sessionDir: host.sessionsDir, colmapBin: located.bin })
+  const params = spellParams(resolveParams({ sessionDir: host.sessionsDir, colmapBin: located.bin }), colmapOptions.spelling)
   const imageRoot = await fs.realpath(host.sessionsDir)
   const colmap: ColmapContext = { bin: located.bin, imageRoot, params, spawn: deadlineSpawn(clock, colmapStepBudgetMs(), host._spawn), logs: [] }
   const thresholds = resolveQualityThresholds()

@@ -18,7 +18,7 @@ reference project calls, so frames stay on the tailnet instead of going to a clo
 
 The request, and the first three fields of the reply, are what the ZeroShot detector in the Unity
 avatar prototype sends and reads: Assets/Scripts/ZeroShot/ZeroShotDetector.cs on the pr/scaffold2
-branch of companionintelligence/CI-Spatial-Agent-Unity. Point its ZeroShotBackendConfig's
+branch of companionintelligence/companion-agent-unity. Point its ZeroShotBackendConfig's
 endpointUrl here. With GDINO_TOKEN set, also turn on its useBearerAuth and put the token in
 apiKey. The prototype's own development server can forward to this one too
 (ZERO_SHOT_BACKEND=forward with GROUNDING_DINO_URL), but it sends no token, so only while
@@ -41,6 +41,9 @@ Configuration comes from the environment. The command-line flags override it:
                         files `tailscale cert` writes. They are read again when they change, so a
                         renewed certificate needs no restart.
   GDINO_MAX_BODY_BYTES  The largest request accepted. The default is 16 MiB.
+  PYTORCH_ENABLE_MPS_FALLBACK
+                        Set to 1 before torch loads unless already set, so on a Mac an op the MPS
+                        backend lacks runs on the CPU instead of failing.
 
 The service is deployed the way the other workers are: copy this file and _torch_device.py into
 one folder, and run it with an interpreter that has torch, transformers and Pillow, such as
@@ -275,6 +278,11 @@ class GroundingDinoDetector:
     """Grounding DINO through transformers, on the device _torch_device.py picks."""
 
     def __init__(self, model_id: str, requested_device: str | None) -> None:
+        # Ops Apple's MPS backend does not have run on the CPU instead of failing the load or a
+        # detection, as in the panoptic and LingBot-Map workers. torch reads this as it loads, so it is
+        # set before the import below; an operator's own setting wins, and it does nothing on CUDA,
+        # ROCm, XPU or CPU.
+        os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         # Imported here, so the HTTP layer and its tests need neither torch nor transformers.
         import torch
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor

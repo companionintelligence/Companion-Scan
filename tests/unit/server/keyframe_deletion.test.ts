@@ -5,7 +5,9 @@
  * their poses and every file a job wrote beside them. These tests hold the rules that fix it: which sessions a
  * scan owns (its sidecar's, and every session finalized against it), that a session another scan still names
  * is kept, that only a real directory directly under the sessions folder is ever removed, that a failure
- * reports itself and leaves the scan's link readable, and that doing it twice is a success.
+ * reports itself and leaves the scan's link readable, and that doing it twice is a success. And that a job reading a
+ * session's frames does not keep them (C-01): it is asked to stop, and the frames go once it has ended, or the deletion is
+ * kept for later (202) with the session held as being deleted until it has run.
  *
  * tests/unit/server/keyframe_routes.test.ts runs the same rules through the real server's routes.
  */
@@ -16,13 +18,22 @@ import {
   deleteAllSessions,
   deleteScanSessions,
   deleteSessionDirectories,
+  deleteSessionWithScans,
   deleteStreamedSession,
   directoryBytes,
   planScanSessionDeletion,
   removeSessionDirectory,
+  releaseSessionDeletion,
+  PART_WRITE_QUIET_MS,
+  scansMadeFromSession,
+  scanSessionsToDelete,
+  type SessionDeleteReply,
+  type SessionDeletionJobs,
   sessionIdsLinkedToScan,
   UNPUBLISHED_UPLOAD_MAX_AGE_MS,
 } from '../../../server/session_deletion.ts'
+import { deleteScan, type ScanDeletionDeps } from '../../../server/scan_deletion.ts'
+import { jobIsForSessionBeingDeleted, sessionIsBeingDeleted } from '../../../server/scan_job_guard.ts'
 import { queueKeyframeWrite } from '../../../server/wp-a-keyframes.ts'
 import {
   caseFolderParents,
@@ -409,6 +420,100 @@ test('deleting one session refuses a bad id, and the session an upload is made f
   })
 })
 
+/** The jobs side of a session deletion, as main.ts gives it, over a list of running job ids the test controls. */
+function jobsOver(running: { ids: string[] }, overrides: Partial<SessionDeletionJobs> = {}): SessionDeletionJobs & { asked: string[][]; kept: Array<readonly string[]> } {
+  const asked: string[][] = []
+  const kept: Array<readonly string[]> = []
+  return {
+    asked,
+    kept,
+    claimJobs: async () => running.ids.map((jobId) => ({ jobId, type: 'splat-train' })),
+    stopJobs: async (jobIds) => {
+      asked.push([...jobIds])
+      running.ids = []
+    },
+    finishLater: async (_sessionId, after) => {
+      kept.push(after)
+    },
+    ...overrides,
+  }
+}
+
+test('a job reading a session\'s frames is asked to stop, and the frames go once it has ended: never a 409', async () => {
+  await withTree(async ({ sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'a.glb' })
+    const jobs = jobsOver({ ids: ['job-1'] })
+    const reply = await deleteStreamedSession(sessions, S1, { jobs })
+    assertEquals(reply.status, 200)
+    assertEquals(jobs.asked, [['job-1']])
+    assertEquals(jobs.kept, [])
+    assertFalse(await exists(`${sessions}/${S1}`))
+    assertFalse(sessionIsBeingDeleted(S1), 'nothing is held after a deletion that finished')
+  })
+})
+
+test('a job that has not stopped within the wait keeps the frames\' deletion for later: 202, nothing removed, the session held until it has run', async () => {
+  await withTree(async ({ sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'a.glb' })
+    const jobs = jobsOver({ ids: ['job-1'] }, { stopJobs: () => new Promise<void>(() => {}), stopWaitMs: 10 })
+    const reply = await deleteStreamedSession(sessions, S1, { jobs })
+    try {
+      assertEquals(reply.status, 202)
+      assertEquals(reply.body['pending'], true)
+      assertEquals(reply.body['running'], [{ jobId: 'job-1', type: 'splat-train' }])
+      assertEquals(jobs.kept, [['job-1']])
+      assert(await exists(`${sessions}/${S1}/kf-00000.jpg`), 'the frames wait for the job, not removed under it')
+      assert(sessionIsBeingDeleted(S1), 'held: not served, and no frame is taken into it')
+      const rows = { scans: [{ filename: 'a.glb', scanId: 'scan-a', sessionId: S1 }] } as never
+      assert(jobIsForSessionBeingDeleted(rows, { type: 'colmap-poses', scanId: 'scan-a' }), 'and no job that would read the frames starts')
+      assertEquals((await deleteStreamedSession(sessions, S1, { jobs })).status, 202, 'asked again while it waits')
+    } finally {
+      releaseSessionDeletion(S1)
+    }
+    assertFalse(sessionIsBeingDeleted(S1), 'one release, however often it was asked')
+  })
+})
+
+test('a session that is not there stops no job: it is a 404, as before', async () => {
+  await withTree(async ({ sessions }) => {
+    const jobs = jobsOver({ ids: ['job-1'] })
+    assertEquals((await deleteStreamedSession(sessions, S1, { jobs })).status, 404)
+    assertEquals(jobs.asked, [], 'no job was asked to stop for frames that are not here')
+  })
+})
+
+test('a session deletion whose jobs cannot be looked at is a 500 that removes nothing and holds nothing', async () => {
+  await withTree(async ({ root, sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'a.glb' })
+    const saved = console.error
+    const logged: string[] = []
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(' '))
+    try {
+      const reply = await deleteStreamedSession(sessions, S1, {
+        jobs: jobsOver({ ids: [] }, { claimJobs: () => Promise.reject(Object.assign(new Error(`read '${root}/worlds'`), { code: 'EACCES' })) }),
+      })
+      assertEquals(reply.status, 500)
+      assertFalse(JSON.stringify(reply.body).includes(root))
+    } finally {
+      console.error = saved
+    }
+    assertEquals(logged, ['[session delete] stopped on an error (EACCES)'])
+    assert(await exists(`${sessions}/${S1}`))
+    assertFalse(sessionIsBeingDeleted(S1))
+  })
+})
+
+test('the sessions a scan\'s deletion would take are the ones only it names, and naming them removes nothing', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'a.glb' })
+    await makeSession(sessions, S2, { glbFilename: 'b.glb' })
+    await makeScan(scans, 'a.glb', { sessionId: S2 })
+    await makeScan(scans, 'b.glb')
+    assertEquals(await scanSessionsToDelete({ scansDir: scans, sessionsDir: sessions, filename: 'a.glb' }), [S1], 'S2 is b.glb\'s too')
+    assert(await exists(`${sessions}/${S1}`))
+  })
+})
+
 // ── The copies of a session's frames in PhysAg3D case folders ──────────────────
 
 /** A thing-interactive-asset case in `parent`, as the job leaves it: the folder with its copy of a frame, the record and the landed files. */
@@ -619,5 +724,179 @@ test('a following session another scan still names is kept for it, and a follow 
     assertEquals(result.plan.retained, [{ sessionId: S1, usedBy: ['b.glb'] }])
     // The scan listing resolves a scan through glbFilename alone: a follower must not become any scan's session record there.
     assertEquals((await loadSessionIndex(sessions)).byGlb.has('a.glb'), false)
+  })
+})
+
+// ── DELETE /sessions/:id?withScans=1: the frames and the scans made from them ──
+
+test('the scans made from a session are the ones whose sidecar names it and the one its record names, not one it follows', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: 'finalized.glb' })
+    await makeSession(sessions, S2, { followsGlbFilename: 'a.glb' })
+    await makeScan(scans, 'a.glb', { sessionId: S1 })
+    await makeScan(scans, 'b.glb', { sessionId: S2 })
+    await makeScan(scans, 'c.glb', {})
+    // What the optimizer and LingBot-Map write beside a scan are not scans, whatever their sidecar says.
+    await makeScan(scans, 'a.opt.glb', { sessionId: S1 })
+    assertEquals(await scansMadeFromSession(scans, sessions, S1), { filenames: ['a.glb', 'finalized.glb'], arriving: false })
+    assertEquals(await scansMadeFromSession(scans, sessions, S2), { filenames: ['b.glb'], arriving: false }, 'a.glb, which S2 follows, was made from S1')
+    assertEquals(await scansMadeFromSession(scans, sessions, S3), { filenames: [], arriving: false }, 'a session that is gone still finds none')
+    assertEquals(await scansMadeFromSession(scans, sessions, '../x'), { filenames: [], arriving: false })
+  })
+})
+
+test('a session an upload is made from finds no scan: its deletion is refused, and the scan is deleted by its own name', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { source: 'video-ingest', glbFilename: `${S1}.glb` })
+    await makeScan(scans, `${S1}.glb`, { sessionId: S1 })
+    assertEquals(await scansMadeFromSession(scans, sessions, S1), { filenames: [], arriving: false })
+  })
+})
+
+test('a scan still being written may be one made from the session: one whose sidecar names it, or that has none yet, and not one cut off long ago', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1)
+    const now = Date.now()
+    await fs.writeFile(`${scans}/200_other.glb.part`, new Uint8Array(8))
+    await fs.writeFile(`${scans}/200_other.json`, JSON.stringify({ sessionId: S2 }))
+    assertEquals((await scansMadeFromSession(scans, sessions, S1, now)).arriving, false, 'another session\'s scan')
+
+    await fs.writeFile(`${scans}/300_mine.glb.part`, new Uint8Array(8))
+    await fs.writeFile(`${scans}/300_mine.json`, JSON.stringify({ sessionId: S1 }))
+    assertEquals((await scansMadeFromSession(scans, sessions, S1, now)).arriving, true, 'its sidecar names the session')
+    await fs.rm(`${scans}/300_mine.glb.part`)
+    await fs.rm(`${scans}/300_mine.json`)
+
+    await fs.writeFile(`${scans}/400_bytes.glb.part`, new Uint8Array(8))
+    assertEquals((await scansMadeFromSession(scans, sessions, S1, now)).arriving, true, 'its bytes are still being written: it may be')
+    const old = new Date(now - PART_WRITE_QUIET_MS - 1000)
+    await fs.utimes(`${scans}/400_bytes.glb.part`, old, old)
+    assertEquals((await scansMadeFromSession(scans, sessions, S1, now)).arriving, false, 'one untouched for longer was cut off')
+  })
+})
+
+/** A scan's deletion over a tree with no worlds and no jobs: server/scan_deletion.ts's own, as the route runs it. */
+function scanDeletion(scans: string, sessions: string): ScanDeletionDeps {
+  return {
+    scansDir: scans,
+    sessionsDir: sessions,
+    splatSuffixes: [],
+    claimJobs: async () => ({ running: [], senseNovaJobIds: [] }),
+    stopJobs: async () => undefined,
+    finishLater: async () => undefined,
+    dropWorldExports: async () => 0,
+    removeFromWorlds: async () => 0,
+  }
+}
+
+test('a withdrawal with its scans takes the frames and a scan whose upload reply never came back, and is a 404 the second time', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1)
+    // The upload was stored and its reply lost: the phone never learnt the name, and the session was never finalized against it.
+    await makeScan(scans, '1764670530000_ios-scan.glb', { sessionId: S1, pointCount: 10 })
+    await makeScan(scans, '1764670531000_another.glb', { sessionId: S2 })
+    const withScans = () => deleteSessionWithScans(S1, {
+      scansDir: scans,
+      sessionsDir: sessions,
+      deleteSession: () => deleteStreamedSession(sessions, S1),
+      deleteScan: (filename) => deleteScan(filename, scanDeletion(scans, sessions)),
+    })
+    const first = await withScans()
+    assertEquals(first.status, 200)
+    assertEquals(first.body['scans'], [{ filename: '1764670530000_ios-scan.glb', status: 200 }])
+    for (const gone of [`${sessions}/${S1}`, `${scans}/1764670530000_ios-scan.glb`, `${scans}/1764670530000_ios-scan.json`]) {
+      assertFalse(await exists(gone), `${gone.slice(scans.length)} is gone`)
+    }
+    assert(await exists(`${scans}/1764670531000_another.glb`), 'another session\'s scan stays')
+    assertEquals((await withScans()).status, 404, 'nothing of it is left: done')
+  })
+})
+
+test('a withdrawal with its scans answers for the worst of its parts, and runs the scans beside the session, not after it', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1)
+    await makeScan(scans, 'a.glb', { sessionId: S1 })
+    await makeScan(scans, 'b.glb', { sessionId: S1 })
+    const reply = (status: SessionDeleteReply['status'], body: Record<string, unknown> = {}): SessionDeleteReply => ({ status, body })
+    /** Resolves when `started` has, or fails after two seconds: the parts did not run together. */
+    const together = (started: Promise<void>): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('the session and its scans were not deleted together')), 2000)
+      })
+      return Promise.race([started, late]).finally(() => clearTimeout(timer))
+    }
+    const run = async (session: SessionDeleteReply, scanStatuses: Record<string, number>) => {
+      let sessionStarted: () => void = () => {}
+      let scanStarted: () => void = () => {}
+      const sessionStarts = new Promise<void>((resolve) => {
+        sessionStarted = resolve
+      })
+      const scanStarts = new Promise<void>((resolve) => {
+        scanStarted = resolve
+      })
+      const scansAsked: string[] = []
+      // Each waits until the other has started, which only parts that run at once can do: a job working on the frames and
+      // on a scan made from them is then waited for once, not once for each.
+      const result = await deleteSessionWithScans(S1, {
+        scansDir: scans,
+        sessionsDir: sessions,
+        deleteSession: async () => {
+          sessionStarted()
+          await together(scanStarts)
+          return session
+        },
+        deleteScan: async (filename) => {
+          scansAsked.push(filename)
+          scanStarted()
+          await together(sessionStarts)
+          return { status: scanStatuses[filename]!, body: {} }
+        },
+      })
+      return { result, scansAsked }
+    }
+    const done = await run(reply(200, { bytes: 3 }), { 'a.glb': 200, 'b.glb': 404 })
+    assertEquals(done.scansAsked, ['a.glb', 'b.glb'])
+    assertEquals(done.result.status, 200)
+    assertEquals(done.result.body['bytes'], 3)
+    assertEquals(done.result.body['scans'], [{ filename: 'a.glb', status: 200 }, { filename: 'b.glb', status: 404 }])
+    assertEquals((await run(reply(404), { 'a.glb': 200, 'b.glb': 200 })).result.status, 200, 'the frames went with the scan')
+    assertEquals((await run(reply(404), { 'a.glb': 404, 'b.glb': 404 })).result.status, 404, 'nothing was there')
+    const waiting = (await run(reply(200), { 'a.glb': 202, 'b.glb': 200 })).result
+    assertEquals(waiting.status, 202, 'a job still works on a scan: asked again until it is gone')
+    assertEquals(waiting.body['pending'], true)
+    assertEquals((await run(reply(202, { pending: true }), { 'a.glb': 200, 'b.glb': 200 })).result.status, 202)
+    const failed = (await run(reply(200), { 'a.glb': 500, 'b.glb': 202 })).result
+    assertEquals(failed.status, 500, 'a failure is not hidden behind a wait')
+    assertEquals(failed.body['scans'], [{ filename: 'a.glb', status: 500 }, { filename: 'b.glb', status: 202 }])
+    const sessionFailed = (await run(reply(500, { error: 'A job is making an interactive asset from this session\'s frames, so they were kept. Try again when it has finished.', sessionId: S1 }), { 'a.glb': 200, 'b.glb': 200 })).result
+    assertEquals(sessionFailed.status, 500)
+    assert(String(sessionFailed.body['error']).startsWith('A job is making an interactive asset'), 'the session\'s own reason is kept')
+  })
+})
+
+test('a withdrawal with its scans asks again while a scan made from the session is still being written, and keeps a bad id and an upload\'s session as they were', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1)
+    await fs.writeFile(`${scans}/300_mine.glb.part`, new Uint8Array(8))
+    await fs.writeFile(`${scans}/300_mine.json`, JSON.stringify({ sessionId: S1 }))
+    const deps = (id: string) => ({
+      scansDir: scans,
+      sessionsDir: sessions,
+      deleteSession: () => deleteStreamedSession(sessions, id),
+      deleteScan: (filename: string) => deleteScan(filename, scanDeletion(scans, sessions)),
+    })
+    const arriving = await deleteSessionWithScans(S1, deps(S1))
+    assertEquals(arriving.status, 202, 'the frames are gone, and the scan is deleted when it is asked again')
+    assertFalse(await exists(`${sessions}/${S1}`))
+    // It is published: the next ask takes it.
+    await fs.rename(`${scans}/300_mine.glb.part`, `${scans}/300_mine.glb`)
+    const next = await deleteSessionWithScans(S1, deps(S1))
+    assertEquals(next.status, 200)
+    assertFalse(await exists(`${scans}/300_mine.glb`))
+    assertEquals((await deleteSessionWithScans('../x', deps('../x'))).status, 400)
+    await makeSession(sessions, S2, { source: 'video-ingest' })
+    assertEquals((await deleteSessionWithScans(S2, deps(S2))).status, 409)
+    assert(await exists(`${sessions}/${S2}`))
   })
 })

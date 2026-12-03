@@ -87,6 +87,9 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'place-register': local(),
   // Deletes camera frames. Never proposed.
   'keyframe-purge': local([], false),
+  // Finish a withdrawal: they delete a scan or a session's frames, and only a DELETE route queues them. Never proposed.
+  'scan-delete': local([], false),
+  'session-delete': local([], false),
 }
 
 /** What a rescan sends: the walk goes to this server, and each capture photo to whatever INFERENCE_MODE detects with. */

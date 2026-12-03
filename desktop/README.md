@@ -31,7 +31,9 @@ app never loads the 8th Wall engine, and its bundle leaves it out.
 - `npm run build` runs `scripts/native/build-web.mjs desktop` first. That is the root
   Vite build with `VITE_DISABLE_PWA=1` (no service worker, no web manifest) into
   `desktop/dist`, without `xr.js`, `xr-slam.js`, `xr-face.js` and `resources/`, and
-  without the model weights and test files no app ships. It refuses a `.env` file that
+  without the model weights and test files no app ships, or the on-device inference
+  runtime that runs only on those weights (`ort/` and the WebGPU worker; the app never
+  offers on-device inference, `tests/unit/node/inference_router.test.ts`). It refuses a `.env` file that
   sets a `VITE_` variable, so no local setting is baked in, and it writes
   `THIRD-PARTY-NOTICES.txt` and `LICENSE.txt` into the bundle.
 - Links stay inside the app only when they are its own pages. The start screen's editor
@@ -147,24 +149,28 @@ those origins (`server/origin.ts`). The app signs in the way the phone app does,
 through the person's default browser:
 
 1. The account control at the foot of the editor's Navigate menu ("Connect account")
-   opens the server's sign-in in the default browser, with `shell=desktop` and a PKCE
-   challenge the app made (`src/shared/shell-sign-in.ts`). With no Scan server set, it
-   asks for one first.
+   opens the server's sign-in in the default browser, with `shell=desktop`, a PKCE
+   challenge and a random state the app made (`src/shared/shell-sign-in.ts`). With no
+   Scan server set, it asks for one first.
 2. After CI-Portal, the server sends the browser to
-   `computer.ci.scan.desktop://auth?code=…`, a one-time code that lasts 60 seconds
-   (`DESKTOP_RETURN_URL` in `server/portal_auth.ts`).
+   `computer.ci.scan.desktop://auth?code=…&state=…`, a one-time code that lasts 60
+   seconds and the app's state (`DESKTOP_RETURN_URL` in `server/portal_auth.ts`).
 3. The installers register that scheme for the app (`plugins.deep-link` in
    `src-tauri/tauri.conf.json`). On Windows and Linux the link starts a second copy of
    the app, which hands it to the running one (`tauri-plugin-single-instance`) and
    quits. On macOS the system delivers it to the running app.
 4. The app trades the code and its verifier at `POST /authenticate/shell/exchange` for
    a session token, keeps it in the WebView's storage, and sends it as
-   `Authorization: Bearer`.
+   `Authorization: Bearer`, never in a URL. A picture, a download link or a live socket,
+   which cannot send a header, carries a URL token of five minutes instead, for that path
+   or that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 
 The deep-link plugin hands every page the process's last link again, so the app keeps the
 latest codes it was handed and ignores any it has seen: a return that ended one sign-in
 never ends the next. A link to the scheme without a code of the server's shape is ignored
-too, so a web page that opens one cannot cancel a sign-in in progress.
+too, so a web page that opens one cannot cancel a sign-in in progress, and so is a return
+whose state is not the one the app sent: the sign-in in progress keeps its verifier and
+still finishes (`tests/unit/node/shell_sign_in.test.ts`).
 
 CI-Portal redirects only to the Scan server's own `/authenticate/oidc/callback`, so the
 scheme needs no Portal registration. A server with sign-in off needs none of this: the

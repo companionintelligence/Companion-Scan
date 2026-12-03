@@ -298,8 +298,9 @@ test('the words are short and plain, and claim nothing the code does not do', ()
     confirmDeleteText({ sessions: 3, streaming: false }),
     confirmDeleteText({ sessions: 1, streaming: true }),
     ledgerNote({ elsewhere: 2, forgotten: 5 }),
-    deleteResultText({ deleted: 2, alreadyGone: 1, failed: 1, offline: false, elsewhere: 1, forgotten: 4 }, true),
-    deleteResultText({ deleted: 0, alreadyGone: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }, false),
+    deleteResultText({ deleted: 2, alreadyGone: 1, pending: 0, failed: 1, offline: false, elsewhere: 1, forgotten: 4 }, true),
+    deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }, false),
+    deleteResultText({ deleted: 1, alreadyGone: 0, pending: 1, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }, true),
   ]
   for (const text of [...sentences, KEYFRAME_CONSENT_COPY.title, ...around]) {
     // ADR 0005 rule 3: a word that claims a check, or a safety nobody measured, is not used.
@@ -436,7 +437,7 @@ test('every session the phone streamed is deleted by name, with DELETE, and leav
   for (const id of [S1, S2]) ledger.add(id)
   const { calls, fetchFn } = deleteServer({ [S1]: 200, [S2]: 200 })
   const result = await deleteSentFrames(ledger, fetchFn)
-  assert.deepEqual(result, { deleted: 2, alreadyGone: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.deepEqual(result, { deleted: 2, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
   assert.deepEqual(calls, [{ url: `/sessions/${S1}`, method: 'DELETE' }, { url: `/sessions/${S2}`, method: 'DELETE' }])
   assert.equal(ledger.count, 0)
   assert.equal(deleteResultText(result, true), 'Deleted the frames from 2 scan sessions on your server.')
@@ -446,7 +447,7 @@ test('a session the server no longer has is as good as deleted, and one it will 
   const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
   for (const id of [S1, S2, S3]) ledger.add(id)
   const result = await deleteSentFrames(ledger, deleteServer({ [S1]: 404, [S2]: 409, [S3]: 200 }).fetchFn)
-  assert.deepEqual(result, { deleted: 1, alreadyGone: 1, failed: 1, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 1, pending: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 0 })
   assert.equal(ledger.count, 0, 'the 409 is not this phone\'s streamed frames, so it is not kept to be asked again')
   assert.equal(deleteResultText(result, true), 'Deleted 2. 1 could not be deleted. Try again.')
 })
@@ -455,8 +456,32 @@ test('a session that fails stays in the ledger for another try', async () => {
   const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
   for (const id of [S1, S2]) ledger.add(id)
   const result = await deleteSentFrames(ledger, deleteServer({ [S1]: 500, [S2]: 200 }).fetchFn)
-  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, pending: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 0 })
   assert.deepEqual(ledger.ids(), [S1])
+})
+
+test('a session the server has taken on but not finished (202) stays on the list, is not called deleted, and is asked about again', async () => {
+  // The server answers 202 when a job is still reading the frames: hidden from now on, and deleted when the job has ended
+  // (server/session_deletion.ts). Only its 404 says they are gone.
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  for (const id of [S1, S2]) ledger.add(id)
+  const result = await deleteSentFrames(ledger, deleteServer({ [S1]: 202, [S2]: 200 }).fetchFn)
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, pending: 1, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.deepEqual(ledger.ids(), [S1], 'kept, to be asked about again')
+  assert.equal(
+    deleteResultText(result, true),
+    'Deleted the frames from 1 scan session on your server. The frames from 1 scan session are hidden on your server and will be deleted when the job reading them ends. Press again to check.',
+  )
+  assert.equal(
+    deleteResultText({ deleted: 0, alreadyGone: 0, pending: 2, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }, true),
+    'The frames from 2 scan sessions are hidden on your server and will be deleted when the job reading them ends. Press again to check.',
+    'nothing is said to be deleted before the server says so',
+  )
+  // Pressed again once the job has ended: the server has nothing left of it.
+  const again = await deleteSentFrames(ledger, deleteServer({ [S1]: 404 }).fetchFn)
+  assert.deepEqual(again, { deleted: 0, alreadyGone: 1, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.equal(ledger.count, 0)
+  assert.equal(deleteResultText(again, true), 'Deleted the frames from 1 scan session on your server.')
 })
 
 test('with the server out of reach the run stops at the first miss and nothing is forgotten', async () => {
@@ -464,7 +489,7 @@ test('with the server out of reach the run stops at the first miss and nothing i
   for (const id of [S1, S2, S3]) ledger.add(id)
   const { calls, fetchFn } = deleteServer({ [S1]: 200, [S2]: 'offline', [S3]: 200 })
   const result = await deleteSentFrames(ledger, fetchFn)
-  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, failed: 0, offline: true, elsewhere: 0, forgotten: 0 })
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, pending: 0, failed: 0, offline: true, elsewhere: 0, forgotten: 0 })
   assert.equal(calls.length, 2, 'the third was not tried: an offline phone does not wait out a timeout per session')
   assert.deepEqual(ledger.ids(), [S2, S3])
   assert.equal(deleteResultText(result, true), 'Could not reach your server. Nothing more was deleted.')
@@ -482,7 +507,7 @@ test('a session sent to another Scan server is not asked about here, is not repo
   const { calls, fetchFn } = deleteServer({ [S1]: 404, [S2]: 404 })
   const result = await deleteSentFrames(ledger, fetchFn)
   assert.deepEqual(calls, [], 'no request: neither session was sent to this server')
-  assert.deepEqual(result, { deleted: 0, alreadyGone: 0, failed: 0, offline: false, elsewhere: 2, forgotten: 0 })
+  assert.deepEqual(result, { deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 2, forgotten: 0 })
   server = SERVER_A
   assert.deepEqual(ledger.ids(), [S1, S2], 'both are still on the list, for the server that holds them')
   const back = await deleteSentFrames(ledger, deleteServer({ [S1]: 200, [S2]: 200 }).fetchFn)
@@ -493,21 +518,21 @@ test('a session sent to another Scan server is not asked about here, is not repo
 test('the lines after a delete say what was deleted, and what the list does not hold', () => {
   const clean = { offline: false, elsewhere: 0, forgotten: 0 }
   assert.equal(
-    deleteResultText({ deleted: 0, alreadyGone: 0, failed: 0, ...clean }, false),
+    deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, ...clean }, false),
     'This phone does not remember sending frames to this server. Frames sent by another phone, or before this phone kept a list, go when their scan is deleted.',
     'it does not claim to have sent nothing: it says what it remembers',
   )
-  assert.equal(deleteResultText({ deleted: 1, alreadyGone: 0, failed: 0, ...clean }, true), 'Deleted the frames from 1 scan session on your server.')
-  assert.equal(deleteResultText({ deleted: 2, alreadyGone: 3, failed: 0, ...clean }, true), 'Deleted the frames from 5 scan sessions on your server.')
+  assert.equal(deleteResultText({ deleted: 1, alreadyGone: 0, pending: 0, failed: 0, ...clean }, true), 'Deleted the frames from 1 scan session on your server.')
+  assert.equal(deleteResultText({ deleted: 2, alreadyGone: 3, pending: 0, failed: 0, ...clean }, true), 'Deleted the frames from 5 scan sessions on your server.')
   assert.equal(
-    deleteResultText({ deleted: 2, alreadyGone: 0, failed: 0, offline: false, elsewhere: 3, forgotten: 4 }, true),
+    deleteResultText({ deleted: 2, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 3, forgotten: 4 }, true),
     'Deleted the frames from 2 scan sessions on your server. Not on this list: 3 sent to another Scan server (delete them there), 4 older than this phone keeps a list of. Frames not on the list go when their scan is deleted.',
     'it ends by saying what the list left out, so "deleted" is not read as "everything this phone ever sent"',
   )
-  assert.match(deleteResultText({ deleted: 0, alreadyGone: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 7 }, true), /^Deleted 0\. 1 could not be deleted\. Try again\. Not on this list: 7 older/)
-  assert.match(deleteResultText({ deleted: 0, alreadyGone: 0, failed: 0, offline: true, elsewhere: 0, forgotten: 7 }, true), /^Could not reach your server\. Nothing more was deleted\. Not on this list: 7 older/)
-  assert.match(deleteResultText({ deleted: 0, alreadyGone: 0, failed: 0, offline: false, elsewhere: 2, forgotten: 9 }, false), /sent to another Scan server \(delete them there\)/)
-  assert.doesNotMatch(deleteResultText({ deleted: 0, alreadyGone: 0, failed: 0, offline: false, elsewhere: 2, forgotten: 9 }, false), /older than this phone/, 'with nothing remembered here, only what went elsewhere is worth saying')
+  assert.match(deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 7 }, true), /^Deleted 0\. 1 could not be deleted\. Try again\. Not on this list: 7 older/)
+  assert.match(deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: true, elsewhere: 0, forgotten: 7 }, true), /^Could not reach your server\. Nothing more was deleted\. Not on this list: 7 older/)
+  assert.match(deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 2, forgotten: 9 }, false), /sent to another Scan server \(delete them there\)/)
+  assert.doesNotMatch(deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 2, forgotten: 9 }, false), /older than this phone/, 'with nothing remembered here, only what went elsewhere is worth saying')
 })
 
 test('the note beside the button names what the list leaves out, and is empty when it leaves nothing out', () => {

@@ -4,7 +4,7 @@
 > **Commit style:** `refactor(spatial): WorldDetection extends RawDetection; document thing-shape lineage`
 > **Design:** this ticket is the spec
 > **Dependencies:** None
-> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/CI-Spatial/pull/71)
+> **Status:** ✅ Done — merged via [PR #71](https://github.com/companionintelligence/Companion-Scan/pull/71)
 > (commit `1e52f56`, plus a review follow-up `4d24989`), 2026-08-16. Note: `RawDetection`
 > actually lives at `src/inference/prompt.ts:15` (the browser-safe copy resolver.ts
 > already imported), not root `prompt.ts:13` as this ticket's Goal section says — the

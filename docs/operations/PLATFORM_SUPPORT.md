@@ -87,10 +87,38 @@ at `b0771b4` with `npm start`:
   Only that happy path ran: `GET /sessions` and `POST /detect` (the detection service on `:8010`)
   were not called, the sign-in routes were not called with sign-in off, and no edge case was
   tried (a slow or refused delete, a retried upload, a missing keyframe index).
+- Those calls are now `tests/unit/server/scan_contract.test.ts`, in `npm run test:server`: a
+  spawned server with the mock engine, with the requests and the reply fields the app reads taken
+  from `tests/fixtures/scan-contract/`. It adds a retried upload (answered from the first by its
+  `Idempotency-Key`), a missing keyframe index (404, and `GET /sessions/:id` lists the indices
+  held), a keyframe with a measured depth map (`depth` and `meta.depth`), the size caps, and the
+  guarded routes with sign-in on. companion-unity's
+  `ScanContractTests` and `ScanSidecarContractTests` check the app's requests against a copy of
+  the same files.
 - `GET /capabilities` found ffmpeg and ffprobe 9.0.2, COLMAP 4.1.1 (Homebrew), python3 3.14.7 and
   node on `PATH`, and the splat-transform CLI in `node_modules`. No job ran through them. COLMAP
-  4.1.1, run by hand, refused an option every COLMAP stage passes (the COLMAP row below). Brush,
-  the SplatKit solver and the other GPU tools were not installed.
+  4.1.1, run by hand, refused an option every COLMAP stage then passed. Brush, the SplatKit solver
+  and the other GPU tools were not installed.
+- Later the same day, once the COLMAP stages passed the option names the installed COLMAP lists
+  (`server/colmap/colmap_options.ts`, after `b0771b4`), the `COLMAP_E2E=1` tests ran against that
+  Homebrew 4.1.1, at `nice -n 10` beside other work (load average about 10 on 12 cores): the joint
+  solve (2 tests), the photo method of `place-register` (1) and the pose refinement (3) passed,
+  6 of 6 in 90 s. All three use rendered rooms, not a real capture.
+- On 2026-12-03 the single-session solve of the colmap-poses job (`runColmapPoses`, which matches
+  every pair with `exhaustive_matcher`) joined them, on one rendered walk of 28 frames
+  (`tests/unit/server/colmap_toy_sfm.test.ts`), with the lens reported in pixels, as the iOS app
+  reports it, and as a field of view only, as the web scanner does. With the lens in pixels it
+  was right in all 10 runs: 28 of 28 frames registered, the fitted lens within 1% of the true one,
+  the camera centres within 6 cm of the recorded ones. With a field of view only it was not, at
+  first: the solve then gave COLMAP no starting lens, and of 10 runs by hand, every one
+  registering 28 of 28 frames and reporting ok, 6 were wrong (the focal length 4% to 23% off, or
+  the centres 17 to 19 cm off). The solve now starts from the reported field of view as well
+  ([colmap-poses.md](../pipelines/colmap-poses.md#the-lens)), and was then right in 15 runs of
+  15. After that change all 8 `COLMAP_E2E=1` tests passed in one run of 102 s, at `nice -n 10`,
+  load average 7 to 8. A session that reports no lens (video and photo ingest) still starts from
+  COLMAP's own guess. The rendered walk goes round the room twice, at two distances from the
+  walls, because one loop alone did not solve on its own when tried by hand that day: 14 views
+  gave no model, and 28 views a model of 14 (the note on `WALK` in that test).
 
 ## Operating systems
 
@@ -99,7 +127,7 @@ at `b0771b4` with `npm start`:
 | API server (Node) + Vite frontend | **VERIFIED** | **VERIFIED** on one M2 Max, 2026-12-02 (above): HTTPS through Vite, detection on Ollama, the unit suite, and the Unity iPhone app's calls for one scan, on the happy path | UNVERIFIED | UNVERIFIED |
 | Tool resolution (`server/capabilities.ts`) | **VERIFIED** | **VERIFIED** for the tools it found, 2026-12-02 (above): all on `PATH` but the bundled splat-transform CLI. The home-directory fallbacks are untested on a Mac | UNVERIFIED | UNVERIFIED — both branches unit-tested, never run on Windows |
 | ffmpeg / ffprobe ingest | **VERIFIED** (7.0.2) | UNVERIFIED (`brew install ffmpeg` lands on PATH) | UNVERIFIED | UNVERIFIED |
-| COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | **Known not to work with Homebrew's COLMAP.** `brew install colmap` installs 4.x, and on 2026-12-02 its 4.1.1 refused `--SiftExtraction.max_image_size`, which every COLMAP stage passes to `feature_extractor` (`featureExtractorArgs` in `server/colmap/colmap_poses.ts`; `tests/unit/server/splat_train_colmap_args.test.ts`). The stages need 3.13 ([COLMAP_SETUP.md](COLMAP_SETUP.md)), which is UNVERIFIED on a Mac | UNVERIFIED | UNVERIFIED |
+| COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | **VERIFIED on rendered rooms** with Homebrew's COLMAP 4.1.1 (`brew install colmap`, built without CUDA), 2026-12-02 and 2026-12-03 (above): the joint solve, the single-session solve of the colmap-poses job, the photo method of `place-register` and the pose refinement. 4.x names two options differently from 3.13, and the stages pass the names the binary lists ([COLMAP_SETUP.md](COLMAP_SETUP.md#option-names-313-and-4x); `tests/unit/server/colmap_options.test.ts`). No real capture has been solved on a Mac | UNVERIFIED | UNVERIFIED |
 | Brush splat training | **VERIFIED** — one session, from a synthetic walkthrough video, trained end to end on 2026-08-30 (15k iterations, 37.5 MB `.ply`, 166 s; ADR 0007), and the probe found and version-stamped it | UNVERIFIED (needs Metal) | UNVERIFIED | UNVERIFIED |
 | Spirula splat training | **VERIFIED** (binary + version only) | **Known not to work** — releases are `ubuntu-vulkan-x86_64` | Known not to work | UNVERIFIED |
 | Panoptic / splat-detect / LingBot-Map workers | **VERIFIED** (panoptic venv only) | Panoptic and LingBot-Map UNVERIFIED. splat-detect **known not to work** as set up here: [its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA | As on Apple Silicon | UNVERIFIED |
@@ -133,10 +161,10 @@ measurement lives. Spirula has not trained a capture here.
 | --- | --- | --- | --- | --- | --- |
 | Driver detected by the report | **VERIFIED** (nvidia-smi, on an RTX 4080 Laptop in the 2026-08-30 probe and an RTX 3070 on 2026-11-12) | UNVERIFIED (`rocminfo` / `rocm-smi` probe never exercised on AMD hardware) | UNVERIFIED (derived from `process.platform` and `process.arch`, no hardware) | UNVERIFIED — the report does not probe Intel GPU hardware; the torch check below is the only signal |
 | torch reports the device | **VERIFIED** — `2.13.0+cu130` (2026-08-30) and `2.11.0+cu128` on an RTX 3070 (2026-11-12): `cuda_available=True`, `version.hip=None` | UNVERIFIED | UNVERIFIED | UNVERIFIED — `torch.xpu.is_available()` is probed; a CUDA wheel answers `False` | **VERIFIED** — a torch-less `python3` is reported as such |
-| Worker device resolution (`scripts/_torch_device.py`) | **VERIFIED** on real torch 2.11.0+cu128, RTX 3070, 2026-11-12: auto → `cuda (NVIDIA CUDA, fp16)`; an fp16 autocast forward ran on the GPU; an explicit `xpu` request downgraded to CPU with a reason | UNVERIFIED — fake-torch unit tests only | UNVERIFIED — fake-torch unit tests only; workers set `PYTORCH_ENABLE_MPS_FALLBACK` | UNVERIFIED — fake-torch unit tests only; fp32 by policy | VERIFIED — the resolver's CPU path |
+| Worker device resolution (`scripts/_torch_device.py`) | **VERIFIED** on real torch 2.11.0+cu128, RTX 3070, 2026-11-12: auto → `cuda (NVIDIA CUDA, fp16)`; an fp16 autocast forward ran on the GPU; an explicit `xpu` request downgraded to CPU with a reason | UNVERIFIED — fake-torch unit tests only | UNVERIFIED — fake-torch unit tests only; fp32 until fp16 is measured (`tests/unit/python/test_torch_device.py`); the workers and the detection service set `PYTORCH_ENABLE_MPS_FALLBACK` | UNVERIFIED — fake-torch unit tests only; fp32 by policy | VERIFIED — the resolver's CPU path |
 | Panoptic segmentation (Mask2Former) | **VERIFIED** end to end on 2026-11-12, RTX 3070: two real phone frames → 10 segments, device `cuda (NVIDIA CUDA, fp16)` | UNVERIFIED | UNVERIFIED | UNVERIFIED | Unmeasured here |
 | ffmpeg ingest | **VERIFIED** | UNVERIFIED | UNVERIFIED | UNVERIFIED | works — ffmpeg here is CPU |
-| COLMAP poses | **VERIFIED** | UNVERIFIED | UNVERIFIED | UNVERIFIED | works by design — `USE_GPU = '0'` in colmap_poses.ts, CPU feature extraction is the portable default |
+| COLMAP poses | **VERIFIED** | UNVERIFIED | **VERIFIED** on rendered rooms, on the CPU, with COLMAP 4.1.1: the colmap-poses job's solve registered 28 of 28 frames of one rendered walk, 2026-12-03 (`tests/unit/server/colmap_toy_sfm.test.ts`; the COLMAP row of the OS table). No real capture | UNVERIFIED | works by design — `USE_GPU = '0'` in colmap_poses.ts, CPU feature extraction is the portable default |
 | Brush / Spirula training | Brush trained once, end to end, on the 2026-08-30 host, which has an NVIDIA GPU (ADR 0007); which adapter wgpu used is not recorded. Spirula UNVERIFIED (found and version-stamped, never run) | UNVERIFIED (Vulkan) | UNVERIFIED (Brush needs Metal; Spirula has no macOS build here) | UNVERIFIED (Vulkan) | **Known not to work** — both need a Vulkan/Metal device |
 | 4D person capture (4DAnyone) | **Known not to work on this host** — needs ~44 GiB on one CUDA device; this GPU has 8192 MiB (RTX 4080 host: 12282 MiB). Runs off-box only (ADR 0006) | Not supported (NVIDIA-only) | Not supported | Not supported | Known not to work |
 | SenseNova Recon3D | Not run in this pass (needs CUDA 12.x and FlashAttention; `scripts/setup-sensenova-wsl.sh`) | Not supported | Not supported | Not supported | Not supported |
@@ -172,8 +200,9 @@ what this section describes, so everything in it is still UNVERIFIED by reading:
 - Python worker device selection (MPS included) goes through `scripts/_torch_device.py`,
   which both `scripts/panoptic_worker.py` and `scripts/lingbot_map_worker.py` import. Before
   it, they each resolved `cuda` or `cpu` and never consulted `torch.backends.mps`, so a Mac
-  ran on CPU silently. Check that file for the current behaviour rather than trusting this
-  paragraph.
+  ran on CPU silently. On MPS it now answers fp32, as on Intel GPUs, until someone measures fp16
+  on Apple silicon (`_mps_result`; `tests/unit/python/test_torch_device.py`). Check that file for
+  the current behaviour rather than trusting this paragraph.
 - Brush's remediation string names Metal as supported (the `brush` row in `server/exec_probe.ts`). Untested here.
 - Spirula publishes `ubuntu-vulkan-x86_64` releases; no macOS build is referenced anywhere in
   this repo, which is why the OS table calls it known-not-to-work rather than untested.
@@ -225,7 +254,7 @@ server — it resolves ffmpeg from the `PATH` it started with, not the one in yo
 | --- | --- |
 | Brush or Spirula on a CPU-only host | Both need a Vulkan (or Metal) device. |
 | Spirula on macOS | Releases are `ubuntu-vulkan-x86_64`; no macOS build is referenced in this repo. |
-| The COLMAP stages with COLMAP 4.x (`brew install colmap`, or an unpinned conda-forge install) | 4.x dropped `--SiftExtraction.max_image_size`, which every COLMAP stage passes to `feature_extractor` (`featureExtractorArgs` in `server/colmap/colmap_poses.ts`; `tests/unit/server/splat_train_colmap_args.test.ts`). Homebrew's 4.1.1 refused it on a Mac on 2026-12-02. Install 3.13 ([COLMAP_SETUP.md](COLMAP_SETUP.md)). |
+| The COLMAP stages with COLMAP 3.12 (Ubuntu's apt package) | It has neither the `FeatureExtraction.*` nor the `FeatureMatching.*` options every COLMAP stage passes. `GET /capabilities` shows the stages as not ready and names the options (`tests/unit/server/colmap_options.test.ts`). Install 3.13 or 4.x ([COLMAP_SETUP.md](COLMAP_SETUP.md)). |
 | splat-detect on macOS | [Its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA. |
 | 4D person capture on this fleet | `person-4d-reconstruct` needs ~44 GiB on one CUDA device. It delegates off-box by design and reports `skipped` with a hint when unconfigured — ADR 0006, `docs/pipelines/4d-person.md`. |
 | ffprobe missing while ffmpeg is present | `scripts/ingest-video.mjs` guards on ffmpeg and then calls ffprobe, so a single-binary install passes the guard and fails after it. The report gives them separate rows for this reason. |
@@ -235,10 +264,17 @@ server — it resolves ffmpeg from the `PATH` it started with, not the one in yo
 `GET /capabilities` serves this report (`app.get('/capabilities', …)` in `server/main.ts`), and
 `?format=text` returns the table the CLI prints. The answer is cached for 30 seconds
 (`CAPABILITY_TTL_MS`), and concurrent misses share one probe. `?versions=0` is the cheap mode:
-pure `stat` calls with no subprocesses, at the cost of the version strings and the torch
-blocks. `?fresh=1` skips the cache, for the "I just installed it" case. With sign-in on, or
-`SCAN_REQUIRE_AUTH=1`, the route needs a Companion session like the other data routes
-(`SESSION_GUARDED_PATHS`). `GET /health` is separate and reports the inference engine.
+pure `stat` calls with no subprocesses, at the cost of the version strings, the torch blocks
+and the COLMAP option check. With versions off no COLMAP help is read, so until this server has
+read the binary's help (a probe with versions on, or a COLMAP job) the COLMAP stages read ready
+whenever `colmap` is found, a 3.12 that stops on their options included
+(`tests/unit/server/capabilities.test.ts`, "with versions off no COLMAP help is read"). Once
+read, the answer is used with versions off too, until the binary's file changes
+(`tests/unit/server/colmap_options.test.ts`, "GET /capabilities with versions off judges the
+COLMAP stages on the help already read"). `?fresh=1` skips the cache, for the "I just installed
+it" case. With sign-in on, or `SCAN_REQUIRE_AUTH=1`, the route needs a Companion session like
+the other data routes (`SESSION_GUARDED_PATHS`). `GET /health` is separate and reports the
+inference engine.
 
 Beside the tool rows the report has three service rows: `fdanyone-host` (a `GET /health` to the
 4D host, with `FDANYONE_TOKEN`), `companion-memory` (configured or not; no request is made) and

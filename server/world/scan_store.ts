@@ -12,7 +12,8 @@
  *
  *   1. claim the name with a `<name>.glb.part` file (exclusive create, so two uploads cannot take one name),
  *   2. write the bytes into it,
- *   3. write the sidecar to a temporary name and rename it into place,
+ *   3. write the sidecar to a temporary name and rename it into place, and the RoomPlan room the same way when the upload
+ *      carried one (`<name>.roomplan.json`, server/room_plan.ts),
  *   4. rename the `.part` to `.glb`.
  *
  * A reader lists `.glb` files only, so until step 4 there is nothing to list, and when the `.glb` appears it is
@@ -27,6 +28,7 @@
 /** The ending of a scan that is still being written. It is not `.glb`, so no listing of scans includes it. */
 import * as fs from 'node:fs/promises'
 import { isNotFound, isAlreadyExists } from '../fs_util.ts'
+import { ROOM_PLAN_SUFFIX } from '../room_plan.ts'
 import type { FileHandle } from 'node:fs/promises'
 
 export const PART_SUFFIX = '.part'
@@ -43,6 +45,8 @@ export interface StoreRequest {
   bytes: Uint8Array
   /** The text of the sidecar, or null when the upload carried none. */
   sidecar: string | null
+  /** The text of the RoomPlan room to keep beside the scan (server/room_plan.ts), or null or absent when there is none. */
+  room?: string | null
   /** Called after each step and before the next one. An error it throws is the write's error. */
   observe?: (step: StoreStep) => void | Promise<void>
 }
@@ -79,6 +83,7 @@ export async function writeAll(handle: ByteSink, bytes: Uint8Array): Promise<voi
 /** Stores the scan and returns the file name it was given: `<ts>_<name>.glb`, or with a suffix when that name was taken. */
 export async function storeUploadedScan(request: StoreRequest): Promise<string> {
   const { dir, ts, bytes, sidecar, observe } = request
+  const room = request.room ?? null
   const stem = request.safeName.replace(/\.glb$/, '')
 
   // The name is claimed by the filesystem and not by a check followed by a write, which two uploads can both win.
@@ -111,7 +116,10 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
   const part = `${final}${PART_SUFFIX}`
   const sidecarPath = final.replace(/\.glb$/, '.json')
   const sidecarTemp = `${sidecarPath}.${crypto.randomUUID()}.tmp`
+  const roomPath = final.replace(/\.glb$/, ROOM_PLAN_SUFFIX)
+  const roomTemp = `${roomPath}.${crypto.randomUUID()}.tmp`
   let sidecarStored = false
+  let roomStored = false
   let published = false
   let open = true
   const closeClaim = async (): Promise<void> => {
@@ -132,6 +140,11 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
       await fs.rename(sidecarTemp, sidecarPath)
       sidecarStored = true
     }
+    if (room !== null) {
+      await fs.writeFile(roomTemp, room)
+      await fs.rename(roomTemp, roomPath)
+      roomStored = true
+    }
     await observe?.('sidecar-written')
     await fs.rename(part, final)
     published = true
@@ -144,6 +157,8 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
       await removeQuietly(part)
       await removeQuietly(sidecarTemp)
       if (sidecarStored) await removeQuietly(sidecarPath)
+      await removeQuietly(roomTemp)
+      if (roomStored) await removeQuietly(roomPath)
     }
     throw error
   }

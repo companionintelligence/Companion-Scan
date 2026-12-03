@@ -23,8 +23,10 @@
  *
  *   'jump'       the pose moved or turned between two frames by more than smooth motion
  *                explains. MEASURED: the numbers are in the event.
- *   'reset'      the runtime said so (WebXR's reference-space `reset` event). REPORTED by
- *                the runtime; its transform is in the event when the runtime gave one.
+ *   'reset'      the runtime said so (WebXR's reference-space `reset` event, or the iOS
+ *                plugin's `reset` event when ARKit starts the session again in a new frame,
+ *                src/ar/native.ts). REPORTED by the runtime; its transform is in the event
+ *                when the runtime gave one (ARKit gives none).
  *   'recovered'  tracking came back after a relocalization, or after at least
  *                RECOVERY_SUSPECT_MS without it. SUSPECT: the pose may be in a new frame
  *                and nothing here can tell. The size of the move is recorded.
@@ -1012,8 +1014,8 @@ export class FrameEpochTracker {
   }
 
   /**
-   * The runtime said the origin moved (WebXR `reset`). `transform` is the runtime's own
-   * description of the move, or null when it could not give one.
+   * The runtime said the origin moved (WebXR `reset`, or the iOS plugin's `reset`). `transform`
+   * is the runtime's own description of the move, or null when it could not give one.
    *
    * Ignored before tracking was established (nothing had been recorded in the old frame).
    * A reset that comes before the first pose after a resume, or after another reset, is

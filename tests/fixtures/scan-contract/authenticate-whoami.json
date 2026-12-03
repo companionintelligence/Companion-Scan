@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "call": "GET /authenticate/whoami",
+  "about": "Who a session token belongs to. Only with sign-in on. 401 when the request carries no session the server takes, 403 when its account is not allowed here. A client that gets no answer from an upload again and again asks this, and asks the person to sign in on 401 or 403.",
+  "request": { "body": "none", "signIn": "self", "headers": { "Authorization": "Bearer <session token>, when there is one" } },
+  "reply": {
+    "status": [200],
+    "refused": [401, 403],
+    "fields": {
+      "sub": "string",
+      "email": "string|null",
+      "name": "string|null",
+      "via": "string"
+    },
+    "example": { "sub": "sub-owner@example.com", "email": "owner@example.com", "name": "Test", "via": "shell-token" }
+  }
+}

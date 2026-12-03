@@ -1,5 +1,6 @@
 /**
- * COLMAP_E2E: the joint solve and the Sim(3) chain against the real COLMAP binary, on a rendered room.
+ * COLMAP_E2E: the joint solve and the Sim(3) chain against the real COLMAP binary, on a rendered room, and the
+ * single-session solve (`runColmapPoses`) on one session of it.
  *
  * Runs ONLY with COLMAP_E2E=1, and only when a `colmap` binary is found (COLMAP_BIN, then PATH, then the sudo-less
  * install in docs/operations/COLMAP_SETUP.md). With the flag set and no binary it says so and skips; it never fails for
@@ -25,13 +26,18 @@
  *      calibration the app would have stored matches the correction the truth implies;
  *   4. the negative control: a session whose pictures are mirrored (its AR poses are right and its images cannot match
  *      the others') is not registered by the chain, although COLMAP's relaxed thresholds put a few of its frames in the
- *      model.
+ *      model;
+ *   5. one session solved on its own, as the colmap-poses job solves it: every pair matched (`exhaustive_matcher`, which
+ *      no other test here runs), every frame registered on one camera close to the rendered lens, and the solved camera
+ *      centres a similarity away from the recorded ones; once with the lens reported as a field of view (the web
+ *      scanner) and once in pixels (the iOS app), each COLMAP's starting camera. That session walks the room twice: see
+ *      `WALK`.
  */
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
 
 import { runColmapJointPoses } from '../../../server/colmap/colmap_joint.ts'
-import { locateColmapBin } from '../../../server/colmap/colmap_poses.ts'
+import { locateColmapBin, runColmapPoses } from '../../../server/colmap/colmap_poses.ts'
 import { exhaustivePairCount } from '../../../server/register/pair_list.ts'
 import { chooseSessionEpoch, sessionCentres } from '../../../server/register/session_priors.ts'
 import {
@@ -256,3 +262,68 @@ test('COLMAP_E2E: a session COLMAP cannot tie to the others is not registered, w
       await fs.rm(dir, { recursive: true })
     }
   })
+
+/**
+ * The session the single-session solve is given: one walk round the room twice, the second loop nearer the middle. Not
+ * one of SPECS: a single loop of outward views did not solve on its own. Measured 2026-12-03 with Homebrew's COLMAP
+ * 4.1.1: SPECS[0]'s 14 views gave no model ("No good initial image pair found"), and a loop of 28 a model of 14 of them.
+ * The joint solve above gets round that with three sessions; one session has to see the walls from more than one
+ * distance.
+ */
+const WALK: ToySessionSpec = {
+  sessionId: 'sess-toy-walk', width: 640, height: 480, focalPx: 520, unit: 1, yawDeg: 0, origin: [0, 0, 0],
+  views: [...ringViews(MIDDLE, [1.3, 1.0], VIEWS, 0, 1.45, 11), ...ringViews(MIDDLE, [0.7, 0.5], VIEWS, 7, 1.35, 21)],
+  positionNoise: 0.01, seed: 104,
+}
+
+for (const lens of [
+  { reportFocal: false, says: 'a field of view only, as the web scanner reports it' },
+  { reportFocal: true, says: 'fx, fy, cx and cy too, as the iOS app reports them' },
+]) {
+  test(`COLMAP_E2E: one rendered session solves on its own, every pair matched, every frame registered on a lens near the truth (lens: ${lens.says})`, { skip: !wanted || !located.bin }, async () => {
+    // runColmapPoses, the colmap-poses job's solve: one camera for the session and exhaustive matching, which the joint
+    // solve above does not use when the AR poses give it a pair list. The reported lens is COLMAP's starting camera,
+    // whether in pixels or as a field of view (`--ImageReader.camera_params`, colmap_poses.test.ts). Before a field of
+    // view counted, COLMAP started that session from its own guess, and 6 runs in 10 on 4.1.1 failed the lens or the
+    // centres checks below while reporting ok (the note on reportedLensArgs in colmap_poses.ts).
+    const dir = await makeTempDir({ prefix: 'colmap-toy-single-' })
+    try {
+      const spec = WALK
+      const frames = spec.views.length
+      const { sessionDir } = await writeToySession(`${dir}/sessions`, spec, { reportFocal: lens.reportFocal })
+      const result = await runColmapPoses({ sessionDir, colmapBin: located.bin! })
+      assertEquals(result.status, 'ok', result.manifest.error ?? result.manifest.skippedReason)
+      assert(result.log.includes('[exhaustive_matcher] exit=0'), 'every pair was matched')
+      assertEquals(result.registeredImages, frames)
+      assertEquals(result.quality?.degenerate, false, `judged degenerate: ${result.quality?.reasons?.join(', ')}`)
+
+      // COLMAP took the lens as its prior: 4.1.1's feature_extractor logs "Focal Length:    520.00px (Prior)" for each
+      // image it reads, and "768.00px", its own guess, without the prior. Checked on the lines of the extractor's log the
+      // solve kept (its last 4000 characters); no 3.x log was at hand to say whether 3.x writes the same lines.
+      const extractorLog = result.log.slice(result.log.indexOf('[feature_extractor]'), result.log.indexOf('[exhaustive_matcher]'))
+      const focalLines = extractorLog.split('\n').filter((line) => line.includes('Focal Length:'))
+      for (const line of focalLines) assert(/Focal Length:\s+520\.00px \(Prior\)/.test(line), `COLMAP did not start from the reported lens: ${line}`)
+
+      // The one camera COLMAP fitted, against the lens the frames were rendered with (1%, as in the first test).
+      const poses = JSON.parse(await fs.readFile(`${sessionDir}/colmap.poses.json`, 'utf8')) as { camera?: { fx: number; width: number; height: number } }
+      assertEquals([poses.camera?.width, poses.camera?.height], [spec.width, spec.height])
+      const lensError = Math.abs(poses.camera!.fx / spec.focalPx - 1)
+      assert(lensError < 0.01, `fitted focal ${poses.camera!.fx} against ${spec.focalPx}`)
+
+      // Registered is not right: the solved centres must be a similarity away from where the frames say they were. The
+      // poses file names frames as the session does, so the keys are put in the session's folder to pair them.
+      const solved = await readSolvedPoses(sessionDir)
+      assert(solved)
+      const solverCentres = new Map([...sfmCentresFromPoses(solved)].map(([file, centre]) => [`${spec.sessionId}/${file}`, centre]))
+      const records = await readKeyframes(sessionDir)
+      const centres = sessionCentres(records, spec.sessionId, chooseSessionEpoch(records, 0).epoch)
+      const fit = fitSessionToSolver({ sessionId: spec.sessionId, sessionCentres: centres, solverCentres })
+      assert(fit.ok, fit.ok ? '' : fit.message)
+      assertEquals(fit.correspondenceCount, frames)
+      // The recorded positions carry 1 cm of noise on each axis; the joint solve's fits measured 1.5 to 2 cm. Three times that.
+      assert(fit.residualSessionUnits < 0.06, `solved centres are ${fit.residualSessionUnits} from the recorded ones`)
+    } finally {
+      await fs.rm(dir, { recursive: true })
+    }
+  })
+}

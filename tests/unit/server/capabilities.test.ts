@@ -35,6 +35,8 @@ import {
   type RunResult,
   type ToolCapability,
 } from '../../../server/capabilities.ts'
+import { assessColmapHelp, type ColmapCommand, STAGE_OPTIONS } from '../../../server/colmap/colmap_options.ts'
+import { colmap411Help, helpListing } from './colmap_help_fixtures.ts'
 import { test } from 'node:test'
 
 /** A filesystem stand-in: only these exact paths exist. */
@@ -423,6 +425,78 @@ test('pipelines: Brush with no pose source is ready-with-a-warning', () => {
   const quiet = assessPipelines([row('brush', true), row('colmap', true)])
     .find((p) => p.id === 'splat-train')!
   assertEquals(quiet.warnings, [])
+})
+
+/** What `assessColmapHelp` says of a COLMAP that prints `help` for each command. */
+function colmapOptionsOf(help: (command: ColmapCommand) => string) {
+  const commands = Object.keys(STAGE_OPTIONS) as ColmapCommand[]
+  return assessColmapHelp(Object.fromEntries(commands.map((c) => [c, { text: help(c), code: 0 }])) as Parameters<typeof assessColmapHelp>[0])
+}
+
+test('pipelines: a found COLMAP blocks only the stages whose commands lack an option they pass, with the fix', () => {
+  // A bundle adjuster without one option: the pose solve does not run it, the refinement does.
+  const options = colmapOptionsOf((command) =>
+    command === 'bundle_adjuster'
+      ? helpListing(STAGE_OPTIONS.bundle_adjuster.filter((option) => option !== '--BundleAdjustment.refine_extra_params'))
+      : colmap411Help(command)
+  )
+  const pipelines = assessPipelines([{ ...row('colmap', true), colmapOptions: options }, row('brush', true)])
+  const poses = pipelines.find((p) => p.id === 'colmap-poses')!
+  assertEquals([poses.status, poses.missing, poses.hint], ['ready', [], undefined])
+  const refine = pipelines.find((p) => p.id === 'pose-refine')!
+  assertEquals([refine.status, refine.missing], ['blocked', ['colmap']])
+  assertStringIncludes(refine.hint ?? '', 'bundle_adjuster --BundleAdjustment.refine_extra_params')
+  assertStringIncludes(refine.hint ?? '', 'COLMAP 3.13 or 4.x')
+  assertEquals(pipelines.find((p) => p.id === 'splat-train')!.warnings, [], 'the pose solve still runs, so Brush has a pose source')
+
+  // COLMAP 3.12 lacks FeatureExtraction.*: the pose solve is blocked too, and Brush is left without a pose source.
+  const old = colmapOptionsOf((command) =>
+    helpListing(STAGE_OPTIONS[command].filter((option) => !option.startsWith('--FeatureExtraction.')))
+  )
+  const blocked = assessPipelines([{ ...row('colmap', true), colmapOptions: old }, row('brush', true)])
+  const solve = blocked.find((p) => p.id === 'colmap-poses')!
+  assertEquals(solve.status, 'blocked')
+  assertStringIncludes(solve.hint ?? '', 'feature_extractor --FeatureExtraction.type')
+  assertStringIncludes(blocked.find((p) => p.id === 'splat-train')!.warnings[0] ?? '', 'No pose source')
+})
+
+test('probe: the COLMAP stages are ready on COLMAP 4.1.1, and the report says which names they pass', async () => {
+  const colmap = '/opt/homebrew/bin/colmap'
+  const asked: string[] = []
+  const report = await probe({
+    present: [colmap],
+    path: '/opt/homebrew/bin',
+    run: (bin, args) => {
+      if (bin !== colmap) return Promise.resolve(null)
+      asked.push(args.join(' '))
+      // COLMAP 4.1.1 prints its help on stderr.
+      if (args[1] === '-h') return Promise.resolve({ code: 0, stdout: '', stderr: colmap411Help(args[0] as ColmapCommand) })
+      return Promise.resolve({ code: 0, stdout: 'COLMAP 4.1.1 (Commit Unknown on Unknown without CUDA)\n', stderr: '' })
+    },
+  })
+  const row = tool(report, 'colmap')
+  assertEquals(row.colmapOptions?.spelling, { maxImageSizeOption: '--FeatureExtraction.max_image_size', siftMatcherType: 'SIFT_BRUTEFORCE' })
+  assertEquals(asked.filter((a) => a.endsWith(' -h')).length, Object.keys(STAGE_OPTIONS).length)
+  for (const id of ['colmap-poses', 'pose-refine']) assertEquals(report.pipelines.find((p) => p.id === id)!.status, 'ready', id)
+  const text = formatCapabilityReport(report)
+  assertStringIncludes(text, 'passes: --FeatureExtraction.max_image_size, --FeatureMatching.type SIFT_BRUTEFORCE')
+})
+
+test('probe: a COLMAP whose help lists none of the options blocks its stages, and the text says what to do', async () => {
+  const report = await probe({
+    present: ['/usr/bin/colmap'],
+    path: '/usr/bin',
+    run: (bin, args) => Promise.resolve(bin === '/usr/bin/colmap' && args[1] === '-h' ? { code: 0, stdout: helpListing(['--database_path']), stderr: '' } : null),
+  })
+  const solve = report.pipelines.find((p) => p.id === 'colmap-poses')!
+  assertEquals([solve.status, solve.missing], ['blocked', ['colmap']])
+  assertStringIncludes(formatCapabilityReport(report), 'fix: This COLMAP does not take options the stage passes: feature_extractor --image_path')
+})
+
+test('probe: with versions off no COLMAP help is read, and the stages are judged on the binary being found', async () => {
+  const report = await probe({ present: ['/usr/bin/colmap'], path: '/usr/bin' })
+  assertEquals(tool(report, 'colmap').colmapOptions, undefined)
+  assertEquals(report.pipelines.find((p) => p.id === 'colmap-poses')!.status, 'ready')
 })
 
 test('pipelines: an unknown-torch interpreter (versions off) does not warn', () => {

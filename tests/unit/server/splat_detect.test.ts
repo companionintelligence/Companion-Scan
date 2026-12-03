@@ -19,6 +19,7 @@ import {
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { reportingInterpreter } from './fake_worker.ts'
 
 test('isValidSessionDir accepts canonical session ids, rejects traversal', () => {
   assert(isValidSessionDir('/tmp/scans/sessions/sess-12345-abcde'))
@@ -256,6 +257,30 @@ test('runSplatDetect surfaces an analyzer failure as an error manifest with the 
   assertEquals(manifest.status, 'error')
   assertStringIncludes(manifest.error, 'splat-analyzer exited 1')
   await fs.rm(tmp, { recursive: true })
+})
+
+test('runSplatDetect starts the analyzer under server/exit_with_parent.ts, which leads its process group', { skip: process.platform === 'win32' }, async () => {
+  // So a kill at its deadline takes what it started too, the server stops it when the server stops, and the supervisor
+  // stops it when the server is killed outright, since splat_analyzer does not watch its stdin as this repo's workers do
+  // (server/subprocess.ts; that stop is tests/unit/server/process_groups.test.ts).
+  const tmp = await makeTempDir({ prefix: 'splat-detect-test-' })
+  try {
+    const detectDir = `${tmp}/analyzer`
+    await fs.mkdir(detectDir, { recursive: true })
+    await fs.writeFile(`${detectDir}/run_local.py`, '# stub')
+    const splatPlyPath = `${tmp}/scan.splat.ply`
+    await fs.writeFile(splatPlyPath, 'ply\n')
+    const python = await reportingInterpreter(tmp)
+
+    const result = await runSplatDetect({ splatPlyPath, outputInteractionsPath: `${tmp}/scan.interactions.json`, python: python.bin, detectDir })
+    assertEquals(result.status, 'error', 'the stand-in exits 1')
+    const started = await python.report()
+    assertEquals(started.pgid, started.ppid, 'the analyzer\'s parent leads its process group')
+    assertStringIncludes(started.parent, `server/exit_with_parent.ts splat-detect ${python.bin} ${detectDir}/run_local.py --ply`)
+    assertEquals(started.stdin, 'other', 'the analyzer is given no pipe: its parent watches that')
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
 })
 
 test('runSplatDetect errors when the analyzer produced no interactions.json', async () => {

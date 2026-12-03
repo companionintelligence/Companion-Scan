@@ -43,6 +43,7 @@ import {
   certificateRow,
   refusal,
   renewCommand,
+  renewServiceCommand,
   selectCertificate,
   watchCertificate,
 } from '../../../scripts/lib/tailscale-cert.mjs'
@@ -145,6 +146,11 @@ test('a host whose pairs are all unfit is blocked, and the refusal names the com
   assert.ok(message.endsWith(`Renew it, then start again: ${renewCommand(HOST, dirname(expired))}`), 'and ends with the exact command')
   // On Linux `tailscale cert` writes into the folder it runs in, the last place Vite reads, so the command goes there.
   assert.equal(renewCommand(HOST, '/srv/scan', 'linux'), `cd /srv/scan && tailscale cert ${HOST}`)
+  // On a Mac the App Store build writes the files of `tailscale cert` into its container wherever it runs, so the command
+  // is renew-cert.mjs, which writes the pair it is given on stdout into the folder it runs in, as the cscan-cert agent does.
+  assert.equal(renewCommand(HOST, '/Users/me/Companion-Scan', 'darwin'),
+    `cd /Users/me/Companion-Scan && TAILSCALE_HOSTNAME=${HOST} node scripts/renew-cert.mjs`)
+  assert.equal(renewCommand(HOST, null, 'darwin'), `tailscale cert ${HOST}`, 'the box whose folder is not known may be any box')
   assert.equal(renewCommand(HOST), renewCommand(HOST, process.cwd(), process.platform), 'the working folder unless told otherwise')
   assert.equal(renewCommand(HOST, null), `tailscale cert ${HOST}`, 'with the folder unknown, the bare command')
   // Neither cmd nor Windows PowerShell runs `cd … && …`: on Windows the folder is named in words.
@@ -166,9 +172,14 @@ test('a shell runs the renew command in its folder, whatever the folder is calle
   // A stand-in tailscale that says where it ran and with what.
   const bin = folder('renew-path')
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\npwd\necho "$@"\n', { mode: 0o755 })
-  const run = spawnSync('/bin/sh', ['-c', renewCommand(HOST, awkward)], { encoding: 'utf8', env: { PATH: bin } })
+  const run = spawnSync('/bin/sh', ['-c', renewCommand(HOST, awkward, 'linux')], { encoding: 'utf8', env: { PATH: bin } })
   assert.equal(run.status, 0, run.stderr)
   assert.equal(run.stdout, `${awkward}\ncert ${HOST}\n`)
+  // A Mac's: a stand-in node that says where it ran, with what, and for which host.
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\npwd\necho "$@"\necho "$TAILSCALE_HOSTNAME"\n', { mode: 0o755 })
+  const mac = spawnSync('/bin/sh', ['-c', renewCommand(HOST, awkward, 'darwin')], { encoding: 'utf8', env: { PATH: bin } })
+  assert.equal(mac.status, 0, mac.stderr)
+  assert.equal(mac.stdout, `${awkward}\nscripts/renew-cert.mjs\n${HOST}\n`)
 })
 
 test('no pair for the host is the self-signed fallback: pairs for other names do not count, and half a pair is passed over', () => {
@@ -594,7 +605,11 @@ test('check-cert fails, with the command that renews the pair and the unit that 
   assert.match(failLine!, /^\[check-cert\] FAIL https certificate {2}No HTTPS certificate for 127\.0\.0\.1 is fit to serve \(expired 2026-11-06: /)
   // cscan-web runs it in the repo root, where cscan-cert writes the pair and Vite reads it.
   assert.ok(failLine!.endsWith(`Renew it, then start again: ${renewCommand('127.0.0.1', expired.cwd)}`), failLine)
-  assert.equal(orLine, '[check-cert] Or: systemctl --user start cscan-cert, which renews it and starts cscan-web again if it has failed')
+  assert.equal(orLine, `[check-cert] Or: ${renewServiceCommand()}`, 'the service of this platform')
+  assert.equal(renewServiceCommand('linux'), 'systemctl --user start cscan-cert, which renews it and starts cscan-web again if it has failed')
+  // A Mac has no systemctl: the cscan-cert LaunchAgent renews the pair, and launchd starts the refused cscan-web again.
+  assert.equal(renewServiceCommand('darwin'),
+    'launchctl kickstart gui/$(id -u)/com.companionintelligence.cscan-cert, which renews it; cscan-web starts again within 30 s')
   assert.equal(checkCert({ place: expiredHere, env: { VITE_HOSTNAME: '127.0.0.1' } }).status, 1, 'VITE_HOSTNAME names the host when TAILSCALE_HOSTNAME is unset')
 
   const valid = checkCert({ place: (cwd) => { place(join(cwd, '127.0.0.1'), VALID) } })
@@ -699,8 +714,13 @@ function homeWith(pair: Pair): { home: string; cwd: string; base: string } {
   return { home, cwd: folder('cwd'), base: place(join(home, 'Library/Containers/io.tailscale.ipn.macos/Data/127.0.0.1'), pair) }
 }
 
-/** The dev server options for `config`: a free port on 127.0.0.1, no watcher, no HMR, a scratch cache. */
-function devOptions(config: InlineConfig, extra: InlineConfig = {}): InlineConfig {
+/**
+ * The dev server options for `config`: a free port on 127.0.0.1, no watcher, no HMR, a scratch cache. The port is one
+ * nothing listens on (closedPort), with strictPort: given port 0 itself, Vite's dev server reads it as no port and takes
+ * 5173 (`startServer` in Vite's node chunk), the port a Mac's own Scan server serves on.
+ */
+async function devOptions(config: InlineConfig, extra: InlineConfig = {}): Promise<InlineConfig> {
+  const port = await closedPort()
   return {
     ...config,
     configFile: false,
@@ -709,7 +729,7 @@ function devOptions(config: InlineConfig, extra: InlineConfig = {}): InlineConfi
     clearScreen: false,
     optimizeDeps: { ...config.optimizeDeps, noDiscovery: true, include: [] },
     ...extra,
-    server: { ...config.server, host: '127.0.0.1', port: 0, strictPort: false, watch: null, hmr: false, ...extra.server },
+    server: { ...config.server, host: '127.0.0.1', port, strictPort: true, watch: null, hmr: false, ...extra.server },
   }
 }
 
@@ -729,13 +749,16 @@ function previewOptions(config: InlineConfig, extra: InlineConfig = {}): InlineC
 }
 
 test('vite and vite preview refuse to start on an expired certificate and print the command; with HTTPS off they start', async () => {
-  const config = await repoConfigFor(homeWith(EXPIRED))
-  await assert.rejects(createServer(devOptions(config)), /expired 2026-11-06[\s\S]*tailscale cert 127\.0\.0\.1$/)
-  await assert.rejects(preview(previewOptions(config)), /tailscale cert 127\.0\.0\.1$/)
+  const expired = homeWith(EXPIRED)
+  const config = await repoConfigFor(expired)
+  // This platform's command (renewCommand): on a Mac renew-cert.mjs, elsewhere `tailscale cert`.
+  const renew = renewCommand('127.0.0.1', expired.cwd).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  await assert.rejects(createServer(await devOptions(config)), new RegExp(`expired 2026-11-06[\\s\\S]*Renew it, then start again: ${renew}$`))
+  await assert.rejects(preview(previewOptions(config)), new RegExp(`Renew it, then start again: ${renew}$`))
 
   // vite.http.config.ts turns HTTPS off: no certificate is served, so none is in the way. Its `https: false` is a value
   // Vite's types leave out and its code reads, as there.
-  const plain = await createServer(devOptions(config, { server: { https: false } } as unknown as InlineConfig))
+  const plain = await createServer(await devOptions(config, { server: { https: false } } as unknown as InlineConfig))
   await plain.listen()
   await plain.close()
 })
@@ -778,7 +801,7 @@ type Starter = (typeof STARTERS)[number]
 async function start(starter: Starter, config: InlineConfig, lines: string[]): Promise<{ port: number; close: () => Promise<void> }> {
   const customLogger = keepingLogger(lines)
   if (starter === 'vite') {
-    const server = await createServer(devOptions(config, { customLogger }))
+    const server = await createServer(await devOptions(config, { customLogger }))
     await server.listen()
     return { port: (server.httpServer!.address() as AddressInfo).port, close: () => server.close() }
   }

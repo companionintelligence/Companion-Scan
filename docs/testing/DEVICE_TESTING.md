@@ -13,7 +13,9 @@ from `/quest.html`: Checklist F.
 
 - Phone has the Tailscale app installed, logged into the tailnet, VPN **on**.
 - Server healthy: `curl -fs https://<host>:5173/health` shows
-  `"engineLoadState":"ready"` (or `systemctl --user status cscan-server cscan-web`).
+  `"engineLoadState":"ready"` (or `systemctl --user status cscan-server cscan-web` on a Linux box; on a Mac,
+  `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server | grep -E 'state|last exit'`, and the same
+  for `cscan-web`).
 - Get URLs onto the phone with a terminal QR code:
 
   ```bash
@@ -284,6 +286,45 @@ measured**. ADR 0005 rule 5 says a tolerance must cite a measurement; this is th
    - [ ] A "4D person" layer appears and animates on a loop
    - [ ] Toggling scan-splat visibility hides it and pauses playback
    - [ ] Resident memory stays bounded over a few minutes of looping (the windowed loader)
+3. Where the subsystem fetches clips from, with `FDANYONE_CALLBACK_BASE` unset on the Scan server. The
+   default is the page origin, `https://<this server's Tailscale name>:5173`, which Vite forwards to
+   the API (`tests/unit/server/ingest_stream_server.test.ts` holds the URL; nothing has fetched
+   through it from the subsystem's machine). The stub does not download clips, so on the machine the
+   subsystem runs on:
+   - [ ] `curl -fsS -o /dev/null -w '%{http_code}\n' https://<host>:5173/sessions/<sessionId>/clip/clip.mp4`
+         prints `200` or `206` (with sign-in on, add `-H "Authorization: Bearer $FDANYONE_TOKEN"`, as
+         the subsystem does)
+   - [ ] On the GPU box, one take run without `--stub` does not fail with `could not download
+         clip 1`, the error the subsystem gives when that fetch fails
+
+### C5 — Upload limits *(S-08)*
+
+The API takes at most `INGEST_MAX_CONCURRENT` uploads at once (default 16, twice the eight phones a
+take may have), answers one more `503` with `Retry-After: 30`, and ends an upload that stops
+arriving for 2 minutes, or arrives slower than 32 KiB a second on average after its first minute,
+with `408` (`server/ingest_slots.ts`, `server/multipart_stream.ts`). The page sends a refused person
+clip again after the wait (`src/capture/clip-upload.ts`). The unit tests run these on one machine;
+these rows run them with phones.
+
+1. Eight phones join one take and stop it together, so all eight clips upload at once:
+   - [ ] Every phone ends on "Person clip uploaded", and none shows "Clip upload waiting"
+2. Restart the server with `INGEST_MAX_CONCURRENT=1`. Start a walkthrough video upload on one phone,
+   and while it runs, stop a person clip on a second phone:
+   - [ ] The second phone shows "Clip upload waiting" with the server's reason and "Trying again in
+         30 s (try 2 of 5)"
+   - [ ] Its clip lands once the first upload is done, without anyone touching the phone
+   - [ ] Unset `INGEST_MAX_CONCURRENT` and restart afterwards
+3. Lock a phone partway through a large clip upload, and keep it locked for more than 2 minutes.
+   Watch `ls -l "$SCANS_DIR/tmp"` on the server while it is locked:
+   - [ ] The upload's `ingest-…` file stops growing and is gone within about 2 minutes: at once if
+         the phone closed the connection, or once nothing has arrived for 2 minutes (`408`). No log
+         line says which
+   - [ ] Unlocked, the phone sends the clip again or says why it failed; record which
+4. From a phone on the tailnet and off the LAN, upload a walkthrough video of more than 1 GB through
+   `https://<host>:5173`:
+   - [ ] It lands, however long it takes. Record the time, and the protocol Safari used (Web
+         Inspector, Network, Protocol column): Vite's server ends an HTTP/1.1 upload through it after
+         300 s (`server/http_server_options.ts`), and an HTTP/2 one has no such limit
 
 ---
 
@@ -304,7 +345,7 @@ menu on the Mac and use the console. The commands below run there.
 | 1 | Launch the app, start the scanner, grant camera permission | The camera shows behind the web view, fitted whole (contain fit); the HUD sits on top |
 | 2 | Walk slowly around a room | Pose events move the overlay; the HUD tracking reads NORMAL |
 | 3 | Aim at a wall: `await Capacitor.Plugins.ScanAR.hitTest({ x: 0.5, y: 0.5 })` | `rotation` is not `[0,0,0,1]`; its Y axis is horizontal (the wall's normal), so a placed item faces the wall |
-| 4 | Background the app for 10 s, then return | The Web Inspector shows the state after return: the first `tracking` event is `notAvailable`, then pose events carry `normal` or `limited.relocalizing`. The page logs each change as `[native-ar] trackingStatus: NOT_AVAILABLE`, then `NORMAL` (or `LIMITED (RELOCALIZING)`), and, because tracking was missing for more than a second (`RECOVERY_SUSPECT_MS`), a suspect epoch: `[native-ar] frame discontinuity <n>: recovered`. That line says the coordinates may have moved, not that they did: judge whether the scan keeps its coordinates by the overlay, which should sit on the same spot of the floor. Whether a loss this long should open an epoch for the native session, as it does for the web runtimes, is the owner's call; until it is made, record what the log shows Since wave 14 a session with no named Place (`?world=default`) does not relocalize: ARKit restarts it at once in a new frame, so expect a fresh start there instead of `limited.relocalizing` (`sessionShouldAttemptRelocalization`). |
+| 4 | Background the app for 10 s, then return | The Web Inspector shows the state after return: the first `tracking` event is `notAvailable`, then pose events carry `normal` or `limited.relocalizing`. The page logs each change as `[native-ar] trackingStatus: NOT_AVAILABLE`, then `NORMAL` (or `LIMITED (RELOCALIZING)`), and, because tracking was missing for more than a second (`RECOVERY_SUSPECT_MS`), a suspect epoch: `[native-ar] frame discontinuity <n>: recovered`. That line says the coordinates may have moved, not that they did: judge whether the scan keeps its coordinates by the overlay, which should sit on the same spot of the floor. Whether a loss this long should open an epoch for the native session, as it does for the web runtimes, is the owner's call; until it is made, record what the log shows. Since wave 14 a session with no named Place (`?world=default`) does not relocalize: ARKit restarts it at once in a new frame, so expect a fresh start there instead of `limited.relocalizing` (`sessionShouldAttemptRelocalization`). The plugin says so with a `reset` event before the new frame's first pose, and the page logs `[native-ar] the native session started again in a new frame: interruption`, then `[native-ar] frame discontinuity <n>: reset`. If that `reset` line is missing after a return to a `default` scan, record it: ARKit did not ask the plugin before it restarted |
 | 5 | Walk the room for a few seconds, then `await Capacitor.Plugins.ScanAR.saveWorldMap({ name: 'room-7' })` | Resolves with `{ name, bytes }`. Right after start it rejects with ARKit's reason, so save once the room is mapped |
 | 6 | Quit the app fully, relaunch, stand where the map was saved, and run `await Capacitor.Plugins.ScanAR.start({ depth: false, hitGrid: 20, worldMap: 'room-7' })` before the scanner starts | Resolves with `worldMap: "loaded"`; `tracking` events go `limited.relocalizing`, then `normal`, and the overlay lines up with the saved room |
 | 7 | Quit the app fully again, relaunch, and run the same start with `worldMap: 'room-none'` | Resolves with `worldMap: "missing"`, and the session runs fresh |
@@ -313,17 +354,64 @@ menu on the Mac and use the console. The commands below run there.
 | 10 | With row 6's session running, background the app, wait 10 s, return, then open Xcode → Devices and Simulators → the app → Download Container | `AppData/Library/Application Support/ScanWorldMaps/room-7.worldmap` exists: the autosave ran when the app went to the background |
 | 11 | Start the scanner, wait 3 s after tracking reads NORMAL, then run `(await Capacitor.Plugins.ScanAR.captureFrame({ depth: false, maxLongEdge: 1280, jpegQuality: 0.8 })).exposure`. Glance at a bright window for 2 s. Then walk into a much darker room, stay 10 s, and run it again. Background the app, return, and run it at once and after 3 s | `locked: true` and `whiteBalanceLocked: true`, with `durationS` 0.004 or less in a lit room. Exposure and colour do not drift while locked, nor with the glance. The darker room relocks after about 5 s (a visible step, then `locked: true` again). Just after the return it reads `locked: false`, and `true` after 3 s |
 | 12 | Same call, standing still, then while turning quickly | `width` 960, `height` 1280, `intrinsics` with `fx` near `fy`, `cx` near 480 and `cy` near 640; `motionBlurPx` under 1 standing still and well over 3 in a quick turn. Save the `jpegBase64` and check it is upright and sharp |
-| 13 | Turn **Camera frames** on and stream a walk around a room, once in good light and once with the lights low | The server's `keyframes.jsonl` lines carry `fx`, `fy`, `cx`, `cy`, `perFrame`, `exposure` and `motionBlurPx`; most `motionBlurPx` are 3 or less in good light; in low light frames still arrive, with `[keyframes] no sharp frame in 4 tries` lines in the console. Record the number of frames, bytes per frame and any skipped count |
+| 13 | Turn **Camera frames** on and stream a walk around a room, once in good light and once with the lights low | The server's `keyframes.jsonl` lines carry `fx`, `fy`, `cx`, `cy`, `perFrame`, `exposure` and `motionBlurPx`; most `motionBlurPx` are 4.5 or less in good light, the gate's limit for the app's 1920 px keyframes (`NATIVE_MAX_MOTION_BLUR_PX` in `src/capture/keyframes.ts`: 3 px at 1280, scaled; `tests/unit/node/wp-ios-capture.test.ts`); in low light frames still arrive, with `[keyframes] no sharp frame in 4 tries` lines in the console. Record the number of frames, bytes per frame and any skipped count |
 | 14 | Leave a scan without End scan. Open the scanner on a Place name this phone has never saved: `location.assign('/?world=leave-1')`. Tap Walk the room, pick a Place, and walk the room for half a minute with tracking NORMAL. Tap **3D** in the rail and confirm "Leave scan?". Open the geo view with `location.assign('/locar-viewer.html')`, which hands it the Places, and close it. Then `location.assign('/')`, tap "Make a splat on this iPhone", and close that. Before any other scan, run `await Capacitor.Plugins.ScanAR.start({ depth: false, hitGrid: 20, worldMap: 'leave-1' })`, then `await Capacitor.Plugins.ScanAR.stop()`. Repeat with `leave-2`, leaving by `location.reload()` instead of the link | The camera indicator (the green dot at the top of the screen) goes off a few seconds after the scanner closes, once the map is saved. The geo view and the splat capture both open; neither is refused with "Stop the scan before…". The start resolves with `worldMap: "loaded"`: the map was saved as the scan ended. The same after the reload |
+| 15 | The hit grid's cost, over a 10-minute walk. Profile the app from Xcode (Product → Profile, Time Profiler) and walk a named Place with tracking NORMAL. Then, standing still and aimed at a wall: `let grid; await Capacitor.Plugins.ScanAR.addListener('hits', (e) => { grid = e })`, wait a second, and compare `grid.samples[10 * grid.cols + 10]` with `await Capacitor.Plugins.ScanAR.hitTest({ x: 0.525, y: 0.525 })` | On the main thread, `castHitGrid` only builds rays: no ARKit `raycast` runs under `session(_:didUpdate:)`. The raycasts run on another thread, the `com.companionintelligence.scan.hits` queue. Write down their share of the CPU, the frame rate, the battery drop and the thermal state, and that the app did not crash. Both samples hit, within a few centimetres of each other: the grid cell and the hit test aim at the same point of the overlay |
+| 16 | ARKit failing the session. Turn the app's camera off (Settings → Privacy & Security → Camera → Scan), open the app and tap Walk the room. Then run `await Capacitor.Plugins.ScanAR.captureFrame({ depth: false })`. Turn the camera back on and start again. If ARKit ever fails a scan under way in any row (the console line below, after poses), record it | The scanner's status line reads "Camera access is blocked", whatever the phone's language. The console shows `[native-ar] the native session failed:` with `{"code":103,"domain":"com.apple.arkit.error"}`, and no `[native-ar] trackingStatus: NORMAL`. The capture rejects with "AR stopped: …". The next start runs. A failure after poses opens the "AR stopped" sheet; "Save and end" saves the scan so far and ends it |
+| 17 | A saved map ARKit refuses. ARKit gives no way to make it refuse one on purpose, so watch every start from a saved map (rows 6 and 14, and each scan of a saved Place) for `[native-ar] the native session started again in a new frame: worldMapRejected` | Where it appears: tracking starts afresh, the overlay does not line up with the saved room, and the scan goes on. The usual refusal comes while the session is still relocalizing (`LIMITED (RELOCALIZING)`), before tracking has read NORMAL: then the `worldMapRejected` line is all the page logs of it, and the scan stays in its first epoch, because nothing was recorded in the refused map's frame. Only when ARKit refuses the map after tracking has read NORMAL does the console also log `[native-ar] frame discontinuity <n>: reset` and the scan start a new epoch. A start run from the console (row 6) resolves with `worldMap: "rejected"`, or with `"loaded"` when ARKit refused the map only after the session's first frame. After the first autosave that follows, the refused map is the `.previous` copy beside the Place's map in the container (row 10); the next autosave replaces it. Write down the Place, the phone, and whether tracking had read NORMAL before the line |
+| 18 | The geo view with something open over the app. From the console, open the sheet sign-in uses: `await Capacitor.Plugins.Browser.open({ url: 'https://example.com' })`. While it is up, run `await Capacitor.Plugins.ScanAR.openGeoView({ places: [] })`. Close the sheet, and run it again; then `await Capacitor.Plugins.ScanAR.closeGeoView()`. Then run `Capacitor.Plugins.ScanAR.openGeoView({ places: [] }); await Capacitor.Plugins.ScanAR.closeGeoView()` in one line, then `await Capacitor.Plugins.ScanAR.start({ depth: false, hitGrid: 20 })` and `await Capacitor.Plugins.ScanAR.stop()`. Last, open the sheet again and run `location.assign('/locar-viewer.html')`; once that page has loaded under the sheet, close the sheet and tap **Show Places again** | Over the sheet, the call rejects at once with "Close what is open over the app before opening the geo view." and nothing opens. With the sheet closed it resolves `{ shown: 0 }` once the geo view is up, and `closeGeoView()` closes it. Opened and closed at once, the geo view comes up and goes, and both calls resolve. The start after it resolves: nothing is left open that would refuse it with "Close the geo view before starting a scan". Under the sheet, the geo-view page reads "could not open the native geo view (Close what is open over the app before opening the geo view.)" and shows **Show Places again**, which opens the geo view with the Places once the sheet is closed |
+| 19 | Leaving the app while a map is being saved, and how long a save takes. With row 6's session running and the room mapped, run `Capacitor.Plugins.ScanAR.saveWorldMap({ name: 'room-7' }).then(console.log, console.error)` and go to the home screen at once. Wait 30 s, return, and download the container (row 10). Also pull Control Center down and back during a scan, and run two saves at once: `await Promise.all([Capacitor.Plugins.ScanAR.saveWorldMap({ name: 'room-7' }), Capacitor.Plugins.ScanAR.saveWorldMap({ name: 'room-7' })])`. Last, on the largest Place at hand, walk all of it for 10 minutes with tracking NORMAL, then tap Stop | On return the console shows the first save's `{ name, bytes }`, and Xcode's console has no `out of background time` line. Both of the two saves resolve, one after the other. The container has `room-7.worldmap` with the time of the last save and `room-7.worldmap.previous` beside it, and a start with `worldMap: 'room-7'` resolves `loaded`. With Control Center, Xcode's console logs `[ScanAR] autosave skipped:` only while tracking is not NORMAL or the room is not mapped. Each save logs `[ScanAR] world map handed over in <s> s: <n> bytes written`: write down the longest time and its bytes, on the large Place above all. A handover slower than the 10 s wait logs `after the wait` in that line, and its map is still written |
 
 Rows 5–10 test the plugin directly. In the app, the native session takes its
 map name from the page's `?world=` Place (never `default`), so these rows are
 the check of relocalization until the Place flow is confirmed on a phone (see
 ADR 0010).
 
+**The app around the scan.** Rows 20 to 22 time the app's start and check which runtime may have the camera.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 20 | Launch time (N-01 of the iOS review). Delete the app, install a debug build, and launch it from the home screen while a screen recording with a clock runs. Read the console in Web Inspector, or launch with `xcrun devicectl device process launch --console --terminate-existing --device <id> com.companionintelligence.scan` in place of the tap. Quit the app from the app switcher and launch it again, then run `location.reload()` in the console. Make one of the launches with Xcode's debugger detached: install with `xcrun devicectl device install app`, not Xcode's Run | The start screen shows within 5 s of the tap, both times. The console has one line each time the Start button is ready: `[launch] first launch: Start ready <ms> ms after the page began loading (first paint <ms> ms; page began <time>)` on the first launch, `[launch] relaunch: …` after the relaunch, and `[launch] page load: …` after the reload. Write down the three times, the time from the tap to the start screen in the recording, and which launches had the debugger attached. A first launch that stays blank for long, as the Simulator's did for over a minute, is a finding: record it in Web Inspector's Timelines tab |
+| 21 | Person capture while ARKit scans. Tap Walk the room, pick a Place, and walk until tracking reads NORMAL. Tap **More** and look at the Person button, then tap it. Read `document.getElementById('person-capture-btn').title` in the console | The Person button is dimmed and reads Off. The tap shows `✕ Person capture is off while ARKit runs the scan: both need the camera` in the status line and does nothing else: no camera prompt, no recording, and the camera picture keeps moving. Tracking stays NORMAL, with no `[native-ar] trackingStatus: NOT_AVAILABLE` line. The title is the same sentence, without the ✕ |
+| 22 | 8th Wall in the app. With Web Inspector's Network tab open, run `location.reload()` and wait at the start screen, then run `await XR8.loadChunk('slam')`. Next, run `location.assign('/?ar=8thwall')`, tap Walk the room, pick a Place and walk until tracking reads NORMAL. Tap **More**, then **Person**; wait 6 s and tap **Person** again. Wherever a native start fails in another row (`[native-ar] the native session did not start; using the web runtime:`), look at the Person button there too | At the start screen the Network tab lists `xr.js` and no `xr-slam.js`, and the `loadChunk` call fetches `xr-slam.js` and resolves. With `?ar=8thwall` the status line reads "8th Wall ready", the console shows `[8thwall] Camera status:` lines, then `[8thwall] trackingStatus: NORMAL`, and no `[native-ar] trackingStatus:` line. The Person button is not dimmed and has no Off, and the first tap reaches the recorder: record whether it records ("Recording a person") and whether 8th Wall keeps tracking, as Checklist C1 asks. After a failed native start the button is not dimmed either, and `xr-slam.js` is fetched only then |
+
+Rows 20 to 22 check on the phone what the tests read in the code. Row 20: the scanner logs one launch line each time its
+Start button is ready: `first launch` until this phone has logged one, then `relaunch` in a new run of the app and
+`page load` within a run (`tests/unit/node/launch_timing.test.ts`). Row 21: while the native runtime has the scan, the
+Person button is off and a tap never asks for the camera (`tests/unit/node/person_clip_camera.test.ts`). Row 22: the iOS
+app loads the engine without its SLAM chunk, which `src/ar/eighthwall.ts` loads when 8th Wall starts
+(`tests/unit/node/desktop_engine_state.test.ts`), and a scan on 8th Wall offers person capture again
+(`person_clip_camera.test.ts`). Not run on a device.
+
+**Room, the RoomPlan prototype** (R-18 of the 2026-12-02 iOS review, off by default; [docs/targets/ios.md](../targets/ios.md)).
+Row 23 needs an iPhone with LiDAR, a tape measure, the Mac's server log, and an iPhone without LiDAR for its last step.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 23 | On the LiDAR iPhone, tap Walk the room, pick a scratch Place, walk until tracking reads NORMAL, and tap **More**. Turn **Room** on, scan the room for a minute, then tap **Stop** and **Save and stop**. RoomPlan's screen opens: walk the walls as its coaching says, tap **Done**, time how long until the button reads **Keep room**, and tap it. On the Mac, open the scan's room, the newest `*.roomplan.json` in the server's scans folder (`SCANS_DIR`, `./scans` by default), and measure two walls and a door with the tape. Then scan again with Room on and tap **Cancel** on RoomPlan's screen. Last, on the iPhone without LiDAR, open **More** | The server log says `[scan] Saved the RoomPlan room of <scan>: <n> surfaces`, and the file holds `walls`, `doors`, `windows`, `openings` and `floors`, `roomPlanVersion`, `osVersion` and `frame`. Write down the build time after Done (the capture gives up after 30 s), `frame` (`scan` is expected; `unverified` means RoomPlan's room cannot be placed in the scan), which entry of a wall's `dimensions` is its width, and each measured length against the tape. The scan's GLB and sidecar are as for a scan without Room. With Cancel the scan is saved with no room, and the page logs `[room] no room goes with this scan: cancelled`. On the iPhone without LiDAR there is no Room button |
+
+Row 23 checks on the phone what `tests/unit/node/native_ar_room_plan.test.ts` reads in the Swift and runs against a
+stand-in plugin, and what `tests/unit/server/room_plan.test.ts` runs on the server: Room is offered only where the plugin
+says RoomPlan runs and stays off until turned on; RoomPlan runs on the scan's own session after a named Place's map is
+saved, and the page ends the session after the room whatever happened on RoomPlan's screen; the room goes up as the
+upload's `roomPlan` part, and the server keeps it beside the scan, serves it, deletes it with the scan, and never refuses
+a scan for its room. RoomPlan's own behaviour on that session, the room's frame and its accuracy are what only a phone
+can show. Not run on a device.
+
 Row 14 checks on the phone what `tests/unit/node/wp-leave-scanner.test.ts` reads in the code: the page stops the AR
 provider on `pagehide`, and the plugin ends its session itself when the web view loads another page, after it saves a
 named Place's map. Not run on a device.
+
+Rows 15 to 19 check on the phone what the tests read in the Swift and run against a stand-in plugin. Row 15: the hit
+grid's raycasts run off the main queue, one grid at a time, with the event's shape unchanged
+(`tests/unit/node/native_provider.test.ts`). Rows 16 and 17: ARKit's failure ends the session as `stop()` does, and
+the page ends the scan; a refused map restarts the session without it, and the page starts a new epoch only when
+tracking had read NORMAL before the refusal (`tests/unit/node/wp-leave-scanner.test.ts`,
+`tests/unit/node/native_ar_provider.test.ts`). Row 18: the geo view opens only over nothing, and the geo-view page offers
+it again after a refusal (`wp-leave-scanner.test.ts`). Row 19: one save at a time, each with background time, and a map
+ARKit hands over after the wait still written (`tests/unit/node/mobile_shell_config.test.ts`). The cost the old hit grid
+had on the main queue was never measured, so row 15 records the new one rather than a gain, and how long ARKit takes to
+hand over a large Place's map was never measured either, so row 19 records it. Not run on a device.
 
 **In the Android app**, row 4 reads differently. ARCore has no relocalization state, so after a
 resume a session that had already tracked reports `notAvailable`, then plain `limited`, with no
@@ -331,13 +419,33 @@ reason, until it tracks again; the page reads that as LIMITED with no reason
 (`ScanARRules.java`, `everTracked`). Not run on a device. The Android app has a checklist of its
 own: Checklist E.
 
+### D-sign-in — the Companion session on the iPhone
+
+Rows S1 to S4 check on the phone what the tests read in the code and run against stand-ins. The app keeps its session in
+the Keychain, bound to this phone (`ScanKeychainPlugin.swift`, `src/shared/shell-session-store.ts`;
+`tests/unit/node/shell_session_keychain.test.ts`, `tests/unit/node/mobile_shell_config.test.ts`), and moves there a token
+an older build kept in `localStorage`. It signs in with a state of its own (`tests/unit/node/shell_sign_in.test.ts`). A
+picture, a download link or a socket carries a URL token of five minutes, never the session
+(`tests/unit/node/url_token.test.ts`). The rows need a Scan server with sign-in on (`PORTAL_OIDC_ENABLED` on and
+`OIDC_ISSUER_URL` set), updated with this build (`mobile/README.md`, *Companion Account sign-in*), and the Web Inspector
+console as above. None has run on a device.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| S1 | Tap Sign in with Companion Account and finish the sign-in. Run `localStorage.getItem('companion-scan-shell-session')`, then `await Capacitor.Plugins.ScanKeychain.get({ key: 'companion-scan-shell-session' })`. Quit the app fully, relaunch it, and read the Sign-in row again | The sheet closes by itself and the Sign-in row reads "Signed in." The first command gives `null`. The second gives `{ value }`, and `JSON.parse(value)` holds `server`, the Scan server's address, and `token`. After the relaunch the row still reads "Signed in." |
+| S2 | Install a build from before the Keychain store, which kept the token in `localStorage`, and sign in with it. Install this build over it without deleting the app, launch it, and run row S1's two commands | Still signed in, with no new sign-in: the Sign-in row reads "Signed in." `localStorage` gives `null`, and the Keychain holds the token, with this server |
+| S3 | After row S1, make an encrypted backup of the phone in Finder, or an iCloud backup, and restore it to a second iPhone. Open the app there | The app's Places and its saved Scan server came back with the backup, and the Sign-in row offers sign-in again: the session did not come with them. If the app or its Places did not come back (a restore does not download a development build again), the row shows nothing: record it as blocked |
+| S4 | Open a scan in the editor that has a LAS, floor-plan or splat download. Wait more than 5 minutes, then tap one of its download links | The file opens or downloads in the phone's browser, which the app hands any address outside it to, and the server sends it rather than a `401`: the tap signed the link afresh, since any URL token the link was given has lapsed by then. The Web Inspector's network list shows a `POST /authenticate/url-token` at the tap |
+
+Row S4 applies to the Android app too: run it there after row 11 of Checklist E.
+
 ## Checklist E — native ARCore (Scan Android app)
 
 The Android app (`mobile/android`) runs `ScanARPlugin.java` (ARCore) and falls back to 8th Wall,
 then WebXR, when the native session cannot start. Install the debug APK with `adb install -r`:
 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`, or the device kit's ARCore build. Use
 a phone or tablet with Google Play Services for AR installed (the Galaxy Tab S8 Ultra and S9
-Ultra) for rows 1 to 12, and a device without ARCore, such as a Beam Pro, for row 13.
+Ultra) for every row but row 13, which needs a device without ARCore, such as a Beam Pro.
 
 To drive the plugin, open `chrome://inspect` in Chrome on the Mac with the device on adb, choose
 the app's WebView, and use its console: a debug build lets Chrome inspect it. The commands below
@@ -359,16 +467,31 @@ run there.
 | 12 | Install the 8th Wall build over the app (`scan-android-8thwall-debug.apk`, or `npm run build:8thwall` in `mobile/` and Gradle) and repeat rows 3 to 5 | The status line reads "8th Wall ready", and no `[native-ar] trackingStatus:` line appears. `[8thwall] Camera status:` lines say whether the start got past `hasStream` to `hasVideo`, then `[8thwall] trackingStatus:` reads NORMAL. Press Start again if it stalls at `hasStream` (on a Beam Pro in Chrome, about 2 starts in 8 reach video) |
 | 13 | On a device without ARCore, or with Google Play Services for AR uninstalled: launch, read `capabilities()` and the status line, then start AR | `supported` is false, and `reason` says why: "This device does not support ARCore." or "ARCore is not installed. Install or update Google Play Services for AR." Where ARCore can run but is missing, `installable` is true and the status line reads "ARCore is not installed, using 8th Wall". The scanner runs on 8th Wall |
 | 14 | Planes. With AR running, in the console: `await Capacitor.Plugins.ScanAR.addListener('planes', (e) => console.log(e.planes.length, JSON.stringify(e.planes.map((p) => [p.id, p.type, p.polygon.length])), e.subsumed ?? []))`, then walk the floor and pass a wall and a table | One line at most every second, and only while a plane grows or a new one appears. Each plane has an `arplane-<n>` id that stays the same from line to line, a `type` of `HORIZONTAL_UPWARD_FACING`, `HORIZONTAL_DOWNWARD_FACING` or `VERTICAL`, and at most 64 outline vertices. When two floor planes merge, the one taken over is named once in `subsumed` and is not listed again. Write down how many seconds pass before the floor's first line, and whether a table top comes up as its own upward plane |
+| 15 | Leave a scan without End scan. Start AR as in row 4 and walk until tracking reads NORMAL. Then run `location.reload()` in the console. Start AR again, and repeat with `location.assign('/')` | Within a second or two of the page going, the green camera dot at the top of the screen goes off, and another camera app can open the camera. The page that loads hears nothing from the old session: no `[native-ar] trackingStatus:` line until AR is started from it, and AR starts from it as in row 4 |
 
 Rows 2, 6, 8, 9 and 14 test the plugin directly. An install signed with the same key keeps the app's
 scans; one signed with another key needs the app uninstalled first, which deletes them. Not run on
 a device yet.
+
+Row 15 checks on the device what `tests/unit/node/wp-leave-scanner.test.ts` reads in the Java and in Capacitor's Android
+bridge: the bridge calls each plugin's `removeAllListeners()` as the WebView starts to load another page, and the plugin
+then releases ARCore and the camera as `stop()` does. Not run on a device.
 
 The scanner turns row 14's planes into the scan's room structure (`src/ar/native-scene.ts`): a vertical plane is a
 wall, a downward one the ceiling, an upward one the floor when it lies within 15 cm of the lowest upward plane, and any
 other upward plane a raised surface with no tag. Planes alone cannot see the object itself, so a detection is placed on
 them (`src/spatial/scene-raycast.ts`) only when ARCore's hit test and feature points miss it, and they ride in the
 scan's upload as its `sceneGraph`. Nothing about them has run on a device.
+
+**Person capture beside ARCore.** Row 16 checks which runtime may have the camera, as Checklist D row 21 does on iOS.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 16 | Person capture while ARCore scans. Start AR as in row 4 and walk until tracking reads NORMAL. Tap **More** and look at the Person button, then tap it. Do the same on the 8th Wall build (row 12) | Under ARCore the Person button is dimmed and reads Off. The tap shows `✕ Person capture is off while ARCore runs the scan: both need the camera` in the status line and does nothing else: no camera prompt, no recording, and the camera picture keeps moving, with no `[native-ar] trackingStatus: NOT_AVAILABLE` line. On the 8th Wall build the button is not dimmed and the tap reaches the recorder: record whether it records and whether 8th Wall keeps tracking, as Checklist C1 asks |
+
+Row 16 checks on the device what `tests/unit/node/person_clip_camera.test.ts` reads in the code: while ARCore has the
+scan, from the moment the native runtime is chosen, the Person button is off and a tap never asks for the camera; on a
+web runtime it is on. Not run on a device.
 
 ## Checklist F — Meta Quest 3 scene scanner (WebXR, `/quest.html`)
 
@@ -400,6 +523,25 @@ the walls, the floor, one table and one couch. Put the Quest on the tailnet. Loa
 Record in the results: the headset (Quest 3 or 3S), Horizon OS and Quest Browser versions, the granted feature list of
 step 3, every raw label of step 4, and steps 6 to 9 as pass or fail with what was seen. Nothing in this checklist has run
 on a Quest; the iwer emulator runs the same code against an emulated room in `tests/mock-webxr-scene.spec.ts`.
+
+## Server restart on the Mac (LaunchAgents)
+
+When the Scan server is a Mac that runs the LaunchAgents ([DEPLOY.md](../operations/DEPLOY.md#macos-launchd)), this
+checks what they promise: after a restart and a log-in the server is back by itself, a phone signed in before is still
+signed in, and the certificate agent has run. Use a server with sign-in on (`PORTAL_OIDC_ENABLED`) and `SESSION_SECRET`
+unset in `~/.config/cscan/env`, so that sessions are signed with the key the server keeps in its worlds folder
+(`.session-secret`).
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 1 | On the phone, in the Scan app, tap Sign in with Companion Account and finish the sign-in (Checklist E row 11 on Android). Then tap Walk the room | The Sign-in row reads "Signed in.", and the Place picker lists the Places |
+| 2 | Restart the Mac and log in. Wait a minute, then on the Mac run `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server \| grep -E 'state\|last exit'`, the same for `cscan-web`, and `curl -fs https://<host>:5173/health` | Both agents read `state = running`, and `/health` answers. `~/Library/Logs/cscan/server.log` has `[server] Sign-in sessions are signed with the key kept in <worlds folder>/.session-secret.`, and never the key itself |
+| 3 | Open the app on the phone again, without signing in, and tap Walk the room | Still signed in: the Sign-in row reads "Signed in.", with no sign-in link, and the Place picker lists the Places |
+| 4 | On the Mac: `tail -n 2 ~/Library/Logs/cscan/cert.log`, now and again a week later | A `[renew-cert] PASS https certificate` row from the run at log-in, or WARN in the certificate's last 30 days, with the command that renews it. A week later there is a row from Monday at 04:17, or from the first wake after it if the Mac slept then |
+
+Not run on a Mac yet. In the tests, `tests/unit/server/session_secret.test.ts` restarts a real server and a token from
+before the restart is still accepted after it, and `tests/unit/node/wp-launchd-services.test.ts` checks the agents and
+the installer against stand-in programs; neither loads an agent.
 
 ## Results matrix
 
@@ -1935,9 +2077,9 @@ the URL; the bearer token is the only control. Prefer the tailnet.
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Certificate warning on device | Cert missing/expired or hostname mismatch | `tailscale cert <host>` in the repo root, then `systemctl --user restart cscan-web` |
+| Certificate warning on device | Cert missing/expired or hostname mismatch | `tailscale cert <host>` in the repo root, then `systemctl --user restart cscan-web`. On a Mac: `launchctl kickstart gui/$(id -u)/com.companionintelligence.cscan-cert` renews it into the repo root (`~/Library/Logs/cscan/cert.log` says what it did), and a running cscan-web serves it without a restart; if the warning stays, `launchctl kickstart -k gui/$(id -u)/com.companionintelligence.cscan-web` |
 | Page loads over `http://` or "HTTPS required" banner | Opened via IP or wrong scheme | Use the `https://<host>.ts.net:5173` URL (npm run qr) |
-| "Server unreachable — is Tailscale connected?" HUD | VPN off on the phone, or cscan-server down | Tailscale app → VPN on; `systemctl --user status cscan-server` |
+| "Server unreachable — is Tailscale connected?" HUD | VPN off on the phone, or cscan-server down | Tailscale app → VPN on; `systemctl --user status cscan-server`, or on a Mac `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server \| grep -E 'state\|last exit'` and `~/Library/Logs/cscan/server.log` |
 | "Model warming up — retry in a few seconds" | First inference after idle loads weights into VRAM | Retry; check `journalctl -u ollama -f` |
 | Detections very slow (>30 s) or 504 | Model too large / running on CPU | `ollama ps` should show 100% GPU; install/re-pick via `npm run setup:models` + `npm run bench:models`, set `OLLAMA_MODEL` in `~/.config/cscan/env` |
 | Camera prompt never appears | Not a secure context, or Start not triggered by a user tap | Check /smoke.html Secure Context row; don't script the tap |

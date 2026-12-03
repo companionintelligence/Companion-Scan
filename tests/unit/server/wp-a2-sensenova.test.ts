@@ -4,12 +4,12 @@
  * stopped and reported as an error. The launcher here is a stand-in that records
  * its arguments, so no SenseNova checkout or model is needed.
  *
- * Limitation: the timeout test's stand-in launcher is `exec sleep 30`, so the
- * kill reaches the process that is actually running. The real launcher is a bash
- * script that runs python as a child. SIGKILL goes only to bash, so that python
- * child can keep running after the timeout is reported. The helper's grace period
- * then returns without its output. This test shows the timeout is reported and
- * bounded. It does not show that no child survives the kill.
+ * The first timeout test's stand-in launcher is `exec sleep 30`, so the kill
+ * reaches the process that is actually running. The real launcher is a bash
+ * script that runs python as a child. The launcher runs under
+ * server/exit_with_parent.ts, in a process group that supervisor leads
+ * (server/subprocess.ts), so SIGKILL takes that child too: the timeout test after
+ * it shows it with a launcher that runs `sleep` as a child and waits for it.
  *
  * Run: node --test tests/unit/server/wp-a2-sensenova.test.ts
  */
@@ -18,6 +18,7 @@ import { assertEquals } from './assert.ts'
 import { assertStringIncludes } from './assert.ts'
 import { runSenseNovaVision } from '../../../server/sensenova_vision.ts'
 import { whichPath } from '../../../server/exec_probe.ts'
+import { gone, isRunning, reportingInterpreter } from './fake_worker.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -34,11 +35,20 @@ exit 0
 
 /**
  * A launcher that never finishes on its own. `exec` replaces the shell with sleep,
- * so the kill reaches the process that is running. A real launcher's python child
- * would not be reached (see the limitation in the header).
+ * so the kill reaches the process that is running.
  */
 const HANGING_LAUNCHER = `#!/bin/sh
 exec sleep 30
+`
+
+/**
+ * A launcher that runs its work as a child, as the real one runs python: it
+ * writes the child's pid next to itself and waits for it.
+ */
+const LAUNCHER_WITH_CHILD = `#!/bin/sh
+sleep 30 &
+echo $! > "$(dirname "$0")/child.pid"
+wait
 `
 
 async function makeFixture(
@@ -151,3 +161,43 @@ test('SenseNova: a run past SENSENOVA_TIMEOUT_MS is killed and reported as an er
       await fs.rm(root, { recursive: true })
     }
   })
+
+test('SenseNova: a run past its budget is stopped with the child its launcher started', { skip: !hasBash || process.platform === 'win32' }, async () => {
+  const root = await makeTempDir({ prefix: 'wp-a2-sensenova-' })
+  const previous = process.env.SENSENOVA_TIMEOUT_MS
+  let child = 0
+  try {
+    process.env.SENSENOVA_TIMEOUT_MS = '300'
+    const { repo, sessionDir, outputDir, modelPath } = await makeFixture(root, LAUNCHER_WITH_CHILD)
+    const result = await runSenseNovaVision({ sessionDir, outputDir, task: 'recon3d', repoDir: repo, modelPath, bashBin: 'bash' })
+
+    assertEquals(result.status, 'error')
+    assertStringIncludes(result.error ?? '', 'timed out after 300 ms and was stopped')
+    child = Number((await fs.readFile(`${repo}/scripts/child.pid`, 'utf8')).trim())
+    assert(Number.isSafeInteger(child) && child > 0, 'the launcher wrote its child\'s pid')
+    assert(await gone(child), `the launcher's child ${child} outlived the kill`)
+  } finally {
+    if (child > 0 && isRunning(child)) process.kill(child, 'SIGKILL')
+    if (previous === undefined) delete process.env.SENSENOVA_TIMEOUT_MS
+    else process.env.SENSENOVA_TIMEOUT_MS = previous
+    await fs.rm(root, { recursive: true })
+  }
+})
+
+test('SenseNova: the launcher runs under server/exit_with_parent.ts, which leads its process group', { skip: process.platform === 'win32' }, async () => {
+  // So the supervisor stops the launcher and its python when the server is killed outright, as the launcher does not
+  // watch its stdin as this repo's workers do (that stop is tests/unit/server/process_groups.test.ts).
+  const root = await makeTempDir({ prefix: 'wp-a2-sensenova-' })
+  try {
+    const { repo, sessionDir, outputDir, modelPath } = await makeFixture(root, RECORDING_LAUNCHER)
+    const bash = await reportingInterpreter(root)
+    const result = await runSenseNovaVision({ sessionDir, outputDir, task: 'recon3d', repoDir: repo, modelPath, bashBin: bash.bin })
+
+    assertEquals(result.status, 'error', 'the stand-in exits 1')
+    const started = await bash.report()
+    assertEquals(started.pgid, started.ppid, 'the launcher\'s parent leads its process group')
+    assertStringIncludes(started.parent, `server/exit_with_parent.ts sensenova ${bash.bin} ${repo}/scripts/run_sensenova_vision.sh inference recon3d`)
+  } finally {
+    await fs.rm(root, { recursive: true })
+  }
+})

@@ -47,6 +47,15 @@ import {
 } from '../run_with_deadline.ts'
 import type { ColmapCamera } from './colmap_model.ts'
 import {
+  COLMAP_3_13_SPELLING,
+  colmapOptionsFor,
+  colmapOptionsProblem,
+  type ColmapSpelling,
+  type HelpReader,
+  spellParams,
+  STAGE_COMMANDS,
+} from './colmap_options.ts'
+import {
   parseCamerasBin,
   parseImagesBin,
   parsePoints3DBin,
@@ -108,6 +117,11 @@ export interface ColmapPosesRunOptions {
   glbProvenance?: { sessionId?: string; scanId?: string; capturedAt?: string }
   /** Injection seam for tests: replaces the subprocess spawn. */
   _spawn?: (bin: string, args: string[]) => Promise<{ code: number; stderr: string; timeoutReason?: string | null }>
+  /**
+   * Injection seam for tests: the help each COLMAP command prints, read in place of the binary's (colmap_options.ts). A
+   * replaced `_spawn` without it is taken to be a COLMAP 3.13.
+   */
+  _colmapHelp?: HelpReader
   /**
    * Injection seam for tests, mirroring `_spawn`: replaces the PLY→GLB build.
    * Needed because the real builder pulls in `@gltf-transform/functions`, which
@@ -366,15 +380,15 @@ export function resolveParams(opts: ColmapPosesRunOptions) {
   return {
     colmapBin: opts.colmapBin ?? process.env.COLMAP_BIN ?? 'colmap',
     featureType: opts.featureType ?? process.env.COLMAP_FEATURE_TYPE ?? 'SIFT',
-    // `SIFT`, not `SIFT_BRUTEFORCE`: FeatureMatcherType is an enum, and COLMAP
-    // rejects an unknown member outright (`Failed to parse options - Unknown
-    // string value: SIFT_BRUTEFORCE for enum: FeatureMatcherType.` → exit 1,
-    // measured on the conda-forge COLMAP 3.13.0 our setup docs install). Probed
-    // the whole plausible set against that build — SIFT is the only accepted
-    // value; SIFT_BRUTEFORCE / BRUTE_FORCE / ALIKED / LIGHTGLUE /
-    // ALIKED_LIGHTGLUE are all rejected. Brute force is what SIFT matching does
-    // by default anyway (SiftMatching.cpu_brute_force_matcher), so the old name
-    // asked for the behaviour we still get, in a spelling nothing accepts.
+    // `SIFT` here means SIFT features matched by brute force, and it is passed
+    // as the COLMAP being run names that (`spellParams`, colmap_options.ts):
+    // FeatureMatcherType is an enum, and COLMAP rejects an unknown member
+    // outright. On the conda-forge COLMAP 3.13.0 our setup docs install, SIFT
+    // is the only accepted value (`Unknown string value: SIFT_BRUTEFORCE for
+    // enum: FeatureMatcherType.` → exit 1; SIFT_BRUTEFORCE / BRUTE_FORCE /
+    // ALIKED / LIGHTGLUE / ALIKED_LIGHTGLUE were all probed and rejected). On
+    // Homebrew's 4.1.1 it is the other way round: `SIFT` is rejected and
+    // `SIFT_BRUTEFORCE` is the default.
     matcherType: opts.matcherType ?? process.env.COLMAP_MATCHER_TYPE ?? 'SIFT',
     maxImageSize: intFromEnv('COLMAP_MAX_IMAGE_SIZE', opts.maxImageSize ?? 1600),
   }
@@ -803,9 +817,14 @@ export function createStepRunner(
  * get: `--ImageReader.single_camera 1` for the one session of `runColmapPoses`, and for each session of a joint solve
  * its own image list, one camera for its folder and that camera's prior ({@link jointReaderArgs}). Everything else
  * is the same for both, so an option spelling that COLMAP stops accepting is fixed in one place.
+ *
+ * `params.maxImageSizeOption` is the name the COLMAP being run gives the longest image edge (`spellParams`,
+ * colmap_options.ts); without one it is COLMAP 3.13's.
  */
 export function featureExtractorArgs(
-  params: Pick<ReturnType<typeof resolveParams>, 'featureType' | 'maxImageSize'>,
+  params: Pick<ReturnType<typeof resolveParams>, 'featureType' | 'maxImageSize'> & {
+    maxImageSizeOption?: ColmapSpelling['maxImageSizeOption']
+  },
   database: string,
   imagePath: string,
   reader: string[],
@@ -819,19 +838,21 @@ export function featureExtractorArgs(
     '--ImageReader.camera_model', cameraModel,
     '--FeatureExtraction.type', params.featureType,
     '--FeatureExtraction.use_gpu', USE_GPU,
-    // `max_image_size` lives under SiftExtraction, NOT FeatureExtraction —
-    // COLMAP 3.13 moved the extractor-generic options (type, use_gpu,
-    // num_threads, gpu_index) to the `FeatureExtraction.*` prefix and left the
-    // SIFT-specific ones behind. Getting this wrong is not a warning: COLMAP
-    // aborts the whole step. Measured against the build this repo's own setup
-    // instructions produce (COLMAP 3.13.0 from conda-forge):
+    // In COLMAP 3.13 `max_image_size` lives under SiftExtraction, NOT
+    // FeatureExtraction: 3.13 moved the extractor-generic options (type,
+    // use_gpu, num_threads, gpu_index) to the `FeatureExtraction.*` prefix and
+    // left the SIFT-specific ones behind. Getting this wrong is not a warning:
+    // COLMAP aborts the whole step. Measured against the build this repo's own
+    // setup instructions produce (COLMAP 3.13.0 from conda-forge):
     //   E … option_manager.cc:976] Failed to parse options - unrecognised
     //   option '--FeatureExtraction.max_image_size'.  → exit 1, 40ms,
     // i.e. every colmap-poses run failed before extracting a single feature.
-    // So the server needs COLMAP 3.13.x: 3.12 (Ubuntu's apt package) lacks the
-    // FeatureExtraction.* and FeatureMatching.* options, and 4.x drops
-    // `--SiftExtraction.max_image_size`.
-    '--SiftExtraction.max_image_size', String(params.maxImageSize),
+    // COLMAP 4.x moved it to `--FeatureExtraction.max_image_size` and has no
+    // `--SiftExtraction.max_image_size` (Homebrew's 4.1.1, 2026-12-02), so the
+    // name is read from the binary's own help (colmap_options.ts). 3.12
+    // (Ubuntu's apt package) lacks the FeatureExtraction.* and
+    // FeatureMatching.* options altogether.
+    params.maxImageSizeOption ?? COLMAP_3_13_SPELLING.maxImageSizeOption, String(params.maxImageSize),
   ]
 }
 
@@ -899,15 +920,32 @@ export function growMapperArgs(database: string, imagePath: string, inputPath: s
 }
 
 /**
- * The `--ImageReader.camera_params` of one session whose keyframes report their lens as fx and fy (the iOS and Quest
- * apps), from the same prior a joint solve uses. Nothing where they report only a field of view (the web scanner) or no
- * lens: COLMAP then starts from its own guess, as before. The mapper refines the focal length either way.
+ * The `--ImageReader.camera_params` of one session, from the same prior a joint solve gives each of its sessions
+ * (`deriveSessionCameraPrior`). Where any keyframe reports its lens as fx and fy (the iOS and Quest apps), those
+ * keyframes alone make it, as before: they are the runtime's own measurement of the frame. Where none does, every
+ * keyframe is offered, so a session that reports only a field of view (the web scanner) starts from that. The prior's
+ * own screens still apply: a session that reports only the AR runtimes' 60 degree placeholder, a field of view that is
+ * implausible at the size of the JPEG, or no lens at all gets nothing, and COLMAP starts from its own guess. The mapper
+ * refines the focal length either way.
+ *
+ * A workspace kept from an earlier solve of the same frames keeps the camera it was extracted with: COLMAP's extractor
+ * skips images already in its database (see "Never solve one capture and report another's answer" below).
+ *
+ * A field of view used to get nothing too. Measured 2026-12-03 with Homebrew's COLMAP 4.1.1 on the rendered walk of
+ * colmap_toy_sfm.test.ts, 10 runs from COLMAP's own guess: every run registered 28 of 28 frames, was judged not
+ * degenerate and reported ok, yet only 4 came out right. 4 fitted a focal length 4% to 23% off, and 2 a right one with
+ * the camera centres 17 to 19 cm from where they were (the mapper is multithreaded and seeded at random, so each run
+ * settles differently). Started from the field of view, COLMAP is given what it is given for the same frames reported
+ * in pixels, and 10 runs of 10 came out right: the focal length 0.1% off and the centres 1.85 cm from the recorded ones,
+ * which carry 1 cm of noise on each axis.
  */
 async function reportedLensArgs(sessionDir: string, frameName: string): Promise<string[]> {
-  const records = (await readKeyframes(sessionDir)).filter((record) => {
+  const all = await readKeyframes(sessionDir)
+  const measured = all.filter((record) => {
     const { fx, fy } = record.intrinsics ?? {}
     return typeof fx === 'number' && fx > 0 && typeof fy === 'number' && fy > 0
   })
+  const records = measured.length > 0 ? measured : all
   if (records.length === 0) return []
   let size: ReturnType<typeof readJpegDimensions> = null
   try {
@@ -955,6 +993,13 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   // this same object, so a manifest from a fallback-resolved run names the
   // binary a reader can re-run by hand.
   params.colmapBin = resolvedBin
+
+  // A COLMAP that lacks an option the steps pass would stop on it with exit 1;
+  // the skip says which option and what to install instead (colmap_options.ts).
+  const colmapOptions = await colmapOptionsFor(resolvedBin, opts)
+  const unusable = colmapOptionsProblem(colmapOptions, STAGE_COMMANDS['colmap-poses'])
+  if (unusable) return finish(manifestPath, { ...base, status: 'skipped', ...unusable }, 0, '', started)
+  const spelled = spellParams(params, colmapOptions.spelling)
 
   // COLMAP wants an image root it owns. Keyframes are hardlinked (falling back
   // to a copy across devices) into a workspace so the session dir keeps its
@@ -1050,10 +1095,10 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   // One camera for every image: one session is one phone. A solve over several sessions gives each folder its own
   // (`runColmapJointPoses`), which is why the reader options are the part the caller chooses.
   const reader = ['--ImageReader.single_camera', '1', ...await reportedLensArgs(sessionDir, frameNames[0]!)]
-  let err = await step('feature_extractor', featureExtractorArgs(params, db, imagesDir, reader))
+  let err = await step('feature_extractor', featureExtractorArgs(spelled, db, imagesDir, reader))
   if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
 
-  err = await step('exhaustive_matcher', exhaustiveMatcherArgs(params, db))
+  err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
   if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
 
   const sparse = `${work}/sparse`

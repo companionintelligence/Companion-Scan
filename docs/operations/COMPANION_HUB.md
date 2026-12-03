@@ -17,7 +17,9 @@ writes into the app when it installs or connects it.
 | Service | Marketplace setting | Variable the server reads | Read in |
 | --- | --- | --- | --- |
 | Companion Account (sign-in) | `oidc.issuer_env: OIDC_ISSUER_URL` | `OIDC_ISSUER_URL`, the paired Portal origin | `server/portal_auth.ts` |
-| Public origin | the app is `exposable` | `APP_BASE_URL`, the app's public URL | `server/portal_auth.ts` (the sign-in redirect) |
+| Public origin | the app is `exposable` | `APP_BASE_URL`, the app's public URL | `server/portal_auth.ts` (the sign-in redirect), `server/host_check.ts` |
+| The app's own names | none: the Hub sets them for every app | `APP_LOCAL_DOMAIN`, `APP_DOMAIN`, `APP_BASE_HOST`, and from Hub v0.3.17 `HUB_GATEWAY_ALLOWED_HOSTS` | `server/host_check.ts` (the names the API answers to) |
+| The proxies in front of it | none: the Hub sets it for every app, from v0.3.2 | `HUB_TRUSTED_PROXY_CIDRS`, Traefik's address and the edge hops before it | `server/forwarded.ts` (the client's address, HTTPS and the page's origin behind a proxy) |
 | Companion Memory | `memory.url_env` and `token_env`: `CI_SERVER_URL`, `CI_SERVER_TOKEN` | the API base and a minted, memory-scoped key | `server/memory_push.ts` |
 | Vision model | `inference.ollama_host: OLLAMA_HOST`, `vision_model: OLLAMA_MODEL` | the engine host and the model name | `server/inference.ts` |
 
@@ -54,6 +56,83 @@ redirects only to the Scan server's own `/authenticate/oidc/callback`, as for a 
 sign-in, so the apps need nothing new registered for the `ci-web-xr-scan` client. The
 desktop flow is covered by unit tests only: it has not run against a real Portal.
 
+## The names the API answers to
+
+The API refuses a request whose `Host` header names a host it is not reached by with `421`,
+against DNS rebinding (`server/host_check.ts`; the rule and the names every install answers are in
+[DEPLOY.md](DEPLOY.md), "Which names the API answers to"). On a Hub the app is reached by names
+the Hub writes into its env, so the server answers those too. Three are the app's own names, the
+ones its Traefik routers may match on (CI-Hub's `OWN_HOST_VARIABLES`, in
+`packages/backend/src/modules/app-lifecycle/commands/compose-preparation.ts`), and the fourth lists
+the names that reach the app past those routers (CI-Hub's `gatewayAllowedHosts`, in
+`packages/backend/src/modules/apps/gateway-allowed-hosts.ts`):
+
+| Variable | What the Hub puts in it |
+| --- | --- |
+| `APP_LOCAL_DOMAIN` | `<app>.<LOCAL_DOMAIN>`, such as `ci-web-xr-scan-bdc.ci.lan`: the name Traefik's router matches, so the Host of every request the Cloudflare tunnel or the LAN sends through Traefik |
+| `APP_DOMAIN` | the app's public name, or the Hub's LAN host and the app's port for an app that is not exposed |
+| `APP_BASE_HOST` | the host of `APP_BASE_URL` |
+| `HUB_GATEWAY_ALLOWED_HOSTS` | from Hub v0.3.17: comma-separated names, where one after a leading dot stands for every name under it, such as `ci-web-xr-scan.bdc,host.docker.internal,.ts.net` |
+
+`HUB_GATEWAY_ALLOWED_HOSTS` holds:
+
+- every name under `.ts.net`: Private VPN is `tailscale serve --https=<port>` straight to the
+  container, which passes on the Host the tailnet browser used, such as `hub.tail1234.ts.net:18878`;
+- `host.docker.internal`, which the Hub's other containers use for the app's port;
+- on Private VPN, `<app>.<store>`, such as `ci-web-xr-scan.bdc`, the name of the Private VPN router;
+- on Public web, the Host the Cloudflare tunnel sends;
+- when the operator opened the app's port on the network, every name under `.local`, `.lan`,
+  `.home`, `.home.arpa` and `.internal`, since a browser elsewhere on the LAN uses whatever name the
+  LAN gives the Hub;
+- the names an operator added under "More names Memory answers to", a field the Hub shows for
+  Companion Memory only.
+
+A Hub older than v0.3.17 writes no such list, and a newer one leaves it out when it cannot name
+every host, yet both still route to the app by those names. So on a Hub (any of
+`APP_LOCAL_DOMAIN`, `APP_DOMAIN` and `APP_BASE_HOST` set) with no list, the server answers the
+entries that name no particular Hub: `host.docker.internal`, every name under `.ts.net`, and every
+name under the LAN suffixes, since it cannot tell there whether the app's port is open on the
+network, and a Hub as old as v0.2.65 opened it on every interface.
+
+Any IP address and the container's own name, of one label, are answered too. A name none of these
+gives, such as another app's public name on the same Hub, is refused, and the server log says
+once which names the Hub gives. `tests/unit/server/host_check.test.ts` holds the rules, and
+`host_check_server.test.ts` runs the server with the env Hub v0.3.17 writes for Private VPN and
+with the env of a Hub that writes no list.
+
+On a Hub a name outside these cannot be added: the app's env is the Hub's to write, and Scan's
+install form has no field for `ALLOWED_ORIGIN_PREFIX`. A browser that reaches the Hub by another
+name, such as a router's `hub.fritz.box`, gets `421`; open the app by the Hub's address or by one of
+the names above.
+
+## The proxies in front of the app
+
+On a Hub, Traefik stands between the browser and the app: a request reaches the app from Traefik's
+address, with `X-Forwarded-For`, `-Proto` and `-Host` saying who sent it and how. The server believes
+those headers only from a proxy it trusts (`server/forwarded.ts`): a loopback address, and the
+addresses in `HUB_TRUSTED_PROXY_CIDRS`. From v0.3.2 the Hub writes that list into every app's env:
+Traefik's current address on the Hub network and the two edge hops before it, cloudflared and the
+Tailscale sidecar, each as a `/32` (CI-Hub's `ProxyTrustService`, in
+`packages/backend/src/modules/network/proxy-trust.service.ts`). It leaves the variable out while it
+can vouch for none, and the server then believes no other container's forwarded headers.
+
+Behind Traefik, then, each visitor has its own sign-in rate-limit bucket, and the device approval
+page names the visitor's address rather than Traefik's. The addresses sign-in sends people back to do
+not depend on those headers on a Hub, since the Hub sets `APP_BASE_URL` for an `exposable` app such
+as Scan. Private VPN is `tailscale serve` straight to the container, from a bridge address in neither
+set: there the headers are ignored and every tailnet visitor has that one address, a narrower answer
+but never a spoofable one. `tests/unit/server/forwarded_server.test.ts` runs the server reached from
+another address, with no proxy listed and with that address listed as a Hub's Traefik.
+
+The list can go stale. Docker gives a recreated Traefik a new address and hands the old one to the
+next container that asks. The Hub re-reads the hops every minute, and recreates the running apps
+whose compose file names `HUB_TRUSTED_PROXY_CIDRS` when their copy no longer matches; the rest carry
+the value unread (CI-Hub's `TrustedProxyRefreshService`). Scan's compose file in CI-Marketplace
+(`apps/ci-web-xr-scan/docker-compose.json`) does not name it, so a Scan container keeps the list it
+started with until it restarts: until then it ignores the new Traefik's headers, and believes those
+of whatever container holds the old address. Naming the variable in that manifest would let the Hub
+restart Scan with the new list; that change is CI-Marketplace's to make.
+
 ## Companion Memory
 
 Scans push to Companion Memory once the Hub connects it (the `memory-push` job). The
@@ -74,3 +153,10 @@ curl -s https://<server>/authenticate/status # {"enabled": true} or {"enabled": 
   Portal, and not on Android (see *Sign-on*).
 - The store listing runs the published image. A Hub install of this build waits on
   the owner's approval.
+- A name outside the Hub's list, such as a router's `.fritz.box`, cannot be added for Scan:
+  its install form has no field for it, and the Hub shows "More names" for Companion Memory
+  only (see *The names the API answers to*).
+- A Scan container keeps the `HUB_TRUSTED_PROXY_CIDRS` it started with until it restarts, since
+  Scan's compose file does not name the variable (see *The proxies in front of the app*).
+- No request through a running Hub's Tailscale serve has reached this build yet. The names
+  above are the ones CI-Hub's code writes, and the tests run the server with that env.

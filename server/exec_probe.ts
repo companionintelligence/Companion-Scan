@@ -271,7 +271,11 @@ export function runnerToolLookups(
       pathName: 'colmap',
       // The sudo-less micromamba env docs/operations/COLMAP_SETUP.md creates, which is not on PATH unless activated.
       fallbacks: [`${home}/.local/micromamba/envs/colmap/bin/colmap`],
-      remediation: 'Install COLMAP 3.13.x (docs/operations/COLMAP_SETUP.md; apt gives 3.12 and 4.x drops a flag used here) or set COLMAP_BIN.',
+      // 3.13 and 4.x name two options differently, and the stages read which names the binary takes
+      // (server/colmap/colmap_options.ts). 3.12 lacks the FeatureExtraction.* and FeatureMatching.* options.
+      remediation:
+        'Install COLMAP 3.13 or 4.x (docs/operations/COLMAP_SETUP.md; on a Mac `brew install colmap` gives 4.x, ' +
+        'and Ubuntu\'s apt gives 3.12, which lacks options the stages pass) or set COLMAP_BIN.',
     },
     brush: {
       id: 'brush',
@@ -283,7 +287,8 @@ export function runnerToolLookups(
       remediation:
         'Build Brush (`git clone https://github.com/ArthurBrussee/brush ~/brush && ' +
         'cd ~/brush && cargo build --release -p brush-cli`) or set BRUSH_BIN to an existing brush-cli. ' +
-        'Needs a Vulkan/Metal-capable GPU; see docs/pipelines/splat-train.md — Setup.',
+        'The build needs Rust 1.95 or later (https://rustup.rs), and on a Mac the Xcode command line tools ' +
+        '(`xcode-select --install`). Needs a Vulkan/Metal-capable GPU; see docs/pipelines/splat-train.md — Setup.',
     },
     spirula: {
       id: 'spirula',
@@ -306,8 +311,9 @@ export function runnerToolLookups(
       // Where scripts/native/build-splat-solver.mjs leaves it, with its resource bundles beside it.
       fallbacks: [`${root}desktop/src-tauri/binaries/scan-splat-solve`, `${home}/opt/splatkit/scan-splat-solve`],
       remediation:
-        'On an Apple silicon Mac, build it with `node scripts/native/build-splat-solver.mjs` (needs Xcode and its Metal ' +
-        'toolchain), or set SPLATKIT_BIN. See docs/pipelines/splat-train.md — Backends.',
+        'On an Apple silicon Mac, install Xcode, fetch its Metal toolchain once (`xcodebuild -downloadComponent ' +
+        'MetalToolchain`) and build it with `node scripts/native/build-splat-solver.mjs`, or set SPLATKIT_BIN. ' +
+        'See docs/pipelines/splat-train.md — Backends.',
     },
     'panoptic-python': {
       id: 'panoptic-python',

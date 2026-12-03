@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "call": "DELETE /scans/:filename, DELETE /sessions/:id",
+  "about": "Consent withdrawn: the scan the session was uploaded as, then the session's frames. With withScans=1, DELETE /sessions/:id deletes every scan made from the session too, one whose name the client never learnt included. Each answer in status means the thing is gone, 404 included: there was nothing left to delete. An answer in pending means the server has taken the deletion on but not done it yet: a job was still using the scan or the frames, or a scan made from the session was still being stored. Until it is done none of it is listed or served. The client asks again until the answer is in status: a deletion that could not finish then is done only when asked again. Any other answer is retried later.",
+  "request": { "body": "none", "signIn": "guarded", "query": { "withScans": "1" } },
+  "reply": {
+    "status": [200, 404],
+    "pending": [202]
+  }
+}

@@ -1,4 +1,4 @@
-# CI-Spatial goal-readiness audit, 2026-11-13
+# Companion-Scan goal-readiness audit, 2026-11-13
 
 Scope: the whole-house and whole-office tagged-glTF goal across phone web (8th Wall in Safari, WebXR in Chrome), the iOS and Android Capacitor shells, the desktop editor and catalogue, headset WebXR, computer-vision tagging, the tagged glTF output, multi-room alignment, and device-test readiness.
 

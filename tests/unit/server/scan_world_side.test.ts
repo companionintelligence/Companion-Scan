@@ -2,9 +2,10 @@
  * What deleting a scan needs from the worlds (server/scan_world_side.ts), over a stand-in for main.ts's `mutateWorldFiles` and
  * real temporary directories for the exports.
  *
- * What these hold: a job running on the scan in any world refuses the deletion and cancels nothing anywhere; with none
- * running, the jobs waiting for the scan are taken out of each world that holds them and nothing else is; a job that starts
- * between the first look and the second is caught by the second; the finished SenseNova jobs are named; the jobs running on
+ * What these hold: the jobs waiting for the scan are taken out of each world that holds them and nothing else is, and the jobs
+ * running on it are reported, for the deletion to ask them to stop (a running job no longer refuses a deletion, C-01); a
+ * deletion's own job is neither; the jobs that read one session's frames are found through the scan rows that name the session,
+ * the waiting ones fail saying why and the running ones are reported; the finished SenseNova jobs are named; the jobs running on
  * any scan are listed for a wipe; and exports are removed for the exports that hold the scan only (or all of them for a wipe),
  * with a failure thrown, not swallowed. An export holds a scan when its world lists the scan or when the export itself says so
  * (the scan's node names its file and id in the glTF's JSON chunk, as the composer writes it): a world a scan was moved out
@@ -14,6 +15,7 @@ import { assert, assertEquals, assertFalse, assertRejects } from './assert.ts'
 import { Document, Primitive } from '@gltf-transform/core'
 import type { ScanManifest, WorldJob, WorldJobStatus, WorldJobType, WorldProject } from '../../../src/world/types.ts'
 import { scanIdFor } from '../../../server/scan_id.ts'
+import { SESSION_BEING_DELETED_NOTE } from '../../../server/scan_job_guard.ts'
 import { scanWorldSide } from '../../../server/scan_world_side.ts'
 import { composeWorldExport } from '../../../server/world_export.ts'
 import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
@@ -40,12 +42,9 @@ function world(slug: string, filenames: string[], jobs: WorldJob[]): FakeWorld {
 }
 
 /** main.ts's mutateWorldFiles over a list: the mutator sees each world, and a world it says it changed is counted. */
-function over(worlds: FakeWorld[], between?: (pass: number) => void) {
-  let pass = 0
+function over(worlds: FakeWorld[]) {
   return {
     mutateWorldFiles: async (mutator: (world: WorldProject) => boolean | Promise<boolean>): Promise<number> => {
-      between?.(pass)
-      pass += 1
       let changed = 0
       for (const w of worlds) if (await mutator(w as WorldProject)) changed += 1
       return changed
@@ -71,8 +70,8 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-const side = (worlds: FakeWorld[], dir = '/nowhere', between?: (pass: number) => void) =>
-  scanWorldSide({ ...over(worlds, between), worldExportPath: (slug) => `${dir}/${slug}.world.glb`, worldsDir: dir })
+const side = (worlds: FakeWorld[], dir = '/nowhere') =>
+  scanWorldSide({ ...over(worlds), worldExportPath: (slug) => `${dir}/${slug}.world.glb`, worldsDir: dir })
 
 /**
  * A binary glTF as the composer writes an export (server/world_export.ts): the JSON chunk first, one root node per scan with the
@@ -109,7 +108,7 @@ async function writeExport(dir: string, slug: string, filenames: readonly string
 
 // ── Claiming a scan's jobs ──────────────────────────────────────────────────────
 
-test('a job running on the scan refuses the deletion, and no world has any job cancelled', async () => {
+test('a job running on the scan is reported, for the deletion to ask it to stop, and the jobs waiting for the scan are cancelled all the same', async () => {
   const running = job('optimize-scan', 'processing', { payload: { filename: MINE } })
   const waitingHere = job('splat-train', 'queued', { scanId: scanIdFor(MINE) })
   const waitingElsewhere = job('splat-train', 'queued', { scanId: scanIdFor(MINE) })
@@ -117,8 +116,54 @@ test('a job running on the scan refuses the deletion, and no world has any job c
   const b = world('project-p', [MINE], [waitingElsewhere])
   const claim = await side([a, b]).claimJobs(MINE)
   assertEquals(claim.running, [{ jobId: running.jobId, type: 'optimize-scan' }])
-  assertEquals(a.jobs.map((item) => item.jobId), [running.jobId, waitingHere.jobId], 'nothing was cancelled in the world that has the running job')
-  assertEquals(b.jobs.map((item) => item.jobId), [waitingElsewhere.jobId], 'nor in the other world, which the first look saw nothing running in')
+  assertEquals(a.jobs.map((item) => item.jobId), [running.jobId], 'the waiting job went; the running one is the pump\'s to stop')
+  assertEquals(b.jobs, [], 'and in the other world')
+})
+
+test('a deletion\'s own job is neither cancelled nor waited for by the deletion it finishes', async () => {
+  const keptForLater = job('scan-delete', 'queued', { payload: { filename: MINE } })
+  const running = job('scan-delete', 'processing', { payload: { filename: MINE } })
+  const a = world('default', [MINE], [keptForLater, running])
+  const claim = await side([a]).claimJobs(MINE)
+  assertEquals(claim.running, [])
+  assertEquals(a.jobs.length, 2)
+  assertEquals(await side([a]).runningJobs(), [], 'nor does clearing every scan wait for it')
+})
+
+test('the jobs that read a session\'s frames are the ones on a scan whose row names it: the waiting ones fail saying why, the running ones are reported', async () => {
+  const SESSION = 'sess-11111111-1111-4111-8111-111111111111'
+  const OTHER_SESSION = 'sess-22222222-2222-4222-8222-222222222222'
+  const a = world('project-p', [MINE, OTHER], [])
+  a.scans[0]!.sessionId = SESSION
+  a.scans[1]!.sessionId = OTHER_SESSION
+  const reading = job('splat-train', 'processing', { scanId: scanIdFor(MINE) })
+  const waiting = job('colmap-poses', 'queued', { scanId: scanIdFor(MINE) })
+  const byPayload = job('thing-interactive-asset', 'queued', { payload: { sessionId: SESSION } })
+  const otherScans = job('splat-train', 'queued', { scanId: scanIdFor(OTHER) })
+  // The editor sends its selected scan with a whole-world job, which says nothing about what it reads.
+  const wholeWorld = job('export-world', 'queued', { scanId: scanIdFor(MINE) })
+  const finished = job('lingbot-map-reconstruct', 'completed', { scanId: scanIdFor(MINE) })
+  a.jobs = [reading, waiting, byPayload, otherScans, wholeWorld, finished]
+  const running = await side([a]).claimSessionJobs(SESSION)
+  assertEquals(running, [{ jobId: reading.jobId, type: 'splat-train' }])
+  assertEquals(a.jobs.length, 6, 'a job for a scan that stays is failed, not taken out: its list says what became of it')
+  for (const failed of [waiting, byPayload]) {
+    assertEquals(failed.status, 'failed', failed.type)
+    assertEquals(failed.error, SESSION_BEING_DELETED_NOTE)
+  }
+  assertEquals([reading.status, otherScans.status, wholeWorld.status, finished.status], ['processing', 'queued', 'queued', 'completed'])
+})
+
+test('a job on the scan that reads only the scan\'s own files is neither failed nor reported for a deletion of the session its row names', async () => {
+  const SESSION = 'sess-11111111-1111-4111-8111-111111111111'
+  const a = world('project-p', [MINE], [])
+  a.scans[0]!.sessionId = SESSION
+  // splat-finish turns the scan's own splat into its delivery files, memory-push sends its GLB: no frame of the session.
+  const finishing = job('splat-finish', 'processing', { scanId: scanIdFor(MINE) })
+  const pushing = job('memory-push', 'queued', { scanId: scanIdFor(MINE) })
+  a.jobs = [finishing, pushing]
+  assertEquals(await side([a]).claimSessionJobs(SESSION), [], 'nothing to stop or wait for')
+  assertEquals([finishing.status, pushing.status], ['processing', 'queued'], 'and nothing failed')
 })
 
 test('with nothing running, the jobs waiting for the scan are taken out of every world, and no other job is', async () => {
@@ -133,18 +178,6 @@ test('with nothing running, the jobs waiting for the scan are taken out of every
   assertEquals(claim.running, [])
   assertEquals(a.jobs.map((item) => item.jobId), [finished.jobId, others.jobId, purge.jobId], 'the scan\'s waiting jobs went, a finished one and other scans\' jobs stayed')
   assertEquals(b.jobs, [], 'in every world')
-})
-
-test('a job that starts between the first look and the second is seen by the second, and its world is left as it is', async () => {
-  const waiting = job('splat-train', 'queued', { scanId: scanIdFor(MINE) })
-  const starting = job('lingbot-map-reconstruct', 'queued', { scanId: scanIdFor(MINE) })
-  const a = world('default', [MINE], [waiting, starting])
-  // The pump starts a job while the deletion is between its two looks.
-  const claim = await side([a], '/nowhere', (pass) => {
-    if (pass === 1) starting.status = 'processing'
-  }).claimJobs(MINE)
-  assertEquals(claim.running, [{ jobId: starting.jobId, type: 'lingbot-map-reconstruct' }])
-  assertEquals(a.jobs.length, 2, 'the world was not changed: the caller refuses, and nothing was lost')
 })
 
 test('the finished SenseNova jobs for the scan are named, and only that scan\'s', async () => {

@@ -1139,18 +1139,53 @@ async function extractionArgs(intrinsics: (i: number) => Record<string, unknown>
         return { code: 1, stderr: 'stop after extraction' }
       },
     })
+    assertEquals(seen[0], 'feature_extractor', 'the solve got as far as extracting features')
     return seen
   } finally {
     await fs.rm(dir, { recursive: true })
   }
 }
 
-test('a session that reports its lens starts COLMAP from it; one that reports only a field of view does not', async () => {
+/** The value of `--ImageReader.camera_params` in a feature_extractor call, or null when it has none. */
+function cameraParamsOf(args: string[]): string | null {
+  const at = args.indexOf('--ImageReader.camera_params')
+  return at < 0 ? null : args[at + 1]!
+}
+
+test('a session that reports its lens in pixels starts COLMAP from it', async () => {
   const measured = await extractionArgs((i) => ({ width: 960, height: 1280, fovYDeg: 67, fx: 965 + i, fy: 966 + i, cx: 481, cy: 639, perFrame: true }))
   // f,cx,cy,k: the median focal length and principal point, in the pixels of the uploaded frames.
-  assertEquals(measured[measured.indexOf('--ImageReader.camera_params') + 1], '967.5,481,639,0')
+  assertEquals(cameraParamsOf(measured), '967.5,481,639,0')
   assertEquals(measured[measured.indexOf('--ImageReader.single_camera') + 1], '1')
 
-  const fovOnly = await extractionArgs(() => ({ width: 960, height: 1280, fovYDeg: 67 }))
-  assert(!fovOnly.includes('--ImageReader.camera_params'), 'a web session keeps COLMAP\'s own starting guess')
+  // Where some frames report pixels and the rest only a field of view (here a much wider one), the frames in pixels
+  // alone make the prior, as they did before a field of view counted.
+  const mixed = await extractionArgs((i) => i < 2
+    ? { width: 960, height: 1280, fovYDeg: 67, fx: 965 + i, fy: 966 + i, cx: 481, cy: 639, perFrame: true }
+    : { width: 960, height: 1280, fovYDeg: 90 })
+  assertEquals(cameraParamsOf(mixed), '966.5,481,639,0')
+})
+
+test('a session that reports only a field of view starts COLMAP from it, as a joint solve does', async () => {
+  // The web scanner's record: the field of view and the size it describes. The focal length is the one that field of
+  // view implies at the height of the uploaded JPEG, and the principal point is the centre.
+  const fovOnly = await extractionArgs(() => ({ fovYDeg: 67, aspect: 0.75, width: 960, height: 1280 }))
+  const focal = Number((1280 / (2 * Math.tan((67 * Math.PI) / 360))).toFixed(4))
+  assertEquals(cameraParamsOf(fovOnly), `${focal},480,640,0`)
+  assertEquals(fovOnly[fovOnly.indexOf('--ImageReader.single_camera') + 1], '1')
+
+  // The frames are 960 x 1280 whatever size the record names: the field of view is turned into pixels of the JPEG.
+  const recordedSmaller = await extractionArgs(() => ({ fovYDeg: 67, aspect: 0.75, width: 480, height: 640 }))
+  assertEquals(cameraParamsOf(recordedSmaller), `${focal},480,640,0`)
+})
+
+test('a placeholder field of view, an implausible one or no lens leaves COLMAP its own starting guess', async () => {
+  // 60 degrees in every frame is what the AR providers report before they have measured anything (colmap_sessions.ts).
+  const placeholder = await extractionArgs(() => ({ fovYDeg: 60, width: 960, height: 1280 }))
+  assertEquals(cameraParamsOf(placeholder), null, 'a placeholder is not passed to COLMAP as a lens')
+  // Outside the plausible range of a phone: a unit mistake or a corrupt value.
+  const implausible = await extractionArgs(() => ({ fovYDeg: 170, width: 960, height: 1280 }))
+  assertEquals(cameraParamsOf(implausible), null, 'an implausible field of view is not passed to COLMAP as a lens')
+  const none = await extractionArgs(() => ({}))
+  assertEquals(cameraParamsOf(none), null, 'no lens reported, no prior')
 })

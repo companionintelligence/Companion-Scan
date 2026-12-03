@@ -18,7 +18,10 @@ import {
   SHELL_RETURN_URL,
   shellReturnFor,
   signSession,
+  signUrlToken,
+  URL_TOKEN_TTL_SEC,
   verifySession,
+  verifyUrlToken,
   type PortalAuthConfig,
 } from '../../../server/portal_auth.ts'
 import { test } from 'node:test'
@@ -322,23 +325,31 @@ test('status: on a stock install nothing else in the sign-in flow is registered'
   registerPortalAuth(app, configFromEnv(() => undefined), { ownerDestination: () => Promise.resolve('/') })
   assertEquals((await app.request('https://scan.example/authenticate/oidc')).status, 404, 'initiate')
   assertEquals((await app.request('https://scan.example/authenticate/whoami')).status, 404, 'whoami')
+  assertEquals((await app.request('https://scan.example/authenticate/url-token', { method: 'POST' })).status, 404, 'url-token')
 })
 
 /**
  * Runs the Portal leg of a shell sign-in and returns the app-scheme URL the callback redirected to.
- * `shell` is what the app sends: `1` from the phone app, `desktop` from the desktop app.
+ * `shell` is what the app sends: `1` from the phone app, `desktop` from the desktop app. `appState`
+ * is the app's own state, when it sends one (A-11). Every callback clears the app's state, so the
+ * next sign-in, which may send none, never hands back this one's.
  */
-async function shellCallback(app: Hono, challenge: string, shell: '1' | 'desktop' = '1'): Promise<string> {
-  const init = await app.request(`https://scan.example/authenticate/oidc?shell=${shell}&challenge=${challenge}`)
+async function shellCallback(app: Hono, challenge: string, shell: '1' | 'desktop' = '1', appState?: string): Promise<string> {
+  const withState = appState === undefined ? '' : `&state=${appState}`
+  const init = await app.request(`https://scan.example/authenticate/oidc?shell=${shell}&challenge=${challenge}${withState}`)
   const jar = cookiesFrom(init)
   const state = jar.get('oidc_state')!
   const appMark = jar.get('oidc_shell_app') ? `; oidc_shell_app=${jar.get('oidc_shell_app')}` : ''
+  if (appState !== undefined) assertEquals(jar.get('oidc_shell_state'), appState, 'the initiate keeps the app state')
+  const stateMark = jar.get('oidc_shell_state') ? `; oidc_shell_state=${jar.get('oidc_shell_state')}` : ''
   const cb = await app.request(
     `https://scan.example/authenticate/oidc/callback?code=shell-authcode&state=${state}`,
-    { headers: { cookie: `oidc_state=${state}; oidc_pkce=${jar.get('oidc_pkce')}; oidc_shell=${challenge}${appMark}` } },
+    { headers: { cookie: `oidc_state=${state}; oidc_pkce=${jar.get('oidc_pkce')}; oidc_shell=${challenge}${appMark}${stateMark}` } },
   )
   assertEquals(cb.status, 302, `shell callback should redirect, got ${cb.status}: ${await cb.text()}`)
-  assertEquals(cookiesFrom(cb).has('cs_session'), false, 'the shell gets no session cookie')
+  const back = cookiesFrom(cb)
+  assertEquals(back.has('cs_session'), false, 'the shell gets no session cookie')
+  assertEquals(back.get('oidc_shell_state'), '', 'the callback clears the app state')
   return cb.headers.get('location')!
 }
 
@@ -426,6 +437,42 @@ test('desktop: initiate marks the desktop app, and a phone or web initiate clear
   assertEquals(web.get('oidc_shell'), '')
   const refused = await app.request('https://scan.example/authenticate/oidc?shell=desktop&challenge=too-short')
   assertEquals(refused.status, 400, 'the desktop app needs a PKCE challenge too')
+})
+
+test("shell: the app's state goes back beside the code, so the app can tell its own return from a forged link (A-11)", async () => {
+  const portal = await stubPortal({ email: 'owner@example.com' })
+  try {
+    const app = testApp(portal.url, ['owner@example.com'])
+    const { verifier, challenge } = await createPkcePair()
+    const appState = (await createPkcePair()).verifier
+    const loc = await shellCallback(app, challenge, '1', appState)
+    assert(loc.startsWith(`${SHELL_RETURN_URL}?code=`), `app-scheme return, got ${loc}`)
+    const back = new URL(loc)
+    assertEquals(back.searchParams.get('state'), appState, 'the state the app sent')
+    assertEquals((await exchange(app, back.searchParams.get('code')!, verifier)).status, 200, 'and the code still trades')
+    const desktop = new URL(await shellCallback(app, (await createPkcePair()).challenge, 'desktop', appState))
+    assertEquals(desktop.searchParams.get('state'), appState, 'the desktop app gets its state back too')
+    const none = new URL(await shellCallback(app, challenge))
+    assertEquals(none.searchParams.has('state'), false, 'an app that sends no state (the Quest app) gets none, as before')
+  } finally {
+    await portal.close()
+  }
+})
+
+test("shell: initiate refuses a state that is not of the verifier's shape, and a web or stateless initiate clears it", async () => {
+  const app = testApp('https://portal.example', ['a@b.c'])
+  const challenge = 'C'.repeat(43)
+  for (const bad of ['short', `${'s'.repeat(43)}x`, '%26code%3Dx']) {
+    const res = await app.request(`https://scan.example/authenticate/oidc?shell=1&challenge=${challenge}&state=${bad}`)
+    assertEquals(res.status, 400, bad)
+    assertEquals(res.headers.get('location'), null, `${bad}: no redirect to the Portal`)
+  }
+  const kept = cookiesFrom(await app.request(`https://scan.example/authenticate/oidc?shell=1&challenge=${challenge}&state=${'s'.repeat(43)}`))
+  assertEquals(kept.get('oidc_shell_state'), 's'.repeat(43))
+  const stateless = cookiesFrom(await app.request(`https://scan.example/authenticate/oidc?shell=1&challenge=${challenge}`))
+  assertEquals(stateless.get('oidc_shell_state'), '', 'a sign-in without a state clears an older one')
+  const web = cookiesFrom(await app.request(`https://scan.example/authenticate/oidc?state=${'s'.repeat(43)}`))
+  assertEquals(web.get('oidc_shell_state'), '', 'a web sign-in keeps no app state')
 })
 
 test('shellReturnFor: only shell=1, shell=desktop and shell=quest start a shell sign-in, each to its own fixed scheme', () => {
@@ -651,14 +698,15 @@ test('shell exchange: a body that cannot be parsed or names no code gets the ans
   }
 })
 
-// ── The budget is per address, and behind a reverse proxy that is one address for everybody ───────
+// ── The budget is per address, and behind a proxy that names no caller that is one address for everybody ───────
 //
 // `vite preview` proxies /authenticate to the server (vite.config.ts PROXIED_ROUTES, docs/operations/DEPLOY.md),
 // and a Hub install is served at a public APP_BASE_URL, so a proxy stands in front of the server there too.
-// Wherever that is so, the connection the server sees comes from the proxy whoever the caller is, and the
-// budget is one bucket for everybody. A stranger who spends it must not turn a real sign-in away, so a
-// request that names a live one-time code (the sign-in itself, which a stranger cannot name: 32 random
-// bytes) is never charged to it.
+// A proxy the server trusts names the caller in X-Forwarded-For, and each caller has a budget of its own
+// (server/forwarded.ts, forwarded.test.ts). Behind any other proxy the connection the server sees comes from
+// the proxy whoever the caller is, and the budget is one bucket for everybody. A stranger who spends it must
+// not turn a real sign-in away, so a request that names a live one-time code (the sign-in itself, which a
+// stranger cannot name: 32 random bytes) is never charged to it.
 
 /** What a stranger can send. None of it names a live code, so all of it is charged to the budget. */
 const JUNK_EXCHANGES: Array<[string, () => BodyInit | null]> = [
@@ -708,7 +756,8 @@ test('shell exchange: past its budget an address gets 429 with Retry-After, what
     assert(typeof (await res.json() as { error?: unknown }).error === 'string', `${kind}: and why`)
   }
 
-  // The budget is the connection's. A header the client sets is not a key: rotating it buys nothing.
+  // The budget is the connection's: 203.0.113.7 is no proxy this server trusts, so a header it sets is not a key, and
+  // rotating it buys nothing.
   assertEquals((await stranger(junk(), { 'x-forwarded-for': '192.0.2.99' })).status, 429, 'X-Forwarded-For is not the address')
   assertEquals((await stranger(junk(), { 'x-real-ip': '192.0.2.98', forwarded: 'for=192.0.2.97' })).status, 429)
 
@@ -722,7 +771,8 @@ test('shell exchange: a live code still exchanges from an address whose budget i
   const portal = await stubPortal({ email: 'owner@example.com' })
   try {
     const app = testApp(portal.url, ['owner@example.com'])
-    // Behind the proxy every caller is this one address, so a stranger's junk and the shell's sign-in share a budget.
+    // Behind a proxy that names no caller, every caller is this one address, so a stranger's junk and the shell's
+    // sign-in share a budget.
     const viaProxy = exchangeFrom(app, '127.0.0.1')
     await spendBudget(viaProxy)
 
@@ -824,4 +874,84 @@ test('shell exchange: a code is live for its minute and dead after it, and a dea
   } finally {
     await portal.close()
   }
+})
+
+// ── POST /authenticate/url-token (A-03) ─────────────────────────────────────────────────────────
+
+const URL_TOKEN_URL = 'https://scan.example/authenticate/url-token'
+
+async function sessionOf(email: string, exp = Math.floor(Date.now() / 1000) + 3600): Promise<string> {
+  return await signSession({ sub: 'u1', email, exp }, 'integration-secret')
+}
+
+function askUrlToken(app: Hono, body: unknown, headers: Record<string, string>): Promise<Response> {
+  return Promise.resolve(app.request(URL_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  }))
+}
+
+test('url-token: a session in a header gets a token of a few minutes for one path and one use, never cached', async () => {
+  const app = testApp('https://portal.example', ['a@b.c'])
+  const session = await sessionOf('a@b.c')
+  const sent: Array<Record<string, string>> = [{ authorization: `Bearer ${session}` }, { cookie: `cs_session=${session}` }]
+  for (const headers of sent) {
+    const res = await askUrlToken(app, { path: '/scans/shot-1.', use: 'get' }, headers)
+    assertEquals(res.status, 200, Object.keys(headers)[0])
+    assertEquals(res.headers.get('cache-control'), 'no-store')
+    const body = await res.json() as { token: string; expiresIn: number }
+    assert(body.expiresIn > URL_TOKEN_TTL_SEC - 5 && body.expiresIn <= URL_TOKEN_TTL_SEC, `expiresIn ${body.expiresIn}`)
+    const claims = await verifyUrlToken(body.token, 'integration-secret')
+    assertEquals(claims?.path, '/scans/shot-1.')
+    assertEquals(claims?.use, 'get')
+    assertEquals(claims?.email, 'a@b.c')
+    assertEquals(await verifySession(body.token, 'integration-secret'), null, 'a URL token is no session')
+  }
+  const socket = await askUrlToken(app, { path: '/events', use: 'socket' }, { authorization: `Bearer ${session}` })
+  assertEquals((await verifyUrlToken((await socket.json() as { token: string }).token, 'integration-secret'))?.use, 'socket')
+})
+
+test('url-token: never past the end of the session it was made from', async () => {
+  const app = testApp('https://portal.example', ['a@b.c'])
+  const ending = await sessionOf('a@b.c', Math.floor(Date.now() / 1000) + 30)
+  const res = await askUrlToken(app, { path: '/events', use: 'socket' }, { authorization: `Bearer ${ending}` })
+  const body = await res.json() as { token: string; expiresIn: number }
+  assert(body.expiresIn <= 30, `expiresIn ${body.expiresIn}`)
+})
+
+test('url-token: no session, a session off the allowlist, a session in the URL or a URL token gets none', async () => {
+  const app = testApp('https://portal.example', ['a@b.c'])
+  const wanted = { path: '/events', use: 'socket' }
+  assertEquals((await askUrlToken(app, wanted, {})).status, 401, 'no session')
+  assertEquals((await askUrlToken(app, wanted, { authorization: `Bearer ${await sessionOf('removed@example.com')}` })).status, 401, 'off the allowlist')
+  const session = await sessionOf('a@b.c')
+  const inUrl = await app.request(`${URL_TOKEN_URL}?token=${session}`, { method: 'POST', body: JSON.stringify(wanted) })
+  assertEquals(inUrl.status, 401, 'a session in the URL')
+  const urlToken = await signUrlToken({ typ: 'url', sub: 'u1', email: 'a@b.c', path: '/events', use: 'socket', exp: Math.floor(Date.now() / 1000) + 60 }, 'integration-secret')
+  assertEquals((await askUrlToken(app, wanted, { authorization: `Bearer ${urlToken}` })).status, 401, 'a URL token is not stretched into another')
+  assertEquals((await app.request(`${URL_TOKEN_URL}?token=${urlToken}`, { method: 'POST', body: JSON.stringify(wanted) })).status, 401)
+})
+
+test('url-token: a path that is not one server path, or a use other than get or socket, is refused', async () => {
+  const app = testApp('https://portal.example', ['a@b.c'])
+  const auth = { authorization: `Bearer ${await sessionOf('a@b.c')}` }
+  const bad: unknown[] = [
+    { path: '/', use: 'get' },
+    { path: '/scans/../worlds', use: 'get' },
+    { path: '/scans?x=1', use: 'get' },
+    { path: 'https://evil.example/scans', use: 'get' },
+    { path: '/authenticate/whoami', use: 'get' },
+    { path: '/scans', use: 'post' },
+    { path: '/scans' },
+    { use: 'get' },
+    'not an object',
+  ]
+  for (const body of bad) {
+    assertEquals((await askUrlToken(app, body, auth)).status, 400, JSON.stringify(body))
+  }
+  const notJson = await app.request(URL_TOKEN_URL, { method: 'POST', headers: auth, body: '{' })
+  assertEquals(notJson.status, 400, 'not JSON')
+  const big = await app.request(URL_TOKEN_URL, { method: 'POST', headers: auth, body: JSON.stringify({ path: `/${'a'.repeat(5000)}`, use: 'get' }) })
+  assertEquals(big.status, 413, 'over the body cap')
 })

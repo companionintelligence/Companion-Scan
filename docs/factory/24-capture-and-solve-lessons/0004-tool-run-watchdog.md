@@ -18,6 +18,19 @@ The manifest says which of the three stops happened: the deadline, the watchdog,
 Today `runWithDeadline` (`server/run_with_deadline.ts`, lines 84–137) sends SIGKILL to the one process it started, and
 only when the deadline fires. Its own header says a launcher's children survive that kill and can hold the pipes open.
 
+> **Since this was written:** `processGroup` and the POSIX group kill in `server/subprocess.ts` landed with S-11 of the
+> 2026-12-02 iOS review, as pinned below, for the Python runners only: panoptic, LingBot-Map, floor plan, splat-detect
+> and SenseNova, not PhysAg3D (its `defaultSpawn` says why). The server also stops those groups when it is stopped,
+> and at boot stops the ones a killed server left running, before it requeues their jobs (`stopProcessGroupsOnExit`,
+> `stopLeftoverProcessGroups`, the records in `WORKER_GROUPS_DIR`; `tests/unit/server/process_groups.test.ts`,
+> `tests/unit/server/worker_groups_server.test.ts`). Any runner given `processGroup` gets both. Each of those five
+> workers also stops its own group when the server's end of its stdin pipe closes, so the workers of a server that is
+> killed outright stop then, not at the next boot: the repo's three through `scripts/_exit_with_parent.py`, splat-detect
+> and SenseNova, which are not this repo's code, under `server/exit_with_parent.ts`
+> (`tests/unit/python/test_exit_with_parent.py`, `tests/unit/server/process_groups.test.ts`).
+> Still to do here: Windows (`taskkill`), `processGroup` and an exit with the server for the native tools (COLMAP,
+> Brush, Spirula), the watchdog and `stopReason`.
+
 ## Non-goals
 
 - Do not change any deadline or its `<TOOL>_TIMEOUT_MS` setting.
@@ -102,6 +115,7 @@ only when the deadline fires. Its own header says a launcher's children survive 
   cancelled job is the same fault as leaving one behind a deadline.
 - Q: What about children left behind when the server itself crashes? — A (proposed): not in this ticket. SplatKit
   already passes `--exit-with-parent`. A detached group survives the server's own death on POSIX, which is a Risk.
+  (Since then S-11 has done it for the Python workers: see the note at the top. The native tools are still open.)
 - Q: Should a "done marker" trigger a kill after a grace period, as Scan3D does? — A (proposed): not now. No tool here
   keeps running after it is done, once Spirula's viewer is off.
 
@@ -199,7 +213,8 @@ npm run test:server   # on Windows: compare failures by name with main
   is off, and the reason names the watchdog so a false stop is easy to see and the constant easy to raise.
 - **Risk:** a detached process group on POSIX outlives the server when the server crashes. — **Mitigation:**
   SplatKit's `--exit-with-parent` covers the longest GPU run on a Mac. For the rest, crash recovery does not clean
-  them up, and this ticket records that.
+  them up, and this ticket records that. (Since then S-11 covers the Python workers' groups, at once and again at the
+  next boot: the note at the top. A native tool given a group here would still need it.)
 - **Risk:** `taskkill` is missing, or refused, on a locked-down Windows host. — **Mitigation:** fall back to
   `child.kill()`, as today, and log the fallback once.
 - **Risk:** `lastOutputAt` lives on a hot path. — **Mitigation:** one `Date.now()` per chunk, which costs nothing next

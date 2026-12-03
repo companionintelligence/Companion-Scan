@@ -2,10 +2,10 @@
  * Request logging that never writes a query string.
  *
  * Hono's logger prints the full URL, query included. This app sends capability
- * tokens in query strings (`?token=` on share links and the owner link, the
- * Companion session on media and socket URLs), so the stock logger writes live
- * credentials to stdout. This keeps the same logger and drops the query from
- * every line it prints.
+ * tokens in query strings (`?token=` on share links and the owner link, and the
+ * five-minute URL tokens on media, download and socket URLs), so the stock logger
+ * writes live credentials to stdout. This keeps the same logger and drops the
+ * query from every line it prints.
  */
 import { logger } from 'hono/logger'
 

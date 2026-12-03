@@ -6,14 +6,14 @@
  *
  *  - one `token` per URL, whatever the URL already held;
  *  - the credential each kind of URL carries: the access token on a fetch, and on an element-loaded URL the one its route
- *    checks (the world token on `/worlds/...`, the shell's session elsewhere);
+ *    checks (the world token on `/worlds/...`, a shell's URL token elsewhere, never its session: A-03);
  *  - that an absolute URL, which is not a path the page built, gets no credential at all;
  *  - that the editors no longer set an Authorization header of their own, which kept a native shell from adding its
  *    session Bearer (src/shared/shell-sign-in.ts).
  */
 import { assertEquals } from './assert.ts'
 import { accessTokenFrom, accessTokenHeaders, addAccessToken, mediaUrl } from '../../../src/shared/access-token.ts'
-import { withSessionToken, withTokenParameter } from '../../../src/shared/api-base.ts'
+import { withTokenParameter } from '../../../src/shared/api-base.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -40,12 +40,10 @@ test('withTokenParameter: sets one token, replacing any, keeping the rest of the
   assertEquals(withTokenParameter('/x?tokenizer=1', 'T'), '/x?tokenizer=1&token=T')
 })
 
-test('withSessionToken: what the scanner and sockets used keeps its output, and never adds a second token', () => {
-  assertEquals(withSessionToken('wss://scan.example/events', null), 'wss://scan.example/events')
-  assertEquals(withSessionToken('wss://scan.example/events', 'abc'), 'wss://scan.example/events?token=abc')
-  assertEquals(withSessionToken('/rtc-signal?role=phone&room=r1', 'a+b/c'), '/rtc-signal?role=phone&room=r1&token=a%2Bb%2Fc')
-  const both = withSessionToken(addAccessToken('/scans/a/frame-1.jpg', 'ACCESS'), 'SESSION')
-  assertEquals(tokens(both), ['SESSION'], 'the old stacked call now carries one token')
+test('withTokenParameter: a URL token on a URL that already carries the access token replaces it, never joins it', () => {
+  assertEquals(withTokenParameter('/rtc-signal?role=phone&room=r1', 'a+b/c'), '/rtc-signal?role=phone&room=r1&token=a%2Bb%2Fc')
+  const both = withTokenParameter(addAccessToken('/scans/a/frame-1.jpg', 'ACCESS'), 'URL-TOKEN')
+  assertEquals(tokens(both), ['URL-TOKEN'], 'one token')
 })
 
 test('addAccessToken: a server path gets the access token once; an absolute URL gets nothing', () => {
@@ -56,19 +54,19 @@ test('addAccessToken: a server path gets the access token once; an absolute URL 
   assertEquals(addAccessToken('//splats.example/scene.spz', 'T'), '//splats.example/scene.spz')
 })
 
-test('mediaUrl: one token, the one the route checks', () => {
-  // A browser: no shell session, so the access token everywhere.
-  assertEquals(tokens(mediaUrl('/scans/a/frame-1.jpg', 'ACCESS', null)), ['ACCESS'])
+test('mediaUrl: one token, the one the route checks, and never the session', () => {
+  // A browser: no URL token, so the access token everywhere.
+  assertEquals(tokens(mediaUrl('/scans/a/frame-1.jpg', 'ACCESS')), ['ACCESS'])
   assertEquals(tokens(mediaUrl('/worlds/w/export.glb', 'ACCESS', null)), ['ACCESS'])
-  // A shell with a session: the session guard reads it from the query on a session route, and the world route keeps the
-  // world's token.
-  assertEquals(tokens(mediaUrl('/scans/a/frame-1.jpg', 'ACCESS', 'SESSION')), ['SESSION'])
-  assertEquals(tokens(mediaUrl('/scans/a.splat.ply', '', 'SESSION')), ['SESSION'])
-  assertEquals(tokens(mediaUrl('/worlds/w/export.glb', 'ACCESS', 'SESSION')), ['ACCESS'])
+  // A shell with a URL token for the path: the session guard reads it from the query on a session route, and the world
+  // route keeps the world's token. The shell's session is no longer read here at all (A-03).
+  assertEquals(tokens(mediaUrl('/scans/a/frame-1.jpg', 'ACCESS', 'URL-TOKEN')), ['URL-TOKEN'])
+  assertEquals(tokens(mediaUrl('/scans/a.splat.ply', '', 'URL-TOKEN')), ['URL-TOKEN'])
+  assertEquals(tokens(mediaUrl('/worlds/w/export.glb', 'ACCESS', 'URL-TOKEN')), ['ACCESS'])
   // Nothing to add: unchanged.
   assertEquals(mediaUrl('/scans/a.splat.ply', '', null), '/scans/a.splat.ply')
   // An absolute URL is not built by the page and gets nothing.
-  assertEquals(mediaUrl('https://elsewhere.example/a.jpg', 'ACCESS', 'SESSION'), 'https://elsewhere.example/a.jpg')
+  assertEquals(mediaUrl('https://elsewhere.example/a.jpg', 'ACCESS', 'URL-TOKEN'), 'https://elsewhere.example/a.jpg')
 })
 
 test('accessTokenHeaders keeps its old meaning for any importer, and the editors no longer call it', async () => {
@@ -80,9 +78,10 @@ test('accessTokenHeaders keeps its old meaning for any importer, and the editors
   }
 })
 
-test('no editor URL stacks the session token on the access token any more', async () => {
+test('no editor URL stacks a second token on the access token, and none carries the session', async () => {
   for (const file of ['src/viewer/viewer.ts', 'src/viewer/xr-world.ts', 'src/viewer/splat-layer.ts', 'src/viewer/splat4d-layer.ts']) {
     const source = await fs.readFile(new URL(`../../../${file}`, import.meta.url), 'utf8')
     assertEquals(/withSessionToken\(\s*withAccessToken/.test(source), false, `${file} builds one token per URL`)
+    assertEquals(/shellSessionToken\(/.test(source), false, `${file} never reads the session to put it in a URL`)
   }
 })

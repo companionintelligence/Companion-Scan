@@ -107,6 +107,7 @@ import {
   resolveParams,
   sha256Hex,
 } from './colmap_poses.ts'
+import { colmapOptionsFor, colmapOptionsProblem, type HelpReader, spellParams, STAGE_COMMANDS } from './colmap_options.ts'
 import { type ColmapContext, type ColmapSpawn, extractAndMatchSession } from './colmap_reference.ts'
 import { deriveSessionCameraPrior, type JointFrame, planSessionFrames, type SessionCameraPrior } from './colmap_sessions.ts'
 
@@ -831,6 +832,8 @@ export interface PoseRefineRunOptions {
   thresholds?: Partial<PoseRefineThresholds>
   /** Injection seam for tests: replaces the subprocess spawn. */
   _spawn?: ColmapSpawn
+  /** Injection seam for tests: the help COLMAP prints, as on `ColmapPosesRunOptions`. */
+  _colmapHelp?: HelpReader
   /** The job pump's signal: it stops the running COLMAP step (F-27). */
   signal?: AbortSignal
 }
@@ -892,6 +895,11 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
   const located = await locateColmapBin(params.colmapBin)
   if (!located.bin) return await finish({ status: 'skipped', ...colmapNotFoundSkip(params.colmapBin, located.pathProbe) }, 0)
   params.colmapBin = located.bin
+  // So is a COLMAP that lacks an option the steps pass (colmap_options.ts), which would stop on it with exit 1.
+  const colmapOptions = await colmapOptionsFor(located.bin, opts)
+  const unusable = colmapOptionsProblem(colmapOptions, STAGE_COMMANDS['pose-refine'])
+  if (unusable) return await finish({ status: 'skipped', ...unusable }, 0)
+  const spelled = spellParams(params, colmapOptions.spelling)
 
   try {
     const records = await readKeyframes(sessionDir)
@@ -949,7 +957,7 @@ export async function runPoseRefine(opts: PoseRefineRunOptions): Promise<PoseRef
       const ctx: ColmapContext = {
         bin: located.bin,
         imageRoot,
-        params,
+        params: spelled,
         spawn: opts._spawn ?? ((bin, args) => defaultSpawn(bin, args, opts.signal)),
         logs,
       }

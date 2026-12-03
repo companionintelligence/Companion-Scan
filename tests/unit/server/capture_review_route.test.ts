@@ -1,11 +1,17 @@
 /**
  * `GET /scans/:filename/capture-review` through the real server: what it reads for a scan, that it writes nothing, and
- * who may ask once sign-in is on.
+ * who may ask once sign-in is on. Last, the route mounted in this process as main.ts mounts it, with the marks a
+ * session's deletion holds raised here (the real server is another process): a session whose frames are being deleted
+ * is not read (C-01).
  */
 import { assert, assertEquals } from './assert.ts'
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
+import { Hono } from 'hono'
 import type { CaptureReview } from '../../../src/shared/capture-review.ts'
+import { registerCaptureReviewRoute } from '../../../server/capture/capture_review_route.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
+import { markSessionsBeingDeleted, sessionIsBeingDeleted } from '../../../server/scan_job_guard.ts'
 import { companionSession, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import { BAD_COLMAP, BAD_LINGBOT, GOOD_COLMAP, GOOD_LINGBOT, GOOD_SPLAT, GOOD_SUMMARY, splatManifest } from './capture_review_fixtures.ts'
 
@@ -292,5 +298,57 @@ test('capture review: SCAN_REQUIRE_AUTH=1 closes it too', async () => {
     assertEquals((await server.get('/scans/1_clean.glb/capture-review')).status, 401)
   } finally {
     await server.stop()
+  }
+})
+
+test('capture review: a session whose frames are being deleted is not read, and reads as it will once they are gone (C-01)', async () => {
+  const root = await makeTempDir({ prefix: 'capture-review-deleting-' })
+  const dirs: Dirs = { root, scansDir: `${root}/scans`, sessionsDir: `${root}/scans/sessions`, worldsDir: `${root}/worlds` }
+  await fs.mkdir(dirs.sessionsDir, { recursive: true })
+  await fs.mkdir(dirs.worldsDir, { recursive: true })
+  await fixtures(dirs)
+  const app = new Hono()
+  registerCaptureReviewRoute(app, {
+    scansDir: dirs.scansDir,
+    sessionsDir: dirs.sessionsDir,
+    worldsDir: dirs.worldsDir,
+    safeScanName: (raw) => raw && !/[\\/]/.test(raw) && !raw.startsWith('.') ? raw : null,
+    isDerivedScanFile: (name) => /\.(opt|lod\d+|lingbot)\.glb$/.test(name),
+    sessionIsBeingDeleted,
+  })
+  const ask = async (filename: string) => {
+    const reply = await app.request(`/scans/${filename}/capture-review`)
+    return { status: reply.status, body: await reply.json() as Reply }
+  }
+  const scans = ['2_bad.glb', '4_linked.glb', 'sess-video-1.glb']
+  try {
+    const before = await Promise.all(scans.map(ask))
+    assertEquals(before.map(({ status, body }) => [status, body.keyframeCount]), [[200, 17], [200, 0], [200, 5]])
+
+    // What plain DELETE /sessions/:id requests that answered 202 hold until their session-delete jobs have run.
+    const lift = markSessionsBeingDeleted(['sess-bad', 'sess-linked', 'sess-video-1'])
+    try {
+      // The session its sidecar names: no frames counted and no stage read; the scan's own files are read as before.
+      const bad = await ask('2_bad.glb')
+      assertEquals(bad.status, 200)
+      const evidence = Object.fromEntries(bad.body.findings.map((finding) => [finding.code, finding.evidence]))
+      assertEquals(bad.body.keyframeCount, null)
+      assertEquals(evidence['keyframes-session-missing'], { sessionId: 'sess-bad' })
+      assertEquals([evidence['colmap-verdict-unavailable']?.['reason'], evidence['lingbot-verdict-unavailable']?.['reason']], ['not-recorded', 'not-recorded'])
+      for (const code of ['quality-needs-rescan', 'scale-arbitrary', 'splat-degenerate-poses', 'job-failed', 'job-skipped']) {
+        assert(code in evidence, `${code} in ${Object.keys(evidence).join(' ')}`)
+      }
+      // A session only its own record ties to the scan is passed over, as it will be once its record is gone.
+      const linked = await ask('4_linked.glb')
+      assertEquals(linked.body.findings.find((finding) => finding.code === 'keyframes-unavailable')?.evidence, { reason: 'no-session' })
+      assert(!JSON.stringify(linked.body).includes('sess-linked'), JSON.stringify(linked.body))
+      // A scan that is nothing but its session is not there.
+      assertEquals((await ask('sess-video-1.glb')).status, 404)
+    } finally {
+      lift()
+    }
+    assertEquals(await Promise.all(scans.map(ask)), before)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
   }
 })

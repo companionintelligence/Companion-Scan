@@ -31,11 +31,15 @@
  * own device and sends you the link). The page names the app, shows what the device says it is (labelled as its own
  * claim), the address the request came from and the code, and connects nothing until both boxes are ticked: the
  * code is on a device I have with me, and I started this sign-in.
+ *
+ * That address, and the key of every per-address budget below, is the client's (DeviceSignInDeps.clientAddress): the
+ * connection's own, or behind a proxy this server trusts, such as Vite on this machine, the address that proxy says it
+ * forwarded for (server/forwarded.ts). A client that reaches this port directly cannot name another one.
  */
 import type { Context, Hono } from 'hono'
 import type { SessionClaims } from './portal_auth.ts'
 import { readTextCapped } from './wp-a-body.ts'
-import { HitLimiter, remoteAddressOf } from './wp-a-client-logs.ts'
+import { HitLimiter } from './wp-a-client-logs.ts'
 
 // ── Parameters ────────────────────────────────────────────────────────────────
 
@@ -71,7 +75,7 @@ const DEVICE_CODE_SHAPE = /^[A-Za-z0-9_-]{43}$/
 /** What the device says about itself is cut to this many characters before anyone sees it. */
 const DEVICE_TEXT_MAX = 64
 const MAX_BODY_BYTES = 4096
-/** New codes per connection address. Charged on every request: there is no live credential to exempt. */
+/** New codes per client address. Charged on every request: there is no live credential to exempt. */
 const CODE_REQUESTS_PER_WINDOW = 20
 const CODE_REQUEST_WINDOW_MS = 10 * 60_000
 /** Polls that name no live code, per address. A real poll names a live code and is never charged (see the handler). */
@@ -164,7 +168,7 @@ interface Grant {
   clientId: string
   deviceName: string
   devicePlatform: string
-  /** The connection address this server saw the code request come from. */
+  /** The client address the code request came from (DeviceSignInDeps.clientAddress). */
   requestAddress: string
   issuedAt: number
   expiresAt: number
@@ -223,6 +227,11 @@ class PendingGrants {
 export interface DeviceSignInDeps {
   /** This server's public origin for the request, the one the OIDC redirect URI uses (portal_auth.ts resolveBaseUrl). */
   baseUrl: (c: Context) => string
+  /**
+   * The client's address: the budgets' key, and the address the approval page names. The connection's own, or from a
+   * proxy this server trusts, the one it forwarded for (forwarded.ts ForwardedView.clientAddress).
+   */
+  clientAddress: (c: Context) => string
   /**
    * The browser's own Companion session, read from the session cookie only and only for an allowlisted account.
    * Never a Bearer header or a `?token=`: the approval page is a browser page, and a link must not carry a session
@@ -324,7 +333,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
   app.post('/authenticate/device/code', async (c) => {
     noStore(c)
     const now = clock()
-    if (!codeLimiter.allow(remoteAddressOf(c.env), now)) {
+    if (!codeLimiter.allow(deps.clientAddress(c), now)) {
       c.header('Retry-After', String(CODE_REQUEST_WINDOW_MS / 1000))
       return oauthError(c, 'temporarily_unavailable', 'Too many sign-in codes asked for. Wait a few minutes.', 429)
     }
@@ -347,7 +356,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
       clientId,
       deviceName: cleanDeviceText(params['device_name']),
       devicePlatform: cleanDeviceText(params['device_platform']),
-      requestAddress: remoteAddressOf(c.env),
+      requestAddress: deps.clientAddress(c),
       issuedAt: now,
       expiresAt: now + DEVICE_CODE_TTL_MS,
       status: 'pending',
@@ -379,7 +388,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
     const deviceCode = params['device_code'] ?? ''
     const grant = DEVICE_CODE_SHAPE.test(deviceCode) ? grants.withHash(await hashDeviceCode(deviceCode)) : undefined
     if (!grant) {
-      if (!unknownPollLimiter.allow(remoteAddressOf(c.env), now)) {
+      if (!unknownPollLimiter.allow(deps.clientAddress(c), now)) {
         c.header('Retry-After', String(UNKNOWN_POLL_WINDOW_MS / 1000))
         return oauthError(c, 'slow_down', 'Too many sign-in attempts. Wait a minute and start again.', 429)
       }
@@ -419,7 +428,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
   //    back here with the code still in the address.
   app.get('/authenticate/device', async (c) => {
     const now = clock()
-    if (!pageLimiter.allow(remoteAddressOf(c.env), now)) {
+    if (!pageLimiter.allow(deps.clientAddress(c), now)) {
       c.header('Retry-After', String(PAGE_WINDOW_MS / 1000))
       return page(c, 429, 'Too many tries', problemBody('Too many tries from here. Wait a few minutes and open the link again.'))
     }
@@ -444,7 +453,7 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
   // 4. Approve or deny, from that page.
   app.post('/authenticate/device', async (c) => {
     const now = clock()
-    if (!pageLimiter.allow(remoteAddressOf(c.env), now)) {
+    if (!pageLimiter.allow(deps.clientAddress(c), now)) {
       c.header('Retry-After', String(PAGE_WINDOW_MS / 1000))
       return page(c, 429, 'Too many tries', problemBody('Too many tries from here. Wait a few minutes and open the link again.'))
     }
@@ -585,7 +594,7 @@ ${problem ? `<p class="problem">${esc(problem)}</p>` : ''}
 <dl>
   <dt>App</dt><dd>${esc(DEVICE_CLIENTS[grant.clientId] ?? grant.clientId)}</dd>
   <dt>Device</dt><dd>${esc(said)}<br><span class="muted">as the device describes itself, which it could fake</span></dd>
-  <dt>Asked from</dt><dd>${esc(grant.requestAddress)}<br><span class="muted">the address this server saw</span></dd>
+  <dt>Asked from</dt><dd>${esc(grant.requestAddress)}<br><span class="muted">the address the request came from, as this server or its proxy saw it</span></dd>
   <dt>Code expires</dt><dd>in ${minutesLeft} min</dd>
 </dl>
 <p>If you connect it, that device can use this scanner as you for ${lifetimeText(sessionTtlSec)}, or until you sign out on it.</p>

@@ -11,14 +11,16 @@
  * the child's real output and status, so each runner keeps its own success and
  * failure handling and only gains a timeout reason.
  *
- * SIGKILL stops only the process it is sent to. A launcher's own children (a
- * bash script running python, say) keep the stdout pipe open, so `output()` can
- * outlive the kill. The helper stops waiting KILL_GRACE_MS after the kill. If the
- * child's output has arrived by then, it is returned with the timeout reason. If
- * the pipes are still open, the helper returns empty stdout and stderr, exit code
- * 137 and the same timeout reason, so anything the child wrote before the kill is
- * lost. Keeping that partial output would mean reading the pipes as they arrive,
- * which this helper does not do.
+ * SIGKILL stops only the process it is sent to, unless the child was started
+ * with `processGroup` (subprocess.ts), as the Python workers are, PhysAg3D's
+ * aside: then it goes to the child's whole process group. Otherwise a launcher's
+ * own children (a bash script running python, say) keep the stdout pipe open, so
+ * `output()` can outlive the kill. The helper stops waiting KILL_GRACE_MS after
+ * the kill. If the child's output has arrived by then, it is returned with the
+ * timeout reason. If the pipes are still open, the helper returns empty stdout
+ * and stderr, exit code 137 and the same timeout reason, so anything the child
+ * wrote before the kill is lost. Keeping that partial output would mean reading
+ * the pipes as they arrive, which this helper does not do.
  */
 import { isServerSessionId } from '../src/shared/session-id.ts'
 import * as fs from 'node:fs/promises'

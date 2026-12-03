@@ -375,6 +375,28 @@ test('captureKeyframe asks the plugin for the upload size and hands its JPEG on 
   assert.equal(provider.captureKeyframe, undefined)
 })
 
+test('a keyframe is refused with ARKit\'s reason once ARKit has failed the session, while the provider is still stopping', async () => {
+  const plugin = iosPlugin()
+  // The plugin answers stop() only when the test lets it, so the provider still holds its session meanwhile.
+  let release: () => void = () => undefined
+  const stopped = new Promise<void>((done) => { release = done })
+  const stop = plugin.stop.bind(plugin)
+  plugin.stop = async () => {
+    await stopped
+    return stop()
+  }
+  const provider = new NativeARProvider(providerOptions(plugin))
+  await provider.start(fakeCanvas())
+  const capture = provider.captureKeyframe
+  assert.ok(capture, 'offered while the session runs')
+  plugin.emit('failed', { code: 102, domain: 'com.apple.arkit.error', message: 'A sensor failed.' })
+  await assert.rejects(capture({ maxLongEdgePx: 1280, quality: 0.8 }), /AR stopped: A sensor failed\./)
+  assert.deepEqual(plugin.captureOptions, [], 'nothing is asked of a session that failed')
+  release()
+  await settle()
+  assert.equal(provider.captureKeyframe, undefined, 'and none is offered once the provider has stopped')
+})
+
 test('a keyframe in flight does not refuse the shutter, and a plugin without the encoder keeps the old path', async () => {
   const plugin = iosPlugin()
   const answer = plugin.nextFrame
