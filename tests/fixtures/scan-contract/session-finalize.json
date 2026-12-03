@@ -5,6 +5,7 @@
   "request": {
     "body": "json",
     "signIn": "guarded",
+    "headers": { "Content-Type": "application/json" },
     "fields": {
       "glbFilename": "string?",
       "followsGlbFilename": "string?",

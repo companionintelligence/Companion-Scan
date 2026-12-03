@@ -1817,6 +1817,8 @@ async function main() {
         takeId: take?.takeId ?? null,
         clientId: take?.clientId ?? null,
         onProgress: pct => overlay.setStatus(`Uploading clip · ${pct}%`),
+        // A busy server or a dropped connection: the clip is sent again after the wait (src/capture/clip-upload.ts).
+        onRetry: r => overlay.setStatus(`Clip upload waiting · ${r.reason}\n• Trying again in ${r.waitSeconds} s (try ${r.attempt} of ${r.attempts})`),
       })
       const advisory = verdict.advisories[0]
       overlay.setStatus(

@@ -286,6 +286,45 @@ measured**. ADR 0005 rule 5 says a tolerance must cite a measurement; this is th
    - [ ] A "4D person" layer appears and animates on a loop
    - [ ] Toggling scan-splat visibility hides it and pauses playback
    - [ ] Resident memory stays bounded over a few minutes of looping (the windowed loader)
+3. Where the subsystem fetches clips from, with `FDANYONE_CALLBACK_BASE` unset on the Scan server. The
+   default is the page origin, `https://<this server's Tailscale name>:5173`, which Vite forwards to
+   the API (`tests/unit/server/ingest_stream_server.test.ts` holds the URL; nothing has fetched
+   through it from the subsystem's machine). The stub does not download clips, so on the machine the
+   subsystem runs on:
+   - [ ] `curl -fsS -o /dev/null -w '%{http_code}\n' https://<host>:5173/sessions/<sessionId>/clip/clip.mp4`
+         prints `200` or `206` (with sign-in on, add `-H "Authorization: Bearer $FDANYONE_TOKEN"`, as
+         the subsystem does)
+   - [ ] On the GPU box, one take run without `--stub` does not fail with `could not download
+         clip 1`, the error the subsystem gives when that fetch fails
+
+### C5 — Upload limits *(S-08)*
+
+The API takes at most `INGEST_MAX_CONCURRENT` uploads at once (default 16, twice the eight phones a
+take may have), answers one more `503` with `Retry-After: 30`, and ends an upload that stops
+arriving for 2 minutes, or arrives slower than 32 KiB a second on average after its first minute,
+with `408` (`server/ingest_slots.ts`, `server/multipart_stream.ts`). The page sends a refused person
+clip again after the wait (`src/capture/clip-upload.ts`). The unit tests run these on one machine;
+these rows run them with phones.
+
+1. Eight phones join one take and stop it together, so all eight clips upload at once:
+   - [ ] Every phone ends on "Person clip uploaded", and none shows "Clip upload waiting"
+2. Restart the server with `INGEST_MAX_CONCURRENT=1`. Start a walkthrough video upload on one phone,
+   and while it runs, stop a person clip on a second phone:
+   - [ ] The second phone shows "Clip upload waiting" with the server's reason and "Trying again in
+         30 s (try 2 of 5)"
+   - [ ] Its clip lands once the first upload is done, without anyone touching the phone
+   - [ ] Unset `INGEST_MAX_CONCURRENT` and restart afterwards
+3. Lock a phone partway through a large clip upload, and keep it locked for more than 2 minutes.
+   Watch `ls -l "$SCANS_DIR/tmp"` on the server while it is locked:
+   - [ ] The upload's `ingest-…` file stops growing and is gone within about 2 minutes: at once if
+         the phone closed the connection, or once nothing has arrived for 2 minutes (`408`). No log
+         line says which
+   - [ ] Unlocked, the phone sends the clip again or says why it failed; record which
+4. From a phone on the tailnet and off the LAN, upload a walkthrough video of more than 1 GB through
+   `https://<host>:5173`:
+   - [ ] It lands, however long it takes. Record the time, and the protocol Safari used (Web
+         Inspector, Network, Protocol column): Vite's server ends an HTTP/1.1 upload through it after
+         300 s (`server/http_server_options.ts`), and an HTTP/2 one has no such limit
 
 ---
 

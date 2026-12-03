@@ -22,8 +22,11 @@
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
  * POST /sessions/:id/known-distances   JSON { knownDistances: [{ from, to, metres }] } → { sessionId, measurements }
- * POST /ingest-video      multipart { video: File, name?, fps?, projectId?, areaId? } → 202 { sessionId, scanId, jobId, frameCount }
+ * POST /ingest-video      multipart { video: File, name?, fps?, projectId?, areaId? } → 202 { sessionId, scanId, jobId, frameCount } | 413 (over INGEST_MAX_VIDEO_BYTES bytes)
  * POST /ingest-photos     multipart { files: File[], name?, projectId?, areaId?, stations?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, droppedBlurry } | 413 (over INGEST_MAX_PHOTOS_BYTES bytes, over INGEST_MAX_PHOTOS_COUNT photos, or a photo over UPLOAD_MAX_FRAME_BYTES) | 422 (stations sent, cannot reconstruct)
+ *   Both write the upload to disk as it arrives, answer 408 when it stops arriving for 2 minutes or arrives slower than
+ *   32 KiB a second on average after its first minute, 413 past their part caps, and 503 with Retry-After when
+ *   INGEST_MAX_CONCURRENT uploads are already being taken (server/multipart_stream.ts, ingest_slots.ts).
  * POST /upload-summary     multipart { file: File(.md), sessionId? } → { filename, sessionId } (kept with that session, or in unlinked/)
  * POST /process-scan       JSON { filename, action, sessionId? } → { action, result }
  * POST /client-logs        JSON { entries: [{ ts, level, msg, stack?, url? }], ua? } → 204 | 413 (over CLIENT_LOG_MAX_ENTRIES entries, or a body over 16 KiB)
@@ -63,6 +66,10 @@
  *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
  *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
+ *
+ * On every route, a request whose Host header names no host this server answers to gets 421 (server/host_check.ts).
+ * The POST and PATCH routes that read JSON answer 415 to a body that is not blank and not sent as application/json
+ * (sentAsJson, below). A browser asks before it sends a PUT or DELETE to another site, so those are left as they were.
  *
  * Legacy shims, kept for compatibility (FN-110):
  *   - worldJobToLegacyJob and broadcastLegacyJobUpdate: the retired JobQueue's Job shape, for GET /jobs, GET /jobs/:id,
@@ -106,7 +113,11 @@ import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } 
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
 import { rangedResponse, readFileRange } from './http_range.ts'
-import { photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
+import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
+import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
+import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
+import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
+import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { rewriteEditorPath } from './wp-a-static.ts'
 import {
@@ -492,12 +503,21 @@ const PERSON_THUMBNAIL_FPS = 1
 // header is absent, by the bytes as they arrive.
 const INGEST_MAX_VIDEO_BYTES = Number(process.env.INGEST_MAX_VIDEO_BYTES ?? '') || 1_500_000_000
 // /ingest-photos guard: the whole photo upload, in bytes. The default is the count cap (1000) at 1.5 MB a
-// photo, so a full 512-photo tripod capture at about 1 MB a photo is admitted. Refused before any photo is written.
+// photo, so a full 512-photo tripod capture at about 1 MB a photo is admitted. Refused by Content-Length before
+// any photo is written, or once the bytes that arrive pass it, and then the photos written so far are removed.
 const INGEST_MAX_PHOTOS_BYTES = Number(process.env.INGEST_MAX_PHOTOS_BYTES ?? '') || 1_500_000_000
 // /ingest-photos: most photos one upload may carry. A tripod capture tops out at 8 spots (STATION_MAX)
 // of 64 photos a sweep (SWEEP_MAX_FRAMES), 512 in all, so 1000 leaves room for a gallery set. Each photo
-// is also capped at UPLOAD_MAX_FRAME_BYTES. Both are checked before any photo is written.
+// is also capped at UPLOAD_MAX_FRAME_BYTES. No photo past the count is written, a photo is cut off at its
+// cap, and an upload over either is refused and the photos written for it removed.
 const INGEST_MAX_PHOTOS_COUNT = Number(process.env.INGEST_MAX_PHOTOS_COUNT ?? '') || 1000
+// /ingest-video and /ingest-photos: the parts a body may have besides its photos. A video upload has ten at most
+// (video, poseTrack and eight text fields), and a photo upload six text fields, so 32 leaves room for a client's
+// own extras while a body of many tiny parts is refused before it costs any memory (server/multipart_stream.ts).
+const INGEST_SPARE_PARTS = 32
+// /ingest-video and /ingest-photos together: most uploads taken at once (server/ingest_slots.ts). Default 16,
+// twice MAX_TAKE_MEMBERS, since a take's phones upload their clips together and a walkthrough may be ingesting.
+const INGEST_MAX_CONCURRENT = ingestSlotLimit(process.env[INGEST_MAX_CONCURRENT_ENV])
 // Deadline for each ingest script (node). When it passes, the node child is sent SIGKILL. A walkthrough
 // video or a photo upload then fails with the reason rather than waiting forever. A person-mode video keeps
 // its clip and continues with zero frames. Each takes an env override. Only that child is signalled:
@@ -700,15 +720,40 @@ class JsonBodyTooLargeError extends Error {
   }
 }
 
+/** Thrown by `jsonBody` for a body that is not sent as JSON; app.onError answers 415. */
+class JsonContentTypeError extends Error {
+  constructor() {
+    super('request body is not sent as application/json')
+    this.name = 'JsonContentTypeError'
+  }
+}
+
+/** The answer to a JSON route's body sent as anything else (415). */
+const NOT_JSON_BODY = { error: 'Send the body as JSON, with Content-Type: application/json.', code: 'unsupported-media-type' }
+
+/**
+ * Whether a body read as text may be taken for JSON (S-06 of the 2026-12-02 iOS review): it is blank, or it came with
+ * Content-Type: application/json (isJsonContentType, server/wp-a-body.ts). A page on another site can send `text/plain`
+ * or a form here with no CORS preflight, and with sign-in off such a body was read as the JSON it spelled. A blank body
+ * is taken whatever it is sent as, because the web page opens a session with an empty POST /sessions and no
+ * Content-Type (src/capture/keyframes.ts). So a POST with no body from another site still reaches its route, as a
+ * multipart upload does: sign-in is what stops those.
+ */
+function sentAsJson(req: Request, text: string): boolean {
+  return text.trim() === '' || isJsonContentType(req.headers.get('content-type'))
+}
+
 /**
  * A JSON request body, read under the cap POST /worlds/:slug/patches has always had (PLACE_JSON_MAX_BYTES, 1 MB),
  * counted as it arrives (server/wp-a-body.ts), for the routes that used to call `c.req.json()` with no cap at all
  * (FN-112). A body that is not JSON, or cannot be read, reads as `{}`, as `c.req.json().catch(() => ({}))` did; a body
- * over the cap throws `JsonBodyTooLargeError`, which app.onError answers with a 413.
+ * over the cap throws `JsonBodyTooLargeError`, which app.onError answers with a 413; and a body that is not blank and
+ * not sent as application/json throws `JsonContentTypeError`, which it answers with a 415 (sentAsJson).
  */
 async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
   const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES).catch(() => '')
   if (text === null) throw new JsonBodyTooLargeError()
+  if (!sentAsJson(c.req.raw, text)) throw new JsonContentTypeError()
   if (text.trim() === '') return {}
   try {
     return JSON.parse(text)
@@ -720,6 +765,7 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 app.onError((err, c) => {
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
   console.error('[server-error]', err)
   // The detail stays in the log. A file error's message names the server path it failed on, which is no client's
   // business (FN-118), so the reply is generic.
@@ -728,6 +774,23 @@ app.onError((err, c) => {
 
 // Request log: the path only. Tokens travel in query strings, so a logged query is a logged credential.
 app.use(redactedRequestLogger())
+// DNS rebinding (S-06 of the 2026-12-02 iOS review): a request whose Host header names neither this machine nor a name
+// it is configured with is answered 421 before any route or socket upgrade runs. server/host_check.ts says which names
+// are answered, and the log says once for each refused name how to allow it.
+app.use(hostGuard(
+  hostAllowlist({
+    // On a Companion Hub the app is reached by the names the Hub sets in its env, which its Traefik routers match on
+    // (HUB_APP_HOST_VARIABLES). Unset anywhere else.
+    names: [TAILSCALE_HOSTNAME, ...HUB_APP_HOST_VARIABLES.map((name) => process.env[name])],
+    // FDANYONE_CALLBACK_BASE is where the 4D subsystem fetches clips from, so its host names this machine too.
+    urls: [ALLOWED_ORIGIN_PREFIX, portalAuthConfig().publicBaseUrl, process.env.FDANYONE_CALLBACK_BASE],
+    // And on a Hub the names that reach the app past Traefik: the Hub's list for it (HUB_GATEWAY_ALLOWED_HOSTS: its
+    // tailnet names, host.docker.internal, its LAN names), or on a Hub that writes none, the entries that name no
+    // particular Hub.
+    hubHosts: hubAllowedHosts(process.env),
+  }),
+  (line) => console.warn(`[server] ${line}`),
+))
 app.use(
   cors({
     origin: (origin) => {
@@ -1024,6 +1087,7 @@ app.post('/client-logs', async (c) => {
   // Refused before it is read when declared over the body cap, and cut off there if it arrives without a length.
   const raw = await readTextCapped(c.req.raw, CLIENT_LOG_MAX_BODY_BYTES)
   if (raw === null) return c.json({ error: 'Log payload too large' }, 413)
+  if (!sentAsJson(c.req.raw, raw)) return c.json(NOT_JSON_BODY, 415)
 
   let body: { entries?: unknown; ua?: unknown }
   try {
@@ -2153,6 +2217,12 @@ app.get('/sessions/:id/known-distances', async (c) => {
   return c.json({ sessionId: c.req.param('id'), measurements: await readKnownDistances(dir) })
 })
 
+// At most INGEST_MAX_CONCURRENT uploads at once, video and photos together, and 503 with Retry-After past that
+// (server/ingest_slots.ts). After the session guard, so an upload that may not be made never takes a slot.
+const ingestSlots = createIngestSlots(INGEST_MAX_CONCURRENT)
+app.use('/ingest-video', ingestSlotGuard(ingestSlots))
+app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
+
 // ── Video ingest — "walk the house shooting normal video" ────────────────────
 //
 // POST /ingest-video   multipart { video: File, name?, fps? }
@@ -2166,101 +2236,114 @@ app.get('/sessions/:id/known-distances', async (c) => {
 const INGEST_VIDEO_SCRIPT = localScriptPath('./scripts/ingest-video.mjs')
 
 app.post('/ingest-video', async (c) => {
-  // Oversized uploads are refused by declared length first, then by the bytes that arrive.
-  let form: FormData | null
-  try {
-    form = await readFormDataCapped(c.req.raw, INGEST_MAX_VIDEO_BYTES)
-  } catch {
-    return c.json({ error: 'expected multipart/form-data with a video field', code: 'bad-request' }, 400)
-  }
-  if (!form) {
-    return c.json({ error: `video exceeds ${INGEST_MAX_VIDEO_BYTES} bytes`, maxBytes: INGEST_MAX_VIDEO_BYTES }, 413)
-  }
-  const video = form.get('video')
-  if (!video || !(video instanceof File)) {
-    return c.json({ error: 'Missing video field (expected a video File)' }, 400)
-  }
-  if (Number.isFinite(video.size) && video.size > INGEST_MAX_VIDEO_BYTES) {
-    return c.json({ error: `video exceeds ${INGEST_MAX_VIDEO_BYTES} bytes`, maxBytes: INGEST_MAX_VIDEO_BYTES }, 413)
-  }
-
-  const nameRaw = form.get('name')
-  const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
-  const projectIdRaw = form.get('projectId')
-  const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
-  const areaIdRaw = form.get('areaId')
-  const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
-  const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
-  if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
-  if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
-    return c.json({ error: 'Selected Area was not found in this Place' }, 404)
-  }
-  const fpsRaw = form.get('fps')
-
-  // Ingest has two modes, and they differ on one load-bearing point: what the
-  // durable artifact is.
-  //
-  //  - 'walkthrough' (the default, and every pre-existing caller) extracts
-  //    keyframes and deletes the video. The keyframe session is the artifact.
-  //  - 'person' KEEPS the clip, because 4DAnyone consumes the video itself
-  //    rather than frames, and extracts only a few thumbnails for the editor.
-  //
-  // Both statements are true; neither generalises. Absent mode is walkthrough,
-  // so every existing client is unaffected.
-  const modeRaw = form.get('mode')
-  const personMode = modeRaw === 'person'
-
-  // `null` means "pass no --fps at all", which is NOT the same as passing the
-  // script's documented 2fps default: without the flag, ingest-video.mjs runs
-  // its adaptive policy (scripts/ingest-video.mjs `resolveFps`) and raises the
-  // sample rate on short clips so they still reach TARGET_MIN_FRAMES = 40.
-  // This route used to hardcode '2', which meant that policy could never fire
-  // from the server — measured: the 16s walkthrough behind
-  // scans/sessions/sess-video-20260830-033839 yielded 32 keyframes, below the
-  // script's own floor, from a route that looked like it was accepting the
-  // default. A caller that supplies fps still wins outright.
-  const fps = typeof fpsRaw === 'string' && Number.isFinite(Number(fpsRaw)) && Number(fpsRaw) > 0
-    ? String(Number(fpsRaw))
-    // A person clip needs thumbnails, not a reconstruction dataset — the clip
-    // is what gets reconstructed, off-box. Sampling it at walkthrough rates
-    // would write hundreds of frames nothing reads, so person mode keeps its
-    // fixed low rate and opts out of the adaptive policy on purpose.
-    : personMode
-    ? String(PERSON_THUMBNAIL_FPS)
-    : null
-
-  const takeIdRaw = form.get('takeId')
-  const takeId = isTakeId(takeIdRaw) ? takeIdRaw : null
-  const clientIdRaw = form.get('clientId')
-  const clientId = isClientId(clientIdRaw) ? clientIdRaw : null
-  const mimeRaw = form.get('mimeType')
-  // The negotiated container differs per device and the extension cannot be
-  // trusted to imply it — Safari and Chrome disagree on both.
-  const clipMime = typeof mimeRaw === 'string' && /^video\/(mp4|webm)(;|$)/.test(mimeRaw)
-    ? mimeRaw
-    : null
-  const poseTrack = form.get('poseTrack')
-
-  // Save the upload to a temp file the ingest script reads, then delete it.
+  // The upload is written to temp files as it arrives (server/multipart_stream.ts), so their names come before the
+  // body is read. The ingest script reads the video, and the `finally` below drops both files however the request ends.
   const tmpDir = `${SCANS_DIR}/tmp`
   await fs.mkdir(tmpDir, { recursive: true })
-  const safeExt = (video.name.match(/\.(mp4|mov|m4v|webm|avi|mkv)$/i)?.[0] ?? '.mp4').toLowerCase()
-  const tmpVideo = `${tmpDir}/ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}${safeExt}`
+  const tmpStem = `${tmpDir}/ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+  let form: StreamedForm | null = null
   try {
-    await fs.writeFile(tmpVideo, new Uint8Array(await video.arrayBuffer()))
-  } catch (err) {
-    console.error('[ingest-video] could not buffer the upload:', err)
-    return c.json({ error: 'could not buffer video' }, 500)
-  }
+    // Oversized uploads are refused by declared length first, then by the bytes that arrive.
+    let videoNamed = false
+    let poseTrackNamed = false
+    try {
+      form = await streamFormToDisk(c.req.raw, {
+        maxBytes: INGEST_MAX_VIDEO_BYTES,
+        maxParts: INGEST_SPARE_PARTS,
+        fields: ['name', 'projectId', 'areaId', 'fps', 'mode', 'takeId', 'clientId', 'mimeType'],
+        // The first video and the first pose track are kept. Any other file is counted and dropped.
+        fileTarget: (part) => {
+          if (part.field === 'video' && !videoNamed) {
+            videoNamed = true
+            const safeExt = (part.filename.match(/\.(mp4|mov|m4v|webm|avi|mkv)$/i)?.[0] ?? '.mp4').toLowerCase()
+            return `${tmpStem}${safeExt}`
+          }
+          if (part.field === 'poseTrack' && !poseTrackNamed) {
+            poseTrackNamed = true
+            return `${tmpStem}.pose-track.json`
+          }
+          return null
+        },
+      })
+    } catch (err) {
+      const failed = ingestUploadFailure(err, {
+        route: 'ingest-video',
+        notForm: 'expected multipart/form-data with a video field',
+        overCap: { error: `video exceeds ${INGEST_MAX_VIDEO_BYTES} bytes`, maxBytes: INGEST_MAX_VIDEO_BYTES },
+        writeFailed: 'could not buffer video',
+      })
+      return c.json(failed.body, failed.status)
+    }
+    const video = form.file('video')
+    if (!video) {
+      return c.json({ error: 'Missing video field (expected a video File)' }, 400)
+    }
+    const tmpVideo = video.path
 
-  // The server names the session, as /ingest-photos does. The script's own default comes from the
-  // file's mtime to the second, so two uploads in the same second would share one session.
-  const mintedSessionId = `sess-video-${uploadStamp()}-${crypto.randomUUID().slice(0, 8)}`
-  if (!isServerSessionId(mintedSessionId)) {
-    return c.json({ error: 'could not mint a session id for this upload' }, 500)
-  }
+    const nameRaw = form.get('name')
+    const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
+    const projectIdRaw = form.get('projectId')
+    const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
+    const areaIdRaw = form.get('areaId')
+    const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
+    const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+    if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
+    if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
+      return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+    }
+    const fpsRaw = form.get('fps')
 
-  try {
+    // Ingest has two modes, and they differ on one load-bearing point: what the
+    // durable artifact is.
+    //
+    //  - 'walkthrough' (the default, and every pre-existing caller) extracts
+    //    keyframes and deletes the video. The keyframe session is the artifact.
+    //  - 'person' KEEPS the clip, because 4DAnyone consumes the video itself
+    //    rather than frames, and extracts only a few thumbnails for the editor.
+    //
+    // Both statements are true; neither generalises. Absent mode is walkthrough,
+    // so every existing client is unaffected.
+    const modeRaw = form.get('mode')
+    const personMode = modeRaw === 'person'
+
+    // `null` means "pass no --fps at all", which is NOT the same as passing the
+    // script's documented 2fps default: without the flag, ingest-video.mjs runs
+    // its adaptive policy (scripts/ingest-video.mjs `resolveFps`) and raises the
+    // sample rate on short clips so they still reach TARGET_MIN_FRAMES = 40.
+    // This route used to hardcode '2', which meant that policy could never fire
+    // from the server — measured: the 16s walkthrough behind
+    // scans/sessions/sess-video-20260830-033839 yielded 32 keyframes, below the
+    // script's own floor, from a route that looked like it was accepting the
+    // default. A caller that supplies fps still wins outright.
+    const fps = typeof fpsRaw === 'string' && Number.isFinite(Number(fpsRaw)) && Number(fpsRaw) > 0
+      ? String(Number(fpsRaw))
+      // A person clip needs thumbnails, not a reconstruction dataset — the clip
+      // is what gets reconstructed, off-box. Sampling it at walkthrough rates
+      // would write hundreds of frames nothing reads, so person mode keeps its
+      // fixed low rate and opts out of the adaptive policy on purpose.
+      : personMode
+      ? String(PERSON_THUMBNAIL_FPS)
+      : null
+
+    const takeIdRaw = form.get('takeId')
+    const takeId = isTakeId(takeIdRaw) ? takeIdRaw : null
+    const clientIdRaw = form.get('clientId')
+    const clientId = isClientId(clientIdRaw) ? clientIdRaw : null
+    const mimeRaw = form.get('mimeType')
+    // The negotiated container differs per device and the extension cannot be
+    // trusted to imply it — Safari and Chrome disagree on both.
+    const clipMime = typeof mimeRaw === 'string' && /^video\/(mp4|webm)(;|$)/.test(mimeRaw)
+      ? mimeRaw
+      : null
+    const poseTrack = form.file('poseTrack')
+
+    // The server names the session, as /ingest-photos does. The script's own default comes from the
+    // file's mtime to the second, so two uploads in the same second would share one session.
+    const mintedSessionId = `sess-video-${uploadStamp()}-${crypto.randomUUID().slice(0, 8)}`
+    if (!isServerSessionId(mintedSessionId)) {
+      return c.json({ error: 'could not mint a session id for this upload' }, 500)
+    }
+
     // Run the ingest script; the LAST stdout line is JSON { sessionId, frameCount, sessionDir }.
     const output = await runWithDeadline('node', {
       args: [
@@ -2333,8 +2416,8 @@ app.post('/ingest-video', async (c) => {
       const sessionPath = `${SESSIONS_DIR}/${sessionId}`
       await fs.copyFile(tmpVideo, `${sessionPath}/${clipName}`)
 
-      if (poseTrack instanceof File) {
-        await fs.writeFile(`${sessionPath}/pose-track.json`, new Uint8Array(await poseTrack.arrayBuffer()))
+      if (poseTrack) {
+        await fs.copyFile(poseTrack.path, `${sessionPath}/pose-track.json`)
       }
 
       // Record take membership and the real container on the session record, so
@@ -2352,7 +2435,7 @@ app.post('/ingest-video', async (c) => {
         record['clipBytes'] = video.size
         if (takeId) record['takeId'] = takeId
         if (clientId) record['clientId'] = clientId
-        if (poseTrack instanceof File) record['poseTrackFile'] = 'pose-track.json'
+        if (poseTrack) record['poseTrackFile'] = 'pose-track.json'
         await fs.writeFile(recordPath, JSON.stringify(record, null, 2))
       } catch (err) {
         console.error('[ingest-video] could not record person clip metadata:', err)
@@ -2392,10 +2475,10 @@ app.post('/ingest-video', async (c) => {
     broadcast({ type: EVENT.VIDEO_INGESTED, sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, scopeOfWorld(world))
     return c.json({ sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, 202)
   } finally {
-    // Always drop the TEMP video. In person mode the clip has already been
-    // copied into the session directory above — that copy is the durable
-    // artifact, and this only removes the upload scratch file.
-    await removeIfExists(tmpVideo)
+    // Always drop the TEMP files. In person mode the clip and its pose track
+    // have already been copied into the session directory above — that copy is
+    // the durable artifact, and this only removes the upload's scratch files.
+    for (const file of form?.files ?? []) await removeIfExists(file.path)
   }
 })
 
@@ -2423,146 +2506,158 @@ function uploadStamp(at: Date = new Date()): string {
 }
 
 app.post('/ingest-photos', async (c) => {
-  // Oversized uploads are refused by declared length first, then by the bytes that arrive.
-  let form: FormData | null
-  try {
-    form = await readFormDataCapped(c.req.raw, INGEST_MAX_PHOTOS_BYTES)
-  } catch {
-    return c.json({ error: 'expected multipart/form-data with a files field', code: 'bad-request' }, 400)
-  }
-  if (!form) {
-    return c.json({ error: `photos exceed ${INGEST_MAX_PHOTOS_BYTES} bytes`, maxBytes: INGEST_MAX_PHOTOS_BYTES }, 413)
-  }
-  const files = form.getAll('files').filter((f): f is File => f instanceof File)
-  if (files.length === 0) {
-    return c.json({ error: 'Missing files field (expected one or more photo Files)' }, 400)
-  }
-  // The byte cap above does not bound the number of parts, and a body of tiny parts would write one
-  // file for each. So the count, and the size of each photo, are checked before anything is written.
-  const photoRefusal = photoUploadRefusal(files, {
-    maxCount: INGEST_MAX_PHOTOS_COUNT,
-    maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
-  })
-  if (photoRefusal) {
-    return c.json({
-      error: photoRefusal,
-      maxCount: INGEST_MAX_PHOTOS_COUNT,
-      maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
-    }, 413)
-  }
-
-  const nameRaw = form.get('name')
-  const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
-  const projectIdRaw = form.get('projectId')
-  const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
-  const areaIdRaw = form.get('areaId')
-  const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
-  const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
-  if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
-  if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
-    return c.json({ error: 'Selected Area was not found in this Place' }, 404)
-  }
-
-  // ── The tripod contract ───────────────────────────────────────────────────
-  //
-  // `stations`: a JSON array of one non-negative integer per entry of `files`,
-  // in the same order, naming the spot in the room each photo was taken from
-  // (`null` for a photo that was not taken from a marked spot). `knownDistances`
-  // (or `measurements`, its legacy name, FN-110): a JSON array of
-  // `{ from, to, metres }` between viewpoint ids `station-<n>`.
-  //
-  // Two fields on a route that already exists, rather than a capture route of
-  // its own (ADR 0001). Neither is required, and a photo upload that sends
-  // neither behaves exactly as it always has. Sending `stations` is what makes
-  // this a *station capture*: it is the difference between a bag of photos and
-  // a set of fixed spots with parallax between them, and everything downstream
-  // — the single-station refusal, the metre stick, the solve that gets queued —
-  // hangs off it. See server/capture/station_dome.ts.
-  const stationsField = form.get('stations')
-  let stations: (number | null)[] | null = null
-  if (typeof stationsField === 'string' && stationsField.trim().length > 0) {
-    let raw: unknown
-    try {
-      raw = JSON.parse(stationsField)
-    } catch {
-      return c.json({ error: 'stations must be a JSON array of spot numbers, one per photo' }, 400)
-    }
-    if (!Array.isArray(raw) || raw.length !== files.length) {
-      return c.json({
-        error: `stations must carry one entry per photo (${files.length} sent, ${Array.isArray(raw) ? raw.length : 'not a list'} given)`,
-      }, 400)
-    }
-    const parsedStations: (number | null)[] = []
-    for (const [i, value] of raw.entries()) {
-      if (value === null) {
-        parsedStations.push(null)
-        continue
-      }
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        return c.json({ error: `stations[${i}] must be a whole spot number of 0 or more` }, 400)
-      }
-      parsedStations.push(value)
-    }
-    stations = parsedStations
-  }
-
-  // `knownDistances`, with `measurements` as the same field under the name the
-  // reading has out loud — see POST /sessions/:id/station-capture.
-  const measurementsField = form.get('knownDistances') ?? form.get('measurements')
-  let measurementsJson: unknown = undefined
-  if (typeof measurementsField === 'string' && measurementsField.trim().length > 0) {
-    try {
-      measurementsJson = JSON.parse(measurementsField)
-    } catch {
-      return c.json({ error: 'knownDistances must be a JSON list of { from, to, metres } readings' }, 400)
-    }
-  }
-  const parsedMeasurements = parseDistanceMeasurements(measurementsJson)
-  if (!parsedMeasurements.ok) return c.json({ error: parsedMeasurements.error }, 400)
-  if (parsedMeasurements.measurements.length > 0 && !stations) {
-    return c.json({
-      error: 'a measured distance names two spots, so the photos have to say which spot each was taken from',
-    }, 400)
-  }
-
-  // Refuse before a single byte is transcoded. `summarizeStationCoverage` is
-  // the one judge of a station layout, so the labels are handed to it in the
-  // shape it reads rather than the rule being restated here — this is the same
-  // verdict the finished session gets below, asked as early as it can be asked.
-  // The operator is still standing next to the tripod at this point.
-  if (stations) {
-    const preflight = assessStationCoverage(
-      summarizeStationCoverage(stations.map(s => JSON.stringify(s === null ? {} : { station: s })).join('\n')),
-    )
-    if (!preflight.ok) {
-      console.warn(`[ingest-photos] refused a station capture up front: ${preflight.verdict} — ${preflight.reason}`)
-      return c.json({ error: preflight.reason, ...preflight }, 422)
-    }
-  }
-
-  // Save the upload to a temp dir the ingest script reads, then delete it.
-  // The index prefix keeps upload order stable for photos without EXIF.
+  // The photos are written to a temp dir as they arrive (server/multipart_stream.ts), so it is made before the body
+  // is read. The ingest script reads it, and the `finally` below removes it however the request ends.
   const tmpDir = `${SCANS_DIR}/tmp/ingest-photos-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   await fs.mkdir(tmpDir, { recursive: true })
   try {
+    // Oversized uploads are refused by declared length first, then by the bytes that arrive. The byte cap does not
+    // bound the number of parts, and a body of tiny parts would write one file for each, so the parts are capped, no
+    // photo past the count cap is written, a photo is cut off at the size cap, and photoUploadRefusal below judges the
+    // tally of every photo part sent. The index prefix keeps upload order stable for photos without EXIF.
+    const photoNames: string[] = []
+    let form: StreamedForm
+    try {
+      form = await streamFormToDisk(c.req.raw, {
+        maxBytes: INGEST_MAX_PHOTOS_BYTES,
+        maxParts: INGEST_MAX_PHOTOS_COUNT + INGEST_SPARE_PARTS,
+        maxFileBytes: UPLOAD_MAX_FRAME_BYTES,
+        fields: ['name', 'projectId', 'areaId', 'stations', 'knownDistances', 'measurements'],
+        fileTarget: (part) => {
+          if (part.field !== 'files' || photoNames.length >= INGEST_MAX_PHOTOS_COUNT) return null
+          const ext = (part.filename.match(/\.(jpe?g|png)$/i)?.[0] ?? '.jpg').toLowerCase()
+          const safeStem = (part.filename.replace(/\.[^.]*$/, '') || 'photo')
+            .replace(/[^a-zA-Z0-9._-]/g, '_')
+            .replace(/\.\./g, '__')
+            .replace(/^[._-]+/, '') || 'photo'
+          const basename = `${String(photoNames.length).padStart(4, '0')}-${safeStem}${ext}`
+          photoNames.push(basename)
+          return `${tmpDir}/${basename}`
+        },
+      })
+    } catch (err) {
+      const failed = ingestUploadFailure(err, {
+        route: 'ingest-photos',
+        notForm: 'expected multipart/form-data with a files field',
+        overCap: { error: `photos exceed ${INGEST_MAX_PHOTOS_BYTES} bytes`, maxBytes: INGEST_MAX_PHOTOS_BYTES },
+        writeFailed: 'could not buffer the photos',
+      })
+      return c.json(failed.body, failed.status)
+    }
+    const photos = form.tally('files')
+    if (photos.count === 0) {
+      return c.json({ error: 'Missing files field (expected one or more photo Files)' }, 400)
+    }
+    const photoRefusal = photoUploadRefusal(photos, {
+      maxCount: INGEST_MAX_PHOTOS_COUNT,
+      maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
+    })
+    if (photoRefusal) {
+      return c.json({
+        error: photoRefusal,
+        maxCount: INGEST_MAX_PHOTOS_COUNT,
+        maxPartBytes: UPLOAD_MAX_FRAME_BYTES,
+      }, 413)
+    }
+
+    const nameRaw = form.get('name')
+    const scanName = typeof nameRaw === 'string' && nameRaw.trim().length > 0 ? nameRaw.trim() : null
+    const projectIdRaw = form.get('projectId')
+    const projectId = typeof projectIdRaw === 'string' && projectIdRaw.trim().length > 0 ? projectIdRaw.trim() : null
+    const areaIdRaw = form.get('areaId')
+    const areaId = typeof areaIdRaw === 'string' && areaIdRaw.trim().length > 0 ? areaIdRaw.trim() : null
+    const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+    if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
+    if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
+      return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+    }
+
+    // ── The tripod contract ───────────────────────────────────────────────────
+    //
+    // `stations`: a JSON array of one non-negative integer per entry of `files`,
+    // in the same order, naming the spot in the room each photo was taken from
+    // (`null` for a photo that was not taken from a marked spot). `knownDistances`
+    // (or `measurements`, its legacy name, FN-110): a JSON array of
+    // `{ from, to, metres }` between viewpoint ids `station-<n>`.
+    //
+    // Two fields on a route that already exists, rather than a capture route of
+    // its own (ADR 0001). Neither is required, and a photo upload that sends
+    // neither behaves exactly as it always has. Sending `stations` is what makes
+    // this a *station capture*: it is the difference between a bag of photos and
+    // a set of fixed spots with parallax between them, and everything downstream
+    // — the single-station refusal, the metre stick, the solve that gets queued —
+    // hangs off it. See server/capture/station_dome.ts.
+    const stationsField = form.get('stations')
+    let stations: (number | null)[] | null = null
+    if (typeof stationsField === 'string' && stationsField.trim().length > 0) {
+      let raw: unknown
+      try {
+        raw = JSON.parse(stationsField)
+      } catch {
+        return c.json({ error: 'stations must be a JSON array of spot numbers, one per photo' }, 400)
+      }
+      if (!Array.isArray(raw) || raw.length !== photos.count) {
+        return c.json({
+          error: `stations must carry one entry per photo (${photos.count} sent, ${Array.isArray(raw) ? raw.length : 'not a list'} given)`,
+        }, 400)
+      }
+      const parsedStations: (number | null)[] = []
+      for (const [i, value] of raw.entries()) {
+        if (value === null) {
+          parsedStations.push(null)
+          continue
+        }
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+          return c.json({ error: `stations[${i}] must be a whole spot number of 0 or more` }, 400)
+        }
+        parsedStations.push(value)
+      }
+      stations = parsedStations
+    }
+
+    // `knownDistances`, with `measurements` as the same field under the name the
+    // reading has out loud — see POST /sessions/:id/station-capture.
+    const measurementsField = form.get('knownDistances') ?? form.get('measurements')
+    let measurementsJson: unknown = undefined
+    if (typeof measurementsField === 'string' && measurementsField.trim().length > 0) {
+      try {
+        measurementsJson = JSON.parse(measurementsField)
+      } catch {
+        return c.json({ error: 'knownDistances must be a JSON list of { from, to, metres } readings' }, 400)
+      }
+    }
+    const parsedMeasurements = parseDistanceMeasurements(measurementsJson)
+    if (!parsedMeasurements.ok) return c.json({ error: parsedMeasurements.error }, 400)
+    if (parsedMeasurements.measurements.length > 0 && !stations) {
+      return c.json({
+        error: 'a measured distance names two spots, so the photos have to say which spot each was taken from',
+      }, 400)
+    }
+
+    // Refuse before a single byte is transcoded. `summarizeStationCoverage` is
+    // the one judge of a station layout, so the labels are handed to it in the
+    // shape it reads rather than the rule being restated here — this is the same
+    // verdict the finished session gets below, asked as early as it can be asked.
+    // The operator is still standing next to the tripod at this point.
+    if (stations) {
+      const preflight = assessStationCoverage(
+        summarizeStationCoverage(stations.map(s => JSON.stringify(s === null ? {} : { station: s })).join('\n')),
+      )
+      if (!preflight.ok) {
+        console.warn(`[ingest-photos] refused a station capture up front: ${preflight.verdict} — ${preflight.reason}`)
+        return c.json({ error: preflight.reason, ...preflight }, 422)
+      }
+    }
+
     // The temp basename is the only name the ingest script ever sees, and it is
     // what it writes back as `sourcePhoto` — so it is the key the station
     // labels are carried on. Positional matching cannot be used downstream:
     // the script re-orders by EXIF capture time and drops blurry frames, so
     // the k-th upload is routinely not the k-th keyframe.
     const stationBySourcePhoto = new Map<string, number>()
-    let index = 0
-    for (const file of files) {
-      const ext = (file.name.match(/\.(jpe?g|png)$/i)?.[0] ?? '.jpg').toLowerCase()
-      const safeStem = (file.name.replace(/\.[^.]*$/, '') || 'photo')
-        .replace(/[^a-zA-Z0-9._-]/g, '_')
-        .replace(/\.\./g, '__')
-        .replace(/^[._-]+/, '') || 'photo'
-      const basename = `${String(index).padStart(4, '0')}-${safeStem}${ext}`
-      await fs.writeFile(`${tmpDir}/${basename}`, new Uint8Array(await file.arrayBuffer()))
+    for (const [index, basename] of photoNames.entries()) {
       const station = stations?.[index]
       if (typeof station === 'number') stationBySourcePhoto.set(basename, station)
-      index += 1
     }
 
     // ── One upload, one session ───────────────────────────────────────────
@@ -3966,21 +4061,22 @@ function clientBaseUrl(c: { req: { url: string; header: (name: string) => string
  * The base URL the 4d-capture subsystem fetches clips from.
  *
  * It runs on another machine, so a relative path is useless to it and
- * `localhost` is actively wrong. The default names the API's own port, 8000,
- * not Vite's 5173, and asks it for https, but the API speaks plain HTTP: every
- * fetch from the default fails its TLS handshake, whatever LISTEN_HOST says
- * (server/listen_host.ts). So `FDANYONE_CALLBACK_BASE` must be set: to the
- * HTTPS page origin, whose /sessions routes Vite forwards here, or to
- * http://<host>:$PORT with LISTEN_HOST open to the subsystem. .env.example and
+ * `localhost` is actively wrong. The default is the HTTPS page origin
+ * (viteBaseUrlFromEnv, https://<host>:5173 unless ALLOWED_ORIGIN_PREFIX or
+ * VITE_PORT says otherwise), whose /sessions routes Vite forwards here, so the
+ * subsystem needs no LISTEN_HOST (server/listen_host.ts). The API's own port
+ * speaks plain HTTP: `FDANYONE_CALLBACK_BASE` set to http://<host>:$PORT, with
+ * LISTEN_HOST open to the subsystem, is the other way, and the one the Docker
+ * image needs, since it runs no Vite. .env.example and
  * docs/pipelines/4d-person.md say so, and tests/unit/server/listen_host.test.ts
  * holds them to this default.
  */
 function person4dCallbackBase(): string {
   const override = process.env.FDANYONE_CALLBACK_BASE
   if (override) return override.replace(/\/+$/, '')
-  // With no host found this is the neutral fallback, which the off-box service cannot reach: the boot warning says
-  // so, and FDANYONE_CALLBACK_BASE is the fix.
-  return HOSTNAME_FOUND ? `https://${TAILSCALE_HOSTNAME}:${PORT}` : `http://localhost:${PORT}`
+  // With no host found and no ALLOWED_ORIGIN_PREFIX this names the neutral fallback, which the off-box service cannot
+  // reach: the boot warning says so, and FDANYONE_CALLBACK_BASE is the fix.
+  return viteBaseUrlFromEnv()
 }
 
 function viteBaseUrlFromEnv(): string {
@@ -7137,6 +7233,7 @@ app.post('/worlds/:slug/patches', async (c) => {
   // A patch is a label, a note or a matrix, and it is stored in the world file that every read parses. The same cap as a Place record.
   const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (text === null) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const body = (parseJsonObject(text) ?? {}) as Partial<EditPatch>
   const targetId = objectKey(body.targetId)
   if (!targetId) return c.json({ error: 'targetId is required' }, 400)
@@ -7215,6 +7312,7 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
   const actor = caller.member
   const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (text === null) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const request = parseRevertRequest(text)
   if (!request.ok) return c.json({ error: request.message }, 400)
   try {
@@ -7649,6 +7747,7 @@ app.get('/projects', async (c) => {
 app.post('/projects', async (c) => {
   const raw = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (raw === null) return c.json({ error: 'Place is too large' }, 413)
+  if (!sentAsJson(c.req.raw, raw)) return c.json(NOT_JSON_BODY, 415)
   // An unreadable body counts as an empty one, so it is answered by 'name is required' as before.
   let parsed: unknown = {}
   try {
@@ -8797,8 +8896,9 @@ const server = serve({
   port: PORT,
   // Request and Response stay Node's own classes, so a handler and the modules it calls see one kind of each.
   overrideGlobalObjects: false,
-  // No time limit on a request: Node's default of 300 s would cut off a large upload over a slow link.
-  serverOptions: { requestTimeout: 0 },
+  // No time limit on a request, since Node's default of 300 s would cut off a large upload over a slow link, but 60 s
+  // for its headers, which Node would otherwise leave unlimited too (server/http_server_options.ts).
+  serverOptions: API_SERVER_OPTIONS,
 }, (info) => {
   // The test harnesses read the port from this line when PORT=0.
   console.log(listeningLine(LISTEN_HOST, info.port))

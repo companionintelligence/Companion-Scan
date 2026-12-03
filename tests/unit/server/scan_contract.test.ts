@@ -55,6 +55,7 @@ interface CallFixture {
   request: {
     body: 'none' | 'json' | 'form'
     signIn: 'never' | 'guarded' | 'self'
+    headers?: Record<string, string>
     query?: Record<string, string>
     fields?: Fields
     example?: Json
@@ -607,6 +608,23 @@ test('one scan, call by call, as the fixtures have it: each answer has the field
       const unnamed = await server.request('POST', '/upload-scan', { body: uploadForm(glb, sidecar.example) })
       assert(unnamed.json<{ filename: string }>().filename !== filename, 'an upload with no key is stored, as before')
       assertEquals((await scanFiles(server)).length, files.length + 2)
+    })
+
+    await t.test('a json body goes as application/json, as the fixtures say: sent as anything else it is refused with 415', async () => {
+      const json = Object.values(calls).filter((call) => call.request.body === 'json')
+      assertEquals(json.map((call) => call.call), ['POST /sessions', 'POST /sessions/:id/finalize'])
+      for (const call of json) assertEquals(call.request.headers?.['Content-Type'], 'application/json', `${call.call} names the header`)
+      // Bytes, so that fetch adds no type of its own: none at all, then what a client's HTTP stack sends by default (fetch's
+      // for a string, Unity's UploadHandlerRaw, URLSession's and HttpURLConnection's), then a JSON type that is not this one.
+      const body = new TextEncoder().encode('{}')
+      for (const type of [null, 'text/plain;charset=UTF-8', 'application/octet-stream', 'application/x-www-form-urlencoded', 'application/vnd.api+json']) {
+        for (const path of ['/sessions', `/sessions/${sessionId}/finalize`]) {
+          const reply = await server.request('POST', path, { body, headers: type ? { 'Content-Type': type } : {} })
+          assertEquals([reply.status, reply.json<{ code?: string }>().code], [415, 'unsupported-media-type'], `POST ${path} as ${type ?? 'no type'}`)
+        }
+      }
+      assertEquals((await server.request('POST', '/sessions', { body, headers: { 'Content-Type': 'application/json; charset=utf-8' } })).status, 201, 'with any charset')
+      assertEquals((await server.request('POST', '/sessions')).status, 201, 'a blank body needs no header')
     })
 
     await t.test('POST /sessions/:id/finalize names the scan and keeps the counts sent', async () => {

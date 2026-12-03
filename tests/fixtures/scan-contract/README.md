@@ -29,7 +29,9 @@ Contract version: 1
 
 Every JSON file has `version`, which is the contract version above. A call's file has `call`, `request` and `reply`.
 
-- `request.body` is `none`, `json` or `form`. A form lists its `parts`: a `file` part with its content type and file
+- `request.body` is `none`, `json` or `form`. A `json` body goes with `Content-Type: application/json` (any charset), as
+  the file's `request.headers` says: the server answers 415 to a body that is not blank and is sent as anything else, and
+  a blank one needs no header. A form lists its `parts`: a `file` part with its content type and file
   name, or a `json` part whose fields are in the file `shape` names. `request.signIn` says what the server asks for when
   sign-in is on: `never` (open), `guarded` (a Companion session, or 401) or `self` (the route checks the token itself).
   `request.query` names the query parameters a client may add, each with the value it sends.

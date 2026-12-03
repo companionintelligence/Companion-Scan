@@ -62,8 +62,8 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 
 | Var | Meaning |
 |-----|---------|
-| `TAILSCALE_HOSTNAME` | HTTPS hostname phones use (must match the cert) |
-| `ALLOWED_ORIGIN_PREFIX` | Origin accepted by CORS + used in share links |
+| `TAILSCALE_HOSTNAME` | HTTPS hostname phones use (must match the cert); also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`) and, unless `ALLOWED_ORIGIN_PREFIX` is set, the host of the default 4D callback base (`tests/unit/server/ingest_stream_server.test.ts`) |
+| `ALLOWED_ORIGIN_PREFIX` | Origin accepted by CORS + used in share links; its host is also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`), and it is the default 4D callback base (`tests/unit/server/ingest_stream_server.test.ts`) |
 | `PORT` | API server port (default 8000) |
 | `LISTEN_HOST` | Address the API server listens on (default `127.0.0.1`, this box only; see **Who can reach the API**, below) |
 | `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` |
@@ -124,6 +124,31 @@ alike. The key is never logged, and Vite's file server refuses the file under an
 set, is used instead, and no file is made. To sign everyone out, stop the server, delete the file and start it again.
 Tests: `tests/unit/server/session_secret.test.ts` (a token from before a restart is accepted after it),
 `tests/unit/node/wp-vite-file-server.test.ts`.
+
+**Which names the API answers to.** A page on another site can point a name it owns at this box
+(DNS rebinding) and have the browser send its requests here, so the API refuses a request whose
+`Host` header names a host it is not reached by with `421`, before any route runs and the WebSocket
+upgrade included (S-06 of the 2026-12-02 iOS review, `server/host_check.ts`). It answers an IP
+address, such as the box's LAN and tailnet addresses; `localhost`, which `cscan-web` names when it
+forwards (`API_TARGET`'s default is `http://localhost:8000`); a name of one label, as a container is reached by on a Docker
+network; `TAILSCALE_HOSTNAME`; the hosts of `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and
+`FDANYONE_CALLBACK_BASE`; and on a Companion Hub the names the Hub writes into the app's env:
+`APP_LOCAL_DOMAIN`, `APP_DOMAIN` and `APP_BASE_HOST`, and the names in `HUB_GATEWAY_ALLOWED_HOSTS`
+(Hub v0.3.17 and later), where one after a leading dot, such as `.ts.net`, stands for every name
+under it. On a Hub that writes no such list the server answers `host.docker.internal` and every
+name under `.ts.net`, `.local`, `.lan`, `.home`, `.home.arpa` and `.internal` instead (see
+`docs/operations/COMPANION_HUB.md`). Each name is answered on any port. The server log names each
+name it refuses, once, and says how to allow it: when callers reach the box by another name, such
+as a LAN DNS name, set `ALLOWED_ORIGIN_PREFIX` to that name's origin, with the scheme and port its
+pages are served on (`https://<name>:5173` through `cscan-web`). That setting is also the base of
+share links and of the default 4D callback, so when the pages are served on another name, set
+`FDANYONE_CALLBACK_BASE` to the origin they are served on. On a Hub the app's env is the Hub's to
+write, so there the line says instead which names the Hub gives.
+The JSON routes also answer `415` to a body not sent as `application/json`, since a page on another
+site may send a form or `text/plain` with no CORS preflight. Neither stops such a page from sending
+a POST with no body, or an upload, to a box its browser can reach: sign-in is what stops those
+(above). Tests: `tests/unit/server/host_check.test.ts`, `tests/unit/server/host_check_server.test.ts`,
+`tests/unit/server/json_body_server.test.ts`.
 
 ## Day-to-day
 

@@ -48,6 +48,15 @@ their own; each is pointed at a Scan server by its https address.
   on any port, `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and the apps' own origins, and admits
   localhost and LAN pages only with `ALLOW_DEV_ORIGINS=1`. Vite answers no CORS of its own: through
   its proxy the server's answer stands (`tests/unit/node/wp-vite-cors.test.ts`).
+  `server/host_check.ts` answers only the host names the box is reached by (an IP address,
+  `localhost`, a one-label name,
+  `TAILSCALE_HOSTNAME`, the hosts of `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and
+  `FDANYONE_CALLBACK_BASE`, and on a Companion Hub the names the Hub sets, `APP_LOCAL_DOMAIN`,
+  `APP_DOMAIN` and `APP_BASE_HOST`, and the names and `.suffix` entries in
+  `HUB_GATEWAY_ALLOWED_HOSTS`, or on a Hub that writes no such list, `host.docker.internal` and
+  every name under `.ts.net` and the LAN suffixes) and refuses any other with `421`, against DNS
+  rebinding (`tests/unit/server/host_check_server.test.ts`;
+  [COMPANION_HUB.md](../operations/COMPANION_HUB.md#the-names-the-api-answers-to)).
 
 ## Status
 

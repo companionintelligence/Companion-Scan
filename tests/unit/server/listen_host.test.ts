@@ -4,10 +4,11 @@
  * warning for an API other machines can reach with sign-in off, and the files outside server/ that must agree with the
  * default: Vite's API_TARGET, the Docker image, device:preflight's advice and the two example env files. Then what the
  * docs say the default does not do, read from the code that decides it: Vite still serves the scan and Place routes on
- * every interface, so sign-in is what protects the scans; the 4D callback's default base asks the API's own port for
- * https, so FDANYONE_CALLBACK_BASE must be set; and Vite forwards sign-in without the page's host, so the APP_BASE_URL
- * example in both env example files is the HTTPS page origin. listen_host_server.test.ts starts the real server with
- * these settings.
+ * every interface, so sign-in is what protects the scans; the 4D callback's default base is the HTTPS page origin,
+ * which needs no LISTEN_HOST, so the docs pair LISTEN_HOST with an http base only; and Vite forwards sign-in without
+ * the page's host, so the APP_BASE_URL example in both env example files is the HTTPS page origin.
+ * listen_host_server.test.ts starts the real server with these settings, and ingest_stream_server.test.ts sees the
+ * clip URL the default gives the subsystem.
  *
  *   node --test tests/unit/server/listen_host.test.ts
  */
@@ -211,23 +212,32 @@ test('Vite still serves the scan and Place routes on every interface, so the doc
   }
 })
 
-test('the 4D callback default asks the API\'s own port for https, so the docs say to set FDANYONE_CALLBACK_BASE, and pair LISTEN_HOST with an http base only', async () => {
-  // The default when a host name was found (server/main.ts). The API speaks plain HTTP on PORT, so a TLS handshake
-  // there fails (listen_host_server.test.ts), whatever LISTEN_HOST says. If this default changes, so must the texts below.
+test('the 4D callback default is the HTTPS page origin, which needs no LISTEN_HOST, so the docs pair LISTEN_HOST with an http base only', async () => {
+  // The default (server/main.ts) is the page origin: ALLOWED_ORIGIN_PREFIX, the Tailscale name over https unless set, on
+  // VITE_PORT, 5173 unless set. Vite forwards /sessions from there to the API. It is not the API's own port, which speaks
+  // plain HTTP, so an https:// base there fails its TLS handshake (listen_host_server.test.ts). If this default changes,
+  // so must the texts below.
   const main = await read('server/main.ts')
   const body = /function person4dCallbackBase\(\): string \{([\s\S]*?)\n\}/.exec(main)?.[1]
   assert(body, 'server/main.ts no longer has person4dCallbackBase in the shape this test reads')
-  assertMatch(body, /`https:\/\/\$\{TAILSCALE_HOSTNAME\}:\$\{PORT\}`/)
+  assertMatch(body, /\n {2}return viteBaseUrlFromEnv\(\)$/)
+  assert(!body.includes('${PORT}'), 'the default names the API\'s own port again')
+  const pageOrigin = /function viteBaseUrlFromEnv\(\): string \{([\s\S]*?)\n\}/.exec(main)?.[1]
+  assert(pageOrigin, 'server/main.ts no longer has viteBaseUrlFromEnv in the shape this test reads')
+  assertMatch(pageOrigin, /new URL\(ALLOWED_ORIGIN_PREFIX\)/)
+  assertMatch(pageOrigin, /if \(!url\.port\) url\.port = VITE_PORT/)
+  assertMatch(pageOrigin, /`https:\/\/\$\{TAILSCALE_HOSTNAME\}:\$\{VITE_PORT\}`/)
+  assertMatch(main, /const VITE_PORT = process\.env\.VITE_PORT \?\? '5173'/)
+  assertMatch(main, /const ALLOWED_ORIGIN_PREFIX = process\.env\.ALLOWED_ORIGIN_PREFIX \?\? `https:\/\/\$\{TAILSCALE_HOSTNAME\}`/)
 
   const envCallback = envComment(await read('.env.example'), 'FDANYONE_CALLBACK_BASE')
   const pipelineRow = await tableRow('docs/pipelines/4d-person.md', 'FDANYONE_CALLBACK_BASE')
-  assertStringIncludes(envCallback, 'Set it whenever FDANYONE_HOST is set')
-  assertStringIncludes(envCallback, 'the default, https://<this server\'s Tailscale name>:$PORT, fails every fetch')
-  assertStringIncludes(pipelineRow, '**Set it whenever `FDANYONE_HOST` is set**')
-  assertStringIncludes(pipelineRow, '`https://` + Tailscale name + `$PORT`, which fails every fetch')
+  assertStringIncludes(envCallback, 'Unset, it is the HTTPS page origin, https://<this server\'s Tailscale name>:5173')
+  assertStringIncludes(pipelineRow, '| the HTTPS page origin, `https://<host>:5173` |')
   for (const [where, text] of [['.env.example', envCallback], ['4d-person.md', pipelineRow]]) {
-    // The page origin, which Vite forwards /sessions from, is the recommendation.
+    // The page origin, which Vite forwards /sessions from, is the default.
     assertMatch(text, /https:\/\/[^\s`]+:5173/, where)
+    assert(!/fails every fetch|Set it whenever/.test(text), `${where} still says the default fails`)
     // LISTEN_HOST comes up only as not needed, or beside an http base on the API's port.
     for (const sentence of sentences(text).filter((s) => s.includes('LISTEN_HOST'))) {
       assert(/no `?LISTEN_HOST`?/.test(sentence) || sentence.includes('http://'), `${where}: ${sentence}`)

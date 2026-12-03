@@ -1,0 +1,213 @@
+/**
+ * POST /ingest-video and /ingest-photos on the real server (server_core_harness.ts), S-08 of the 2026-12-02 iOS review:
+ * each upload is written to disk as it arrives (server/multipart_stream.ts, whose own tests are multipart_stream.test.ts),
+ * what is kept is byte for byte what was sent, a refused upload (over a byte, count or part cap) leaves nothing in the
+ * scans folder's tmp, and an upload past INGEST_MAX_CONCURRENT is answered 503 with Retry-After (server/ingest_slots.ts).
+ *
+ * A person clip of random bytes is a clip ffmpeg cannot read, and person mode keeps such a clip anyway, as it keeps any
+ * clip whose thumbnails fail. That is what lets these tests send one without a real video. The same clip then shows the
+ * URL the 4D callback gives the 4d-capture subsystem (FDANYONE_CALLBACK_BASE, docs/pipelines/4d-person.md): a stand-in
+ * subsystem records the take it is sent and refuses it.
+ *
+ *   node --test tests/unit/server/ingest_stream_server.test.ts
+ */
+import { assert, assertEquals, assertStringIncludes } from './assert.ts'
+import { defaultWorldTokens, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
+import * as fs from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { type ClientRequest, createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { test } from 'node:test'
+
+interface SubmittedTake {
+  clips: Array<{ url: string; poseTrackUrl: string | null }>
+}
+
+/** A stand-in 4d-capture subsystem: it keeps each take POSTed to /takes and answers 500. */
+async function standInSubsystem(): Promise<{ url: string; takes: SubmittedTake[]; close(): Promise<void> }> {
+  const takes: SubmittedTake[] = []
+  const server = createServer((req, res) => {
+    let text = ''
+    req.setEncoding('utf8')
+    req.on('data', (chunk: string) => (text += chunk))
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === '/takes') takes.push(JSON.parse(text) as SubmittedTake)
+      res.writeHead(500, { 'Content-Type': 'application/json' }).end('{"error":"a stand-in"}')
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    takes,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+/** A person clip: `clip` as the video, and a pose track. */
+function personClip(clip: Uint8Array<ArrayBuffer>, poseTrack: string): FormData {
+  const form = new FormData()
+  form.set('mode', 'person')
+  form.set('name', 'Streamed clip')
+  form.set('video', new Blob([clip], { type: 'video/mp4' }), 'clip.mp4')
+  form.set('poseTrack', new Blob([poseTrack], { type: 'application/json' }), 'pose-track.json')
+  return form
+}
+
+/** Everything left in the scans folder's tmp, where both routes write their uploads. */
+async function leftInTmp(server: RunningServer): Promise<string[]> {
+  return await fs.readdir(`${server.scansDir}/tmp`).catch(() => [])
+}
+
+/** Ingests a small person clip, queues its 4D job, and returns the clip URL the subsystem was given. */
+async function callbackClipUrl(env: Record<string, string>): Promise<{ url: string; sessionId: string }> {
+  const subsystem = await standInSubsystem()
+  const server = await startServer({ FDANYONE_HOST: subsystem.url, ...env })
+  try {
+    const ingested = await server.request('POST', '/ingest-video', { body: personClip(new Uint8Array(randomBytes(1024)), '{"poses":[]}') })
+    assertEquals(ingested.status, 202, ingested.text)
+    const { sessionId, scanId } = ingested.json<{ sessionId: string; scanId: string }>()
+    const { editor } = await defaultWorldTokens(server)
+    const queued = await server.post('/worlds/default/jobs', { type: 'person-4d-reconstruct', scanId }, { token: editor })
+    assertEquals(queued.status, 202, queued.text)
+    const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { token: editor })
+    assertEquals(job.status, 'failed', JSON.stringify(job))
+    assertStringIncludes(job.error ?? '', 'subsystem rejected the take (HTTP 500)')
+    assertEquals(subsystem.takes.length, 1, server.log())
+    const clip = subsystem.takes[0]?.clips[0]
+    assert(clip, 'the take carried no clip')
+    return { url: clip.url, sessionId }
+  } finally {
+    await server.stop()
+    await subsystem.close()
+  }
+}
+
+test('a person clip is written as it arrives: the session keeps exactly the bytes sent and the pose track, and tmp is left empty', async () => {
+  const server = await startServer()
+  try {
+    const clip = new Uint8Array(randomBytes(3_000_000))
+    const poseTrack = JSON.stringify({ poses: [{ t: 0, matrix: [1, 0, 0, 0] }] })
+    const reply = await server.request('POST', '/ingest-video', { body: personClip(clip, poseTrack) })
+    assertEquals(reply.status, 202, reply.text)
+    const { sessionId } = reply.json<{ sessionId: string }>()
+    const session = `${server.sessionsDir}/${sessionId}`
+    assertEquals(new Uint8Array(await fs.readFile(`${session}/clip.mp4`)), clip)
+    assertEquals(await fs.readFile(`${session}/pose-track.json`, 'utf8'), poseTrack)
+    const record = JSON.parse(await fs.readFile(`${session}/session.json`, 'utf8')) as Record<string, unknown>
+    assertEquals([record['clipBytes'], record['poseTrackFile']], [clip.length, 'pose-track.json'])
+    assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('the 4D callback gives the subsystem the HTTPS page origin by default, which ALLOWED_ORIGIN_PREFIX and VITE_PORT move', async () => {
+  const plain = await callbackClipUrl({})
+  assertEquals(plain.url, `https://scan.test:5173/sessions/${plain.sessionId}/clip/clip.mp4`)
+  const moved = await callbackClipUrl({ ALLOWED_ORIGIN_PREFIX: 'https://scan.example.com', VITE_PORT: '5443' })
+  assertEquals(moved.url, `https://scan.example.com:5443/sessions/${moved.sessionId}/clip/clip.mp4`)
+})
+
+test('FDANYONE_CALLBACK_BASE replaces the default, less any trailing slash', async () => {
+  const set = await callbackClipUrl({ FDANYONE_CALLBACK_BASE: 'http://box.example:8000/' })
+  assertEquals(set.url, `http://box.example:8000/sessions/${set.sessionId}/clip/clip.mp4`)
+})
+
+test('a photo upload over the count or the size of a photo is refused 413, and the photos written for it are removed', async () => {
+  const server = await startServer({ INGEST_MAX_PHOTOS_COUNT: '2', UPLOAD_MAX_FRAME_BYTES: '1000' })
+  try {
+    const tooMany = new FormData()
+    for (const name of ['a.jpg', 'b.jpg', 'c.jpg']) tooMany.append('files', new Blob([new Uint8Array(100)], { type: 'image/jpeg' }), name)
+    const counted = await server.request('POST', '/ingest-photos', { body: tooMany })
+    assertEquals(counted.status, 413, counted.text)
+    assertStringIncludes(counted.json<{ error: string }>().error, 'too many photos: 3 sent, at most 2 per upload')
+    assertEquals(await leftInTmp(server), [])
+
+    const tooLarge = new FormData()
+    tooLarge.append('files', new Blob([new Uint8Array(100)], { type: 'image/jpeg' }), 'small.jpg')
+    tooLarge.append('files', new Blob([new Uint8Array(2000)], { type: 'image/jpeg' }), 'large.jpg')
+    const sized = await server.request('POST', '/ingest-photos', { body: tooLarge })
+    assertEquals(sized.status, 413, sized.text)
+    assertStringIncludes(sized.json<{ error: string }>().error, 'a photo is 2000 bytes; the limit is 1000 bytes per photo')
+    assertEquals(await leftInTmp(server), [])
+
+    const notAForm = await server.request('POST', '/ingest-photos', { body: 'not multipart', headers: { 'Content-Type': 'text/plain' } })
+    assertEquals([notAForm.status, notAForm.json<{ code: string }>().code], [400, 'bad-request'])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('an upload with more parts than its route takes is refused 413, and what it wrote is removed', async () => {
+  // Photos take INGEST_MAX_PHOTOS_COUNT parts and 32 more for fields; a video takes 32 parts in all.
+  const server = await startServer({ INGEST_MAX_PHOTOS_COUNT: '2' })
+  try {
+    const flood = new FormData()
+    for (let n = 0; n < 40; n++) flood.append('files', new Blob([new Uint8Array(10)], { type: 'image/jpeg' }), `${n}.jpg`)
+    const photos = await server.request('POST', '/ingest-photos', { body: flood })
+    assertEquals(photos.status, 413, photos.text)
+    assertEquals(photos.json<{ error: string }>().error, 'the body has more than 34 parts')
+    assertEquals(await leftInTmp(server), [])
+
+    const padded = personClip(new Uint8Array(100), '{}')
+    for (let n = 0; n < 40; n++) padded.append('name', `repeat ${n}`)
+    const video = await server.request('POST', '/ingest-video', { body: padded })
+    assertEquals(video.status, 413, video.text)
+    assertEquals(video.json<{ error: string }>().error, 'the body has more than 32 parts')
+    assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a video over INGEST_MAX_VIDEO_BYTES is refused 413 before it is written', async () => {
+  const server = await startServer({ INGEST_MAX_VIDEO_BYTES: '5000' })
+  try {
+    const reply = await server.request('POST', '/ingest-video', { body: personClip(new Uint8Array(6000), '{}') })
+    assertEquals(reply.status, 413, reply.text)
+    assertEquals(reply.json<{ maxBytes: number }>().maxBytes, 5000)
+    assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+/** Starts a video upload with no length and sends its first part, then holds it open. Resolves once the server has it. */
+async function heldUpload(server: RunningServer): Promise<ClientRequest> {
+  const req = request({
+    host: '127.0.0.1',
+    port: server.port,
+    method: 'POST',
+    path: '/ingest-video',
+    headers: { 'Content-Type': 'multipart/form-data; boundary=XyZ', 'Transfer-Encoding': 'chunked' },
+  })
+  req.on('error', () => {})
+  req.write('--XyZ\r\nContent-Disposition: form-data; name="video"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n')
+  req.write(randomBytes(64 * 1024))
+  for (let n = 0; n < 200 && (await leftInTmp(server)).length === 0; n++) await new Promise((resolve) => setTimeout(resolve, 25))
+  return req
+}
+
+test('an upload past INGEST_MAX_CONCURRENT is answered 503 with Retry-After, and the slot frees when the held one goes away', async () => {
+  const server = await startServer({ INGEST_MAX_CONCURRENT: '1' })
+  try {
+    const held = await heldUpload(server)
+    assertEquals((await leftInTmp(server)).length, 1, 'the held upload is being written')
+    const busy = await server.request('POST', '/ingest-photos', { body: new FormData() })
+    assertEquals(busy.status, 503, busy.text)
+    assertEquals(busy.headers.get('retry-after'), '30')
+    assertEquals(busy.json<{ code: string }>().code, 'busy')
+
+    // The phone goes away mid-upload: the server stops reading, removes what it wrote and gives the slot back.
+    held.destroy()
+    let next = busy
+    for (let n = 0; n < 200 && next.status === 503; n++) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      next = await server.request('POST', '/ingest-photos', { body: 'not multipart', headers: { 'Content-Type': 'text/plain' } })
+    }
+    assertEquals(next.status, 400, 'the next upload is let in')
+    assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
