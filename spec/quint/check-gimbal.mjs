@@ -6,7 +6,7 @@
 //   node spec/quint/check-gimbal.mjs --refresh-fixtures  rewrite spec/quint/traces/gimbal from a seeded run
 //
 // SPEC_SEED overrides the seed, and QUINT_SERVER_PORT the Apalache port (8846). Every step requires its exit code
-// and its result line; the planted bug (module gimbalInterlockBug) must fail.
+// and its result line; the planted bugs (modules gimbalInterlockBug and gimbalInterlockLostStop) must fail.
 
 import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
