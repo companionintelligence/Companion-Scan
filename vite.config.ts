@@ -1,9 +1,9 @@
-import { defineConfig } from 'vite'
+import { defineConfig, normalizePath } from 'vite'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { describePair, refusal, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
 
 // The name used when nothing says what this machine is called: reachable from this machine only. A neutral name,
 // never a real machine's (the repository is public). server/origin.ts FALLBACK_HOSTNAME is the same value.
@@ -67,46 +67,60 @@ if (HOSTNAME_SOURCE === 'default') {
 const API_TARGET = process.env.API_TARGET ?? 'http://localhost:8000'
 const WS_TARGET = API_TARGET.replace(/^http/, 'ws')
 
-// Where `tailscale cert` leaves its output differs per platform, and a miss here
-// is not cosmetic: without a trusted cert a phone cannot use getUserMedia, so the
-// whole capture path is dead on that device. These are Let's Encrypt certs and
-// are trusted by every Tailscale device, unlike the self-signed fallback.
-//
-// The list was macOS + one Linux path until it was measured on Windows and on a
-// systemd distro, where both missed. Ordered cheapest/most-specific first; the
-// cwd entry last is what a plain `tailscale cert <host>` in the repo root writes,
-// and is the case that actually holds on this dev box.
-function tailscaleCert(): { cert: Buffer; key: Buffer } | null {
-  const candidates = [
-    // macOS: the App Store build is sandboxed and writes into its container.
-    `${os.homedir()}/Library/Containers/io.tailscale.ipn.macos/Data/${HOSTNAME}`,
-    // Linux/BSD: the historical state dir, still used by the static packages.
-    `/var/db/tailscale/certs/${HOSTNAME}`,
-    // Linux: the systemd/deb/rpm default since 1.34 — absent from this list until
-    // now, so distro installs silently fell through to the self-signed cert.
-    `/var/lib/tailscale/certs/${HOSTNAME}`,
-    // Windows: the service writes under ProgramData. Resolved from the env var
-    // rather than hardcoding C:\ProgramData, which is wrong on relocated installs.
-    ...(process.platform === 'win32' && process.env['ProgramData']
-      ? [`${process.env['ProgramData']}\\Tailscale\\certs\\${HOSTNAME}`]
-      : []),
-    // Anywhere: whatever `tailscale cert <host>` wrote into the working dir.
-    `${process.cwd()}/${HOSTNAME}`,
-  ]
-  for (const base of candidates) {
-    try {
-      return { cert: fs.readFileSync(`${base}.crt`), key: fs.readFileSync(`${base}.key`) }
-    } catch { /* not found */ }
-  }
-  return null
+// The HTTPS cert phones get: of the pairs `tailscale cert` left for HOSTNAME, the newest one fit to serve.
+// scripts/lib/tailscale-cert.mjs lists the places it looks (they differ per platform) and says what fit means: issued
+// for this host, inside its dates, with its own key. `npm run device:preflight` reports on the same choice. The
+// tailscaleCertificate plugin below stops `vite` and `vite preview` when every pair for this host is unfit (all
+// expired, say), and serves a pair issued or renewed while they run.
+const certificate = selectCertificate(HOSTNAME)
+const { chosen } = certificate
+const tsCert = chosen ? { cert: chosen.cert, key: chosen.key } : null
+for (const pair of certificate.pairs) {
+  if (pair.status === 'other-host') console.warn(`[vite] Left out a cert: ${describePair(pair, HOSTNAME)}`)
 }
-
-const tsCert = tailscaleCert()
-if (tsCert) {
+if (chosen) {
   console.log('[vite] Using Tailscale HTTPS cert — trusted on all Tailscale devices')
-} else {
+  if (certificate.state === 'expiring') {
+    console.warn(`[vite] The cert ${describePair(chosen, HOSTNAME)}. Renew it: tailscale cert ${HOSTNAME}`)
+  }
+} else if (certificate.state === 'none') {
   console.warn('[vite] Tailscale cert not found, using self-signed cert (untrusted on iOS)')
   console.warn(`[vite] Run: tailscale cert ${HOSTNAME}`)
+}
+
+/**
+ * Holds `vite` and `vite preview` to the cert chosen above. With HTTPS on (vite.http.config.ts turns it off), a host
+ * whose pairs are all unfit stops the start with the command that renews them, rather than handing phones a cert they
+ * refuse; `vite build` carries no cert, so it only warns. The places a pair can be are watched, also while Vite serves
+ * its self-signed cert, and a pair renewed there, or the first one issued there, reaches new connections through the
+ * server's setSecureContext: neither needs a restart. A server left running also warns when the cert it serves enters
+ * its last 30 days, and when it expires.
+ */
+function tailscaleCertificate() {
+  type Logger = { info: (message: string) => void; warn: (message: string) => void }
+  type TlsServer = {
+    setSecureContext?: (options: { cert: Buffer; key: Buffer }) => void
+    once: (event: 'close', listener: () => void) => void
+  }
+  const serve = (httpServer: TlsServer | null, https: unknown, logger: Logger) => {
+    if (!https) return
+    if (certificate.state === 'blocked') throw new Error(`[vite] ${refusal(certificate)}`)
+    if (!httpServer?.setSecureContext) return
+    const swapIn = (pair: { cert: Buffer; key: Buffer }) => httpServer.setSecureContext!({ cert: pair.cert, key: pair.key })
+    httpServer.once('close', watchCertificate(certificate, swapIn, { log: logger }))
+  }
+  return {
+    name: 'tailscale-certificate',
+    configResolved(config: { command: string }) {
+      if (config.command === 'build' && certificate.state === 'blocked') console.warn(`[vite] ${refusal(certificate)}`)
+    },
+    configureServer(server: { httpServer: TlsServer | null; config: { server: { https?: unknown }; logger: Logger } }) {
+      serve(server.httpServer, server.config.server.https, server.config.logger)
+    },
+    configurePreviewServer(server: { httpServer: TlsServer; config: { preview: { https?: unknown }; logger: Logger } }) {
+      serve(server.httpServer, server.config.preview.https, server.config.logger)
+    },
+  }
 }
 
 // API routes proxied through Vite so the HTTPS page never makes a
@@ -155,6 +169,81 @@ for (const route of ['/rtc-signal', '/events']) {
     },
   }
 }
+
+// What Vite's file server refuses (403). The API server keeps its data in the folder Vite serves: scans/, worlds/,
+// summaries/ and projects.json in the repo root are the defaults of SCANS_DIR, WORLDS_DIR, SUMMARIES_DIR and
+// PROJECTS_FILE (server/main.ts). The proxy above sends /scans and /worlds to the API server, which asks for a member
+// token, but a proxy route matches the address as sent, case for case and before percent-decoding, and /summaries is
+// not proxied at all. Every other spelling reached the file server, which on a case-insensitive disk (macOS, Windows)
+// opens /Worlds/default.json or /%77orlds/default.json as worlds/default.json, and handed it to anyone who could reach
+// the port. So the file server refuses those names in the repo root itself, in each spelling such a disk opens as the
+// same name, and with them test:box's .test-run/ (the same data, under test) and the secrets a machine can keep inside
+// the repo: .mcp.local.json and .claude/ in its root, and in any folder the Android release signing files
+// (mobile/android/keystore.properties holds the keystore's passwords, beside *.jks or *.keystore keystores; see
+// mobile/README.md, "Publishing"). Certificates, keys, .env files and .git are on Vite's own list, kept below. A data
+// folder one of those variables moves elsewhere inside the repo is not covered.
+// tests/unit/node/wp-vite-file-server.test.ts holds this list.
+
+// Letters a case-insensitive disk opens as an ASCII letter, or a pair of them, that picomatch's `nocase` (how Vite
+// matches server.fs.deny) does not: APFS folds case the Unicode way, so ſ is s, the Kelvin sign is k, ß is ss and ﬁ
+// is fi; NTFS compares upper case, so ı is I.
+const FOLDS_TO_ASCII: Record<string, string> = {
+  s: 'ſ', k: '\u212A', i: 'ı', ss: 'ßẞ', st: 'ﬅﬆ', ff: 'ﬀ', fi: 'ﬁ', fl: 'ﬂ', ffi: 'ﬃ', ffl: 'ﬄ',
+}
+const FOLDED_RUNS = Object.keys(FOLDS_TO_ASCII).filter((run) => run.length > 1)
+
+/** A folded run as a glob; or one character as a glob that matches its folds too, or escaped so it reads as itself. */
+function foldedPiece(text: string): string {
+  const folds = FOLDS_TO_ASCII[text.toLowerCase()]
+  if (text.length > 1) return `[${folds}]`
+  return folds ? `[${text}${folds}]` : text.replace(/[\\*?[\]{}()!+@|,"^$]/, '\\$&')
+}
+
+/** Every way to write `stretch` as single characters and folded runs, each as a glob. */
+function foldedSpellings(stretch: string): string[] {
+  if (stretch === '') return ['']
+  const runs = FOLDED_RUNS.filter((run) => stretch.toLowerCase().startsWith(run)).map((run) => stretch.slice(0, run.length))
+  return [stretch[0]!, ...runs].flatMap((head) => foldedSpellings(stretch.slice(head.length)).map((rest) => foldedPiece(head) + rest))
+}
+
+/** A glob that matches `text`, read literally, in every spelling the folds above make of it. */
+function foldedGlob(text: string): string {
+  let glob = ''
+  for (let start = 0; start < text.length;) {
+    // Folded runs can overlap (ffi is ff + i, or f + fi): spell out the whole stretch they cover at once.
+    let end = start + 1
+    for (let at = start; at < end; at++) {
+      for (const run of FOLDED_RUNS) {
+        if (text.slice(at, at + run.length).toLowerCase() === run) end = Math.max(end, at + run.length)
+      }
+    }
+    const spellings = foldedSpellings(text.slice(start, end))
+    glob += spellings.length === 1 ? spellings[0] : `{${spellings.join(',')}}`
+    start = end
+  }
+  return glob
+}
+
+// The repo root, as the file server spells the paths it checks; folded too, since /@fs/ lets a request spell it.
+const SERVED_ROOT = foldedGlob(normalizePath(process.cwd()))
+const FILE_SERVER_DENY = [
+  // Vite's own list, the default of server.fs.deny, which setting the option replaces...
+  '.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
+  // ...and two of its names under a fold: a key file spelled with the Kelvin sign, .git with a dotless i.
+  `*.${foldedGlob('key')}`,
+  `**/.${foldedGlob('git')}/**`,
+  // Each name in the repo root with anything after it (projects.json.bak, or worlds. that Windows opens as worlds),
+  // and everything under it.
+  ...['scans', 'worlds', 'summaries', 'projects.json', '.test-run', '.mcp.local.json', '.claude']
+    .map((name) => `${SERVED_ROOT}/${foldedGlob(name)}*{,/**}`),
+  // Windows also opens a name by its short 8.3 alias (SUMMAR~1 is summaries, ENV~1 is .env, GIT~1 is .git): any name
+  // in the repo root with a ~ and a digit in it, and everything under it.
+  `${SERVED_ROOT}/*~[0-9]*{,/**}`,
+  // Android release signing, in any folder: a pattern with no slash in it is matched against every folder's names
+  // (Vite puts **/ before it). keystore.properties and the keystores, each with anything after it, as above.
+  `${foldedGlob('keystore.properties')}*`,
+  ...['jks', 'keystore'].map((extension) => `*.${foldedGlob(extension)}*`),
+]
 
 // main.ts's static handler rewrites `/editor` (the Spatial Editor's canonical
 // URL — see README.md, docs/product/UX_FLOW.md) to viewer.html; Vite's dev server has
@@ -254,6 +343,7 @@ function bundleReport(file: string) {
 
 export default defineConfig({
   plugins: [
+    tailscaleCertificate(),
     ...(tsCert ? [rewriteEditorRoute(), pwaSwitch()] : [basicSsl(), rewriteEditorRoute(), pwaSwitch()]),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
@@ -302,6 +392,8 @@ export default defineConfig({
     cors: {
       origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'capacitor://localhost', 'tauri://localhost'],
     },
+    // The API server's data and this machine's secrets, refused under any spelling: FILE_SERVER_DENY above.
+    fs: { deny: FILE_SERVER_DENY },
     // These are runtime data stores written by the API server (uploaded scans,
     // optimized GLBs/LODs, world state) and served to the browser through the
     // proxy above — never imported into Vite's module graph. Watching them is

@@ -19,6 +19,12 @@
  * HTTPS origin, and the Vite proxy into the API server. The CORS answer Vite gives the two phone
  * shells' origins, and the built mobile bundle, are checked too.
  *
+ * So is the HTTPS certificate Vite serves (scripts/lib/tailscale-cert.mjs). On the box it is read from
+ * the files vite.config.ts reads, through the same choice. From another machine, which the Tailscale CLI
+ * says this is when it names a machine other than the host, those files are out of reach, and the
+ * certificate the box's Vite port hands out is judged instead. A certificate that ends within 30 days
+ * warns; one Vite will not start with (expired, say), or one phones refuse, fails.
+ *
  * Exit 1 if any check FAILs. WARN means the test can still run, but a result may
  * mislead (for example, a shell bundle built against a different host).
  */
@@ -27,6 +33,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { directApiTarget, directApiVerdict, ownTailscaleName } from './lib/preflight-api.mjs'
+import { certificateRow, selectCertificate, servedCertificateRow } from './lib/tailscale-cert.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VITE_PORT = process.env.VITE_PORT ?? '5173'
@@ -127,6 +134,15 @@ async function main() {
     return
   }
   record('PASS', 'host', host)
+  // On the box, the pair Vite serves for this host, chosen the way vite.config.ts chooses it, from the same places.
+  // From another machine, the certificate the box's Vite port hands out. Without the CLI there is no telling, and the
+  // files here are read, as on the box.
+  const ownName = ownTailscaleName(ts)
+  const offTheBox = ownName !== null && ownName.toLowerCase() !== host.toLowerCase()
+  const [certificateStatus, certificateDetail] = offTheBox
+    ? await servedCertificateRow(host, VITE_PORT)
+    : certificateRow(selectCertificate(host))
+  record(certificateStatus, 'https certificate', certificateDetail)
   const base = `https://${host}:${VITE_PORT}`
 
   // ── Pages a phone or laptop opens ─────────────────────────────────────────

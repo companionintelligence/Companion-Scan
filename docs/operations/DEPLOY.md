@@ -251,8 +251,23 @@ session using [Brush](https://github.com/ArthurBrussee/brush). Full details in
 
 ## Troubleshooting
 
-- **Phone gets cert warning** → cert missing/expired for the hostname the QR
-  points at: `tailscale cert <host>` then `systemctl --user restart cscan-web`.
+- **Phone gets cert warning** → no cert for the hostname the QR points at, so
+  Vite serves a self-signed one: `systemctl --user start cscan-cert`, or
+  `tailscale cert <host>` from the repo root. A running cscan-web serves the
+  new cert within seconds, without a restart
+  (`tests/unit/node/wp-tailscale-cert.test.ts`).
+- **cscan-web will not start, and its journal says no HTTPS certificate is fit
+  to serve** → the cert expired, or its key does not match
+  (`npm run device:preflight` names the file). The unit checks the cert before
+  it builds (`scripts/check-cert.mjs`), and after five refused starts in a
+  minute it stays failed. `systemctl --user start cscan-cert` renews the cert
+  and starts the failed unit again; the weekly timer does the same
+  (`tests/unit/node/wp-tailscale-cert.test.ts`).
+- **cscan-web's journal says the cert ends soon, or has expired** → a running
+  unit says so when its cert enters its last 30 days, and again when it
+  expires. `systemctl --user start cscan-cert` renews it, and the running unit
+  serves the renewed cert without a restart
+  (`tests/unit/node/wp-tailscale-cert.test.ts`).
 - **`/health` shows `engineLoadState: failed`** → Ollama down or model missing:
   `journalctl -u ollama -n 50`; `ollama list`.
 - **ollama.service restart-loops with `bind: address already in use`** → a
