@@ -314,11 +314,16 @@ menu on the Mac and use the console. The commands below run there.
 | 11 | Start the scanner, wait 3 s after tracking reads NORMAL, then run `(await Capacitor.Plugins.ScanAR.captureFrame({ depth: false, maxLongEdge: 1280, jpegQuality: 0.8 })).exposure`. Glance at a bright window for 2 s. Then walk into a much darker room, stay 10 s, and run it again. Background the app, return, and run it at once and after 3 s | `locked: true` and `whiteBalanceLocked: true`, with `durationS` 0.004 or less in a lit room. Exposure and colour do not drift while locked, nor with the glance. The darker room relocks after about 5 s (a visible step, then `locked: true` again). Just after the return it reads `locked: false`, and `true` after 3 s |
 | 12 | Same call, standing still, then while turning quickly | `width` 960, `height` 1280, `intrinsics` with `fx` near `fy`, `cx` near 480 and `cy` near 640; `motionBlurPx` under 1 standing still and well over 3 in a quick turn. Save the `jpegBase64` and check it is upright and sharp |
 | 13 | Turn **Camera frames** on and stream a walk around a room, once in good light and once with the lights low | The server's `keyframes.jsonl` lines carry `fx`, `fy`, `cx`, `cy`, `perFrame`, `exposure` and `motionBlurPx`; most `motionBlurPx` are 3 or less in good light; in low light frames still arrive, with `[keyframes] no sharp frame in 4 tries` lines in the console. Record the number of frames, bytes per frame and any skipped count |
+| 14 | Leave a scan without End scan. Open the scanner on a Place name this phone has never saved: `location.assign('/?world=leave-1')`. Tap Walk the room, pick a Place, and walk the room for half a minute with tracking NORMAL. Tap **3D** in the rail and confirm "Leave scan?". Open the geo view with `location.assign('/locar-viewer.html')`, which hands it the Places, and close it. Then `location.assign('/')`, tap "Make a splat on this iPhone", and close that. Before any other scan, run `await Capacitor.Plugins.ScanAR.start({ depth: false, hitGrid: 20, worldMap: 'leave-1' })`, then `await Capacitor.Plugins.ScanAR.stop()`. Repeat with `leave-2`, leaving by `location.reload()` instead of the link | The camera indicator (the green dot at the top of the screen) goes off a few seconds after the scanner closes, once the map is saved. The geo view and the splat capture both open; neither is refused with "Stop the scan before…". The start resolves with `worldMap: "loaded"`: the map was saved as the scan ended. The same after the reload |
 
 Rows 5–10 test the plugin directly. In the app, the native session takes its
 map name from the page's `?world=` Place (never `default`), so these rows are
 the check of relocalization until the Place flow is confirmed on a phone (see
 ADR 0010).
+
+Row 14 checks on the phone what `tests/unit/node/wp-leave-scanner.test.ts` reads in the code: the page stops the AR
+provider on `pagehide`, and the plugin ends its session itself when the web view loads another page, after it saves a
+named Place's map. Not run on a device.
 
 **In the Android app**, row 4 reads differently. ARCore has no relocalization state, so after a
 resume a session that had already tracked reports `notAvailable`, then plain `limited`, with no
