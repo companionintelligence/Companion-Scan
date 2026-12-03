@@ -204,7 +204,6 @@ test('a library gets the Apache License 2.0 exactly when its entry says it is un
 // It is skipped where they are not installed.
 const GENERATION_NEEDS = [
   'node_modules/typescript',
-  'node_modules/onnxruntime-web',
   ...['android', 'app', 'browser', 'core'].map((name) => `mobile/node_modules/@capacitor/${name}`),
 ]
 const notInstalled = GENERATION_NEEDS.filter((path) => !existsSync(join(ROOT, path)))

@@ -133,7 +133,8 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiCredentials, apiUrl, wsUrl } from '../shared/api-base.ts'
+import { apiCredentials, apiUrl } from '../shared/api-base.ts'
+import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, newestPlace, previewScanGlb, unassignedWorldWithNewestScan, worldSlugFrom } from './world-rules'
@@ -2306,7 +2307,8 @@ async function addFrameObservationLayers(
   const thumbStride = Math.max(1, Math.ceil(frames.length / 12))
   for (let i = 0; i < frames.length; i += thumbStride) {
     const frame = frames[i]!
-    const texture = textureLoader.load(mediaUrl(frame.rgbUrl, accessToken))
+    // A texture loads by itself, so in a shell its URL carries a URL token, one for the folder of frames.
+    const texture = textureLoader.load(await signedMediaUrl(frame.rgbUrl, accessToken, 'folder'))
     texture.colorSpace = THREE.SRGBColorSpace
     const aspect = frame.intrinsics.width / Math.max(1, frame.intrinsics.height)
     const plane = new THREE.Mesh(
@@ -2837,7 +2839,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
     },
     scan,
     lingbotPoints,
-    (url) => mediaUrl(url, accessToken),
+    (url) => signedHref(url, accessToken),
   )
 }
 
@@ -2960,13 +2962,16 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   // A later read, or a Place switch, has superseded this one.
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   const view = floorPlanPanelView(read)
+  // The drawing loads by itself, so in a shell its URL carries a URL token, asked for before any of this read is shown.
+  const svgSrc = view.planVersion !== null ? await signedMediaUrl(floorPlanSvgUrl(scan, view.planVersion), accessToken) : ''
+  if (gen !== worldGen || readNumber !== floorPlanReads) return
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
-  showFloorPlanFiles(view.planVersion !== null ? { scan, version: view.planVersion } : null)
+  showFloorPlanFiles(view.planVersion !== null ? { scan, version: view.planVersion, svgSrc } : null)
 }
 
-/** Show a scan's plan drawing and its two downloads, or hide all three. */
-function showFloorPlanFiles(plan: { scan: ScanManifest; version: string } | null): void {
+/** Show a scan's plan drawing and its two downloads, or hide all three. `svgSrc` is the drawing's URL, signed. */
+function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string } | null): void {
   const preview = document.getElementById('floor-plan-preview')
   const image = document.getElementById('floor-plan-preview-img') as HTMLImageElement | null
   const svgLink = document.getElementById('floor-plan-download-svg') as HTMLAnchorElement | null
@@ -2978,14 +2983,13 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string } | null
     image?.removeAttribute('src')
     return
   }
-  const svgUrl = mediaUrl(floorPlanSvgUrl(plan.scan, plan.version), accessToken)
-  if (image) image.src = svgUrl
+  if (image) image.src = plan.svgSrc
   if (svgLink) {
-    svgLink.href = svgUrl
+    svgLink.href = signedHref(floorPlanSvgUrl(plan.scan, plan.version), accessToken)
     svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
   }
   if (jsonLink) {
-    jsonLink.href = mediaUrl(floorPlanJsonUrl(plan.scan, plan.version), accessToken)
+    jsonLink.href = signedHref(floorPlanJsonUrl(plan.scan, plan.version), accessToken)
     jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json'))
   }
 }
@@ -3266,7 +3270,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
     if (!scan) {
       link.hidden = true
     } else {
-      link.href = mediaUrl(splatPlyUrl(scan), accessToken)
+      link.href = signedHref(splatPlyUrl(scan), accessToken)
       link.setAttribute('download', `${scan.name || scan.scanId}.splat.ply`)
       link.hidden = false
     }
@@ -3277,7 +3281,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
     if (!finishOk || !scan) {
       sogLink.hidden = true
     } else {
-      sogLink.href = mediaUrl(splatSogUrl(scan), accessToken)
+      sogLink.href = signedHref(splatSogUrl(scan), accessToken)
       sogLink.setAttribute('download', `${scan.name || scan.scanId}.sog`)
       sogLink.hidden = false
     }
@@ -6480,10 +6484,11 @@ function setTransformMode(mode: 'translate' | 'rotate' | 'scale'): void {
 
 let worldRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
-function connectServerEvents(): void {
+async function connectServerEvents(): Promise<void> {
   let ws: WebSocket
   try {
-    ws = new WebSocket(wsUrl('/events'))
+    // A socket sends no header, so in a shell its URL carries a URL token for it (src/shared/url-token.ts).
+    ws = new WebSocket(await signedWsUrl('/events'))
   } catch {
     return
   }
@@ -6546,7 +6551,7 @@ function connectServerEvents(): void {
     } catch { /* malformed event — ignore */ }
   })
   ws.addEventListener('close', () => {
-    setTimeout(connectServerEvents, 3000)
+    setTimeout(() => void connectServerEvents(), 3000)
   })
 }
 
@@ -6790,5 +6795,5 @@ if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {
   void loadWorldProject()
-  connectServerEvents()
+  void connectServerEvents()
 }

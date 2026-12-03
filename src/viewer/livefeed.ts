@@ -1,4 +1,4 @@
-import { wsUrl } from '../shared/api-base.ts'
+import { signedWsUrl } from '../shared/url-token.ts'
 /**
  * LiveFeed — desktop viewer-side WebRTC receiver.
  *
@@ -57,6 +57,8 @@ export class LiveFeed {
   private _reconnectDelay = RECONNECT_BASE_MS
   private _reconnectAttempt = 0
   private _reconnectHandle: ReturnType<typeof setTimeout> | null = null
+  /** Counts the signal sockets asked for, so one whose URL was still being signed when a newer one was asked for is never opened. */
+  private _signalAsks = 0
 
   constructor(roomId: string) {
     this._roomId = roomId
@@ -102,7 +104,7 @@ export class LiveFeed {
     if (this._connected) return
     this._connected = true
     this._status('connecting', 'Connecting…')
-    this._openSignal()
+    void this._openSignal()
   }
 
   disconnect(): void {
@@ -127,8 +129,12 @@ export class LiveFeed {
 
   // ── Signaling ──────────────────────────────────────────────────────────────
 
-  private _openSignal(): void {
-    const url = wsUrl(`/rtc-signal?role=viewer&room=${encodeURIComponent(this._roomId)}`)
+  private async _openSignal(): Promise<void> {
+    const ask = ++this._signalAsks
+    // A socket sends no header, so in a shell its URL carries a URL token for it (src/shared/url-token.ts).
+    const url = await signedWsUrl(`/rtc-signal?role=viewer&room=${encodeURIComponent(this._roomId)}`)
+    // Disconnected, or asked again, while the URL was signed.
+    if (!this._connected || ask !== this._signalAsks) return
 
     // Guarded: `new WebSocket()` throws synchronously on a malformed URL or a
     // blocked scheme, and this runs inside the Live button's click handler —
@@ -178,7 +184,7 @@ export class LiveFeed {
       this._status('connecting', `Signal disconnected — retrying in ${seconds}s (attempt ${this._reconnectAttempt})`)
       if (this._reconnectHandle !== null) clearTimeout(this._reconnectHandle)
       this._reconnectHandle = setTimeout(() => {
-        if (this._connected) this._openSignal()
+        if (this._connected) void this._openSignal()
       }, this._reconnectDelay)
       this._reconnectDelay = Math.min(this._reconnectDelay * 2, RECONNECT_MAX_MS)
     })

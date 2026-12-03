@@ -31,10 +31,16 @@ export function appShell(): AppShell {
  */
 export const SAFARI_MOTION_DENIAL = 'Enable motion & orientation access in Settings → Safari → Motion & Orientation Access.'
 /**
- * The iOS app. Safari's setting is not the app's, so the line does not send the person there. That a
- * relaunch asks again is not verified: **needs a device run**.
+ * The iOS app. Safari's setting is not the app's, so the line does not send the person there, and nothing
+ * in the app asks: Capacitor's web view grants the page's motion request without a prompt
+ * (`WebViewDelegationHandler.swift` in `@capacitor/ios` 8.6.0, tests/unit/node/mobile_shell_config.test.ts).
+ * Whether iOS 27.2's Core Motion authorization (`CMMotionManager.authorizationStatus`, new in that SDK) adds a
+ * system prompt is not known.
+ * So the line shows only if WebKit refuses or fails the request before the web view answers it, which no
+ * run has seen, and the remedy is a fresh start, whose request goes to the web view again. **Needs a
+ * device run**.
  */
-export const IOS_APP_MOTION_DENIAL = 'Motion access was refused. Quit and reopen the app, then allow it when asked.'
+export const IOS_APP_MOTION_DENIAL = 'Motion access was refused. Quit and reopen the app, then start the scan again.'
 
 /** What to say when motion and orientation access is refused, for where the page runs. */
 export function motionDenialNotice(shell: AppShell): string {

@@ -238,6 +238,8 @@ test('FN-009: the motion refusal names Safari\'s setting in a browser and the ap
   assert.equal(motionDenialNotice(null), SAFARI_MOTION_DENIAL)
   assert.equal(motionDenialNotice('ios'), IOS_APP_MOTION_DENIAL)
   assert.doesNotMatch(IOS_APP_MOTION_DENIAL, /Safari/)
+  // No motion prompt comes in the app (mobile_shell_config.test.ts), so the line does not tell the person to answer one.
+  assert.doesNotMatch(IOS_APP_MOTION_DENIAL, /\b(?:when asked|allow|prompt)\b/i)
   assert.match(SAFARI_MOTION_DENIAL, /Motion & Orientation/, 'tests/mock-motion-permission.spec.ts reads this')
   assert.match(mainBody, /const denialNotice = motionDenialNotice\(appShell\(\)\)/)
 })
@@ -337,7 +339,8 @@ test('FN-028, FN-108: a person clip is recorded and uploaded in a take, with thi
     () => { throw new TypeError('crypto.randomUUID is not a function') }, newClientId, { warn() {} },
   ) as (clientId: string | null) => unknown
   assert.equal(noCrypto(null), null, 'a browser that cannot mint ids sends the clip without a take, as before')
-  assert.match(mainBody, /new ClipRecorder\(provider, \{ takeId: take\?\.takeId \?\? null, clientId: take\?\.clientId \?\? null \}\)/)
+  // The engine names the phone's AR in the recorder's refusal (tests/unit/node/person_clip_camera.test.ts).
+  assert.match(mainBody, /new ClipRecorder\(provider, \{ takeId: take\?\.takeId \?\? null, clientId: take\?\.clientId \?\? null, engine: clipEngine \}\)/)
   assert.match(mainBody, /takeId: take\?\.takeId \?\? null,\n\s+clientId: take\?\.clientId \?\? null,\n\s+onProgress:/, 'the upload names the same take')
 })
 

@@ -81,7 +81,7 @@ test('a bundle that includes the coefficients owes the notice, with the words of
 })
 
 test('the generated notices carry it when the bundle includes the coefficients, each in its place, and nothing about it when not', {
-  skip: ['node_modules/onnxruntime-web', 'node_modules/three'].filter((path) => !existsSync(join(ROOT, path))).join(', ') || false,
+  skip: ['node_modules/three'].filter((path) => !existsSync(join(ROOT, path))).join(', ') || false,
 }, () => {
   type Generated = { components: Array<{ group: string; name: string; texts: string[] }>; texts: Record<string, string> }
   const make = bundleNotices as unknown as (options: { shell: 'desktop'; bundledModules: string[]; targets: string[] }) => Generated

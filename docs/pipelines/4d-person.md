@@ -78,6 +78,7 @@ so today every multi-clip take densifies. The single-clip path does not depend o
 | Path | Role |
 | --- | --- |
 | `src/capture/clip-recorder.ts` | `MediaRecorder` lifecycle, codec negotiation, camera teardown |
+| `src/capture/clip-camera.ts` | whether a clip can have the camera: not in the Android and iOS apps while the scan runs on the phone's own AR, which holds it (`tests/unit/node/person_clip_camera.test.ts`) |
 | `src/capture/clip-validation.ts` | 4DAnyone's input rules, checked on device |
 | `src/capture/pose-track.ts` | timestamped pose sampling; `medianSpeedMps` |
 | `src/capture/clock-sync.ts` | NTP-style offset estimation |
@@ -121,7 +122,7 @@ scans/
 | `FDANYONE_TIMESTEP_FPS` | `5` | Timesteps per second. **Adopted, not measured** |
 | `FDANYONE_POLL_MS` | `15000` | Status poll interval |
 | `FDANYONE_MAX_WAIT_MS` | `2700000` | Hard stop (45 min), so a wedged subsystem cannot hold the pump forever |
-| `FDANYONE_CALLBACK_BASE` | `https://` + Tailscale name + `$PORT`, which fails every fetch | Base URL the subsystem fetches clips from. **Set it whenever `FDANYONE_HOST` is set**: the default asks the API's own port for HTTPS, and the API speaks plain HTTP. Use the HTTPS page origin, `https://<host>:5173`, whose `/sessions` routes Vite forwards, with no `LISTEN_HOST` needed; or `http://<host>:$PORT` with the appliance's `LISTEN_HOST` open to the subsystem (`tests/unit/server/listen_host.test.ts`, `tests/unit/server/listen_host_server.test.ts`) |
+| `FDANYONE_CALLBACK_BASE` | the HTTPS page origin, `https://<host>:5173` | Base URL the subsystem fetches clips from. Unset, it is the page origin: the Tailscale name, or the host of `ALLOWED_ORIGIN_PREFIX` when that is set, on `VITE_PORT` unless it names a port. Vite forwards its `/sessions` routes to the API, so no `LISTEN_HOST` is needed. The API's own port speaks plain HTTP, so the other way is `http://<host>:$PORT` with the appliance's `LISTEN_HOST` open to the subsystem, and the Docker image, which runs no Vite, needs that (`tests/unit/server/listen_host.test.ts`, `tests/unit/server/listen_host_server.test.ts`, `tests/unit/server/ingest_stream_server.test.ts`) |
 | `INGEST_MAX_VIDEO_BYTES` | `1500000000` | Also bounds a person clip |
 
 Subsystem-side variables (its own `LISTEN_HOST`, `FDANYONE_TOKEN`, `FFMPEG_BIN`, `FFPROBE_BIN`,

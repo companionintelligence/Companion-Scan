@@ -29,11 +29,18 @@
  * naming the cause, so the UI can say person capture is unavailable on this
  * path instead of failing obscurely.
  *
+ * The apps' native runtime (ARKit, ARCore) holds the camera for its whole
+ * session, so there `start()` does not ask for it at all: it reports why
+ * (./clip-camera.ts) and resolves `false`.
+ *
  * See docs/factory/10-4d-person-capture/0003-person-clip-recorder.md.
  */
+// Explicit .ts extensions on the runtime imports, so tests/unit/node/person_clip_camera.test.ts can load this module in Node.
 import type { ARProvider } from '../ar/provider'
-import { extensionForMime, pickClipMimeType } from './clip-validation'
-import { PoseTrack, type PoseTrackFile } from './pose-track'
+import type { NativeARCapabilities } from '../ar/native-bridge'
+import { personClipBlocked } from './clip-camera.ts'
+import { extensionForMime, pickClipMimeType } from './clip-validation.ts'
+import { PoseTrack, type PoseTrackFile } from './pose-track.ts'
 
 export interface ClipRecorderStatus {
   state: 'idle' | 'starting' | 'recording' | 'stopping' | 'error'
@@ -83,10 +90,16 @@ export class ClipRecorder {
   private _tickHandle: ReturnType<typeof setInterval> | null = null
   private _provider: ARProvider | null
   private _meta: { clientId: string | null; takeId: string | null }
+  private _engine: NativeARCapabilities['engine'] | null
 
-  constructor(provider: ARProvider | null, meta: { clientId?: string | null; takeId?: string | null } = {}) {
+  /** `meta.engine` is the native engine the page found (ScanAR.capabilities()), which a refusal names. */
+  constructor(
+    provider: ARProvider | null,
+    meta: { clientId?: string | null; takeId?: string | null; engine?: NativeARCapabilities['engine'] | null } = {},
+  ) {
     this._provider = provider
     this._meta = { clientId: meta.clientId ?? null, takeId: meta.takeId ?? null }
+    this._engine = meta.engine ?? null
   }
 
   set onStatus(fn: ClipStatusCallback) { this._onStatus = fn }
@@ -101,6 +114,12 @@ export class ClipRecorder {
    */
   async start(): Promise<boolean> {
     if (this.isRecording) return true
+    // The native AR session holds the camera: say so, and never ask for it.
+    const blocked = personClipBlocked(this._provider, this._engine)
+    if (blocked) {
+      this._status('error', blocked)
+      return false
+    }
     this._status('starting', 'Opening the camera…')
 
     if (typeof MediaRecorder === 'undefined') {

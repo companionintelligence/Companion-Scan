@@ -17,7 +17,9 @@
  *   5. No app bundles what NATIVE_EXCLUDED lists. public/ is copied whole, and a developer's
  *      public/models (the on-device model weights, whose licence is unchecked) would otherwise
  *      ride along into an installer or an APK. Nor the DEV_PAGES: device-test pages that no page of
- *      the app links to, served by the dev server for a phone's browser.
+ *      the app links to, served by the dev server for a phone's browser. Nor the on-device inference
+ *      runtime (ON_DEVICE_RUNTIME: ort/ and the WebGPU worker's files in assets/, about 55 MB), which
+ *      runs only on those weights; src/inference/router.ts never offers it in an app build.
  *   5a. `--ar-runtime=8thwall` builds the Android app's 8th Wall variant: VITE_AR_RUNTIME=8thwall for
  *      the vite step (src/ar/runtime-select.ts, buildForcedRuntime), so the scanner starts on the 8th
  *      Wall engine and never on the native runtime. Mobile only: the desktop app has no AR. The
@@ -32,18 +34,19 @@
  *      THIRD-PARTY-NOTICES-IOS.txt, for what only the iOS app compiles in (mobile/ios/SplatKit). The app's Legal notices
  *      view shows both. The same notices go to <shell>/build/third-party-notices.json, which the
  *      release workflow merges into the release asset.
- *   7. The bundle is checked for what must not be in it. The mobile bundle must also carry the XR
+ *   7. The bundle is checked for what must not be in it, and for files its pages and scripts name
+ *      that it does not hold (missingReferences). The mobile bundle must also carry the XR
  *      Engine exactly as Niantic publishes it (scripts/native/check-xr-engine.mjs): a Windows clone
  *      made before .gitattributes holds converted copies in public/, which the build would ship.
  *      Then its contents are listed.
  */
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { apiBaseProblem } from '../../mobile/scripts/check-api-base.mjs'
 import { ENGINE_PACKAGE, engineProblems } from './check-xr-engine.mjs'
-import { IOS_NOTICES_NAME, bundleNotices, iosNotices, renderNotices, rustTargets } from './third-party-notices.mjs'
+import { IOS_NOTICES_NAME, bundleNotices, iosNotices, packageOfModule, renderNotices, rustTargets } from './third-party-notices.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -87,6 +90,39 @@ export const DEV_PAGES = {
   'compass-bench.html': "the compass survey page of docs/testing/DEVICE_TESTING.md, opened in a phone's browser.",
   'smoke.html': "the dev server's triage page. It calls server routes on its own origin, which in a shell is the app, and posts a fixture the shell bundle leaves out.",
   '404.html': "the static site's not-found page. A shell serves its own bundle and never shows it.",
+}
+
+/**
+ * The on-device inference runtime: the WebGPU worker (src/inference/webgpu.worker.ts), the onnxruntime-web build it
+ * starts, and their WebAssembly, in ort/ (scripts/copy-ort-wasm.mjs) and assets/. It runs only on the model weights,
+ * which no app carries (NATIVE_EXCLUDED, models), so no app could use it, and every app build leaves it out: about
+ * 55 MB, more than half of the mobile bundle. src/inference/router.ts (ON_DEVICE_IN_BUILD) never offers it in an app
+ * build, and the app's main chunk names no worker. `dir` is its folder in the bundle; `assets` match the hashed names
+ * Vite gives its files in assets/; `packages` are the npm packages only the runtime brings, which the app's notices
+ * then leave out with it.
+ */
+export const ON_DEVICE_RUNTIME = {
+  dir: 'ort',
+  assets: [/^webgpu\.worker-[\w-]+\.js$/, /^ort\.webgpu\.bundle\.min-[\w-]+\.mjs$/, /^ort-wasm-simd-threaded[\w.-]*\.wasm$/],
+  packages: ['onnxruntime-web'],
+}
+
+/**
+ * The module ids the notices are made from: the build's list, less the modules of ON_DEVICE_RUNTIME's packages. The
+ * list holds the worker's build too (vite.config.ts, bundleReport), though no app carries its files.
+ */
+export function modulesForNotices(modules) {
+  return modules.filter((id) => !ON_DEVICE_RUNTIME.packages.includes(packageOfModule(id)))
+}
+
+/** The on-device runtime's files in a bundle, as relative paths (ON_DEVICE_RUNTIME). */
+export function onDeviceRuntimeIn(outDir) {
+  const assets = join(outDir, 'assets')
+  const files = existsSync(assets) ? readdirSync(assets).filter((name) => ON_DEVICE_RUNTIME.assets.some((pattern) => pattern.test(name))) : []
+  return [
+    ...(existsSync(join(outDir, ON_DEVICE_RUNTIME.dir)) ? [ON_DEVICE_RUNTIME.dir] : []),
+    ...files.sort().map((name) => `assets/${name}`),
+  ]
 }
 
 /** The AR runtimes a native build may force, as VITE_AR_RUNTIME (src/ar/runtime-select.ts, buildForcedRuntime). */
@@ -137,7 +173,41 @@ export function viteVariablesInEnvFiles(dir = ROOT) {
 /** What a finished bundle must not contain, as relative paths that exist in it. */
 export function forbiddenInBundle(outDir, shell, arRuntime = null) {
   const names = [...PWA_FILES, ...Object.keys(NATIVE_EXCLUDED), ...Object.keys(DEV_PAGES), ...(bundlesEngine(shell, arRuntime) ? [] : ENGINE_FILES)]
-  return names.filter((name) => existsSync(join(outDir, name)))
+  return [...names.filter((name) => existsSync(join(outDir, name))), ...onDeviceRuntimeIn(outDir)]
+}
+
+/**
+ * The files a bundle's pages and scripts name that it does not hold, as `[file, reference]` pairs: what the app
+ * would fail to load. It reads what the build writes, the pages at the root and the scripts and stylesheets in
+ * assets/: the src and href of a page's elements (a local path with a file extension; routes such as /editor are
+ * the app's own), the chunks a script imports (`from"./x.js"`, `import("./x.js")`), and every path into assets/
+ * (Vite's preload lists, `new URL("/assets/x.js", import.meta.url)`, a stylesheet's url()). The XR Engine is
+ * checked whole by engineProblemsInBundle, and paths a script builds at run time are not seen.
+ */
+export function missingReferences(outDir) {
+  const assets = existsSync(join(outDir, 'assets')) ? readdirSync(join(outDir, 'assets')).filter((name) => /\.(js|mjs|css)$/.test(name)) : []
+  const files = [...readdirSync(outDir).filter((name) => name.endsWith('.html')), ...assets.map((name) => `assets/${name}`)]
+  const missing = []
+  for (const file of files.sort()) {
+    const text = readFileSync(join(outDir, file), 'utf8')
+    const dir = posix.dirname(file)
+    const references = new Set()
+    if (file.endsWith('.html')) {
+      for (const [, value] of text.matchAll(/\s(?:src|href)=["']([^"']+)["']/g)) {
+        // Another origin, a data: or blob: URL, or a fragment.
+        if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) continue
+        const path = value.replace(/[?#].*$/, '')
+        if (/\.\w+$/.test(path)) references.add(path.startsWith('/') ? path.slice(1) : posix.join(dir, path))
+      }
+    } else if (!file.endsWith('.css')) {
+      for (const [, , path] of text.matchAll(/\b(?:from|import)\s*\(?\s*(["'`])(\.\.?\/[^"'`]+?)\1/g)) references.add(posix.join(dir, path))
+    }
+    for (const [, path] of text.matchAll(/["'`(]\/?(assets\/[\w.@~-]+\.\w+)/g)) references.add(path)
+    for (const reference of references) {
+      if (!existsSync(join(outDir, reference))) missing.push([file, reference])
+    }
+  }
+  return missing
 }
 
 /**
@@ -209,8 +279,16 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
     for (const name of ENGINE_FILES) rmSync(join(outDir, name), { recursive: true, force: true })
     if (shell === 'mobile') console.log(`[native web build] left out the 8th Wall engine: a build forced to ${runtime} never loads it`)
   }
+  const onDevice = onDeviceRuntimeIn(outDir)
+  for (const name of onDevice) rmSync(join(outDir, name), { recursive: true, force: true })
+  if (onDevice.length) console.log(`[native web build] left out the on-device inference runtime (${onDevice.join(', ')}): no app carries the model it runs`)
   const left = forbiddenInBundle(outDir, shell, runtime)
   if (left.length) fail(`${outRel} still contains ${left.join(', ')}`)
+  const dangling = missingReferences(outDir)
+  if (dangling.length) {
+    fail(`${outRel} names files it does not hold, which the app would fail to load: `
+      + `${dangling.map(([file, reference]) => `${reference} (in ${file})`).join(', ')}`)
+  }
   const engine = engineProblemsInBundle(outDir, shell, runtime)
   if (engine.length) {
     fail(`${outRel} does not carry ${ENGINE_PACKAGE} as Niantic publishes it, and its licence allows no other form: `
@@ -219,7 +297,7 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
   }
 
   if (!existsSync(report)) fail(`the build wrote no module list to ${report}, so its notices cannot be made`)
-  const modules = JSON.parse(readFileSync(report, 'utf8')).modules
+  const modules = modulesForNotices(JSON.parse(readFileSync(report, 'utf8')).modules)
   const notices = bundleNotices({
     shell,
     bundledModules: modules,

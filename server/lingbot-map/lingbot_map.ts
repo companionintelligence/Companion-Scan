@@ -25,6 +25,7 @@ import {
   runWithDeadline,
   writeRunnerManifest,
 } from '../run_with_deadline.ts'
+import { REPO_WORKER } from '../subprocess.ts'
 import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
 
@@ -491,6 +492,7 @@ export async function runLingBotMapReconstruction(
   let output: DeadlineOutput
   try {
     output = await runWithDeadline(python, {
+      ...REPO_WORKER,
       args: buildWorkerArgs({ ...opts, modelPath, device, maxFrames: frameCap }),
       // Inherit, then add: replacing the environment wholesale would strip PATH
       // and the venv resolution with it.

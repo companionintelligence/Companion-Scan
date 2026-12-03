@@ -18,7 +18,7 @@
  * Inline SVG rather than an icon font or an npm dependency: no extra request, no
  * FOIT on a capture, nothing to resolve at build time, and the strokes inherit
  * the button's colour so hover/active states already work. Geometry follows the
- * lucide conventions CI-Spatial-Companion-WebXR standardised on (24-unit box,
+ * lucide conventions companion-avatar standardised on (24-unit box,
  * 1.8 stroke, round caps and joins), so the two products read as one family.
  */
 

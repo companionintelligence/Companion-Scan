@@ -21,7 +21,7 @@ Default branch: `main`
 ### Test locally
 
 ```bash
-ci-local run --repo CI-Spatial
+ci-local run --repo CI-Spatial   # --repo takes the folder's name in the ci-local workspace
 ```
 
 Equivalent to:
@@ -37,5 +37,5 @@ npm run --silent build
 **Publish container** — `docker-publish.yml`
 
 ```bash
-gh workflow run docker-publish.yml --repo companionintelligence/CI-Spatial --ref main
+gh workflow run docker-publish.yml --repo companionintelligence/Companion-Scan --ref main
 ```

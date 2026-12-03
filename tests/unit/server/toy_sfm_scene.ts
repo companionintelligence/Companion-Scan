@@ -364,11 +364,13 @@ export interface ToySessionOnDisk {
  * AR pose (in the session's own frame and units, plus noise) and the intrinsics the phone reports.
  * `mirrorImages` flips every picture left to right and leaves the poses alone: a session whose images cannot match
  * the others', for the test that a session COLMAP cannot tie is not registered.
+ * Each record reports the lens as a field of view, as the web scanner does. `reportFocal` adds it in pixels too, fx, fy,
+ * cx and cy marked perFrame, as the iOS app reports it (tests/unit/server/ios_keyframes.test.ts).
  */
 export async function writeToySession(
   parent: string,
   spec: ToySessionSpec,
-  options: { mirrorImages?: boolean } = {},
+  options: { mirrorImages?: boolean; reportFocal?: boolean } = {},
 ): Promise<ToySessionOnDisk> {
   const sessionDir = `${parent}/${spec.sessionId}`
   await fs.mkdir(sessionDir, { recursive: true })
@@ -412,6 +414,8 @@ export async function writeToySession(
         height: spec.height,
         sourceWidth: spec.width,
         sourceHeight: spec.height,
+        // The pinhole the frames were rendered with (renderView): square pixels, the principal point at the centre.
+        ...(options.reportFocal ? { fx: spec.focalPx, fy: spec.focalPx, cx: spec.width / 2, cy: spec.height / 2, perFrame: true } : {}),
       },
       bytes: jpeg.byteLength,
       receivedAt: 1_700_000_000_000 + i * 1000,

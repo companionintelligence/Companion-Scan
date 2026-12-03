@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -15,17 +15,22 @@ import {
   DEV_PAGES,
   ENGINE_FILES,
   NATIVE_EXCLUDED,
+  ON_DEVICE_RUNTIME,
   OUT_DIRS,
   PWA_FILES,
   ROOT,
   bundlesEngine,
   engineProblemsInBundle,
   forbiddenInBundle,
+  missingReferences,
+  modulesForNotices,
+  onDeviceRuntimeIn,
   parseBuildArgs,
   viteVariablesInEnvFiles,
 } from '../../../scripts/native/build-web.mjs'
 import { engineInBundle } from '../../../src/ar/engine-state.ts'
 import { ENGINE_SHA256 } from '../../../scripts/native/check-xr-engine.mjs'
+import { bundleNotices } from '../../../scripts/native/third-party-notices.mjs'
 
 function scratch(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'native-build-'))
@@ -65,6 +70,124 @@ test('no app bundle may hold the on-device model weights, whose licence is unche
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('no app bundle carries the on-device inference runtime, which runs only on the weights no app carries', () => {
+  // The folder the worker points onnxruntime-web at, which scripts/copy-ort-wasm.mjs fills in public/.
+  assert.equal(ON_DEVICE_RUNTIME.dir, 'ort')
+  assert.match(readFileSync(join(ROOT, 'src/inference/lfm-driver-web.ts'), 'utf8'), /ort\.env\.wasm\.wasmPaths = '\/ort\/'/)
+  assert.match(readFileSync(join(ROOT, 'scripts/copy-ort-wasm.mjs'), 'utf8'), /join\(root, 'public', 'ort'\)/)
+  // Named as the build of 2026-12-02 named them; the fiducial tag worker, which the scanner runs, is not the runtime.
+  const runtime = [
+    'ort',
+    'assets/ort-wasm-simd-threaded.jsep-B5gdmGHs.wasm',
+    'assets/ort.webgpu.bundle.min-BrjkzDXG.mjs',
+    'assets/webgpu.worker-BEr3K6cI.js',
+  ]
+  const dir = scratch({
+    'index.html': '',
+    'ort/ort-wasm-simd-threaded.jsep.wasm': '',
+    'ort/ort-wasm-simd-threaded.jsep.mjs': '',
+    'assets/main-CXYkyU8V.js': '',
+    'assets/tag-worker-a0oB9mn7.js': '',
+    'assets/webgpu.worker-BEr3K6cI.js': '',
+    'assets/ort.webgpu.bundle.min-BrjkzDXG.mjs': '',
+    'assets/ort-wasm-simd-threaded.jsep-B5gdmGHs.wasm': '',
+  })
+  try {
+    assert.deepEqual(onDeviceRuntimeIn(dir), runtime)
+    for (const shell of ['desktop', 'mobile'] as const) assert.deepEqual(forbiddenInBundle(dir, shell), runtime, shell)
+    assert.deepEqual(forbiddenInBundle(dir, 'mobile', 'webxr'), runtime, 'nor the WebXR-only build')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  // The build removes it before it checks the bundle, and makes the notices without its package.
+  const build = readFileSync(join(ROOT, 'scripts/native/build-web.mjs'), 'utf8').replace(/\r\n/g, '\n')
+  const body = build.slice(build.indexOf('export function buildShellWeb'))
+  assert.match(body, /const onDevice = onDeviceRuntimeIn\(outDir\)\n {2}for \(const name of onDevice\) rmSync\(join\(outDir, name\), \{ recursive: true, force: true \}\)/)
+  assert.ok(body.indexOf('onDeviceRuntimeIn(outDir)') < body.indexOf('forbiddenInBundle(outDir, shell, runtime)'))
+  assert.match(body, /const modules = modulesForNotices\(JSON\.parse\(readFileSync\(report, 'utf8'\)\)\.modules\)/)
+  const [ort, three, router] = [
+    join(ROOT, 'node_modules/onnxruntime-web/dist/ort.webgpu.bundle.min.mjs'),
+    join(ROOT, 'node_modules/three/build/three.module.js'),
+    join(ROOT, 'src/inference/router.ts'),
+  ]
+  assert.deepEqual(modulesForNotices([ort, three, router]), [three, router], 'the worker build lists onnxruntime-web, which the app does not carry')
+  // The app's router reads the variable this build sets, so an app never offers the path (tests/unit/node/inference_router.test.ts).
+  assert.match(body, /VITE_DISABLE_PWA: '1'/)
+  const routerSource = readFileSync(router, 'utf8').replace(/\r\n/g, '\n')
+  assert.match(routerSource, /export const ON_DEVICE_IN_BUILD = !import\.meta\.env\?\.VITE_DISABLE_PWA\n/)
+  assert.match(routerSource, /private _spawnWorker\(\): void \{\n(?: {4}\/\/.*\n)* {4}if \(!ON_DEVICE_IN_BUILD\) return\n/,
+    'returning on the build constant lets the bundler drop the worker from the main chunk, or missingReferences stops the build')
+})
+
+test('the app notices list no onnxruntime-web, which no app carries', {
+  skip: existsSync(join(ROOT, 'node_modules/three')) ? false : 'three is not installed (run npm ci)',
+}, () => {
+  type Generated = { components: Array<{ name: string }> }
+  const notices = (bundleNotices as unknown as (options: { shell: 'desktop'; bundledModules: string[]; targets: string[] }) => Generated)(
+    { shell: 'desktop', bundledModules: [], targets: [] })
+  assert.ok(notices.components.some((c) => c.name.startsWith('Draco 3D decoder')), 'control: the vendored components are listed')
+  assert.deepEqual(notices.components.filter((c) => /onnxruntime/i.test(c.name)).map((c) => c.name), [])
+})
+
+test('the build stops on a file that a page or a script of the bundle names and the bundle does not hold', () => {
+  const dir = scratch({
+    'index.html': [
+      '<link rel="icon" href="/icon-192.png"><link rel="modulepreload" crossorigin href="/assets/three-a1.js">',
+      '<script type="module" crossorigin src="/assets/main-a1.js"></script>',
+      '<a href="/viewer.html?world=default">editor</a>',
+      // Not files of the bundle: the app's routes, another origin, a fragment, a data: URL.
+      '<a href="/editor">x</a><a href="/">x</a><a href="/?ar=webxr&amp;xrscene=on">x</a><a href="/authenticate/oidc?redirect=/editor">x</a>',
+      '<a href="https://scan.example/x.js">x</a><a href="#">x</a><img src="data:image/png;base64,AAAA">',
+      // A path a script builds at run time is not seen.
+      "<script>const s = document.createElement('script'); s.src = '/test-fixtures/xr8-mock.js'</script>",
+    ].join('\n'),
+    'viewer.html': '<script type="module" crossorigin src="/assets/viewer-a1.js"></script>',
+    'icon-192.png': '',
+    'assets/main-a1.js': [
+      'import{t as e}from"./three-a1.js";',
+      'const w=()=>new Worker(new URL(`/assets/webgpu.worker-a1.js`,``+import.meta.url),{type:`module`});',
+      'const c=()=>import(`./clip-recorder-a1.js`);',
+      '__vite__mapDeps.f=["assets/clip-upload-a1.js"];',
+      // A key of a WebAssembly import object, not an import.
+      'const imports={"./spark_rs_bg.js":{}};',
+    ].join(''),
+    'assets/viewer-a1.js': 'import"./three-a1.js";',
+    'assets/three-a1.js': '',
+    'assets/clip-recorder-a1.js': '',
+    'assets/clip-upload-a1.js': '',
+    'assets/webgpu.worker-a1.js': '',
+    'assets/style-a1.css': '.a{background:url(/assets/marker-a1.png)}.b{behavior:url(#default#VML)}',
+    'assets/marker-a1.png': '',
+  })
+  try {
+    assert.deepEqual(missingReferences(dir), [], 'everything named is there')
+    // The worker left out while the main chunk still names it, as a build would leave it if the bundler kept the URL.
+    rmSync(join(dir, 'assets/webgpu.worker-a1.js'))
+    assert.deepEqual(missingReferences(dir), [['assets/main-a1.js', 'assets/webgpu.worker-a1.js']])
+    rmSync(join(dir, 'assets/three-a1.js'))
+    rmSync(join(dir, 'assets/marker-a1.png'))
+    rmSync(join(dir, 'icon-192.png'))
+    rmSync(join(dir, 'viewer.html'))
+    assert.deepEqual(missingReferences(dir), [
+      ['assets/main-a1.js', 'assets/three-a1.js'],
+      ['assets/main-a1.js', 'assets/webgpu.worker-a1.js'],
+      ['assets/style-a1.css', 'assets/marker-a1.png'],
+      ['assets/viewer-a1.js', 'assets/three-a1.js'],
+      ['index.html', 'icon-192.png'],
+      ['index.html', 'assets/three-a1.js'],
+      ['index.html', 'viewer.html'],
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  // buildShellWeb fails on any, once the bundle has been trimmed and before its notices are written.
+  const build = readFileSync(join(ROOT, 'scripts/native/build-web.mjs'), 'utf8').replace(/\r\n/g, '\n')
+  const body = build.slice(build.indexOf('export function buildShellWeb'))
+  assert.match(body, /const dangling = missingReferences\(outDir\)\n {2}if \(dangling\.length\) \{\n {4}fail\(/)
+  assert.ok(body.indexOf('onDeviceRuntimeIn(outDir)') < body.indexOf('missingReferences(outDir)'))
+  assert.ok(body.indexOf('missingReferences(outDir)') < body.indexOf('bundleNotices('))
 })
 
 test('the desktop bundle may not hold the AR engine; neither bundle may hold the PWA files', () => {
@@ -121,6 +244,39 @@ test("the mobile build stops on an XR Engine that is not Niantic's bytes, as a c
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('the apps carry about 24 MB of the XR Engine that the scanner never asks for; leaving it out waits on the owner (A-07)', () => {
+  // The engine's face chunk and models, and the workers of its sky layers (with their model) and of its video recorder.
+  const neverAsked = [
+    'xr-face.js', 'resources/face-model.tflite', 'resources/face-mesh-model.tflite', 'resources/face-ear-model.tflite',
+    'resources/semantics-worker.js', 'resources/semantics-model.tflite', 'resources/media-worker.js',
+  ]
+  const bytes = neverAsked.reduce((sum, file) => sum + statSync(join(ROOT, 'public', file)).size, 0)
+  assert.equal(Math.round(bytes / 1e6), 24, 'docs/targets/ios.md and mobile/README.md give the size')
+  // The mobile build keeps them: the licence allows the engine only as Niantic publishes it, and the check of the
+  // finished bundle (check-xr-engine.mjs) stops the build when any of these is missing.
+  for (const file of neverAsked) assert.ok(file in ENGINE_SHA256, `${file} is one of the files check-xr-engine.mjs requires`)
+
+  // The scanner asks the engine for the SLAM chunk alone, whether it preloads it (index.html) or loads it (eighthwall.ts).
+  const sourceFiles = (dir: string): string[] => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => (
+    entry.isDirectory() ? sourceFiles(join(dir, entry.name)) : /\.(ts|js|mjs)$/.test(entry.name) ? [join(dir, entry.name)] : []
+  ))
+  const pages = ['index.html', 'scanner.html', 'viewer.html', 'webxr.html', 'xr-world.html']
+  const code = [...sourceFiles('src'), ...pages].map((file) => readFileSync(join(ROOT, file), 'utf8')).join('\n')
+  assert.deepEqual([...new Set([...code.matchAll(/\bloadChunk\(\s*['"`](\w+)['"`]\s*\)/g)].map((match) => match[1]))], ['slam'])
+  assert.deepEqual([...new Set([...code.matchAll(/preloadChunks = '(\w+)'|data-preload-chunks="(\w+)"/g)].map((match) => match[1] ?? match[2]))], ['slam'])
+  // Nor does it use the modules that would load the rest: the XR8 it declares has no face, sky-layer or recorder controller.
+  const eighthwall = readFileSync(join(ROOT, 'src/ar/eighthwall.ts'), 'utf8')
+  const declared = eighthwall.slice(eighthwall.indexOf('declare const XR8: {'), eighthwall.indexOf('\n}\n', eighthwall.indexOf('declare const XR8: {')))
+  assert.match(declared, /loadChunk\(name: string\)/)
+  for (const module of ['FaceController', 'LayersController', 'MediaRecorder']) {
+    assert.ok(!declared.includes(module) && !new RegExp(`XR8\\.${module}\\b`).test(code), `the scanner uses XR8.${module}`)
+  }
+  // In the engine, the face chunk is imported only where loadChunk('face') asks for it.
+  const engine = readFileSync(join(ROOT, 'public/xr.js'), 'utf8')
+  assert.match(engine, /if\("face"===e\)\{if\(g\.FaceController\)return;const e=yield import\(A\+"xr-face\.js"\)/)
+  assert.equal(engine.split('xr-face.js').length - 1, 1, 'and nowhere else')
 })
 
 test('no shell bundle carries the dev pages, which no page of the app links to (FN-164)', () => {

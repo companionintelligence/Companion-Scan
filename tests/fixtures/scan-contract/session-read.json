@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "call": "GET /sessions/:id",
+  "about": "One session's record. keyframeIndices are the frames it holds, ascending: a keyframe whose upload failed leaves a gap, so a viewer asks for these and not for 0 to keyframeCount - 1. A server older than contract version 1 sends no keyframeIndices.",
+  "request": { "body": "none", "signIn": "guarded" },
+  "reply": {
+    "status": [200],
+    "fields": {
+      "sessionId": "string",
+      "keyframeCount": "integer",
+      "keyframeIndices": "array",
+      "keyframeIndices[]": "integer"
+    },
+    "example": {
+      "sessionId": "sess-6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b",
+      "keyframeCount": 3,
+      "keyframeIndices": [0, 1, 3]
+    }
+  }
+}

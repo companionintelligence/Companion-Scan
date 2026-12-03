@@ -44,6 +44,7 @@ import {
   sha256Hex,
   type StationBaseline,
 } from './colmap_poses.ts'
+import { colmapOptionsFor, colmapOptionsProblem, type HelpReader, spellParams, STAGE_COMMANDS } from './colmap_options.ts'
 import {
   countSessionModels,
   deriveSessionCameraPrior,
@@ -122,6 +123,8 @@ export interface ColmapJointRunOptions {
   matching?: MatchingPlan
   /** Injection seam for tests, as on {@link ColmapPosesRunOptions}. */
   _spawn?: ColmapPosesRunOptions['_spawn']
+  /** Injection seam for tests, as on {@link ColmapPosesRunOptions}. */
+  _colmapHelp?: HelpReader
 }
 
 /** What became of one session in a joint solve. */
@@ -358,6 +361,11 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
     }, 0, '', started)
   }
   params.colmapBin = resolvedBin
+  // A COLMAP that lacks an option the steps pass would stop on it: skip, saying which (colmap_options.ts).
+  const colmapOptions = await colmapOptionsFor(resolvedBin, opts)
+  const unusable = colmapOptionsProblem(colmapOptions, STAGE_COMMANDS['colmap-joint'])
+  if (unusable) return await finishJoint(manifestPath, { ...base, status: 'skipped', ...unusable }, 0, '', started)
+  const spelled = spellParams(params, colmapOptions.spelling)
 
   // ── What each session offers ──
   interface Offered {
@@ -552,7 +560,7 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   for (const session of withFrames) {
     err = await step(
       `feature_extractor(${session.sessionId})`,
-      featureExtractorArgs(params, db, imagesDir, jointReaderArgs(`${listsDir}/${session.sessionId}.txt`, session.prior)),
+      featureExtractorArgs(spelled, db, imagesDir, jointReaderArgs(`${listsDir}/${session.sessionId}.txt`, session.prior)),
     )
     if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
   }
@@ -561,9 +569,9 @@ export async function runColmapJointPoses(opts: ColmapJointRunOptions): Promise<
   if (plan.kind === 'pairs') {
     const pairsPath = `${work}/pairs.txt`
     await fs.writeFile(pairsPath, matchList)
-    err = await step('matches_importer', matchesImporterArgs(params, db, pairsPath))
+    err = await step('matches_importer', matchesImporterArgs(spelled, db, pairsPath))
   } else {
-    err = await step('exhaustive_matcher', exhaustiveMatcherArgs(params, db))
+    err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
   }
   if (err) return await finishJoint(manifestPath, { ...soFar, status: 'error', error: err }, 2, logs.join('\n'), started)
 

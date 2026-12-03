@@ -268,3 +268,16 @@ export function countKeyframeLines(sessionDir: string): Promise<number> {
     }
   })
 }
+
+/**
+ * The indices of the frames a session holds, ascending: its `kf-NNNNN.jpg` files (KEYFRAME_FILE_RE), listed through the
+ * session's queue (`queueKeyframeWrite`), so a write queued before the listing is listed once it is whole. A keyframe
+ * whose upload failed leaves a gap, so these are not always 0 to `keyframeCount - 1`. GET /sessions/:id returns them for
+ * a viewer (companion-unity's SessionViewer). A missing folder holds none.
+ */
+export function storedKeyframeIndices(sessionDir: string): Promise<number[]> {
+  return queueKeyframeWrite(sessionDir, async () => {
+    const sizes = await keyframeSizesIn(sessionDir, KEYFRAME_FILE_RE)
+    return [...sizes.keys()].map((name) => Number(name.slice(3, 8))).sort((a, b) => a - b)
+  })
+}

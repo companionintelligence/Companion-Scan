@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "call": "GET /sessions/:id/keyframes/kf-NNNNN.jpg",
+  "about": "One keyframe's JPEG, named by its index in five digits. 404 when the session holds no frame at that index.",
+  "request": { "body": "none", "signIn": "guarded", "fileName": "kf-{index:D5}.jpg" },
+  "reply": {
+    "status": [200],
+    "missing": [404],
+    "contentType": "image/jpeg"
+  }
+}

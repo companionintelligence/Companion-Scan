@@ -78,6 +78,7 @@ import {
   runWithDeadline,
   writeRunnerManifest,
 } from './run_with_deadline.ts'
+import { REPO_WORKER } from './subprocess.ts'
 import {
   type KeyframeRecord,
   lingBotCloudCollapsed,
@@ -777,7 +778,7 @@ async function defaultSpawn(
 ): Promise<SpawnResult> {
   const output = await runWithDeadline(
     bin,
-    { args, env: extraEnv, stdout: 'piped', stderr: 'piped' },
+    { ...REPO_WORKER, args, env: extraEnv, stdout: 'piped', stderr: 'piped' },
     budgetFromEnv('FLOORPLAN_TIMEOUT_MS', DEFAULT_FLOORPLAN_TIMEOUT_MS),
     KILL_GRACE_MS,
     signal,

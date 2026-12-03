@@ -169,7 +169,8 @@ test('a patch stores only the transform parts it knows, refuses a move of a node
   assert.doesNotMatch(patchesRoute, /transform: body\.transform,/, 'the request\'s own transform is never stored whole')
   assert.match(patchesRoute, /patchProblem\(\{ scope, targetId, transform: body\.transform \}, authWorld\.scans\)/, 'the scans the names are checked against are the Place\'s own')
   // The caller's view (server/world/world_access.ts): the other members' tokens are blanked unless the caller is the owner.
-  assert.match(patchesRoute, /world: redactWorldForCaller\(world, caller\)/)
+  // listedWorld (in server/main.ts) leaves out the scans whose deletion is pending (C-01 of the 2026-12-02 iOS review).
+  assert.match(patchesRoute, /world: redactWorldForCaller\(listedWorld\(world\), caller\)/)
   assert.doesNotMatch(patchesRoute, /return c\.json\(\{ ok: true, patch, world \}\)/, 'the raw world, with every member\'s token, is not the answer')
 })
 
@@ -219,7 +220,7 @@ test('the undo route is an editor action inside the world lock, reads its reques
   assert.match(revertRoute, /planRevert\(world, \{ scanId: request\.scanId, patchId: request\.patchId \}\)/)
   assert.match(revertRoute, /throw new PlacementRefused\(plan\.status, plan\.message\)/)
   inOrder(revertRoute, 'world.editPatches.push(patch)', 'applyPatchToWorld(world, patch)', 'the undo is recorded and then applied')
-  assert.match(revertRoute, /redactWorldForCaller\(world, caller\)/)
+  assert.match(revertRoute, /redactWorldForCaller\(listedWorld\(world\), caller\)/)
   assert.match(revertRoute, /error instanceof PlacementRefused\) return c\.json\(\{ error: error\.message \}, error\.status\)/)
 })
 

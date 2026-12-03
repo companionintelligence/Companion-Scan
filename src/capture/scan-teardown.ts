@@ -9,9 +9,9 @@
  * The AR session is one of the steps (src/main.ts). In the native shells ARKit and ARCore run in the app, outside the page,
  * and before it was a step a scanner left by a link or a reload kept the session, the camera and a Place's map autosave
  * running, and the geo view and the on-phone splat solve, which need ARKit to themselves, refused to open until the app
- * was killed. The iOS plugin also ends its session itself when the web view loads another page (ScanARPlugin.swift,
- * removeAllListeners). The Android plugin does not do the same yet, so there, as in the web runtimes, this step is all that
- * ends the session.
+ * was killed. Both plugins also end their session themselves when the web view loads another page: Capacitor's reset of the
+ * bridge calls their removeAllListeners() (ScanARPlugin.swift, ScanARPlugin.java), so a page whose last step never runs
+ * still lets go of the camera. In the web runtimes this step is all that ends the session.
  *
  * A page the browser keeps in its back/forward cache is frozen after `pagehide` instead of unloaded, and can be shown again
  * (`pageshow` with `persisted`) with its scan torn down by this teardown and, in a shell, its plugin listeners gone with

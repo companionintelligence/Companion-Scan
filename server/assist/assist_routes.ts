@@ -22,6 +22,11 @@
  * src/main.ts). Each Place's stored address, and those recorded for this Place's scans, are cut wherever else they
  * stand. A scan is listed only while its sidecar or session still files it under this Place, and a capture session also
  * tied to another Place is not read.
+ *
+ * **What is being deleted.** A scan whose deletion has been asked for is gone to these reads from that moment, also while
+ * the deletion waits for a job to stop (C-01, server/scan_deletion.ts): it is not listed, its jobs and its sightings of
+ * Things go with it, and asking for it is a 404, as the `/scans` routes answer. A scan whose session's camera frames are
+ * being deleted is read without that session, as it will be once they are gone (`beingDeleted`).
  */
 import type { Hono, Context } from 'hono'
 import * as fs from 'node:fs/promises'
@@ -58,6 +63,11 @@ export interface AssistRouteDeps {
   isDerivedScanFile(name: string): boolean
   /** The Places registry as it lies, or null when there is none yet. It only reads, and throws when it cannot. */
   readPlaces(): Promise<Project[] | null>
+  /**
+   * What of a scan is being deleted (`whatOfScanIsBeingDeleted`, server/scan_job_guard.ts), asked with the session the
+   * scan's review would read: `scan`, `frames` (that session's), or null.
+   */
+  beingDeleted(scan: { filename: string; sessionId?: string | null }): 'scan' | 'frames' | null
 }
 
 type PlaceWorld = WorldProject & { projectId: string }
@@ -171,11 +181,19 @@ async function open(c: Context, deps: AssistRouteDeps): Promise<Opened | Respons
     const sidecar = await readFields(`${deps.scansDir}/${row.filename.replace(/\.glb$/, '')}.json`)
     const named = sidecar?.['sessionId']
     const sessionId = await sessionIdOf(deps, row.filename, sidecar, index)
+    const deleting = deps.beingDeleted({ filename: row.filename, sessionId })
+    if (deleting === 'scan') {
+      // Not listed, and so neither are its jobs nor its sightings of Things. What it recorded of an address is still cut
+      // wherever else it stands, as it was before the deletion was asked for.
+      addresses.push(sidecar?.['geoAddress'], ...poseAddresses(row.geoPose))
+      continue
+    }
     const owner = sessionId ? index.bySessionId.get(sessionId)?.['projectId'] : undefined
     // An id that is not a session id's shape is not followed at all.
     const sessionWithheld = (typeof named === 'string' && named !== '' && !SESSION_ID_RE.test(named)) ||
       (sessionId !== null && (elsewhere.has(sessionId) || (typeof owner === 'string' && owner !== '' && owner !== projectId)))
-    const meta = sessionWithheld ? sidecar ?? {} : await deps.readScanMeta(row.filename, index)
+    // A session whose frames are being deleted is not read either: the sidecar alone, as once the session has gone.
+    const meta = sessionWithheld || deleting === 'frames' ? sidecar ?? {} : await deps.readScanMeta(row.filename, index)
     if (scanProjectId(meta) !== projectId) continue
     addresses.push(meta['geoAddress'], ...poseAddresses(row.geoPose))
     scans.push({ row, meta, sessionWithheld })
@@ -392,6 +410,8 @@ export function registerAssistRoutes(app: Hono, deps: AssistRouteDeps): void {
     const safeJobs = redactForAssist(mine, secrets, opened.addresses)
     const review = await readCaptureReview(deps, scan.row.filename, async () => ({ jobs: safeJobs, complete: jobs.complete }), {
       withholdSession: scan.sessionWithheld,
+      // Asked of each session the review would read, as the review reads it.
+      sessionBeingDeleted: (sessionId) => deps.beingDeleted({ filename: scan.row.filename, sessionId }) !== null,
     })
     if (!review) return c.json({ error: 'Nothing on this server records that scan any more' }, 404)
     return c.json(redactForAssist({

@@ -94,7 +94,11 @@ class AutoResolution(unittest.TestCase):
         self.assertEqual(d.device, "mps")
         self.assertEqual(d.vendor, "Apple MPS")
         self.assertFalse(d.is_cuda)
-        self.assertTrue(d.fp16_ok, "MPS supports fp16; the old code gave it fp32")
+        # fp32 until fp16 is measured on a Mac: nobody has run the panoptic model in half precision on
+        # MPS, and the reason says so.
+        self.assertFalse(d.fp16_ok, "fp16 on MPS is unmeasured, so it must not be assumed")
+        self.assertIn("fp32 until fp16 is measured on Apple silicon", d.reason)
+        self.assertEqual(d.label, "mps (Apple MPS, fp32)")
 
     def test_mps_built_but_unavailable_is_not_selected(self):
         # An Apple wheel on an Intel Mac: is_built() True, is_available() False.
@@ -158,7 +162,10 @@ class ExplicitOverrides(unittest.TestCase):
         self.assertIn("downgraded to cpu", d.reason)
 
     def test_requested_mps_honoured_on_apple(self):
-        self.assertEqual(resolve_torch_device(fake_torch(**APPLE), "mps").device, "mps")
+        d = resolve_torch_device(fake_torch(**APPLE), "mps")
+        self.assertEqual(d.device, "mps")
+        self.assertFalse(d.fp16_ok, "asking for mps does not make fp16 measured there")
+        self.assertFalse(d.use_autocast_fp16())
 
     def test_impossible_device_is_passed_through_but_not_given_fp16(self):
         # torch keeps adding backends (xpu, hpu). Refusing them would remove an
@@ -176,7 +183,7 @@ class DtypeAndCudnnPolicy(unittest.TestCase):
         self.assertEqual(resolve_torch_device(t).dtype(t), "float16")
         self.assertEqual(resolve_torch_device(t, "cpu").dtype(t), "float32")
         m = fake_torch(**APPLE)
-        self.assertEqual(resolve_torch_device(m).dtype(m), "float16")
+        self.assertEqual(resolve_torch_device(m).dtype(m), "float32")
 
     def test_cudnn_workaround_is_cuda_only(self):
         self.assertTrue(resolve_torch_device(fake_torch(**NVIDIA)).wants_cudnn_workaround())
@@ -239,10 +246,11 @@ class AutocastPolicy(unittest.TestCase):
         self.assertTrue(resolve_torch_device(fake_torch(**ROCM)).use_autocast_fp16())
         self.assertTrue(resolve_torch_device(fake_torch(**NVIDIA), "cuda:1").use_autocast_fp16())
 
-    def test_mps_is_fp16_capable_but_never_autocast(self):
-        # lingbot runs fp32 on MPS until autocast there has actually been run.
+    def test_mps_is_fp32_and_never_autocast(self):
+        # Neither half-precision weights nor autocast have been run on MPS in this repo, so a Mac gets
+        # fp32 for both until someone measures them.
         d = resolve_torch_device(fake_torch(**APPLE))
-        self.assertTrue(d.fp16_ok)
+        self.assertFalse(d.fp16_ok)
         self.assertFalse(d.use_autocast_fp16())
 
     def test_cpu_and_xpu_never_autocast_in_fp16(self):

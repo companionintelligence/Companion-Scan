@@ -42,9 +42,25 @@ their own; each is pointed at a Scan server by its https address.
   `mock` (a deterministic colour-blob engine for tests). The on-device WebGPU path runs in the
   browser and needs no server ([README.md](../../README.md#inference)).
 - **Sign-in and origins.** "Sign in with Companion Account" (CI-Portal OIDC, `server/portal_auth.ts`)
-  is off unless `PORTAL_OIDC_ENABLED` is on. `server/origin.ts` admits `https://<TAILSCALE_HOSTNAME>`
+  is off unless `PORTAL_OIDC_ENABLED` is on. With it on and `SESSION_SECRET` unset, the key that
+  signs sessions is made on the first start and kept in the worlds folder (`server/session_secret.ts`),
+  so a restart signs no one out. Through Vite, or a proxy listed in `HUB_TRUSTED_PROXY_CIDRS`, the
+  address sign-in sends people back to, the client's address and the cookie's `Secure` flag come from
+  the proxy's `X-Forwarded-*` headers, which the server believes from no other peer
+  (`server/forwarded.ts`; `tests/unit/server/sign_in_vite_server.test.ts`,
+  `tests/unit/server/forwarded_server.test.ts`). `server/origin.ts` admits `https://<TAILSCALE_HOSTNAME>`
   on any port, `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and the apps' own origins, and admits
-  localhost and LAN pages only with `ALLOW_DEV_ORIGINS=1`.
+  localhost and LAN pages only with `ALLOW_DEV_ORIGINS=1`. Vite answers no CORS of its own: through
+  its proxy the server's answer stands (`tests/unit/node/wp-vite-cors.test.ts`).
+  `server/host_check.ts` answers only the host names the box is reached by (an IP address,
+  `localhost`, a one-label name,
+  `TAILSCALE_HOSTNAME`, the hosts of `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and
+  `FDANYONE_CALLBACK_BASE`, and on a Companion Hub the names the Hub sets, `APP_LOCAL_DOMAIN`,
+  `APP_DOMAIN` and `APP_BASE_HOST`, and the names and `.suffix` entries in
+  `HUB_GATEWAY_ALLOWED_HOSTS`, or on a Hub that writes no such list, `host.docker.internal` and
+  every name under `.ts.net` and the LAN suffixes) and refuses any other with `421`, against DNS
+  rebinding (`tests/unit/server/host_check_server.test.ts`;
+  [COMPANION_HUB.md](../operations/COMPANION_HUB.md#the-names-the-api-answers-to)).
 
 ## Status
 
@@ -61,8 +77,10 @@ someone ran it and read the output:
   [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#what-was-measured-and-where). Intel Macs
   and Windows are UNVERIFIED.
 - **Tools on the Mac**, probed the same day: ffmpeg, ffprobe, COLMAP 4.1.1 (Homebrew) and python3
-  were found, and no job ran through them. The COLMAP stages need COLMAP 3.13, not 4.x
-  ([PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#operating-systems)). Brush, the SplatKit
+  were found. Later that day the COLMAP stages, now passing the option names the installed COLMAP
+  lists, solved rendered rooms with that 4.1.1 (the `COLMAP_E2E=1` tests, 6 of 6, and 8 of 8 on
+  2026-12-03 with the colmap-poses job's own solve added;
+  [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#operating-systems)). Brush, the SplatKit
   solver and the other GPU tools were not installed. They are UNVERIFIED on a Mac, except Spirula
   and splat-detect, which are known not to work there (below).
 - **Tools on the Linux host**, probed on 2026-08-30. ffmpeg ingest and the COLMAP pose solve are
@@ -71,9 +89,9 @@ someone ran it and read the output:
   version-stamped only.
 - **Panoptic segmentation** is VERIFIED end to end on a different GPU, an RTX 3070, on 2026-11-12.
 - **Known not to work:** Brush or Spirula on a CPU-only host, Spirula on macOS, splat-detect on
-  macOS (its setup builds CUDA kernels), the COLMAP stages with COLMAP 4.x (which
-  `brew install colmap` installs), and 4D person capture on this fleet (it needs about 44 GiB on
-  one CUDA device, so it delegates off-box).
+  macOS (its setup builds CUDA kernels), the COLMAP stages with COLMAP 3.12 (Ubuntu's apt
+  package), and 4D person capture on this fleet (it needs about 44 GiB on one CUDA device, so it
+  delegates off-box).
 - **PhysAg3D interactive asset (opt-in, not run here).** The `thing-interactive-asset` job hands
   one keyframe to an operator-configured PhysAg3D controller. That controller uses its own agent
   service and a GPU host with at least 28 GiB free, and makes an articulated, simulated asset of a
@@ -98,12 +116,12 @@ someone ran it and read the output:
 | Job pump | `server/world/world_job_pump.ts`; legacy job shapes in `server/jobs.ts` |
 | Scan optimization | `server/pipeline.ts` |
 | Inference | `server/inference.ts`, `server/prompt.ts` |
-| Sign-in | `server/portal_auth.ts` |
+| Sign-in | `server/portal_auth.ts`; the kept session key in `server/session_secret.ts` |
 | Companion Memory push | `server/memory_push.ts` |
 | Whole-Place export | `server/world_export.ts` |
 | Splat, COLMAP, LingBot-Map, panoptic, person 4D | `server/splat/`, `server/colmap/`, `server/lingbot-map/`, `server/panoptic/`, `server/person4d/` |
 | Tool probe | `server/capabilities.ts` |
-| Deployment | `deploy/` (systemd units and env template), `Dockerfile` |
+| Deployment | `deploy/` (systemd units, launchd agents and env template), `Dockerfile` |
 | Settings | `.env.example` |
 
 ## Build
@@ -120,15 +138,28 @@ erasable TypeScript, and a type-only import must say `type`, which that check en
 - Development: `npm start` runs the API (`npm run server`) and Vite together. On a dev machine use
   `ALLOW_DEV_ORIGINS=1 npm start` for pages on `localhost` ([README.md](../../README.md#quick-setup)).
 - `npm run server` passes `--env-file-if-exists=.env`, so it reads a `.env` file when there is
-  one. The systemd unit and the Docker image do not.
+  one. The systemd unit, the launchd agent and the Docker image do not: the units and the agents read
+  `~/.config/cscan/env`. On a Mac the installer names the settings a `.env` has that the env file
+  lacks or sets otherwise, never their values (`tests/unit/node/wp-launchd-services.test.ts`).
 - A persistent Linux server: the systemd units, cert renewal and GPU inference in
-  [DEPLOY.md](../operations/DEPLOY.md).
+  [DEPLOY.md](../operations/DEPLOY.md). A Mac: the same services as LaunchAgents that start at
+  log-in, from the same installer ([DEPLOY.md](../operations/DEPLOY.md#macos-launchd)).
 - On a Companion Hub, the Hub supplies the Companion Memory, vision model and sign-in settings
   ([COMPANION_HUB.md](../operations/COMPANION_HUB.md)).
 - The settings the server reads, the first-run status rows and sign-in are in
   [README.md](../../README.md#first-run-setup-status-and-settings). Where each external tool is
   found, and how to install it, is in
   [README.md](../../README.md#reconstruction-toolchain-all-optional).
+- Stopping the server stops the Python workers it started, with what they started: each runs in a
+  process group of its own, which the server stops on SIGINT, SIGTERM, SIGHUP and exit. A server
+  killed outright leaves a record of each in `WORKER_GROUPS_DIR` (`.runtime/worker-groups/` by
+  default), and the next start stops any still running before it requeues their jobs, and logs
+  `[workers] stopped process group …` (`tests/unit/server/worker_groups_server.test.ts`). The
+  workers also stop as soon as the server that started them is gone: the repo's own (panoptic,
+  LingBot-Map, floor plan) by themselves, splat-detect's and SenseNova's under
+  `server/exit_with_parent.ts` (`tests/unit/server/process_groups.test.ts`,
+  `tests/unit/python/test_exit_with_parent.py`). Not covered: PhysAg3D's `execute.py`, the native
+  tools (COLMAP, Brush, Spirula; SplatKit stops itself) and Windows.
 
 Ask a running box what it has: `GET /health` reports the inference engine, and `GET /capabilities`
 (or `node server/capabilities.ts` from a shell) reports every external

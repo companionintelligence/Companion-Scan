@@ -9,6 +9,7 @@ import { locateTool, runnerToolLookup } from './exec_probe.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import { sampleEvenly } from './sample_even.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
+import { underExitWithParent } from './subprocess.ts'
 import * as fs from 'node:fs/promises'
 
 /** One hour: a recon3d pass over eight keyframes is minutes on a GPU. Untuned. */
@@ -104,9 +105,14 @@ export async function runSenseNovaVision(opts: SenseNovaVisionRunOptions): Promi
   const args = useWsl
     ? ['--cd', runtimePath(repoDir), 'bash', runtimePath(launcher), 'inference', opts.task, query, images.map(runtimePath).join(','), '--model_path', runtimePath(modelPath), '--output_dir', runtimePath(opts.outputDir)]
     : [launcher, 'inference', opts.task, query, images.join(','), '--model_path', modelPath, '--output_dir', opts.outputDir]
+  // The launcher runs Python under bash, and is not this repo's, so it cannot watch its stdin as the repo's workers do:
+  // it runs under server/exit_with_parent.ts, which watches it for them, in a process group of its own. A deadline kills
+  // that group whole, the server stops it when the server stops, and it stops itself when the server is gone
+  // (subprocess.ts). On Windows, through WSL or not, it runs as it is: there are no process groups there.
+  const launch = underExitWithParent('sensenova', bashBin, args)
   try {
-    const output = await runWithDeadline(bashBin, {
-      args,
+    const output = await runWithDeadline(launch.bin, {
+      ...launch.options,
       cwd: repoDir,
       env: { MODEL_PATH: runtimePath(modelPath) },
       stdout: 'piped',

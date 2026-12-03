@@ -1,4 +1,4 @@
-import { wsUrl } from '../shared/api-base.ts'
+import { signedWsUrl } from '../shared/url-token.ts'
 /**
  * RtcBroadcaster — phone-side WebRTC video broadcaster.
  *
@@ -45,6 +45,8 @@ export class RtcBroadcaster {
   private _flushHandle: ReturnType<typeof setInterval> | null = null
   private _reconnectDelay = RECONNECT_BASE_MS
   private _reconnectHandle: ReturnType<typeof setTimeout> | null = null
+  /** Counts the signal sockets asked for, so one whose URL was still being signed when a newer one was asked for is never opened. */
+  private _signalAsks = 0
 
   constructor(roomId: string) {
     this._roomId = roomId
@@ -97,7 +99,7 @@ export class RtcBroadcaster {
     }
 
     // Connect signaling WebSocket
-    this._connectSignal()
+    await this._connectSignal()
   }
 
   /**
@@ -105,8 +107,11 @@ export class RtcBroadcaster {
    * socket reconnects with exponential backoff for as long as the
    * broadcaster is running.
    */
-  private _connectSignal(): void {
-    const wsUrl = this._signalUrl()
+  private async _connectSignal(): Promise<void> {
+    const ask = ++this._signalAsks
+    const wsUrl = await this._signalUrl()
+    // Stopped, or asked again, while the URL was signed.
+    if (!this._running || ask !== this._signalAsks) return
     let ws: WebSocket
     try {
       ws = new WebSocket(wsUrl)
@@ -145,7 +150,7 @@ export class RtcBroadcaster {
       // Tear down the stale peer connection so the viewer's fresh
       // 'peer-ready' after reconnect triggers a clean re-offer.
       this._teardownPeer()
-      this._reconnectHandle = setTimeout(() => this._connectSignal(), this._reconnectDelay)
+      this._reconnectHandle = setTimeout(() => void this._connectSignal(), this._reconnectDelay)
       this._reconnectDelay = Math.min(this._reconnectDelay * 2, RECONNECT_MAX_MS)
     })
   }
@@ -297,8 +302,9 @@ export class RtcBroadcaster {
     }
   }
 
-  private _signalUrl(): string {
-    return wsUrl(`/rtc-signal?role=phone&room=${encodeURIComponent(this._roomId)}`)
+  /** The signal socket's URL. A socket sends no header, so in a shell it carries a URL token for it (src/shared/url-token.ts). */
+  private _signalUrl(): Promise<string> {
+    return signedWsUrl(`/rtc-signal?role=phone&room=${encodeURIComponent(this._roomId)}`)
   }
 
   private _status(state: BroadcasterStatus['state'], message: string): void {

@@ -87,6 +87,7 @@ function source(
   readable: string[],
   readPlaces: () => Promise<unknown[] | null> = async () => [{ projectId: 'p1', name: '12 Example Lane-Home', address: '12 Example Lane' }],
   keyExpiresAt?: (world: WorldProject) => string | null,
+  beingDeleted?: (scan: { filename: string; sessionId?: string | null }) => 'scan' | 'frames' | null,
 ) {
   return createFilePlaceSource({
     worldsDir,
@@ -94,6 +95,7 @@ function source(
     findWorld: async () => null,
     canRead: async (world) => readable.includes(world.shareSlug),
     ...(keyExpiresAt ? { keyExpiresAt } : {}),
+    ...(beingDeleted ? { beingDeleted } : {}),
     readPlaces: readPlaces as never,
     presentedTokens: ['viewer-0000aaaa-1111-2222-3333-444455556666'],
     sessionDir: async (id) => {
@@ -175,6 +177,36 @@ test('model links: the whole-Place export when there is one, and each scan GLB o
     ['scan-glb', '/worlds/home/scans/scan-home.glb', 4096],
   ])
   assertEquals(await src.modelLinks(office!), [], 'no export and no GLB on disk')
+})
+
+test('a scan whose deletion has been asked for is neither read nor named, nor is the export that may hold a copy of it (C-01)', async () => {
+  const src = source(['home'], undefined, undefined, (scan) => scan.filename === 'scan-home.glb' ? 'scan' : null)
+  const [home] = await src.places()
+  assertEquals(await src.scans(home!), [])
+  assertEquals(await src.palette(home!), null, 'nor are its frames')
+  assertEquals(await src.photo(home!, 'scan-home', 0), null)
+  assertEquals(await src.modelLinks(home!), [], 'the export route serves none until the deletion has run (main.ts)')
+})
+
+test('a scan whose session\'s frames are being deleted is described without them, and its model is still linked', async () => {
+  const src = source(['home'], undefined, undefined, (scan) => scan.sessionId === 'sess-scan-home' ? 'frames' : null)
+  const [home] = await src.places()
+  const [input] = await src.scans(home!)
+  assertEquals([input!.scan.filename, input!.cameraPath, input!.frameCount], ['scan-home.glb', [], 0])
+  assertEquals((input!.meta['detections'] as unknown[]).length, 1, 'what the scan itself says stays')
+  assertEquals(await src.palette(home!), null)
+  assertEquals(await src.photo(home!, undefined, 0), null)
+  assertEquals((await src.modelLinks(home!)).map((l) => l.format), ['world-glb', 'scan-glb'])
+})
+
+test('a deletion asked for after a request read a Place hides the frames from that request\'s later reads', async () => {
+  let asked = false
+  const src = source(['home'], undefined, undefined, (scan) => asked && scan.filename === 'scan-home.glb' ? 'frames' : null)
+  const [home] = await src.places()
+  assertEquals((await src.scans(home!))[0]!.frameCount, 2, 'read before the deletion was asked for')
+  asked = true
+  assertEquals(await src.palette(home!), null)
+  assertEquals(await src.photo(home!, 'scan-home', 0), null)
 })
 
 test("a Place's world answers only for the scans still filed under that Place", async () => {

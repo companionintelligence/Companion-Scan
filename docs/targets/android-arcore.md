@@ -19,6 +19,10 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   is missing. A native session that was supported and still fails to start hands the same canvas to
   8th Wall, then WebXR. `?ar=webxr` and `?ar=8thwall` keep their web runtimes
   (`src/ar/runtime-select.ts`).
+- **Person capture is off while ARCore runs the scan.** ARCore holds the camera, which the person
+  clip's own camera stream would need, so the action rail's person button is dimmed from the
+  moment the native runtime is chosen, and a tap says why. It comes back if the scan falls back to
+  8th Wall (`tests/unit/node/person_clip_camera.test.ts`; Checklist E row 16).
 - ARCore can still be checking when the app starts, so the page asks again: at most five times, a
   second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`).
 - ARCore is optional (the `com.google.ar.core` meta-data is `optional`), so the app installs on
@@ -112,7 +116,10 @@ are in [mobile/README.md](../../mobile/README.md#build) and [Releases](README.md
 2. Set the Scan server on the first-run screen's Server row (Add server, then
    `https://<host>:5173` for a dev box), unless the build named one.
 3. Tap Walk the room: the location prompt comes as the Place picker opens, not at launch. Pick or
-   create a Place, and confirm. The camera and motion prompts should follow.
+   create a Place, and confirm. The camera prompt should follow. No motion prompt comes: Android
+   needs no permission for device motion ([mobile/README.md](../../mobile/README.md), Android
+   permissions), and only WebKit asks for it (`src/ui/platform-advice.ts`;
+   `tests/unit/node/mobile_shell_config.test.ts`).
 
 The emulator is the quickest way to see the shell boot. It has no ARCore and no camera pose, so it
 shows that the shell starts, not that AR works
@@ -128,7 +135,8 @@ shows that the shell starts, not that AR works
 - [Checklist E](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app) in
   DEVICE_TESTING.md, rows 1 to 13: `capabilities()`, the status line, the native start and its
   console lines, a wall hit test, pause and resume, the origin anchor, depth, a refused camera,
-  the sign-in return, the 8th Wall build, and a device without ARCore.
+  the sign-in return, the 8th Wall build, and a device without ARCore. Row 15: leaving the scanner
+  page without End scan releases the camera.
 - The room-loop benchmark asks for an ARCore phone or tablet in the Android shell
   ([DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#devices)).
 - Without a device: `npm run test:native-ar`, `npm run test:android-lockfile`, and

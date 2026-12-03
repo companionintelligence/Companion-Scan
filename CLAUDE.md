@@ -1,4 +1,4 @@
-# CLAUDE.md — CI-Spatial (Companion Scan)
+# CLAUDE.md — Companion-Scan
 
 ## What this repo does
 

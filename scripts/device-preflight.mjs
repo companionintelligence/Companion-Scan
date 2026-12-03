@@ -17,8 +17,9 @@
  * then VITE_HOSTNAME, then the Tailscale CLI's own DNS name.
  *
  * Every check goes through the same path a phone takes: Tailscale host, the Vite
- * HTTPS origin, and the Vite proxy into the API server. The CORS answer Vite gives the two phone
- * shells' origins, and the built mobile bundle, are checked too.
+ * HTTPS origin, and the Vite proxy into the API server. The CORS answer the two phone shells'
+ * origins get there (the API server's: Vite answers none of its own), and the built mobile bundle,
+ * are checked too.
  *
  * So is the HTTPS certificate Vite serves (scripts/lib/tailscale-cert.mjs). On the box it is read from
  * the files vite.config.ts reads, through the same choice. From another machine, which the Tailscale CLI
@@ -195,9 +196,18 @@ async function main() {
     : 'missing; (cd mobile && mkdir -p ios/App/CapApp-SPM && npx cap sync ios)')
   const plistPath = path.join(ROOT, 'mobile', 'ios', 'App', 'App', 'Info.plist')
   const plist = fs.existsSync(plistPath) ? fs.readFileSync(plistPath, 'utf8') : ''
-  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMotionUsageDescription']) {
+  // What each purpose string is for. The camera's and the location's reasons are from the iOS SDK's headers. No prompt
+  // is known to show the motion one: Capacitor's web view grants the page motion itself, and no native code reads Core
+  // Motion (mobile/README.md, iOS purpose strings; tests/unit/node/mobile_shell_config.test.ts). The iOS 27.2 SDK adds
+  // CMMotionManager.authorizationStatus; whether WebKit's motion events then ask has not been seen on a device.
+  const purposeStrings = [
+    ['NSCameraUsageDescription', 'ARKit fails every AR session without it (ARError.h)'],
+    ['NSLocationWhenInUseUsageDescription', 'a location request does nothing without it (CLLocationManager.h)'],
+    ['NSMotionUsageDescription', "no prompt is known to show it (not yet seen on a device; the iOS 27.2 SDK adds CMMotionManager.authorizationStatus); native code that read Core Motion's activity, steps or altitude would need it"],
+  ]
+  for (const [key, without] of purposeStrings) {
     record(plist.includes(`<key>${key}</key>`) ? 'PASS' : 'FAIL', `iOS ${key}`,
-      plist.includes(`<key>${key}</key>`) ? 'in Info.plist' : 'missing from Info.plist (the app crashes on that permission prompt)')
+      plist.includes(`<key>${key}</key>`) ? 'in Info.plist' : `missing from Info.plist: ${without}`)
   }
   const swiftDir = path.join(ROOT, 'mobile', 'ios', 'App', 'App')
   if (fs.existsSync(swiftDir)) {

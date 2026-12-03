@@ -66,11 +66,38 @@ Two consequences to know:
 
 ## The lens
 
-A session whose keyframes report `fx` and `fy` (the iOS and Quest apps) starts COLMAP from them
-(`--ImageReader.camera_params`: the median focal length and principal point, in the frames' own pixels), through the
-same prior a joint solve gives each session (`colmap_sessions.ts`). A session that reports only a field of view (the web
-scanner) or nothing starts from COLMAP's own guess. The mapper refines the focal length either way
-(`colmap_poses.test.ts`, "a session that reports its lens starts COLMAP from it").
+COLMAP starts the session's one camera from the lens its keyframes report (`--ImageReader.camera_params`: the median
+focal length and principal point, in the frames' own pixels), through the same prior a joint solve gives each session
+(`colmap_sessions.ts`). The mapper refines the focal length either way, and the poses file records the lens COLMAP
+fitted. Tests in `tests/unit/server/colmap_poses.test.ts`:
+
+- A session whose keyframes report `fx` and `fy` (the iOS and Quest apps) starts from those. Where some frames report
+  only a field of view, the frames in pixels alone make the prior ("a session that reports its lens in pixels starts
+  COLMAP from it").
+- A session that reports only a field of view (the web scanner) starts from the focal length that field of view implies
+  at the height of the uploaded JPEG, with the principal point at the centre ("a session that reports only a field of
+  view starts COLMAP from it, as a joint solve does").
+- A session that reports no lens, only the AR runtimes' 60 degree placeholder, or a field of view outside 20 to 140
+  degrees starts from COLMAP's own guess, a focal length of 1.2 times the longer image side ("a placeholder field of
+  view, an implausible one or no lens leaves COLMAP its own starting guess").
+
+**Changed on 2026-12-03: a field of view counts.** Until then a web scanner session started from COLMAP's own guess
+too, and on Homebrew's COLMAP 4.1.1 that was not safe. On the rendered walk of
+`tests/unit/server/colmap_toy_sfm.test.ts`, 10 runs by hand from COLMAP's guess all registered 28 of 28 frames, were
+judged not degenerate and reported ok, and 6 of them were wrong: 4 fitted a focal length 4% to 23% off, and 2 fitted a
+right one but put the camera centres 17 to 19 cm from where they were. COLMAP's mapper is multithreaded and seeded at
+random, so each run settles differently. Started from the field of view, 15 runs of 15 were right: 5 as the test's
+"lens: a field of view only" case, whose limits are 1% and 6 cm, and 10 by hand on the same walk, where the focal
+length came out 0.1% off and the centres 1.85 cm from the recorded ones, which carry 1 cm of noise on each axis. The
+prior can be off for a web session under `?camerafit=cover`, whose field of view is the display's rather than the
+uploaded frame's (`src/ar/eighthwall.ts`); a joint solve takes the same risk, and the mapper refits the focal length.
+A web session solved before the change keeps its `colmap-work/` on a re-run over the same frames, and with it the
+starting camera COLMAP guessed, because COLMAP skips images already in its database (`colmap_poses.test.ts`, "a re-run
+over changed frames re-solves instead of replaying the last answer", holds the reuse). Delete that folder to solve the
+session again from its reported lens.
+
+A session whose records carry no lens (video and photo ingest write none) still starts from COLMAP's guess, which is
+the start that went wrong 6 times in 10 on that walk. No real capture has been measured either way.
 
 ## Running it
 
@@ -91,18 +118,23 @@ node scripts/scan-room.ts <session-id>
 
 ## Setup
 
-The server needs **COLMAP 3.13.x**: Ubuntu's apt package is 3.12, which lacks the `--FeatureExtraction.*` options the
-server passes, and 4.x drops `--SiftExtraction.max_image_size`. Build 3.13.0 from its tag, or install it from
-conda-forge ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md)).
+The server needs **COLMAP 3.13 or 4.x**: Ubuntu's apt package is 3.12, which lacks the `--FeatureExtraction.*` options
+the server passes. 4.x names the longest-edge option and the SIFT matcher type differently from 3.13, and the server
+passes the names the installed binary lists in its own `-h`
+([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md#option-names-313-and-4x)). Build 3.13.0 from its tag, install it from
+conda-forge ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md)), or on a Mac `brew install colmap` (4.1.1, run on
+2026-12-02).
 
 A missing binary is reported as a **skip** with a remediation, never a
 failure — the server keeps running and the UI explains what to install.
+A COLMAP that lacks an option the stage passes is a skip too, naming the
+option, before any step runs (`tests/unit/server/splat_train_colmap_args.test.ts`).
 
 | Env | Default | Purpose |
 |---|---|---|
 | `COLMAP_BIN` | `colmap` (PATH, then `~/.local/micromamba/envs/colmap/bin/colmap`) | Binary location. The fallback is the sudo-less install in [`splat-train.md`](splat-train.md) § Setup, which is not on PATH unless the env is activated. |
 | `COLMAP_FEATURE_TYPE` | `SIFT` | `FeatureExtractorType` is a strict enum. On the conda-forge COLMAP 3.13.0 our setup installs, `SIFT` is the only accepted value — `ALIKED`, `ALIKED_N16ROT` and `ALIKED_N32` are all rejected with `Unknown string value … for enum: FeatureExtractorType` (exit 1). Check your own build before overriding. |
-| `COLMAP_MATCHER_TYPE` | `SIFT` | Same enum story: `SIFT_BRUTEFORCE` (the previous default) aborts on 3.13.0. Brute force is what SIFT matching does by default anyway. |
+| `COLMAP_MATCHER_TYPE` | `SIFT` | Same enum story: 3.13.0 takes only `SIFT`, and 4.x only `SIFT_BRUTEFORCE` for the same matcher. Either name is passed as the installed COLMAP spells it; any other value is passed as written (`tests/unit/server/colmap_options.test.ts`). Brute force is what SIFT matching does by default anyway. |
 | `COLMAP_MAX_IMAGE_SIZE` | `1600` | Longest edge fed to feature extraction |
 | `SPLAT_TRAIN_AUTO_POSES` | `1` | `0` disables auto-chaining from `splat-train` |
 

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "call": "GET /authenticate/status",
+  "about": "Whether sign-in is on. Open, and there with sign-in off too, so a client can ask before it signs in.",
+  "request": { "body": "none", "signIn": "never" },
+  "reply": {
+    "status": [200],
+    "fields": { "enabled": "boolean" },
+    "example": { "enabled": true }
+  }
+}

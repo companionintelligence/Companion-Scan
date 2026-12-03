@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Companion Scan: the web app phones open, built and served by `vite preview` on VITE_PORT (5173 by default), which
+  forwards the API routes to the server. The Linux twin is deploy/systemd/cscan-web.service. Installed by
+  scripts/install-services.sh, which fills in the paths as for cscan-server. scripts/launchd-service.sh reads the env
+  file, stops if no HTTPS certificate is fit to serve, builds the app unless CSCAN_SKIP_BUILD=1, and starts
+  `npm run preview`.
+
+  Started at log-in, and again 30 s after it stops with an error: a start refused for want of a certificate costs a
+  second, and one goes through once the cscan-cert agent has renewed the pair. A running one serves a renewed pair
+  without a restart.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.companionintelligence.cscan-web</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__REPO__/scripts/launchd-service.sh</string>
+    <string>web</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CSCAN_ENV_FILE</key>
+    <string>__ENV_FILE__</string>
+    <key>CSCAN_NODE</key>
+    <string>__NODE__</string>
+    <key>CSCAN_NPM</key>
+    <string>__NPM__</string>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>__LOGS__/web.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOGS__/web.log</string>
+</dict>
+</plist>

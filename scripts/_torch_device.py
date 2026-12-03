@@ -89,10 +89,11 @@ class TorchDevice:
         """The dtype to load weights and inputs in.
 
         fp16 roughly halves both the weights and the peak activation, which is
-        what keeps Swin-L inside a 12 GB card, and it is supported on CUDA (the
-        measured path: 0.7 s/frame for Mask2Former on a 4080) and on MPS. CPU
-        stays fp32 — fp16 on CPU is slower, not faster, and can produce NaNs
-        where fp32 does not.
+        what keeps Swin-L inside a 12 GB card, and it is the measured path on
+        CUDA (0.7 s/frame for Mask2Former on a 4080). CPU stays fp32 — fp16 on
+        CPU is slower, not faster, and can produce NaNs where fp32 does not.
+        MPS and XPU stay fp32 too until fp16 is measured there (`_mps_result`,
+        `_xpu_result`).
         """
         return torch.float16 if self.fp16_ok else torch.float32
 
@@ -115,9 +116,9 @@ class TorchDevice:
     def use_autocast_fp16(self) -> bool:
         """Whether to wrap a forward pass in `torch.autocast(..., float16)`.
 
-        Only CUDA (NVIDIA and ROCm) and XPU are wired. MPS reports `fp16_ok`, so
-        its weights may be half precision, but autocast on MPS has never been run
-        in this repo; the lingbot worker runs fp32 there rather than guess.
+        Only CUDA (NVIDIA and ROCm) and XPU are wired, and XPU reports fp32 for
+        now, so in practice CUDA. MPS reports fp32 (`_mps_result`), and autocast
+        on MPS has never been run in this repo.
         """
         return self.fp16_ok and self.device.split(":")[0] in (CUDA, XPU)
 
@@ -180,6 +181,23 @@ def _cpu_result(requested: str, reason: str) -> TorchDevice:
     )
 
 
+def _mps_result(requested: str, reason: str) -> TorchDevice:
+    return TorchDevice(
+        device=MPS,
+        vendor=VENDOR_APPLE,
+        # fp32 until someone measures fp16 on Apple silicon, as on Intel. The
+        # panoptic worker loads Mask2Former in this dtype, and nobody has run it
+        # in half precision on a Mac: an MPS op without a float16 kernel, or one
+        # that falls back to the CPU (PYTORCH_ENABLE_MPS_FALLBACK), is a failure
+        # or a NaN found in production rather than in a benchmark.
+        fp16_ok=False,
+        is_cuda=False,
+        is_rocm=False,
+        requested=requested,
+        reason=f"{reason}; fp32 until fp16 is measured on Apple silicon",
+    )
+
+
 def _xpu_available(torch: Any) -> bool:
     # Intel GPUs need Intel's torch build (`torch.xpu`). A CUDA, ROCm, MPS or
     # CPU wheel has no such attribute at all, which is an answer, not an error.
@@ -238,15 +256,7 @@ def resolve_torch_device(torch: Any, requested: str | None = None) -> TorchDevic
 
     if req == MPS:
         if _mps_available(torch):
-            return TorchDevice(
-                device=MPS,
-                vendor=VENDOR_APPLE,
-                fp16_ok=True,
-                is_cuda=False,
-                is_rocm=False,
-                requested=req,
-                reason="requested explicitly",
-            )
+            return _mps_result(req, "requested explicitly")
         return _cpu_result(
             req,
             "requested mps, but torch.backends.mps is not available and built — downgraded to cpu",
@@ -282,15 +292,7 @@ def resolve_torch_device(torch: Any, requested: str | None = None) -> TorchDevic
             "auto: torch.cuda.is_available()" + (" with torch.version.hip set" if rocm else ""),
         )
     if _mps_available(torch):
-        return TorchDevice(
-            device=MPS,
-            vendor=VENDOR_APPLE,
-            fp16_ok=True,
-            is_cuda=False,
-            is_rocm=False,
-            requested=req,
-            reason="auto: torch.backends.mps is available and built",
-        )
+        return _mps_result(req, "auto: torch.backends.mps is available and built")
     if _xpu_available(torch):
         return _xpu_result(XPU, req, "auto: torch.xpu.is_available()")
     return _cpu_result(req, "auto: no CUDA/ROCm/MPS/XPU backend available")

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "call": "POST /sessions/:id/keyframes",
+  "about": "One keyframe: the JPEG, its record (keyframe-meta.json), and on a device that measures depth a 16-bit PNG that meta.depth describes. Indices run from 0 to maxKeyframesPerSession - 1 (limits.json). A retry of an index replaces its frame. The whole body is at most keyframeMaxBytes.",
+  "request": {
+    "body": "form",
+    "signIn": "guarded",
+    "parts": {
+      "image": { "kind": "file", "required": true, "contentType": "image/jpeg", "fileName": "kf-{index}.jpg" },
+      "meta": { "kind": "json", "required": true, "shape": "keyframe-meta.json" },
+      "depth": { "kind": "file", "required": false, "contentType": "image/png", "fileName": "kf-{index}.depth.png" }
+    }
+  },
+  "reply": {
+    "status": [200],
+    "fields": {
+      "ok": "boolean",
+      "index": "integer",
+      "depth": "string?",
+      "depthDropped": "string?"
+    },
+    "example": { "ok": true, "index": 0 }
+  }
+}

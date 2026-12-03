@@ -4,7 +4,8 @@
  * ## The rules table
  *
  * `WORLD_JOB_RULES` is a `Record` over `WorldJobType`, so a new type does not compile until it says whether it reads a
- * scan and who queues it (ADR 0003: one job system; ADR 0001: one place that says this, not three lists in main.ts).
+ * scan or a session's frames and who queues it (ADR 0003: one job system; ADR 0001: one place that says this, not three
+ * lists in main.ts).
  *
  *   - `needsScan`: the job reads one scan. Queued without a `scanId` that names one, it fails at once with
  *     "<type> requires a selected scan.", never with a TypeError from deep in a runner (F-24).
@@ -15,12 +16,19 @@
  *       `chain`         another job's success queues it
  *       `timer`         the keyframe retention timer
  *       `process-scan`  the legacy POST /process-scan bridge (a placeholder per action)
+ *       `delete-route`  DELETE /scans/:filename or DELETE /sessions/:id, when a job working on what it deletes has not
+ *                       stopped yet: the deletion is finished by a job that runs as soon as that one has ended
  *     A type whose only starter is `jobs-api` is **request-only**: nothing in the server queues it on its own (F-28).
  *     That is deliberate for the ones that send data off the box or run for hours (thing-interactive-asset,
  *     memory-push, person-4d-reconstruct), and for the rest it is what the editor or a script must do.
  *   - `dedupe`: what makes two waiting jobs the same job. `target` is the scan or the file (ADR 0003 "Dedupe");
  *     `world` is one per world, for the jobs that work on the whole world whatever scan the editor had selected
  *     (FN-148).
+ *   - `readsSession`: the job reads the camera frames of a capture session: the one its scan's row names, or the one its
+ *     payload names (keyframes, clips, the frames a reconstruction or a photo registration works from). Deleting those
+ *     frames (DELETE /sessions/:id, a withdrawal) cancels such a job while it waits, asks it to stop while it runs, and
+ *     keeps it from starting (server/scan_job_guard.ts). A job that reads only the scan's files beside it (splat-finish,
+ *     memory-push, the optimizer), a whole-world job, and the keyframe purge, which removes frames itself, go on.
  *
  * ## A request
  *
@@ -35,52 +43,57 @@
 import type { WorldJob, WorldJobType } from '../../src/world/types.ts'
 import { worldJobTarget } from './world_job_pump.ts'
 
-export type JobStarter = 'jobs-api' | 'upload' | 'scan-route' | 'chain' | 'timer' | 'process-scan'
+export type JobStarter = 'jobs-api' | 'upload' | 'scan-route' | 'chain' | 'timer' | 'process-scan' | 'delete-route'
 
 export interface JobRule {
   needsScan: boolean
   startedBy: readonly JobStarter[]
   dedupe: 'target' | 'world'
+  readsSession: boolean
 }
 
 export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   // The six placeholders (src/shared/placeholder-jobs.ts): they compute nothing and report "No-op:".
-  'ingest': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'target' },
-  'extract-layers': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target' },
-  'align-scan': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target' },
-  'merge-points': { needsScan: false, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target' },
-  'semantic-pass': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target' },
-  'depth-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
+  'ingest': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
+  'extract-layers': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
+  'align-scan': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
+  'merge-points': { needsScan: false, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
+  'semantic-pass': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
+  'depth-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // Whole-world jobs: the editor sends its selected scan with them, which says nothing about what they work on.
-  'thing-correspondence': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world' },
-  'export-world': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world' },
+  'thing-correspondence': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world', readsSession: false },
+  'export-world': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world', readsSession: false },
   // Reconstruction. An ingest queues the first stage; each stage's success queues the next where there is one.
-  'lingbot-map-reconstruct': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target' },
-  'colmap-poses': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target' },
+  'lingbot-map-reconstruct': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
+  'colmap-poses': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
   // Request-only: refined poses are used only by a trainer that is asked for them, so nothing queues it unasked.
-  'pose-refine': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
-  'splat-train': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
-  'splat-align': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
-  'splat-detect': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
-  'splat-finish': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
-  'sensenova-vision': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
-  'panoptic-scan': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
+  'pose-refine': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'splat-train': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'splat-align': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: true },
+  'splat-detect': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'splat-finish': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: false },
+  'sensenova-vision': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'panoptic-scan': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // After a panoptic-scan that found objects, and after a splat-align when segments are on disk.
-  'panoptic-lift': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target' },
+  'panoptic-lift': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: true },
   // After a lingbot-map-reconstruct that succeeded, on an upload whose sidecar has floor or wall planes (FLOORPLAN_AUTO=0
   // turns both off), and the editor's Generate button.
-  'floor-plan': { needsScan: true, startedBy: ['jobs-api', 'chain', 'upload'], dedupe: 'target' },
+  'floor-plan': { needsScan: true, startedBy: ['jobs-api', 'chain', 'upload'], dedupe: 'target', readsSession: true },
   // Delegates to the off-box 4d-capture service (ADR 0006). Request-only: a take is complete when a person says so.
-  'person-4d-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
+  'person-4d-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // Sends a keyframe to the PhysAg3D agent service. Request-only, and needs a credential on an open install.
-  'thing-interactive-asset': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
+  'thing-interactive-asset': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // Sends the scan to Companion Memory. Request-only, and needs a credential on an open install.
-  'memory-push': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target' },
-  'place-register': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target' },
+  'memory-push': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
+  'place-register': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
   // The whole server's camera frames, queued in the default world. A real one needs a credential on an open install.
-  'keyframe-purge': { needsScan: false, startedBy: ['jobs-api', 'timer'], dedupe: 'world' },
+  'keyframe-purge': { needsScan: false, startedBy: ['jobs-api', 'timer'], dedupe: 'world', readsSession: false },
   // Not requestable through the jobs API: an upload queues it, and POST /scans/:filename/optimize queues it again.
-  'optimize-scan': { needsScan: false, startedBy: ['upload', 'scan-route'], dedupe: 'target' },
+  'optimize-scan': { needsScan: false, startedBy: ['upload', 'scan-route'], dedupe: 'target', readsSession: false },
+  // A withdrawal that had to wait for a job (server/scan_deletion.ts, server/session_deletion.ts). Queued in the default
+  // world by the route alone: one per scan file, and one per session.
+  'scan-delete': { needsScan: false, startedBy: ['delete-route'], dedupe: 'target', readsSession: false },
+  'session-delete': { needsScan: false, startedBy: ['delete-route'], dedupe: 'target', readsSession: false },
 }
 
 const ALL_JOB_TYPES = Object.keys(WORLD_JOB_RULES) as WorldJobType[]
@@ -101,6 +114,11 @@ export function jobNeedsScan(type: WorldJobType): boolean {
   return WORLD_JOB_RULES[type]?.needsScan ?? false
 }
 
+/** Whether a job of this type reads a capture session's camera frames. A type the table does not know reads none. */
+export function jobReadsSession(type: string): boolean {
+  return WORLD_JOB_RULES[type as WorldJobType]?.readsSession ?? false
+}
+
 /**
  * The key two waiting jobs share when they are the same job, or undefined when a job has nothing to be the same as
  * (ADR 0003: a job with no target is never deduped). A whole-world type is one per world; a keyframe purge is one per
@@ -108,6 +126,11 @@ export function jobNeedsScan(type: WorldJobType): boolean {
  * A `splat-train` that asks for refined poses is likewise not the one that does not.
  */
 export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>): string | undefined {
+  // A session's deletion names its session, which is neither a scan nor a file.
+  if (job.type === 'session-delete') {
+    const sessionId = job.payload?.['sessionId']
+    return typeof sessionId === 'string' && sessionId !== '' ? `session:${sessionId}` : undefined
+  }
   const rule = WORLD_JOB_RULES[job.type]
   if (!rule || rule.dedupe === 'target') {
     // The scan, or the file for a job with no scan (worldJobTarget, ADR 0003 "Dedupe").

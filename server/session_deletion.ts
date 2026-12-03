@@ -50,7 +50,16 @@
  * findable. A file that appears while the removal runs (a reconstruction job writing beside the frames) is taken with the
  * directory, not left in a folder nothing points to. A repeated delete finds nothing to do and succeeds.
  */
+import { within } from './run_with_deadline.ts'
 import { loadSessionIndex, type SessionIndex } from './scan_index.ts'
+import {
+  holdDeletion,
+  markSessionsBeingDeleted,
+  releaseDeletion,
+  type RunningScanJob,
+  sessionDeletionKey,
+  stopWaitMs,
+} from './scan_job_guard.ts'
 import { SESSION_ID_RE, sessionDirPath } from './session_id.ts'
 import { PART_SUFFIX } from './world/scan_store.ts'
 import { queueKeyframeWrite } from './wp-a-keyframes.ts'
@@ -368,6 +377,16 @@ export interface ScanSessionDeletion {
   report: SessionDeletionReport
 }
 
+/** Which sessions deleting the scan `filename` takes and which it keeps, read from its sidecar and every session's record. */
+async function planForScan(opts: { scansDir: string; sessionsDir: string; filename: string }): Promise<ScanSessionPlan> {
+  const { scansDir, sessionsDir, filename } = opts
+  const index = await loadSessionIndex(sessionsDir)
+  const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
+  const own = sessionIdsLinkedToScan(index, filename, meta)
+  const links = own.length > 0 ? await collectScanSessionLinks(scansDir, index) : new Map<string, string[]>()
+  return planScanSessionDeletion(own, links, filename)
+}
+
 /**
  * Removes the sessions that only the scan `filename` names. Reads the scan's sidecar itself (missing or
  * unreadable counts as empty, so a scan whose sidecar is already gone still finds the sessions that name it).
@@ -378,13 +397,13 @@ export async function deleteScanSessions(opts: {
   filename: string
   removeCopies?: RemoveSessionCopies
 }): Promise<ScanSessionDeletion> {
-  const { scansDir, sessionsDir, filename } = opts
-  const index = await loadSessionIndex(sessionsDir)
-  const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
-  const own = sessionIdsLinkedToScan(index, filename, meta)
-  const links = own.length > 0 ? await collectScanSessionLinks(scansDir, index) : new Map<string, string[]>()
-  const plan = planScanSessionDeletion(own, links, filename)
-  return { plan, report: await deleteSessionDirectories(sessionsDir, plan.delete, { removeCopies: opts.removeCopies }) }
+  const plan = await planForScan(opts)
+  return { plan, report: await deleteSessionDirectories(opts.sessionsDir, plan.delete, { removeCopies: opts.removeCopies }) }
+}
+
+/** The sessions deleting the scan `filename` would take now: the ones no other scan names. Removes nothing. */
+export async function scanSessionsToDelete(opts: { scansDir: string; sessionsDir: string; filename: string }): Promise<string[]> {
+  return (await planForScan(opts)).delete
 }
 
 /** The part of a deletion a client is told: counts, and the ids it can act on. No paths. */
@@ -423,10 +442,45 @@ export async function deleteAllSessions(
   return await deleteSessionDirectories(sessionsDir, ids, opts)
 }
 
+/** Whether a session's record says it is the source of a scan made from an upload: its frames are that scan's data. */
+function isUploadSource(record: Record<string, unknown>): boolean {
+  return (typeof record['source'] === 'string' && record['source'] !== '') ||
+    (typeof record['captureKind'] === 'string' && record['captureKind'] !== '')
+}
+
 /** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
 export interface SessionDeleteReply {
-  status: 200 | 400 | 404 | 409 | 500
+  status: 200 | 202 | 400 | 404 | 409 | 500
   body: Record<string, unknown>
+}
+
+/**
+ * What deleting one session's frames needs from the jobs, as deleting a scan does (server/scan_deletion.ts): main.ts
+ * implements it over the worlds and the pump.
+ */
+export interface SessionDeletionJobs {
+  /** Fails the jobs waiting to read the session's frames, in every world, and says which are running on them. */
+  claimJobs(sessionId: string): Promise<RunningScanJob[]>
+  /** Asks the jobs `jobIds` to stop, and resolves when every one has ended. A job that is not running has ended. */
+  stopJobs(jobIds: readonly string[]): Promise<void>
+  /** Records a `session-delete` job for the session, to run as soon as the jobs `after` have ended, before any other. */
+  finishLater(sessionId: string, after: readonly string[]): Promise<void>
+  /** How long to wait for the running jobs to end before the deletion is kept for later. As for a scan when left out. */
+  stopWaitMs?: number
+}
+
+/**
+ * Holds the mark of a session whose deletion is kept for later, until `releaseSessionDeletion`: no job that would read its
+ * frames starts, nothing more is added to it, and nothing of it is listed or served (main.ts). The route calls it when it
+ * answers 202, and main.ts at boot for each `session-delete` job a restart found.
+ */
+export function holdSessionDeletion(sessionId: string): void {
+  holdDeletion(sessionDeletionKey(sessionId), markSessionsBeingDeleted([sessionId]))
+}
+
+/** Lifts what `holdSessionDeletion` held, once the deletion has run, whatever it came to. */
+export function releaseSessionDeletion(sessionId: string): void {
+  releaseDeletion(sessionDeletionKey(sessionId))
 }
 
 /**
@@ -438,31 +492,217 @@ export interface SessionDeleteReply {
  * With `removeCopies`, the copies of its frames in PhysAg3D case folders go first. While a run is using them the
  * session is kept and the answer is a 500 that says so: a phone keeps a session it got a 500 for and asks again,
  * and drops one it got a 409 for (src/capture/keyframe-consent.ts), so a 409 here would lose the request.
+ *
+ * With `jobs`, a job reading the frames does not keep them (C-01), as for a scan: the jobs waiting to read them fail, the
+ * ones running are asked to stop and waited for a short while, and when one has not ended the deletion is kept as a
+ * `session-delete` job that runs as soon as it has. The answer is then a 202 that says so; asked again, 202 while it waits
+ * and 404 once the frames are gone. Without `jobs` (a caller that has no job system) the frames are removed at once.
  */
 export async function deleteStreamedSession(
   sessionsDir: string,
   id: string,
-  opts: { removeCopies?: RemoveSessionCopies } = {},
+  opts: { removeCopies?: RemoveSessionCopies; jobs?: SessionDeletionJobs } = {},
 ): Promise<SessionDeleteReply> {
   const dir = sessionDirPath(sessionsDir, id)
   if (!dir) return { status: 400, body: { error: 'Invalid session id' } }
-  const record = await readSidecar(`${dir}/session.json`)
-  const isSource = (typeof record['source'] === 'string' && record['source'] !== '') ||
-    (typeof record['captureKind'] === 'string' && record['captureKind'] !== '')
-  if (isSource) {
+  if (isUploadSource(await readSidecar(`${dir}/session.json`))) {
     return {
       status: 409,
       body: { error: 'This session is the source of a scan. Delete the scan to remove it.', sessionId: id },
     }
   }
-  const report = await deleteSessionDirectories(sessionsDir, [id], opts)
-  if (report.failed.length > 0) {
-    const reason = report.failed[0]!.reason
-    const error = reason === 'SessionFramesInUseError'
-      ? 'A job is making an interactive asset from this session\'s frames, so they were kept. Try again when it has finished.'
-      : 'Could not remove this session'
-    return { status: 500, body: { error, sessionId: id, reason } }
+  // The mark goes up before the jobs are looked at, so one that would start now on these frames sees it (scan_job_guard.ts).
+  const lift = markSessionsBeingDeleted([id])
+  try {
+    // A session that is not there has no frames to protect: it is a 404 below, and no job is stopped for it.
+    const present = await fs.lstat(dir).then(() => true, () => false)
+    if (opts.jobs && present) {
+      const asked = await opts.jobs.claimJobs(id)
+      if (asked.length > 0) {
+        const ended = await within(opts.jobs.stopJobs(asked.map((job) => job.jobId)).then(() => true), opts.jobs.stopWaitMs ?? stopWaitMs(), false)
+        const still = await opts.jobs.claimJobs(id)
+        if (!ended || still.length > 0) {
+          const running = [...new Map([...asked, ...still].map((job) => [job.jobId, job])).values()]
+          holdSessionDeletion(id)
+          try {
+            await opts.jobs.finishLater(id, running.map((job) => job.jobId))
+          } catch (error) {
+            // Nothing will run to lift the mark, so it is lifted here, and the 500 says the frames were not deleted.
+            releaseSessionDeletion(id)
+            throw error
+          }
+          return {
+            status: 202,
+            body: {
+              ok: true,
+              pending: true,
+              sessionId: id,
+              message: 'A job was still reading these camera frames. It has been asked to stop, and the frames will be ' +
+                'deleted as soon as it has ended. Until then they are not served, and no more are taken. Ask again to see ' +
+                'when they are gone: the answer is then 404.',
+              running,
+            },
+          }
+        }
+      }
+    }
+    const report = await deleteSessionDirectories(sessionsDir, [id], opts)
+    if (report.failed.length > 0) {
+      const reason = report.failed[0]!.reason
+      const error = reason === 'SessionFramesInUseError'
+        ? 'A job is making an interactive asset from this session\'s frames, so they were kept. Try again when it has finished.'
+        : 'Could not remove this session'
+      return { status: 500, body: { error, sessionId: id, reason } }
+    }
+    if (report.deleted.length === 0) return { status: 404, body: { error: 'Session not found' } }
+    return { status: 200, body: { ok: true, sessionId: id, bytes: report.bytes } }
+  } catch (error) {
+    // The jobs could not be looked at or the deletion kept: nothing of the session was removed.
+    console.error(`[session delete] stopped on an error (${errorKind(error)})`)
+    return { status: 500, body: { error: 'Could not remove this session', sessionId: id, reason: errorKind(error) } }
+  } finally {
+    lift()
   }
-  if (report.deleted.length === 0) return { status: 404, body: { error: 'Session not found' } }
-  return { status: 200, body: { ok: true, sessionId: id, bytes: report.bytes } }
+}
+
+/** The scans made from one session, and whether one more may be on its way (`scansMadeFromSession`). */
+export interface ScansFromSession {
+  filenames: string[]
+  /**
+   * A scan that may be one of them is being written now: a `.part` written to within `PART_WRITE_QUIET_MS` whose sidecar
+   * names the session, or that has no sidecar yet and so may. It is listed once it is published, so a caller asks again.
+   */
+  arriving: boolean
+}
+
+/**
+ * How long after its last write a scan's `.part` counts as one still being written. Its bytes are written in one go and its
+ * sidecar and the rename follow at once (server/world/scan_store.ts), so one that has not changed for this long was cut off
+ * by a crash and will never be published. Adopted, not measured (ADR 0005 rule 5): a minute is far longer than writing the
+ * largest scan the server takes.
+ */
+export const PART_WRITE_QUIET_MS = 60 * 1000
+
+/**
+ * The scans made from the session `sessionId`, for `DELETE /sessions/:id?withScans=1`: each scan in `scansDir` whose sidecar
+ * names the session, and the scan the session's record says was made from it (`glbFilename`). Not a scan the session follows
+ * (`followsGlbFilename`): that one was made from other frames. None for an id that is not a session id, nor for a session
+ * that is the source of a scan made from an upload: that deletion is refused, and the scan is deleted by its own name.
+ */
+export async function scansMadeFromSession(
+  scansDir: string,
+  sessionsDir: string,
+  sessionId: string,
+  now: number = Date.now(),
+): Promise<ScansFromSession> {
+  const found: ScansFromSession = { filenames: [], arriving: false }
+  const dir = sessionDirPath(sessionsDir, sessionId)
+  if (!dir) return found
+  const record = await readSidecar(`${dir}/session.json`)
+  if (isUploadSource(record)) return found
+  const names = new Set<string>()
+  const made = record['glbFilename']
+  if (typeof made === 'string' && isPlainGlbName(made)) names.add(made)
+  const entries: Array<{ name: string; isFile: boolean }> = []
+  try {
+    for (const entry of await fs.readdir(scansDir, { withFileTypes: true })) entries.push({ name: entry.name, isFile: entry.isFile() })
+  } catch (error) {
+    if (!isNotFound(error)) throw error
+  }
+  const files = new Set(entries.filter((entry) => entry.isFile).map((entry) => entry.name))
+  const published = [...files].filter((name) => name.endsWith('.glb') && !DERIVED_GLB.test(name))
+  // A `.part` beside its `.glb` is one whose claim lost to an upload that had just finished (scan_store.ts): not a scan.
+  const parts = [...files].filter((name) => name.endsWith(`.glb${PART_SUFFIX}`) && !files.has(name.slice(0, -PART_SUFFIX.length)))
+  await mapBounded(published, async (filename) => {
+    const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
+    if (meta['sessionId'] === sessionId) names.add(filename)
+  })
+  const arriving = await mapBounded(parts, async (part) => {
+    const info = await fs.stat(`${scansDir}/${part}`).catch(() => null)
+    if (!info || now - info.mtime.getTime() > PART_WRITE_QUIET_MS) return false
+    let meta: unknown = null
+    try {
+      meta = JSON.parse(await fs.readFile(`${scansDir}/${part.slice(0, -`.glb${PART_SUFFIX}`.length)}.json`, 'utf8'))
+    } catch {
+      return true // no sidecar yet: it may be this session's
+    }
+    return !!meta && typeof meta === 'object' && (meta as Record<string, unknown>)['sessionId'] === sessionId
+  })
+  found.filenames = [...names].sort()
+  found.arriving = arriving.some(Boolean)
+  return found
+}
+
+/** Whether `name` is a plain scan file name: a `.glb` with no separators, not hidden, not one of the derived files. */
+function isPlainGlbName(name: string): boolean {
+  return name.endsWith('.glb') && !name.startsWith('.') && !/[\\/\u0000-\u001f\u007f]/.test(name) && !DERIVED_GLB.test(name)
+}
+
+/** One scan's deletion, as `deleteScan` (server/scan_deletion.ts) answers it. */
+export interface ScanDeletionOutcome {
+  status: number
+  body: Record<string, unknown>
+}
+
+/**
+ * What `DELETE /sessions/:id?withScans=1` needs: the session's own deletion (`deleteStreamedSession`, with the route's jobs)
+ * and one scan's (`deleteScan`, server/scan_deletion.ts, which this module cannot import: it imports this one).
+ */
+export interface SessionWithScansDeps {
+  scansDir: string
+  sessionsDir: string
+  deleteSession(): Promise<SessionDeleteReply>
+  deleteScan(filename: string): Promise<ScanDeletionOutcome>
+}
+
+/**
+ * `DELETE /sessions/:id?withScans=1`: the session's camera frames and every scan made from them (`scansMadeFromSession`),
+ * each deleted as its own route deletes it. A phone that withdraws its consent asks for this, so that a scan it uploaded and
+ * never learnt the name of (the reply was lost) goes too. The deletions run together, so a job working on the scan and on
+ * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
+ * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
+ * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
+ * The body lists each scan with what its deletion answered.
+ */
+export async function deleteSessionWithScans(id: string, deps: SessionWithScansDeps): Promise<SessionDeleteReply> {
+  let found: ScansFromSession
+  try {
+    found = await scansMadeFromSession(deps.scansDir, deps.sessionsDir, id)
+  } catch (error) {
+    console.error(`[session delete] could not read which scans were made from a session (${errorKind(error)})`)
+    return { status: 500, body: { error: 'Could not remove this session', sessionId: id, reason: errorKind(error) } }
+  }
+  // The scans one after another (each changes the worlds and the exports), and beside the session's own deletion.
+  const scanReplies = (async (): Promise<ScanDeletionOutcome[]> => {
+    const out: ScanDeletionOutcome[] = []
+    for (const filename of found.filenames) out.push(await deps.deleteScan(filename))
+    return out
+  })()
+  const [session, replies] = await Promise.all([deps.deleteSession(), scanReplies])
+  if (session.status === 400 || session.status === 409) return session
+  const scans = found.filenames.map((filename, i) => ({ filename, status: replies[i]!.status }))
+  const statuses = [session.status, ...scans.map((scan) => scan.status)]
+  if (statuses.includes(500)) {
+    return session.status === 500
+      ? { status: 500, body: { ...session.body, scans } }
+      : { status: 500, body: { error: 'Could not delete every scan made from this session. Try again.', sessionId: id, scans } }
+  }
+  if (statuses.includes(202) || found.arriving) {
+    return {
+      status: 202,
+      body: {
+        ok: true,
+        pending: true,
+        sessionId: id,
+        message: 'Not all of it could be deleted yet: a job was still working on these camera frames or a scan made from ' +
+          'them, or a scan made from them was still being stored. What a job works on is deleted as soon as it has ended, and ' +
+          'until then none of it is listed or served. Ask again to see when it is all gone: the answer is then 404.',
+        scans,
+      },
+    }
+  }
+  if (statuses.includes(200)) {
+    return { status: 200, body: { ok: true, sessionId: id, ...(session.status === 200 ? { bytes: session.body['bytes'] } : {}), scans } }
+  }
+  return { status: 404, body: { error: 'Session not found' } }
 }

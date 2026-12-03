@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
-import { SCAN_SERVER_KEY, SHELL_SESSION_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
+import { dropShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
+import { SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
 
 /**
  * Where the Scan server is, as seen from the page.
@@ -151,7 +152,9 @@ export function saveServerAddress(origin: string): boolean {
   const previous = savedServerAddress()
   if (!writeStored(SCAN_SERVER_KEY, origin)) return false
   if (previous !== origin) {
-    writeStored(SHELL_SESSION_KEY, null)
+    // Gone from web storage at once, and on iOS from the Keychain (src/shared/shell-session-store.ts). A Keychain
+    // session is kept with the server that issued it, so it never reaches the new one in the meantime either.
+    void dropShellSession()
     writeStored(SHELL_SIGN_IN_PENDING_KEY, null)
   }
   const target = globalThis as unknown as { dispatchEvent?: (event: Event) => boolean }
@@ -166,9 +169,12 @@ export function apiUrl(path: string): string {
   return resolveApiUrl(apiBase(), path)
 }
 
-/** A server path such as `/events` as a WebSocket URL. A shell adds its session token, since a socket cannot send a header. */
+/**
+ * A server path such as `/events` as a WebSocket URL, with no credential. A browser's socket carries the session
+ * cookie. A socket cannot send a header, so a shell's needs a URL token: `signedWsUrl` in src/shared/url-token.ts.
+ */
 export function wsUrl(path: string): string {
-  return withSessionToken(resolveWsUrl(apiBase(), path, location), shellSessionToken())
+  return resolveWsUrl(apiBase(), path, location)
 }
 
 /** The `credentials` a request to `path` needs. Cookies cross to another origin only with `include`. */
@@ -191,17 +197,27 @@ export function editorPath(search = ''): string {
 }
 
 /**
- * The localStorage keys a shell keeps its Companion sign-in in: the session token (src/shared/shell-sign-in.ts writes
- * it), the PKCE verifier of a sign-in it started, and the one-time codes of the latest sign-in returns it was handed.
- * They are declared once, in the key registry (src/shared/storage-keys.ts), and re-exported here for the modules that
- * have always imported them from api-base.
+ * The keys a shell keeps its Companion sign-in under: the session token (src/shared/shell-sign-in.ts keeps it, in the
+ * Keychain item of that name on iOS and in localStorage elsewhere: src/shared/shell-session-store.ts), the PKCE verifier
+ * of a sign-in it started, and the one-time codes of the latest sign-in returns it was handed. They are declared once,
+ * in the key registry (src/shared/storage-keys.ts), and re-exported here for the modules that have always imported them
+ * from api-base.
  */
 export { SHELL_SESSION_KEY, SHELL_SIGN_IN_CODES_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
 
-/** The shell's session token, or null outside a shell or before its sign-in. Blocked storage reads as no token. */
+/**
+ * The shell's session token, or null outside a shell, before its sign-in, or, on iOS, before the page has read the
+ * Keychain ({@link shellSessionReady}). It goes in the Authorization header and nowhere else: never in a URL (A-03).
+ * Blocked storage reads as no token.
+ */
 export function shellSessionToken(): string | null {
   if (!isNativeShell()) return null
-  return readStored(SHELL_SESSION_KEY)
+  return storedShellToken(apiBase())
+}
+
+/** Settles once the page has read the shell's session: the iOS Keychain answers asynchronously. Never rejects. */
+export function shellSessionReady(): Promise<void> {
+  return isNativeShell() ? loadShellSession(apiBase()) : Promise.resolve()
 }
 
 /**
@@ -220,14 +236,4 @@ export function withTokenParameter(url: string, token: string | null | undefined
   const kept = beforeHash.slice(queryAt + 1).split('&').filter((part) => part !== '' && part !== 'token' && !part.startsWith('token='))
   kept.push(`token=${encodeURIComponent(token)}`)
   return `${beforeHash.slice(0, queryAt)}?${kept.join('&')}${hash}`
-}
-
-/**
- * `url` with the session token as its `token` parameter, for the requests that cannot send a header:
- * media and sockets. Unchanged without a token; a `token` already there is replaced
- * ({@link withTokenParameter}). Which credential an editor media URL carries is chosen in
- * src/shared/access-token.ts (`mediaUrl`).
- */
-export function withSessionToken(url: string, token: string | null): string {
-  return withTokenParameter(url, token)
 }

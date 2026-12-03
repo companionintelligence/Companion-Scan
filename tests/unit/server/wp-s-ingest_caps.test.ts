@@ -2,7 +2,9 @@
  * The count and per-photo caps on POST /ingest-photos (photoUploadRefusal in server/wp-a-body.ts).
  *
  * The total byte cap does not bound the number of parts, so a flood of tiny photos would write one
- * file each. These checks run before anything is written.
+ * file each. The route writes no photo past the count and cuts a photo off at the size cap as it
+ * arrives, then asks this of the tally of every photo part it was sent (how many, and the largest)
+ * and removes what it wrote when this refuses (ingest_stream_server.test.ts).
  */
 import { assertEquals } from './assert.ts'
 import { photoUploadRefusal } from '../../../server/wp-a-body.ts'
@@ -10,8 +12,9 @@ import { test } from 'node:test'
 
 const LIMITS = { maxCount: 1000, maxPartBytes: 12_000_000 }
 
-function photos(count: number, size: number): { size: number }[] {
-  return Array.from({ length: count }, () => ({ size: size }))
+/** The tally of `count` photos, the largest `largest` bytes. */
+function photos(count: number, largest: number): { count: number; largest: number } {
+  return { count, largest }
 }
 
 test('a tripod capture at its largest (8 spots of 64 photos) is admitted', () => {
@@ -33,17 +36,16 @@ test('a flood of tiny parts is refused by count, whatever their size', () => {
 })
 
 test('a photo over the per-photo cap is refused, even when the count is fine', () => {
-  const parts = [{ size: 1 }, { size: 12_000_001 }, { size: 2 }]
   assertEquals(
-    photoUploadRefusal(parts, LIMITS),
+    photoUploadRefusal(photos(3, 12_000_001), LIMITS),
     'a photo is 12000001 bytes; the limit is 12000000 bytes per photo',
   )
 })
 
 test('a photo exactly at the per-photo cap is admitted', () => {
-  assertEquals(photoUploadRefusal([{ size: 12_000_000 }], LIMITS), null)
+  assertEquals(photoUploadRefusal(photos(1, 12_000_000), LIMITS), null)
 })
 
 test('an empty upload has nothing to refuse', () => {
-  assertEquals(photoUploadRefusal([], LIMITS), null)
+  assertEquals(photoUploadRefusal(photos(0, 0), LIMITS), null)
 })

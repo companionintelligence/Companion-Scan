@@ -212,7 +212,10 @@ function mountServerButton(): void {
   document.getElementById('viewer-actions')?.prepend(button)
 }
 
-/** The button that shows the native geo view again after its Close. Drawn only while the view is closed. */
+/**
+ * The button that shows the native geo view again after its Close, or after the plugin refused to open it. Drawn only while
+ * the view is closed.
+ */
 function mountReopenButton(open: () => void): void {
   if (document.getElementById('viewer-reopen')) return
   const button = document.createElement('button')
@@ -241,18 +244,28 @@ function startNative(plugin: NonNullable<ReturnType<typeof scanARPlugin>>): void
     flags.places = `could not open the native geo view (${error instanceof Error ? error.message : String(error)})`
     render()
   }
+  // The plugin refuses the view while something is shown over the app (a sign-in sheet) or a scan holds ARKit, and says
+  // which. Once that is closed the view can open, so a refusal offers it again, with the pins already read.
+  const openOrOfferAgain = (places: PinnedPlace[]): Promise<void> =>
+    showGeoView(places).catch((error: unknown) => {
+      showError(error)
+      mountReopenButton(() => {
+        void openOrOfferAgain(hook.places)
+      })
+    })
   // The view's Close comes back to this page. Say so, and offer the view again with the pins already read.
   plugin.addListener?.('geoViewClosed', () => {
     flags.places = `${hook.places.length} with a pin · the native geo view is closed`
     render()
     mountReopenButton(() => {
-      showGeoView(hook.places).catch(showError)
+      void openOrOfferAgain(hook.places)
     })
   })?.catch(() => undefined)
+  // Pins that could not be read are said, and not offered: there is nothing to show yet.
   loadPins()
     .then((places) => {
       hook.places = places
-      return showGeoView(places)
+      return openOrOfferAgain(places)
     })
     .catch(showError)
 }

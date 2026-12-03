@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "call": "POST /sessions/:id/finalize",
+  "about": "Closes a session and names the scan made from it. The server counts the keyframes it holds; the counts here are the export's. A client sends {} when it has no scan to name.",
+  "request": {
+    "body": "json",
+    "signIn": "guarded",
+    "headers": { "Content-Type": "application/json" },
+    "fields": {
+      "glbFilename": "string?",
+      "followsGlbFilename": "string?",
+      "pointCount": "integer?",
+      "detectionCount": "integer?",
+      "poseCount": "integer?",
+      "qualitySummary": "object?"
+    },
+    "example": { "glbFilename": "1764670530000_ios-scan-2026-12-02T10-15-30.glb", "detectionCount": 1, "poseCount": 3 }
+  },
+  "reply": {
+    "status": [200],
+    "fields": {
+      "sessionId": "string",
+      "keyframeCount": "integer",
+      "finalizedAt": "string",
+      "glbFilename": "string|null"
+    },
+    "example": {
+      "sessionId": "sess-6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b",
+      "keyframeCount": 1,
+      "finalizedAt": "2026-12-02T10:15:31.000Z",
+      "glbFilename": "1764670530000_ios-scan-2026-12-02T10-15-30.glb"
+    }
+  }
+}

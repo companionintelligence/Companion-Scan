@@ -799,7 +799,26 @@ def draw_from_plan(plan_path, out_svg, out_dxf):
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+def _exit_with_parent() -> None:
+    """Stop this worker when the server that started it is gone (_exit_with_parent.py, deployed beside it)."""
+    try:
+        try:
+            from _exit_with_parent import exit_with_parent
+        except ImportError:
+            # It is a sibling of this file, and this directory is not on sys.path under python -P or -I.
+            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+            from _exit_with_parent import exit_with_parent
+    except ImportError:
+        print(
+            "floor-plan: _exit_with_parent.py is not beside this worker, so it keeps running if the server is killed",
+            file=sys.stderr,
+        )
+        return
+    exit_with_parent("floor-plan")
+
+
 def main():
+    _exit_with_parent()
     ap = argparse.ArgumentParser(description="Floor-plan extraction from a LingBot-Map point cloud")
     ap.add_argument("--ply", help="binary-LE PLY (float x/y/z first); required without --from-plan")
     ap.add_argument("--out-json", help="required without --from-plan")

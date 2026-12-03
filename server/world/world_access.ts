@@ -3,16 +3,18 @@
  * `GET /projects/:id/world` ask this; it lives apart from main.ts because main.ts serves at import and a test cannot
  * import it.
  *
- * ## Two credentials, two places each
+ * ## Two credentials
  *
  * A world is opened by a **member token** of that world (owner, editor, commenter, viewer, scanner: the share links).
- * A person signed in with a Companion Account carries a **Companion session** instead (server/portal_auth.ts). Either
- * can arrive as `?token=` (media and WebSocket URLs cannot carry a header) or as `Authorization: Bearer`: a signed-in
- * shell adds its session as Bearer to every request (src/shared/shell-sign-in.ts). So both places are read, and each
- * value is asked whether it is a member token of this world, then whether it is a valid session (F-05). A session is
- * never "an invalid world token": it reads as a request with no member token, so the open reads stay open to it and a
- * strict install still asks it for the world's token to write. The one place a session counts for more is the jobs
- * that send data off the box or delete it (`OFF_BOX_OR_DELETING`, server/world/job_request.ts).
+ * A member token can arrive as `?token=` (media and WebSocket URLs cannot carry a header) or as `Authorization: Bearer`.
+ * A person signed in with a Companion Account carries a **Companion session** instead (server/portal_auth.ts), and only
+ * as Bearer: a signed-in shell adds it to every request (src/shared/shell-sign-in.ts), and the `isSession` main.ts
+ * passes in (`companionSessionIn`) asks about the Bearer value only. A session in a URL is not read as one, and is
+ * refused like any other value that is not this world's token (A-03). Each value is asked whether it is a member token
+ * of this world, then whether it is a valid session (F-05). A session sent as Bearer is never "an invalid world
+ * token": it reads as a request with no member token, so the open reads stay open to it and a strict install still asks
+ * it for the world's token to write. The one place a session counts for more is the jobs that send data off the box or
+ * delete it (`OFF_BOX_OR_DELETING`, server/world/job_request.ts).
  *
  * ## Roles
  *

@@ -11,6 +11,10 @@
  * `SESSION_GUARDED_PATHS` covers it, as it covers the rest of a scan's data. No world member token opens it when the
  * guard is on.
  *
+ * **What is being deleted.** A scan whose deletion has been asked for is answered 404 before it gets here, as every
+ * `/scans` path of it is (main.ts). A capture session whose frames are being deleted, also while that deletion waits for
+ * a job to stop (C-01), is not read at all: the scan is reviewed as it will be once they are gone.
+ *
  * Text a runner or a job recorded is cut of server paths before it is judged, as the other routes that serve it do
  * (server/wp-a-log.ts).
  */
@@ -40,6 +44,8 @@ export interface CaptureReviewRouteDeps {
   /** The server's own filename rules, so a scan is named here as everywhere else. */
   safeScanName(raw: string): string | null
   isDerivedScanFile(name: string): boolean
+  /** Whether a capture session's frames are being deleted (server/scan_job_guard.ts): such a session is not read. */
+  sessionIsBeingDeleted(sessionId: string): boolean
 }
 
 type Fields = Record<string, unknown>
@@ -102,16 +108,21 @@ export async function sessionIdOf(
   sidecar: Fields | null,
   /** For a caller that asks about many scans, so that the sessions are swept once (server/scan_index.ts). */
   loaded?: SessionIndex,
+  /**
+   * Sessions to pass over as if they were already gone, as a session whose frames are being deleted will be. One the
+   * sidecar names is still the scan's session, as it is once its folder has gone.
+   */
+  passOver: (sessionId: string) => boolean = () => false,
 ): Promise<string | null> {
   const named = sidecar?.['sessionId']
   if (typeof named === 'string' && named !== '') return SESSION_ID_RE.test(named) ? named : null
   const index = loaded ?? await loadSessionIndex(deps.sessionsDir)
   for (const [id, session] of index.bySessionId) {
-    if (session['glbFilename'] === filename && SESSION_ID_RE.test(id)) return id
+    if (session['glbFilename'] === filename && SESSION_ID_RE.test(id) && !passOver(id)) return id
   }
   const base = filename.replace(/\.glb$/, '')
   const dir = sessionDirPath(deps.sessionsDir, base)
-  return dir && await exists(dir) ? base : null
+  return dir && !passOver(base) && await exists(dir) ? base : null
 }
 
 function originOf(session: ReviewSource): ReviewSessionOrigin {
@@ -124,11 +135,18 @@ function originOf(session: ReviewSource): ReviewSessionOrigin {
   }
 }
 
-async function keyframesOf(dir: string | null, sessionId: string | null, session: ReviewSource, recordedCount: number | undefined): Promise<ReviewKeyframes> {
+async function keyframesOf(
+  dir: string | null,
+  sessionId: string | null,
+  session: ReviewSource,
+  recordedCount: number | undefined,
+  /** The session's frames are being deleted: its folder is not looked at, and reads as gone. */
+  going = false,
+): Promise<ReviewKeyframes> {
   const recorded = recordedCount === undefined ? {} : { recordedCount }
   if (!dir || !sessionId) return { state: 'no-session', ...recorded }
   try {
-    if (!(await statOrNull(dir))?.isDirectory()) return { state: 'session-missing', sessionId, ...recorded }
+    if (going || !(await statOrNull(dir))?.isDirectory()) return { state: 'session-missing', sessionId, ...recorded }
     const log = await fs.readFile(`${dir}/keyframes.jsonl`, 'utf8').catch((error) => {
       // A session that has had no frame has no log.
       if (isNotFound(error)) return ''
@@ -207,19 +225,27 @@ export type CaptureReviewReadDeps = Pick<CaptureReviewRouteDeps, 'scansDir' | 's
 /**
  * The review of one scan from what is on disk, or null when no file, sidecar or capture session holds it. `filename` is
  * a checked scan filename. `jobs` says which job history the caller may read. `withholdSession` is for a caller that
- * may not see the capture session the scan names: nothing of that session is read.
+ * may not see the capture session the scan names: nothing of that session is read. `sessionBeingDeleted` says which
+ * sessions are having their frames deleted (C-01): nothing of such a session is read either, and the scan is reviewed as
+ * it will be once they are gone, its stages not recorded and its frames not on this server.
  */
 export async function readCaptureReview(
   deps: CaptureReviewReadDeps,
   filename: string,
   jobs: () => Promise<{ jobs: ReviewJob[]; complete: boolean }>,
-  { withholdSession = false }: { withholdSession?: boolean } = {},
+  { withholdSession = false, sessionBeingDeleted = () => false }: {
+    withholdSession?: boolean
+    sessionBeingDeleted?: (sessionId: string) => boolean
+  } = {},
 ): Promise<CaptureReview | null> {
   const base = filename.replace(/\.glb$/, '')
   const sidecar = await readRecord(`${deps.scansDir}/${base}.json`)
-  const sessionId = withholdSession ? null : await sessionIdOf(deps, filename, fields(sidecar))
+  const sessionId = withholdSession ? null : await sessionIdOf(deps, filename, fields(sidecar), undefined, sessionBeingDeleted)
+  // Only a session the sidecar names can be one being deleted here, `sessionIdOf` passing over the others, so the scan
+  // is still known by its sidecar.
+  const going = sessionId !== null && sessionBeingDeleted(sessionId)
   const dir = sessionId ? sessionDirPath(deps.sessionsDir, sessionId) : null
-  const session: ReviewSource = dir ? await readRecord(`${dir}/session.json`) : { state: 'missing' }
+  const session: ReviewSource = dir && !going ? await readRecord(`${dir}/session.json`) : { state: 'missing' }
   // A scan is its file, its sidecar or its capture session; a session-backed scan may have no file yet.
   const known = session.state === 'read' ||
     await exists(`${deps.scansDir}/${base}.json`) ||
@@ -233,7 +259,7 @@ export async function readCaptureReview(
   const inSession = async (file: string): Promise<ReviewSource> => {
     if (withholdSession) return { state: 'unreadable', file: 'other-place' }
     if (sidecarHidesSession) return { state: 'unreadable', file: 'sidecar' }
-    return dir ? await readManifest(`${dir}/${file}`) : { state: 'missing' }
+    return dir && !going ? await readManifest(`${dir}/${file}`) : { state: 'missing' }
   }
   return reviewCapture({
     qualitySummary: qualitySummaryOf(sidecar, session),
@@ -245,7 +271,7 @@ export async function readCaptureReview(
       ? { state: 'unreadable', file: 'other-place' }
       : sidecarHidesSession
       ? { state: 'unreadable', file: 'sidecar' }
-      : await keyframesOf(dir, sessionId, session, finite(fields(sidecar)?.['keyframeCount']) ?? finite(fields(session)?.['keyframeCount'])),
+      : await keyframesOf(dir, sessionId, session, finite(fields(sidecar)?.['keyframeCount']) ?? finite(fields(session)?.['keyframeCount']), going),
     jobs: await jobs(),
   })
 }
@@ -256,7 +282,9 @@ export function registerCaptureReviewRoute(app: Hono, deps: CaptureReviewRouteDe
     if (!filename || !filename.endsWith('.glb') || deps.isDerivedScanFile(filename)) {
       return c.json({ error: 'Invalid filename' }, 400)
     }
-    const review = await readCaptureReview(deps, filename, () => jobsOf(deps.worldsDir, filename))
+    const review = await readCaptureReview(deps, filename, () => jobsOf(deps.worldsDir, filename), {
+      sessionBeingDeleted: (sessionId) => deps.sessionIsBeingDeleted(sessionId),
+    })
     if (!review) return c.json({ error: 'Scan not found' }, 404)
     c.header('Cache-Control', 'private, no-store')
     return c.json({ filename, scanId: scanIdFor(filename), ...review })

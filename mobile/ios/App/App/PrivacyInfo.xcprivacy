@@ -14,12 +14,13 @@
         (section 9), though the precise location still goes to a third party, OpenStreetMap Nominatim, for the
         street-address lookup (section 7). Change this list, PRIVACY.md and App Store Connect's answers together.
 
-        Not declared, for the owner and counsel to settle: the account token of Companion Account sign-in
-        (section 9 answers identifiers "No"), the map area a tile host learns from its tiles (section 7), and
-        whether a Place's address is Apple's "physical address" rather than other data.
+        Not declared, for the owner and counsel to settle (PRIVACY.md section 10): the email address, name and
+        account id that Companion Account sign-in's token carries on every signed-in request (section 9 leaves
+        them unanswered), the map area a tile host learns from its tiles (section 7), and whether a Place's
+        address is Apple's "physical address" rather than other data.
 
         Before any App Store build:
-        - make the App Privacy answers in App Store Connect match this list;
+        - settle those, then make the App Privacy answers in App Store Connect match this list;
         - run Xcode's privacy report on an archive, to see which required-reason APIs the app and its SDKs use,
           and add their reasons to NSPrivacyAccessedAPITypes.
 

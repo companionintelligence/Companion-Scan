@@ -48,6 +48,7 @@ import {
   writeFakeSession,
 } from './sfm_fixtures.ts'
 import { gaussian, mulberry32, mulVec } from './toy_sfm_scene.ts'
+import { colmap411Help, helpListing, helpReader } from './colmap_help_fixtures.ts'
 import { SOLVER } from './sfm_fixtures.ts'
 import * as fs from 'node:fs/promises'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -522,6 +523,27 @@ test('sfm: COLMAP missing is a skip with the install hint, like every optional t
     assertEquals(result.reason, 'colmap-missing')
     assert(!result.detail.includes('/nonexistent'), result.detail)
     assert(result.detail.includes('Install COLMAP'), 'the words that tell the operator what to do stay')
+  })
+})
+
+test('sfm: COLMAP 4.1.1 is given its own option names, and one without an option the method passes is skipped like a missing one', async () => {
+  await withScenario({ host: { _colmapHelp: helpReader(colmap411Help) } }, async (s) => {
+    const { result } = await runSfmRegistration(s.host, s.request)
+    assertEquals(result.status, 'proposed', `${result.reason}: ${result.detail}`)
+    const extract = s.fake.calls.find((call) => call[0] === 'feature_extractor')!
+    assertEquals(extract[extract.indexOf('--FeatureExtraction.max_image_size') + 1], '1600')
+    assert(!extract.includes('--SiftExtraction.max_image_size'))
+    const match = s.fake.calls.find((call) => call[0] === 'matches_importer')!
+    assertEquals(match[match.indexOf('--FeatureMatching.type') + 1], 'SIFT_BRUTEFORCE')
+  })
+  const lacking = helpReader((command) => (command === 'matches_importer' ? helpListing(['--database_path']) : colmap411Help(command)))
+  await withScenario({ host: { _colmapHelp: lacking } }, async (s) => {
+    const { result } = await runSfmRegistration(s.host, s.request)
+    assertEquals([result.status, result.reason], ['skipped', 'colmap-missing'])
+    assert(result.detail.includes('matches_importer --match_list_path'), result.detail)
+    assert(result.detail.includes('Install COLMAP 3.13 or 4.x'), result.detail)
+    assertEquals(s.fake.calls.length, 0)
+    assertEquals(await listDir(s.workRoot), [])
   })
 })
 
