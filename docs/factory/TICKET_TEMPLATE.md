@@ -1,5 +1,5 @@
 <!--
-Factory ticket template — CI-Spatial
+Factory ticket template — Companion-Scan
 
 One ticket = one atomic, testable change an LLM can execute without guessing. Copy
 this file into docs/factory/<wave-name>/NNNN-slug.md (four-digit, zero-padded,

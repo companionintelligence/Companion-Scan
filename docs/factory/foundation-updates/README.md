@@ -81,7 +81,7 @@ or after Batch C.
 
 ## Batch A — landed 2026-08-16
 
-0003, 0004, 0007, and 0009 shipped together as one PR: [#71](https://github.com/companionintelligence/CI-Spatial/pull/71)
+0003, 0004, 0007, and 0009 shipped together as one PR: [#71](https://github.com/companionintelligence/Companion-Scan/pull/71)
 (four isolated worktrees, merged and verified together, one Copilot review comment
 addressed post-merge). No new ADR was created — all four tickets implemented ADR 0001
 directly rather than establishing a new standing rule, so the only ADR in the repo
@@ -111,7 +111,7 @@ remains [0001](../../adr/0001-reuse-existing-domain-model.md) (already linked ab
 
 ## Batch B — landed 2026-08-16
 
-0005, 0006, and 0008 shipped together as one PR: [#73](https://github.com/companionintelligence/CI-Spatial/pull/73)
+0005, 0006, and 0008 shipped together as one PR: [#73](https://github.com/companionintelligence/Companion-Scan/pull/73)
 (three isolated worktrees off latest `main`, merged and verified together, one
 Copilot review comment addressed post-merge). The three had zero real file overlaps
 with each other — 0006 touches root `main.ts` (the Deno server), 0008 touches the
@@ -127,7 +127,7 @@ type-check graph and breaks `npm run build`, even though `deno check` stays clea
 Read it before adding any new type meant to be shared between server and browser
 code.
 
-**What this means for Batch C and the two new waves planned the same day ([#72](https://github.com/companionintelligence/CI-Spatial/pull/72)):**
+**What this means for Batch C and the two new waves planned the same day ([#72](https://github.com/companionintelligence/Companion-Scan/pull/72)):**
 
 - **0010 is now unblocked.** Its `Dependencies: 0006` is satisfied.
 - **Re-grep `main.ts` line numbers before trusting 0010's citations.** 0006 added an
@@ -156,7 +156,7 @@ code.
 
 ## Batch C — landed 2026-08-16 — wave complete
 
-0010 and 0011 shipped together as one PR: [#76](https://github.com/companionintelligence/CI-Spatial/pull/76)
+0010 and 0011 shipped together as one PR: [#76](https://github.com/companionintelligence/Companion-Scan/pull/76)
 (two isolated worktrees off latest `main`, merged and verified together). This is
 the last batch — **all 11 tickets in `foundation-updates` are now merged.** No new
 ADR was created this batch; both tickets extended existing patterns (0010 followed

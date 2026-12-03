@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tablet user smoke suite for CI-Spatial.
+ * Tablet user smoke suite for Companion Scan.
  *
  * Drives the real Galaxy Tab S9 Ultra through the Android Remote Control MCP.
  * The MCP URL and bearer token are read from .mcp.local.json by default, or from:
@@ -288,7 +288,7 @@ async function main() {
     return (state.match(/pkg:[^\s]+/)?.[0] ?? 'screen state captured')
   })
 
-  await step('CI-Spatial Tailscale app is live', async () => {
+  await step('Companion Scan Tailscale app is live', async () => {
     const healthText = await getText(`${baseUrl}/health`)
     const health = JSON.parse(healthText)
     if (health.status !== 'ok') throw new Error(`Health status was ${health.status}`)

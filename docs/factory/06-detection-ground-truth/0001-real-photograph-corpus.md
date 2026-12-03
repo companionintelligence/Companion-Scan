@@ -19,7 +19,7 @@
 > exist — not zero true objects), and `test-data/real/README.md` recording every decision
 > the ticket's Open questions asked for: the sourcing option (hand-shot, with the
 > reasoning for not yet using real captures even though wave 04 ticket 0003 has landed as
-> [#117](https://github.com/companionintelligence/CI-Spatial/pull/117)), the privacy
+> [#117](https://github.com/companionintelligence/Companion-Scan/pull/117)), the privacy
 > policy, capture-matched encoding, the verification protocol (`verifiedBy`/`verifiedAt`
 > additive fields), corpus size (40, with reasoning), and the synonym policy
 > (`acceptableLabels` allowed-set, additive field, scoring wire-up deliberately left to

@@ -5,7 +5,7 @@
 > **Design:** this ticket is the spec — extend the pattern 0002 established for hostnames
 > **Dependencies:** 0006 (both edit `main.ts` — land 0006 first). **0006 has landed** —
 > line numbers below re-verified current as of 2026-08-16.
-> **Status:** ✅ Done — merged via [PR #76](https://github.com/companionintelligence/CI-Spatial/pull/76)
+> **Status:** ✅ Done — merged via [PR #76](https://github.com/companionintelligence/Companion-Scan/pull/76)
 > (commit `a6dcb10`), 2026-08-16. The implementer's own re-grep found
 > `viteBaseUrlFromEnv` had drifted one line further still, to `main.ts:1461` — this
 > ticket's line citations were already stale by the time work started; treat any line

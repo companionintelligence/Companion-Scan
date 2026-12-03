@@ -150,7 +150,7 @@ the tailnet. The Scan server can use it as its `/infer` engine too (`INFERENCE_M
   "confidence", "bbox": [x, y, w, h]}]}` in pixels of the frame as sent, plus `model`, `device`
   and `inference_ms`. `GET /health` reports whether the model has loaded, and why not.
 - **Clients.** The ZeroShot detector in the Unity avatar prototype sends and reads this contract
-  ([`ZeroShotDetector.cs`](https://github.com/companionintelligence/CI-Spatial-Agent-Unity/blob/3a8b2b607bb1578d0793a6f1c646cd7f4f9f6ef1/Assets/Scripts/ZeroShot/ZeroShotDetector.cs),
+  ([`ZeroShotDetector.cs`](https://github.com/companionintelligence/companion-agent-unity/blob/3a8b2b607bb1578d0793a6f1c646cd7f4f9f6ef1/Assets/Scripts/ZeroShot/ZeroShotDetector.cs),
   branch `pr/scaffold2`). Point its `ZeroShotBackendConfig`'s `endpointUrl` here. With
   `GDINO_TOKEN` set, also turn on its `useBearerAuth` and put the token in `apiKey`. The
   prototype's own development server can forward to this service (`ZERO_SHOT_BACKEND=forward`

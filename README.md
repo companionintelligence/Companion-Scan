@@ -6,8 +6,8 @@
 
 <p align="center"><strong>Companion Scan turns AR captures and uploaded media into a private, structured record of a Place.</strong></p>
 
-[![release](https://img.shields.io/badge/release-not%20published-757575?style=flat-square)](https://github.com/companionintelligence/CI-Spatial/releases)
-[![platform](https://img.shields.io/badge/platform-WebXR%20%C2%B7%20iOS%20%C2%B7%20Android-0a6358?style=flat-square)](https://github.com/companionintelligence/CI-Spatial)
+[![release](https://img.shields.io/badge/release-not%20published-757575?style=flat-square)](https://github.com/companionintelligence/Companion-Scan/releases)
+[![platform](https://img.shields.io/badge/platform-WebXR%20%C2%B7%20iOS%20%C2%B7%20Android-0a6358?style=flat-square)](https://github.com/companionintelligence/Companion-Scan)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
@@ -43,6 +43,34 @@ counts as verified only when someone ran it on the hardware and read the output 
 The desktop and Android apps are published only as GitHub pre-releases, and no app is in an app
 store. How they are built and released: [docs/targets/README.md](docs/targets/README.md#releases).
 
+### Names on each surface
+
+The product does not show one name everywhere. This is what each surface shows today, read from
+the file that sets it. `tests/unit/node/wp-surface-names.test.ts` holds each row this repository
+sets to its file.
+
+| Surface | Shows | Set in |
+|---|---|---|
+| iOS app, home screen | Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
+| Android app, launcher | Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
+| Meta Quest app, launcher | Scan for Quest | `android:label` in `meta/app/src/main/AndroidManifest.xml` |
+| Desktop app, app name and window title | Companion Scan | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
+| Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
+| Web app, installed from the browser | Companion Scan | `name` and `short_name` in `public/manifest.json` |
+| Start screen, in the browser and the phone apps | Spatial Memory | `#start-title` in `index.html`, under the line "Companion Intelligence" |
+| Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
+| Product video, title card | CI-Spatial | `app.name` and the `title` scene's `title` in `video/storyboard.json` |
+| Unity Scan app, home screen | Companion Scan | companion-unity's build (`Assets/Build/Editor/PlayerConfigurator.cs`); its `ProjectSettings.asset` says `Companion` between builds |
+| This repository | Companion-Scan | GitHub, which still redirects links that use the repository's earlier name |
+
+Which name each surface should show is the owners' decision (X-02 of the 2026-12-02 iOS review), so
+none is renamed here. The package names, the glTF `generator` tag, the geocoder's `User-Agent` and the
+public site's Cloudflare project still say `ci-spatial`, after the repository's earlier name, and the
+gimbal subsystem's backend still reads `CI_SPATIAL_URL`;
+[foundation-updates/0011](docs/factory/foundation-updates/0011-name-ci-spatial.md) records that choice
+for the web package, the tag and the `User-Agent`. They are identifiers rather than names the apps
+show, so they keep their values unless the owners decide to migrate them.
+
 ## Common server
 
 Every target talks to one Scan server. The phone and desktop apps have none of their own: each is
@@ -68,8 +96,8 @@ and [inference](#inference).
 The web app and its server, on one machine:
 
 ```bash
-git clone https://github.com/companionintelligence/CI-Spatial.git
-cd CI-Spatial
+git clone https://github.com/companionintelligence/Companion-Scan.git
+cd Companion-Scan
 export ONNXRUNTIME_NODE_INSTALL_CUDA=skip   # onnxruntime-node's CUDA download answers 404
 npm ci             # not `npm install` — an in-place install has corrupted this tree before;
                    # the symptom is a phantom Playwright "two different versions" error
@@ -424,7 +452,7 @@ Then start Claude Code from this repository, accept the workspace trust prompt,
 and approve the project MCP servers when prompted:
 
 ```powershell
-cd C:\devel\ci\CI-Spatial
+cd C:\devel\ci\Companion-Scan   # your clone's folder; CI-Spatial if you cloned it before the rename
 claude
 ```
 

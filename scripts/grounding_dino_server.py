@@ -18,7 +18,7 @@ reference project calls, so frames stay on the tailnet instead of going to a clo
 
 The request, and the first three fields of the reply, are what the ZeroShot detector in the Unity
 avatar prototype sends and reads: Assets/Scripts/ZeroShot/ZeroShotDetector.cs on the pr/scaffold2
-branch of companionintelligence/CI-Spatial-Agent-Unity. Point its ZeroShotBackendConfig's
+branch of companionintelligence/companion-agent-unity. Point its ZeroShotBackendConfig's
 endpointUrl here. With GDINO_TOKEN set, also turn on its useBearerAuth and put the token in
 apiKey. The prototype's own development server can forward to this one too
 (ZERO_SHOT_BACKEND=forward with GROUNDING_DINO_URL), but it sends no token, so only while

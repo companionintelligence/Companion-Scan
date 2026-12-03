@@ -1939,7 +1939,7 @@ const routes = {
   // Which capture session did a movement-only sweep actually feed?
   //
   // In movement-only mode this backend never touches the phone — the scanner web app streams
-  // its own pose-tagged keyframes straight to the CI-Spatial server. That is the point (those
+  // its own pose-tagged keyframes straight to the Companion Scan server. That is the point (those
   // AR poses are the only metric reference the pipeline has), but it also means this backend
   // is blind to whether anything was captured. An operator would otherwise sweep 27 positions,
   // see "done", and only discover an empty session minutes later in the editor.
@@ -1963,7 +1963,7 @@ const routes = {
       return [502, {
         error: String(err.message || err),
         base,
-        remediation: 'Is the CI-Spatial server running on that origin? Set CI_SPATIAL_URL to point elsewhere.',
+        remediation: 'Is the Companion Scan server running on that origin? Set CI_SPATIAL_URL to point elsewhere.',
       }];
     }
   },

@@ -1,4 +1,4 @@
-# CI-Spatial User Test Suite
+# Companion Scan User Test Suite
 
 Last updated: 2026-08-20
 
@@ -25,7 +25,7 @@ colour-blob scene.
 
 1. Record the device name, Android/Chrome versions if visible, Tailscale app URL,
    room/location, lighting, and the device location shown by the app.
-2. Close the existing Chrome tab for CI-Spatial. If the device is in a stale or
+2. Close the existing Chrome tab for Companion Scan. If the device is in a stale or
    blank Chrome state, close Chrome itself, reopen it, and navigate to the clean
    scanner URL: `https://<deploy-host>.<tailnet>.ts.net:5173/`.
 3. Do not use `?mock=xr8`, `?mock=webxr`, or `?onboarding=0`. Those routes can render

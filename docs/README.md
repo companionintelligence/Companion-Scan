@@ -1,6 +1,6 @@
-# CI-Spatial — Documentation Index
+# Companion Scan — Documentation Index
 
-CI-Spatial turns a phone walk-through or uploaded media from a place you own
+Companion Scan turns a phone walk-through or uploaded media from a place you own
 into a private, structured, explorable **4D place record** — captured on phone
 or desktop, composed and reconstructed in the Companion Scan Spatial Editor,
 and shareable with scoped capabilities. Inference is
@@ -28,7 +28,7 @@ description it fits rather than at this level.
 
 | Doc | What it covers |
 |---|---|
-| [../README.md](../README.md) | Front door: what CI-Spatial is, the device-target matrix, the common server, quick setup, server settings and sign-in, the engine-agnostic inference explainer, and pointers into every other doc. |
+| [../README.md](../README.md) | Front door: what Companion Scan is, the device-target matrix, the common server, quick setup, server settings and sign-in, the engine-agnostic inference explainer, and pointers into every other doc. |
 | [architecture.md](architecture.md) | **Canonical system-design authority** — architecture diagrams, the 4D world data model, the complete API + world-job tables, deployment topology, Design Decisions, and Implementation Notes. |
 | [roadmap.md](roadmap.md) | The **only** owner of timelines and status — what has shipped vs. what is planned. |
 | [FACTORY.md](FACTORY.md) | The Factory ticket workflow, the atlas, and how a wave justifies itself. |

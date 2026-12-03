@@ -23,7 +23,7 @@ this code is MIT-licensed when it is not.
 
 ## Non-goals
 
-- Do not decide *which* license CI-Spatial should actually carry. `LICENSE.md` is
+- Do not decide *which* license Companion-Scan should actually carry. `LICENSE.md` is
   treated as authoritative here only because it is the fully-specified legal document
   (identifier, version, effective date, copyright holder) versus README's bare
   unqualified word "MIT" — but whether that's the *intended* license, or whether
