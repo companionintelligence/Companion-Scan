@@ -698,14 +698,15 @@ test('shell exchange: a body that cannot be parsed or names no code gets the ans
   }
 })
 
-// ── The budget is per address, and behind a reverse proxy that is one address for everybody ───────
+// ── The budget is per address, and behind a proxy that names no caller that is one address for everybody ───────
 //
 // `vite preview` proxies /authenticate to the server (vite.config.ts PROXIED_ROUTES, docs/operations/DEPLOY.md),
 // and a Hub install is served at a public APP_BASE_URL, so a proxy stands in front of the server there too.
-// Wherever that is so, the connection the server sees comes from the proxy whoever the caller is, and the
-// budget is one bucket for everybody. A stranger who spends it must not turn a real sign-in away, so a
-// request that names a live one-time code (the sign-in itself, which a stranger cannot name: 32 random
-// bytes) is never charged to it.
+// A proxy the server trusts names the caller in X-Forwarded-For, and each caller has a budget of its own
+// (server/forwarded.ts, forwarded.test.ts). Behind any other proxy the connection the server sees comes from
+// the proxy whoever the caller is, and the budget is one bucket for everybody. A stranger who spends it must
+// not turn a real sign-in away, so a request that names a live one-time code (the sign-in itself, which a
+// stranger cannot name: 32 random bytes) is never charged to it.
 
 /** What a stranger can send. None of it names a live code, so all of it is charged to the budget. */
 const JUNK_EXCHANGES: Array<[string, () => BodyInit | null]> = [
@@ -755,7 +756,8 @@ test('shell exchange: past its budget an address gets 429 with Retry-After, what
     assert(typeof (await res.json() as { error?: unknown }).error === 'string', `${kind}: and why`)
   }
 
-  // The budget is the connection's. A header the client sets is not a key: rotating it buys nothing.
+  // The budget is the connection's: 203.0.113.7 is no proxy this server trusts, so a header it sets is not a key, and
+  // rotating it buys nothing.
   assertEquals((await stranger(junk(), { 'x-forwarded-for': '192.0.2.99' })).status, 429, 'X-Forwarded-For is not the address')
   assertEquals((await stranger(junk(), { 'x-real-ip': '192.0.2.98', forwarded: 'for=192.0.2.97' })).status, 429)
 
@@ -769,7 +771,8 @@ test('shell exchange: a live code still exchanges from an address whose budget i
   const portal = await stubPortal({ email: 'owner@example.com' })
   try {
     const app = testApp(portal.url, ['owner@example.com'])
-    // Behind the proxy every caller is this one address, so a stranger's junk and the shell's sign-in share a budget.
+    // Behind a proxy that names no caller, every caller is this one address, so a stranger's junk and the shell's
+    // sign-in share a budget.
     const viaProxy = exchangeFrom(app, '127.0.0.1')
     await spendBudget(viaProxy)
 

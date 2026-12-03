@@ -632,7 +632,8 @@ work from one), so keep secrets out of any `VITE_` name. Values below come from 
 - `LISTEN_HOST`: the address Hono listens on (defaults to `127.0.0.1`, this machine only; the Docker image sets `0.0.0.0`). Off the loopback address with sign-in off, the server prints a warning at start and serves anyway; a value that is not an IP address stops it at start (`server/listen_host.ts`, `tests/unit/server/listen_host_server.test.ts`).
 - `TAILSCALE_HOSTNAME`: auto-detected from `tailscale status`; used to build the default CORS origin. It is also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`), and, with `ALLOWED_ORIGIN_PREFIX` unset, the host of the default 4D callback base (`tests/unit/server/ingest_stream_server.test.ts`).
 - `ALLOWED_ORIGIN_PREFIX`: base origin for CORS filtering. Defaults to `https://$TAILSCALE_HOSTNAME` (auto-detected by `server/origin.ts`, and in parallel by `vite.config.ts`: the setting, then `tailscale status`, then a certificate file); when nothing names a host it falls back to `localhost`, with a warning at boot, and admits no tailnet origin. Its host is also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`), and it is the default 4D callback base, on `VITE_PORT` unless it names a port (`tests/unit/server/ingest_stream_server.test.ts`).
-- `API_TARGET`: upstream the Vite proxy forwards to (defaults to `http://localhost:8000`, which reaches the API on `127.0.0.1`; the name, because the API builds its sign-in addresses from the Host header the proxy sends when `APP_BASE_URL` is unset, `tests/unit/server/listen_host.test.ts`).
+- `API_TARGET`: upstream the Vite proxy forwards to (defaults to `http://localhost:8000`, which reaches the API on `127.0.0.1`; the name, because the proxy sends it as the Host header, which the API builds its sign-in addresses from when `APP_BASE_URL` is unset and no forwarded host counts, `tests/unit/server/listen_host.test.ts`). The proxy also forwards the page's host, its scheme and the client's address as `X-Forwarded-Host`, `-Proto` and `-For` (`xfwd`), after dropping any the client sent itself.
+- `HUB_TRUSTED_PROXY_CIDRS`: the proxies besides this machine whose `X-Forwarded-*` headers the API believes (comma-separated addresses or ranges; a Companion Hub writes Traefik's address and its edge hops). Loopback is always believed and every other peer's headers are ignored, so with `APP_BASE_URL` unset a sign-in through Vite comes back to the HTTPS page the phone opened, each client has its own rate-limit bucket and its own address on the device approval page, and the session cookie is `Secure` when the phone's connection is HTTPS (`server/forwarded.ts`; `tests/unit/server/forwarded.test.ts`, `sign_in_vite_server.test.ts`).
 - `INFERENCE_MODE`: `ollama` (default), `onnx`, `mock` or `grounding-dino` (see section 4). `grounding-dino` also needs `GDINO_URL`, and `GDINO_TOKEN` when the service has one.
 - `OLLAMA_HOST`: address of the local Ollama daemon (defaults to `http://localhost:11434`).
 - `OLLAMA_MODEL`: vision model Ollama serves in `ollama` mode. **Defaults to `qwen3-vl:4b`.**
@@ -703,7 +704,8 @@ guess. The server engine itself is chosen by `INFERENCE_MODE` (`ollama` /
 Mobile browsers require HTTPS to unlock camera and AR APIs, while the local API
 server runs plain HTTP on `:8000`. Rather than terminate TLS in the server, Vite acts
 as a reverse proxy: the phone talks HTTPS to `:5173`, and Vite forwards to
-`localhost:8000`. This sidesteps mixed-content blocking and keeps the server
+`localhost:8000`, saying in `X-Forwarded-*` headers which page and which client the
+request came from. This sidesteps mixed-content blocking and keeps the server
 simple. The API listens on `127.0.0.1` alone unless `LISTEN_HOST` says otherwise, so
 the plain-HTTP port stays on this machine.
 

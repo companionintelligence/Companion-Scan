@@ -44,7 +44,11 @@ their own; each is pointed at a Scan server by its https address.
 - **Sign-in and origins.** "Sign in with Companion Account" (CI-Portal OIDC, `server/portal_auth.ts`)
   is off unless `PORTAL_OIDC_ENABLED` is on. With it on and `SESSION_SECRET` unset, the key that
   signs sessions is made on the first start and kept in the worlds folder (`server/session_secret.ts`),
-  so a restart signs no one out. `server/origin.ts` admits `https://<TAILSCALE_HOSTNAME>`
+  so a restart signs no one out. Through Vite, or a proxy listed in `HUB_TRUSTED_PROXY_CIDRS`, the
+  address sign-in sends people back to, the client's address and the cookie's `Secure` flag come from
+  the proxy's `X-Forwarded-*` headers, which the server believes from no other peer
+  (`server/forwarded.ts`; `tests/unit/server/sign_in_vite_server.test.ts`,
+  `tests/unit/server/forwarded_server.test.ts`). `server/origin.ts` admits `https://<TAILSCALE_HOSTNAME>`
   on any port, `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and the apps' own origins, and admits
   localhost and LAN pages only with `ALLOW_DEV_ORIGINS=1`. Vite answers no CORS of its own: through
   its proxy the server's answer stands (`tests/unit/node/wp-vite-cors.test.ts`).

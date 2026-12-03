@@ -71,6 +71,8 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 | `OLLAMA_NO_THINK` | `auto` (default) \| `think-false` \| `prefill`: how a thinking model is kept from reasoning (see [Switching the vision model](#switching-the-vision-model)) |
 | `CSCAN_SKIP_BUILD` | `1` = skip `vite build` on cscan-web restart |
 | `SESSION_SECRET` | Key that signs sign-in sessions. Unset: made on the first start and kept in the worlds folder (see **Signed-in phones stay signed in**, below) |
+| `APP_BASE_URL` | Public origin sign-in sends people back to. Unset: the page the person opened, as Vite forwards it (see **Where sign-in sends people back to**, below) |
+| `HUB_TRUSTED_PROXY_CIDRS` | Proxies besides this box whose `X-Forwarded-*` headers the API believes (default none; see **Where sign-in sends people back to**, below) |
 | `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH` | reconstruction worker |
 | `HIP_VISIBLE_DEVICES` | GPU for the LingBot worker (`1`; Ollama is pinned to `0` via its own drop-in) |
 | `BRUSH_BIN` | Brush CLI for the `splat-train` job (default `~/brush/target/release/brush-cli`) |
@@ -124,6 +126,26 @@ alike. The key is never logged, and Vite's file server refuses the file under an
 set, is used instead, and no file is made. To sign everyone out, stop the server, delete the file and start it again.
 Tests: `tests/unit/server/session_secret.test.ts` (a token from before a restart is accepted after it),
 `tests/unit/node/wp-vite-file-server.test.ts`.
+
+**Where sign-in sends people back to.** Every request `cscan-web` forwards reaches the API from 127.0.0.1, with the
+API's own name as its Host. So Vite says in `X-Forwarded-Host`, `-Proto` and `-For` which page and which client the
+request came from (`xfwd` in `vite.config.ts`, which first drops any such headers the client sent), and the API believes
+them from a loopback address and from the addresses in `HUB_TRUSTED_PROXY_CIDRS` alone (`server/forwarded.ts`). With
+`APP_BASE_URL` unset, a phone that opened `https://<mac>.ts.net:5173` is sent back there by the Companion Account
+redirect, the device sign-in address and the share links; each phone has its own sign-in rate-limit bucket and its own
+address on the device approval page; and the session cookie is `Secure`, since the phone's connection is HTTPS. A
+forwarded host counts only when it is a name the API answers to (below), so a forged one cannot send a sign-in to
+another site. Tests: `tests/unit/server/sign_in_vite_server.test.ts` (the real API behind the real `vite` and
+`vite preview`), `tests/unit/server/forwarded.test.ts`.
+
+A request that reaches the API's port from another machine, which `LISTEN_HOST` off the loopback address allows, brings
+no forwarded header the API believes: its sign-in comes back to `http://` and the name it asked for, which CI-Portal
+does not accept. With sign-in on, `APP_BASE_URL` unset and `LISTEN_HOST` off the loopback address, the server prints
+`WARNING: sign-in is on, APP_BASE_URL is unset …` at start. Behind a reverse proxy of your own on another address, list
+the proxy in `HUB_TRUSTED_PROXY_CIDRS` (`10.0.0.2/32`; a range such as `fd00::/8` works too), or set `APP_BASE_URL` to
+the HTTPS address people open. In Docker, which runs no Vite and sets `LISTEN_HOST=0.0.0.0`, do one or the other. On a
+Companion Hub from v0.3.2 the Hub sets both ([COMPANION_HUB.md](COMPANION_HUB.md#the-proxies-in-front-of-the-app)). Test:
+`tests/unit/server/forwarded_server.test.ts`.
 
 **Which names the API answers to.** A page on another site can point a name it owns at this box
 (DNS rebinding) and have the browser send its requests here, so the API refuses a request whose

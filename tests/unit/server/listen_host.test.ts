@@ -5,10 +5,11 @@
  * default: Vite's API_TARGET, the Docker image, device:preflight's advice and the two example env files. Then what the
  * docs say the default does not do, read from the code that decides it: Vite still serves the scan and Place routes on
  * every interface, so sign-in is what protects the scans; the 4D callback's default base is the HTTPS page origin,
- * which needs no LISTEN_HOST, so the docs pair LISTEN_HOST with an http base only; and Vite forwards sign-in without
- * the page's host, so the APP_BASE_URL example in both env example files is the HTTPS page origin.
- * listen_host_server.test.ts starts the real server with these settings, and ingest_stream_server.test.ts sees the
- * clip URL the default gives the subsystem.
+ * which needs no LISTEN_HOST, so the docs pair LISTEN_HOST with an http base only; and Vite forwards sign-in with the
+ * page's host (C-02), so both env example files say unset is right behind Vite, and give the HTTPS page origin as the
+ * value for when it is not. listen_host_server.test.ts starts the real server with these settings,
+ * ingest_stream_server.test.ts sees the clip URL the default gives the subsystem, and sign_in_vite_server.test.ts signs
+ * in through Vite.
  *
  *   node --test tests/unit/server/listen_host.test.ts
  */
@@ -124,9 +125,10 @@ test("Vite's API_TARGET default reaches the address the server listens on by def
   // and the server listens on 127.0.0.1.
   assertEquals(resolveListenHost(new URL(fallback).hostname).host, DEFAULT_LISTEN_HOST)
   assertEquals(new URL(fallback).port, '8000')
-  // The proxy sends the target's host as the Host header, and with APP_BASE_URL unset the API builds its sign-in
-  // addresses from it: under 127.0.0.1, a sign-in started at https://localhost:5173 came back to 127.0.0.1, where the
-  // browser does not send localhost's cookies.
+  // The proxy sends the target's host as the Host header. With APP_BASE_URL unset the API builds its sign-in addresses
+  // from the page's host, which Vite forwards, and from that Host header when it cannot use the forwarded one
+  // (server/forwarded.ts): under 127.0.0.1, a sign-in started at https://localhost:5173 would then come back to
+  // 127.0.0.1, where the browser does not send localhost's cookies.
   assertEquals(new URL(fallback).hostname, 'localhost', 'the API sees Host: localhost, the host a browser on this machine signs in from')
 })
 
@@ -253,17 +255,18 @@ test('the 4D callback default is the HTTPS page origin, which needs no LISTEN_HO
   }
 })
 
-test('sign-in through Vite comes back to the Host Vite sends, so the APP_BASE_URL examples are the HTTPS page origin, not the API\'s own port', async () => {
-  // Vite forwards /authenticate without the page's host (no xfwd), and unset, APP_BASE_URL gives way to X-Forwarded-Host,
-  // then Host (resolveBaseUrl): the target's. If the proxy starts forwarding the page's host, revisit the comments below.
+test('sign-in through Vite comes back to the page the phone opened, and the APP_BASE_URL examples are that HTTPS page origin, not the API\'s own port', async () => {
+  // Vite forwards /authenticate with the page's host (xfwd), and unset, APP_BASE_URL gives way to the origin a proxy on
+  // this machine forwarded (resolveBaseUrl, server/forwarded.ts); sign_in_vite_server.test.ts signs in that way. If the
+  // proxy stops forwarding the page's host, revisit the comments below.
   const config = await read('vite.config.ts')
   const routes = /const PROXIED_ROUTES = \[([\s\S]*?)\]/.exec(config)?.[1]
   assert(routes, 'vite.config.ts no longer lists PROXIED_ROUTES in the shape this test reads')
   assertMatch(routes, /^\s*'\/authenticate',/m, 'Vite forwards /authenticate')
-  assert(!/\bxfwd\b/.test(config), 'Vite now forwards the page\'s host: revisit the APP_BASE_URL comments in both env example files')
+  assertMatch(config, /\bxfwd: true\b/, 'Vite no longer forwards the page\'s host: revisit the APP_BASE_URL comments in both env example files')
   const resolveBaseUrl = /export function resolveBaseUrl\([^)]*\): string \{([\s\S]*?)\n\}/.exec(await read('server/portal_auth.ts'))?.[1]
   assert(resolveBaseUrl, 'server/portal_auth.ts no longer has resolveBaseUrl in the shape this test reads')
-  assertMatch(resolveBaseUrl, /publicBaseUrl[\s\S]*x-forwarded-host[\s\S]*'host'/)
+  assertMatch(resolveBaseUrl, /publicBaseUrl[\s\S]*forwarded\.read\(c\)\.origin/)
 
   const vitePort = /const VITE_PORT = Number\(process\.env\.VITE_PORT \?\? (\d+)\)/.exec(config)?.[1]
   assert(vitePort, 'vite.config.ts no longer gives VITE_PORT a default in the shape this test reads')
@@ -277,7 +280,9 @@ test('sign-in through Vite comes back to the Host Vite sends, so the APP_BASE_UR
     assertEquals(new URL(example).protocol, 'https:', `${file}: the page origin is HTTPS`)
     assertEquals(new URL(example).port, vitePort, `${file}: Vite's port, which forwards /authenticate, and not the API's own 8000, which speaks plain HTTP`)
     const comment = envComment(env, 'APP_BASE_URL')
-    assertStringIncludes(comment, 'whose proxy sends no X-Forwarded-Host', file)
-    assertStringIncludes(comment, 'Whenever sign-in is on, set it to the HTTPS page origin', file)
+    assertStringIncludes(comment, 'which forwards the page\'s host', file)
+    assertStringIncludes(comment, 'LISTEN_HOST', file)
+    assertStringIncludes(comment, 'set it to the HTTPS page origin', file)
+    assert(!/sends no X-Forwarded-Host|Whenever sign-in is on/.test(comment), `${file} still says Vite sends no host`)
   }
 })

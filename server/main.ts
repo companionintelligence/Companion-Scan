@@ -277,9 +277,18 @@ import {
   requireScanSession,
   sessionClaimsFor,
   setFallbackSessionSecret,
+  signInEnabled,
 } from './portal_auth.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { LISTEN_HOST_ENV, listeningLine, openListenWarning, resolveListenHost } from './listen_host.ts'
+import {
+  type ForwardedRequestLike,
+  forwardedView,
+  ignoredProxiesLine,
+  signInAddressWarning,
+  TRUSTED_PROXIES_VARIABLE,
+  trustedProxies,
+} from './forwarded.ts'
 import {
   HOSTNAME_FALLBACK_WARNING,
   isAllowedOrigin as isAllowedByList,
@@ -780,20 +789,31 @@ app.use(redactedRequestLogger())
 // DNS rebinding (S-06 of the 2026-12-02 iOS review): a request whose Host header names neither this machine nor a name
 // it is configured with is answered 421 before any route or socket upgrade runs. server/host_check.ts says which names
 // are answered, and the log says once for each refused name how to allow it.
-app.use(hostGuard(
-  hostAllowlist({
-    // On a Companion Hub the app is reached by the names the Hub sets in its env, which its Traefik routers match on
-    // (HUB_APP_HOST_VARIABLES). Unset anywhere else.
-    names: [TAILSCALE_HOSTNAME, ...HUB_APP_HOST_VARIABLES.map((name) => process.env[name])],
-    // FDANYONE_CALLBACK_BASE is where the 4D subsystem fetches clips from, so its host names this machine too.
-    urls: [ALLOWED_ORIGIN_PREFIX, portalAuthConfig().publicBaseUrl, process.env.FDANYONE_CALLBACK_BASE],
-    // And on a Hub the names that reach the app past Traefik: the Hub's list for it (HUB_GATEWAY_ALLOWED_HOSTS: its
-    // tailnet names, host.docker.internal, its LAN names), or on a Hub that writes none, the entries that name no
-    // particular Hub.
-    hubHosts: hubAllowedHosts(process.env),
-  }),
-  (line) => console.warn(`[server] ${line}`),
-))
+const HOST_ALLOWLIST = hostAllowlist({
+  // On a Companion Hub the app is reached by the names the Hub sets in its env, which its Traefik routers match on
+  // (HUB_APP_HOST_VARIABLES). Unset anywhere else.
+  names: [TAILSCALE_HOSTNAME, ...HUB_APP_HOST_VARIABLES.map((name) => process.env[name])],
+  // FDANYONE_CALLBACK_BASE is where the 4D subsystem fetches clips from, so its host names this machine too.
+  urls: [ALLOWED_ORIGIN_PREFIX, portalAuthConfig().publicBaseUrl, process.env.FDANYONE_CALLBACK_BASE],
+  // And on a Hub the names that reach the app past Traefik: the Hub's list for it (HUB_GATEWAY_ALLOWED_HOSTS: its
+  // tailnet names, host.docker.internal, its LAN names), or on a Hub that writes none, the entries that name no
+  // particular Hub.
+  hubHosts: hubAllowedHosts(process.env),
+})
+app.use(hostGuard(HOST_ALLOWLIST, (line) => console.warn(`[server] ${line}`)))
+
+// Who the client is behind a proxy (C-02 of the 2026-12-02 iOS review): X-Forwarded-For, -Proto and -Host are believed
+// from a proxy on this machine (Vite) and from the ones HUB_TRUSTED_PROXY_CIDRS lists (a Companion Hub writes Traefik's
+// address and its edge hops there), and from no one else. A forwarded host must be one of the names above. Sign-in reads
+// them for the address it sends people back to, its per-address budgets and a cookie's Secure flag, and the share links
+// for their base (clientBaseUrl). server/forwarded.ts has the rules.
+const TRUSTED_PROXIES = trustedProxies(process.env[TRUSTED_PROXIES_VARIABLE])
+const IGNORED_PROXIES = ignoredProxiesLine(TRUSTED_PROXIES)
+if (IGNORED_PROXIES) console.warn(`[server] ${IGNORED_PROXIES}`)
+if (TRUSTED_PROXIES.ranges.length > 0) {
+  console.log(`[server] Forwarded headers are believed from this machine and from ${TRUSTED_PROXIES_VARIABLE}: ${TRUSTED_PROXIES.ranges.join(', ')}`)
+}
+const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
 app.use(
   cors({
     origin: (origin) => {
@@ -4058,27 +4078,26 @@ function warnOnScanIdCollision(world: WorldProject): void {
 }
 
 /**
- * Best client-facing base URL: request origin → forwarded host → Vite default. A native shell's
- * origin is its own bundle on the device (capacitor://localhost, tauri://localhost, …), which no one
- * else can open, so a request from a shell gets this server's public address (APP_BASE_URL) when it
- * has one, and otherwise the address the request reached this server at.
+ * Best client-facing base URL: request origin → the origin a trusted proxy forwarded → Vite default.
+ * A native shell's origin is its own bundle on the device (capacitor://localhost, tauri://localhost,
+ * …), which no one else can open, so a request from a shell gets this server's public address
+ * (APP_BASE_URL) when it has one, and otherwise the address the request reached this server at. A
+ * forwarded origin counts only from a proxy the server trusts, for a host it answers to
+ * (server/forwarded.ts): through Vite, the HTTPS page the person opened.
  */
-function clientBaseUrl(c: { req: { url: string; header: (name: string) => string | undefined } }): string {
+function clientBaseUrl(c: ForwardedRequestLike): string {
   const origin = c.req.header('origin')
   if (origin && isAllowedOrigin(origin) && !isNativeShellOrigin(origin)) return origin
   if (origin && isNativeShellOrigin(origin) && ORIGIN_ALLOWLIST.publicOrigin) return ORIGIN_ALLOWLIST.publicOrigin
 
-  const forwardedHost = c.req.header('x-forwarded-host')
-  if (forwardedHost) {
-    const forwardedProto = c.req.header('x-forwarded-proto') ?? 'https'
-    return `${forwardedProto}://${forwardedHost}`
-  }
+  const seen = FORWARDED.read(c)
+  if (seen.forwardedOrigin) return seen.origin
 
   const url = new URL(c.req.url)
   if ((url.hostname === 'localhost' || url.hostname === '127.0.0.1') && url.port === String(PORT)) {
     return viteBaseUrlFromEnv()
   }
-  return `${url.protocol}//${url.host}`
+  return seen.origin
 }
 
 /**
@@ -4119,7 +4138,7 @@ function viteBaseUrlFromEnv(): string {
  * owner is handed the owner link. `shareableRoles` (server/world/world_access.ts) says which.
  */
 function shareLinks(
-  c: { req: { url: string; header: (name: string) => string | undefined } },
+  c: ForwardedRequestLike,
   world: WorldProject,
   roles: readonly MemberRole[],
 ): Partial<Record<MemberRole, string>> {
@@ -8677,6 +8696,8 @@ registerPortalAuth(app, portalAuthConfig(), {
     if (!owner) return '/editor?world=default'
     return `/editor?world=${world.shareSlug}&token=${encodeURIComponent(owner.token)}`
   },
+  // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
+  forwarded: FORWARDED,
 })
 
 // ── Companion Memory (CI-Server) ────────────────────────────────────────────
@@ -8939,6 +8960,16 @@ const server = serve({
   // When other machines can reach every route and none asks who is calling, say so once, and keep serving.
   const openWarning = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON)
   if (openWarning) console.warn(`[server] ${openWarning}`)
+  // When a sign-in that reaches this port from another machine would be sent back to a plain-HTTP address, say which
+  // setting fixes it (server/forwarded.ts).
+  const signInWarning = signInAddressWarning({
+    signInOn: signInEnabled(portalAuthConfig()),
+    appBaseUrl: portalAuthConfig().publicBaseUrl,
+    listenHost: LISTEN_HOST,
+    port: info.port,
+    example: viteBaseUrlFromEnv(),
+  })
+  if (signInWarning) console.warn(`[server] ${signInWarning}`)
 })
 injectWebSocket(server)
 // Deno pinged idle WebSockets and closed the ones that stopped answering; ws does not (server/ws_heartbeat.ts).

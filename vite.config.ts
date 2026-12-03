@@ -64,10 +64,11 @@ if (HOSTNAME_SOURCE === 'default') {
 
 // The API server the proxy forwards to. It listens on 127.0.0.1 unless LISTEN_HOST says otherwise
 // (server/listen_host.ts), and the name localhost reaches it there: Node tries each address the name resolves to. The
-// name, not the address, because the proxy sends the target's host as the Host header (changeOrigin), and with
-// APP_BASE_URL unset the API builds its sign-in addresses from that header (resolveBaseUrl, server/portal_auth.ts): a
-// sign-in started at https://localhost:5173 on this machine then comes back to localhost, whose cookies the browser
-// holds. Overridable so test harnesses can point one Vite instance at an isolated server (e.g.
+// name, not the address, because the proxy sends the target's host as the Host header (changeOrigin). With
+// APP_BASE_URL unset the API builds its sign-in addresses from the page's host, which the proxy forwards (xfwd, below),
+// and from that Host header only when it cannot use the forwarded one (server/forwarded.ts): a sign-in started at
+// https://localhost:5173 on this machine then still comes back to localhost, whose cookies the browser holds.
+// Overridable so test harnesses can point one Vite instance at an isolated server (e.g.
 // API_TARGET=http://localhost:8100), and for a server that LISTEN_HOST put on one other address.
 // tests/unit/server/listen_host.test.ts holds the default.
 const API_TARGET = process.env.API_TARGET ?? 'http://localhost:8000'
@@ -154,12 +155,28 @@ const PROXIED_ROUTES = [
   '/api/mcp', // the agent MCP server (server/agent_mcp/), so agents reach it at the page's HTTPS address
 ]
 
+// Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy adds X-Forwarded-For (the
+// client's address), X-Forwarded-Proto (`https`) and X-Forwarded-Host (the name the page was opened at). The API
+// believes them from a proxy on this machine (server/forwarded.ts) and uses them for the address it sends a sign-in
+// back to, for its per-address budgets and the address the approval page names, for a cookie's Secure flag, and for the
+// base of share links. Vite would pass on an X-Forwarded-Host the client sent in place of its own, and add its entries
+// after the client's own X-Forwarded-For and -Proto, so the client's copies are dropped first: `bypass` runs before the
+// proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. `vite preview`
+// takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the real API server.
+const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
+function dropClientForwarding(req: { headers: Record<string, unknown> }): undefined {
+  for (const name of CLIENT_FORWARDING_HEADERS) delete req.headers[name]
+  return undefined
+}
+
 const proxy: Record<string, object> = {}
 for (const route of PROXIED_ROUTES) {
   proxy[route] = {
     target: API_TARGET,
     changeOrigin: true,
     secure: false,
+    xfwd: true,
+    bypass: dropClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route}]`, err))
     },
@@ -171,6 +188,8 @@ for (const route of ['/rtc-signal', '/events']) {
     ws: true,
     changeOrigin: true,
     secure: false,
+    xfwd: true,
+    bypass: dropClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route} ws]`, err))
     },

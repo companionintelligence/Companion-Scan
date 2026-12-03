@@ -49,8 +49,13 @@
  *                              endpoints are discovered from it (see discoverPortal)
  *   OIDC_CLIENT_ID             public client id (default: ci-web-xr-scan) — must be
  *                              registered in Portal's PUBLIC_CLIENTS
- *   APP_BASE_URL               this app's stable public origin (Hub-injected);
- *                              falls back to x-forwarded-proto/host, then Host
+ *   APP_BASE_URL               this app's stable public origin (Hub-injected). Unset, the origin the
+ *                              request came in on: from a trusted proxy (Vite on this machine, or one in
+ *                              HUB_TRUSTED_PROXY_CIDRS) its X-Forwarded-Proto and -Host, otherwise the
+ *                              request's own scheme and Host (server/forwarded.ts)
+ *   HUB_TRUSTED_PROXY_CIDRS    proxies besides loopback whose X-Forwarded-* headers are believed: for the
+ *                              address above, the per-address budgets and a cookie's Secure flag. A
+ *                              Companion Hub writes it (forwarded.ts says what it holds)
  *   PORTAL_OIDC_ALLOWED_EMAILS comma-separated account allowlist (empty = reject)
  *   PORTAL_OIDC_JWKS_URI       optional JWKS override (default: the discovered jwks_uri)
  *   PORTAL_OIDC_AUDIENCE       comma-separated accepted aud values (default: client id)
@@ -61,9 +66,10 @@
 import type { Context, Hono } from 'hono'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { registerDeviceSignIn } from './device_sign_in.ts'
+import { defaultForwardedView, type ForwardedView } from './forwarded.ts'
 import { configuredSessionSecret } from './session_secret.ts'
 import { readTextCapped } from './wp-a-body.ts'
-import { HitLimiter, remoteAddressOf } from './wp-a-client-logs.ts'
+import { HitLimiter } from './wp-a-client-logs.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -567,6 +573,12 @@ export interface PortalAuthDeps {
   fetch?: typeof fetch
   /** The clock for code sign-ins (device_sign_in.ts): their five minutes and the poll interval. Tests pass their own. */
   now?: () => number
+  /**
+   * Reads who the client is behind a proxy (forwarded.ts): its address, whether it came over HTTPS, and the origin it
+   * opened. main.ts passes the proxies HUB_TRUSTED_PROXY_CIDRS names and the host names the API answers to. Left out,
+   * loopback is trusted and a forwarded host must be one every install answers to.
+   */
+  forwarded?: ForwardedView
 }
 
 const STATE_COOKIE = 'oidc_state'
@@ -624,8 +636,8 @@ const SHELL_CODE_TTL_MS = 60_000
 /**
  * What POST /authenticate/shell/exchange accepts. The route is open before sign-in, so a stranger can
  * call it. A real body is a code and a verifier, about 110 bytes, and a sign-in makes one request.
- * The budget is per connection address, as for POST /client-logs, and is never charged to a request
- * that names a live code: see the handler.
+ * The budget is per client address (forwarded.ts), and is never charged to a request that names a
+ * live code: see the handler.
  */
 const SHELL_EXCHANGE_MAX_BODY_BYTES = 4096
 const SHELL_EXCHANGE_MAX_PER_WINDOW = 60
@@ -652,8 +664,12 @@ function cookie(c: Context, name: string): string | null {
   return null
 }
 
-function setCookie(c: Context, name: string, value: string, maxAgeSec: number, path = '/') {
-  const secure = new URL(c.req.url).protocol === 'https:' || c.req.header('x-forwarded-proto') === 'https'
+/**
+ * Sets a cookie, Secure when `secure` says the browser's connection is HTTPS. The caller decides from the request as
+ * forwarded.ts reads it, never from an X-Forwarded-Proto a client could send straight to this port: a cookie a browser
+ * gets over HTTPS must not then go out over plain HTTP, and a Secure cookie sent to a plain-HTTP page is dropped.
+ */
+function setCookie(c: Context, name: string, value: string, maxAgeSec: number, secure: boolean, path = '/') {
   c.header('Set-Cookie',
     `${name}=${encodeURIComponent(value)}; Path=${path}; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`,
     { append: true })
@@ -663,12 +679,14 @@ function clearCookie(c: Context, name: string, path = '/') {
   c.header('Set-Cookie', `${name}=; Path=${path}; Max-Age=0; HttpOnly; SameSite=Lax`, { append: true })
 }
 
-/** Resolve this app's externally-reachable origin for redirect_uri construction. */
-export function resolveBaseUrl(c: Context, cfg: PortalAuthConfig): string {
+/**
+ * This app's origin as the person reached it, for the redirect_uri and the device sign-in address: APP_BASE_URL when it
+ * is set; otherwise the origin the request came in on (forwarded.ts), which through Vite on this machine is the HTTPS
+ * page the person opened, and for a request that reached this port from another machine, its own scheme and Host.
+ */
+export function resolveBaseUrl(c: Context, cfg: PortalAuthConfig, forwarded: ForwardedView): string {
   if (cfg.publicBaseUrl) return cfg.publicBaseUrl
-  const proto = c.req.header('x-forwarded-proto') ?? new URL(c.req.url).protocol.replace(':', '')
-  const host = c.req.header('x-forwarded-host') ?? c.req.header('host') ?? new URL(c.req.url).host
-  return `${proto}://${host}`
+  return forwarded.read(c).origin
 }
 
 /** True only when the master switch is on AND an issuer is set. This is what GET /authenticate/status reports. */
@@ -701,6 +719,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   }
   console.log(`[portal-auth] Companion Account sign-in enabled (issuer ${cfg.issuerUrl}, client ${cfg.clientId})`)
   const portalFetch = deps.fetch ?? fetch
+  const forwarded = deps.forwarded ?? defaultForwardedView()
   const metadata = createMetadataCache(cfg.issuerUrl, portalFetch)
   // Read at boot, so the setup log says what CI-Portal offered before anyone signs in.
   void metadata()
@@ -725,7 +744,8 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // same signed session a shell exchange hands out. The approval page reads the session cookie only, never a Bearer
   // header or `?token=`, so a link cannot carry someone's session into it.
   registerDeviceSignIn(app, {
-    baseUrl: (c) => resolveBaseUrl(c, cfg),
+    baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
+    clientAddress: (c) => forwarded.clientAddress(c),
     webSession: async (c) => {
       const token = cookie(c, SESSION_COOKIE)
       return token ? await sessionClaimsFor(token, cfg) : null
@@ -747,23 +767,25 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     // The app's state is optional, and has the verifier's shape when it is sent: 32 random bytes, base64url.
     const shellState = c.req.query('state') ?? ''
     if (shell && shellState !== '' && !PKCE_SHAPE.test(shellState)) return c.text('Shell sign-in state is malformed', 400)
-    if (shell) setCookie(c, SHELL_CHALLENGE_COOKIE, shellChallenge, HANDSHAKE_TTL_SEC, '/authenticate')
+    // The handshake cookies are set on the page the browser is on, so they are Secure when its connection is HTTPS.
+    const secure = forwarded.isHttps(c)
+    if (shell) setCookie(c, SHELL_CHALLENGE_COOKIE, shellChallenge, HANDSHAKE_TTL_SEC, secure, '/authenticate')
     else clearCookie(c, SHELL_CHALLENGE_COOKIE, '/authenticate')
-    if (shell && shellState !== '') setCookie(c, SHELL_STATE_COOKIE, shellState, HANDSHAKE_TTL_SEC, '/authenticate')
+    if (shell && shellState !== '') setCookie(c, SHELL_STATE_COOKIE, shellState, HANDSHAKE_TTL_SEC, secure, '/authenticate')
     else clearCookie(c, SHELL_STATE_COOKIE, '/authenticate')
     // Which app gets the code back. The desktop and Quest apps are marked with their `shell` value; the phone app's
     // sign-in sets nothing and is unchanged.
     if (shellReturn === DESKTOP_RETURN_URL || shellReturn === QUEST_RETURN_URL) {
-      setCookie(c, SHELL_APP_COOKIE, c.req.query('shell') ?? '', HANDSHAKE_TTL_SEC, '/authenticate')
+      setCookie(c, SHELL_APP_COOKIE, c.req.query('shell') ?? '', HANDSHAKE_TTL_SEC, secure, '/authenticate')
     } else clearCookie(c, SHELL_APP_COOKIE, '/authenticate')
     const { verifier, challenge } = await createPkcePair()
     const state = createStateNonce()
-    setCookie(c, STATE_COOKIE, state, HANDSHAKE_TTL_SEC, '/authenticate')
-    setCookie(c, PKCE_COOKIE, verifier, HANDSHAKE_TTL_SEC, '/authenticate')
+    setCookie(c, STATE_COOKIE, state, HANDSHAKE_TTL_SEC, secure, '/authenticate')
+    setCookie(c, PKCE_COOKIE, verifier, HANDSHAKE_TTL_SEC, secure, '/authenticate')
     const wanted = safeRelativePath(c.req.query('redirect'))
-    if (wanted) setCookie(c, REDIRECT_COOKIE, wanted, HANDSHAKE_TTL_SEC, '/authenticate')
+    if (wanted) setCookie(c, REDIRECT_COOKIE, wanted, HANDSHAKE_TTL_SEC, secure, '/authenticate')
 
-    const redirectUri = `${resolveBaseUrl(c, cfg)}/authenticate/oidc/callback`
+    const redirectUri = `${resolveBaseUrl(c, cfg, forwarded)}/authenticate/oidc/callback`
     const url = new URL((await metadata()).authorizationEndpoint)
     url.searchParams.set('client_id', cfg.clientId)
     url.searchParams.set('redirect_uri', redirectUri)
@@ -790,7 +812,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     }
     if (!verifier) return c.text('Sign-in session expired — please try again', 400)
 
-    const redirectUri = `${resolveBaseUrl(c, cfg)}/authenticate/oidc/callback`
+    const redirectUri = `${resolveBaseUrl(c, cfg, forwarded)}/authenticate/oidc/callback`
     let tokenResp: Response
     try {
       tokenResp = await portalFetch((await metadata()).tokenEndpoint, {
@@ -872,7 +894,11 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       return c.redirect(`${appReturn}?code=${shellCode}${back}`, 302)
     }
 
-    setCookie(c, SESSION_COOKIE, await signSession(claims, cfg.sessionSecret), cfg.sessionTtlSec)
+    // The Portal sends the browser back to redirect_uri and nowhere else, so this request is on that address: when it is
+    // https (APP_BASE_URL is, on a Hub), the browser's connection is too, even when the proxy in front is not one this
+    // server trusts to say so.
+    const secure = forwarded.isHttps(c) || redirectUri.startsWith('https:')
+    setCookie(c, SESSION_COOKIE, await signSession(claims, cfg.sessionSecret), cfg.sessionTtlSec, secure)
     console.log(`[portal-auth] ${profile.email} signed in via Companion Account`)
 
     const wanted = safeRelativePath(cookie(c, REDIRECT_COOKIE))
@@ -884,14 +910,15 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // Open before sign-in, so it is bounded in two ways.
   //  - Memory: the body is counted as it arrives and cut off at the cap, never buffered whole. That comes
   //    first and is the same for every caller, because the body has to be read to see which code it names.
-  //  - Junk: a budget per connection address (HitLimiter, as for POST /client-logs) answers 429. It is
+  //  - Junk: a budget per client address (HitLimiter, as for POST /client-logs) answers 429. It is
   //    charged to every request except one that names a live code, because that request is the sign-in.
-  //    The address is the connection's own, never X-Forwarded-For, which the client sets. Behind a reverse
-  //    proxy (`vite preview` on a phone install, see PROXIED_ROUTES in vite.config.ts, or whatever serves
-  //    a Hub app at its public APP_BASE_URL) that is the proxy's address for every caller, so the budget
-  //    is one bucket for all of them, and a stranger who spends it with 60 junk requests a minute must
-  //    not be able to turn real sign-ins away. A stranger cannot name a live code (32 random bytes), so
-  //    the exemption is no lever for them.
+  //    The address is the connection's own, or behind a proxy this server trusts (Vite on this machine,
+  //    a Hub's Traefik) the client's, from the X-Forwarded-For that proxy wrote (forwarded.ts); never an
+  //    X-Forwarded-For a client sent straight to this port. Behind a proxy it does not trust (a Hub's
+  //    Private VPN, a proxy of your own not listed in HUB_TRUSTED_PROXY_CIDRS) the address is the proxy's
+  //    for every caller, so the budget is one bucket for all of them, and a stranger who spends it with 60
+  //    junk requests a minute must not be able to turn real sign-ins away. A stranger cannot name a live
+  //    code (32 random bytes), so the exemption is no lever for them.
   const shellExchangeLimiter = new HitLimiter(SHELL_EXCHANGE_MAX_PER_WINDOW, SHELL_EXCHANGE_WINDOW_MS)
   app.post('/authenticate/shell/exchange', async (c) => {
     // Refused before it is read when it declares more than the cap, and cut off at the cap when it declares
@@ -907,7 +934,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     // Swept first, so a code past its minute is dead for the budget as well as for the exchange below.
     // Nothing awaits between here and the delete below, so a code that is live for the budget is the one taken.
     sweepShellCodes()
-    if (!shellCodes.has(code) && !shellExchangeLimiter.allow(remoteAddressOf(c.env), Date.now())) {
+    if (!shellCodes.has(code) && !shellExchangeLimiter.allow(forwarded.clientAddress(c), Date.now())) {
       c.header('Retry-After', String(SHELL_EXCHANGE_WINDOW_MS / 1000))
       return c.json({ error: 'Too many sign-in attempts. Wait a minute and start again.' }, 429)
     }
