@@ -31,17 +31,30 @@ export interface ScanUploadReply {
   size: number
   job: string
   projectTransformRejected?: string
+  /** The RoomPlan room's file beside the scan, when the upload carried one and it was kept (server/room_plan.ts). */
+  roomPlan?: string
+  /** Why the room the upload carried was not kept. The scan was stored without it. */
+  roomPlanRejected?: string
 }
 
-/** What a repeat is known by: the client's key and a hash of the bytes. Null when the request names no usable key. */
-export function uploadReplayKey(header: string | null | undefined, file: Uint8Array, metadata: string | null): string | null {
+/**
+ * What a repeat is known by: the client's key and a hash of the bytes. Null when the request names no usable key. A RoomPlan
+ * room (`roomPlan`, server/room_plan.ts) is hashed with them when the upload carried one, so the key of an upload without a
+ * room is what it always was.
+ */
+export function uploadReplayKey(
+  header: string | null | undefined,
+  file: Uint8Array,
+  metadata: string | null,
+  roomPlan: string | null = null,
+): string | null {
   const key = header?.trim()
   if (!key || key.length > UPLOAD_KEY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(key)) return null
   const hash = createHash('sha256')
     .update(file)
     .update(metadata === null ? 'no metadata' : `metadata:${metadata}`)
-    .digest('hex')
-  return `${key}\n${hash}`
+  if (roomPlan !== null) hash.update(`roomPlan:${roomPlan}`)
+  return `${key}\n${hash.digest('hex')}`
 }
 
 interface Entry {

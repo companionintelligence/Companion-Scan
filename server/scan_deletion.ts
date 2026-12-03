@@ -12,6 +12,7 @@
  *     from an upload is the only real geometry it has;
  *   - what the splat and person jobs wrote (the suffixes main.ts serves as splat artifacts) and a person scan's `.4d/` folder;
  *   - what panoptic-lift wrote: `.panoptic.detections.json` and `.panoptic-lift.manifest.json`;
+ *   - the RoomPlan room the iOS app sent with it, `.roomplan.json` (server/room_plan.ts);
  *   - its interactive assets' `.interactive/` folder: the GLBs and delivery reports, and the PhysAg3D case folders that hold
  *     a copy of the keyframe each was made from (server/physag3d/asset_files.ts); a case folder under PHYSAG3D_RUNS_DIR goes
  *     with the session whose frame it copied (`removeSessionCopies`);
@@ -63,6 +64,7 @@ import {
   UNPUBLISHED_UPLOAD_MAX_AGE_MS,
 } from './session_deletion.ts'
 import { PART_SUFFIX } from './world/scan_store.ts'
+import { ROOM_PLAN_SUFFIX } from './room_plan.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
 
@@ -79,6 +81,12 @@ const LINGBOT_GLB_SUFFIX = '.lingbot.glb'
  * two names (SPLAT_ARTIFACT_MIME) and passes them in `splatSuffixes` too; a name in both lists is removed once.
  */
 const PANOPTIC_LIFT_SUFFIXES = ['.panoptic.detections.json', '.panoptic-lift.manifest.json'] as const
+
+/**
+ * The RoomPlan room the upload kept beside the scan (server/room_plan.ts). Taken here whatever main.ts serves, for the reason
+ * panoptic-lift's files are: it describes the scan's room. main.ts serves it too, so it is in `splatSuffixes` as well.
+ */
+const ROOM_SUFFIXES = [ROOM_PLAN_SUFFIX] as const
 
 /** The folder under the scans directory that SenseNova jobs write into, one folder per job. */
 const SENSENOVA_DIR = '.sensenova'
@@ -196,6 +204,7 @@ export async function removeScanFiles(opts: {
     ...OPTIMIZER_SUFFIXES,
     LINGBOT_GLB_SUFFIX,
     ...PANOPTIC_LIFT_SUFFIXES,
+    ...ROOM_SUFFIXES,
     ...opts.splatSuffixes,
   ])].map((suffix) => `${scansDir}/${base}${suffix}`)
   for (const path of derivedFiles) count(await removeEntry(path, false), () => (result.derived += 1))
@@ -359,7 +368,7 @@ async function keepForLater(filename: string, running: readonly RunningScanJob[]
 
 /**
  * Whether a file name under `/scans` is the scan being deleted or one of the files made from it: its GLB, the optimizer's,
- * LingBot-Map's, panoptic-lift's and the splat and person files (`splatSuffixes`), the scan's base name, and the folders
+ * LingBot-Map's, panoptic-lift's, its RoomPlan room, the splat and person files (`splatSuffixes`), the scan's base name, and the folders
  * served under `/scans/<folder>/<file>`: a person sequence's frames (`.4d`) and the interactive assets. main.ts answers 404
  * for it, as for a scan that is gone.
  */
@@ -368,7 +377,7 @@ export function isServedFileOfScanBeingDeleted(name: string, splatSuffixes: read
     const base = filename.replace(/\.glb$/, '')
     if (name === filename || name === base || name === `${base}.json`) return true
     if (name === `${base}.4d` || name === `${base}${INTERACTIVE_ASSET_DIR_SUFFIX}`) return true
-    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...splatSuffixes]
+    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...ROOM_SUFFIXES, ...splatSuffixes]
     if (suffixes.some((suffix) => name === `${base}${suffix}`)) return true
   }
   return false

@@ -111,6 +111,8 @@ import {
   type NativeWorldMapStart,
   type ScanARPlugin,
 } from './native-bridge.ts'
+import { readRoomPlanRoom, type RoomPlanRejection } from '../world/room-plan.ts'
+import type { RoomPlanRoom } from '../world/types.ts'
 
 /** Hit-test samples per side of the overlay rect. 20 gives a 5% grid, which is enough to place a decal. */
 const HIT_GRID = 20
@@ -303,6 +305,18 @@ function worldMapNameFromPage(): string | undefined {
 export type WorldMapState = NativeWorldMapStart | 'unsupported'
 
 /**
+ * What NativeARProvider.captureRoom() came to: the room RoomPlan took, read by readRoomPlanRoom with the surfaces it left
+ * out; the person closing RoomPlan; RoomPlan or the plugin refusing, in its words; a room that did not read; or, with
+ * nothing asked and nothing stopped, no room capture here.
+ */
+export type RoomCapture =
+  | { outcome: 'kept'; room: RoomPlanRoom; dropped: number }
+  | { outcome: 'cancelled' }
+  | { outcome: 'failed'; reason: string }
+  | { outcome: 'unreadable'; reason: RoomPlanRejection }
+  | { outcome: 'unavailable' }
+
+/**
  * The depth map that came back with `frame`, as RawDepth. Throws when the payload, its size or the projection is not
  * usable. The registration is claimed only for ARKit, and only when the two grids have one shape (DepthRegistration,
  * ../shared/keyframe-depth.ts, says why).
@@ -403,6 +417,15 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private captureInFlight = false
   /** Whether the running plugin encodes keyframes itself (`capabilities().keyframeJpeg`). */
   private keyframeJpeg = false
+  /** Whether the running plugin captures rooms with RoomPlan (`capabilities().roomPlan`: the iOS app on a LiDAR iPhone). */
+  private roomPlanSupported = false
+  /**
+   * True from the moment captureRoom() hands the session to RoomPlan until the session is torn down. The scan is over then:
+   * nothing more of the session is read (sessionEvents) or captured from it (refuseAfterFailure).
+   */
+  private roomCaptureOpen = false
+  /** Set once the room capture has ended this session (captureRoom); a new start clears it, as it clears sessionFailure. */
+  private endedForRoom = false
   private keyframeInFlight = false
   private firstPoseAt: number | null = null
   /**
@@ -473,6 +496,15 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return this.sessionFailure
   }
 
+  /**
+   * Why the native session ended under the scan, or null when it has not since the last start: ARKit failed it
+   * (sessionFailed), or the room capture took it as the scan ended (captureRoom). No session runs again in that scan, and the
+   * provider reads `idle` as before a start, which this tells apart.
+   */
+  sessionEnded(): string | null {
+    return this.sessionFailure ?? (this.endedForRoom ? 'the scan ended for the room capture' : null)
+  }
+
   /** `native` while the ARKit / ARCore session runs, `fallback` once the web runtime has taken over. */
   activeRuntime(): 'native' | 'fallback' | 'idle' {
     if (this.delegate) return 'fallback'
@@ -512,6 +544,44 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     if (!plugin || !this.nativeRunning) throw new Error('Native AR is not running')
     if (!this.worldMapSupported || !plugin.saveWorldMap) throw new Error('World maps are not available on this platform')
     return plugin.saveWorldMap({ name })
+  }
+
+  /**
+   * Whether captureRoom() would ask the plugin: the native session runs, is not stopping or failed, and its plugin captures
+   * rooms with RoomPlan (`capabilities().roomPlan`). False after a hand-over to the web runtime, and on Android.
+   */
+  canCaptureRoom(): boolean {
+    return !this.delegate && this.nativeRunning && this.stopping === null && this.sessionFailure === null
+      && !this.roomCaptureOpen && this.roomPlanSupported && typeof this.plugin?.captureRoom === 'function'
+  }
+
+  /**
+   * Takes the room with Apple's RoomPlan on this scan's own session, as the scan ends (R-18 of the 2026-12-02 iOS review, a
+   * prototype; src/ar/room-model.ts). The plugin shows RoomPlan's screen over the app on the running ARKit session
+   * (ScanARPlugin+RoomPlan.swift), so the room is in the frame of the scan's poses as long as ARKit keeps tracking, and the
+   * room's `frame` says whether it did. The walk is over from the call on: nothing more of the session is read or captured
+   * here, and once the plugin answers this provider stops, whatever the person did on RoomPlan's screen.
+   *
+   * Never rejects (RoomCapture says what came of it). `unavailable`, when canCaptureRoom() is false, asks nothing and stops
+   * nothing.
+   */
+  async captureRoom(): Promise<RoomCapture> {
+    const plugin = this.plugin
+    if (!this.canCaptureRoom() || !plugin?.captureRoom) return { outcome: 'unavailable' }
+    this.sessionEvents = false
+    this.roomCaptureOpen = true
+    this.endedForRoom = true
+    try {
+      const answer = await plugin.captureRoom()
+      if (answer?.room === undefined || answer.room === null) return { outcome: 'cancelled' }
+      const read = readRoomPlanRoom(answer.room)
+      if ('rejected' in read) return { outcome: 'unreadable', reason: read.rejected }
+      return { outcome: 'kept', room: read.room, dropped: read.dropped }
+    } catch (err) {
+      return { outcome: 'failed', reason: err instanceof Error ? err.message : String(err) }
+    } finally {
+      this.stop()
+    }
   }
 
   async start(canvas: HTMLCanvasElement): Promise<void> {
@@ -560,6 +630,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
 
   private async startNativeSession(plugin: ScanARPlugin, canvas: HTMLCanvasElement, stops: number): Promise<void> {
     this.sessionFailure = null
+    this.endedForRoom = false
     this.nativeRun = 1
     // Listen before starting, so the first pose cannot be lost in between.
     this.sessionEvents = true
@@ -578,6 +649,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const capabilities = await plugin.capabilities().catch(() => null)
     this.worldMapSupported = capabilities?.worldMap === true
     this.keyframeJpeg = capabilities?.keyframeJpeg === true
+    this.roomPlanSupported = capabilities?.roomPlan === true
     // Planes come only after start(), so listening here, between the capabilities and the start, misses none. A new
     // session's planes are in a new frame: the last session's, kept for its export, go.
     this.nativeScene = null
@@ -663,6 +735,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.nativeRunning = false
     this.depthRunning = false
     this.keyframeJpeg = false
+    this.roomPlanSupported = false
+    this.roomCaptureOpen = false
     this.worldMapResult = null
     // A later start is a new map: its first trustworthy frame begins a new epoch instead of being compared with this session's.
     this.epochs.noteSessionEnd()
@@ -916,9 +990,13 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     }
   }
 
-  /** A session ARKit has failed answers nothing: its last frame is not a current one. */
+  /**
+   * A session ARKit has failed answers nothing: its last frame is not a current one. Nor does one handed to RoomPlan: the scan
+   * is over, and its frames are RoomPlan's walk.
+   */
   private refuseAfterFailure(): void {
     if (this.sessionFailure !== null) throw new Error(`AR stopped: ${this.sessionFailure}`)
+    if (this.roomCaptureOpen) throw new Error('AR stopped: the scan ended for the room capture')
   }
 
   /**
@@ -1071,7 +1149,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
    * cannot give one. Not part of ARProvider: only the native runtime has depth.
    */
   async captureDepth(): Promise<{ width: number; height: number; meters: Float32Array } | null> {
-    if (this.delegate || !this.plugin || !this.nativeRunning || this.sessionFailure !== null) return null
+    if (this.delegate || !this.plugin || !this.nativeRunning || this.sessionFailure !== null || this.roomCaptureOpen) return null
     const frame = await this.plugin.captureFrame({ depth: true })
     if (!frame.depth) return null
     const { width, height } = frame.depth
@@ -1114,7 +1192,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     if (this.delegate) {
       return this.delegate.hitTestAsync ? this.delegate.hitTestAsync(x, y) : this.delegate.hitTest(x, y)
     }
-    if (!this.plugin || !this.nativeRunning || this.sessionFailure !== null) return null
+    if (!this.plugin || !this.nativeRunning || this.sessionFailure !== null || this.roomCaptureOpen) return null
     return this.sampleToHit(await this.plugin.hitTest({ x, y }))
   }
 

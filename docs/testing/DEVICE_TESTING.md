@@ -383,6 +383,21 @@ app loads the engine without its SLAM chunk, which `src/ar/eighthwall.ts` loads 
 (`tests/unit/node/desktop_engine_state.test.ts`), and a scan on 8th Wall offers person capture again
 (`person_clip_camera.test.ts`). Not run on a device.
 
+**Room, the RoomPlan prototype** (R-18 of the 2026-12-02 iOS review, off by default; [docs/targets/ios.md](../targets/ios.md)).
+Row 23 needs an iPhone with LiDAR, a tape measure, the Mac's server log, and an iPhone without LiDAR for its last step.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 23 | On the LiDAR iPhone, tap Walk the room, pick a scratch Place, walk until tracking reads NORMAL, and tap **More**. Turn **Room** on, scan the room for a minute, then tap **Stop** and **Save and stop**. RoomPlan's screen opens: walk the walls as its coaching says, tap **Done**, time how long until the button reads **Keep room**, and tap it. On the Mac, open the scan's room, the newest `*.roomplan.json` in the server's scans folder (`SCANS_DIR`, `./scans` by default), and measure two walls and a door with the tape. Then scan again with Room on and tap **Cancel** on RoomPlan's screen. Last, on the iPhone without LiDAR, open **More** | The server log says `[scan] Saved the RoomPlan room of <scan>: <n> surfaces`, and the file holds `walls`, `doors`, `windows`, `openings` and `floors`, `roomPlanVersion`, `osVersion` and `frame`. Write down the build time after Done (the capture gives up after 30 s), `frame` (`scan` is expected; `unverified` means RoomPlan's room cannot be placed in the scan), which entry of a wall's `dimensions` is its width, and each measured length against the tape. The scan's GLB and sidecar are as for a scan without Room. With Cancel the scan is saved with no room, and the page logs `[room] no room goes with this scan: cancelled`. On the iPhone without LiDAR there is no Room button |
+
+Row 23 checks on the phone what `tests/unit/node/native_ar_room_plan.test.ts` reads in the Swift and runs against a
+stand-in plugin, and what `tests/unit/server/room_plan.test.ts` runs on the server: Room is offered only where the plugin
+says RoomPlan runs and stays off until turned on; RoomPlan runs on the scan's own session after a named Place's map is
+saved, and the page ends the session after the room whatever happened on RoomPlan's screen; the room goes up as the
+upload's `roomPlan` part, and the server keeps it beside the scan, serves it, deletes it with the scan, and never refuses
+a scan for its room. RoomPlan's own behaviour on that session, the room's frame and its accuracy are what only a phone
+can show. Not run on a device.
+
 Row 14 checks on the phone what `tests/unit/node/wp-leave-scanner.test.ts` reads in the code: the page stops the AR
 provider on `pagehide`, and the plugin ends its session itself when the web view loads another page, after it saves a
 named Place's map. Not run on a device.

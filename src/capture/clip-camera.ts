@@ -7,7 +7,8 @@
  * said which. The scanner therefore offers no person clip while that runtime has the scan: from the moment it is
  * chosen until, if its session cannot start, the web runtime takes over (activeRuntime() 'fallback'). From then on
  * a clip is what it is on the web (./clip-recorder.ts, "Camera contention"). Once ARKit has stopped a session under the
- * scan (NativeARProvider.sessionFailed) no session runs again in that scan, and the reason says so.
+ * scan, or the room capture has ended it (NativeARProvider.sessionEnded), no session runs again in that scan, and the
+ * reason says so.
  *
  * Pure and DOM-free, and apart from the recorder, so the scanner can mark its button without loading the recorder.
  */
@@ -29,7 +30,7 @@ export function personClipBlocked(
 ): string | null {
   const runtime = (provider as { activeRuntime?: () => string } | null)?.activeRuntime?.()
   if (runtime === undefined || runtime === 'fallback') return null
-  if ((provider as { sessionFailed?: () => string | null } | null)?.sessionFailed?.()) return AR_STOPPED_REASON
+  if ((provider as { sessionEnded?: () => string | null } | null)?.sessionEnded?.()) return AR_STOPPED_REASON
   const name = (engine && ENGINE_NAMES[engine]) ?? "the phone's AR"
   return `Person capture is off while ${name} runs the scan: both need the camera`
 }

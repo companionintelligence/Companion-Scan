@@ -47,6 +47,8 @@ const RAIL: Array<[id: string, caption: string]> = [
   ['stream-btn', 'Stream'],
   ['auto-capture-btn', 'Auto'],
   ['person-capture-btn', 'Person'],
+  // Shown only on an iPhone with LiDAR (R-18, tests/unit/node/native_ar_room_plan.test.ts), and held to the same rules.
+  ['room-model-btn', 'Room'],
   ['history-btn', 'History'],
   ['finish-scan-btn', 'Export'],
 ]

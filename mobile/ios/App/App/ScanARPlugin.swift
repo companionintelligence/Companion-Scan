@@ -44,6 +44,8 @@ import simd
 ///     only after stop() answers.
 ///   - Opens the on-device splat solve: guided capture and Gaussian splat training on the phone
 ///     (ScanARPlugin+SplatSolve.swift, mobile/ios/SplatKit).
+///   - Takes the room with Apple's RoomPlan on the scan's own session as the scan ends, when the page asks
+///     (captureRoom, ScanARPlugin+RoomPlan.swift): a prototype, on an iPhone with LiDAR, off unless the person turns it on.
 ///
 /// ARKit world space is in metres, gravity-aligned and Y-up. Its yaw is arbitrary, so heading still
 /// comes from the editor's calibration.
@@ -86,6 +88,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         CAPPluginMethod(name: "closeSplatSolve", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "listSplats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareSplat", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "captureRoom", returnType: CAPPluginReturnPromise),
     ]
 
     /// Event cadence, in seconds. Pose is what the overlay needs each frame; the rest is coarser.
@@ -211,6 +214,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var closesWaiting: [CAPPluginCall] = []
     /// The splat solve while it is open (openSplatSolve). Nil otherwise.
     var splatSolve: UIViewController?
+    /// RoomPlan's screen while it is open over a scan (captureRoom, ScanARPlugin+RoomPlan.swift). Nil otherwise.
+    var roomCapture: UIViewController?
     /// What ARKit is busy with, for ScanARPlugin+SplatSolve.swift: ARKit runs one session at a time.
     var isScanRunning: Bool { arView != nil }
     var isGeoViewOpen: Bool { geoView != nil || presentingGeoView != nil }
@@ -230,6 +235,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             // `planes` events, in the Android plugin's form (NativePlanesEvent, src/ar/native-bridge.ts).
             "planes": supported,
             "splatSolve": supported && ScanARPlugin.canSolveSplats,
+            // captureRoom(): RoomPlan, which needs LiDAR (ScanARPlugin+RoomPlan.swift).
+            "roomPlan": supported && ScanARPlugin.canCaptureRooms,
         ]
         if !supported {
             result["reason"] = "ARKit world tracking is not available on this device."
@@ -611,6 +618,32 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         }
     }
 
+    /// Hands the running scan's session to RoomPlan (captureRoom, ScanARPlugin+RoomPlan.swift). The scan is over: from now
+    /// on none of the session's events go to the page, the camera goes back to automatic exposure and white balance, and a
+    /// named Place's map is saved now and never again from this session, so the Place's map stays the scan's whatever
+    /// RoomPlan does to the session. `work` gets the session once that save is done, or nil when the session has ended or is
+    /// ending meanwhile. The page ends the session after the room, with stop(). Call on the main queue.
+    func handOverSessionForRoom(_ work: @escaping (ARSession?) -> Void) {
+        guard !isEndingSession, let session = arView?.session else {
+            work(nil)
+            return
+        }
+        sendsSessionEvents = false
+        unlockCamera()
+        stopAutosave()
+        guard let name = autosaveName else {
+            work(session)
+            return
+        }
+        autosaveName = nil
+        saveCurrentWorldMap(named: name) { error, _ in
+            if let error = error {
+                print("[ScanAR] room capture: the Place's map was not saved first: \(error)")
+            }
+            work(self.arView?.session === session && !self.isEndingSession ? session : nil)
+        }
+    }
+
     private func startResult() -> [String: Any] {
         let aspect = cameraRect.height > 0 ? cameraRect.width / cameraRect.height : 1
         var result: [String: Any] = [
@@ -629,6 +662,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     }
 
     private func tearDown() {
+        // RoomPlan's screen cannot outlive the session it runs on: its call is answered now.
+        endRoomCapture("The scan's session ended before the room was kept.")
         unlockCamera()
         stopAutosave()
         currentWorldRequest = nil

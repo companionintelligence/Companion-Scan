@@ -231,6 +231,15 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
 
 /**
+ * localStorage key: whether the scanner takes the room with Apple's RoomPlan as a scan ends, `'on'` or `'off'`, on an
+ * iPhone with LiDAR (src/ar/room-model.ts). A prototype, R-18 of the 2026-12-02 iOS review: absent means off. Written
+ * when the person toggles Room in More. The name is the one wave 23's plan gives its room-model setting
+ * (docs/factory/23-roomplan-capture/0003-room-scene.md), which writes the same two values. Frozen from here on: renaming it
+ * turns Room off again for everyone who turned it on.
+ */
+export const ROOM_MODEL_KEY = 'companion-scan-room-model'
+
+/**
  * sessionStorage key: what the last Stop saved (counts of photos, objects and frames, and where it went), carried over
  * the reload so the start screen can say it once. Read and removed on the next start.
  */

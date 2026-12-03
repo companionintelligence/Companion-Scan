@@ -88,6 +88,23 @@ is [mobile/README.md](../../mobile/README.md).
   otherwise, so its call is always answered, and the geo-view page offers it again once that is
   closed (`tests/unit/node/wp-leave-scanner.test.ts`; Checklist D row 18). Compiled; not run on a
   device.
+- **Room (RoomPlan), a prototype** (R-18 of the 2026-12-02 iOS review; `ScanARPlugin+RoomPlan.swift`), off by default.
+  On an iPhone with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`), the
+  scanner's More sheet has a **Room** button; on the web, on Android and on an iPhone without LiDAR there is none. With
+  Room on, Stop opens Apple's RoomPlan screen on the scan's own ARKit session before the save. The person walks the
+  walls, taps Done and then Keep room, and the room goes up with the scan as the upload's `roomPlan` part: its walls,
+  doors, windows, openings and floors, each with RoomPlan's dimensions, transform and confidence, and RoomPlan's data
+  version, without furniture. When RoomPlan takes the session the scan's events stop and a named Place's map is saved
+  first, and the page ends the session after the room, however the person left RoomPlan's screen. The room says
+  `frame: "scan"` only when an anchor placed before RoomPlan ran is still where it was and tracking never started again,
+  so its transforms are in the frame of the scan's poses; otherwise it says `"unverified"`. The server keeps the room
+  beside the scan as `<base>.roomplan.json`, serves it with the scan's other files and deletes it with the scan; a room
+  it cannot read is left out, and the scan is stored as it would be without one. With Room off, or where it is not
+  offered, a scan is what it always was (`tests/unit/node/native_ar_room_plan.test.ts`,
+  `tests/unit/server/room_plan.test.ts`; Checklist D row 23). Nothing reads the room yet: the floor plan is still drawn
+  from the scan's planes, and whether RoomPlan's room replaces them for rooms is the team's decision after a device run.
+  Wave 23 ([23-roomplan-capture](../factory/23-roomplan-capture/README.md)) plans RoomPlan beside the walk instead, and
+  is not built. Not run on a device.
 
 ## Status
 
@@ -124,7 +141,7 @@ is [mobile/README.md](../../mobile/README.md).
 |---|---|
 | Shell config | `mobile/capacitor.config.ts` (`appId` `com.companionintelligence.scan`) |
 | Xcode project | `mobile/ios/App/App.xcodeproj`, with the local Swift packages `mobile/ios/App/CapApp-SPM` and `mobile/ios/SplatKit` |
-| Bridge and plugins | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift`, `mobile/ios/App/App/ScanKeychainPlugin.swift` (the session; its web side is `src/shared/shell-session-store.ts`) |
+| Bridge and plugins | `mobile/ios/App/App/ScanBridgeViewController.swift`, `mobile/ios/App/App/ScanARPlugin.swift`, `mobile/ios/App/App/ScanARPlugin+SplatSolve.swift`, `mobile/ios/App/App/ScanARPlugin+RoomPlan.swift` (Room, the RoomPlan prototype), `mobile/ios/App/App/ScanKeychainPlugin.swift` (the session; its web side is `src/shared/shell-session-store.ts`) |
 | Entitlements | `mobile/ios/App/App/App.entitlements` (increased memory limit, for the splat solve) |
 | Privacy manifest | `mobile/ios/App/App/PrivacyInfo.xcprivacy` (drafted: the collected data types of [PRIVACY.md](../operations/PRIVACY.md#9-store-answers-draft-after-section-1) section 9, for a developer who hosts the server, and the required-reason APIs of the splat solve) |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`; splats: `src/ar/splat-solve.ts`, `src/viewer/solved-splat.ts` |
@@ -173,6 +190,9 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
   (row 16), a saved map ARKit refuses (row 17), the geo view with a sheet open (row 18), and leaving
   the app while a map is being saved (row 19). Use an iPhone with LiDAR for the depth rows and one
   without for the rest.
+- Room, the RoomPlan prototype (Checklist D row 23): on a LiDAR iPhone, a room taken at Stop and stored beside the
+  scan, its walls against a tape measure, how long RoomPlan takes to build the room, and whether the room is in the
+  scan's frame; on an iPhone without LiDAR, no Room button.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
@@ -187,7 +207,7 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
   the page began is the app's and WebKit's own start, which the page cannot see: the device
   console's timestamps place the line against the app's launch.
 - Without a device: `npm run test:native-ar` and `npm run test:splat-solve` (the web side against a
-  fake plugin), and `npm run device:preflight`, which checks the iOS manifest, the permission keys
+  fake plugin; `test:native-ar` includes Room, `tests/unit/node/native_ar_room_plan.test.ts`), and `npm run device:preflight`, which checks the iOS manifest, the permission keys
   and the Swift syntax. The splat solve's own tests run on a Mac
   ([VENDORED.md](../../mobile/ios/SplatKit/VENDORED.md)).
 
@@ -201,6 +221,9 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   No server route stores a splat, so it stays on the phone unless the person shares it.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
+- Room, the RoomPlan prototype, has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to
+  build a room and how its walls compare with a tape measure are Checklist D row 23's. Nothing reads the stored room
+  yet, and its default (off) and whether it replaces plane detection for rooms are the owners' to decide.
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
   default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device, and
   nothing reads the stored depth yet (`FrameObservation.depthUrl`).

@@ -58,7 +58,8 @@
  *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG, or the measured depth PNG beside it
  *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json,
  *        pose-refine.manifest.json, pose-refine.poses.json  → a session's reconstruction files
- *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files)
+ *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files, and
+ *                                          the RoomPlan room the iOS app sent with the scan)
  *   GET  /projects/:id/world             → a Place's world
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
  *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /export.glb; POST /patches,
@@ -308,6 +309,8 @@ import {
 } from './world/patch_validate.ts'
 import { storeUploadedScan } from './world/scan_store.ts'
 import { ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
+import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
+import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
@@ -1149,10 +1152,17 @@ app.post('/upload-scan', async (c) => {
 
     // Optional metadata JSON alongside the .glb
     const metaRaw = form.get('metadata')
+    // The RoomPlan room the iOS app may send with the scan (R-18, a prototype, off by default; server/room_plan.ts).
+    const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
     upload = await scanUploads.claim(
-      uploadReplayKey(c.req.header(UPLOAD_KEY_HEADER), new Uint8Array(buffer), typeof metaRaw === 'string' ? metaRaw : null),
+      uploadReplayKey(
+        c.req.header(UPLOAD_KEY_HEADER),
+        new Uint8Array(buffer),
+        typeof metaRaw === 'string' ? metaRaw : null,
+        typeof roomRaw === 'string' ? roomRaw : null,
+      ),
       (earlier) => fs.stat(`${SCANS_DIR}/${earlier.filename}`).then(() => true, () => false),
     )
     if (upload.replay) {
@@ -1164,6 +1174,9 @@ app.post('/upload-scan', async (c) => {
     // so refusing it would lose a scan the phone was told is safe. It is set aside and flagged instead.
     const sanitised = metaRaw && typeof metaRaw === 'string' ? sanitiseUploadMetadata(metaRaw) : null
     const projectTransformRejected = sanitised?.rejected ?? null
+    // Never a 4xx for the room either: one that is not kept leaves the scan as it would be without it, and the reply says why.
+    const room = uploadedRoomPlan(roomRaw)
+    const roomPlanRejected = room && 'rejected' in room ? room.rejected : null
 
     // A millisecond timestamp does NOT guarantee uniqueness, so the name is claimed atomically and disambiguated on a
     // real collision. The sidecar is stored before the .glb can be listed, and the .glb appears whole: a read of the
@@ -1174,10 +1187,16 @@ app.post('/upload-scan', async (c) => {
       safeName,
       bytes: new Uint8Array(buffer),
       sidecar: sanitised?.metadata ?? null,
+      room: room && 'text' in room ? room.text : null,
     })
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB)`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
+    const roomPlanFile = room && 'text' in room ? filename.replace(/\.glb$/, ROOM_PLAN_SUFFIX) : null
+    if (room && 'text' in room) {
+      console.log(`[scan] Saved the RoomPlan room of ${filename}: ${room.surfaces} surfaces${room.dropped ? `, ${room.dropped} left out as not well formed` : ''}`)
+    }
+    if (roomPlanRejected) console.warn(`[scan] Did not keep the RoomPlan room sent with ${filename}: ${roomPlanRejected}`)
 
     // Every uploaded scan is optimized automatically (quantize/Draco/LODs)
     const job = await enqueueOptimizeScanJob(filename)
@@ -1195,6 +1214,8 @@ app.post('/upload-scan', async (c) => {
       size: buffer.byteLength,
       job: job.jobId,
       ...(projectTransformRejected ? { projectTransformRejected } : {}),
+      ...(roomPlanFile ? { roomPlan: roomPlanFile } : {}),
+      ...(roomPlanRejected ? { roomPlanRejected } : {}),
     }
     upload.stored(reply)
     return c.json(reply)
@@ -1397,6 +1418,7 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.floor-plan.svg               the plan drawn (walls, room fill, dimension labels)
 //   <base>.floor-plan.dxf               the same plan as an ASCII R12 DXF, for CAD tools, where the worker wrote one
 //   <base>.floor-plan.manifest.json     floor-plan run index (status, area, wall count)
+//   <base>.roomplan.json                the RoomPlan room the iOS app sent with the scan, a prototype (server/room_plan.ts)
 // Gated by an allowlisted suffix + the same traversal guard as /scans/:filename. The list is also what a scan's
 // deletion takes beside it (deleteScan's splatSuffixes), so a file served here goes with its scan (F-22). A JSON file
 // is served with the server paths a runner wrote into it cut to file names (jsonWithoutServerPaths).
@@ -1410,6 +1432,8 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
   { suffix: '.splat-align.manifest.json', mime: 'application/json' },
   { suffix: '.floor-plan.manifest.json', mime: 'application/json' },
   { suffix: '.floor-plan.json', mime: 'application/json' },
+  // Written by the upload itself, not a job (server/room_plan.ts). server/scan_deletion.ts takes it whatever is served here.
+  { suffix: ROOM_PLAN_SUFFIX, mime: 'application/json' },
   // Opened as a page in its own right when a person follows the Download link, so it is served with a policy that lets
   // it draw and run nothing (FLOOR_PLAN_SVG_HEADERS). The worker writes only numbers and fixed text into it.
   { suffix: '.floor-plan.svg', mime: 'image/svg+xml' },
@@ -1437,7 +1461,7 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json)}', async (c) => {
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
   const filename = c.req.param('filename')
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)

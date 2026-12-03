@@ -42,7 +42,8 @@ import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
-import type { ObjectBox, ObjectFactSources, ScanQualitySummary, SceneGraphSummary } from '../world/types'
+import type { ObjectBox, ObjectFactSources, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
+import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import type { GeoSession } from '../world/geo-session.ts'
 import type { FrameEpochsSidecar } from '../ar/frame-epoch'
 import { apiUrl } from '../shared/api-base.ts'
@@ -186,6 +187,13 @@ export interface ExportData {
    * Absent or null: a scan with no scene, exported as it always was.
    */
   sceneGraph?: SceneCapability | null
+  /**
+   * The room Apple's RoomPlan took as the scan ended, on an iPhone with LiDAR with Room on (src/ar/room-model.ts, a
+   * prototype). Sent as the upload's `roomPlan` part, JSON text beside `file` and `metadata`, which the server keeps as
+   * `<base>.roomplan.json` (server/room_plan.ts). Neither the GLB nor the metadata changes. Absent or null: no part is sent,
+   * and the upload is what it always was.
+   */
+  roomPlan?: RoomPlanRoom | null
 }
 
 export interface ExportOptions {
@@ -678,6 +686,7 @@ async function uploadToServer(
     const form = new FormData()
     form.append('file', new Blob([buffer], { type: 'model/gltf-binary' }), filename)
     form.append('metadata', metadata)
+    if (data.roomPlan) form.append(ROOM_PLAN_PART, JSON.stringify(data.roomPlan))
     const resp = await fetch(apiUrl('/upload-scan'), { method: 'POST', body: form })
     // Queued offline is a 2xx, so the success branch below used to run and
     // destructure a `filename` the queued response does not carry — yielding
@@ -690,8 +699,11 @@ async function uploadToServer(
       return { outcome: 'queued-offline' }
     }
     if (resp.ok) {
-      const { filename: saved } = await resp.json() as { filename: string }
+      const { filename: saved, roomPlan, roomPlanRejected } = await resp.json() as { filename: string; roomPlan?: string; roomPlanRejected?: string }
       console.log(`[export] Uploaded to server: ${saved}`)
+      // The room never costs the scan: the server says what became of it, and the scan is saved either way.
+      if (roomPlan) console.log(`[export] The RoomPlan room went with it: ${roomPlan}`)
+      if (roomPlanRejected) console.warn(`[export] The server did not keep the RoomPlan room: ${roomPlanRejected}`)
       return { filename: saved, outcome: 'uploaded' }
     }
     console.warn(`[export] Server upload failed: ${resp.status}`)

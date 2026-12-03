@@ -1260,6 +1260,7 @@
       }
 
       #scanner-action-rail > [hidden] { display: none; }
+      #scanner-action-rail > #room-model-btn.active { background: rgba(114, 221, 212, 0.25); border-color: #72ddd4; color: #72ddd4; }
       /* A control that cannot run here stays, dimmed, and a tap says why: the person clip while the apps' native AR has the camera. */
       #scanner-action-rail > [aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
 
@@ -3398,6 +3399,13 @@
           <span id="person-capture-count"></span>
           <span class="rail-caption" aria-hidden="true">Person</span>
           <span class="rail-state" aria-hidden="true"></span>
+        </button>
+        <!-- Room, a prototype (R-18 of the 2026-12-02 iOS review): Stop takes the room with Apple's RoomPlan before the save.
+             Hidden until src/main.ts finds the iOS plugin can (capabilities().roomPlan, an iPhone with LiDAR); off until turned on. -->
+        <button id="room-model-btn" hidden aria-pressed="false" aria-label="Room: RoomPlan room when the scan ends" title="Capture the room with RoomPlan when you tap Stop">
+          <svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="1.2"/><path d="M4 13h6v7M14 4v6h6"/></svg>
+          <span class="rail-caption" aria-hidden="true">Room</span>
+          <span class="rail-state" aria-hidden="true">Off</span>
         </button>
         <a href="http://localhost:8787/" id="gimbal-link" hidden target="_blank" rel="noopener noreferrer" aria-label="Open Gimbal Control" title="Gimbal Control (Osmo Mobile 6 — subsystems/osmo-ble)"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2"/><path d="M12 3.4v2.4M12 18.2v2.4M3.4 12h2.4M18.2 12h2.4M6.2 6.2l1.7 1.7M16.1 16.1l1.7 1.7M6.2 17.8l1.7-1.7M16.1 7.9l1.7-1.7"/></svg><span class="rail-caption" aria-hidden="true">Gimbal</span></a>
         <p class="rail-group">Your scan</p>

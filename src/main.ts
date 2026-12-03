@@ -12,6 +12,8 @@
  */
 import { createEighthWallProvider } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
+import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
+import { roomPlanSurfaceCount } from './world/room-plan.ts'
 import { probeNativeAR } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe } from './ar/runtime-select'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
@@ -94,7 +96,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { newPlaceTypeOptionsHtml } from './project/new-place-type.ts'
-import type { AreaKind, PlaceArea, PlaceType, Vec3 } from './world/types'
+import type { AreaKind, PlaceArea, PlaceType, RoomPlanRoom, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -763,6 +765,10 @@ async function main() {
   // the fresh filename in hand locally — only for the two paths that don't.
   let currentSessionGlbFilename: string | undefined
 
+  // The room RoomPlan took as Stop ended this scan (captureRoomForScan), which the save sends with it. Null before that, and
+  // whenever Room is off or not offered (src/ar/room-model.ts), so every other save is what it was.
+  let roomForUpload: RoomPlanRoom | null = null
+
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
   const scanHost = createScanHost({
@@ -770,7 +776,7 @@ async function main() {
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
     exportScan: async () => exportToGLB(
-      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
+      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, roomPlan: roomForUpload },
       { download: false, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
     ),
     recordUploaded: async (filename) => {
@@ -1743,6 +1749,22 @@ async function main() {
     }
   })
 
+  // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
+  // R-18 of the 2026-12-02 iOS review (src/ar/room-model.ts): with Room on, Stop takes the room with Apple's RoomPlan before
+  // the save (captureRoomForScan). The button shows only where the plugin says RoomPlan runs (an iPhone with LiDAR), and
+  // Room stays off until the person turns it on.
+  const roomModelBtn = document.getElementById('room-model-btn')
+  if (roomModelBtn && roomModelOffered(nativeProbe, nativeActive)) {
+    roomModelBtn.hidden = false
+    showToggleState(roomModelBtn, roomModelWanted())
+    roomModelBtn.addEventListener('click', () => {
+      rememberRoomModel(!roomModelWanted())
+      const on = roomModelWanted()
+      showToggleState(roomModelBtn, on)
+      overlay.setStatus(on ? 'Room on\n• RoomPlan takes the room when you tap Stop' : 'Room off')
+    })
+  }
+
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
   //
   // A capture *mode*, so it lives on the action rail beside the other toggles
@@ -2081,6 +2103,35 @@ async function main() {
     }
   }
 
+  /**
+   * With Room on, where the native session can (NativeARProvider.canCaptureRoom), RoomPlan takes the room on this scan's own
+   * session before the save, which sends it with the scan. A photo still being taken or read first gets the time the save
+   * gives it, since it needs the session. The session ends with the room capture, however that ends: AR has stopped under the
+   * scan, as after a failure, so a scan kept open after a failed save says so and takes nothing more. With Room off, or where
+   * it is not offered, nothing here runs.
+   */
+  async function captureRoomForScan(): Promise<void> {
+    if (!roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
+    const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
+    while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
+    overlay.setStatus('Capturing the room with RoomPlan…', 'sticky')
+    const room = await provider.captureRoom()
+    if (room.outcome !== 'unavailable') {
+      arStopped = true
+      autoCapture.paused = true
+      // The Person button's title, and the line a tap on it writes, now say that AR stopped, as after a failure.
+      if (!clipRecorder) setPersonCaptureUI(false, '')
+    }
+    if (room.outcome === 'kept') {
+      roomForUpload = room.room
+      console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out`)
+    } else {
+      console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
+    }
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'RoomPlan did not keep the room. Saving the scan…'
+    overlay.setStatus(told, 'sticky')
+  }
+
   // True while the question is up, so a second tap does not stack another.
   let askingToStop = false
   // Set once AR has stopped under the scan (onSessionFailed, below): there is no scanning to go back to, so Stop ends the scan
@@ -2118,7 +2169,8 @@ async function main() {
     endScanBtn.disabled = true
     setStopText('Saving…')
     overlay.setStatus('Saving the scan…', 'sticky')
-    // A read-only tab has no scan of its own to save.
+    // With Room on, RoomPlan takes the room first, and the save carries it. A read-only tab has no scan of its own to save.
+    if (!readOnlyScanner) await captureRoomForScan()
     const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
     const endAnyway = outcome !== 'failed' || await askSheet({
       title: 'The server did not take it',

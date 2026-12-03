@@ -40,7 +40,7 @@
     "test:api-base": "node --experimental-strip-types --no-warnings --test tests/unit/node/api_base.test.ts",
     "test:native-art": "node --experimental-strip-types --no-warnings --test tests/unit/node/native_art.test.ts",
     "test:shell-sign-in": "node --experimental-strip-types --no-warnings --test tests/unit/node/shell_sign_in.test.ts",
-    "test:native-ar": "node --experimental-strip-types --no-warnings --test tests/unit/node/native_ar_codec.test.ts tests/unit/node/native_ar_provider.test.ts tests/unit/node/native_ar_bridge.test.ts tests/unit/node/native_ar_runtime_select.test.ts tests/unit/node/native_scene.test.ts",
+    "test:native-ar": "node --experimental-strip-types --no-warnings --test tests/unit/node/native_ar_codec.test.ts tests/unit/node/native_ar_provider.test.ts tests/unit/node/native_ar_bridge.test.ts tests/unit/node/native_ar_runtime_select.test.ts tests/unit/node/native_scene.test.ts tests/unit/node/native_ar_room_plan.test.ts",
     "test:locar": "node --experimental-strip-types --no-warnings --test tests/unit/node/locar_placement.test.ts",
     "test:shell-session": "node --experimental-strip-types --no-warnings --test tests/unit/node/shell_session.test.ts tests/unit/node/shell_session_server.test.ts tests/unit/node/shell_session_keychain.test.ts tests/unit/node/url_token.test.ts tests/unit/node/rtc_signal_signing.test.ts",
     "test:origin": "node --experimental-strip-types --no-warnings --test tests/unit/node/origin_*.test.ts",

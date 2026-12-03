@@ -46,6 +46,12 @@ export interface NativeARCapabilities {
    * newer. Absent on Android.
    */
   splatSolve?: boolean
+  /**
+   * True when this iPhone can capture the room with Apple's RoomPlan (captureRoom): the iOS app on a phone with LiDAR
+   * (RoomCaptureSession.isSupported) while a scan can start. A prototype (R-18 of the 2026-12-02 iOS review). Absent on
+   * Android.
+   */
+  roomPlan?: boolean
 }
 
 /**
@@ -332,6 +338,13 @@ export interface ScanARPlugin {
   listSplats?(): Promise<{ splats: NativeSplat[] }>
   /** Opens the system share sheet with one splat's PLY and SPZ. iOS only. */
   shareSplat?(options: { id: string }): Promise<void>
+  /**
+   * Shows RoomPlan's screen on the running scan's ARKit session, and resolves with the room once the person keeps it
+   * (RoomPlanRoom, src/world/types.ts, read with readRoomPlanRoom), or `cancelled: true`. The scan session stops sending
+   * events from the call on, and the provider stops it afterwards: the walk is over. iOS only, where
+   * capabilities().roomPlan is true (ScanARPlugin+RoomPlan.swift). A prototype (R-18 of the 2026-12-02 iOS review).
+   */
+  captureRoom?(): Promise<{ room?: unknown; cancelled?: boolean }>
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
