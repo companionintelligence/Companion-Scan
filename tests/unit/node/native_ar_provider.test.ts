@@ -357,6 +357,108 @@ test('a second stop while the first is on its way asks the plugin to stop once',
   assert.equal(plugin.stopped, 2)
 })
 
+test('stop asks the plugin to stop before it removes a listener, and removes them once the plugin has answered', async () => {
+  // The iOS plugin's listener list is changed on Capacitor's bridge queue while the plugin walks it on the main queue to send an
+  // event, with no lock (CAPPlugin.m), so a removal while events still flow can fail natively. And a page that is going away
+  // calls stop() from its pagehide teardown (src/capture/scan-teardown.ts) and may run nothing after it, so the plugin is asked
+  // before stop() returns.
+  const plugin = fakePlugin()
+  const { calls, release } = slowStop(plugin)
+  const provider = new NativeARProvider(options(plugin))
+  await provider.start(fakeCanvas())
+  provider.stop()
+  assert.deepEqual(calls, ['start', 'stop'], 'the plugin is asked before stop() returns')
+  await settle()
+  assert.equal(plugin.removed, 0, 'no listener is removed while the plugin may still be sending')
+  assert.equal(plugin.listenerCount('pose'), 1)
+  release()
+  await settle()
+  assert.equal(plugin.removed, 5, 'every listener goes once the plugin has answered')
+  assert.equal(plugin.listenerCount('pose'), 0)
+  assert.equal(provider.activeRuntime(), 'idle')
+})
+
+test('an event that reaches the listeners after stop() began is dropped: the session it is from is ending', async () => {
+  const plugin = fakePlugin()
+  const { release } = slowStop(plugin)
+  const warnings: unknown[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(args)
+  try {
+    const provider = new NativeARProvider(options(plugin))
+    const verdicts: string[] = []
+    provider.onPreflightVerdict((verdict) => verdicts.push(verdict.headline))
+    await provider.start(fakeCanvas())
+    plugin.emit('pose', { timestamp: 1, transform: translation(1, 2, 3), projection: perspective(60, 0.75), tracking: 'normal' })
+    const told = verdicts.length
+    provider.stop()
+    // What the plugin sent before it stopped, still on its way over the bridge, arrives while it stops.
+    const later = 1 + FRAME_S
+    plugin.emit('pose', { timestamp: later, transform: translation(1, 2, 3.05), projection: perspective(40, 0.75), tracking: 'limited.excessiveMotion' })
+    plugin.emit('points', { timestamp: later, points: [0, 0, -2] })
+    plugin.emit('hits', { timestamp: later, cols: 1, rows: 1, samples: [{ hit: true, position: [0, 1, -2], rotation: [0, 0, 0, 1], distance: 2.24 }] })
+    plugin.emit('tracking', { state: 'notAvailable' })
+    plugin.emit('error', { message: 'Camera access not authorized.' })
+    assert.equal(provider.activeRuntime(), 'native', 'the plugin has not answered yet')
+    assert.deepEqual(provider.getPose().position, { x: 1, y: 2, z: 3 }, 'the pose is the last one read before stop()')
+    assert.equal(provider.trackingStatus(), 'NORMAL')
+    assert.ok(Math.abs(provider.getCameraFovY() - 60) < 1e-9)
+    assert.deepEqual(provider.featurePoints(), [])
+    assert.equal(provider.hitTest(0.5, 0.5), null)
+    assert.equal(verdicts.length, told, 'the error is not told to the person')
+    assert.deepEqual(warnings, [], 'nor logged')
+    release()
+    await settle()
+    assert.equal(provider.activeRuntime(), 'idle')
+  } finally {
+    console.warn = warn
+  }
+})
+
+test('a planes event that reaches its listener after stop() began is dropped, and the scene kept for the export stays as it was', async () => {
+  // The planes listener stays up until the plugin answers, as the other five do, and the scene outlives the stop for an export made
+  // after it (tests/unit/node/native_scene.test.ts), so a plane the ending session sent late would otherwise be written into it.
+  const plugin = fakePlugin()
+  plugin.capabilities = async () => ({ platform: 'ios', engine: 'arkit', supported: true, depth: false, worldMap: true, planes: true })
+  const { release } = slowStop(plugin)
+  const provider = new NativeARProvider(options(plugin))
+  await provider.start(fakeCanvas())
+  const floor = (id: string, y: number) => ({
+    id,
+    type: 'HORIZONTAL_UPWARD_FACING',
+    position: [0, y, -1],
+    rotation: [0, 0, 0, 1],
+    polygon: [-1, -1, 1, -1, 1, 1, -1, 1],
+  })
+  plugin.emit('planes', { timestamp: 1, planes: [floor('arplane-1', 0.02)] })
+  const scene = provider.sceneGraph
+  assert.ok(scene, 'a session with planes has a scene')
+  assert.equal(scene.counts().planes, 1)
+  provider.stop()
+  plugin.emit('planes', { timestamp: 1 + FRAME_S, planes: [floor('arplane-1', 0.02), floor('arplane-2', 0.75)] })
+  assert.equal(plugin.listenerCount('planes'), 1, 'the event reached the listener: the plugin has not answered yet')
+  assert.equal(scene.counts().planes, 1, 'and the plane it brought is not in the scene')
+  release()
+  await settle()
+  assert.equal(provider.activeRuntime(), 'idle')
+  assert.equal(plugin.listenerCount('planes'), 0)
+  assert.equal(provider.sceneGraph, scene, 'the scene is kept for the export')
+  assert.deepEqual(scene.snapshot().planes.map((plane) => plane.id), ['arplane-1'])
+})
+
+test('the next session reads its events again', async () => {
+  const plugin = fakePlugin()
+  const provider = new NativeARProvider(options(plugin))
+  await provider.start(fakeCanvas())
+  provider.stop()
+  await settle()
+  await provider.start(fakeCanvas())
+  plugin.emit('pose', { timestamp: 5, transform: translation(2, 1, 0), projection: perspective(60, 0.75), tracking: 'normal' })
+  assert.deepEqual(provider.getPose().position, { x: 2, y: 1, z: 0 })
+  plugin.emit('tracking', { state: 'notAvailable' })
+  assert.equal(provider.trackingStatus(), 'NOT_AVAILABLE')
+})
+
 test('start sends the saved world map name and reports whether the map was found', async () => {
   const plugin = fakePlugin()
   plugin.worldMapResult = 'loaded'

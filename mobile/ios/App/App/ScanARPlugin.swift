@@ -33,6 +33,9 @@ import simd
 ///     room share coordinates. Maps stay in Application Support and are excluded from backup.
 ///   - Autosaves a named place's map every minute, when the app goes to the background, when ARKit is interrupted,
 ///     and on stop. A save needs normal tracking and enough of the room mapped.
+///   - Ends the scan session with the page that ran it: stop(), or the web view loading another page or losing its
+///     content process (removeAllListeners). The session's events stop at once, and the page removes its listeners
+///     only after stop() answers.
 ///   - Opens the on-device splat solve: guided capture and Gaussian splat training on the phone
 ///     (ScanARPlugin+SplatSolve.swift, mobile/ios/SplatKit).
 ///
@@ -132,6 +135,20 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var autosaveObservers: [NSObjectProtocol] = []
     /// True while a save runs, so the timer and the background observer never overlap.
     private var isSavingWorldMap = false
+    /// True while the session's events go to the page: from start() until the session begins to end, when endSession
+    /// clears it at once, before the map is saved. The page removes its listeners once stop() has answered
+    /// (src/ar/native.ts), and Capacitor changes the listener list on its own queue while notifyListeners walks it on the
+    /// main queue, with no lock between the two (CAPPlugin.m), so nothing may be sent by then. The flag is the plugin's, not
+    /// a session's: the callbacks also check that their session is the running one (ARSessionDelegate, below).
+    private var sendsSessionEvents = false
+    /// True while a session is being ended: its map is being saved, and then it is torn down.
+    private var isEndingSession = false
+    /// What waits for the session being ended to be torn down: stop() replies, and the calls afterSessionEnds holds back.
+    /// Run in order on the main queue.
+    private var afterEnd: [() -> Void] = []
+    /// Counts the pages the bridge has let go (removeAllListeners), so a call held back by afterSessionEnds goes ahead only
+    /// for the page that made it.
+    private var pageGeneration = 0
     private var lastPoseAt: TimeInterval = 0
     private var lastPointsAt: TimeInterval = 0
     private var lastHitsAt: TimeInterval = 0
@@ -175,8 +192,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     /// Opens the geo view (GeoViewController.swift): one label per Place at its pin, placed by ARKit geo tracking where
     /// it covers the phone and by GPS and compass elsewhere. A viewer, not a capture path (ADR 0014). It runs its own
-    /// ARKit session, so it is refused while this plugin's scan session runs: ARKit runs one session at a time. The
-    /// scanner's view, configuration and saved world maps are never touched.
+    /// ARKit session, so it is refused while this plugin's scan session runs: ARKit runs one session at a time. A scan that
+    /// is being ended is waited for instead (afterSessionEnds). The scanner's view, configuration and saved world maps are
+    /// never touched.
     @objc func openGeoView(_ call: CAPPluginCall) {
         guard ARWorldTrackingConfiguration.isSupported else {
             call.reject("ARKit world tracking is not available on this device.")
@@ -184,30 +202,32 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         }
         let places = (call.getArray("places") ?? []).compactMap { ($0 as? JSObject).flatMap(GeoPlace.init) }
         DispatchQueue.main.async {
-            guard self.arView == nil else {
-                call.reject("Stop the scan before opening the geo view: ARKit runs one session at a time.")
-                return
-            }
-            guard self.geoView == nil else {
-                call.reject("The geo view is already open.")
-                return
-            }
-            guard self.splatSolve == nil else {
-                call.reject("Close the splat capture before opening the geo view: ARKit runs one session at a time.")
-                return
-            }
-            guard let presenter = self.bridge?.viewController else {
-                call.reject("The app has no view controller to show the geo view from.")
-                return
-            }
-            let controller = GeoViewController(places: places) { [weak self] in
-                self?.geoView = nil
-                self?.notifyListeners("geoViewClosed", data: [:])
-            }
-            controller.modalPresentationStyle = .fullScreen
-            self.geoView = controller
-            presenter.present(controller, animated: true) {
-                call.resolve(["shown": places.count])
+            self.afterSessionEnds(call) {
+                guard self.arView == nil else {
+                    call.reject("Stop the scan before opening the geo view: ARKit runs one session at a time.")
+                    return
+                }
+                guard self.geoView == nil else {
+                    call.reject("The geo view is already open.")
+                    return
+                }
+                guard self.splatSolve == nil else {
+                    call.reject("Close the splat capture before opening the geo view: ARKit runs one session at a time.")
+                    return
+                }
+                guard let presenter = self.bridge?.viewController else {
+                    call.reject("The app has no view controller to show the geo view from.")
+                    return
+                }
+                let controller = GeoViewController(places: places) { [weak self] in
+                    self?.geoView = nil
+                    self?.notifyListeners("geoViewClosed", data: [:])
+                }
+                controller.modalPresentationStyle = .fullScreen
+                self.geoView = controller
+                presenter.present(controller, animated: true) {
+                    call.resolve(["shown": places.count])
+                }
             }
         }
     }
@@ -241,109 +261,177 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         let requestedWorld = call.getString("worldMap")
 
         DispatchQueue.main.async {
-            guard let webView = self.bridge?.webView, let container = webView.superview else {
-                call.reject("The web view is not ready to place the camera behind.")
-                return
-            }
-            // The geo view runs its own ARKit session, and ARKit runs one at a time (openGeoView refuses the other way).
-            guard self.geoView == nil else {
-                call.reject("Close the geo view before starting a scan: ARKit runs one session at a time.")
-                return
-            }
-            guard self.splatSolve == nil else {
-                call.reject("Close the splat capture before starting a scan: ARKit runs one session at a time.")
-                return
-            }
-            if self.arView != nil {
-                // The same options answer with the session already running. Different options start it again,
-                // so the reply always describes the session the caller asked for.
-                if self.currentWorldRequest == requestedWorld && self.depthRequested == wantDepth {
-                    self.hitGridSize = max(2, min(hitGrid, 40))
-                    call.resolve(self.startResult())
+            // A stop still saving the map would tear down the session this start finds: it waits (afterSessionEnds).
+            self.afterSessionEnds(call) {
+                guard let webView = self.bridge?.webView, let container = webView.superview else {
+                    call.reject("The web view is not ready to place the camera behind.")
                     return
                 }
-                self.tearDown()
-            }
-
-            let configuration = ARWorldTrackingConfiguration()
-            configuration.planeDetection = [.horizontal, .vertical]
-            if wantDepth {
-                configuration.frameSemantics.insert(.sceneDepth)
-            }
-            // A saved map starts the session in that room's coordinates, so this scan lines up with the earlier one.
-            // A name that cannot be a file name has no saved map, so it reports missing and starts without one.
-            self.currentWorldRequest = requestedWorld
-            self.autosaveName = nil
-            self.worldMapState = nil
-            if let requested = requestedWorld {
-                if ScanARPlugin.isValidWorldName(requested) {
-                    self.autosaveName = requested
-                    switch self.loadWorldMap(named: requested) {
-                    case .loaded(let map):
-                        configuration.initialWorldMap = map
-                        self.worldMapState = "loaded"
-                    case .missing:
-                        self.worldMapState = "missing"
-                    case .unreadable:
-                        self.worldMapState = "unreadable"
-                    }
-                } else {
-                    self.worldMapState = "missing"
+                // The geo view runs its own ARKit session, and ARKit runs one at a time (openGeoView refuses the other way).
+                guard self.geoView == nil else {
+                    call.reject("Close the geo view before starting a scan: ARKit runs one session at a time.")
+                    return
                 }
+                guard self.splatSolve == nil else {
+                    call.reject("Close the splat capture before starting a scan: ARKit runs one session at a time.")
+                    return
+                }
+                if self.arView != nil {
+                    // The same options answer with the session already running. Different options start it again,
+                    // so the reply always describes the session the caller asked for.
+                    if self.currentWorldRequest == requestedWorld && self.depthRequested == wantDepth {
+                        self.hitGridSize = max(2, min(hitGrid, 40))
+                        call.resolve(self.startResult())
+                        return
+                    }
+                    self.tearDown()
+                }
+
+                let configuration = ARWorldTrackingConfiguration()
+                configuration.planeDetection = [.horizontal, .vertical]
+                if wantDepth {
+                    configuration.frameSemantics.insert(.sceneDepth)
+                }
+                // A saved map starts the session in that room's coordinates, so this scan lines up with the earlier one.
+                // A name that cannot be a file name has no saved map, so it reports missing and starts without one.
+                self.currentWorldRequest = requestedWorld
+                self.autosaveName = nil
+                self.worldMapState = nil
+                if let requested = requestedWorld {
+                    if ScanARPlugin.isValidWorldName(requested) {
+                        self.autosaveName = requested
+                        switch self.loadWorldMap(named: requested) {
+                        case .loaded(let map):
+                            configuration.initialWorldMap = map
+                            self.worldMapState = "loaded"
+                        case .missing:
+                            self.worldMapState = "missing"
+                        case .unreadable:
+                            self.worldMapState = "unreadable"
+                        }
+                    } else {
+                        self.worldMapState = "missing"
+                    }
+                }
+                let aspect = self.portraitAspect(of: configuration.videoFormat.imageResolution)
+                let webBounds = CGRect(origin: .zero, size: webView.bounds.size)
+                let rect = self.containedRect(in: webBounds, aspect: aspect)
+
+                // automaticallyConfigureSession is off, so the view runs no configuration of its own: the session runs the one
+                // built above.
+                let view = ARView(
+                    frame: rect.offsetBy(dx: webView.frame.minX, dy: webView.frame.minY),
+                    cameraMode: .ar,
+                    automaticallyConfigureSession: false
+                )
+                view.autoresizingMask = []
+                view.session.delegate = self
+                container.insertSubview(view, belowSubview: webView)
+
+                // Let the camera show through the web view while AR runs.
+                self.savedWebViewOpaque = webView.isOpaque
+                self.savedWebViewBackground = webView.backgroundColor
+                self.savedScrollBackground = webView.scrollView.backgroundColor
+                webView.isOpaque = false
+                webView.backgroundColor = .clear
+                webView.scrollView.backgroundColor = .clear
+
+                view.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
+                self.arView = view
+                self.sendsSessionEvents = true
+                self.cameraRect = rect
+                self.depthRequested = wantDepth
+                self.hitGridSize = max(2, min(hitGrid, 40))
+                self.lastPoseAt = 0
+                self.lastPointsAt = 0
+                self.lastHitsAt = 0
+                self.lastPlanesAt = 0
+                self.sentPlanes = [:]
+                self.recentPoses = []
+                self.startAutosave()
+                call.resolve(self.startResult())
             }
-            let aspect = self.portraitAspect(of: configuration.videoFormat.imageResolution)
-            let webBounds = CGRect(origin: .zero, size: webView.bounds.size)
-            let rect = self.containedRect(in: webBounds, aspect: aspect)
-
-            // automaticallyConfigureSession is off, so the view runs no configuration of its own: the session runs the one
-            // built above.
-            let view = ARView(
-                frame: rect.offsetBy(dx: webView.frame.minX, dy: webView.frame.minY),
-                cameraMode: .ar,
-                automaticallyConfigureSession: false
-            )
-            view.autoresizingMask = []
-            view.session.delegate = self
-            container.insertSubview(view, belowSubview: webView)
-
-            // Let the camera show through the web view while AR runs.
-            self.savedWebViewOpaque = webView.isOpaque
-            self.savedWebViewBackground = webView.backgroundColor
-            self.savedScrollBackground = webView.scrollView.backgroundColor
-            webView.isOpaque = false
-            webView.backgroundColor = .clear
-            webView.scrollView.backgroundColor = .clear
-
-            view.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
-            self.arView = view
-            self.cameraRect = rect
-            self.depthRequested = wantDepth
-            self.hitGridSize = max(2, min(hitGrid, 40))
-            self.lastPoseAt = 0
-            self.lastPointsAt = 0
-            self.lastHitsAt = 0
-            self.lastPlanesAt = 0
-            self.sentPlanes = [:]
-            self.recentPoses = []
-            self.startAutosave()
-            call.resolve(self.startResult())
         }
     }
 
+    /// Answers once the session is torn down, and sends none of its events from the moment it is received on the main
+    /// queue (endSession).
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard self.arView != nil, let name = self.autosaveName else {
-                self.tearDown()
+            self.endSession {
                 call.resolve()
+            }
+        }
+    }
+
+    /// Capacitor's reset calls this, with no call, when the web view starts to load another page (a link, a reload, the
+    /// back button) and when its content process ends (CapacitorBridge.reset(), WebViewDelegationHandler): the old page's
+    /// listeners and pending calls go. Its scan session ends here too. Nothing else would end it: a page that is going
+    /// cannot count on its own stop() getting through (src/main.ts asks on pagehide, the last moment it runs), and a
+    /// session left running holds the camera, keeps autosaving its map, and keeps the geo view and the splat solve, which
+    /// need ARKit to themselves, from opening. A navigation within the page (a hash, pushState) does not reset the
+    /// bridge, so it ends nothing. The page may call removeAllListeners() itself, which ends its scan as well; the scanner
+    /// never does.
+    public override func removeAllListeners(_ call: CAPPluginCall) {
+        // Capacitor's own: drops the listeners and answers a call from the page. The reset passes no call, which the
+        // Objective-C method messages harmlessly, so it is handed on untouched.
+        super.removeAllListeners(call)
+        let endForGonePage = {
+            self.pageGeneration += 1
+            self.endSession {}
+        }
+        // The reset runs on the main queue. A call from the page comes on the bridge's queue.
+        if Thread.isMainThread {
+            endForGonePage()
+        } else {
+            DispatchQueue.main.async(execute: endForGonePage)
+        }
+    }
+
+    /// Ends the scan session, for stop() and for a page that has gone: its events stop at once, a named Place's map is
+    /// saved while the session still runs, and then tearDown() gives the camera back, removes the view and resets the
+    /// state, so isScanRunning reads false. `completion` runs once that is done. A call while an end is under way joins it
+    /// rather than starting another, and a call with no session only resets the state, so ending twice is harmless. Call on
+    /// the main queue; the completion runs on it.
+    private func endSession(then completion: @escaping () -> Void) {
+        sendsSessionEvents = false
+        afterEnd.append(completion)
+        guard !isEndingSession else { return }
+        guard arView != nil, let name = autosaveName else {
+            finishEndingSession()
+            return
+        }
+        isEndingSession = true
+        // Keep the session's map before it is paused. The reply waits for the save, so the map is not lost.
+        saveCurrentWorldMap(named: name) { _, _ in
+            self.finishEndingSession()
+        }
+    }
+
+    private func finishEndingSession() {
+        tearDown()
+        isEndingSession = false
+        let waiting = afterEnd
+        afterEnd = []
+        waiting.forEach { $0() }
+    }
+
+    /// Runs `work` now, or, while a session is being ended, once it is torn down: until then the old session is in the
+    /// way, and a start() in between would be handed it and then lose it to the teardown (the page waits for its own stop
+    /// for the same reason, src/ar/native.ts). If the page that made `call` has gone in the meantime, `call` is rejected
+    /// instead, so nothing is opened for a page that is not there to close it. Call on the main queue.
+    func afterSessionEnds(_ call: CAPPluginCall, _ work: @escaping () -> Void) {
+        guard isEndingSession else {
+            work()
+            return
+        }
+        let generation = pageGeneration
+        afterEnd.append { [weak self] in
+            guard let self = self, self.pageGeneration == generation else {
+                call.reject("The page that asked for this has gone.")
                 return
             }
-            // Keep the session's map before it is paused. The reply waits for the save, so the map is not lost.
-            self.saveCurrentWorldMap(named: name) { _, _ in
-                DispatchQueue.main.async {
-                    self.tearDown()
-                    call.resolve()
-                }
-            }
+            self.afterSessionEnds(call, work)
         }
     }
 
@@ -603,12 +691,22 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     // MARK: - ARSessionDelegate
 
+    // The callbacks below that send an event, or touch the camera, the map or the poses, do so only for the running scan's
+    // own session (`session === arView?.session`), and send only while sendsSessionEvents is true. ARKit hands its
+    // callbacks to the main queue, so one of a session already torn down can still arrive after the next session has
+    // started: a start that waited for an end runs in the same turn as the teardown, and so does a start with other options.
+    // The flag alone would pass it as the next session's, to the next page, and let it unlock or save the next session's
+    // camera and map.
+
     public func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        guard sendsSessionEvents, session === arView?.session else { return }
         notifyListeners("tracking", data: ["state": ScanARPlugin.describe(camera.trackingState)])
     }
 
     public func session(_ session: ARSession, didFailWithError error: Error) {
+        guard session === arView?.session else { return }
         unlockCamera()
+        guard sendsSessionEvents else { return }
         notifyListeners("error", data: ["message": error.localizedDescription])
     }
 
@@ -616,10 +714,12 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// events arrive until frames resume, so say so now: the web side must not keep the last tracking state.
     /// Once frames resume, each pose event carries the current tracking state.
     public func sessionWasInterrupted(_ session: ARSession) {
+        guard session === arView?.session else { return }
         // Auto again while the camera is away; the next normal frame after it locks anew.
         unlockCamera()
         recentPoses = []
         autosaveNow()
+        guard sendsSessionEvents else { return }
         notifyListeners("tracking", data: ["state": "notAvailable"])
     }
 
@@ -638,6 +738,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     }
 
     public func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        // A session being ended sends nothing more, and its map is read from the session, not from these frames. A frame of a
+        // session already torn down feeds neither the pose history, nor the exposure lock, nor the planes sent.
+        guard sendsSessionEvents, session === arView?.session else { return }
         let now = frame.timestamp
         // Every frame: the pose for a captured frame's motion, and the exposure lock.
         recentPoses.append((now, displayOrientedTransform(of: frame.camera)))

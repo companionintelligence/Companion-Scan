@@ -2,7 +2,8 @@ name: Server CI
 
 # Type-checks and tests the server (server/main.ts and the server-side
 # modules it imports: inference/jobs/pipeline/portal_auth/memory_push/
-# lingbot_map/splat_*, all under server/), on Node 26, from .node-version.
+# lingbot_map/splat_*, all under server/), on Node 26, from .node-version,
+# and runs the scan-optimization pipeline's smoke test (npm run smoke:pipeline).
 # The npm-based frontend (Vite/Playwright) is out of scope here — see
 # docker-publish.yml for the full-container smoke test that exercises both
 # together.
@@ -63,6 +64,14 @@ jobs:
 
       - name: Run the server suite
         run: npm run test:server
+
+      # scripts/smoke-pipeline.mjs: a synthetic scan through optimizeScan (server/pipeline.ts), the optimize-scan job's
+      # stages, each artifact read back. Nothing ran it before this step, so it imported a path that had moved for as long
+      # as nobody tried. It loads what the suite's world_export test already loads (@gltf-transform/functions, and with it
+      # sharp), so the install above covers it. About a second. tests/unit/node/native_release.test.ts, which npm run verify
+      # runs, keeps this step here, after the suite, and checks that the files the script imports by path exist.
+      - name: Pipeline smoke test
+        run: npm run smoke:pipeline
 
   detection-gate:
     name: detection regression gate (mock engine + path filter)

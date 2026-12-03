@@ -36,14 +36,25 @@ build.
 
 ## Installing it (no sudo, ~5 min, no compiling)
 
-The env on this box was created with:
+Pin the version. The stages need COLMAP 3.13:
 
 ```bash
 # micromamba itself, if absent — a single static binary, no sudo
 "${SHELL}" <(curl -L micro.mamba.pm/install.sh)      # installs to ~/.local/micromamba
 
-~/.local/micromamba/bin/micromamba create -y -n colmap -c conda-forge colmap
+~/.local/micromamba/bin/micromamba create -y -n colmap -c conda-forge "colmap=3.13"
 ```
+
+The env on this box was created unpinned on 2026-08-26 and resolved to 3.13.0
+([splat-train.md](../pipelines/splat-train.md)). conda-forge has had 4.x since 2026-03 (4.0.1,
+uploaded 2026-03-16 in CPU and CUDA builds; 4.2.1 is the newest on 2026-12-02, by conda-forge's
+file list on anaconda.org), and an unpinned create can resolve to it. 4.x will not do: it dropped
+`--SiftExtraction.max_image_size`, which every COLMAP stage passes to `feature_extractor`
+(`featureExtractorArgs` in `server/colmap/colmap_poses.ts`;
+`tests/unit/server/splat_train_colmap_args.test.ts`). On 2026-12-02 Homebrew's COLMAP 4.1.1
+refused it on a Mac. 3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` options. On a
+Mac, conda-forge's 3.13.0 (it builds `osx-arm64` and `osx-64`) is the way to get 3.13 instead of
+`brew install colmap`. Nobody has run it on a Mac.
 
 That is the whole install. conda-forge ships a **prebuilt CUDA binary**
 (`colmap-3.13.0-cuda_129h1e19e12_4`) with Ceres, Eigen, FLANN and the CUDA

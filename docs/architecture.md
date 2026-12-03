@@ -616,9 +616,10 @@ the shell. It does read the `VITE_` names in a `.env` file and hands them to the
 work from one), so keep secrets out of any `VITE_` name. Values below come from `.env.example`:
 
 - `PORT`: Hono's HTTP port (defaults to `8000`).
+- `LISTEN_HOST`: the address Hono listens on (defaults to `127.0.0.1`, this machine only; the Docker image sets `0.0.0.0`). Off the loopback address with sign-in off, the server prints a warning at start and serves anyway; a value that is not an IP address stops it at start (`server/listen_host.ts`, `tests/unit/server/listen_host_server.test.ts`).
 - `TAILSCALE_HOSTNAME`: auto-detected from `tailscale status`; used to build the default CORS origin.
 - `ALLOWED_ORIGIN_PREFIX`: base origin for CORS filtering. Defaults to `https://$TAILSCALE_HOSTNAME` (auto-detected by `server/origin.ts`, and in parallel by `vite.config.ts`: the setting, then `tailscale status`, then a certificate file); when nothing names a host it falls back to `localhost`, with a warning at boot, and admits no tailnet origin.
-- `API_TARGET`: upstream the Vite proxy forwards to (defaults to `http://localhost:8000`).
+- `API_TARGET`: upstream the Vite proxy forwards to (defaults to `http://127.0.0.1:8000`).
 - `INFERENCE_MODE`: `ollama` (default), `onnx`, `mock` or `grounding-dino` (see section 4). `grounding-dino` also needs `GDINO_URL`, and `GDINO_TOKEN` when the service has one.
 - `OLLAMA_HOST`: address of the local Ollama daemon (defaults to `http://localhost:11434`).
 - `OLLAMA_MODEL`: vision model Ollama serves in `ollama` mode. **Defaults to `qwen3-vl:4b`.**
@@ -689,8 +690,9 @@ guess. The server engine itself is chosen by `INFERENCE_MODE` (`ollama` /
 Mobile browsers require HTTPS to unlock camera and AR APIs, while the local API
 server runs plain HTTP on `:8000`. Rather than terminate TLS in the server, Vite acts
 as a reverse proxy: the phone talks HTTPS to `:5173`, and Vite forwards to
-`localhost:8000`. This sidesteps mixed-content blocking and keeps the server
-simple.
+`127.0.0.1:8000`. This sidesteps mixed-content blocking and keeps the server
+simple. The API listens on `127.0.0.1` alone unless `LISTEN_HOST` says otherwise, so
+the plain-HTTP port stays on this machine.
 
 ### Export — Three.js scene graph → GLB on demand
 

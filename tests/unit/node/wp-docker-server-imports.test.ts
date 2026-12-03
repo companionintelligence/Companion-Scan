@@ -14,6 +14,9 @@
  * imports included: Node strips those at load, so the guard asks for more than the image needs, never
  * less.
  *
+ * The web stage, which runs `vite build`, is held the same way to vite.config.ts's own imports: Vite
+ * cannot load the config when a file it imports is missing from that stage.
+ *
  * Runs with `npm run test:wave` (the wp- prefix), or alone:
  *   node --experimental-strip-types --no-warnings --test tests/unit/node/wp-docker-server-imports.test.ts
  */
@@ -177,4 +180,30 @@ test('.dockerignore does not exclude a file the server needs', () => {
     const rule = ignored.find((entry) => path === entry || path.startsWith(`${entry.replace(/\/$/, '')}/`))
     assert.equal(rule, undefined, `${relative(ROOT, join(ROOT, path))} is needed by the server, and .dockerignore excludes it with "${rule}"`)
   }
+})
+
+/** The text of the stage `FROM ... AS <name>` opens, up to the next FROM line. */
+function namedStage(dockerfile: string, name: string): string {
+  const parts = dockerfile.split(/^(FROM\b.*)$/m)
+  for (let at = 1; at < parts.length; at += 2) {
+    if (new RegExp(`\\sAS\\s+${name}\\s*$`, 'i').test(parts[at]!)) return parts[at + 1]!
+  }
+  throw new Error(`the Dockerfile has no stage named ${name}`)
+}
+
+test('every file vite.config.ts imports is copied into the web stage, which runs `vite build`', () => {
+  const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
+  const web = namedStage(dockerfile, 'web')
+  assert.deepEqual(
+    uncopiedImports(web, ['vite.config.ts'], readFromDisk),
+    [],
+    'a file vite.config.ts imports is not copied into the web stage: `vite build` cannot load the config there. Add a COPY line for it.',
+  )
+  assert.ok(
+    relativeImports('vite.config.ts', readFromDisk('vite.config.ts')!).includes('scripts/lib/tailscale-cert.mjs'),
+    'the guard sees the import it was written for: the certificate check vite.config.ts shares with the device preflight',
+  )
+  const without = web.replace(/^COPY scripts\/lib\/tailscale-cert\.mjs .*$/m, '')
+  assert.notEqual(without, web, 'the line to remove is there')
+  assert.deepEqual(uncopiedImports(without, ['vite.config.ts'], readFromDisk), ['scripts/lib/tailscale-cert.mjs'], 'with that line gone, the guard names the file')
 })

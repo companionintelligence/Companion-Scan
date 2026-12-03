@@ -20,37 +20,40 @@ extension ScanARPlugin {
             return
         }
         DispatchQueue.main.async { [self] in
-            guard !self.isScanRunning else {
-                call.reject("Stop the scan before making a splat: ARKit runs one session at a time.")
-                return
-            }
-            guard !self.isGeoViewOpen else {
-                call.reject("Close the geo view before making a splat: ARKit runs one session at a time.")
-                return
-            }
-            guard self.splatSolve == nil else {
-                call.reject("The splat capture is already open.")
-                return
-            }
-            guard let presenter = self.bridge?.viewController else {
-                call.reject("The app has no view controller to show the splat capture from.")
-                return
-            }
-            // UIKit would refuse to present over another screen, and never say so.
-            guard presenter.presentedViewController == nil else {
-                call.reject("Close what is open over the app before making a splat.")
-                return
-            }
-            let controller = SplatSolveViewController { [weak self] outcome in
-                self?.splatSolve = nil
-                var data: [String: Any] = [:]
-                if case .view(let splatID) = outcome { data["splatId"] = splatID }
-                // Kept until a listener takes it, in case iOS reloaded the web view during a long solve.
-                self?.notifyListeners("splatSolveClosed", data: data, retainUntilConsumed: true)
-            }
-            self.splatSolve = controller
-            presenter.present(controller, animated: true) {
-                call.resolve()
+            // A scan the page is still ending is waited for, not refused (afterSessionEnds).
+            self.afterSessionEnds(call) {
+                guard !self.isScanRunning else {
+                    call.reject("Stop the scan before making a splat: ARKit runs one session at a time.")
+                    return
+                }
+                guard !self.isGeoViewOpen else {
+                    call.reject("Close the geo view before making a splat: ARKit runs one session at a time.")
+                    return
+                }
+                guard self.splatSolve == nil else {
+                    call.reject("The splat capture is already open.")
+                    return
+                }
+                guard let presenter = self.bridge?.viewController else {
+                    call.reject("The app has no view controller to show the splat capture from.")
+                    return
+                }
+                // UIKit would refuse to present over another screen, and never say so.
+                guard presenter.presentedViewController == nil else {
+                    call.reject("Close what is open over the app before making a splat.")
+                    return
+                }
+                let controller = SplatSolveViewController { [weak self] outcome in
+                    self?.splatSolve = nil
+                    var data: [String: Any] = [:]
+                    if case .view(let splatID) = outcome { data["splatId"] = splatID }
+                    // Kept until a listener takes it, in case iOS reloaded the web view during a long solve.
+                    self?.notifyListeners("splatSolveClosed", data: data, retainUntilConsumed: true)
+                }
+                self.splatSolve = controller
+                presenter.present(controller, animated: true) {
+                    call.resolve()
+                }
             }
         }
     }

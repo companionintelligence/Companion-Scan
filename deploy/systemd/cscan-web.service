@@ -7,10 +7,19 @@
 Description=CI-Spatial web frontend (vite preview, :5173 by default)
 Wants=cscan-server.service
 After=cscan-server.service
+# Five starts in a minute leave the unit failed rather than retrying for ever. Five starts the certificate check below
+# refuses take about 20 s, RestartSec included, so they do; five starts that build take longer than a minute. A start
+# that fails as fast for another reason, with CSCAN_SKIP_BUILD=1, counts the same. cscan-cert.service starts a failed
+# unit again once it has renewed the certificate.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 WorkingDirectory=__REPO__
 EnvironmentFile=%h/.config/cscan/env
+# No HTTPS certificate for the host fit to serve (all expired, say): `vite preview` would refuse to start after the
+# build, so refuse before it (scripts/check-cert.mjs prints why, and the command that renews it).
+ExecStartPre=__NODE__ __REPO__/scripts/check-cert.mjs
 # Rebuild the bundle on service start unless CSCAN_SKIP_BUILD=1 (fast restarts).
 ExecStartPre=/bin/sh -c '[ "$CSCAN_SKIP_BUILD" = "1" ] || __NPM__ run build'
 ExecStartPre=-__REPO__/scripts/wait-for-url.sh http://127.0.0.1:${PORT}/health 60 soft

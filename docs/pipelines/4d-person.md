@@ -121,10 +121,10 @@ scans/
 | `FDANYONE_TIMESTEP_FPS` | `5` | Timesteps per second. **Adopted, not measured** |
 | `FDANYONE_POLL_MS` | `15000` | Status poll interval |
 | `FDANYONE_MAX_WAIT_MS` | `2700000` | Hard stop (45 min), so a wedged subsystem cannot hold the pump forever |
-| `FDANYONE_CALLBACK_BASE` | Tailscale name + `$PORT` | Base URL the subsystem fetches clips from |
+| `FDANYONE_CALLBACK_BASE` | `https://` + Tailscale name + `$PORT`, which fails every fetch | Base URL the subsystem fetches clips from. **Set it whenever `FDANYONE_HOST` is set**: the default asks the API's own port for HTTPS, and the API speaks plain HTTP. Use the HTTPS page origin, `https://<host>:5173`, whose `/sessions` routes Vite forwards, with no `LISTEN_HOST` needed; or `http://<host>:$PORT` with the appliance's `LISTEN_HOST` open to the subsystem (`tests/unit/server/listen_host.test.ts`, `tests/unit/server/listen_host_server.test.ts`) |
 | `INGEST_MAX_VIDEO_BYTES` | `1500000000` | Also bounds a person clip |
 
-Subsystem-side variables (`LISTEN_HOST`, `FDANYONE_TOKEN`, `FFMPEG_BIN`, `FFPROBE_BIN`,
+Subsystem-side variables (its own `LISTEN_HOST`, `FDANYONE_TOKEN`, `FFMPEG_BIN`, `FFPROBE_BIN`,
 `BRUSH_BIN`, `BRUSH_DEVICE`, …) are documented in `subsystems/4d-capture/README.md`.
 
 `GET /capabilities` reports the host as the `fdanyone-host` row: configured or not, and, when

@@ -24,6 +24,9 @@ COPY *.html ./
 COPY src/ ./src/
 COPY public/ ./public/
 COPY scripts/copy-draco.mjs ./scripts/copy-draco.mjs
+# vite.config.ts imports the HTTPS certificate check it shares with the device preflight; without it the config does
+# not load. tests/unit/node/wp-docker-server-imports.test.ts holds this stage to vite.config.ts's imports.
+COPY scripts/lib/tailscale-cert.mjs ./scripts/lib/tailscale-cert.mjs
 RUN node scripts/copy-draco.mjs && npx vite build
 
 # Stage 2 — the API server, on Node 26 (the version .node-version names; see ADR 0016)
@@ -102,6 +105,11 @@ COPY --from=web /web/dist ./dist
 # Persist scans (uploads + optimized artifacts + keyframe sessions) and worlds:
 #   docker run -v scans:/app/scans -v worlds:/app/worlds ...
 
+# Every interface of the container, so the published port reaches the server. Outside a container it listens on
+# 127.0.0.1 unless LISTEN_HOST says otherwise (server/listen_host.ts). With sign-in off it prints a warning at start
+# and serves anyway: publish the port on 127.0.0.1 or a private network (docker run -p 127.0.0.1:8000:8000), or turn
+# sign-in on (docs/operations/DEPLOY.md).
+ENV LISTEN_HOST=0.0.0.0
 EXPOSE 8000
 
 # Node runs the TypeScript as it is, stripping its types: there is no build step.
