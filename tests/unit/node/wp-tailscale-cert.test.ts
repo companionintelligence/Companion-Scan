@@ -6,12 +6,16 @@
  * look at its dates, its host name or its key, and `npm run device:preflight` checked nothing about it. Now
  * scripts/lib/tailscale-cert.mjs picks the pair for both: the newest pair for the host that is valid now and whose key
  * matches, with a warning inside 30 days; with only unfit pairs for the host, `vite` and `vite preview` refuse to start
- * and print `tailscale cert <host>`; pairs for other names are left out; with none, Vite keeps its self-signed
- * fallback. A pair issued or renewed while Vite runs is served without a restart, the first one too when Vite started
- * on its self-signed certificate, and a Vite left running warns when its pair enters its last 30 days and when it
- * expires. From another machine the preflight judges the certificate the box hands out. On a Linux box cscan-web
- * checks the pair before it builds (scripts/check-cert.mjs), and `npm run test:box` names its Vite localhost, so this
- * machine's certificate cannot stop a run that needs none.
+ * and print the command that renews them, `tailscale cert <host>` run in the working folder they read (named in words
+ * on Windows); pairs for other names are left out; with none, Vite keeps its self-signed fallback. A pair issued or
+ * renewed while Vite runs is served without a restart, the first one too when Vite started on its self-signed
+ * certificate. Every hour Vite chooses again, so a renewal not yet valid by this machine's clock is said once and
+ * served once it is valid, and a pair that expires while served gives way to another fit to serve; a pair that choice
+ * picks and the server cannot load is said once. A Vite left running warns when its pair enters its last 30 days and
+ * when it expires. From another machine the preflight judges the certificate the box hands out, and says to renew it
+ * on the box, from its repo root, as it does where it finds no pair. On a Linux box cscan-web checks the pair before it
+ * builds (scripts/check-cert.mjs), and `npm run test:box` names its Vite localhost, so this machine's certificate
+ * cannot stop a run that needs none.
  *
  * The certificates are fixed files in tests/fixtures/tailscale-cert/ (see its README): one valid until 2099, a newer
  * one, one that expired on 2026-11-06, one for another host name, and a key that belongs to none of them. All name
@@ -136,13 +140,35 @@ test('a host whose pairs are all unfit is blocked, and the refusal names the com
   const message = refusal(picked)
   assert.match(message, /expired 2026-11-06/)
   assert.ok(message.includes(`${expired}.crt`), 'it names the file')
-  assert.ok(message.endsWith(`tailscale cert ${HOST}`), 'and ends with the exact command')
-  assert.equal(renewCommand(HOST), `tailscale cert ${HOST}`)
+  // The folder is that of the last place read, which certificateLocations makes the working folder: the one Vite reads,
+  // whatever the working folder is when the refusal is printed.
+  assert.ok(message.endsWith(`Renew it, then start again: ${renewCommand(HOST, dirname(expired))}`), 'and ends with the exact command')
+  // On Linux `tailscale cert` writes into the folder it runs in, the last place Vite reads, so the command goes there.
+  assert.equal(renewCommand(HOST, '/srv/scan', 'linux'), `cd /srv/scan && tailscale cert ${HOST}`)
+  assert.equal(renewCommand(HOST), renewCommand(HOST, process.cwd(), process.platform), 'the working folder unless told otherwise')
+  assert.equal(renewCommand(HOST, null), `tailscale cert ${HOST}`, 'with the folder unknown, the bare command')
+  // Neither cmd nor Windows PowerShell runs `cd … && …`: on Windows the folder is named in words.
+  assert.equal(renewCommand(HOST, 'C:\\Users\\me\\Companion Scan', 'win32'), `tailscale cert ${HOST}, run in C:\\Users\\me\\Companion Scan`)
+  assert.equal(renewCommand(HOST, null, 'win32'), `tailscale cert ${HOST}`)
 
   const mismatched = place(join(folder('mismatched'), HOST), MISMATCHED)
   const broken = selectCertificate(HOST, { locations: [mismatched], now: NOW })
   assert.equal(broken.state, 'blocked', 'a key that is not the certificate\'s blocks too')
   assert.match(refusal(broken), /is not the key of/)
+})
+
+test('a shell runs the renew command in its folder, whatever the folder is called', {
+  skip: process.platform === 'win32' && 'the command is for a POSIX shell',
+}, () => {
+  // A space, a quote, a variable, a command substitution and a control operator: a shell acts on each unless quoted.
+  const awkward = join(folder('renew'), "it's $HOME `id` & co")
+  mkdirSync(awkward)
+  // A stand-in tailscale that says where it ran and with what.
+  const bin = folder('renew-path')
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\npwd\necho "$@"\n', { mode: 0o755 })
+  const run = spawnSync('/bin/sh', ['-c', renewCommand(HOST, awkward)], { encoding: 'utf8', env: { PATH: bin } })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.stdout, `${awkward}\ncert ${HOST}\n`)
 })
 
 test('no pair for the host is the self-signed fallback: pairs for other names do not count, and half a pair is passed over', () => {
@@ -175,35 +201,55 @@ test('the preflight row: PASS for a pair fit to serve, WARN inside 30 days or wi
   assert.deepEqual(row(NOW), ['PASS', `valid until 2099-12-31: ${base}.crt`])
   const [late, lateDetail] = row(Date.UTC(2099, 11, 21))
   assert.equal(late, 'WARN')
-  assert.ok(lateDetail.includes('ends 2099-12-31, in 10 day(s)') && lateDetail.endsWith(`Renew it: tailscale cert ${HOST}`), lateDetail)
+  assert.ok(lateDetail.includes('ends 2099-12-31, in 10 day(s)') && lateDetail.endsWith(`Renew it: ${renewCommand(HOST, dirname(base))}`), lateDetail)
 
   const expired = place(join(folder('row-expired'), HOST), EXPIRED)
   const [failed, failedDetail] = certificateRow(selectCertificate(HOST, { locations: [expired], now: NOW }))
   assert.equal(failed, 'FAIL')
-  assert.ok(failedDetail.endsWith(`tailscale cert ${HOST}`), failedDetail)
+  assert.ok(failedDetail.endsWith(renewCommand(HOST, dirname(expired))), failedDetail)
 
-  const [none, noneDetail] = certificateRow(selectCertificate(HOST, { locations: [join(folder('row-none'), HOST)], now: NOW }))
+  // With no pair here, this may not be the box (the preflight reads the files here when it cannot tell), so the row
+  // does not name this machine's folder.
+  const nowhere = join(folder('row-none'), HOST)
+  const [none, noneDetail] = certificateRow(selectCertificate(HOST, { locations: [nowhere], now: NOW }))
   assert.equal(none, 'WARN')
   assert.match(noneDetail, /self-signed/)
+  assert.ok(noneDetail.endsWith(`Issue one on the box that serves the app, from its repo root: ${renewCommand(HOST, null)}, ` +
+    'or systemctl --user start cscan-cert on a systemd box'), noneDetail)
+  assert.ok(!noneDetail.includes(dirname(nowhere)), noneDetail)
 })
 
 // ── A server left running ───────────────────────────────────────────────────
 
-/** Watches `selection` with `clock` as the time and a date check every 10 ms, keeping the warnings it gives. */
-function watchDates(selection: ReturnType<typeof selectCertificate>, clock: () => number, warnings: string[]): () => void {
-  return watchCertificate(selection, () => assert.fail('no file changes, so no pair is swapped in'), {
+/**
+ * Watches `selection` with `clock` as the time, its dates checked every 10 ms and its files every 20 ms, and keeps
+ * what it says, the files of each pair it hands over (`tried`) and of each the server took (`swapped`). With `refuse`,
+ * the server takes none, and throws that message, as setSecureContext does for a pair it cannot use.
+ */
+function watching(selection: ReturnType<typeof selectCertificate>, clock: () => number, { refuse }: { refuse?: string } = {}) {
+  const infos: string[] = []
+  const warnings: string[] = []
+  const tried: string[] = []
+  const swapped: string[] = []
+  const stop = watchCertificate(selection, (pair: { certFile: string }) => {
+    tried.push(pair.certFile)
+    if (refuse) throw new Error(refuse)
+    swapped.push(pair.certFile)
+  }, {
+    interval: 20,
+    settle: 10,
     dateCheck: 10,
     now: clock,
-    log: { info: () => {}, warn: (message: string) => { warnings.push(message) } },
+    log: { info: (message: string) => { infos.push(message) }, warn: (message: string) => { warnings.push(message) } },
   })
+  return { infos, warnings, tried, swapped, stop }
 }
 
 test('a server left running warns once when its pair enters the last 30 days, and once more when it expires', async () => {
   const base = place(join(folder('dates'), HOST), VALID)
   const end = Date.UTC(2099, 11, 31)
   let clock = end - 40 * DAY_MS
-  const warnings: string[] = []
-  const stop = watchDates(selectCertificate(HOST, { locations: [base], now: clock }), () => clock, warnings)
+  const { warnings, swapped, stop } = watching(selectCertificate(HOST, { locations: [base], now: clock }), () => clock)
   try {
     await pause(100)
     assert.deepEqual(warnings, [], '40 days before the end there is nothing to say')
@@ -213,16 +259,18 @@ test('a server left running warns once when its pair enters the last 30 days, an
     clock = end - 28 * DAY_MS
     await pause(100)
     assert.deepEqual(warnings, [
-      `[vite] The HTTPS certificate being served ends soon (ends 2099-12-31, in 29 day(s): ${base}.crt). Renew it: tailscale cert ${HOST}`,
+      `[vite] The HTTPS certificate being served ends soon (ends 2099-12-31, in 29 day(s): ${base}.crt). Renew it: ${renewCommand(HOST, dirname(base))}`,
     ], 'given once')
 
     clock = end + 1
     await until('the expiry warning', () => warnings.length > 1, 5_000)
     clock = end + 2 * DAY_MS
     await pause(100)
+    // The hourly choice finds no pair fit to serve, and says nothing of it: this warning is the one that counts.
     assert.equal(warnings.length, 2, `given once: ${warnings.join('\n')}`)
     assert.equal(warnings[1], `[vite] The HTTPS certificate being served has expired, and phones refuse it (expired 2099-12-31: ${base}.crt). ` +
-      `Renew it: tailscale cert ${HOST}`)
+      `Renew it: ${renewCommand(HOST, dirname(base))}`)
+    assert.deepEqual(swapped, [], 'with one place, there is no other pair to swap in')
   } finally {
     stop()
   }
@@ -234,16 +282,120 @@ test('a pair already in its last 30 days when Vite started is not warned about a
   let clock = end - 10 * DAY_MS
   const selection = selectCertificate(HOST, { locations: [base], now: clock })
   assert.equal(selection.state, 'expiring', 'vite.config.ts warns about this one as it starts')
-  const warnings: string[] = []
-  const stop = watchDates(selection, () => clock, warnings)
+  const { warnings, swapped, stop } = watching(selection, () => clock)
   try {
     await pause(100)
     assert.deepEqual(warnings, [], 'the startup warning is not repeated')
     clock = end
     await until('the expiry warning', () => warnings.length > 0, 5_000)
     await pause(100)
+    assert.deepEqual(warnings, [
+      `[vite] The HTTPS certificate being served has expired, and phones refuse it (expired 2099-12-31: ${base}.crt). Renew it: ${renewCommand(HOST, dirname(base))}`,
+    ])
+    assert.deepEqual(swapped, [])
+  } finally {
+    stop()
+  }
+})
+
+test('when the pair served expires, the hourly choice serves another fit to serve from another place, with no file changing', async () => {
+  // The pair issued last (2026-08-08) ends 2026-11-06; the one in the other place runs to 2099.
+  const a = place(join(folder('clock-a'), HOST), EXPIRED)
+  const b = place(join(folder('clock-b'), HOST), VALID)
+  let clock = Date.UTC(2026, 8, 1)
+  const selection = selectCertificate(HOST, { locations: [a, b], now: clock })
+  assert.equal(selection.chosen?.certFile, `${a}.crt`, 'on 2026-09-01 the pair issued last is served')
+  const { infos, warnings, swapped, stop } = watching(selection, () => clock)
+  try {
+    await pause(100)
+    assert.deepEqual([infos, warnings, swapped], [[], [], []], 'while it is valid, the hourly choice keeps it and says nothing')
+
+    clock = Date.UTC(2026, 10, 7)
+    await until('the other pair to be served', () => swapped.length > 0, 5_000)
+    await pause(100)
+    assert.deepEqual(swapped, [`${b}.crt`], 'served once')
+    assert.deepEqual(infos, [`[vite] Now serving the newest HTTPS certificate fit to serve today, valid until 2099-12-31: ${b}.crt`])
+    assert.deepEqual(warnings, [], 'the pair that expired is no longer served, so there is no expiry to warn of')
+  } finally {
+    stop()
+  }
+})
+
+test('a renewal not yet valid by this machine\'s clock is said once, and served at the first hourly choice after it is valid', async () => {
+  // The renewal (valid from 2026-06-01) is in place when Vite starts on 2026-03-01, by a clock that is behind. No file
+  // changes after that, so what serves it is the clock.
+  const a = place(join(folder('early-a'), HOST), VALID)
+  const b = place(join(folder('early-b'), HOST), NEWER)
+  let clock = Date.UTC(2026, 2, 1)
+  const selection = selectCertificate(HOST, { locations: [a, b], now: clock })
+  assert.equal(selection.chosen?.certFile, `${a}.crt`, 'the older pair is the one valid now')
+  const { infos, warnings, swapped, stop } = watching(selection, () => clock)
+  const early = `[vite] Serving the older HTTPS certificate until the newer one is valid: not valid until 2026-06-01 ` +
+    `(is this machine's clock right?): ${b}.crt`
+  try {
+    await pause(100)
+    assert.deepEqual(warnings, [early], 'said once, though each hourly choice passes it over again')
+    assert.deepEqual(swapped, [], 'and not served')
+
+    clock = Date.UTC(2026, 6, 1)
+    await until('the renewal to be served', () => swapped.length > 0, 5_000)
+    await pause(100)
+    assert.deepEqual(swapped, [`${b}.crt`])
+    assert.deepEqual(infos, [`[vite] Now serving the newest HTTPS certificate fit to serve today, valid until 2096-06-01: ${b}.crt`])
+    assert.deepEqual(warnings, [early], 'with nothing more to say')
+  } finally {
+    stop()
+  }
+})
+
+test('a renewal that lands while Vite runs, not yet valid by its clock, is said once as it lands, and served once valid', async () => {
+  const a = place(join(folder('landing-a'), HOST), VALID)
+  const b = join(folder('landing-b'), HOST)
+  let clock = Date.UTC(2026, 2, 1)
+  const { infos, warnings, swapped, stop } = watching(selectCertificate(HOST, { locations: [a, b], now: clock }), () => clock)
+  try {
+    await pause(100)
+    assert.deepEqual(warnings, [], 'nothing waits yet')
+
+    place(b, NEWER)
+    await until('the renewal to be said', () => warnings.length > 0, 5_000)
+    // The file change and each hourly choice both see it.
+    await pause(300)
+    assert.deepEqual(warnings, [
+      `[vite] Serving the older HTTPS certificate until the newer one is valid: not valid until 2026-06-01 (is this machine's clock right?): ${b}.crt`,
+    ], 'said once')
+    assert.deepEqual([infos, swapped], [[], []], 'and not served')
+
+    // From here only the clock changes.
+    clock = Date.UTC(2026, 6, 1)
+    await until('the renewal to be served', () => swapped.length > 0, 5_000)
+    await pause(100)
+    assert.deepEqual(swapped, [`${b}.crt`])
+    assert.equal(infos.length, 1, infos.join('\n'))
+    assert.ok(infos[0]!.endsWith(`, valid until 2096-06-01: ${b}.crt`), infos[0])
     assert.equal(warnings.length, 1, warnings.join('\n'))
-    assert.match(warnings[0]!, /has expired, and phones refuse it \(expired 2099-12-31: .*\)\. Renew it: tailscale cert box\.example\.ts\.net$/)
+  } finally {
+    stop()
+  }
+})
+
+test('a pair the hourly choice picks and the server cannot load is said once, and the pair being served stays', async () => {
+  // As above, the renewal waits on the clock, so only the clock's choice picks it. Then the server refuses it.
+  const a = place(join(folder('unloadable-a'), HOST), VALID)
+  const b = place(join(folder('unloadable-b'), HOST), NEWER)
+  let clock = Date.UTC(2026, 2, 1)
+  const selection = selectCertificate(HOST, { locations: [a, b], now: clock })
+  const { infos, warnings, tried, swapped, stop } = watching(selection, () => clock, { refuse: 'no usable key' })
+  try {
+    await pause(100)
+    assert.equal(warnings.length, 1, `the renewal that waits: ${warnings.join('\n')}`)
+
+    clock = Date.UTC(2026, 6, 1)
+    await until('the hourly choice to try the renewal again', () => tried.length > 2, 5_000)
+    await pause(100)
+    assert.deepEqual(warnings.slice(1), [`[vite] Kept the HTTPS certificate being served: ${b}.crt did not load (no usable key)`],
+      'said once, though each hourly choice tries it again')
+    assert.deepEqual([infos, swapped], [[], []], 'and the pair being served stays')
   } finally {
     stop()
   }
@@ -288,7 +440,8 @@ function runNode(args: string[], options: { cwd: string; env: NodeJS.ProcessEnv;
 /**
  * The preflight run for host 127.0.0.1 in a scratch working folder, where `place` puts a pair, with a scratch HOME,
  * closed ports and a PATH with no tailscale CLI, or with one that says this machine is `thisMachine`. `clockAt`, when
- * given, is the time the script's clock reads; `vitePort`, when given, is the box's Vite port.
+ * given, is the time the script's clock reads; `vitePort`, when given, is the box's Vite port. Returns the working
+ * folder with the run.
  */
 async function preflight({ place: setUp, clockAt, thisMachine, vitePort }: {
   place?: (cwd: string, home: string) => void
@@ -314,14 +467,14 @@ async function preflight({ place: setUp, clockAt, thisMachine, vitePort }: {
     },
   })
   const line = out.match(/^(PASS|FAIL|WARN)\s+https certificate\s+(.*)$/m)
-  return { status, row: line?.[1], detail: line?.[2] ?? '', out }
+  return { status, row: line?.[1], detail: line?.[2] ?? '', out, cwd }
 }
 
-test('the preflight fails on an expired certificate, with the command that renews it', async () => {
-  const { status, row, detail, out } = await preflight({ place: (cwd) => place(join(cwd, '127.0.0.1'), EXPIRED) })
+test('the preflight fails on an expired certificate, with the command that renews it in the folder it read', async () => {
+  const { status, row, detail, out, cwd } = await preflight({ place: (cwd) => place(join(cwd, '127.0.0.1'), EXPIRED) })
   assert.equal(row, 'FAIL', out)
   assert.match(detail, /expired 2026-11-06/)
-  assert.ok(detail.endsWith('tailscale cert 127.0.0.1'), detail)
+  assert.ok(detail.endsWith(`Renew it, then start again: ${renewCommand('127.0.0.1', cwd)}`), detail)
   assert.equal(status, 1)
 })
 
@@ -331,7 +484,7 @@ test('the preflight warns inside 30 days of the end, and passes before that', as
   const late = await preflight({ place: atCwd, clockAt: Date.UTC(2099, 11, 20, 12) })
   assert.equal(late.row, 'WARN', late.out)
   assert.match(late.detail, /ends 2099-12-31, in 10 day\(s\)/)
-  assert.ok(late.detail.endsWith('Renew it: tailscale cert 127.0.0.1'), late.detail)
+  assert.ok(late.detail.endsWith(`Renew it: ${renewCommand('127.0.0.1', late.cwd)}`), late.detail)
 
   const now = await preflight({ place: atCwd })
   assert.equal(now.row, 'PASS', now.out)
@@ -344,9 +497,13 @@ test('the preflight reads the places Vite reads, and warns when it finds no pair
   })
   assert.equal(container.row, 'PASS', container.out)
 
+  // With no pair here, and no CLI to say whether this is the box, the row says to issue one on the box, not here.
   const none = await preflight()
   assert.equal(none.row, 'WARN', none.out)
   assert.match(none.detail, /^none for 127\.0\.0\.1 .*self-signed/)
+  assert.ok(none.detail.endsWith('Issue one on the box that serves the app, from its repo root: tailscale cert 127.0.0.1, or ' +
+    'systemctl --user start cscan-cert on a systemd box'), none.detail)
+  assert.ok(!none.detail.includes(none.cwd), none.detail)
 })
 
 /** An HTTPS server on 127.0.0.1 that hands out `pair`, as the box's Vite does, and answers every request 404. */
@@ -369,7 +526,8 @@ test('from another machine the preflight judges the certificate the box serves, 
   // the row on the box would FAIL (the test above): from here it is not read.
   const offTheBox = { thisMachine: 'dev-mac.example.ts.net', place: (cwd: string) => { place(join(cwd, '127.0.0.1'), EXPIRED) } }
   const served = /the certificate 127\.0\.0\.1:\d+ serves/.source
-  const renew = /Renew it on the box that serves the app: tailscale cert 127\.0\.0\.1$/.source
+  // This machine's folder means nothing on the box: the row names the box's repo root, and the unit that renews there.
+  const renew = /Renew it on the box that serves the app, from its repo root: tailscale cert 127\.0\.0\.1, or systemctl --user start cscan-cert on a systemd box$/.source
   const cases: Array<[Pair, string, RegExp]> = [
     [VALID, 'PASS', new RegExp(`^valid until 2099-12-31: ${served}$`)],
     [EXPIRED, 'FAIL', new RegExp(`^expired 2026-11-06: ${served}, and phones refuse it\\. ${renew}`)],
@@ -409,7 +567,10 @@ test('from another machine the preflight judges the certificate the box serves, 
 
 // ── scripts/check-cert.mjs and the systemd units ────────────────────────────
 
-/** check-cert.mjs run in a scratch working folder, where `place` puts a pair, with a scratch HOME and `env`. */
+/**
+ * check-cert.mjs run in a scratch working folder, where `place` puts a pair, with a scratch HOME and `env`; returns
+ * the folder with the run.
+ */
 function checkCert({ place: setUp, env = { TAILSCALE_HOSTNAME: '127.0.0.1' } }: {
   place?: (cwd: string) => void
   env?: Record<string, string>
@@ -422,14 +583,18 @@ function checkCert({ place: setUp, env = { TAILSCALE_HOSTNAME: '127.0.0.1' } }: 
     timeout: 30_000,
     env: { PATH: folder('check-path'), HOME: folder('check-home'), ...env },
   })
-  return { status: run.status, out: `${run.stdout}${run.stderr}` }
+  return { status: run.status, out: `${run.stdout}${run.stderr}`, cwd }
 }
 
-test('check-cert fails, with the command that renews the pair, exactly when Vite would refuse to start', () => {
+test('check-cert fails, with the command that renews the pair and the unit that does, exactly when Vite would refuse to start', () => {
   const expiredHere = (cwd: string) => { place(join(cwd, '127.0.0.1'), EXPIRED) }
   const expired = checkCert({ place: expiredHere })
   assert.equal(expired.status, 1, expired.out)
-  assert.match(expired.out, /^\[check-cert\] FAIL https certificate {2}No HTTPS certificate for 127\.0\.0\.1 is fit to serve \(expired 2026-11-06: .*tailscale cert 127\.0\.0\.1$/m)
+  const [failLine, orLine] = expired.out.trimEnd().split('\n')
+  assert.match(failLine!, /^\[check-cert\] FAIL https certificate {2}No HTTPS certificate for 127\.0\.0\.1 is fit to serve \(expired 2026-11-06: /)
+  // cscan-web runs it in the repo root, where cscan-cert writes the pair and Vite reads it.
+  assert.ok(failLine!.endsWith(`Renew it, then start again: ${renewCommand('127.0.0.1', expired.cwd)}`), failLine)
+  assert.equal(orLine, '[check-cert] Or: systemctl --user start cscan-cert, which renews it and starts cscan-web again if it has failed')
   assert.equal(checkCert({ place: expiredHere, env: { VITE_HOSTNAME: '127.0.0.1' } }).status, 1, 'VITE_HOSTNAME names the host when TAILSCALE_HOSTNAME is unset')
 
   const valid = checkCert({ place: (cwd) => { place(join(cwd, '127.0.0.1'), VALID) } })
@@ -579,7 +744,7 @@ test('vite warns as it starts when the pair it chose ends within 30 days, with t
   const { home, cwd, base } = homeWith(VALID)
   const late: string[] = []
   await repoConfigFor({ home, cwd, clockAt: Date.UTC(2099, 11, 20, 12), said: late })
-  assert.ok(late.includes(`[vite] The cert ends 2099-12-31, in 10 day(s): ${base}.crt. Renew it: tailscale cert 127.0.0.1`), late.join('\n'))
+  assert.ok(late.includes(`[vite] The cert ends 2099-12-31, in 10 day(s): ${base}.crt. Renew it: ${renewCommand('127.0.0.1', cwd)}`), late.join('\n'))
 
   const early: string[] = []
   await repoConfigFor({ home, cwd, said: early })
@@ -643,8 +808,9 @@ test('vite and vite preview serve a pair renewed in its place or in another with
       assert.ok(lines.some((line) => line.includes('Now serving the renewed HTTPS certificate')), lines.join('\n'))
 
       place(base!, EXPIRED)
-      const turnedDown = /^\[vite\] Kept the HTTPS certificate being served: none for 127\.0\.0\.1 is fit to serve \(expired 2026-11-06: .*\)\. Renew it: tailscale cert 127\.0\.0\.1$/
-      await until(`${starter}: the expired pair to be turned down`, () => lines.some((line) => turnedDown.test(line)))
+      const turnedDown = (line: string) => line.startsWith('[vite] Kept the HTTPS certificate being served: none for 127.0.0.1 is fit to serve (expired 2026-11-06: ') &&
+        line.endsWith(`). Renew it: ${renewCommand('127.0.0.1', cwd)}`)
+      await until(`${starter}: the expired pair to be turned down`, () => lines.some(turnedDown))
       assert.equal(await servedSerial(vite.port), '5CA2', `${starter}: an expired pair is not swapped in`)
 
       // The renewal lands in another of the places Vite read: a plain `tailscale cert` in the working folder, after the

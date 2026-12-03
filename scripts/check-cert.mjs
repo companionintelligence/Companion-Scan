@@ -11,7 +11,8 @@
  * limit leaves it failed until deploy/systemd/cscan-cert.service renews the pair and starts it again.
  *
  * It judges the pairs vite.config.ts reads, the same way (scripts/lib/tailscale-cert.mjs), and prints the line
- * `npm run device:preflight` prints for them. Exit 1 when Vite would refuse, else 0. The host is TAILSCALE_HOSTNAME,
+ * `npm run device:preflight` prints for them; when it refuses, a second line names cscan-cert.service, which renews
+ * the pair and starts a failed cscan-web again. Exit 1 when Vite would refuse, else 0. The host is TAILSCALE_HOSTNAME,
  * then VITE_HOSTNAME, the names vite.config.ts reads first and the unit's env file sets; with neither, nothing is
  * checked here, and Vite, which can also ask the Tailscale CLI, checks as it starts.
  *
@@ -25,6 +26,8 @@ if (host) {
   const line = `[check-cert] ${status} https certificate  ${detail}`
   if (status === 'FAIL') {
     console.error(line)
+    console.error('[check-cert] Or: systemctl --user start cscan-cert, which renews it and starts cscan-web again if it ' +
+      'has failed')
     process.exitCode = 1
   } else {
     console.log(line)

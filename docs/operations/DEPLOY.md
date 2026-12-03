@@ -137,6 +137,21 @@ systemctl --user start cscan-server cscan-web       # back to persistent mode
 **Updating the deployment**: `git pull && systemctl --user restart cscan-web`
 (the unit rebuilds the bundle on start unless `CSCAN_SKIP_BUILD=1`).
 
+**A box whose units predate the certificate check** (#350), whose
+`~/.config/systemd/user/cscan-web.service` has no `check-cert.mjs` line, takes one more step after
+the pull: re-run `scripts/install-services.sh` under Node 26, then
+`systemctl --user restart cscan-web`. The installer rewrites the units, reloads systemd and keeps
+`~/.config/cscan/env`. It also enables and starts `cscan-server`, `cscan-web` and
+`cscan-cert.timer`, so on a box whose units are stopped on purpose (**Dev iteration on the same
+box**, above) run it with `--no-enable`, which starts nothing, and leave out the restart. Leave out
+`--with-gdino` too: #350 did not change `cscan-gdino.service`, and without the flag the installer
+leaves that unit as it is. Until the installer has run, the old unit runs the new `vite preview`,
+which will not start while every certificate pair for the host is unfit (all expired, say): the unit
+rebuilds the app before each try (unless `CSCAN_SKIP_BUILD=1`) and tries again 3 s after each
+refusal, for as long as no pair is fit to serve. From #350 on, `cscan-web` refuses before the build
+and stays failed after five refused starts in a minute, and `cscan-cert` starts it again once it
+has renewed the pair (`tests/unit/node/wp-tailscale-cert.test.ts`).
+
 ## The public site (scan.ci.computer)
 
 `scan.ci.computer` is not this server. It is the static `vite build` output on the
@@ -288,11 +303,14 @@ session using [Brush](https://github.com/ArthurBrussee/brush). Full details in
   (`tests/unit/node/wp-tailscale-cert.test.ts`).
 - **cscan-web will not start, and its journal says no HTTPS certificate is fit
   to serve** → the cert expired, or its key does not match
-  (`npm run device:preflight` names the file). The unit checks the cert before
-  it builds (`scripts/check-cert.mjs`), and after five refused starts in a
-  minute it stays failed. `systemctl --user start cscan-cert` renews the cert
-  and starts the failed unit again; the weekly timer does the same
-  (`tests/unit/node/wp-tailscale-cert.test.ts`).
+  (`npm run device:preflight` names the file). A unit installed from #350 on
+  checks the cert before it builds (`scripts/check-cert.mjs`), and after five
+  refused starts in a minute it stays failed. `systemctl --user start
+  cscan-cert` renews the cert and starts the failed unit again; the weekly
+  timer does the same (`tests/unit/node/wp-tailscale-cert.test.ts`). An older
+  unit rebuilds the app before every refused start and keeps retrying until
+  the cert is renewed: re-run the installer (see **A box whose units predate
+  the certificate check**, above).
 - **cscan-web's journal says the cert ends soon, or has expired** → a running
   unit says so when its cert enters its last 30 days, and again when it
   expires. `systemctl --user start cscan-cert` renews it, and the running unit

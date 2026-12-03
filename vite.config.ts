@@ -3,7 +3,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { describePair, refusal, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
+import { describePair, refusal, renewCommandFor, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
 
 // The name used when nothing says what this machine is called: reachable from this machine only. A neutral name,
 // never a real machine's (the repository is public). server/origin.ts FALLBACK_HOSTNAME is the same value.
@@ -87,11 +87,11 @@ for (const pair of certificate.pairs) {
 if (chosen) {
   console.log('[vite] Using Tailscale HTTPS cert — trusted on all Tailscale devices')
   if (certificate.state === 'expiring') {
-    console.warn(`[vite] The cert ${describePair(chosen, HOSTNAME)}. Renew it: tailscale cert ${HOSTNAME}`)
+    console.warn(`[vite] The cert ${describePair(chosen, HOSTNAME)}. Renew it: ${renewCommandFor(certificate)}`)
   }
 } else if (certificate.state === 'none') {
   console.warn('[vite] Tailscale cert not found, using self-signed cert (untrusted on iOS)')
-  console.warn(`[vite] Run: tailscale cert ${HOSTNAME}`)
+  console.warn(`[vite] Run: ${renewCommandFor(certificate)}`)
 }
 
 /**
@@ -99,8 +99,9 @@ if (chosen) {
  * whose pairs are all unfit stops the start with the command that renews them, rather than handing phones a cert they
  * refuse; `vite build` carries no cert, so it only warns. The places a pair can be are watched, also while Vite serves
  * its self-signed cert, and a pair renewed there, or the first one issued there, reaches new connections through the
- * server's setSecureContext: neither needs a restart. A server left running also warns when the cert it serves enters
- * its last 30 days, and when it expires.
+ * server's setSecureContext: neither needs a restart. The choice is made again every hour too, so a pair that becomes
+ * valid later, or another in place of one that expires, is served the same way. A server left running also warns when
+ * the cert it serves enters its last 30 days, and when it expires.
  */
 function tailscaleCertificate() {
   type Logger = { info: (message: string) => void; warn: (message: string) => void }
