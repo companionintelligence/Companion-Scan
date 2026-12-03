@@ -32,12 +32,23 @@ is [mobile/README.md](../../mobile/README.md).
   (Apache-2.0), reimplemented. Compiled; not run on a device.
 - **World maps** (ADR 0010). `saveWorldMap({ name })` keeps an ARKit world map on the phone, under
   the Place's slug from `?world=`, and `start({ worldMap })` relocalizes into it. A named session
-  autosaves every minute, when the app goes to the background, when ARKit is interrupted, and on
-  stop. `default` never gets a map. Maps are excluded from backups and never uploaded.
+  autosaves every minute, as the app leaves the front and when it goes to the background, when
+  ARKit is interrupted, and on stop. `default` never gets a map. Maps are excluded from backups and
+  never uploaded. Saves run one at a time, each with background time from iOS to finish, and maps
+  are read and written off the main queue; a map ARKit hands over after the 10 s a save waits is
+  still written, and each save logs how long ARKit took
+  (`tests/unit/node/mobile_shell_config.test.ts`; Checklist D row 19). A map ARKit refuses is not
+  used: the session runs again without it, and the start says `rejected`
+  (`tests/unit/node/wp-leave-scanner.test.ts`; row 17).
 - An ARKit interruption (backgrounding, or another app on the camera) is reported as tracking
   `notAvailable`. When it ends, a session for a named Place relocalizes into the Place's map, so
   the scan stays in the Place's coordinates; any other session restarts at once in a new frame
-  (`sessionShouldAttemptRelocalization`, since wave 14).
+  (`sessionShouldAttemptRelocalization`, since wave 14), and the plugin's `reset` event starts a new
+  epoch on the page (`tests/unit/node/native_ar_provider.test.ts`; Checklist D row 4).
+- When ARKit fails the session, the plugin sends `failed` with ARKit's error code and ends the
+  session as `stop()` does; the scanner stops the scan and offers to save it, and a camera the
+  person refused reads as refused in any language (`tests/unit/node/wp-leave-scanner.test.ts`,
+  `tests/unit/node/native_ar_provider.test.ts`; Checklist D row 16).
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
   cannot install it. Sign-in runs in the system browser sheet and comes back on
@@ -55,7 +66,9 @@ is [mobile/README.md](../../mobile/README.md).
   Compiled; not run on a device.
 - **RealityKit: compiled, not run on a device.** Since 2026-11-23 the native view is RealityKit's
   `ARView` in camera mode `.ar`, and the plugin still configures and runs the session itself. Hit
-  samples are ARKit raycasts through the view. The JavaScript contract did not change. Until then
+  samples are ARKit raycasts: `hitTest` through the view, and the hit grid from the camera through
+  the overlay's cells, cast by the session off the main queue (`tests/unit/node/native_provider.test.ts`;
+  Checklist D row 15 measures its cost). The JavaScript contract did not change. Until then
   the view was SceneKit's `ARSCNView`. The iOS Simulator job compiled it on commit `20b2e46` (run
   45247696203), and again on the merged tree (`81e437c`, run 45260987425). See
   [ADR 0012](../adr/0012-the-ios-shell-draws-its-native-ar-view-with-realitykit.md) and
@@ -64,7 +77,10 @@ is [mobile/README.md](../../mobile/README.md).
   `ScanAR` methods, `openGeoView` and `closeGeoView`, and it shows one label per Place at its pin. It
   runs ARKit geo tracking where Apple offers it, with a GPS and compass fallback, drawn in RealityKit.
   ARKit runs one session at a time, so the geo view and a scan refuse to open while the other runs.
-  Compiled; not run on a device.
+  It opens only when nothing is shown over the app, such as a sign-in sheet, and refuses at once
+  otherwise, so its call is always answered, and the geo-view page offers it again once that is
+  closed (`tests/unit/node/wp-leave-scanner.test.ts`; Checklist D row 18). Compiled; not run on a
+  device.
 
 ## Status
 
@@ -142,10 +158,13 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
 ## Test
 
 - [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) in
-  DEVICE_TESTING.md, rows 1 to 14: the camera fit, tracking, a wall hit test, backgrounding, world
-  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder, the blur gate, and
+  DEVICE_TESTING.md, rows 1 to 19: the camera fit, tracking, a wall hit test, backgrounding, world
+  map save and restore, LiDAR depth, the exposure lock, the keyframe encoder, the blur gate,
   leaving a scan without End scan (row 14: the camera goes off, and the geo view and the splat
-  capture open). Use an iPhone with LiDAR for the depth rows and one without for the rest.
+  capture open), the hit grid's cost over a 10-minute walk (row 15), ARKit failing the session
+  (row 16), a saved map ARKit refuses (row 17), the geo view with a sheet open (row 18), and leaving
+  the app while a map is being saved (row 19). Use an iPhone with LiDAR for the depth rows and one
+  without for the rest.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;

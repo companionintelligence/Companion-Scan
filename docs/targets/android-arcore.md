@@ -128,7 +128,8 @@ shows that the shell starts, not that AR works
 - [Checklist E](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app) in
   DEVICE_TESTING.md, rows 1 to 13: `capabilities()`, the status line, the native start and its
   console lines, a wall hit test, pause and resume, the origin anchor, depth, a refused camera,
-  the sign-in return, the 8th Wall build, and a device without ARCore.
+  the sign-in return, the 8th Wall build, and a device without ARCore. Row 15: leaving the scanner
+  page without End scan releases the camera.
 - The room-loop benchmark asks for an ARCore phone or tablet in the Android shell
   ([DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#devices)).
 - Without a device: `npm run test:native-ar`, `npm run test:android-lockfile`, and

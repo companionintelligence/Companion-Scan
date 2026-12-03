@@ -97,13 +97,17 @@ export interface NativeStartResult {
    * Set when start() was given a world map name. `loaded`: the saved map is the session's starting map, and the
    * session relocalizes into its coordinates (tracking reads limited.relocalizing until it does). `missing`: no
    * map has that name, or the name cannot be a file name, so the session starts fresh. `unreadable`: a file exists
-   * under the name but does not decode, so the session starts fresh and the file is left in place.
+   * under the name but does not decode, so the session starts fresh and the file is left in place. `rejected`: the map
+   * decoded but ARKit refused it (ARError invalidWorldMap), so the session started again without it, fresh, and the file is
+   * left until the session's own map is saved over it. The iOS plugin waits to answer a start with a map until ARKit has
+   * taken or refused it (the first frame, a refusal, or 3 s); a refusal after that arrives as a `reset` event with
+   * `worldMap: 'rejected'` (NativeResetEvent).
    */
   worldMap?: NativeWorldMapStart
 }
 
 /** What a native start reports about a requested world map. */
-export type NativeWorldMapStart = 'loaded' | 'missing' | 'unreadable'
+export type NativeWorldMapStart = 'loaded' | 'missing' | 'unreadable' | 'rejected'
 
 /** A world map saved on the phone. The map itself never leaves the device. */
 export interface NativeWorldMapSaved {
@@ -230,7 +234,7 @@ export interface NativePlanesEvent {
 /**
  * The session's tracking state. Both plugins send it each time the state changes (ARKit's `cameraDidChangeTrackingState`; on
  * Android, when ARCore's state or failure reason differs from the last frame's), and send `notAvailable` when the session stops
- * giving poses (ARKit interrupted, ARCore paused with the app), which no pose event can say. The page takes each as the current
+ * giving poses (ARKit interrupted or failed, ARCore paused with the app), which no pose event can say. The page takes each as the current
  * state, as it does a pose event's `tracking`. The event carries no `timestamp`, so the page dates a `notAvailable` by the last
  * pose it saw, for the tracking epochs (tests/unit/node/wp-09b-native-provider.test.ts).
  */
@@ -238,8 +242,39 @@ export interface NativeTrackingEvent {
   state: string
 }
 
+/** Something the native layer could not do, in words. The Android plugin sends it (a camera it cannot open, among others). */
 export interface NativeErrorEvent {
   message: string
+}
+
+/**
+ * The AR runtime stopped the session (iOS: ARKit's session(_:didFailWithError:), which pauses it). The plugin has already
+ * ended the session as stop() ends it, a named Place's map saved first only when the session was healthy, and it sent
+ * tracking `notAvailable` just before this. captureFrame() is refused from then until the next start(). A refused
+ * camera arrives this way, before any pose (code 103, ARError cameraUnauthorized). iOS only.
+ */
+export interface NativeFailedEvent {
+  /** The error's code: ARError.Code when `domain` is ARKit's (`com.apple.arkit.error`), e.g. 102 sensorFailed, 200 worldTrackingFailed. */
+  code: number
+  domain: string
+  message: string
+}
+
+/**
+ * The AR runtime started the session again in a new coordinate frame: the poses before it and after it are not in one frame.
+ * Sent with the first frame of the new run, before its pose. iOS only, when an interrupted session that is not a named
+ * Place's restarts (sessionShouldAttemptRelocalization says no), and when ARKit refuses the saved map the session started
+ * from and it runs again without it.
+ */
+export interface NativeResetEvent {
+  /** The new run's first frame time, on the clock of the pose events. */
+  timestamp: number
+  /** The session's run: 1 from start(), and one more at each reset, so the page counts each once. */
+  session: number
+  /** `interruption` or `worldMapRejected`. */
+  reason: string
+  /** Set when the saved map was refused: what start() would have said, for a page whose start was answered before. */
+  worldMap?: 'rejected'
 }
 
 /** An origin anchor, as the native layer returns it from setOriginAnchor() and getOriginAnchor(). */
@@ -302,6 +337,10 @@ export interface ScanARPlugin {
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'tracking', listener: (e: NativeTrackingEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'error', listener: (e: NativeErrorEvent) => void): Promise<NativeListenerHandle>
+  /** The session failed and has ended (NativeFailedEvent). iOS only. */
+  addListener(event: 'failed', listener: (e: NativeFailedEvent) => void): Promise<NativeListenerHandle>
+  /** The session started again in a new coordinate frame (NativeResetEvent). iOS only. */
+  addListener(event: 'reset', listener: (e: NativeResetEvent) => void): Promise<NativeListenerHandle>
   /** ARCore's or ARKit's planes, listened to when `capabilities().planes` says the plugin sends them. */
   addListener(event: 'planes', listener: (e: NativePlanesEvent) => void): Promise<NativeListenerHandle>
   /** The geo view closed, by its Close button or by closeGeoView. iOS only, like openGeoView. */

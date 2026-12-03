@@ -118,6 +118,76 @@ test('the iOS app never deletes a saved world map: it only rotates the previous 
   assert.deepEqual(methods.filter((method) => /(delete|remove|clear|forget|reset).*map/i.test(method)), [], 'the page is given no way to delete one')
 })
 
+/** One method of the iOS plugin, to the closing brace the source indents by four spaces, without its `//` comments. */
+function swiftMethod(source: string, declaration: string): string {
+  const from = source.indexOf(declaration)
+  assert.notEqual(from, -1, `the plugin declares ${declaration}`)
+  return source.slice(from, source.indexOf('\n    }\n', from)).replace(/\/\/[^\n]*/g, '')
+}
+
+// A map can be tens of megabytes, and the app keeps one previous copy of it (above). Two saves at once would race on the file and
+// on that copy, and a save the app's leaving the front cuts off would wait, suspended, for the app to come back. Read, not run:
+// the check is on an iPhone, Checklist D row 19 in docs/testing/DEVICE_TESTING.md.
+test('the iOS app saves a world map one save at a time, off the main queue, with time to finish once the app has left the front', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const save = swiftMethod(plugin, 'private func saveCurrentWorldMap(named name: String, completion: @escaping (String?, Int) -> Void) {')
+  // A save asked for while one runs waits for it, then runs from the top, so it looks at the session afresh.
+  assert.match(save, /\{\n\s*guard !isSavingWorldMap else \{\s*savesWaiting\.append \{ \[weak self\] in\s*self\?\.saveCurrentWorldMap\(named: name, completion: completion\)\s*\}\s*return\s*\}/)
+  const begins = save.indexOf('isSavingWorldMap = true')
+  assert.ok(begins > save.indexOf('switch frame.worldMappingStatus'), 'it is under way once the session allows it')
+  assert.ok(save.indexOf('let backgroundTime = BackgroundTime(named: "ScanAR world map")') > begins, 'with background time from then')
+  // Every way a save that has begun ends goes through finish(): the flag cleared, the time given back, the caller told, the next
+  // save started.
+  assert.match(save, /let finish: \(String\?, Int\) -> Void = \{ error, bytes in\s*self\.isSavingWorldMap = false\s*backgroundTime\.end\(\)\s*completion\(error, bytes\)\s*self\.runWaitingSaves\(\)\s*\}/)
+  assert.doesNotMatch(save.slice(begins), /\bcompletion\("/, 'once begun, a save answers through finish() only')
+  assert.match(swiftMethod(plugin, 'private func runWaitingSaves() {'), /while !isSavingWorldMap, !savesWaiting\.isEmpty \{\s*savesWaiting\.removeFirst\(\)\(\)\s*\}/)
+  const time = plugin.slice(plugin.indexOf('private final class BackgroundTime {'), plugin.indexOf('private static func loadWorldMap('))
+  assert.match(time, /task = UIApplication\.shared\.beginBackgroundTask\(withName: name\) \{[^}]*self\.end\(\)\s*\}/, 'iOS ends it when the time is up')
+  assert.match(time, /guard task != \.invalid else \{ return \}\s*UIApplication\.shared\.endBackgroundTask\(task\)\s*task = \.invalid/, 'and it is ended once')
+  // A map ARKit never hands over holds nothing up for ever: after the wait the save answers that it failed, and the saves and the
+  // stop() behind it go on.
+  assert.match(save, /DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ saveTimeout\) \{\s*guard !answered else \{ return \}\s*answered = true\s*finish\(/)
+  // ARKit's answer is read on the main queue, as the wait is. A map that comes after the wait is still written, unless a save has
+  // begun since (writeLateWorldMap): a slow handover costs the wait, and not the scan's map, which stop() would otherwise lose.
+  assert.match(save, /session\.getCurrentWorldMap \{ map, error in\s*DispatchQueue\.main\.async \{\s*let seconds = Date\(\)\.timeIntervalSince\(askedAt\)\s*guard !answered else \{\s*self\.writeLateWorldMap\(map, named: name, save: number, after: seconds\)\s*return\s*\}\s*answered = true/)
+  assert.match(save, /isSavingWorldMap = true\s*savesBegun \+= 1\s*let number = savesBegun\n/, 'each save that asks ARKit for a map is counted')
+  const swift = plugin.replace(/\/\/[^\n]*/g, '')
+  assert.equal([...swift.matchAll(/savesBegun \+= 1/g)].length, 1, 'there alone')
+  const late = swiftMethod(plugin, 'private func writeLateWorldMap(_ map: ARWorldMap?, named name: String, save number: Int, after seconds: TimeInterval) {')
+  assert.match(late, /\{\n\s*guard let map = map, savesBegun == number else \{[^}]*return\s*\}/, 'not written over a newer save, nor when ARKit gave none')
+  assert.match(late, /let backgroundTime = BackgroundTime\(named: "ScanAR late world map"\)\s*worldMapQueue\.async \{\s*let written = ScanARPlugin\.writeWorldMap\(map, named: name\)\s*DispatchQueue\.main\.async \{[^}]*backgroundTime\.end\(\)\s*\}/, 'written on worldMapQueue, with background time of its own')
+  assert.doesNotMatch(late, /isSavingWorldMap|finish\(|completion\(/, 'the save it came for has answered already, and the next has gone on')
+  // Archived and written on the queue every save and load uses, and told on the main queue.
+  const queued = save.indexOf('self.worldMapQueue.async {')
+  assert.ok(queued > 0, 'written on worldMapQueue')
+  assert.doesNotMatch(save.slice(0, queued), /NSKeyedArchiver|data\.write|writeWorldMap/, 'nothing is archived or written before')
+  assert.match(save.slice(queued), /^self\.worldMapQueue\.async \{\s*let written = ScanARPlugin\.writeWorldMap\(map, named: name\)\s*DispatchQueue\.main\.async \{\s*ScanARPlugin\.logHandover\(after: seconds, written: written\)\s*finish\(written\.error, written\.bytes\)/, 'the written map and a failed write are both told on the main queue')
+  const write = swiftMethod(plugin, 'private static func writeWorldMap(_ map: ARWorldMap, named name: String) -> (error: String?, bytes: Int) {')
+  assert.match(write, /NSKeyedArchiver\.archivedData\([\s\S]*try data\.write\(to: url, options: \.atomic\)\s*return \(nil, data\.count\)/)
+  assert.match(write, /\} catch \{\s*return \("Could not save the world map: /)
+  assert.equal([...swift.matchAll(/\bwriteWorldMap\(/g)].length, 3, 'declared once, and called by a save and by a late map')
+
+  // The autosave also runs as the app is about to leave the front, while the session still tracks, and skips while a save runs:
+  // leaving sends willResignActive and didEnterBackground, and ARKit's interruption follows, all of the same moment.
+  assert.match(swiftMethod(plugin, 'private func startAutosave() {'), /\[UIApplication\.willResignActiveNotification, UIApplication\.didEnterBackgroundNotification\]\.map \{ name in/)
+  assert.match(swiftMethod(plugin, 'private func autosaveNow() {'), /\{\n\s*guard !isSavingWorldMap, let name = autosaveName else \{ return \}/)
+  // stop() saves through the same function, so its save waits for the autosave under way instead of racing it.
+  assert.match(swiftMethod(plugin, 'private func endSession(then completion: @escaping () -> Void) {'), /saveCurrentWorldMap\(named: name\) \{ _, _ in\s*self\.finishEndingSession\(\)/)
+})
+
+test('the iOS app reads a saved world map off the main queue, and a start with other options saves the running map before it ends it', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const begin = swiftMethod(plugin, 'private func beginStart(_ call: CAPPluginCall, _ request: StartRequest) {')
+  assert.equal([...plugin.replace(/\/\/[^\n]*/g, '').matchAll(/\bloadWorldMap\(/g)].length, 2, 'declared once and read in one place')
+  assert.match(begin, /isStartingSession = true\s*let ends = sessionEnds\s*worldMapQueue\.async \{\s*let map = ScanARPlugin\.loadWorldMap\(named: name\)\s*DispatchQueue\.main\.async \{/, 'read on the world-map queue, after any save of it')
+  assert.match(plugin, /\n {4}private static func loadWorldMap\(named name: String\) -> WorldMapLoad \{/, 'static, so it touches no state of the plugin off the main queue')
+  // A stop, or a page that went, while the map was read: the session is not started.
+  assert.match(begin, /self\.isStartingSession = false\s*if self\.sessionEnds == ends \{\s*self\.runSession\(call, request, map: map\)\s*\} else \{\s*call\.reject\("The scan was stopped before it started\."\)\s*\}\s*self\.runAfterEnd\(\)/)
+  // A running session with other options ends as stop() ends it, which saves a named Place's map first, and the start waits.
+  assert.match(begin, /if arView != nil \{[\s\S]*?call\.resolve\(startResult\(\)\)\s*return\s*\}\s*endSession \{\}\s*afterSessionEnds\(call\) \{\s*self\.beginStart\(call, request\)\s*\}\s*return\s*\}/)
+  assert.doesNotMatch(begin, /tearDown\(\)|\.pause\(\)/, 'with no teardown of its own that would skip the save')
+})
+
 test('the Capacitor app id matches the Android applicationId and the iOS bundle id', () => {
   assert.equal(config.appId, 'com.companionintelligence.scan')
   assert.match(read('mobile/android/app/build.gradle'), /applicationId "com\.companionintelligence\.scan"/)

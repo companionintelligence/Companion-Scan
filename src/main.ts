@@ -2062,7 +2062,11 @@ async function main() {
 
   // True while the question is up, so a second tap does not stack another.
   let askingToStop = false
-  endScanBtn.addEventListener('click', async () => {
+  // Set once AR has stopped under the scan (onSessionFailed, below): there is no scanning to go back to, so Stop ends the scan
+  // without asking, and a Stop question already up leaves auto-capture paused.
+  let arStopped = false
+  const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
+  async function stopScan(): Promise<void> {
     if (endingScan) {
       endWithoutSaving?.()
       return
@@ -2072,7 +2076,7 @@ async function main() {
     autoCapture.paused = true
     const tally = scanTally()
     const waiting = tally.unread && !readOnlyScanner ? tally.unread : 0
-    const stop = await askSheet({
+    const stop = arStopped || await askSheet({
       title: 'Stop scanning?',
       lines: readOnlyScanner
         ? ['This tab only shows the scan.']
@@ -2082,7 +2086,8 @@ async function main() {
       cancel: 'Keep scanning',
     })
     askingToStop = false
-    autoCapture.paused = false
+    // AR may have stopped while the question was up: "Keep scanning" then goes back to a scanner with nothing to capture.
+    autoCapture.paused = arStopped
     if (!stop || endingScan) return
     endingScan = true
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
@@ -2106,6 +2111,8 @@ async function main() {
       endScanBtn.disabled = false
       setStopText(END_SCAN_LABEL)
       if (autoWasOn) autoCapture.enable()
+      // AR may have stopped while the scan was ending (onSessionFailed, below), which said nothing then: it says so now.
+      if (arStopped) overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
       queueAutoSave()
       return
     }
@@ -2135,7 +2142,8 @@ async function main() {
     // Long enough to read what happened to the scan before the page reloads.
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, 800 - (Date.now() - savedAt))))
     window.location.reload()
-  })
+  }
+  endScanBtn.addEventListener('click', () => void stopScan())
 
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
@@ -2218,6 +2226,31 @@ async function main() {
   // signal (a WebXR runtime with no backing AR service rejects requestSession()
   // instead, which the catch below classifies).
   provider.onPreflightVerdict?.((verdict) => applyPreflightVerdict(verdict, overlay))
+  // ARKit can stop the session under a running scan (NativeARProvider.onSessionFailed): no more poses are coming, and the provider
+  // has stopped. The person is told why, and the scan ends as Stop ends it, saved first. Before the first pose there is no scan to
+  // end, and the verdict above has said why.
+  if (provider instanceof NativeARProvider) {
+    provider.onSessionFailed((failure) => {
+      if (failure.beforeFirstPose) return
+      arStopped = true
+      autoCapture.paused = true
+      // A scan already ending goes on ending, under its own status line. If it stays open ("Keep the scan open"), it says then
+      // that AR stopped (stopScan).
+      if (endingScan) return
+      overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
+      // The Stop question is up: its own answer to stop ends the scan, and a sheet over it could not (stopScan waits for the
+      // question). "Keep scanning" goes back to this status line, and the next Stop ends the scan without asking.
+      if (askingToStop) return
+      void askSheet({
+        title: 'AR stopped',
+        lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
+        confirm: 'Save and end',
+        cancel: 'Not now',
+      }).then((end) => {
+        if (end) void stopScan()
+      })
+    })
+  }
   // Also before start(): the log must hear every discontinuity from the first frame on.
   scanFrameEpochs.attach(provider)
   reanchor.attach(provider)

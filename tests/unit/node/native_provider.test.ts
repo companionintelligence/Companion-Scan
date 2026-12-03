@@ -1265,18 +1265,101 @@ test('the plugin is registered under the name the web side looks it up by, and a
     assert.match(java, new RegExp(`@PluginMethod\\s+public void ${method}\\(PluginCall call\\)`), `Android implements ${method}`)
   }
   const listened = [...new Set([...provider.matchAll(/plugin\.addListener\('(\w+)'/g)].map((m) => m[1]!))].sort()
-  assert.deepEqual(listened, ['error', 'hits', 'planes', 'points', 'pose', 'tracking'])
-  const iosEvents = new Set([...swift.matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
-  const androidEvents = new Set([...read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java').matchAll(/plugin\.emit\("(\w+)"/g)].map((m) => m[1]!))
+  assert.deepEqual(listened, ['error', 'failed', 'hits', 'planes', 'points', 'pose', 'reset', 'tracking'])
+  const iosEvents = new Set([...withoutComments(swift).matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
+  const renderer = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')
+  const androidEvents = new Set([...withoutComments(renderer).matchAll(/plugin\.emit\("(\w+)"/g)].map((m) => m[1]!))
+  // Android reports a failure through ScanARPlugin.fail(), which emits `error`; every other event the renderer emits itself.
+  if (/void fail\(String message\)[\s\S]*?emit\("error"/.test(java)) androidEvents.add('error')
+  // A failure is each platform's own: ARKit's is `failed`, with its error code, after which iOS restarts nothing; ARCore's is `error`.
+  // Only ARKit starts a session again in a new frame by itself, and says so with `reset`.
+  const iosOnly = ['failed', 'reset']
+  const androidOnly = ['error']
   for (const event of listened) {
-    assert.ok(iosEvents.has(event), `iOS sends ${event}`)
-    // Android reports a failure through ScanARPlugin.fail(), which emits `error`; every other event the renderer emits itself.
-    assert.ok(androidEvents.has(event) || (event === 'error' && /void fail\(String message\)[\s\S]*?emit\("error"/.test(java)), `Android sends ${event}`)
+    assert.equal(iosEvents.has(event), !androidOnly.includes(event), `iOS ${androidOnly.includes(event) ? 'does not send' : 'sends'} ${event}`)
+    assert.equal(androidEvents.has(event) || java.includes(`emit("${event}"`), !iosOnly.includes(event), `Android ${iosOnly.includes(event) ? 'does not send' : 'sends'} ${event}`)
   }
   // The provider listens for planes only where capabilities() says the plugin sends them, so each says so.
   assert.match(provider, /if \(capabilities\?\.planes === true\) \{/, 'the planes listener waits for the capability')
   assert.match(swift, /"planes": supported,/, 'and the iOS plugin announces it')
   assert.match(java, /result\.put\("planes", true\);/, 'and the Android plugin announces it')
+})
+
+/** The fields of the exported TypeScript interface `name`, in order, each with `?` when it is optional. */
+function interfaceFields(source: string, name: string): string[] {
+  return [...bodyOf(source, new RegExp(`export interface ${name}\\s*`)).matchAll(/^\s*(\w+\??):/gm)].map((m) => m[1]!)
+}
+
+/** The keys of the Swift dictionary literal that `declaration` (ending at its `=`) assigns, in `code`. */
+function swiftAssignedKeys(code: string, declaration: string): string[] {
+  const at = code.indexOf(declaration)
+  assert.ok(at >= 0, `the source has ${declaration}`)
+  return swiftLiteralKeys(code.slice(at + declaration.length), '[')
+}
+
+test('iOS reports an ARKit failure as `failed`, with the fields NativeFailedEvent names, after tracking notAvailable', () => {
+  const swift = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const bridge = read('src/ar/native-bridge.ts')
+  const tell = bodyOf(swift, /private func tellFailure\(_ error: NSError\)\s*/)
+  assert.deepEqual(interfaceFields(bridge, 'NativeFailedEvent'), ['code', 'domain', 'message'])
+  assert.deepEqual(swiftLiteralKeys(tell, 'notifyListeners("failed"'), ['code', 'domain', 'message'], 'the keys the page reads, and no others')
+  assert.match(tell, /"code": error\.code, "domain": error\.domain, "message": error\.localizedDescription/)
+  const notAvailable = tell.indexOf('notifyListeners("tracking", data: ["state": "notAvailable"])')
+  assert.ok(notAvailable >= 0 && notAvailable < tell.indexOf('notifyListeners("failed"'), 'tracking notAvailable first, as NativeFailedEvent says')
+  // One sender, for ARKit's own word that it stopped the session.
+  assert.equal([...withoutComments(swift).matchAll(/notifyListeners\("failed"/g)].length, 1)
+  assert.match(bodyOf(swift, /public func session\(_ session: ARSession, didFailWithError error: Error\)\s*/), /tellFailure\(error as NSError\)/)
+  // A refused camera is ARErrorCodeCameraUnauthorized (103, ARKit's ARError.h) in ARKit's domain, which the provider reads as a
+  // permission verdict (native_ar_provider.test.ts).
+  const provider = read('src/ar/native.ts')
+  assert.match(provider, /\nconst ARKIT_ERROR_DOMAIN = 'com\.apple\.arkit\.error'\n/)
+  assert.match(provider, /\nconst ARKIT_CAMERA_UNAUTHORIZED = 103\n/)
+})
+
+test('iOS sends `reset` with the fields NativeResetEvent names, from the first frame of the new run and before its pose', () => {
+  const swift = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const bridge = read('src/ar/native-bridge.ts')
+  assert.deepEqual(interfaceFields(bridge, 'NativeResetEvent'), ['timestamp', 'session', 'reason', 'worldMap?'])
+  const frame = bodyOf(swift, /public func session\(_ session: ARSession, didUpdate frame: ARFrame\)\s*/)
+  assert.deepEqual(swiftAssignedKeys(frame, 'var reset: [String: Any] = '), ['timestamp', 'session', 'reason'])
+  assert.match(frame, /if worldMapState == "rejected" \{ reset\["worldMap"\] = "rejected" \}/, 'worldMap only when the saved map was refused')
+  // Counted once per new run, on the clock of the pose events, and the frame's own pose follows it whatever the cadence.
+  assert.match(frame, /if let reason = pendingReset \{\s*pendingReset = nil\s*sessionNumber \+= 1\s*var reset: \[String: Any\] = \["timestamp": now,/)
+  assert.match(frame, /notifyListeners\("reset", data: reset\)\s*lastPoseAt = 0\s*\}/)
+  assert.ok(frame.indexOf('notifyListeners("reset"') < frame.indexOf('notifyListeners("pose"'), 'before the pose of the same frame')
+  assert.equal([...withoutComments(swift).matchAll(/notifyListeners\("reset"/g)].length, 1)
+  // The two reasons NativeResetEvent names, each set where ARKit starts the session again.
+  const reasons = [...withoutComments(swift).matchAll(/pendingReset = "(\w+)"/g)].map((m) => m[1]!).sort()
+  assert.deepEqual(reasons, ['interruption', 'worldMapRejected'])
+  for (const reason of reasons) assert.ok(bridge.includes(`\`${reason}\``), `NativeResetEvent names ${reason}`)
+  assert.match(bodyOf(swift, /public func sessionShouldAttemptRelocalization\(_ session: ARSession\) -> Bool\s*/), /pendingReset = "interruption"\s*return false/)
+  assert.match(bodyOf(swift, /private func restartWithoutMap\(_ session: ARSession, _ configuration: ARWorldTrackingConfiguration\)\s*/), /pendingReset = "worldMapRejected"/)
+})
+
+test('the iOS hit grid is cast off the main queue, one grid at a time, and sent with the fields NativeHitsEvent names', () => {
+  const swift = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const frame = bodyOf(swift, /public func session\(_ session: ARSession, didUpdate frame: ARFrame\)\s*/)
+  // ARKit calls the frame callback on the main queue (the session's delegateQueue is not set), so it casts nothing itself.
+  assert.doesNotMatch(frame, /raycast/, 'no raycast in the frame callback')
+  assert.match(frame, /if now - lastHitsAt >= hitsInterval, !isCastingHitGrid \{\s*lastHitsAt = now\s*castHitGrid\(from: frame, in: session\)\s*\}/, 'a grid still being cast is not overlapped')
+  assert.doesNotMatch(withoutComments(swift), /delegateQueue/, 'the delegate callbacks stay on the main queue')
+
+  const cast = bodyOf(swift, /private func castHitGrid\(from frame: ARFrame, in session: ARSession\)\s*/)
+  const offMain = cast.indexOf('hitQueue.async {')
+  assert.ok(offMain > 0, 'the grid is cast on hitQueue')
+  const onMain = cast.slice(0, offMain)
+  const queued = cast.slice(offMain)
+  assert.doesNotMatch(onMain, /raycast\(/, 'the main queue only builds the queries')
+  assert.match(onMain, /for row in 0\.\.<rows \{\s*for col in 0\.\.<cols \{/, 'row-major, as NativeHitsEvent says')
+  assert.match(onMain, /queries\.append\(ARRaycastQuery\(origin: cameraPosition, direction: direction, allowing: \.estimatedPlane, alignment: \.any\)\)/, 'estimated planes, as hitTest() casts')
+  assert.match(onMain, /isCastingHitGrid = true\s*$/, 'marked as being cast just before it goes')
+  assert.match(queued, /^hitQueue\.async \{\s*let samples = queries\.map \{ ScanARPlugin\.hitSample\(session\.raycast\(\$0\)\.first, from: cameraPosition\) \}\s*DispatchQueue\.main\.async \{/)
+  assert.doesNotMatch(queued, /\bframe\b/, 'the ARFrame is not held while the rays are cast')
+  const send = queued.slice(queued.indexOf('DispatchQueue.main.async {'))
+  assert.match(send, /^DispatchQueue\.main\.async \{\s*self\.isCastingHitGrid = false\s*guard self\.sendsSessionEvents, session === self\.arView\?\.session, number == self\.sessionNumber else \{ return \}\s*self\.notifyListeners\("hits"/, 'sent on the main queue, for this run of this session, to a page that listens')
+  assert.deepEqual(swiftLiteralKeys(send, 'notifyListeners("hits"'), interfaceFields(read('src/ar/native-bridge.ts'), 'NativeHitsEvent'), 'the event keeps its shape')
+  // The samples as hitTest() gives them, from the same helper.
+  assert.match(bodyOf(swift, /private func sample\(atNormalized x: CGFloat, _ y: CGFloat, in view: ARView, from camera: ARCamera\) -> \[String: Any\]\s*/), /ScanARPlugin\.hitSample\(/)
 })
 
 // mobile/README.md (Native AR capture, Events) gives the most points one `points` event carries. Each plugin sends every step-th
