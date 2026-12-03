@@ -411,7 +411,13 @@ the developer hosts):
 | Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface) | Yes | Yes | No | App functionality |
 | Other user content (scans, detected objects, summaries) | Yes | Yes | No | App functionality |
 | Other data: the Place names, addresses and notes | Yes | Yes | No | App functionality |
-| Identifiers, usage data, diagnostics, contacts | No | | | |
+| Usage data, diagnostics, contacts (the address book) | No | | | |
+
+Not answered yet, for either store, for a developer who hosts with sign-in on, which a server others can reach needs
+(`docs/targets/server.md`): Contact info (email address, name) and Identifiers (user ID, the Companion Account `sub`). The
+session token carries them on every signed-in request (`tests/unit/server/portal_auth.test.ts`), and the server logs the
+email at sign-in (`server/portal_auth.ts`). Also open: whether a Place's address is Apple's Physical address rather than other
+data, and the map area a tile host learns from its tiles (section 7). Section 10 lists them for the owner and counsel.
 
 The iOS splat capture adds nothing to these answers: what it captures and makes stays on the phone unless the person shares it
 (section 2).
@@ -436,6 +442,7 @@ there is no account to delete.
 | Item | Who | Needs |
 |---|---|---|
 | Who runs the server, which sets the store labels (section 1) | Owner | Decision |
+| The App Privacy and Data safety answers for Companion Account sign-in (email address, name, user ID), a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
 | The retention period (section 4), default today: keep | Owner | Decision |
 | `NSCameraUsageDescription` text (section 8) | Owner | Decision, then an edit in `mobile/ios` |
 | A scan-delete control in the editor, and whether Things and their observations stay after their scan is deleted (section 5) | Owner | Decision |
