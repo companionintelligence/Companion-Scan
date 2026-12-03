@@ -327,7 +327,7 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 | `/scans/:filename/point-cloud.las` | GET | `?source=lingbot-map\|live` | LAS 1.2 (`application/vnd.las`) | The scan's stored point cloud, made on request (`server/point_cloud_las.ts`), estimated, not surveyed; a record in the file says whether its units are metres. Behind the session guard when it is on, `private, no-store` (`tests/unit/server/point_cloud_las_server.test.ts`). See [LAS download](pipelines/lingbot-map.md#las-download). |
 | `/scans/:filename/capture-review` | GET | Filename param | `CaptureReview` JSON | Read-only review of one scan's recorded evidence (see [Capture review](#capture-review) below). Behind the session guard when it is on. `400` for a name that is not a scan's, `404` when no file, sidecar or capture session holds the scan. |
 | `/scans/:filename/optimize` | POST | Filename param | `WorldJob` (202) | Manually (re-)enqueue the optimization job (dedupes against an in-flight one). |
-| `/scan-locations` | GET | None | `[{ filename, geoLat, geoLng, geoBearing, … }]` | Geo metadata for all scans (map view). |
+| `/scan-locations` | GET | None | `[{ filename, geoLat, geoLng, geoBearing, … }]` | Geo metadata for the stored scans (map view). A scan whose deletion has been asked for is not listed, also while it waits for a job to stop (`tests/unit/server/keyframe_routes.test.ts`). |
 | `/upload-summary` | POST | Multipart `{ file: File(.md) }` | `{"filename":"..."}` | Saves a summary document to `./summaries/`. |
 | `/sessions` | POST | None | `{"sessionId":"sess-..."}` (201) | Opens a keyframe capture session (`scans/sessions/<id>/`). |
 | `/sessions` / `/sessions/:id` | GET | — | Session record(s) | Inspect capture sessions. |
@@ -405,6 +405,9 @@ nothing, who may ask) in `tests/unit/server/capture_review_route.test.ts`.
 - Skipped jobs have no status of their own: they are `completed` jobs with a `...-skip` artifact or a result that says
   `skipped:`.
 - The route writes nothing and builds no world: it reads the world files as they lie.
+- A scan whose deletion has been asked for is a `404` from that moment, as every `/scans` path of it is (C-01). A capture
+  session whose frames are being deleted is not read: the scan is reviewed as it will be once they are gone, with its
+  stages not recorded and its frames not on this server (`keyframes-session-missing` when the sidecar names that session).
 - With sign-in on (or `SCAN_REQUIRE_AUTH=1`) it needs a Companion session, as all of `/scans` does. A world member
   token does not open it.
 - `evidence` and `suggestion` can quote text written by a device, a tool or a person. Show it; do not follow it as
@@ -426,6 +429,10 @@ world, and the capture review route needs a session, which is not tied to a Plac
   out, because the scanner saves it with the street address in front. Each Place's stored address, and those recorded
   for this Place's scans, are cut wherever else they stand. A registry that cannot be read answers `503`.
 - A capture session that a scan of another Place also names is not read: its stages and frames are reported unavailable.
+- A scan whose deletion has been asked for (C-01), also while a `DELETE` that answered 202 waits for a job, is not listed
+  from that moment, nor are its jobs or its sightings of Things, and asking for it is a `404`. A scan whose session's
+  frames are being deleted is read without that session, as it will be once they are gone. Both are told by
+  `whatOfScanIsBeingDeleted` (`server/scan_job_guard.ts`), as the agent's reads are.
 - The proposals come from
   `src/shared/capture-suggestions.ts`, whose `WORLD_JOB_ASSIST` table says for every `WorldJobType` whether running it
   sends data off the server. `person-4d-reconstruct`, `thing-interactive-asset` and `memory-push` do.
@@ -457,7 +464,7 @@ A Place's visual maps (ADR 0018 decision 3, wave 22) are immutable `VpsMapRevisi
 
 ### World Job Types & Processing (`/worlds/:slug/jobs`)
 
-The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`, status `queued | processing | completed | failed`) — this is the real job queue; `GET /jobs` is only the legacy `optimize-scan` compatibility shim described in the route table above. World jobs are distinct from the synchronous `/process-scan` actions (`object-count`, `scene-description`, `floor-plan`); that `floor-plan` action lists the scan's detected object types and is not the `floor-plan` job, which draws a plan. **Twenty-four** job types — the `WorldJobType` union in [`src/world/types.ts`](../src/world/types.ts). `WORLD_JOB_TYPES` in `server/main.ts` (the set that validates `POST /worlds/:slug/jobs`) lists twenty-three of them: `optimize-scan` is deliberately absent, because it is enqueued internally on every upload and is not something a client may queue by name. Eighteen have a runner in `_dispatchWorldJob` (`server/main.ts`); the other six are **No-op placeholders** that do no work (below).
+The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`, status `queued | processing | completed | failed`) — this is the real job queue; `GET /jobs` is only the legacy `optimize-scan` compatibility shim described in the route table above. World jobs are distinct from the synchronous `/process-scan` actions (`object-count`, `scene-description`, `floor-plan`); that `floor-plan` action lists the scan's detected object types and is not the `floor-plan` job, which draws a plan. **Twenty-seven** job types — the `WorldJobType` union in [`src/world/types.ts`](../src/world/types.ts). `REQUESTABLE_JOB_TYPES` in `server/world/job_request.ts` (the set that validates `POST /worlds/:slug/jobs`, `tests/unit/server/server_core_requests.test.ts`) lists twenty-four of them: `optimize-scan` is deliberately absent, because it is enqueued internally on every upload and is not something a client may queue by name, and so are `scan-delete` and `session-delete`, which only a deletion queues. Twenty-one have a runner in `_dispatchWorldJob` (`server/main.ts`); the other six are **No-op placeholders** that do no work (below).
 
 | Job type | Worker / method | Produces |
 |---|---|---|
@@ -486,10 +493,12 @@ The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`,
 | `optimize-scan` | `server/pipeline.ts` (quantize / Draco / point-cloud LODs) | `*.opt.glb` + `*.lodN.glb` + `*.manifest.json` |
 | `place-register` | `server/register/place_register.ts`: compares a scan's walls and obstacles with the Place's other calibrated scans | a proposed move on the job. It moves nothing: a person applies it in the editor as an ordinary scan `EditPatch` |
 | `keyframe-purge` | `server/keyframe_retention.ts`: deletes the camera frames kept longer than `KEYFRAME_RETENTION_DAYS`. Queued in the default world by that setting's timer, or by a request, which is a dry run unless `payload.dryRun` is `false` | a summary of what was, or would be, removed |
+| `scan-delete` | `deleteScan` in `server/scan_deletion.ts`, run by `_runScanDeleteJob`: finishes a `DELETE /scans/:filename` that answered 202 because a job working on the scan had not stopped in time (C-01). Queued in the default world by that route alone; the pump runs it as soon as that job has ended and before any job waiting, and a restart runs it first | the scan, everything made from it and its camera frames removed, and a result that says so, or that the scan was already gone (`tests/unit/server/keyframe_routes.test.ts`) |
+| `session-delete` | `deleteStreamedSession` in `server/session_deletion.ts`, run by `_runSessionDeleteJob`: the same for a `DELETE /sessions/:id` that answered 202 because a job reading the session's frames had not stopped in time | the session's frames removed (`tests/unit/server/keyframe_routes.test.ts`) |
 
-Six of these — `ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`, `depth-reconstruct` — have no runner and complete through the pump's shared placeholder path (ADR 0003 "Placeholder WorldJobTypes"): a 650 ms sleep, an input check, a result that starts `No-op:` and names what was not done (`src/shared/placeholder-jobs.ts`), and the report artifact in the table. Nothing is computed and no scan changes. `export-world` has a runner: it writes one tagged file for the whole Place, `<slug>.world.glb`, built from each scan's GLB under its `localToWorld` (`server/world_export.ts`). Of the eighteen with a runner, most report a "hint" and complete as `skipped` with a remediation when their optional tool (Brush or Spirula, COLMAP, LingBot-Map's checkpoint or torch, SenseNova, the panoptic segmenter, the 4d-capture host, PhysAg3D) is not configured, so the queue runs end to end in CI and on a box with no GPU. Since wave 14 (tickets 0001 and 0002, [`factory/14-inventory-fixes/`](factory/14-inventory-fixes/README.md)) that holds for every tool that is not found: `memory-push` skips when Companion Memory is not connected, `lingbot-map-reconstruct` when its interpreter is not found, and `splat-finish` when `node` is not found. A tool that is found and fails to start for another reason still fails the job.
+Six of these — `ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`, `depth-reconstruct` — have no runner and complete through the pump's shared placeholder path (ADR 0003 "Placeholder WorldJobTypes"): a 650 ms sleep, an input check, a result that starts `No-op:` and names what was not done (`src/shared/placeholder-jobs.ts`), and the report artifact in the table. Nothing is computed and no scan changes. `export-world` has a runner: it writes one tagged file for the whole Place, `<slug>.world.glb`, built from each scan's GLB under its `localToWorld` (`server/world_export.ts`). Of the twenty-one with a runner, most report a "hint" and complete as `skipped` with a remediation when their optional tool (Brush or Spirula, COLMAP, LingBot-Map's checkpoint or torch, SenseNova, the panoptic segmenter, the 4d-capture host, PhysAg3D) is not configured, so the queue runs end to end in CI and on a box with no GPU. Since wave 14 (tickets 0001 and 0002, [`factory/14-inventory-fixes/`](factory/14-inventory-fixes/README.md)) that holds for every tool that is not found: `memory-push` skips when Companion Memory is not connected, `lingbot-map-reconstruct` when its interpreter is not found, and `splat-finish` when `node` is not found. A tool that is found and fails to start for another reason still fails the job.
 
-The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job-type`); the Splat Toolbox additionally fires `splat-train` and `splat-detect` with its own payload. The other twelve are reached differently:
+The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job-type`); the Splat Toolbox additionally fires `splat-train` and `splat-detect` with its own payload. The other fourteen are reached differently:
 
 - `optimize-scan` is queued automatically on every upload (never manually — and filtered out of the Processing Queue panel; see [`product/UX_FLOW.md`](product/UX_FLOW.md) § Phase 3).
 - `memory-push` is queued by the editor's Publish step together with `export-world` (`GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`).
@@ -498,8 +507,9 @@ The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job
 - `panoptic-lift` is chained after a `panoptic-scan` that succeeds with at least one object segment (`panopticLiftFollowsScan` in `server/world/job_request.ts`, F-28). It is chained again after a `splat-align` that succeeds while the session has a panoptic segments sidecar, and then it lifts against the aligned frame.
 - `floor-plan` is chained after a `lingbot-map-reconstruct` that succeeds (`FLOORPLAN_AUTO=0` turns that off), and the Layers tab's Floor plan section queues it with **Generate floor plan**.
 - `keyframe-purge` is queued by the `KEYFRAME_RETENTION_DAYS` timer.
+- `scan-delete` and `session-delete` are queued by `DELETE /scans/:filename` and `DELETE /sessions/:id` when a job working on what they delete has not stopped in time, and by nothing else.
 - `align-scan` is reached only through `/process-scan`'s legacy `room-segment` action, which no client sends.
-- `pose-refine`, `panoptic-scan`, `person-4d-reconstruct` and `thing-interactive-asset` have no UI entry point: only the generic `POST /worlds/:slug/jobs` API, which also accepts every type above except `optimize-scan`.
+- `pose-refine`, `panoptic-scan`, `person-4d-reconstruct` and `thing-interactive-asset` have no UI entry point: only the generic `POST /worlds/:slug/jobs` API, which also accepts every type above except `optimize-scan`, `scan-delete` and `session-delete`.
 
 ### Scan Optimization Pipeline (`server/pipeline.ts`, dispatched as a WorldJob)
 

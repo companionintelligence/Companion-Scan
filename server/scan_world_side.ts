@@ -1,6 +1,7 @@
 /**
  * What deleting a scan needs from the worlds, over the world files `server/main.ts` owns: which jobs are running on the scan
- * (and the ones waiting, which it cancels), and the world exports that hold a copy of its geometry. The rules are in
+ * (and the ones waiting, which it cancels), and the world exports that hold a copy of its geometry; and, for deleting one
+ * session's camera frames, which jobs read them. The rules are in
  * server/scan_job_guard.ts and the order they are used in is in server/scan_deletion.ts; this is the part that touches the
  * worlds, so that main.ts only hands it the one primitive it has, `mutateWorldFiles`, and a test can hand it another.
  *
@@ -21,7 +22,7 @@
  * a world here cannot start afterwards, and a job that has started is seen as running.
  */
 import type { WorldProject } from '../src/world/types.ts'
-import { runningScanJobs, type RunningScanJob, scanJobsInWorld } from './scan_job_guard.ts'
+import { runningScanJobs, type RunningScanJob, scanJobsInWorld, SESSION_BEING_DELETED_NOTE, sessionJobsInWorld } from './scan_job_guard.ts'
 import * as fs from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { isNotFound } from './fs_util.ts'
@@ -59,11 +60,17 @@ export interface DropExportsOptions {
 
 export interface ScanWorldSide {
   /**
-   * Before a scan's files go: reports the jobs running on it, in every world, and cancels the ones still waiting. A refusal
-   * cancels nothing: the first pass only looks, and the second runs only when nothing is running. Also names the finished
-   * SenseNova jobs, each of which wrote a folder.
+   * Before a scan's files go: cancels the jobs still waiting for it, in every world, and reports the ones running on it,
+   * which the deletion asks to stop (server/scan_deletion.ts). A cancelled job is taken out of its world: the scan, and
+   * every job it had, is about to go. Also names the finished SenseNova jobs, each of which wrote a folder.
    */
   claimJobs(filename: string): Promise<{ running: RunningScanJob[]; senseNovaJobIds: string[] }>
+  /**
+   * Before a session's camera frames go: the jobs still waiting to read them fail, in every world, saying why, and the
+   * ones running on them are reported, for the deletion to ask to stop (server/session_deletion.ts). Failed rather than
+   * taken out: the scan they were for stays, and its job list says what became of them.
+   */
+  claimSessionJobs(sessionId: string): Promise<RunningScanJob[]>
   /** The jobs running on any scan, in every world. */
   runningJobs(): Promise<RunningScanJob[]>
   /**
@@ -152,21 +159,35 @@ export function scanWorldSide(deps: ScanWorldSideDeps): ScanWorldSide {
     async claimJobs(filename) {
       const claim: { running: RunningScanJob[]; senseNovaJobIds: string[] } = { running: [], senseNovaJobIds: [] }
       await deps.mutateWorldFiles((world) => {
-        claim.running.push(...scanJobsInWorld(world, filename).running)
-        return false
-      })
-      if (claim.running.length > 0) return claim
-      await deps.mutateWorldFiles((world) => {
         const found = scanJobsInWorld(world, filename)
         claim.running.push(...found.running)
         claim.senseNovaJobIds.push(...found.senseNovaJobIds)
-        // A job that started between the two passes is running now: leave this world as it is, and let the caller refuse.
-        if (found.running.length > 0 || found.waiting.length === 0) return false
+        if (found.waiting.length === 0) return false
         const cancelled = new Set(found.waiting)
         world.jobs = world.jobs.filter((job) => !cancelled.has(job.jobId))
         return true
       })
       return claim
+    },
+
+    async claimSessionJobs(sessionId) {
+      const running: RunningScanJob[] = []
+      await deps.mutateWorldFiles((world) => {
+        const found = sessionJobsInWorld(world, sessionId)
+        running.push(...found.running)
+        if (found.waiting.length === 0) return false
+        const cancelled = new Set(found.waiting)
+        const now = new Date().toISOString()
+        for (const job of world.jobs) {
+          if (!cancelled.has(job.jobId)) continue
+          job.status = 'failed'
+          job.error = SESSION_BEING_DELETED_NOTE
+          job.result = SESSION_BEING_DELETED_NOTE
+          job.updatedAt = now
+        }
+        return true
+      })
+      return running
     },
 
     async runningJobs() {

@@ -8,7 +8,7 @@
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
  * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
- * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions
+ * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone)
  * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset)
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
  * GET  /jobs               → Job[]   (processing queue state)
@@ -17,7 +17,7 @@
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
  * GET  /sessions/:id                   → session record
- * DELETE /sessions/:id                → remove one session's camera frames (404 once gone, 409 for the session an upload is made from)
+ * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload is made from); ?withScans=1 takes the scans made from them too
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
@@ -121,11 +121,36 @@ import {
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
 import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, writeKeyframe } from './wp-a-keyframes.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
-import { deleteStreamedSession } from './session_deletion.ts'
-import { deleteAllScans, deleteScan } from './scan_deletion.ts'
+import {
+  deleteSessionWithScans,
+  deleteStreamedSession,
+  holdSessionDeletion,
+  releaseSessionDeletion,
+  type SessionDeletionJobs,
+  type SessionDeleteReply,
+} from './session_deletion.ts'
+import {
+  deleteAllScans,
+  deleteScan,
+  holdScanDeletion,
+  isServedFileOfScanBeingDeleted,
+  releaseScanDeletion,
+  type ScanDeletionDeps,
+  type ScanDeleteReply,
+} from './scan_deletion.ts'
 import { removeAllSummaries, removeSessionSummaries, storeSummary } from './scan_summaries.ts'
 import { person4dClipExtras, type Person4DClipExtras } from './scan_take_clips.ts'
-import { jobIsForScanBeingDeleted, SCAN_BEING_DELETED_NOTE } from './scan_job_guard.ts'
+import {
+  isDeletionJob,
+  jobIsForScanBeingDeleted,
+  jobIsForSessionBeingDeleted,
+  SCAN_BEING_DELETED_NOTE,
+  scanIsBeingDeleted,
+  SESSION_BEING_DELETED_NOTE,
+  sessionIsBeingDeleted,
+  StoppedForDeletion,
+  whatOfScanIsBeingDeleted,
+} from './scan_job_guard.ts'
 import { scanWorldSide } from './scan_world_side.ts'
 import {
   type KeepWorld,
@@ -731,6 +756,36 @@ if (SESSION_GUARD_ON) {
   app.use('/worlds', sessionGuard)
 }
 
+// A scan or a capture session whose deletion has been asked for is gone to every reader from that moment, and also while
+// the deletion waits for a job to stop (C-01, server/scan_deletion.ts, server/session_deletion.ts): nothing of it is served,
+// and no frame is taken into a session being deleted. A DELETE goes through, so asking again says whether it is gone yet.
+// After the session guard, so a caller without a session learns nothing from the difference.
+app.use('/scans/*', async (c, next) => {
+  if (c.req.method === 'DELETE') return next()
+  const name = firstPathPart(c.req.path, '/scans/')
+  if (name && isServedFileOfScanBeingDeleted(name, SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
+  return next()
+})
+app.use('/sessions/*', async (c, next) => {
+  if (c.req.method === 'DELETE') return next()
+  const id = firstPathPart(c.req.path, '/sessions/')
+  if (id && sessionIsBeingDeleted(id)) return c.json({ error: 'Session not found' }, 404)
+  return next()
+})
+
+/** The first part of `path` after `prefix`, decoded, or null when there is none or it cannot be decoded. */
+function firstPathPart(path: string, prefix: string): string | null {
+  if (!path.startsWith(prefix)) return null
+  const raw = path.slice(prefix.length).split('/')[0] ?? ''
+  try {
+    return raw ? decodeURIComponent(raw) : null
+  } catch {
+    return null
+  }
+}
+
 app.get('/health', (c) => c.json({
   status: 'ok',
   model: engine.modelId,
@@ -1092,6 +1147,8 @@ app.get('/scans', async (c) => {
     for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
       if (isDerivedScanFile(entry.name)) continue
+      // Its deletion has been asked for, and may be waiting for a job to stop (server/scan_deletion.ts).
+      if (scanIsBeingDeleted(entry.name)) continue
       const stat = await fs.stat(`${SCANS_DIR}/${entry.name}`)
       let optimized = false
       try {
@@ -1171,14 +1228,20 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
 })
 
 // GET /scans/:filename/capture-review, read-only. Registered before /scans/:base/:frame, which would answer it with a 404.
-registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, safeScanName, isDerivedScanFile })
+// A scan being deleted is answered 404 by the `/scans/*` guard above; a session whose frames are being deleted is not read
+// (C-01).
+registerCaptureReviewRoute(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, safeScanName, isDerivedScanFile, sessionIsBeingDeleted })
 
 // The reads of the Scan assist MCP server (subsystems/scan-assist/): one Place, to its viewer token, read-only. Off
 // unless SCAN_ASSIST=1, because what they answer may be passed on to a hosted model (server/assist/assist_routes.ts).
+// They read the files themselves, so they are told what is being deleted, as the agent's reads are (C-01).
 if (process.env.SCAN_ASSIST === '1') {
   // PROJECTS_FILE is declared further down; this reads it only when a request asks.
   const readPlaces = () => readRegistry(PROJECTS_FILE)
-  registerAssistRoutes(app, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces })
+  registerAssistRoutes(app, {
+    scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces,
+    beingDeleted: whatOfScanIsBeingDeleted,
+  })
 }
 
 app.post('/scans/:filename/optimize', async (c) => {
@@ -1312,6 +1375,8 @@ app.get('/scans/:filename', async (c) => {
  * GET /worlds/:slug/scans/:filename for the scans of one world. `filename` is already checked to be a bare `.glb` name.
  */
 async function scanGlbResponse(filename: string, origin: string | undefined): Promise<Response | null> {
+  // A scan whose deletion has been asked for is served by neither route (server/scan_deletion.ts).
+  if (scanIsBeingDeleted(filename)) return null
   const data = await readBytes(`${SCANS_DIR}/${filename}`).catch(() => null)
   if (!data) return null
   return new Response(data, {
@@ -1340,20 +1405,78 @@ async function removeIfExists(path: string): Promise<boolean> {
 // What a deletion needs from the worlds: the jobs running on the scan, and the exports that hold a copy of it.
 const scanWorlds = scanWorldSide({ mutateWorldFiles, worldExportPath, worldsDir: WORLDS_DIR })
 
+/**
+ * Asks the pump to stop each of `jobIds` for a deletion of what it works on (C-01), and resolves when every one has ended.
+ * The job's note says why it stopped (stopNote).
+ */
+async function stopJobsForDeletion(jobIds: readonly string[], what: 'scan' | 'session'): Promise<void> {
+  const reason = new StoppedForDeletion(what)
+  await Promise.all(jobIds.map((jobId) => worldJobPump.stop(jobId, reason)))
+}
+
+/**
+ * Keeps a deletion for later (server/scan_deletion.ts, server/session_deletion.ts): a `scan-delete` or `session-delete` job
+ * in the default world, which the pump runs as soon as the jobs `after` have ended and before any job waiting. One per scan
+ * or session: a second withdrawal finds the job the first one queued, which is already on its way.
+ */
+async function queueDeletionJob(
+  type: 'scan-delete' | 'session-delete',
+  payload: { filename: string } | { sessionId: string },
+  after: readonly string[],
+): Promise<void> {
+  const { world, value } = await updateWorld('default', (world) => {
+    const before = new Set(world.jobs.map((job) => job.jobId))
+    const job = createWorldJob(world, type, undefined, payload)
+    return { job, created: !before.has(job.jobId) }
+  })
+  if (!value.created) return
+  broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: world.worldId, job: value.job }, scopeOfWorld(world))
+  worldJobPump.enqueueFirst(world.shareSlug, value.job.jobId, after)
+}
+
+/**
+ * What deleting one scan needs, for the route and for the `scan-delete` job that finishes a deletion kept for later. A job
+ * the worlds still say is processing but that the pump is not running (one whose dispatch died before it could record how it
+ * ended) is not waited for: nothing is running to stop.
+ */
+function scanDeletionDeps(
+  finishLater: ScanDeletionDeps['finishLater'] = (filename, after) => queueDeletionJob('scan-delete', { filename }, after),
+): ScanDeletionDeps {
+  return {
+    scansDir: SCANS_DIR,
+    sessionsDir: SESSIONS_DIR,
+    splatSuffixes: SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix),
+    claimJobs: async (name) => {
+      const claim = await scanWorlds.claimJobs(name)
+      return { ...claim, running: claim.running.filter((job) => worldJobPump.isRunning(job.jobId)) }
+    },
+    stopJobs: (jobIds) => stopJobsForDeletion(jobIds, 'scan'),
+    finishLater,
+    dropWorldExports: (name, scanFound) => scanWorlds.dropExportsHolding(name, { scanFound }),
+    removeFromWorlds: removeScanFromWorlds,
+    removeSessionCopies: removeSessionDataElsewhere,
+  }
+}
+
+/** What deleting one session's frames needs from the jobs, for the route and for the `session-delete` job. As above. */
+function sessionDeletionJobs(
+  finishLater: SessionDeletionJobs['finishLater'] = (sessionId, after) => queueDeletionJob('session-delete', { sessionId }, after),
+): SessionDeletionJobs {
+  return {
+    claimJobs: async (sessionId) => (await scanWorlds.claimSessionJobs(sessionId)).filter((job) => worldJobPump.isRunning(job.jobId)),
+    stopJobs: (jobIds) => stopJobsForDeletion(jobIds, 'session'),
+    finishLater,
+  }
+}
+
+// DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
+// finishes as soon as it has ended), 404 (nothing of it is here) or 500. Never 409 for a running job (C-01).
 app.delete('/scans/:filename', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
     return c.json({ error: 'Invalid filename' }, 400)
   }
-  const reply = await deleteScan(filename, {
-    scansDir: SCANS_DIR,
-    sessionsDir: SESSIONS_DIR,
-    splatSuffixes: SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix),
-    claimJobs: (name) => scanWorlds.claimJobs(name),
-    dropWorldExports: (name, scanFound) => scanWorlds.dropExportsHolding(name, { scanFound }),
-    removeFromWorlds: removeScanFromWorlds,
-    removeSessionCopies: removeSessionDataElsewhere,
-  })
+  const reply = await deleteScan(filename, scanDeletionDeps())
   if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
   return c.json(reply.body, reply.status)
 })
@@ -1490,9 +1613,26 @@ app.post('/sessions/:id/keyframes', async (c) => {
 })
 
 // DELETE /sessions/:id — removes one session's camera frames. A phone that withdraws its consent to send frames
-// deletes the ones it sent through this. Behind the same session guard as DELETE /scans/:filename.
+// deletes the ones it sent through this. Behind the same session guard as DELETE /scans/:filename. A job reading the
+// frames is asked to stop, and the answer is 202 when the deletion has to wait for it (server/session_deletion.ts).
+// With ?withScans=1 every scan made from the frames goes too, each as DELETE /scans/:filename deletes it: the phone's
+// upload whose reply was lost was stored under a name the phone never learnt (deleteSessionWithScans).
 app.delete('/sessions/:id', async (c) => {
-  const reply = await deleteStreamedSession(SESSIONS_DIR, c.req.param('id'), { removeCopies: removeSessionDataElsewhere })
+  const id = c.req.param('id')
+  const deleteSession = () => deleteStreamedSession(SESSIONS_DIR, id, {
+    removeCopies: removeSessionDataElsewhere,
+    jobs: sessionDeletionJobs(),
+  })
+  const reply = c.req.query('withScans') !== '1' ? await deleteSession() : await deleteSessionWithScans(id, {
+    scansDir: SCANS_DIR,
+    sessionsDir: SESSIONS_DIR,
+    deleteSession,
+    deleteScan: async (filename) => {
+      const scan = await deleteScan(filename, scanDeletionDeps())
+      if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
+      return scan
+    },
+  })
   return c.json(reply.body, reply.status)
 })
 
@@ -2564,7 +2704,8 @@ app.get('/sessions', async (c) => {
   // Same sweep the scan listing needs, so it exists once (scan_index.ts) rather than
   // twice. bySessionId preserves the directory's listing order, so this response is unchanged.
   const index = await loadSessionIndex(SESSIONS_DIR)
-  return c.json([...index.bySessionId.values()])
+  // A session whose frames are being deleted is not listed (server/session_deletion.ts).
+  return c.json([...index.bySessionId].filter(([sessionId]) => !sessionIsBeingDeleted(sessionId)).map(([, record]) => record))
 })
 
 // GET /takes/:takeId — the member sessions of one take.
@@ -2578,6 +2719,8 @@ app.get('/takes/:takeId', async (c) => {
   const takeId = c.req.param('takeId')
   if (!isTakeId(takeId)) return c.json({ error: 'Invalid take id' }, 400)
   const index = await loadSessionIndex(SESSIONS_DIR)
+  // A member whose frames are being deleted is not one, as GET /sessions does not list it (server/session_deletion.ts).
+  for (const id of index.byTakeId.get(takeId) ?? []) if (sessionIsBeingDeleted(id)) index.bySessionId.delete(id)
   const sessions = sessionsForTake(index, takeId)
   return c.json({ takeId, memberCount: sessions.length, sessions })
 })
@@ -2610,7 +2753,8 @@ app.post('/takes/:takeId/sync', async (c) => {
   }
 
   const index = await loadSessionIndex(SESSIONS_DIR)
-  const memberIds = index.byTakeId.get(takeId) ?? []
+  // A member whose frames are being deleted is neither counted nor written to, as GET /takes/:takeId does not list it.
+  const memberIds = (index.byTakeId.get(takeId) ?? []).filter((id) => !sessionIsBeingDeleted(id))
   if (memberIds.length === 0) return c.json({ error: 'Take has no member sessions' }, 404)
 
   const measuredAt = new Date().toISOString()
@@ -2678,6 +2822,8 @@ app.get('/scan-locations', async (c) => {
     for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
       if (isDerivedScanFile(entry.name)) continue // .opt/.lodN artifacts have no companion .json
+      // A scan whose deletion has been asked for is not listed, also while it waits for a job to stop (C-01).
+      if (scanIsBeingDeleted(entry.name)) continue
       const metaPath = `${SCANS_DIR}/${entry.name.replace(/\.glb$/, '.json')}`
       let meta: Record<string, unknown> = {}
       try {
@@ -2715,7 +2861,7 @@ app.get('/scan-locations', async (c) => {
 // existing data migrates to project-level locations.
 app.get('/project-locations', async (c) => {
   try {
-    const [projects, scans] = await Promise.all([loadProjects(), listStoredScans()])
+    const [projects, scans] = await Promise.all([loadProjects(), listedStoredScans()])
     return c.json(projects.map((project) => {
       const projectScans = scans.filter((scan) => (scanProjectId(scan.meta) ?? 'proj-default') === project.projectId)
       const newestLocatedScan = projectScans.find((scan) => hasGeoPose(geoPoseFromMeta(scan.meta)))
@@ -2946,6 +3092,15 @@ async function listStoredScans(): Promise<StoredScanInfo[]> {
 
   scans.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
   return scans
+}
+
+/**
+ * The stored scans a reader is shown: a scan whose deletion has been asked for is not one, also while that deletion waits
+ * for a job to stop (C-01, server/scan_deletion.ts). `listStoredScans` itself lists every scan on disk, because a world's
+ * refresh reads it and must not drop a row the deletion has not taken out yet.
+ */
+async function listedStoredScans(): Promise<StoredScanInfo[]> {
+  return (await listStoredScans()).filter((scan) => !scanIsBeingDeleted(scan.filename))
 }
 
 function shouldIncludeInWorld(scan: StoredScanInfo): boolean {
@@ -4111,17 +4266,28 @@ async function completeJobSoon(slug: string, jobId: string): Promise<void> {
 /** What a job that the pump's deadline stopped says, here and in failOverdueWorldJob. */
 const OVERDUE_NOTE = 'Stopped after it ran past its time limit.'
 
-/** Thrown by `stopIfOverdue`; a runner's catch records it like any other failure. */
-class JobOverdueError extends Error {
-  constructor() {
-    super(OVERDUE_NOTE)
-    this.name = 'JobOverdueError'
+/**
+ * What a job the pump stopped says: that what it was working on is being deleted, when a deletion asked
+ * (StoppedForDeletion, server/scan_job_guard.ts), and otherwise that it ran past its time limit.
+ */
+function stopNote(signal: AbortSignal | undefined): string {
+  return signal?.reason instanceof StoppedForDeletion ? signal.reason.message : OVERDUE_NOTE
+}
+
+/** Thrown by `stopIfOverdue`; a runner's catch records its message like any other failure. */
+class JobStoppedError extends Error {
+  constructor(note: string) {
+    super(note)
+    this.name = 'JobStoppedError'
   }
 }
 
-/** Throws once the pump's deadline has passed, so a runner that can stop does so before its next step (F-27). */
+/**
+ * Throws once the pump has aborted the signal, at its deadline or for a deletion, so a runner that can stop does so before
+ * its next step (F-27, C-01).
+ */
 function stopIfOverdue(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw new JobOverdueError()
+  if (signal?.aborted) throw new JobStoppedError(stopNote(signal))
 }
 
 /** `sleep`, cut short by the pump's deadline. */
@@ -4168,6 +4334,14 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
         job.updatedAt = new Date().toISOString()
         return null
       }
+      // Nor do camera frames being deleted: a job that would read them does not start (server/session_deletion.ts).
+      if (jobIsForSessionBeingDeleted(world, job)) {
+        job.status = 'failed'
+        job.error = SESSION_BEING_DELETED_NOTE
+        job.result = SESSION_BEING_DELETED_NOTE
+        job.updatedAt = new Date().toISOString()
+        return null
+      }
       job.status = 'processing'
       job.workerId = job.type === 'lingbot-map-reconstruct'
         ? 'lingbot-map'
@@ -4207,6 +4381,17 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
 
     if (job.type === 'keyframe-purge') {
       await _runKeyframePurgeJob(slug, jobId, signal)
+      return
+    }
+
+    // A deletion kept for later is not stopped by the deadline: it removes files and is over in seconds.
+    if (job.type === 'scan-delete') {
+      await _runScanDeleteJob(slug, jobId)
+      return
+    }
+
+    if (job.type === 'session-delete') {
+      await _runSessionDeleteJob(slug, jobId)
       return
     }
 
@@ -4332,7 +4517,7 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: current.worldId, job: currentJob }, scopeOfWorld(current))
     } catch (err) {
       console.error('[world-job complete error]', err)
-      if (err instanceof JobOverdueError) await failWorldJob(slug, jobId, OVERDUE_NOTE)
+      if (err instanceof JobStoppedError) await failWorldJob(slug, jobId, err.message)
     }
   } catch (err) {
     console.error('[world-job start error]', err)
@@ -4366,6 +4551,16 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
     recoveredByWorld.push({ worldId: world.worldId, shareSlug: world.shareSlug, projectId: world.projectId ?? null, jobs: recovered })
     return true
   })
+  // A deletion kept for later (C-01) goes before every other job, and the marks it held go up again before any job is handed
+  // to the pump: nothing starts on what it deletes, and none of it is served, from boot until it has run.
+  const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => isDeletionJob(job)).map((job) => ({ shareSlug, job })))
+  for (const { job } of deletions) {
+    const filename = asString(job.payload?.['filename'])
+    const sessionId = asString(job.payload?.['sessionId'])
+    if (job.type === 'scan-delete' && filename) await holdScanDeletion(filename, { scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR })
+    if (job.type === 'session-delete' && sessionId) holdSessionDeletion(sessionId)
+  }
+  for (const { shareSlug, job } of deletions) worldJobPump.enqueue(shareSlug, job.jobId)
   for (const { worldId, shareSlug, projectId, jobs } of recoveredByWorld) {
     for (const job of jobs) {
       broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId, job }, { worldId, slug: shareSlug, projectId })
@@ -4376,8 +4571,8 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
       // events paired means the rule holds wherever recovery is called from.
       broadcastLegacyJobUpdate(job)
       // Recovery doesn't get its own execution path — it just seeds the
-      // normal pump (ADR 0003 "Crash recovery", step 4).
-      worldJobPump.enqueue(shareSlug, job.jobId)
+      // normal pump (ADR 0003 "Crash recovery", step 4). A deletion is in it already, first.
+      if (!isDeletionJob(job)) worldJobPump.enqueue(shareSlug, job.jobId)
     }
     console.log(`[world-jobs] recovered ${jobs.length} stuck job(s) in world '${shareSlug}'`)
   }
@@ -4446,7 +4641,8 @@ async function scanGlbBytesForExport(filename: string): Promise<Uint8Array | nul
  */
 async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
-    const world = await loadWorld(slug)
+    // As a reader sees the world: a scan whose deletion has been asked for is neither read nor named (C-01).
+    const world = listedWorld(await loadWorld(slug))
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
     for (const scan of world.scans) {
@@ -6474,6 +6670,10 @@ function jobResultFor(job: WorldJob): string {
       // Dead branch at runtime: _runKeyframePurgeJob sets the result itself (counts only) and never calls
       // jobResultFor. Present only so this switch stays exhaustive under `npm run typecheck:server`.
       return 'Camera frames older than the retention period were purged.'
+    case 'scan-delete':
+    case 'session-delete':
+      // Dead branches at runtime, like keyframe-purge's: their runners write the result themselves.
+      return 'Deleted once the job working on it had ended.'
     case 'optimize-scan':
       // Dead branch at runtime: _runOptimizeScanJob always sets
       // currentJob.result itself (the size-reduction note, ADR 0003's
@@ -6523,6 +6723,8 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
         metadata: { sessionId: scan.sessionId, keyframes: scan.qualitySummary?.keyframeCount ?? null },
       }] : []
     case 'keyframe-purge':
+    case 'scan-delete':
+    case 'session-delete':
       // Dead branch at runtime, like optimize-scan's: the runner writes its own result.
       return []
     case 'thing-correspondence':
@@ -6741,6 +6943,9 @@ if (AGENT_MCP) {
       keyExpiresAt: (world) => agentKeyFor(world, tokens)?.expiresAt ?? null,
       readPlaces: () => readRegistry(PROJECTS_FILE),
       presentedTokens: tokens,
+      // As the routes: nothing of a scan being deleted, and no frames of a session being deleted (C-01). The assist reads
+      // are told the same.
+      beingDeleted: whatOfScanIsBeingDeleted,
     })
     if ((await source.places()).length === 0) {
       return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s agent key or view-only link token, and it may have expired or been revoked.')
@@ -6751,7 +6956,7 @@ if (AGENT_MCP) {
 
 app.get('/worlds', async (c) => {
   const worlds: WorldProject[] = []
-  const stored = await listStoredScans().catch(() => [])
+  const stored = await listedStoredScans().catch(() => [])
   try {
     for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
@@ -6762,7 +6967,8 @@ app.get('/worlds', async (c) => {
   } catch { /* directory may not exist yet */ }
   if (worlds.length === 0) worlds.push(await loadWorld('default'))
   worlds.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  return c.json(worlds.map(w => ({
+  // Counted as GET /worlds/:slug lists them: a scan being deleted is not one.
+  return c.json(worlds.map(listedWorld).map(w => ({
     worldId: w.worldId,
     name: w.name,
     shareSlug: w.shareSlug,
@@ -6793,12 +6999,21 @@ app.post('/worlds', async (c) => {
 
 // Every /worlds/:slug route finds its world first and answers 404 when there is none: no request but POST /worlds
 // creates a world (F-03, findWorld). Each then asks worldAccess who is calling (F-05).
+/**
+ * A world as a reader sees it: a scan whose deletion has been asked for is not listed, also while that deletion waits for a
+ * job to stop (C-01, server/scan_deletion.ts). The file is not changed: the deletion takes the row out when it runs.
+ */
+function listedWorld(world: WorldProject): WorldProject {
+  if (!world.scans.some((scan) => scanIsBeingDeleted(scan.filename))) return world
+  return { ...world, scans: world.scans.filter((scan) => !scanIsBeingDeleted(scan.filename)) }
+}
+
 app.get('/worlds/:slug', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(world, caller))
+  return c.json(redactWorldForCaller(listedWorld(world), caller))
 })
 
 // The links carry tokens, so a caller gets those at or below its own role (F-02): an editor never gets the owner's.
@@ -6933,8 +7148,8 @@ app.post('/worlds/:slug/patches', async (c) => {
   }, { create: false })
   if (outcome.kind === 'refused') return c.json({ error: outcome.error }, outcome.status)
   // A client view: the other members' tokens are not for an editor to read.
-  if (outcome.kind === 'duplicate') return c.json({ ok: true, duplicate: true, patch: outcome.patch, world: redactWorldForCaller(world, caller) })
-  return c.json({ ok: true, patch: outcome.patch, world: redactWorldForCaller(world, caller) })
+  if (outcome.kind === 'duplicate') return c.json({ ok: true, duplicate: true, patch: outcome.patch, world: redactWorldForCaller(listedWorld(world), caller) })
+  return c.json({ ok: true, patch: outcome.patch, world: redactWorldForCaller(listedWorld(world), caller) })
 })
 
 // Take back the last saved move of a scan (an editor action). The undo is itself recorded, as an ordinary scan patch
@@ -6967,7 +7182,7 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
       applyPatchToWorld(world, patch)
       return { patch, reverted: plan.target.patchId, restoredTo: plan.restoredTo }
     }, { create: false })
-    return c.json({ ok: true, ...value, world: redactWorldForCaller(world, caller) })
+    return c.json({ ok: true, ...value, world: redactWorldForCaller(listedWorld(world), caller) })
   } catch (error) {
     if (error instanceof PlacementRefused) return c.json({ error: error.message }, error.status)
     throw error
@@ -7064,7 +7279,10 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
-  if (!scan) return c.json({ error: 'Scan not found' }, 404)
+  // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).
+  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
   // A limit that is not a number is no limit at all, not every keyframe line: it gets the default (FN-123).
   const askedLimit = Number(c.req.query('limit')?.trim() || NaN)
   const limit = Number.isFinite(askedLimit) ? Math.min(2000, Math.max(1, Math.floor(askedLimit))) : 500
@@ -7090,6 +7308,11 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
+  // The deletion of a scan removes the exports that hold it before it answers, also when it has to wait for a job, but a job
+  // that read the scan first can still write one: so while a scan the world lists is being deleted, none is served (C-01).
+  if (world.scans.some((scan) => scanIsBeingDeleted(scan.filename))) {
+    return c.json({ error: 'World export is not available while a scan is being removed from this world. Try again shortly.' }, 404)
+  }
   const data = await readBytes(worldExportPath(slug)).catch(() => null)
   if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
   return new Response(data, {
@@ -7426,7 +7649,7 @@ app.get('/projects/:id/world', async (c) => {
   const world = await loadProjectWorld(projectId)
   const { caller, denied } = await worldAccess(c, world, 'viewer', { allowAnonymous: true })
   if (denied) return denied
-  return c.json(redactWorldForCaller(world, caller))
+  return c.json(redactWorldForCaller(listedWorld(world), caller))
 })
 
 app.get('/projects/:id', async (c) => {
@@ -8380,7 +8603,7 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
     })
     // Past the deadline the pass stopped between sessions: what it removed stays removed, the rest waits for the next.
     if (signal?.aborted) {
-      await failWorldJob(slug, jobId, `${OVERDUE_NOTE} ${summary}`)
+      await failWorldJob(slug, jobId, `${stopNote(signal)} ${summary}`)
       return
     }
     await commitWorldJob(slug, jobId, (job) => {
@@ -8391,6 +8614,109 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
     })
   } catch (err) {
     await failWorldJob(slug, jobId, keyframePurgeFailure(err))
+  }
+}
+
+// ── A deletion kept for later (C-01) ──────────────────────────────────────────
+// DELETE /scans/:filename and DELETE /sessions/:id ask the jobs working on what they delete to stop, and when one has not
+// ended within a short wait they queue one of these to finish the deletion as soon as it has (server/scan_deletion.ts,
+// server/session_deletion.ts). The pump runs it before any job waiting, and a restart runs it first (recoverWorldJobsOnBoot),
+// so a deletion a person asked for is never dropped. Until it has run, what it deletes stays marked: no job starts on it, and
+// none of it is listed or served.
+
+/** Puts a deletion job back at the front of the queue, to run again once the jobs `after` have ended. */
+async function requeueDeletionJob(slug: string, jobId: string, after: readonly string[]): Promise<void> {
+  await commitWorldJob(slug, jobId, (job) => {
+    job.status = 'queued'
+    job.progress = 0
+    job.updatedAt = new Date().toISOString()
+  })
+  worldJobPump.enqueueFirst(slug, jobId, after)
+}
+
+/** Records how a deletion job ended: completed when it removed what was there or found it gone, failed with its reason otherwise. */
+async function settleDeletionJob(
+  slug: string,
+  jobId: string,
+  reply: ScanDeleteReply | SessionDeleteReply,
+  words: { deleted: string; gone: string },
+): Promise<void> {
+  if (reply.status === 200 || reply.status === 404) {
+    await commitWorldJob(slug, jobId, (job) => {
+      job.status = 'completed'
+      job.result = reply.status === 200 ? words.deleted : words.gone
+      job.progress = 1
+      job.updatedAt = new Date().toISOString()
+    })
+    return
+  }
+  const error = reply.body['error']
+  await failWorldJob(slug, jobId, typeof error === 'string' ? error : 'The deletion did not finish. Ask for it again.')
+}
+
+/** `scan-delete`: finishes deleting the scan `payload.filename`, the jobs that were working on it having ended. */
+async function _runScanDeleteJob(slug: string, jobId: string): Promise<void> {
+  const filename = asString((await loadWorld(slug)).jobs.find((job) => job.jobId === jobId)?.payload?.['filename'])
+  if (!filename) {
+    await failWorldJob(slug, jobId, 'payload.filename names no scan.')
+    return
+  }
+  let requeued = false
+  try {
+    // A job on the scan still running now can only be one the pump stopped waiting for after its grace period: it is waited
+    // for again, and this job runs after it.
+    const later: { after?: readonly string[] } = {}
+    const reply = await deleteScan(filename, scanDeletionDeps(async (_filename, after) => {
+      later.after = after
+    }))
+    if (reply.status === 202 && later.after) {
+      await requeueDeletionJob(slug, jobId, later.after)
+      requeued = true
+      return
+    }
+    if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
+    await settleDeletionJob(slug, jobId, reply, {
+      deleted: 'The scan, everything made from it and its camera frames were deleted once the job working on it had ended.',
+      gone: 'The scan was already gone.',
+    })
+  } catch (err) {
+    console.error(`[scan-delete] stopped on an error (${err instanceof Error ? err.name : 'unknown'})`)
+    await failWorldJob(slug, jobId, 'The deletion did not finish. Ask for it again.')
+  } finally {
+    if (!requeued) releaseScanDeletion(filename)
+  }
+}
+
+/** `session-delete`: finishes deleting the camera frames of the session `payload.sessionId`, as `scan-delete` does a scan. */
+async function _runSessionDeleteJob(slug: string, jobId: string): Promise<void> {
+  const sessionId = asString((await loadWorld(slug)).jobs.find((job) => job.jobId === jobId)?.payload?.['sessionId'])
+  if (!sessionId) {
+    await failWorldJob(slug, jobId, 'payload.sessionId names no session.')
+    return
+  }
+  let requeued = false
+  try {
+    const later: { after?: readonly string[] } = {}
+    const reply = await deleteStreamedSession(SESSIONS_DIR, sessionId, {
+      removeCopies: removeSessionDataElsewhere,
+      jobs: sessionDeletionJobs(async (_sessionId, after) => {
+        later.after = after
+      }),
+    })
+    if (reply.status === 202 && later.after) {
+      await requeueDeletionJob(slug, jobId, later.after)
+      requeued = true
+      return
+    }
+    await settleDeletionJob(slug, jobId, reply, {
+      deleted: 'The session\'s camera frames were deleted once the job reading them had ended.',
+      gone: 'The session\'s camera frames were already gone.',
+    })
+  } catch (err) {
+    console.error(`[session-delete] stopped on an error (${err instanceof Error ? err.name : 'unknown'})`)
+    await failWorldJob(slug, jobId, 'The deletion did not finish. Ask for it again.')
+  } finally {
+    if (!requeued) releaseSessionDeletion(sessionId)
   }
 }
 

@@ -1,15 +1,23 @@
 /**
  * The assist reads (server/assist/assist_routes.ts) through the real server: off unless `SCAN_ASSIST=1`, a viewer
- * token of the one Place or nothing, no file written, and nothing in a reply that should stay on the server.
+ * token of the one Place or nothing, no file written, and nothing in a reply that should stay on the server. Then the
+ * routes mounted in this process as main.ts mounts them, with the marks a deletion holds raised here (the real server is
+ * another process): what they leave out while a scan, or a session's frames, are being deleted (C-01).
  */
 import { assert, assertEquals } from './assert.ts'
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
+import { Hono } from 'hono'
 import { ASSIST_TEXT_MAX, redactForAssist } from '../../../server/assist/assist_redaction.ts'
+import { registerAssistRoutes } from '../../../server/assist/assist_routes.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
+import { sessionForScan } from '../../../server/scan_index.ts'
+import { markScansBeingDeleted, markSessionsBeingDeleted, whatOfScanIsBeingDeleted } from '../../../server/scan_job_guard.ts'
+import { readRegistry } from '../../../server/wp-a-projects.ts'
 import { companionSession, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import {
-  assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_B, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A, SLUG_B,
-  TOKENS_A, TOKENS_B, TOKENS_DEFAULT, tree, VIEWER_OF_A_COPY,
+  type AssistDirs, assistFixtures, EXPIRED_VIEWER_A, MUST_NOT_LEAK, PROJECT_A, PROJECT_B, PROJECT_UNBUILT, REVOKED_VIEWER_A, SLUG_A,
+  SLUG_B, TOKENS_A, TOKENS_B, TOKENS_DEFAULT, tree, VIEWER_OF_A_COPY,
 } from './assist_fixtures.ts'
 
 const PLACE = `/worlds/${SLUG_A}/assist`
@@ -297,6 +305,128 @@ test('assist reads: nothing is answered when the stored addresses cannot be read
     }
   } finally {
     await server.stop()
+  }
+})
+
+// ── While a deletion holds its marks (C-01) ─────────────────────────────────
+
+/** An address recorded for scan 10_good alone, which scan 11_bad's name carries too. */
+const PENDING_ADDRESS = '7 Pending Lane'
+
+/**
+ * The assist routes mounted in this process with what main.ts gives them, on the fixtures and `prepare`'s changes.
+ * `readScanMeta` merges as main.ts's does: the sidecar over its session's record.
+ */
+async function mountedHere(prepare?: (dirs: AssistDirs) => Promise<void>) {
+  const root = await makeTempDir({ prefix: 'assist-deleting-' })
+  const dirs: AssistDirs = { root, scansDir: `${root}/scans`, sessionsDir: `${root}/scans/sessions`, worldsDir: `${root}/worlds`, projectsFile: `${root}/projects.json` }
+  await fs.mkdir(dirs.sessionsDir, { recursive: true })
+  await fs.mkdir(dirs.worldsDir, { recursive: true })
+  await assistFixtures(dirs)
+  await prepare?.(dirs)
+  const app = new Hono()
+  registerAssistRoutes(app, {
+    scansDir: dirs.scansDir,
+    sessionsDir: dirs.sessionsDir,
+    worldsDir: dirs.worldsDir,
+    projectWorldSlug: (projectId) => `project-${projectId}`,
+    readScanMeta: async (filename, index) => {
+      const sidecar: Record<string, unknown> = JSON.parse(await fs.readFile(`${dirs.scansDir}/${filename.replace(/\.glb$/, '')}.json`, 'utf8').catch(() => '{}'))
+      const session = await sessionForScan(index, dirs.sessionsDir, filename, sidecar)
+      return session ? { ...session, ...sidecar } : sidecar
+    },
+    isDerivedScanFile: (name) => /\.(opt|lod\d+|lingbot)\.glb$/.test(name),
+    readPlaces: () => readRegistry(dirs.projectsFile),
+    beingDeleted: whatOfScanIsBeingDeleted,
+  })
+  const get = async (path: string, status = 200): Promise<{ body: Any; text: string }> => {
+    const reply = await app.request(path, { headers: { authorization: `Bearer ${TOKENS_A.viewer}` } })
+    const text = await reply.text()
+    assertEquals(reply.status, status, `${path}: ${text}`)
+    for (const secret of MUST_NOT_LEAK) assert(!text.includes(secret), `${path} carries ${secret}:\n${text}`)
+    return { body: JSON.parse(text), text }
+  }
+  return { get, close: () => fs.rm(root, { recursive: true, force: true }) }
+}
+
+const findingsOf = (body: Any): Record<string, Any> => Object.fromEntries(body.review.findings.map((finding: Any) => [finding.code, finding.evidence]))
+
+test('assist reads: a scan whose deletion has been asked for is gone from them while it waits, its address still cut (C-01)', async () => {
+  const here = await mountedHere(async (dirs) => {
+    const sidecar = JSON.parse(await fs.readFile(`${dirs.scansDir}/10_good.json`, 'utf8'))
+    await fs.writeFile(`${dirs.scansDir}/10_good.json`, JSON.stringify({ ...sidecar, geoAddress: PENDING_ADDRESS }))
+    const path = `${dirs.worldsDir}/${SLUG_A}.json`
+    const world = JSON.parse(await fs.readFile(path, 'utf8'))
+    world.scans[1].name = `${world.scans[1].name} by ${PENDING_ADDRESS}`
+    await fs.writeFile(path, JSON.stringify(world))
+  })
+  try {
+    const before = await here.get(PLACE)
+    assertEquals(before.body.scans.map((scan: Any) => scan.scanId), ['scan-10_good', 'scan-11_bad'])
+    assert(!before.text.includes(PENDING_ADDRESS), before.text)
+    assertEquals((await here.get(`${PLACE}/scans/scan-10_good`)).body.review.keyframeCount, 3)
+
+    // What a DELETE /scans/10_good.glb that answered 202 holds until its scan-delete job has run: the scan, by its id and
+    // its file, and the session only it names (server/scan_deletion.ts).
+    const liftScan = markScansBeingDeleted(['scan-10_good', '10_good.glb'])
+    const liftFrames = markSessionsBeingDeleted(['sess-good'])
+    try {
+      const during = await here.get(PLACE)
+      assertEquals(during.body.scans.map((scan: Any) => scan.scanId), ['scan-11_bad'])
+      assertEquals(during.body.detections.map((entry: Any) => entry.scanId), ['scan-11_bad'])
+      // Its jobs go with it, and so do the Things only it saw; a Thing the other scan saw too keeps that sighting alone.
+      assertEquals(during.body.jobs.map((job: Any) => job.jobId).sort(), ['job-fail', 'job-opt', 'job-skip', 'job-world'])
+      assertEquals(during.body.things.map((thing: Any) => [thing.thingId, thing.scanIds, thing.observationCount]), [['thing-mixed', ['scan-11_bad'], 1]])
+      for (const text of ['10_good', 'chair', PENDING_ADDRESS]) assert(!during.text.includes(text), `${text} in ${during.text}`)
+      assert(during.body.scans[0].name.endsWith(' by [address]'), during.body.scans[0].name)
+      assertEquals(Object.keys((await here.get(`${PLACE}/scans/scan-10_good`, 404)).body), ['error'])
+      // The Place's other scan is read as before.
+      assert('colmap-low-registration' in findingsOf((await here.get(SCAN)).body))
+    } finally {
+      liftScan()
+      liftFrames()
+    }
+    // A deletion that ended without deleting (its job failed, say) lifts the marks, and the scan is read again.
+    const after = await here.get(PLACE)
+    assertEquals(after.body, { ...before.body, observedAt: after.body.observedAt })
+  } finally {
+    await here.close()
+  }
+})
+
+test('assist reads: a scan whose session\'s frames are being deleted is read without that session, as once they are gone (C-01)', async () => {
+  const here = await mountedHere(async (dirs) => {
+    // A label only the session's own record holds, as a merged record would carry it.
+    const record = `${dirs.sessionsDir}/sess-bad/session.json`
+    await fs.writeFile(record, JSON.stringify({ ...JSON.parse(await fs.readFile(record, 'utf8')), detections: [{ label: 'SESSION-ONLY' }] }))
+  })
+  try {
+    const before = await here.get(SCAN)
+    assertEquals(before.body.review.keyframeCount, 0)
+    assert('colmap-low-registration' in findingsOf(before.body) && 'lingbot-too-few-points' in findingsOf(before.body))
+    assertEquals((await here.get(PLACE)).body.detections[1], { scanId: 'scan-11_bad', labels: [{ label: 'SESSION-ONLY', count: 1, maxConfidence: null }] })
+
+    // What a plain DELETE /sessions/sess-bad that answered 202 holds: the scan stays, its session's frames go.
+    const lift = markSessionsBeingDeleted(['sess-bad'])
+    try {
+      const place = await here.get(PLACE)
+      assertEquals(place.body.scans.map((scan: Any) => [scan.scanId, scan.status]), [['scan-10_good', 'ready'], ['scan-11_bad', 'needs-rescan']])
+      assertEquals(place.body.detections[1], { scanId: 'scan-11_bad', labels: null }, 'the session\'s record is not read')
+      const one = await here.get(SCAN)
+      const seen = findingsOf(one.body)
+      assertEquals(one.body.review.keyframeCount, null)
+      assertEquals(seen['keyframes-session-missing'], { sessionId: 'sess-bad' })
+      assertEquals([seen['colmap-verdict-unavailable']?.reason, seen['lingbot-verdict-unavailable']?.reason], ['not-recorded', 'not-recorded'])
+      for (const code of ['colmap-low-registration', 'lingbot-too-few-points', 'keyframes-none']) assert(!(code in seen), `${code} was read from the session`)
+      assert(!one.text.includes('SESSION-ONLY'), one.text)
+      // Its own jobs are still its own.
+      assert('job-failed' in seen && 'job-skipped' in seen, Object.keys(seen).join(' '))
+    } finally {
+      lift()
+    }
+    assertEquals(findingsOf((await here.get(SCAN)).body), findingsOf(before.body))
+  } finally {
+    await here.close()
   }
 })
 

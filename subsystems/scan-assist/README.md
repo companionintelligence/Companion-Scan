@@ -109,6 +109,9 @@ consent a phone gives to send camera frames ("they go only to your Scan server")
 **Not copied into any reply:** camera frames or any image, photo crops, detection descriptions, image or file URLs,
 GPS positions and the georeference, address fields, the Place's name (the scanner saves it as
 `<street address>-<name>`), comments, edit notes, member tokens and member records, and other Places' scans and jobs.
+From the moment a scan's deletion is asked for, also while it waits for a job to stop, nothing of that scan is in a
+reply, and a capture session whose frames are being deleted is not read for one
+(`tests/unit/server/assist_route.test.ts`).
 
 Names, labels and error text are also cut (`server/assist/assist_redaction.ts`):
 

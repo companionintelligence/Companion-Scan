@@ -259,7 +259,7 @@ function mountRow(page: Page, opts: { answer?: boolean } = {}): RowKit {
     deleteSent: async () => {
       deleted += 1
       ledger.remove(ledger.ids())
-      return { deleted: 1, alreadyGone: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }
+      return { deleted: 1, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }
     },
   })
   const container = new FakeElement('div')

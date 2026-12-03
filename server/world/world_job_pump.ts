@@ -3,7 +3,10 @@
  * history, and boot-time recovery decisions.
  *
  * Implements docs/adr/0003-merged-job-system.md's "Single-flight execution",
- * "Dedupe", "Bounded history", and "Crash recovery" sections. Mirrors
+ * "Dedupe", "Bounded history", and "Crash recovery" sections, with one change
+ * to the order: a deletion that had to wait for the jobs working on what it
+ * deletes runs as soon as they have ended, before any job waiting
+ * (`enqueueFirst`, `stop`; C-01, server/scan_deletion.ts). Mirrors
  * jobs.ts's `_jobs`/`_pump()`/`_working` pattern (jobs.ts:47, 115-143) — the
  * reference implementation docs/factory/01-merge-jobs/0002's Pinned
  * conventions point at — but WorldJobs live inside potentially many
@@ -27,7 +30,9 @@ import { budgetFromEnv, describeBudget, within } from '../run_with_deadline.ts'
 
 /**
  * Runs one job to a terminal state. `signal` aborts when the pump's deadline
- * passes. main.ts's dispatch forwards it to every runner except the three in
+ * passes, or earlier when `stop` asks: a deletion of the scan or the camera
+ * frames the job works on (server/scan_deletion.ts), whose reason the runner's
+ * note says. main.ts's dispatch forwards it to every runner except the three in
  * RUNNERS_WITHOUT_SIGNAL (tests/unit/server/wp-runners-signal-callsites.test.ts,
  * tests/unit/server/server_core_jobs.test.ts). A runner whose driver spawns a
  * child or calls a service has that child killed or those requests cut short
@@ -74,6 +79,13 @@ const DEFAULT_GRACE_MS = 60_000
 export class WorldJobPump {
   private _pending: Array<{ slug: string; jobId: string }> = []
   private _working = false
+  /**
+   * The dispatches running now, by job id: the one the queue is waiting for, and any that ran on past their grace
+   * period (see _runWithDeadline). Each has the controller of its signal and a promise that settles with it.
+   */
+  private readonly _running = new Map<string, { controller: AbortController; settled: Promise<void> }>()
+  /** Jobs to run first once the dispatches they wait for have ended (enqueueFirst). */
+  private _deferred: Array<{ slug: string; jobId: string; after: Set<string> }> = []
   private readonly dispatch: PumpDispatch
   private readonly options: WorldJobPumpOptions
 
@@ -88,12 +100,61 @@ export class WorldJobPump {
     void this._pump()
   }
 
+  /**
+   * Puts a job at the front of the queue, to run before every job that is waiting, once none of the dispatches in
+   * `after` is running. A deletion that had to wait for the jobs working on what it deletes is queued this way
+   * (server/scan_deletion.ts), so it runs as soon as the last of them has ended and before anything else can start. A job
+   * id in `after` that is not being dispatched now counts as ended.
+   */
+  enqueueFirst(slug: string, jobId: string, after: readonly string[] = []): void {
+    const waitingFor = new Set(after.filter((id) => this._running.has(id)))
+    if (waitingFor.size > 0) {
+      this._deferred.push({ slug, jobId, after: waitingFor })
+      return
+    }
+    this._pending.unshift({ slug, jobId })
+    void this._pump()
+  }
+
+  /** Whether the dispatch of `jobId` is running now. */
+  isRunning(jobId: string): boolean {
+    return this._running.has(jobId)
+  }
+
+  /**
+   * Asks the running dispatch of `jobId` to stop: its signal aborts with `reason`, which a runner that takes the signal
+   * stops on as it does at the deadline (see PumpDispatch above). Resolves when that dispatch has ended, however it
+   * ended, and at once when it is not running. The queue waits for it as it waits for any dispatch: a runner that cannot
+   * stop is not killed, and the next job starts when it ends.
+   */
+  stop(jobId: string, reason: unknown): Promise<void> {
+    const running = this._running.get(jobId)
+    if (!running) return Promise.resolve()
+    running.controller.abort(reason)
+    return running.settled
+  }
+
   get pendingCount(): number {
     return this._pending.length
   }
 
   get isWorking(): boolean {
     return this._working
+  }
+
+  /** A dispatch has ended: the jobs that were waiting only for it go to the front of the queue, in the order they came. */
+  private _ended(jobId: string, entry: { controller: AbortController; settled: Promise<void> }): void {
+    if (this._running.get(jobId) === entry) this._running.delete(jobId)
+    const ready: Array<{ slug: string; jobId: string }> = []
+    this._deferred = this._deferred.filter((deferred) => {
+      deferred.after.delete(jobId)
+      if (deferred.after.size > 0) return true
+      ready.push({ slug: deferred.slug, jobId: deferred.jobId })
+      return false
+    })
+    if (ready.length === 0) return
+    this._pending.unshift(...ready)
+    void this._pump()
   }
 
   private async _pump(): Promise<void> {
@@ -143,12 +204,36 @@ export class WorldJobPump {
     const deadlineMs = this.options.deadlineMs ?? budgetFromEnv('WORLD_JOB_DEADLINE_MS', DEFAULT_JOB_DEADLINE_MS)
     const graceMs = this.options.graceMs ?? DEFAULT_GRACE_MS
     const controller = new AbortController()
-    const run = this.dispatch(slug, jobId, controller.signal)
-    if (await within(run.then(() => true), deadlineMs, false)) return
+    // Known as running before the dispatch is called, so a job that a deletion sees `processing` is one it can stop.
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>()
+    const entry = { controller, settled }
+    this._running.set(jobId, entry)
+    let run: Promise<void>
+    try {
+      run = this.dispatch(slug, jobId, controller.signal)
+    } catch (err) {
+      run = Promise.reject(err)
+    }
+    // Whatever the dispatch comes to, the jobs waiting for it are released before the loop takes the next one.
+    const ended = run.then(() => undefined, () => undefined).then(() => {
+      this._ended(jobId, entry)
+      settle()
+    })
+    let finished: boolean
+    try {
+      finished = await within(run.then(() => true), deadlineMs, false)
+    } catch (err) {
+      await ended
+      throw err
+    }
+    if (finished) {
+      await ended
+      return
+    }
 
     console.error(`[world-jobs] ${jobId} ran past its ${describeBudget(deadlineMs)} deadline; aborting it`)
     controller.abort(new Error(`WorldJob ${jobId} exceeded its ${describeBudget(deadlineMs)} deadline`))
-    const settled = await within(
+    const settledInGrace = await within(
       run.then(() => true, (err) => {
         console.error(`[world-jobs] pump dispatch failed for ${jobId} after its deadline:`, err)
         return true
@@ -156,7 +241,10 @@ export class WorldJobPump {
       graceMs,
       false,
     )
-    if (settled) return
+    if (settledInGrace) {
+      await ended
+      return
+    }
 
     console.error(
       `[world-jobs] ${jobId} is still running ${describeBudget(graceMs)} after its deadline; ` +

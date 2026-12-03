@@ -117,6 +117,18 @@ export type WorldJobType =
    * takes its period from the server's environment alone; a dry run may name `payload.days` to preview one.
    */
   | 'keyframe-purge'
+  /**
+   * Finish deleting a scan (`payload.filename`) that was withdrawn while a job was working on it: `DELETE
+   * /scans/:filename` asked that job to stop, answered 202, and queued this to run as soon as the job has ended
+   * (server/scan_deletion.ts). A WorldJob so that the request is kept: a restart runs it before any other job. Queued in
+   * the default world only, by the route, never through the jobs API.
+   */
+  | 'scan-delete'
+  /**
+   * The same for one capture session's camera frames (`payload.sessionId`), after `DELETE /sessions/:id`
+   * (server/session_deletion.ts).
+   */
+  | 'session-delete'
 
 export type WorldJobStatus = 'queued' | 'processing' | 'completed' | 'failed'
 
