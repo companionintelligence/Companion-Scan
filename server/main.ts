@@ -264,7 +264,9 @@ import {
   registerPortalAuth,
   requireScanSession,
   sessionClaimsFor,
+  setFallbackSessionSecret,
 } from './portal_auth.ts'
+import { sessionSecretAtBoot } from './session_secret.ts'
 import { LISTEN_HOST_ENV, listeningLine, openListenWarning, resolveListenHost } from './listen_host.ts'
 import {
   HOSTNAME_FALLBACK_WARNING,
@@ -567,6 +569,20 @@ function isAllowedOrigin(origin: string): boolean {
 
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
+}
+
+// Sign-in sessions outlast a restart: with sign-in on and SESSION_SECRET unset, the key that signs them is made on the
+// first start and kept in the worlds folder, and read back on every later one (server/session_secret.ts). Here, before
+// the configs that sign and check sessions are built below.
+const BOOT_SESSION_SECRET = await sessionSecretAtBoot({
+  signInOn: portalAuthConfig().enabled,
+  sessionSecret: process.env.SESSION_SECRET,
+  worldsDir: WORLDS_DIR,
+})
+if (BOOT_SESSION_SECRET.secret !== null) setFallbackSessionSecret(BOOT_SESSION_SECRET.secret)
+if (BOOT_SESSION_SECRET.note !== null) {
+  if (BOOT_SESSION_SECRET.warn) console.warn(`[server] ${BOOT_SESSION_SECRET.note}`)
+  else console.log(`[server] ${BOOT_SESSION_SECRET.note}`)
 }
 
 // ── Event broadcast hub (/events WebSocket) ───────────────────────────────────

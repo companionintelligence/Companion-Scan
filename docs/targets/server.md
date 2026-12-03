@@ -42,9 +42,12 @@ their own; each is pointed at a Scan server by its https address.
   `mock` (a deterministic colour-blob engine for tests). The on-device WebGPU path runs in the
   browser and needs no server ([README.md](../../README.md#inference)).
 - **Sign-in and origins.** "Sign in with Companion Account" (CI-Portal OIDC, `server/portal_auth.ts`)
-  is off unless `PORTAL_OIDC_ENABLED` is on. `server/origin.ts` admits `https://<TAILSCALE_HOSTNAME>`
+  is off unless `PORTAL_OIDC_ENABLED` is on. With it on and `SESSION_SECRET` unset, the key that
+  signs sessions is made on the first start and kept in the worlds folder (`server/session_secret.ts`),
+  so a restart signs no one out. `server/origin.ts` admits `https://<TAILSCALE_HOSTNAME>`
   on any port, `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and the apps' own origins, and admits
-  localhost and LAN pages only with `ALLOW_DEV_ORIGINS=1`.
+  localhost and LAN pages only with `ALLOW_DEV_ORIGINS=1`. Vite answers no CORS of its own: through
+  its proxy the server's answer stands (`tests/unit/node/wp-vite-cors.test.ts`).
 
 ## Status
 
@@ -98,12 +101,12 @@ someone ran it and read the output:
 | Job pump | `server/world/world_job_pump.ts`; legacy job shapes in `server/jobs.ts` |
 | Scan optimization | `server/pipeline.ts` |
 | Inference | `server/inference.ts`, `server/prompt.ts` |
-| Sign-in | `server/portal_auth.ts` |
+| Sign-in | `server/portal_auth.ts`; the kept session key in `server/session_secret.ts` |
 | Companion Memory push | `server/memory_push.ts` |
 | Whole-Place export | `server/world_export.ts` |
 | Splat, COLMAP, LingBot-Map, panoptic, person 4D | `server/splat/`, `server/colmap/`, `server/lingbot-map/`, `server/panoptic/`, `server/person4d/` |
 | Tool probe | `server/capabilities.ts` |
-| Deployment | `deploy/` (systemd units and env template), `Dockerfile` |
+| Deployment | `deploy/` (systemd units, launchd agents and env template), `Dockerfile` |
 | Settings | `.env.example` |
 
 ## Build
@@ -120,9 +123,12 @@ erasable TypeScript, and a type-only import must say `type`, which that check en
 - Development: `npm start` runs the API (`npm run server`) and Vite together. On a dev machine use
   `ALLOW_DEV_ORIGINS=1 npm start` for pages on `localhost` ([README.md](../../README.md#quick-setup)).
 - `npm run server` passes `--env-file-if-exists=.env`, so it reads a `.env` file when there is
-  one. The systemd unit and the Docker image do not.
+  one. The systemd unit, the launchd agent and the Docker image do not: the units and the agents read
+  `~/.config/cscan/env`. On a Mac the installer names the settings a `.env` has that the env file
+  lacks or sets otherwise, never their values (`tests/unit/node/wp-launchd-services.test.ts`).
 - A persistent Linux server: the systemd units, cert renewal and GPU inference in
-  [DEPLOY.md](../operations/DEPLOY.md).
+  [DEPLOY.md](../operations/DEPLOY.md). A Mac: the same services as LaunchAgents that start at
+  log-in, from the same installer ([DEPLOY.md](../operations/DEPLOY.md#macos-launchd)).
 - On a Companion Hub, the Hub supplies the Companion Memory, vision model and sign-in settings
   ([COMPANION_HUB.md](../operations/COMPANION_HUB.md)).
 - The settings the server reads, the first-run status rows and sign-in are in

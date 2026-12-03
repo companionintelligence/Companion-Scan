@@ -124,8 +124,8 @@ npm run backend    # must run in a real terminal — macOS Bluetooth permission 
 The `osmo-gimbal` MCP server is already registered in this repo's [`.mcp.json`](.mcp.json) —
 Claude Code picks it up automatically once the backend above is running.
 
-**Next.** For persistent serving from a Linux box (systemd units, GPU inference, cert renewal) see
-[docs/operations/DEPLOY.md](docs/operations/DEPLOY.md). For each phone, headset and app, see the
+**Next.** For persistent serving from a Linux box (systemd units, GPU inference, cert renewal) or a Mac
+(LaunchAgents) see [docs/operations/DEPLOY.md](docs/operations/DEPLOY.md). For each phone, headset and app, see the
 [device targets](docs/targets/README.md). For the on-device test protocol, including driving an
 Android device's UI directly through
 [android-remote-control-mcp](https://github.com/danielealbano/android-remote-control-mcp) as a
@@ -495,7 +495,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OIDC_CLIENT_ID` | `ci-web-xr-scan` | Must match the CI-Portal client registration. Do not rename it. | Not set by the Hub. |
 | `APP_BASE_URL` | taken from the request | Public origin used to build the sign-in redirect. Set it when a proxy does not forward the host. | Set by the Hub when the app is exposed (to confirm for this app). |
 | `PORTAL_OIDC_ALLOWED_EMAILS` | empty, which admits nobody | Comma-separated allowlist of signed-in emails. Fails closed. | The app form's allowlist field. |
-| `SESSION_SECRET` | random per boot | Signs the sign-in session: the browser cookie and the native shell's token. Set it on any server you restart, or everyone is signed out. | Not set by the Hub. |
+| `SESSION_SECRET` | a key the server keeps | Signs the sign-in session: the browser cookie and the native shell's token. Unset, the server makes a key on its first start with sign-in on and keeps it in the worlds folder (`WORLDS_DIR/.session-secret`, readable by its owner alone), so a restart signs no one out; deleting the file signs everyone out. Set it to choose the key yourself. | Not set by the Hub. |
 
 When Companion Hub hosts the scanner, the Hub fills the memory and inference values from the app's store manifest (`hub_integration` in `ci-web-xr-scan/config.json` in the CI-Marketplace repo), so nobody types them by hand. The Hub writes the memory values after a completed connect. The app form also has advanced fields for an external Companion Memory, which you can fill instead. The server reads its memory settings once at boot, so a connect needs a server restart. Whether the Hub restarts the app itself is to confirm.
 
@@ -645,7 +645,7 @@ So a signed-in person who opened the editor with no world token can read the wor
 │
 ├── mobile/                    # Capacitor 8 shell: the Android and iOS apps (ScanAR plugin)
 ├── desktop/                   # Tauri 2 desktop app: the editor and viewer, no capture
-├── deploy/                    # systemd units + env template for a persistent Linux deployment
+├── deploy/                    # systemd units, launchd agents + env template for a persistent deployment
 ├── docs/                      # adr/, factory/ (ticket waves + the atlas), operations/, pipelines/,
 │                               #   product/, targets/ (one page per device target), testing/
 ├── video/                     # Self-contained marketing/capture tool (own package.json)

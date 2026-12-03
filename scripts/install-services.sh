@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install the Companion Scan systemd user services on a Linux box.
+# Install the Companion Scan systemd user services on a Linux box. On a Mac this runs
+# scripts/install-services-macos.sh instead, which installs LaunchAgents (deploy/launchd/).
 #
 #   scripts/install-services.sh [--no-enable] [--with-gdino]
 #
@@ -22,6 +23,13 @@ UNIT_DST="$HOME/.config/systemd/user"
 ENV_DIR="$HOME/.config/cscan"
 ENV_FILE="$ENV_DIR/env"
 die() { echo "[install-services] ERROR: $*" >&2; exit 1; }
+
+# systemd user units are Linux's. A Mac gets the same services as LaunchAgents, from the macOS installer.
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin) exec bash "$REPO/scripts/install-services-macos.sh" "$@" ;;
+  *) die "this installs systemd user units on Linux, or LaunchAgents on macOS; $(uname -s) is neither" ;;
+esac
 
 NO_ENABLE=0
 WITH_GDINO=0

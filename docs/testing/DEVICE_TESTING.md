@@ -13,7 +13,9 @@ from `/quest.html`: Checklist F.
 
 - Phone has the Tailscale app installed, logged into the tailnet, VPN **on**.
 - Server healthy: `curl -fs https://<host>:5173/health` shows
-  `"engineLoadState":"ready"` (or `systemctl --user status cscan-server cscan-web`).
+  `"engineLoadState":"ready"` (or `systemctl --user status cscan-server cscan-web` on a Linux box; on a Mac,
+  `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server | grep -E 'state|last exit'`, and the same
+  for `cscan-web`).
 - Get URLs onto the phone with a terminal QR code:
 
   ```bash
@@ -467,6 +469,25 @@ the walls, the floor, one table and one couch. Put the Quest on the tailnet. Loa
 Record in the results: the headset (Quest 3 or 3S), Horizon OS and Quest Browser versions, the granted feature list of
 step 3, every raw label of step 4, and steps 6 to 9 as pass or fail with what was seen. Nothing in this checklist has run
 on a Quest; the iwer emulator runs the same code against an emulated room in `tests/mock-webxr-scene.spec.ts`.
+
+## Server restart on the Mac (LaunchAgents)
+
+When the Scan server is a Mac that runs the LaunchAgents ([DEPLOY.md](../operations/DEPLOY.md#macos-launchd)), this
+checks what they promise: after a restart and a log-in the server is back by itself, a phone signed in before is still
+signed in, and the certificate agent has run. Use a server with sign-in on (`PORTAL_OIDC_ENABLED`) and `SESSION_SECRET`
+unset in `~/.config/cscan/env`, so that sessions are signed with the key the server keeps in its worlds folder
+(`.session-secret`).
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 1 | On the phone, in the Scan app, tap Sign in with Companion Account and finish the sign-in (Checklist E row 11 on Android). Then tap Walk the room | The Sign-in row reads "Signed in.", and the Place picker lists the Places |
+| 2 | Restart the Mac and log in. Wait a minute, then on the Mac run `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server \| grep -E 'state\|last exit'`, the same for `cscan-web`, and `curl -fs https://<host>:5173/health` | Both agents read `state = running`, and `/health` answers. `~/Library/Logs/cscan/server.log` has `[server] Sign-in sessions are signed with the key kept in <worlds folder>/.session-secret.`, and never the key itself |
+| 3 | Open the app on the phone again, without signing in, and tap Walk the room | Still signed in: the Sign-in row reads "Signed in.", with no sign-in link, and the Place picker lists the Places |
+| 4 | On the Mac: `tail -n 2 ~/Library/Logs/cscan/cert.log`, now and again a week later | A `[renew-cert] PASS https certificate` row from the run at log-in, or WARN in the certificate's last 30 days, with the command that renews it. A week later there is a row from Monday at 04:17, or from the first wake after it if the Mac slept then |
+
+Not run on a Mac yet. In the tests, `tests/unit/server/session_secret.test.ts` restarts a real server and a token from
+before the restart is still accepted after it, and `tests/unit/node/wp-launchd-services.test.ts` checks the agents and
+the installer against stand-in programs; neither loads an agent.
 
 ## Results matrix
 
@@ -2002,9 +2023,9 @@ the URL; the bearer token is the only control. Prefer the tailnet.
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Certificate warning on device | Cert missing/expired or hostname mismatch | `tailscale cert <host>` in the repo root, then `systemctl --user restart cscan-web` |
+| Certificate warning on device | Cert missing/expired or hostname mismatch | `tailscale cert <host>` in the repo root, then `systemctl --user restart cscan-web`. On a Mac: `launchctl kickstart gui/$(id -u)/com.companionintelligence.cscan-cert` renews it into the repo root (`~/Library/Logs/cscan/cert.log` says what it did), and a running cscan-web serves it without a restart; if the warning stays, `launchctl kickstart -k gui/$(id -u)/com.companionintelligence.cscan-web` |
 | Page loads over `http://` or "HTTPS required" banner | Opened via IP or wrong scheme | Use the `https://<host>.ts.net:5173` URL (npm run qr) |
-| "Server unreachable — is Tailscale connected?" HUD | VPN off on the phone, or cscan-server down | Tailscale app → VPN on; `systemctl --user status cscan-server` |
+| "Server unreachable — is Tailscale connected?" HUD | VPN off on the phone, or cscan-server down | Tailscale app → VPN on; `systemctl --user status cscan-server`, or on a Mac `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server \| grep -E 'state\|last exit'` and `~/Library/Logs/cscan/server.log` |
 | "Model warming up — retry in a few seconds" | First inference after idle loads weights into VRAM | Retry; check `journalctl -u ollama -f` |
 | Detections very slow (>30 s) or 504 | Model too large / running on CPU | `ollama ps` should show 100% GPU; install/re-pick via `npm run setup:models` + `npm run bench:models`, set `OLLAMA_MODEL` in `~/.config/cscan/env` |
 | Camera prompt never appears | Not a secure context, or Start not triggered by a user tap | Check /smoke.html Secure Context row; don't script the tap |

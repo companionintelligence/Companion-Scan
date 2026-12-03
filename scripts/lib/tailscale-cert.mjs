@@ -23,8 +23,9 @@
  *   when the pair served expires, another one fit to serve takes its place. A Vite left running warns when the pair it
  *   serves enters its last EXPIRY_WARNING_DAYS, and again when it expires (watchCertificate).
  *
- * Renewing on a schedule is not done here: on a Linux box deploy/systemd/cscan-cert.timer does it, and
- * scripts/check-cert.mjs stops cscan-web before its build when no pair is fit to serve.
+ * Renewing on a schedule is not done here: on a Linux box deploy/systemd/cscan-cert.timer does it, on a Mac the
+ * cscan-cert LaunchAgent runs scripts/renew-cert.mjs, and scripts/check-cert.mjs stops cscan-web before its build when
+ * no pair is fit to serve.
  * tests/unit/node/wp-tailscale-cert.test.ts holds this, with fixed certificates in tests/fixtures/tailscale-cert/.
  */
 import { X509Certificate, createPrivateKey } from 'node:crypto'
@@ -66,9 +67,11 @@ const DATE_CHECK_MS = 60 * 60 * 1000
 /**
  * The command that writes a fresh pair for `host` into `cwd`, the working folder Vite reads, which is the last place
  * certificateLocations names. On Linux `tailscale cert` writes into the folder it runs in, so the command goes there
- * first, written for a POSIX shell; the macOS App Store build writes into its container wherever it runs. On Windows
- * neither cmd, which takes single quotes as they are, nor Windows PowerShell, which has no &&, runs that, so the folder
- * is named in words. `cwd` null gives the bare command, for a box whose folder is not known here.
+ * first, written for a POSIX shell. On a Mac the App Store build writes into its container wherever it runs, so the
+ * command is scripts/renew-cert.mjs, which asks either build for the pair on stdout and writes it into the folder it
+ * runs in, the repo root, as the cscan-cert LaunchAgent does. On Windows neither cmd, which takes single quotes as they
+ * are, nor Windows PowerShell, which has no &&, runs a `cd`, so the folder is named in words. `cwd` null gives the bare
+ * command, for a box whose folder is not known here.
  * @param {string} host
  * @param {string | null} [cwd]
  * @param {string} [platform]
@@ -76,7 +79,20 @@ const DATE_CHECK_MS = 60 * 60 * 1000
 export function renewCommand(host, cwd = process.cwd(), platform = process.platform) {
   const command = `tailscale cert ${host}`
   if (cwd === null) return command
+  if (platform === 'darwin') return `cd ${shellWord(cwd)} && TAILSCALE_HOSTNAME=${shellWord(host)} node scripts/renew-cert.mjs`
   return platform === 'win32' ? `${command}, run in ${cwd}` : `cd ${shellWord(cwd)} && ${command}`
+}
+
+/**
+ * What renews the pair of a box that runs the services and brings a refused cscan-web back, as check-cert.mjs says it
+ * after a refusal: the cscan-cert unit on Linux (deploy/systemd), which starts a failed cscan-web again; on a Mac the
+ * cscan-cert LaunchAgent (deploy/launchd), after which launchd starts cscan-web again within its 30 s ThrottleInterval.
+ * @param {string} [platform]
+ */
+export function renewServiceCommand(platform = process.platform) {
+  return platform === 'darwin'
+    ? 'launchctl kickstart gui/$(id -u)/com.companionintelligence.cscan-cert, which renews it; cscan-web starts again within 30 s'
+    : 'systemctl --user start cscan-cert, which renews it and starts cscan-web again if it has failed'
 }
 
 /**

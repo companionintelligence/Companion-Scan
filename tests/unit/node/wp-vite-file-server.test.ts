@@ -8,8 +8,10 @@
  * and opened worlds/default.json on every OS, answering 200 with the world's member tokens; on a case-insensitive disk
  * /Worlds/default.json did the same; and /summaries was never proxied. vite.config.ts now sets server.fs.deny
  * (FILE_SERVER_DENY), Vite's own list included. The secrets are the ones a machine keeps inside the repo:
- * .mcp.local.json, .claude/, and the Android release signing files in mobile/android/ (keystore.properties holds the
- * keystore's passwords), which Vite's own list does not cover.
+ * .mcp.local.json, .claude/, the Android release signing files in mobile/android/ (keystore.properties holds the
+ * keystore's passwords), and the key that signs sign-in sessions, which the server keeps in its worlds folder
+ * (worlds/.session-secret, server/session_secret.ts) and which is refused in any folder, for a WORLDS_DIR elsewhere in
+ * the repo. Vite's own list covers none of them.
  *
  * The data is not only the names typed out below: a file is also planted wherever server/main.ts keeps data unless
  * told otherwise (SERVER_DATA, each `process.env.<NAME>_DIR` or `_FILE` default in the repo), and must be refused. A
@@ -82,6 +84,9 @@ const PLANTED_FILES = [
   ...SERVER_DATA_FILES,
   'worlds/default.json',
   'worlds/page.html',
+  // The key that signs sign-in sessions, in the worlds folder and in one a WORLDS_DIR could name inside the repo.
+  'worlds/.session-secret',
+  'data/worlds/.session-secret',
   'scans/scan-1/model.json',
   'summaries/summary.json',
   'projects.json',
@@ -94,6 +99,8 @@ const PLANTED_FILES = [
   'mobile/android/upload.jks',
   'mobile/android/app/release.keystore',
   'box.key',
+  // A key scripts/renew-cert.mjs was writing when it was stopped: the temp file keeps the extension last.
+  'box.4242.tmp.key',
   '.env',
   '.git/config',
   // Windows short 8.3 aliases of summaries/, projects.json and .env. This disk makes none, so folders and files with
@@ -223,6 +230,16 @@ test('every spelling of the data folders, projects.json and the secret files is 
       '/.MCP.LOCAL.JSON',
       '/.claude/settings.local.json',
       '/.Claude/settings.local.json',
+      // The session key, under worlds/ (the plain spelling goes to the API server, which reads only <slug>.json there)
+      // and in another folder, in the spellings above.
+      '/Worlds/.Session-Secret',
+      '/%77orlds/.session-secret',
+      '/WORLDS/.%73ession-secret?raw',
+      '/data/worlds/.session-secret',
+      '/Data/Worlds/.SESSION-SECRET',
+      '/data/worlds/.%73ession-secret',
+      '/data/worlds/.%C5%BFession-secret', // ſ, which APFS opens as s
+      '/data/worlds/.session-secret?raw',
       // The signing passwords and keystores, in a folder below the root, under a case change, a percent-encoded letter
       // and the Kelvin sign.
       '/mobile/android/keystore.properties',
@@ -240,6 +257,7 @@ test('every spelling of the data folders, projects.json and the secret files is 
       '/box.key',
       '/box.KEY',
       '/box.%E2%84%AAey',
+      '/box.4242.tmp.key',
       '/.env',
       '/.ENV',
       '/.git/config',
@@ -267,6 +285,8 @@ test('a /@fs/ address is refused too, including one that spells the root itself 
       `${viaFs(root)}/Worlds/default.json`,
       `${viaFs(root)}/summaries/summary.json`,
       `${viaFs(root)}/.claude/settings.local.json`,
+      `${viaFs(root)}/worlds/.session-secret`,
+      `${viaFs(root)}/data/worlds/.session-secret`,
       `${viaFs(root)}/mobile/android/keystore.properties`,
       `${viaFs(root)}/mobile/android/Upload.Jks`,
       // Vite admits a /@fs/ path under its root by comparing lower case, and the Kelvin sign lowercases to k: without
@@ -321,6 +341,8 @@ test('vite preview serves the build output alone, so the data beside it is out o
       '/Worlds/default.json',
       '/summaries/summary.json',
       '/.claude/settings.local.json',
+      '/Worlds/.session-secret',
+      '/data/worlds/.session-secret',
       '/Projects.json',
       '/mobile/android/keystore.properties',
       `${viaFs(root)}/worlds/default.json`,

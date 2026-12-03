@@ -79,6 +79,9 @@ worlds/
 # TLS certificates (tailscale cert output) — machine-local, never commit
 *.crt
 *.key
+# The key that signs sign-in sessions, and the temp file it is first written to (server/session_secret.ts). The
+# server keeps it in WORLDS_DIR, which may name any folder in the checkout, so it is ignored in every folder.
+.session-secret*
 
 # Local test-run isolation dirs (npm run test:box, npm run bench:models)
 .test-run/

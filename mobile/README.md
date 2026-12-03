@@ -82,7 +82,7 @@ VITE_API_BASE=https://<server-origin> npm run build
 
 `scripts/check-api-base.mjs` lets the variable be unset, and refuses a value that is not an https origin.
 
-The server accepts the shell's origins: `capacitor://localhost` (iOS) and `https://localhost` (Android), in `server/origin.ts`, beside the desktop app's. In dev, Vite answers CORS preflights before its proxy, so `vite.config.ts` lists the same origins. Without that, the shell's JSON requests fail in dev. Live events and capture have not run in the shell on a device.
+The server accepts the shell's origins: `capacitor://localhost` (iOS) and `https://localhost` (Android), in `server/origin.ts`, beside the desktop app's. In dev, Vite answers no CORS of its own, so the server's answer reaches the shell through Vite's proxy, preflights included (`tests/unit/node/wp-vite-cors.test.ts`). Live events and capture have not run in the shell on a device.
 
 ## Companion Account sign-in
 

@@ -825,8 +825,10 @@ app's `tauri://localhost`, `http://tauri.localhost` and `https://tauri.localhost
 Localhost, private networks and the `100.64.0.0/10` CGNAT range are admitted only with
 `ALLOW_DEV_ORIGINS=1`. Each entry matches whole, so `https://host` admits
 `https://host:8443` and never `https://host.example.com`, and each shell origin is
-accepted as it is, with no port or longer host. `projects.json` is written atomically to
-survive concurrent client writes.
+accepted as it is, with no port or longer host. Vite answers no CORS of its own
+(`server.cors: false` in `vite.config.ts`), so a page that calls the server through Vite's
+proxy, in `vite` or `vite preview`, gets this answer (`tests/unit/node/wp-vite-cors.test.ts`).
+`projects.json` is written atomically to survive concurrent client writes.
 
 ### WebRTC data-channel wire format
 

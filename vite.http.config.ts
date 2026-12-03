@@ -1,7 +1,7 @@
 // Temporary HTTP-only override so a browser that refuses self-signed certs can
 // load the editor. The Tailscale cert exists but macOS sandboxes it out of
-// reach (Operation not permitted on the container Data dir), so vite.config's
-// `https: tsCert ?? true` falls through to a self-signed cert. Not for devices.
+// reach (Operation not permitted on the container Data dir), so vite.config
+// leaves `https` unset and basicSsl() fills in a self-signed cert. Not for devices.
 import base from './vite.config.ts'
 
 const cfg = base as unknown as Record<string, unknown>

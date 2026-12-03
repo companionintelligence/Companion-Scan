@@ -187,10 +187,12 @@ for (const route of ['/rtc-signal', '/events']) {
 // names in the repo root itself, in each spelling a case-insensitive disk opens as the same name, and with them
 // test:box's .test-run/ (the same data, under test) and the secrets a machine can keep inside the repo: .mcp.local.json
 // and .claude/ in its root, and in any folder the Android release signing files (mobile/android/keystore.properties
-// holds the keystore's passwords, beside *.jks or *.keystore keystores; see mobile/README.md, "Publishing").
+// holds the keystore's passwords, beside *.jks or *.keystore keystores; see mobile/README.md, "Publishing") and the key
+// that signs sign-in sessions (.session-secret, which the server keeps in the worlds folder: server/session_secret.ts).
 // Certificates, keys, .env files and .git are on Vite's own list, kept below. A data folder one of those variables
-// moves elsewhere inside the repo is not covered. tests/unit/node/wp-vite-file-server.test.ts holds this list, and
-// plants a file wherever server/main.ts keeps data by default, so a default that moves, or a new one, fails it.
+// moves elsewhere inside the repo is not covered, the session key aside. tests/unit/node/wp-vite-file-server.test.ts
+// holds this list, and plants a file wherever server/main.ts keeps data by default, so a default that moves, or a new
+// one, fails it.
 
 // Letters a case-insensitive disk opens as an ASCII letter, or a pair of them, that picomatch's `nocase` (how Vite
 // matches server.fs.deny) does not: APFS folds case the Unicode way, so ſ is s, the Kelvin sign is k, ß is ss and ﬁ
@@ -251,6 +253,8 @@ const FILE_SERVER_DENY = [
   // (Vite puts **/ before it). keystore.properties and the keystores, each with anything after it, as above.
   `${foldedGlob('keystore.properties')}*`,
   ...['jks', 'keystore'].map((extension) => `*.${foldedGlob(extension)}*`),
+  // The session key, in any folder, with anything after it: worlds/ above holds it, and so may a WORLDS_DIR elsewhere.
+  `${foldedGlob('.session-secret')}*`,
 ]
 
 // main.ts's static handler rewrites `/editor` (the Spatial Editor's canonical
@@ -384,7 +388,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: VITE_PORT,
-    https: tsCert ?? true,
+    // No Tailscale certificate: left unset, and basicSsl() above fills in a self-signed one.
+    https: tsCert ?? undefined,
     allowedHosts: [HOSTNAME],
     // Tell HMR client to use the Tailscale hostname so iPhones can reach the
     // WebSocket. Without this, Vite falls back to localhost which is unreachable
@@ -392,14 +397,13 @@ export default defineConfig({
     // (VITE_PORT, or the next free port if that one is busy).
     hmr: { host: HOSTNAME },
     proxy,
-    // Vite answers CORS preflights itself, before the proxy above reaches the API server. The Capacitor
-    // shells call the API from capacitor://localhost (iOS) or https://localhost (Android), and the
-    // desktop shell from tauri://localhost (macOS, Linux) or http(s)://tauri.localhost (Windows), so
-    // without this a shell's JSON request fails its preflight here in dev. Vite's own localhost
-    // pattern is kept, and it already covers tauri.localhost. server/origin.ts lists the same origins.
-    cors: {
-      origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'capacitor://localhost', 'tauri://localhost'],
-    },
+    // Vite answers no CORS itself, so a request to a proxied route gets the API server's answer: the shells'
+    // origins (capacitor://localhost, https://localhost, tauri://localhost, http(s)://tauri.localhost), the
+    // tailnet name and APP_BASE_URL, and localhost or LAN pages only with ALLOW_DEV_ORIGINS=1 (server/origin.ts).
+    // Vite's own answer came first and admitted any localhost origin on any port, a page the API refuses, and the
+    // API's Access-Control-Allow-Credentials then let it read the reply (S-09 of the 2026-12-02 iOS review).
+    // `vite preview` takes this setting too. The pages Vite serves call these routes from their own origin.
+    cors: false,
     // The API server's data and this machine's secrets, refused under any spelling: FILE_SERVER_DENY above.
     fs: { deny: FILE_SERVER_DENY },
     // These are runtime data stores written by the API server (uploaded scans,

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Companion Scan: the API server on Node (inference, scan storage, worlds, jobs), as a LaunchAgent on a Mac. The Linux
+  twin is deploy/systemd/cscan-server.service. Installed by scripts/install-services.sh, which fills in the repo's
+  path, the Node and npm to run, the env file, the PATH and the log folder: launchd starts an agent with no login PATH
+  and reads no env file, so scripts/launchd-service.sh reads the env file and starts the server.
+
+  Started at log-in, and again 10 s after it stops with an error, as Restart=on-failure does; not after a clean stop.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.companionintelligence.cscan-server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__REPO__/scripts/launchd-service.sh</string>
+    <string>server</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CSCAN_ENV_FILE</key>
+    <string>__ENV_FILE__</string>
+    <key>CSCAN_NODE</key>
+    <string>__NODE__</string>
+    <key>CSCAN_NPM</key>
+    <string>__NPM__</string>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <!-- Unthrottled, as a server started from Terminal is: phones wait on it, and its jobs are heavy. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>__LOGS__/server.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOGS__/server.log</string>
+</dict>
+</plist>

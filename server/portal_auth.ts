@@ -54,12 +54,14 @@
  *   PORTAL_OIDC_ALLOWED_EMAILS comma-separated account allowlist (empty = reject)
  *   PORTAL_OIDC_JWKS_URI       optional JWKS override (default: the discovered jwks_uri)
  *   PORTAL_OIDC_AUDIENCE       comma-separated accepted aud values (default: client id)
- *   SESSION_SECRET             HMAC key for the session cookie (default: random per
- *                              boot — restarts invalidate sessions)
+ *   SESSION_SECRET             HMAC key for the session cookie and the shells' tokens. Unset or blank,
+ *                              the key main.ts keeps in the worlds folder (session_secret.ts), so
+ *                              sessions outlast a restart; random per process if it could not keep one
  */
 import type { Context, Hono } from 'hono'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { registerDeviceSignIn } from './device_sign_in.ts'
+import { configuredSessionSecret } from './session_secret.ts'
 import { readTextCapped } from './wp-a-body.ts'
 import { HitLimiter, remoteAddressOf } from './wp-a-client-logs.ts'
 
@@ -80,10 +82,19 @@ export interface PortalAuthConfig {
 }
 
 /**
- * The session key when SESSION_SECRET is unset: random once per process, so every config built in
+ * The session key when SESSION_SECRET is unset or blank: one per process, so every config built in
  * this process signs and checks with the same key. Drawing it per call split sign-in from the guard.
+ * Random until main.ts hands over the key it keeps in the worlds folder (setFallbackSessionSecret).
  */
-const PROCESS_SESSION_SECRET = crypto.randomUUID() + crypto.randomUUID()
+let fallbackSessionSecret = crypto.randomUUID() + crypto.randomUUID()
+
+/**
+ * Make `secret` the key of every config built from now on while SESSION_SECRET is unset or blank. main.ts
+ * calls this once at boot with the kept key (session_secret.ts), before it builds the configs its routes use.
+ */
+export function setFallbackSessionSecret(secret: string): void {
+  fallbackSessionSecret = secret
+}
 
 export function configFromEnv(env: (k: string) => string | undefined = (k) => process.env[k]): PortalAuthConfig {
   const issuerUrl = (env('OIDC_ISSUER_URL') ?? '').replace(/\/+$/, '')
@@ -98,7 +109,7 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
     jwksUri: env('PORTAL_OIDC_JWKS_URI') ?? '',
     audience: (env('PORTAL_OIDC_AUDIENCE') ?? clientId)
       .split(',').map((s) => s.trim()).filter(Boolean),
-    sessionSecret: env('SESSION_SECRET') ?? PROCESS_SESSION_SECRET,
+    sessionSecret: configuredSessionSecret(env('SESSION_SECRET')) ?? fallbackSessionSecret,
     sessionTtlSec: 7 * 24 * 60 * 60,
   }
 }

@@ -17,8 +17,9 @@
  * then VITE_HOSTNAME, then the Tailscale CLI's own DNS name.
  *
  * Every check goes through the same path a phone takes: Tailscale host, the Vite
- * HTTPS origin, and the Vite proxy into the API server. The CORS answer Vite gives the two phone
- * shells' origins, and the built mobile bundle, are checked too.
+ * HTTPS origin, and the Vite proxy into the API server. The CORS answer the two phone shells'
+ * origins get there (the API server's: Vite answers none of its own), and the built mobile bundle,
+ * are checked too.
  *
  * So is the HTTPS certificate Vite serves (scripts/lib/tailscale-cert.mjs). On the box it is read from
  * the files vite.config.ts reads, through the same choice. From another machine, which the Tailscale CLI
