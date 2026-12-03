@@ -10,8 +10,8 @@ colmap` failing does **not** mean COLMAP is missing.
 
 On the current dev box `which colmap` returns nothing and COLMAP 3.13.0 is
 installed and working. The supported install is a micromamba env, and a
-micromamba env is not on `PATH` unless you activate it. `resolveColmapBin()`
-(`server/colmap/colmap_poses.ts:107`) already knows this — it falls back to
+micromamba env is not on `PATH` unless you activate it. `resolveColmapBin()` in
+`server/colmap/colmap_poses.ts` already knows this — it falls back to
 `~/.local/micromamba/envs/colmap/bin/colmap` — so the pipeline runs fine while
 every by-hand check reports "not installed".
 
@@ -95,14 +95,14 @@ A solve over several sessions (`runColmapJointPoses`, see
 wanted. All of those are in this build's `-h` output, and the `COLMAP_E2E=1` toy test runs them
 against 3.13.0 (checked 2026-11-17: exit 0, three sessions on three cameras).
 
-The 3.12 option-namespace move (`max_image_size` stayed under `SiftExtraction`
+The 3.13 option-namespace move (`max_image_size` stayed under `SiftExtraction`
 while `type`/`use_gpu` moved to `FeatureExtraction`) is the one that bites, and
-it is already handled — `colmap_poses.ts:247` records what the wrong spelling
-looked like.
+it is already handled — the comment in `featureExtractorArgs`
+(`server/colmap/colmap_poses.ts`) records what the wrong spelling looked like.
 
 ## GPU is off on purpose, and it is not the bottleneck
 
-`USE_GPU = '0'` is hardcoded (`colmap_poses.ts:81`) because GPU feature
+`USE_GPU = '0'` is hardcoded in `colmap_poses.ts` because GPU feature
 extraction needs a display on most hosts. On *this* box that is pessimistic —
 `--FeatureExtraction.use_gpu 1` runs headless against the RTX 4080 and exits 0
 — but nothing here is slow enough to be worth trading portability for: a

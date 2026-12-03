@@ -58,7 +58,7 @@ test('feature_extractor asks for max_image_size under SiftExtraction, not Featur
   const { calls } = await captureArgs()
   const args = calls[0]
   assertEquals(args[0], 'feature_extractor')
-  // The generic options DID move to FeatureExtraction.* in COLMAP 3.12 …
+  // The generic options DID move to FeatureExtraction.* in COLMAP 3.13 (featureExtractorArgs) …
   assert(args.includes('--FeatureExtraction.type'), 'type stays on the new prefix')
   assert(args.includes('--FeatureExtraction.use_gpu'), 'use_gpu stays on the new prefix')
   // … but the SIFT-specific ones did not, and COLMAP aborts on the wrong one.
