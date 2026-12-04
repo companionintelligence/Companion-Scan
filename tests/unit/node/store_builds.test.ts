@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,9 @@ import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '.
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
+const script = (name: string) => join(ROOT, 'scripts/native', name)
+const plist = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${body}</dict></plist>\n`
+const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS and its own tools' }
 
 // ── The Quest release APK ─────────────────────────────────────────────────────────────────────
 
@@ -200,6 +203,102 @@ test('a Developer ID certificate that Apple\'s G2 authority did not issue is war
   }
 })
 
+// ── The macOS signing script ──────────────────────────────────────────────────────────────────
+
+/** A little app bundle in `dir`: its main executable, a second program beside it as the splat solver is, and a resource. */
+function dummyApp(dir: string): string {
+  const app = join(dir, 'Dummy.app')
+  mkdirSync(join(app, 'Contents/MacOS'), { recursive: true })
+  mkdirSync(join(app, 'Contents/Resources'), { recursive: true })
+  writeFileSync(join(app, 'Contents/Info.plist'), plist('<key>CFBundleExecutable</key><string>Dummy</string>'
+    + '<key>CFBundleIdentifier</key><string>test.dummy.scan</string><key>CFBundlePackageType</key><string>APPL</string>'))
+  copyFileSync('/usr/bin/true', join(app, 'Contents/MacOS/Dummy'))
+  copyFileSync('/usr/bin/false', join(app, 'Contents/MacOS/scan-splat-solve'))
+  writeFileSync(join(app, 'Contents/Resources/notes.txt'), 'not a program\n')
+  return app
+}
+
+// By path: macOS's own bash, 3.2, is what the runner runs the script with, and a newer one first on the PATH
+// (Homebrew's) reads what it cannot.
+const signWithSystemBash = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
+  spawnSync('/bin/bash', [script('sign-macos-app.sh'), ...args], { encoding: 'utf8', env })
+
+test('the macOS signing script runs under /bin/bash: every program in the app is signed, then the app and its disk image', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sign-macos-'))
+  try {
+    const app = dummyApp(dir)
+    const dmg = join(dir, 'out/Dummy.dmg')
+    const result = signWithSystemBash(['--app', app, '--dmg', dmg, '--identity', '-'])
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.deepEqual(result.stdout.split('\n').filter((line) => line.startsWith('signing ')),
+      ['signing Contents/MacOS/scan-splat-solve', 'signing Dummy.app'], 'the program beside the main one, and then the app')
+    assert.match(result.stdout, /\nsigned, not notarized: /)
+    assert.ok(existsSync(dmg))
+    for (const signed of [app, join(app, 'Contents/MacOS/scan-splat-solve')]) {
+      assert.match(spawnSync('codesign', ['-dv', signed], { encoding: 'utf8' }).stderr, /flags=0x[0-9a-f]+\(adhoc,runtime\)/, `${signed}: hardened runtime`)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the notarizing path stops unless Apple accepts, and staples the app before it goes into the image', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'notarize-macos-'))
+  try {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    // Stand-ins for the tools that need a certificate or Apple. Each notes in $STUB_LOG its first and last arguments,
+    // a path by its name (xcrun: the tool, its verb and what that is given).
+    const noted = (name: string) => `for last; do :; done; echo "${name} \${1##*/} \${last##*/}" >> "$STUB_LOG"`
+    const stubs: Record<string, string> = {
+      codesign: noted('codesign'),
+      spctl: `${noted('spctl')}; echo "source=Notarized Developer ID" >&2`,
+      hdiutil: `${noted('hdiutil')}; : > "$last"`,
+      ditto: `${noted('ditto')}; if [ "$1" = -c ]; then : > "$last"; else cp -R "$1" "$2"; fi`,
+      xcrun: 'echo "xcrun $1 $2 ${3##*/}" >> "$STUB_LOG"\n'
+        + '[ "$1 $2" != "notarytool submit" ] || echo "{\\"id\\":\\"1234\\",\\"status\\":\\"$STUB_STATUS\\"}"',
+    }
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
+      chmodSync(join(bin, name), 0o755)
+    }
+    const run = (status: string) => {
+      const work = join(dir, status)
+      mkdirSync(work)
+      const log = join(work, 'tools.log')
+      const result = signWithSystemBash(
+        ['--app', dummyApp(work), '--dmg', join(work, 'Dummy.dmg'), '--identity', 'Developer ID Application: Test (ABCDE12345)', '--notarize'],
+        { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_LOG: log, STUB_STATUS: status, APPLE_ID: 'someone', APPLE_PASSWORD: 'x', APPLE_TEAM_ID: 'ABCDE12345' })
+      return { result, calls: readFileSync(log, 'utf8').trim().split('\n') }
+    }
+    const accepted = run('Accepted')
+    assert.equal(accepted.result.status, 0, accepted.result.stdout + accepted.result.stderr)
+    assert.deepEqual(accepted.calls, [
+      'codesign --force scan-splat-solve',
+      'codesign --force Dummy.app',
+      'codesign --verify Dummy.app',
+      'ditto -c app.zip',
+      'xcrun notarytool submit app.zip',
+      'xcrun stapler staple Dummy.app',
+      'ditto Dummy.app Dummy.app',
+      'hdiutil create Dummy.dmg',
+      'codesign --force Dummy.dmg',
+      'codesign --verify Dummy.dmg',
+      'xcrun notarytool submit Dummy.dmg',
+      'xcrun stapler staple Dummy.dmg',
+      'xcrun stapler validate Dummy.dmg',
+      'spctl --assess Dummy.dmg',
+    ])
+    assert.match(accepted.result.stdout, /\nsigned, notarized and stapled: /)
+    const refused = run('Invalid')
+    assert.equal(refused.result.status, 1)
+    assert.match(refused.result.stderr, /Apple did not accept app\.zip for notarization \(status: Invalid\)/)
+    assert.equal(refused.calls.at(-1), 'xcrun notarytool log 1234', 'Apple\'s log of the refusal is asked for, and nothing goes on')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // ── The store release workflows ───────────────────────────────────────────────────────────────
 
 /** The release workflows that build for a store. Each is started by hand and signs, or uploads, only when asked. */
@@ -287,10 +386,6 @@ test('the iOS export options template holds no account value', () => {
   assert.match(template, /<key>com\.companionintelligence\.scan<\/key>\s*<string>PROFILE_UUID<\/string>/)
   assert.match(template, /<key>manageAppVersionAndBuildNumber<\/key>\s*<false\/>/, 'the build number is the project\'s')
 })
-
-const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS: PlistBuddy and plutil' }
-const script = (name: string) => join(ROOT, 'scripts/native', name)
-const plist = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${body}</dict></plist>\n`
 
 test('the iOS export options are filled from the team and the profile', macOnly, () => {
   const dir = mkdtempSync(join(tmpdir(), 'export-options-'))

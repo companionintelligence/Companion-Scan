@@ -41,9 +41,11 @@ if [ -n "$keychain" ]; then sign+=(--keychain "$keychain"); fi
 
 main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 # The Mach-O files inside the app, but for its main executable, deepest first.
+# macOS runs this with its own /bin/bash, 3.2, which reads a case pattern's lone ) inside $( ) as the end of the
+# substitution: the pattern is written with its opening parenthesis too.
 nested="$(find "$app/Contents" -type f -print | while IFS= read -r file; do
   [ "$file" = "$app/Contents/MacOS/$main" ] && continue
-  case "$(file -b "$file")" in Mach-O*) printf '%s\n' "$file" ;; esac
+  case "$(file -b "$file")" in (Mach-O*) printf '%s\n' "$file" ;; esac
 done | awk -F/ '{ print NF "\t" $0 }' | sort -rn | cut -f2-)"
 while IFS= read -r file; do
   [ -n "$file" ] || continue
