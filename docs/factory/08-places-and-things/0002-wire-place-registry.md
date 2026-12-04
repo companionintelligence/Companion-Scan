@@ -242,7 +242,8 @@ the live `world` object and must not call `loadWorld`/`updateWorld` for its own 
   owner, 2026-08-19.)
 - Q: Can a scan be auto-assigned to a place from its GPS fix? — A: **No. Geo suggests, the
   user confirms — and this ticket does neither.** Empirical justification: on a *stationary*
-  Galaxy Tab S8 Ultra the geo chip reported two different street addresses — "100 Example Drive" and "200/210 Sample Street", Exampleville CA — with accuracy swinging
+  Galaxy Tab S8 Ultra the geo chip reported two different street addresses — "100 Example
+  Drive" and "200/210 Sample Street" — with accuracy swinging
   from ±5 m to ±33 m and coordinates varying by ~65 m in one sitting. Coordinate clustering
   **will** misgroup indoor scans, and it will do so silently and confidently. Assignment is
   explicit, always. (Decided by owner, 2026-08-19.)

@@ -225,7 +225,7 @@ Read these, in this order, before touching anything:
 - Q: Should place assignment be automatic from GPS? — A: **No. Geo suggests, the user
   confirms.** Empirical justification: on a *stationary* Galaxy Tab S8 Ultra the geo chip
   reported two different street addresses — "100 Example Drive" and
-  "200/210 Sample Street", Exampleville CA — with accuracy swinging from ±5 m to ±33 m
+  "200/210 Sample Street" — with accuracy swinging from ±5 m to ±33 m
   and coordinates varying by ~65 m over one sitting. Auto-clustering by coordinate **will**
   misgroup indoor scans. Relevant here because it is why `projectId` is an explicit stored
   field rather than something derived on read from `ScanManifest.geoPose`.

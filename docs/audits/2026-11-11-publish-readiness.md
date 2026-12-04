@@ -98,7 +98,7 @@ The critic found these in the maps or the code. None is in the kept list, so non
 7. **AR backend order.** Recommendation: the first store build uses WebView with 8th Wall, plus WebXR on Android Chrome, both verified on named devices. ARKit (needs macOS) and ARCore (needs the Android SDK) follow as Capacitor plugins.
 8. **Minimum OS.** iOS 16.4 is set. Android minSdk is not set. Choose it against the devices you test on (the Android test device runs Android 14).
 9. **Subsystems.** Recommendation: osmo-ble and 4d-capture stay out of the apps. The Docker image and the shells already exclude them.
-10. **Repo history.** Five real-camera PNGs in public/real-camera-artifacts show a home interior and a legible street address. They are tracked and served from the built site. Removing them from history needs a force-push (git filter-repo). Look at them first.
+10. **Device screenshots.** The screenshots under public/real-camera-artifacts were removed from the tree.
 11. **Browser specs.** No Playwright spec ran in this audit or in wave 1. Recommendation: run them on an isolated instance (a separate port and data directory), never against the phone-test services.
 
 ## 8. Native AR: ARKit and ARCore
@@ -249,10 +249,10 @@ Generated from the audit's kept list. Status reflects wave 1, the first implemen
 | F93 | high | android, ios | Android release likely fails on undefined colour resources; version codes are fixed and signing is silent | mobile/android/app/src/main/res/values/styles.xml:7 | partly fixed in wave 1: Remaining parts are outside this package or cannot be verified here. versionCode 1 and versionName '1.0' in build.gradle, and iOS CURRENT_PROJECT_VERSION = 1, need a CI counter or build argument. Signing needs bundleRelease to fail when keystore.properties is missing. The package says not to change versionCode or signing, and build.gradle is not an owned file. The headline 'release fails on undefined colours' is not reproduced: no Android SDK here, so processReleaseResources was not run. The skeptic note calls 'high' overstated; severity was not changed by me. |
 | F105 | high | container | Container runs as root with broad Deno permissions and anonymous delete by default, and falls back to a developer's tailnet host | Dockerfile:35 | follow-up |
 | F106 | high | ios, android | Native shells have no ARKit or ARCore backend and no store-ready version numbers | mobile/README.md:43 | decision (section 7) |
-| F107 | high | web, container | Real-device screenshots with a home interior and a legible address, plus test pages, ship in the public bundle | public/real-camera-artifacts/beam-pro-1-after-tags.png:1 | decision (section 7) |
+| F107 | high | web, container | Real-device screenshots, plus test pages, ship in the public bundle | public/real-camera-artifacts/ (removed) | decision (section 7) |
 | F112 | high | server, web, ios, android | Scan API is open by default, and DELETE /scans?confirm=delete-all wipes all scans with no auth | server/main.ts:909 | decision (section 7) |
 | F113 | high | web, ios, android | Every manual export and autosave uploads the scan with GPS, altitude and street address, with no consent step | src/main.ts:977 | decision (section 7) |
-| F114 | high | web, server | Interior photos and a street-address screenshot are tracked in git and served from the built site | public/real-camera-artifacts/beam-pro-1-scan-camera.png:1 | decision (section 7) |
+| F114 | high | web, server | Device screenshots are tracked in git and served from the built site | public/real-camera-artifacts/ (removed) | decision (section 7) |
 | F115 | high | web, docker, server | Scan and world data is open by default: no auth gate on data routes, unauthenticated delete-all, uncapped uploads | server/main.ts:383 | decision (section 7) |
 | F116 | high | web, ios, android | Precise location and street address leave the device with no in-app disclosure; location is requested at boot | src/geo/geo-tracker.ts:92 | decision (section 7) |
 | F119 | high | osmo-ble backend, osmo-ble web (backend mode), osmo-ble web (direct Web Bluetooth) | Disconnect and unpair drop the BLE link without stopping a latched gimbal | subsystems/osmo-ble/server/backend.mjs:989 | fixed in wave 1 (F) |

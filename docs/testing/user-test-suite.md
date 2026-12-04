@@ -54,8 +54,9 @@ colour-blob scene.
    show the real room and the generated tags/object count must be visible. If the
    post-tag screenshot is solid or contains no generated result, report the run as
    failed even if the server returned HTTP 200.
-10. Copy both screenshots into `public/real-camera-artifacts/` using stable device
-    names, and report their raw Tailscale URLs plus the device location.
+10. Keep both screenshots local: copy them into `test-data/real-camera/` (git-ignored)
+    under stable device names. They show a real room and the address bar, so never
+    commit them.
 
 ### Failure diagnosis to record
 

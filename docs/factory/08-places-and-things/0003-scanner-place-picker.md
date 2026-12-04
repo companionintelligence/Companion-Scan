@@ -17,7 +17,7 @@ recorded at capture time instead of reconstructed later from coordinates. Geoloc
 
 ## Why "suggest, not assign" is not a style preference
 
-Measured on a **stationary** Galaxy Tab S8 Ultra, indoors, Exampleville CA. The geo chip
+Measured on a **stationary** Galaxy Tab S8 Ultra, indoors. The geo chip
 (`#geo-chip`, index.html:1570; painted by `updateGeoIndicator()`, src/main.ts:1333-1347)
 reported, without the device moving:
 

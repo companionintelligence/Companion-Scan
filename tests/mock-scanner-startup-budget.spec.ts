@@ -235,7 +235,7 @@ test.describe('scanner startup budget', () => {
       const chip = document.getElementById('geo-chip')
       const address = document.getElementById('geo-address')
       if (!chip || !address) return
-      address.textContent = '100 Example Drive, Exampleville, California 00000'
+      address.textContent = '12345 Old Sample Road, Example City, California 00000'
       chip.style.display = 'flex'
     })
 
