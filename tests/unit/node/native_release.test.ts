@@ -187,17 +187,30 @@ test('the desktop builds: Windows NSIS and MSI, a universal ad-hoc signed macOS 
     assert.match(wf, /os: ubuntu-22\.04\n.*\n {12}tauri-args: --bundles deb,rpm/, `${file}: Linux`)
     assert.match(wf, /libwebkit2gtk-4\.1-dev/, `${file}: WebKitGTK 4.1`)
     assert.doesNotMatch(wf, /appimage/i, `${file}: no AppImage`)
-    for (const m of wf.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${file}: ${m[1]}`)
+    assertPinnedActions(file, wf)
   }
   const tauri = JSON.parse(read('desktop/src-tauri/tauri.conf.json'))
   assert.equal(tauri.bundle.macOS.signingIdentity, '-', 'ad-hoc signed, so Apple silicon offers Open Anyway')
   assert.deepEqual(tauri.bundle.targets, ['nsis', 'msi', 'app', 'dmg', 'deb', 'rpm'])
 })
 
-test('the mobile build workflow pins its actions, uses no third-party action, and bakes no server in', () => {
+/**
+ * Every action is GitHub's own, pinned to a commit, but for Azure's two in the desktop build's Windows sign job, pinned
+ * the same way: Azure Artifact Signing, which Companion-Hub signs with, has no action of GitHub's. That job checks
+ * nothing out.
+ */
+function assertPinnedActions(file: string, wf: string) {
+  for (const [id, job] of Object.entries(workflowJobs(wf))) {
+    const azure = file === '.github/workflows/desktop-build.yml' && id === 'sign-windows'
+    const allowed = azure ? /^(actions\/[\w-]+|azure\/(login|artifact-signing-action))@[0-9a-f]{40}$/ : /^actions\/[\w-]+@[0-9a-f]{40}$/
+    for (const m of job.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, allowed, `${file}, ${id}: ${m[1]}`)
+  }
+}
+
+test('the build workflows pin their actions, use no third-party action outside the Windows sign job, and bake no server in', () => {
   for (const file of ['.github/workflows/mobile-build.yml', '.github/workflows/desktop-build.yml', '.github/workflows/quest-build.yml', '.github/workflows/subsystem-tests.yml']) {
-    const wf = read(file)
-    for (const m of wf.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${file}: ${m[1]}`)
+    const wf = read(file).replace(/\r\n/g, '\n')
+    assertPinnedActions(file, wf)
     assert.doesNotMatch(wf, /^\s*VITE_API_BASE\s*:/m, `${file}: no server address built in`)
     assert.doesNotMatch(wf, /android-actions\/setup-android|dtolnay\/rust-toolchain/, `${file}: no third-party action`)
   }
@@ -234,6 +247,41 @@ test('every native and subsystem test suite has a workflow job, and every such w
     const checkouts = [...wf.matchAll(/- uses: actions\/checkout@[^\n]*\n {8}with:\n {10}persist-credentials: false\n/g)]
     assert.equal(checkouts.length, (wf.match(/- uses: actions\/checkout@/g) ?? []).length, `${file}: no checkout keeps its token`)
   }
+})
+
+test('the desktop build signs only when asked, on main, in jobs that build nothing', () => {
+  const wf = read('.github/workflows/desktop-build.yml').replace(/\r\n/g, '\n')
+  assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}sign:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/m, 'signing is off unless asked for')
+  assert.match(wf, /^permissions:\n {2}contents: read\n/m, 'every job reads by default')
+  const jobs = workflowJobs(wf)
+  assert.deepEqual(Object.keys(jobs), ['build', 'sign-macos', 'sign-windows'])
+  assert.doesNotMatch(jobs.build ?? '', /secrets\./, 'the build sees no secret')
+  assert.match(jobs.build ?? '', /\n {8}if: inputs\.sign && github\.ref != 'refs\/heads\/main'\n[\s\S]*?exit 1\n/, 'signing off main stops the build')
+  for (const id of ['sign-macos', 'sign-windows']) {
+    const job = jobs[id] ?? ''
+    assert.match(job, /^ {4}if: inputs\.sign && github\.ref == 'refs\/heads\/main'\n/m, `${id}: only with sign, on main`)
+    assert.match(job, /^ {4}environment: desktop-signing\n/m, `${id}: behind the environment`)
+    assert.doesNotMatch(job, /\bnpm (ci|install|run)\b|\bcargo\b|\btauri\b/, `${id}: builds nothing`)
+    // Once the secrets are looked for, nothing runs unless they are there.
+    const steps = job.split(/^ {6}- /m).slice(1)
+    const asked = steps.findIndex((step) => step.includes('\n        id: secrets\n'))
+    assert.ok(asked >= 0, `${id}: it looks for its secrets`)
+    for (const step of steps.slice(asked + 1)) {
+      assert.match(step, /\n {8}if: (always\(\) && )?steps\.secrets\.outputs\.sign == 'true'\n/, `${id}: ${step.split('\n')[0]}`)
+    }
+  }
+  const windows = jobs['sign-windows'] ?? ''
+  assert.match(windows, /^ {4}permissions:\n {6}id-token: write\n {4}\S/m, 'the Windows job may sign in to Azure, and nothing more')
+  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 1, 'no other write permission')
+  assert.doesNotMatch(windows, /actions\/checkout/, 'and runs no repository code beside that sign-in')
+  const mac = jobs['sign-macos'] ?? ''
+  assert.match(mac, /bash scripts\/native\/developer-id-issuer\.sh "\$RUNNER_TEMP\/developer-id\.pem"\n/, 'says who issued the certificate')
+  assert.match(mac, /if \[ "\$NOTARIZE" = true \]; then\n +args\+=\(--notarize\)\n/, 'notarizes only with the notary credentials')
+  assert.match(mac, /if: always\(\) && steps\.secrets\.outputs\.sign == 'true'\n {8}run: security delete-keychain /, 'the keychain goes whatever happens')
+  const script = read('scripts/native/sign-macos-app.sh')
+  assert.match(script, /xcrun notarytool submit /)
+  assert.match(script, /xcrun stapler staple "\$dmg"/)
+  assert.doesNotMatch(script, /altool/)
 })
 
 /** A workflow step, from its `- name:` line up to the next step, the comment above the next step, or the next job. */

@@ -184,18 +184,42 @@ must be in Applications, or opened once, before the system knows its scheme.
 - **Desktop Build** (`.github/workflows/desktop-build.yml`, run by hand) builds Windows
   NSIS and MSI installers on `windows-latest`, a universal (`universal-apple-darwin`)
   app and dmg on `macos-latest`, and deb and rpm packages on `ubuntu-22.04`, and keeps
-  them as artifacts for 14 days. No AppImage.
+  them as artifacts for 14 days, each named for how it is signed. No AppImage. With its
+  `sign` input on (main only) it also signs them: see [Signing](#signing).
 - **Native Release** (`.github/workflows/native-release.yml`, run by hand with a tag)
   builds the same installers with the Android APK and, with its `publish` input on,
   publishes them as a GitHub pre-release; see [Releases](../docs/targets/README.md#releases)
-  in the device-target docs.
-- The installers are unsigned. The macOS app is ad-hoc signed (`signingIdentity "-"`),
-  so on Apple silicon macOS offers **Open** from the right-click menu, or **Open Anyway**
-  in Privacy & Security, instead of calling the download damaged. Windows SmartScreen
-  warns on first run.
+  in the device-target docs. It signs no installer.
+- Without signing, the installers are unsigned. The macOS app is ad-hoc signed
+  (`signingIdentity "-"`), so on Apple silicon macOS offers **Open** from the right-click
+  menu, or **Open Anyway** in Privacy & Security, instead of calling the download damaged.
+  Windows SmartScreen warns on first run.
 - The app's version is 0.2.2, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
   (and `Cargo.lock`) and `package.json`, in step with the Android and iOS apps.
   `node scripts/native/check-versions.mjs` checks all of them.
+
+### Signing
+
+**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in two jobs
+that build nothing themselves. Create that environment first, with a required reviewer and `main`
+as its only deployment branch: GitHub creates a missing one on first use, with no protection.
+A platform whose secrets are missing stays unsigned, and its job says which are missing.
+
+- **macOS**: `APPLE_CERTIFICATE` (base64 of a "Developer ID Application" `.p12`) and
+  `APPLE_CERTIFICATE_PASSWORD` sign the app, its splat solver included, with the hardened
+  runtime, and the disk image. `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and
+  `APPLE_TEAM_ID` also notarize and staple both, with `notarytool`
+  (`scripts/native/sign-macos-app.sh`). `APPLE_SIGNING_IDENTITY` picks one identity from a
+  `.p12` that holds several. The job prints who issued the certificate and warns unless it is
+  Apple's Developer ID G2 authority: certificates from the old authority stop signing on
+  2027-02-01. No signed or notarized build has been made yet; the script has run ad hoc only.
+- **Windows**: Azure Artifact Signing over GitHub OIDC, as Companion-Hub signs:
+  `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
+  `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE`. The Entra app needs a federated
+  credential for this repository's `desktop-signing` environment, and the signer role on the
+  certificate profile. The setup `.exe` and the `.msi` are signed; the program inside them is
+  not.
+- **Linux**: the deb and rpm are not signed.
 
 ## Gates
 
@@ -207,5 +231,6 @@ must be in Applications, or opened once, before the system knows its scheme.
   web, headset and phone paths.
 - The bundle does not include `public/xr.js` or the rest of the engine, so the engine's
   licence conditions do not apply to it.
-- Code signing on Windows, notarization on macOS, product artwork and privacy
-  declarations come before any store submission, which is the owner's to do.
+- Signing on Windows and notarization on macOS (which need the owner's certificates,
+  above), product artwork and privacy declarations come before any store submission, which
+  is the owner's to do.

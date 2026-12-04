@@ -6,6 +6,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import { MAX_APK_BYTES, parseXmltree, questApkProblems } from '../../../scripts/native/check-quest-apk.mjs'
 import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
@@ -167,4 +172,27 @@ test('a package known to ship libraries fails when none is found, and a broken l
   assert.deepEqual(pageSizeProblems(nativeLibraries(empty)), [])
   assert.match(pageSizeProblems(nativeLibraries(empty), { expectLibraries: true }).join(), /holds no 64-bit native library/)
   assert.match(pageSizeProblems(nativeLibraries(zipOf({ 'lib/arm64-v8a/libx.so': Buffer.from('junk') }))).join(), /libx\.so: not an ELF file/)
+})
+
+// ── The macOS signing certificate ─────────────────────────────────────────────────────────────
+
+const ISSUER_SCRIPT = join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'scripts/native/developer-id-issuer.sh')
+
+test('a Developer ID certificate that Apple\'s G2 authority did not issue is warned about', { skip: process.platform === 'win32' && 'needs bash and openssl' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'developer-id-'))
+  try {
+    /** What the script says of a self-signed certificate, whose issuer is then its own subject. */
+    const said = (name: string, subject: string) => {
+      const pem = join(dir, `${name}.pem`)
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', subject, '-keyout', join(dir, `${name}.key`), '-out', pem], { stdio: 'ignore' })
+      return execFileSync('bash', [ISSUER_SCRIPT, pem], { encoding: 'utf8' })
+    }
+    const g2 = said('g2', '/C=US/O=Apple Inc./OU=G2/CN=Developer ID Certification Authority')
+    assert.match(g2, /issued by: CN=Developer ID Certification Authority,OU=G2,/)
+    assert.doesNotMatch(g2, /::warning::/)
+    const old = said('old', '/C=US/O=Apple Inc./OU=Apple Certification Authority/CN=Developer ID Certification Authority')
+    assert.match(old, /::warning::This certificate is not from Apple's Developer ID G2 authority[^\n]*2027-02-01/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
