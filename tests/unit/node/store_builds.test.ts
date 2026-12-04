@@ -1,12 +1,14 @@
 /**
  * The checks and scripts the store-bound builds run (the release workflows under .github/workflows/): what a Quest
- * release APK must say before it goes to Meta.
+ * release APK must say before it goes to Meta, and whether native libraries load on 16 KB memory pages.
  *
  * Run: npm run test:store-builds
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { crc32 } from 'node:zlib'
 import { MAX_APK_BYTES, parseXmltree, questApkProblems } from '../../../scripts/native/check-quest-apk.mjs'
+import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
 
 // ── The Quest release APK ─────────────────────────────────────────────────────────────────────
 
@@ -78,4 +80,91 @@ test('each thing Meta asks of a Quest release APK is checked', () => {
     assert.match(problems[0]!, expected, what)
   }
   assert.match(questApkProblems({ badging: BADGING, xmltree: XMLTREE, size: MAX_APK_BYTES }).join(), /under 1 GB/)
+})
+
+// ── 16 KB memory pages (Google Play) ──────────────────────────────────────────────────────────
+
+/** A little 64-bit little-endian ELF file with the segments given, each a [p_type, p_align] pair. */
+function elf64(segments: Array<[number, number]>): Buffer {
+  const file = Buffer.alloc(64 + segments.length * 56)
+  file.writeUInt32BE(0x7f454c46, 0)
+  file[4] = 2
+  file[5] = 1
+  file.writeBigUInt64LE(64n, 0x20)
+  file.writeUInt16LE(56, 0x36)
+  file.writeUInt16LE(segments.length, 0x38)
+  segments.forEach(([type, align], i) => {
+    file.writeUInt32LE(type, 64 + i * 56)
+    file.writeBigUInt64LE(BigInt(align), 64 + i * 56 + 48)
+  })
+  return file
+}
+
+/** A ZIP archive of stored (uncompressed) files. */
+function zipOf(files: Record<string, Buffer>): Buffer {
+  const locals: Buffer[] = []
+  const entries: Buffer[] = []
+  let offset = 0
+  for (const [name, data] of Object.entries(files)) {
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt32LE(crc32(data) >>> 0, 14)
+    local.writeUInt32LE(data.length, 18)
+    local.writeUInt32LE(data.length, 22)
+    local.writeUInt16LE(Buffer.byteLength(name), 26)
+    const entry = Buffer.alloc(46)
+    entry.writeUInt32LE(0x02014b50, 0)
+    entry.writeUInt32LE(crc32(data) >>> 0, 16)
+    entry.writeUInt32LE(data.length, 20)
+    entry.writeUInt32LE(data.length, 24)
+    entry.writeUInt16LE(Buffer.byteLength(name), 28)
+    entry.writeUInt32LE(offset, 42)
+    locals.push(local, Buffer.from(name), data)
+    entries.push(entry, Buffer.from(name))
+    offset += 30 + Buffer.byteLength(name) + data.length
+  }
+  const directory = Buffer.concat(entries)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(Object.keys(files).length, 8)
+  end.writeUInt16LE(Object.keys(files).length, 10)
+  end.writeUInt32LE(directory.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, directory, end])
+}
+
+const PT_LOAD = 1
+const PT_NOTE = 4
+
+test('an ELF library\'s alignment is that of its least aligned loadable segment', () => {
+  assert.equal(elfLoadAlignment(elf64([[PT_LOAD, 0x4000], [PT_NOTE, 4], [PT_LOAD, 0x10000]])), 0x4000)
+  assert.equal(elfLoadAlignment(elf64([[PT_LOAD, 0x4000], [PT_LOAD, 0x1000]])), 0x1000)
+  assert.throws(() => elfLoadAlignment(elf64([[PT_NOTE, 4]])), /no loadable segment/)
+  assert.throws(() => elfLoadAlignment(Buffer.from('not a library, and longer than the sixty-four bytes of an ELF header')), /not an ELF file/)
+  const elf32 = elf64([[PT_LOAD, 0x4000]])
+  elf32[4] = 1
+  assert.throws(() => elfLoadAlignment(elf32), /not a 64-bit ELF file/)
+})
+
+test('every 64-bit library of an APK or a bundle must be aligned for 16 KB pages; 32-bit ones need not', () => {
+  const apk = zipOf({
+    'AndroidManifest.xml': Buffer.from('x'),
+    'lib/arm64-v8a/libgood.so': elf64([[PT_LOAD, 0x4000]]),
+    'lib/armeabi-v7a/libold.so': Buffer.from('32-bit, not read'),
+    'lib/x86_64/libbad.so': elf64([[PT_LOAD, 0x1000]]),
+  })
+  assert.deepEqual(zipNames(apk), ['AndroidManifest.xml', 'lib/arm64-v8a/libgood.so', 'lib/armeabi-v7a/libold.so', 'lib/x86_64/libbad.so'])
+  assert.deepEqual(nativeLibraries(apk), [{ name: 'lib/arm64-v8a/libgood.so', alignment: 0x4000 }, { name: 'lib/x86_64/libbad.so', alignment: 0x1000 }])
+  const problems = pageSizeProblems(nativeLibraries(apk))
+  assert.equal(problems.length, 1)
+  assert.match(problems[0]!, /lib\/x86_64\/libbad\.so: a loadable segment is aligned to 0x1000/)
+  const bundle = zipOf({ 'base/lib/arm64-v8a/libarcore.so': elf64([[PT_LOAD, 0x4000]]) })
+  assert.deepEqual(pageSizeProblems(nativeLibraries(bundle), { expectLibraries: true }), [])
+})
+
+test('a package known to ship libraries fails when none is found, and a broken library fails', () => {
+  const empty = zipOf({ 'classes.dex': Buffer.from('x') })
+  assert.deepEqual(pageSizeProblems(nativeLibraries(empty)), [])
+  assert.match(pageSizeProblems(nativeLibraries(empty), { expectLibraries: true }).join(), /holds no 64-bit native library/)
+  assert.match(pageSizeProblems(nativeLibraries(zipOf({ 'lib/arm64-v8a/libx.so': Buffer.from('junk') }))).join(), /libx\.so: not an ELF file/)
 })
