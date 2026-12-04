@@ -104,8 +104,8 @@ Server CI since wave 18) passed again; the server workflow had failed at `8deb26
 
 The desktop app and the Android app are built from this repository and published only as GitHub
 pre-releases, by [`.github/workflows/native-release.yml`](../../.github/workflows/native-release.yml).
-They are not in any app store. Signed and store builds are separate, and made only on request: see
-[Store builds](#store-builds). iOS is not built for release.
+They are not in any app store. Signed and store builds, the iOS app's among them, are separate and
+made only on request: see [Store builds](#store-builds). iOS has no GitHub pre-release.
 
 Each app carries `THIRD-PARTY-NOTICES.txt` (generated from the lockfiles for exactly what that
 bundle contains) and `LICENSE.txt`, and shows both under Legal notices. No server address, API
@@ -164,6 +164,7 @@ reviewer and `main` as its only deployment branch before adding secrets.
 |---|---|---|
 | [Desktop Build](../../.github/workflows/desktop-build.yml) | The desktop installers | `sign`, environment `desktop-signing`: Developer ID with notarization on macOS, Azure Artifact Signing on Windows ([desktop/README.md](../../desktop/README.md#signing)) |
 | [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a draft, with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
+| [iOS Release](../../.github/workflows/ios-release.yml) | The iOS app: an unsigned archive; signed, an App Store Connect `.ipa` | `sign`, environment `ios-signing`: `APPLE_TEAM_ID`, `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`. `upload`: App Store Connect (TestFlight) with `APPSTORE_ISSUER_ID`, `APPSTORE_KEY_ID`, `APPSTORE_PRIVATE_KEY`; nothing is submitted for review. `runner` `xcode-27` builds with the iOS 27 SDK, required from April 2027 |
 
 The Android release builds fail unless the app is at its current version, targets API 36, is not
 debuggable, and loads on 16 KB memory pages, which Google Play requires of updates from

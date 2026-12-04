@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  How xcodebuild exports the iOS app for App Store Connect. No account value is written here:
+  scripts/native/ios-export-options.sh fills TEAM_ID and PROFILE_UUID from the ios-signing environment's secrets, and sets
+  destination to upload for the upload (.github/workflows/ios-release.yml).
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>export</string>
+	<key>teamID</key>
+	<string>TEAM_ID</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>com.companionintelligence.scan</key>
+		<string>PROFILE_UUID</string>
+	</dict>
+	<key>uploadSymbols</key>
+	<true/>
+	<!-- The build number is the project's, in step with the Android versionCode (scripts/native/check-versions.mjs). -->
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>

@@ -6,8 +6,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -203,7 +203,7 @@ test('a Developer ID certificate that Apple\'s G2 authority did not issue is war
 // ── The store release workflows ───────────────────────────────────────────────────────────────
 
 /** The release workflows that build for a store. Each is started by hand and signs, or uploads, only when asked. */
-const STORE_RELEASES = ['android-release.yml']
+const STORE_RELEASES = ['android-release.yml', 'ios-release.yml']
 
 const workflow = (file: string) => readFileSync(join(ROOT, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n')
 
@@ -262,5 +262,123 @@ test('the Android release checks what Google Play asks, and uploads only a draft
   assert.match(upload, /^ {4}environment: android-signing\n/m)
   assert.match(upload, /--track internal --release_status draft /)
   assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (completed|inProgress)/, 'never production, never released')
+})
+
+test('the iOS release archives unsigned, signs with a profile that fits, and uploads only on request, without altool', () => {
+  const wf = workflow('ios-release.yml')
+  const jobs = jobsOf(wf)
+  assert.match(wf, /\n {6}runner:\n[\s\S]*?default: macos-26\n[\s\S]*?options:\n {10}- macos-26\n {10}- xcode-27\n/, 'Xcode is selectable')
+  assert.match(jobs.build ?? '', /CODE_SIGNING_ALLOWED=NO archive\n/, 'the build job archives unsigned')
+  assert.equal(wf.match(/-onlyUsePackageVersionsFromResolvedFile/g)?.length, 2, 'both archives build the resolved packages')
+  const sign = jobs.sign ?? ''
+  assert.match(sign, /^ {4}environment: ios-signing\n/m)
+  assert.match(sign, /check-ios-profile\.sh "\$RUNNER_TEMP\/profile\.plist" "\$APPLE_TEAM_ID" com\.companionintelligence\.scan "\$certificate"\n/)
+  assert.match(sign, /check-ios-archive\.sh" "\$RUNNER_TEMP\/Scan-signed\.xcarchive" "\$VERSION" "\$BUILD" --signed\n/)
+  assert.match(sign, /elif \[ "\$UPLOAD" != true \]; then\n/, 'upload takes the upload input')
+  assert.match(sign, /\n {8}if: steps\.secrets\.outputs\.sign == 'true' && steps\.secrets\.outputs\.upload == 'true'\n[\s\S]*?--destination upload /)
+  for (const script of runScripts(wf)) assert.doesNotMatch(script, /altool/)
+})
+
+test('the iOS export options template holds no account value', () => {
+  const template = read('mobile/ios/ExportOptions.template.plist')
+  assert.match(template, /<key>method<\/key>\s*<string>app-store-connect<\/string>/)
+  assert.match(template, /<key>destination<\/key>\s*<string>export<\/string>/)
+  assert.match(template, /<key>teamID<\/key>\s*<string>TEAM_ID<\/string>/)
+  assert.match(template, /<key>com\.companionintelligence\.scan<\/key>\s*<string>PROFILE_UUID<\/string>/)
+  assert.match(template, /<key>manageAppVersionAndBuildNumber<\/key>\s*<false\/>/, 'the build number is the project\'s')
+})
+
+const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS: PlistBuddy and plutil' }
+const script = (name: string) => join(ROOT, 'scripts/native', name)
+const plist = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${body}</dict></plist>\n`
+
+test('the iOS export options are filled from the team and the profile', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'export-options-'))
+  try {
+    const out = join(dir, 'ExportOptions.plist')
+    execFileSync('bash', [script('ios-export-options.sh'), '--team', 'ABCDE12345', '--profile', '11111111-2222-3333-4444-555555555555', '--destination', 'upload', '--out', out])
+    const filled = readFileSync(out, 'utf8')
+    assert.match(filled, /<key>teamID<\/key>\s*<string>ABCDE12345<\/string>/)
+    assert.match(filled, /<key>destination<\/key>\s*<string>upload<\/string>/)
+    assert.doesNotMatch(filled, /TEAM_ID|PROFILE_UUID/)
+    const bad = spawnSync('bash', [script('ios-export-options.sh'), '--team', 'not a team', '--profile', 'x', '--out', out], { encoding: 'utf8' })
+    assert.equal(bad.status, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('only an App Store profile of the team, for the app, with its entitlement and not expired, passes', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'profile-'))
+  try {
+    const entitlements = (extra: string) => `<key>Entitlements</key><dict><key>application-identifier</key><string>ABCDE12345.com.companionintelligence.scan</string>${extra}</dict>`
+    const limit = '<key>com.apple.developer.kernel.increased-memory-limit</key><true/>'
+    const body = (expires: string, extra: string, more = '') =>
+      `<key>Name</key><string>Scan</string><key>ExpirationDate</key><date>${expires}</date><key>TeamIdentifier</key><array><string>ABCDE12345</string></array>${entitlements(extra)}${more}`
+    const check = (name: string, text: string) => {
+      const file = join(dir, `${name}.plist`)
+      writeFileSync(file, plist(text))
+      return spawnSync('bash', [script('check-ios-profile.sh'), file, 'ABCDE12345', 'com.companionintelligence.scan'], { encoding: 'utf8' })
+    }
+    const next = `${new Date().getUTCFullYear() + 1}-01-01T00:00:00Z`
+    const good = check('good', body(next, limit))
+    assert.equal(good.status, 0, good.stderr)
+    const cases: Array<[string, string, RegExp]> = [
+      ['expired', body('2020-01-01T00:00:00Z', limit), /expired/],
+      ['no-entitlement', body(next, ''), /increased-memory-limit/],
+      ['development', body(next, `${limit}<key>get-task-allow</key><true/>`), /development profile/],
+      ['ad-hoc', body(next, limit, '<key>ProvisionedDevices</key><array/>'), /not an App Store profile/],
+    ]
+    for (const [name, text, expected] of cases) {
+      const result = check(name, text)
+      assert.equal(result.status, 1, name)
+      assert.match(result.stderr, expected, name)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an iOS archive is checked for what App Store Connect asks, and warned about for April 2027', macOnly, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archive-'))
+  try {
+    const check = (name: string, changes: Record<string, string> = {}, privacy = true) => {
+      const app = join(dir, name, 'Products/Applications/App.app')
+      mkdirSync(app, { recursive: true })
+      const values: Record<string, string> = {
+        CFBundleIdentifier: '<string>com.companionintelligence.scan</string>',
+        CFBundleShortVersionString: '<string>0.2.2</string>',
+        CFBundleVersion: '<string>4</string>',
+        MinimumOSVersion: '<string>18.0</string>',
+        UILaunchStoryboardName: '<string>LaunchScreen</string>',
+        UIApplicationSceneManifest: '<dict/>',
+        ITSAppUsesNonExemptEncryption: '<false/>',
+        DTSDKName: '<string>iphoneos27.0</string>',
+        ...changes,
+      }
+      writeFileSync(join(app, 'Info.plist'), plist(Object.entries(values).map(([key, value]) => `<key>${key}</key>${value}`).join('')))
+      if (privacy) writeFileSync(join(app, 'PrivacyInfo.xcprivacy'), plist(''))
+      return spawnSync('bash', [script('check-ios-archive.sh'), join(dir, name), '0.2.2', '4'], { encoding: 'utf8' })
+    }
+    const now = check('good')
+    assert.equal(now.status, 0, now.stderr)
+    assert.doesNotMatch(now.stdout, /::warning::/)
+    const xcode26 = check('sdk26', { DTSDKName: '<string>iphoneos26.4</string>' })
+    assert.equal(xcode26.status, 0, xcode26.stderr)
+    assert.match(xcode26.stdout, /::warning::built with iphoneos26\.4\. From April 2027/)
+    const cases: Array<[string, Record<string, string>, boolean, RegExp]> = [
+      ['sdk18', { DTSDKName: '<string>iphoneos18.5</string>' }, true, /iOS 26 SDK or later/],
+      ['build', { CFBundleVersion: '<string>3</string>' }, true, /is build 3, not 4/],
+      ['encryption', { ITSAppUsesNonExemptEncryption: '<true/>' }, true, /ITSAppUsesNonExemptEncryption/],
+      ['privacy', {}, false, /PrivacyInfo/],
+    ]
+    for (const [name, changes, privacy, expected] of cases) {
+      const result = check(name, changes, privacy)
+      assert.equal(result.status, 1, name)
+      assert.match(result.stderr, expected, name)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 

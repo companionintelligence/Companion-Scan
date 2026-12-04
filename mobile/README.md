@@ -2,7 +2,7 @@
 
 Capacitor 8 iOS and Android shell around the Scan web app in the repo root.
 
-**Not yet a store build.** The Android app is published only as a GitHub pre-release: a release APK built by `.github/workflows/native-release.yml` and signed with the project's release key or a throwaway key (see *Publishing*). `.github/workflows/android-release.yml` builds the app bundle and release APKs for Google Play and headsets, and signs or uploads only on request. Nothing has been uploaded to Google Play or the App Store, and iOS is not built for release at all.
+**Not yet a store build.** The Android app is published only as a GitHub pre-release: a release APK built by `.github/workflows/native-release.yml` and signed with the project's release key or a throwaway key (see *Publishing*). `.github/workflows/android-release.yml` builds the app bundle and release APKs for Google Play and headsets, and `ios-release.yml` archives the iOS app; both sign or upload only on request. Nothing has been uploaded to Google Play or the App Store.
 
 ## Gates
 
@@ -202,7 +202,9 @@ What stays on the phone, and for how long: [PRIVACY.md](../docs/operations/PRIVA
 
 **Stores.** Nothing here uploads anything unless asked. The steps below, and the secrets above, need the owner's Apple and Google accounts.
 
-**iOS (TestFlight).** Create the App Store Connect app for `com.companionintelligence.scan` first. Then, from `mobile/ios/App`:
+**iOS (TestFlight).** `.github/workflows/ios-release.yml`, run by hand, makes an unsigned archive and checks it: the version and build number, iOS 15 or later, a launch screen, the UIScene life cycle, the export compliance key, the privacy manifest, and the iOS 26 SDK or later (it warns below iOS 27, which App Store Connect asks for from April 2027; its `runner` input has `xcode-27`). With `sign` on (main only) it archives again with the owner's distribution certificate and App Store profile from the environment `ios-signing` (`APPLE_TEAM_ID`, `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`; the profile needs the Increased Memory Limit capability) and exports the `.ipa`, with the options of `ios/ExportOptions.template.plist` filled in. With `upload` on as well it uploads the build to App Store Connect with an API key (`APPSTORE_ISSUER_ID`, `APPSTORE_KEY_ID`, `APPSTORE_PRIVATE_KEY`); TestFlight shows it, and nothing is submitted for review. The workflow has not run. `ITSAppUsesNonExemptEncryption` is false in `Info.plist`; declaring export compliance is the owner's.
+
+By hand instead, create the App Store Connect app for `com.companionintelligence.scan` first. Then, from `mobile/ios/App`:
 
 ```bash
 xcodebuild -project App.xcodeproj -scheme App -configuration Release \
