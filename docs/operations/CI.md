@@ -37,5 +37,7 @@ npm run --silent build
 **Publish container** — `docker-publish.yml`
 
 ```bash
-gh workflow run docker-publish.yml --repo companionintelligence/Companion-Scan --ref main
+gh workflow run docker-publish.yml --repo companionintelligence/Companion-Scan --ref main -f publish=true
 ```
+
+Without `-f publish=true`, the run builds and smoke-tests the image and pushes nothing.

@@ -1,14 +1,16 @@
 name: Publish container
 
 # Builds the single-container image (the Node API server + built viewer bundle), boots it,
-# gates on /health and the static UI, then pushes to GHCR.
+# and gates on /health and the static UI. With publish off, the default, that is all: nothing
+# is pushed, and the run summary says so. With publish on, a second job builds the multi-arch
+# image and pushes it to GHCR. Only that job may write packages or sign in to GHCR.
 #
-# PUBLISHING IS MANUAL. Automatic triggers are gated (see the block below), so
+# PUBLISHING IS MANUAL, and takes publish. Automatic triggers are gated (see the block below), so
 # nothing republishes :latest on its own — and the CI-Marketplace manifest pins
 # :latest. After merging anything that changes the image, dispatch this workflow
-# from main or the marketplace keeps serving the previous build.
+# from main with publish on, or the marketplace keeps serving the previous build.
 #
-# Only a dispatch from main moves :latest; every run also publishes an immutable
+# Only a publishing run from main moves :latest; every publishing run also pushes an immutable
 # :sha-<short> so a feature-branch build can be tested without touching it.
 
 # >>> ci-local:gated original triggers below, restore with `ci-local restore`
@@ -19,32 +21,45 @@ name: Publish container
 #   pull_request:
 #     branches: [main]
 #   workflow_dispatch:
+#     inputs:
+#       publish:
+#         description: Push the multi-arch image to GHCR (off builds and smoke-tests it, and pushes nothing)
+#         required: false
+#         default: false
+#         type: boolean
 # <<< ci-local:gated
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the multi-arch image to GHCR (off builds and smoke-tests it, and pushes nothing)
+        required: false
+        default: false
+        type: boolean
 
+permissions:
+  contents: read
+
+# A newer dry run cancels an older one. No run cancels a publishing run in progress.
 concurrency:
-  group: publish-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: publish-${{ github.workflow }}-${{ github.ref }}-${{ inputs.publish }}
+  cancel-in-progress: ${{ !inputs.publish }}
 
 env:
   IMAGE_NAME: ghcr.io/companionintelligence/ci-web-xr-scan
   INTERNAL_PORT: "8000"
 
 jobs:
-  publish:
-    name: Build, smoke-test, publish
+  build:
+    name: Build and smoke-test
     runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-      packages: write
+    outputs:
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -63,7 +78,7 @@ jobs:
           if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             tags="${tags},${IMAGE_NAME}:latest"
           else
-            echo "::notice::ref ${GITHUB_REF} is not main — publishing only :sha-${short}, leaving :latest untouched"
+            echo "::notice::ref ${GITHUB_REF} is not main — only :sha-${short} is for pushing from it, never :latest"
           fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             tags="${tags},${IMAGE_NAME}:${GITHUB_REF_NAME}"
@@ -80,7 +95,9 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Start container
-        run: docker run -d --name app -e INFERENCE_MODE=mock -p 8080:${INTERNAL_PORT} ${{ steps.meta.outputs.sha_tag }}
+        env:
+          IMAGE: ${{ steps.meta.outputs.sha_tag }}
+        run: docker run -d --name app -e INFERENCE_MODE=mock -p "8080:${INTERNAL_PORT}" "$IMAGE"
 
       - name: "Gate: /health reports ok"
         run: |
@@ -108,17 +125,55 @@ jobs:
         if: always()
         run: docker rm -f app || true
 
+      - name: Say whether this run publishes
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            said="Built and smoke-tested. The publish job pushes: ${TAGS//,/ }"
+          else
+            said="Nothing was pushed: publish is off. The image was built and smoke-tested; with publish on, this run would push: ${TAGS//,/ }"
+          fi
+          echo "$said" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish to GHCR
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
 
       - name: Build and push
-        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ needs.build.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Say what was pushed
+        env:
+          TAGS: ${{ needs.build.outputs.tags }}
+        run: echo "Pushed ${TAGS//,/ }" >> "$GITHUB_STEP_SUMMARY"

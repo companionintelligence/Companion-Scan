@@ -1,6 +1,7 @@
 /**
- * The checks and scripts the store-bound builds run (the release workflows under .github/workflows/): what a Quest
- * release APK must say before it goes to Meta, and whether native libraries load on 16 KB memory pages.
+ * The checks and scripts the release builds run (the workflows under .github/workflows/): what a Quest release APK must
+ * say before it goes to Meta, whether native libraries load on 16 KB memory pages, the signing scripts, and that the
+ * release workflows sign, upload and publish only when asked.
  *
  * Run: npm run test:store-builds
  */
@@ -14,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import { MAX_APK_BYTES, parseXmltree, questApkProblems } from '../../../scripts/native/check-quest-apk.mjs'
 import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
+import { runStep, stepScript } from './support/workflow-steps.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -491,5 +493,36 @@ test('the Quest release checks the APK as Meta asks, keeps one certificate, and 
   for (const script of runScripts(wf)) assert.doesNotMatch(script, /ovr-platform-util|curl /, 'nothing goes to Meta')
   const gradle = read('meta/app/build.gradle.kts')
   assert.match(gradle, /minSdk = 34\n {8}targetSdk = 34\n/, 'what Meta asks of a new immersive app')
+})
+
+// ── The container image ───────────────────────────────────────────────────────────────────────
+
+const needsBash = { skip: process.platform === 'win32' && 'needs bash' }
+
+test('the container is pushed only with publish on, by the one job that may write packages', () => {
+  const wf = workflow('docker-publish.yml')
+  assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}publish:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/m, 'publish is off unless asked for')
+  assert.doesNotMatch(wf, /^ {2}(push|pull_request|schedule|release):/m, 'nothing but a dispatch starts it')
+  assert.match(wf, /^permissions:\n {2}contents: read\n\n/m, 'every job reads by default')
+  const jobs = jobsOf(wf)
+  assert.deepEqual(Object.keys(jobs), ['build', 'publish'])
+  assert.doesNotMatch(jobs.build ?? '', /packages: write|docker login|push: true|secrets\./, 'the build and its gates push nothing and see no token')
+  const publish = jobs.publish ?? ''
+  assert.match(publish, /^ {4}needs: build\n {4}if: inputs\.publish\n/m, 'after the gates, and only when asked')
+  assert.match(publish, /^ {4}permissions:\n {6}contents: read\n {6}packages: write\n/m)
+  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 1, 'write is granted once')
+  assert.match(publish, /\n {10}GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\n/, 'the token reaches docker login through env')
+  assert.match(stepScript(publish, 'Log in to GHCR'), /^printf '%s' "\$GITHUB_TOKEN" \| docker login ghcr\.io -u "\$OWNER" --password-stdin$/)
+  for (const script of runScripts(wf)) assert.doesNotMatch(script, /\$\{\{/, 'values reach a script through env')
+})
+
+test('a dry run of the container build says in its summary that nothing was pushed', needsBash, () => {
+  const say = stepScript(jobsOf(workflow('docker-publish.yml')).build ?? '', 'Say whether this run publishes')
+  const TAGS = 'ghcr.io/o/image:sha-abc1234,ghcr.io/o/image:latest'
+  const dry = runStep(say, { env: { PUBLISH: 'false', TAGS } })
+  assert.equal(dry.status, 0, dry.log)
+  assert.match(dry.summary, /^Nothing was pushed: publish is off\.[^\n]* ghcr\.io\/o\/image:sha-abc1234 ghcr\.io\/o\/image:latest\n$/)
+  const live = runStep(say, { env: { PUBLISH: 'true', TAGS } })
+  assert.doesNotMatch(live.summary, /Nothing was pushed/)
 })
 

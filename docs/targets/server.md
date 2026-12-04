@@ -131,7 +131,9 @@ Install with `npm ci`, not `npm install`, with `ONNXRUNTIME_NODE_INSTALL_CUDA=sk
 Type-check with `npm run typecheck:server` after any server change: type stripping runs only
 erasable TypeScript, and a type-only import must say `type`, which that check enforces
 ([ADR 0016](../adr/0016-the-server-runs-on-node-26.md)). The container image is built from the
-`Dockerfile` by `.github/workflows/docker-publish.yml`, run by hand.
+`Dockerfile` by `.github/workflows/docker-publish.yml`, run by hand. With its `publish` input off, the
+default, it builds the image, boots it and checks `/health` and the pages, and pushes nothing; with
+`publish` on it also pushes the multi-arch image to GHCR, and a run from `main` moves `:latest`.
 
 ## Run
 
