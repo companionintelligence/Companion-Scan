@@ -240,6 +240,7 @@ test('every native and subsystem test suite has a workflow job, and every such w
   assert.match(subsystems, /npm test --prefix subsystems\/4d-capture/, "the 4D service's tests")
   assert.ok(JSON.parse(read('subsystems/osmo-ble/package.json')).scripts['test:protocol'], 'the gimbal script the job calls exists')
   assert.ok(JSON.parse(read('subsystems/4d-capture/package.json')).scripts.test, 'and the 4D one')
+  assert.match(subsystems, /\n {2}aura-core:\n[\s\S]*?run: dotnet run --project unity\/aura-scanner\/Tests\/CoreHarness\n/, "the Aura scanner Core's harness")
   for (const file of ['.github/workflows/quest-build.yml', '.github/workflows/subsystem-tests.yml']) {
     const wf = read2(file)
     assert.match(wf, /^on:\n {2}workflow_dispatch:\n\n/m, `${file}: started by hand only, as the other workflows are`)
