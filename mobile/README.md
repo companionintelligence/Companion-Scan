@@ -2,7 +2,7 @@
 
 Capacitor 8 iOS and Android shell around the Scan web app in the repo root.
 
-**Not a store build.** The Android app is published only as a GitHub pre-release: a release APK built by `.github/workflows/native-release.yml` and signed with the project's release key or a throwaway key (see *Publishing*). Nothing is uploaded to Google Play or the App Store, and iOS is not built for release at all.
+**Not yet a store build.** The Android app is published only as a GitHub pre-release: a release APK built by `.github/workflows/native-release.yml` and signed with the project's release key or a throwaway key (see *Publishing*). `.github/workflows/android-release.yml` builds the app bundle and release APKs for Google Play and headsets, and signs or uploads only on request. Nothing has been uploaded to Google Play or the App Store, and iOS is not built for release at all.
 
 ## Gates
 
@@ -198,7 +198,9 @@ What stays on the phone, and for how long: [PRIVACY.md](../docs/operations/PRIVA
 
 **GitHub pre-release (Android).** `.github/workflows/native-release.yml`, run by hand with a tag, builds the release APK with the desktop installers and, with its `publish` input on, publishes them together; see [Releases](../docs/targets/README.md#releases) in the device-target docs. With `publish` off, the default, nothing is published. Its `android_signing` input picks the key: `auto` uses the release key when `publish` is on and the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are all set, and otherwise a throwaway key generated in the job and never stored. With only some of them set, `auto` stops and names the missing ones rather than fall back to a throwaway key: a misnamed secret would otherwise put out an APK that everyone must uninstall, losing their scans, before the first one signed with the release key. `keystore` and `throwaway` force one, and `skip` publishes an unsigned APK. The APK's name says which. Android updates an app only with a build signed by the same key, so every APK signed with a throwaway key needs the previous one uninstalled first.
 
-**Stores.** Nothing in this folder uploads anything. The steps below need the owner's Apple and Google accounts.
+**Google Play and headsets (Android).** `.github/workflows/android-release.yml`, run by hand, builds the phone app as an app bundle and a release APK, and the WebXR-only headset app as a release APK, all unsigned, each APK with a throwaway-signed copy for a test install. It stops unless the version is the current one, the app targets API 36 and is not debuggable, and its native libraries load on 16 KB memory pages. With `sign` on (main only) it signs them with the upload key in the environment `android-signing` (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; these take the place of repository secrets of the same names). With `upload` on as well, it sends the bundle to Google Play's internal testing track as a draft release, with `PLAY_SERVICE_ACCOUNT_JSON`, and never to production. Google Play usually takes a new app's first bundle only through the Play Console, where Play App Signing is set up.
+
+**Stores.** Nothing here uploads anything unless asked. The steps below, and the secrets above, need the owner's Apple and Google accounts.
 
 **iOS (TestFlight).** Create the App Store Connect app for `com.companionintelligence.scan` first. Then, from `mobile/ios/App`:
 

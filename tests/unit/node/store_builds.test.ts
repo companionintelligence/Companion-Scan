@@ -7,13 +7,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import { MAX_APK_BYTES, parseXmltree, questApkProblems } from '../../../scripts/native/check-quest-apk.mjs'
 import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
 // ── The Quest release APK ─────────────────────────────────────────────────────────────────────
 
@@ -176,7 +179,7 @@ test('a package known to ship libraries fails when none is found, and a broken l
 
 // ── The macOS signing certificate ─────────────────────────────────────────────────────────────
 
-const ISSUER_SCRIPT = join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'scripts/native/developer-id-issuer.sh')
+const ISSUER_SCRIPT = join(ROOT, 'scripts/native/developer-id-issuer.sh')
 
 test('a Developer ID certificate that Apple\'s G2 authority did not issue is warned about', { skip: process.platform === 'win32' && 'needs bash and openssl' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'developer-id-'))
@@ -196,3 +199,68 @@ test('a Developer ID certificate that Apple\'s G2 authority did not issue is war
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// ── The store release workflows ───────────────────────────────────────────────────────────────
+
+/** The release workflows that build for a store. Each is started by hand and signs, or uploads, only when asked. */
+const STORE_RELEASES = ['android-release.yml']
+
+const workflow = (file: string) => readFileSync(join(ROOT, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n')
+
+/** A workflow's jobs, each job's text by its id. */
+function jobsOf(wf: string): Record<string, string> {
+  const jobs = wf.split(/^jobs:\n/m)[1] ?? ''
+  return Object.fromEntries(jobs.split(/^ {2}(?=[\w-]+:\n)/m).filter(Boolean).map((job) => [job.slice(0, job.indexOf(':')), job]))
+}
+
+/** The scripts a workflow's run: steps hand to a shell, block or single line. */
+function runScripts(wf: string): string[] {
+  const blocks = [...wf.matchAll(/^( +)(?:- )?run: \|\n((?:\1 .*\n|\n)*)/gm)].map((m) => m[2]!)
+  const lines = [...wf.matchAll(/^ +(?:- )?run: (?!\|)(.+)$/gm)].map((m) => m[1]!)
+  return [...blocks, ...lines]
+}
+
+test('each store release workflow starts by hand, signs only when asked on main, and keeps secrets from the build', () => {
+  for (const file of STORE_RELEASES) {
+    const wf = workflow(file)
+    assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n/m, `${file}: started by hand`)
+    assert.doesNotMatch(wf, /^ {2}(push|pull_request|schedule|release):/m, `${file}: nothing else starts it`)
+    const gates = [...wf.matchAll(/^ {6}(sign|upload):\n((?: {8}.*\n)+)/gm)]
+    assert.ok(gates.some((gate) => gate[1] === 'sign'), `${file}: a sign input`)
+    for (const gate of gates) assert.match(gate[2]!, /^ {8}default: false\n {8}type: boolean\n/m, `${file}: ${gate[1]} is off unless asked for`)
+    assert.match(wf, /^permissions:\n {2}contents: read\n\n/m, `${file}: read-only`)
+    assert.doesNotMatch(wf, /^ +[\w-]+: write$/m, `${file}: nothing writes`)
+    for (const m of wf.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${file}: ${m[1]}`)
+    const checkouts = wf.match(/- uses: actions\/checkout@/g)?.length ?? 0
+    assert.equal(wf.match(/- uses: actions\/checkout@[^\n]*\n {8}with:\n {10}persist-credentials: false\n/g)?.length ?? 0, checkouts, `${file}: no checkout keeps its token`)
+    const scripts = runScripts(wf)
+    assert.ok(scripts.length > 5, `${file}: the run scripts were found`)
+    for (const script of scripts) assert.doesNotMatch(script, /\$\{\{/, `${file}: values reach a script through env`)
+    const jobs = jobsOf(wf)
+    assert.doesNotMatch(jobs.build ?? '', /secrets\./, `${file}: the build sees no secret`)
+    assert.match(jobs.build ?? '', /if \[ "\$SIGN" = true \] && \[ "\$REF" != refs\/heads\/main \]; then\n[\s\S]*?exit 1\n/, `${file}: signing off main stops the build`)
+    assert.match(jobs.sign ?? '', /^ {4}if: inputs\.sign && github\.ref == 'refs\/heads\/main'\n/m, `${file}: the sign job runs only with sign, on main`)
+    assert.match(jobs.sign ?? '', /^ {4}environment: [\w-]+\n/m, `${file}: behind an environment`)
+    assert.doesNotMatch(jobs.sign ?? '', /\bnpm (ci|install|run)\b|gradlew /, `${file}: the sign job builds nothing`)
+  }
+})
+
+test('the Android release checks what Google Play asks, and uploads only a draft to internal testing', () => {
+  const wf = workflow('android-release.yml')
+  const jobs = jobsOf(wf)
+  const build = jobs.build ?? ''
+  assert.match(build, /web: build:web\n {12}tasks: bundleRelease assembleRelease\n/, 'the phone app: a bundle for Play and an APK')
+  assert.match(build, /web: build:web:webxr\n {12}tasks: assembleRelease\n/, 'the headset app')
+  assert.match(build, /grep -q "\^targetSdkVersion:'36'" badging\.txt/)
+  assert.match(read('mobile/android/variables.gradle'), /targetSdkVersion = 36\n/)
+  assert.match(build, /zipalign" -c -P 16 -v 4 "\$apk"/)
+  assert.equal(build.match(/node scripts\/native\/check-page-size\.mjs --expect-libs "\$(apk|aab)"/g)?.length, 2, 'the APK and the bundle')
+  assert.match(build, /dump config --bundle="\$aab"[\s\S]*?grep -q PAGE_ALIGNMENT_16K /)
+  assert.match(build, /bundletool-all-1\.18\.3\.jar\n +echo "[0-9a-f]{64} {2}\$jar" \| sha256sum -c -\n/, 'the downloaded tool is checked against its digest')
+  const upload = jobs.upload ?? ''
+  assert.match(upload, /^ {4}if: inputs\.upload && inputs\.sign && github\.ref == 'refs\/heads\/main' && needs\.sign\.outputs\.signed == 'true'\n/m)
+  assert.match(upload, /^ {4}environment: android-signing\n/m)
+  assert.match(upload, /--track internal --release_status draft /)
+  assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (completed|inProgress)/, 'never production, never released')
+})
+

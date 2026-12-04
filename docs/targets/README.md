@@ -104,7 +104,8 @@ Server CI since wave 18) passed again; the server workflow had failed at `8deb26
 
 The desktop app and the Android app are built from this repository and published only as GitHub
 pre-releases, by [`.github/workflows/native-release.yml`](../../.github/workflows/native-release.yml).
-They are not in any app store. iOS is not built for release.
+They are not in any app store. Signed and store builds are separate, and made only on request: see
+[Store builds](#store-builds). iOS is not built for release.
 
 Each app carries `THIRD-PARTY-NOTICES.txt` (generated from the lockfiles for exactly what that
 bundle contains) and `LICENSE.txt`, and shows both under Legal notices. No server address, API
@@ -149,7 +150,24 @@ the release key is set.
 
 The APK it publishes is the default build, native first. Native Release does not build the 8th Wall
 APK or the WebXR-only APK; the Mobile Build workflow builds a debug one of each
-([android-8thwall.md](android-8thwall.md), [android-webxr.md](android-webxr.md)).
+([android-8thwall.md](android-8thwall.md), [android-webxr.md](android-webxr.md)), and Android
+Release (below) builds a release WebXR-only APK.
+
+### Store builds
+
+Each workflow is started by hand. With its `sign` input off, the default, it builds unsigned and
+uploads nothing. With `sign` on, on `main` only, it signs with the secrets of a GitHub environment,
+and says what it did not sign when one is missing. Create each environment with a required
+reviewer and `main` as its only deployment branch before adding secrets.
+
+| Workflow | Builds | Signs and uploads |
+|---|---|---|
+| [Desktop Build](../../.github/workflows/desktop-build.yml) | The desktop installers | `sign`, environment `desktop-signing`: Developer ID with notarization on macOS, Azure Artifact Signing on Windows ([desktop/README.md](../../desktop/README.md#signing)) |
+| [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a draft, with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
+
+The Android release builds fail unless the app is at its current version, targets API 36, is not
+debuggable, and loads on 16 KB memory pages, which Google Play requires of updates from
+2027-02-01.
 
 ### Not done yet
 
@@ -157,6 +175,8 @@ APK or the WebXR-only APK; the Mobile Build workflow builds a debug one of each
   They name where each app keeps its local data, so change them before people rely on a build.
 - AR capture in the Android app has not run on a phone, and Companion Account sign-in has not run
   against a real Portal on either app.
-- The installers are not code-signed or notarized, so Windows and macOS warn on first open.
-- iOS, Google Play and the App Store are out of scope here: they need the owner's Apple and
-  Google accounts ([mobile/README.md](../../mobile/README.md#publishing)).
+- The published installers are not code-signed or notarized, so Windows and macOS warn on first
+  open. Desktop Build can sign them once the owner's certificates are in place.
+- Nothing has been uploaded to Google Play or the App Store: that needs the owner's Apple and
+  Google accounts, declarations and device tests first
+  ([mobile/README.md](../../mobile/README.md#publishing)).
