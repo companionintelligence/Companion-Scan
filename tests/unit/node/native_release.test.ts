@@ -144,6 +144,23 @@ test('auto signing takes the release key with all four secrets, a throwaway key 
   assert.match(apk, /keystore\)\n +\[ "\$\{#missing\[@\]\}" -eq 0 \] \|\| \{ echo "::error::[^\n]*"; exit 1; \}/, 'keystore needs all four')
 })
 
+test('publishing takes publish on, and a dry run uses the release key only when keystore is chosen by name', () => {
+  const wf = read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')
+  assert.match(wf, /\n {6}publish:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/, 'publish is off unless asked for')
+  assert.match(workflowJobs(wf).publish ?? '', /^ {4}if: inputs\.publish\n/m, 'the publish job runs only with publish on')
+  const apk = wf.slice(wf.indexOf('        id: apk\n'), wf.indexOf('      - name: Check the APK'))
+  assert.ok(apk.includes('PUBLISH: ${{ inputs.publish }}'))
+  assert.match(apk, /\n {10}if \[ "\$SIGNING" = auto \] && \[ "\$mode" = keystore \] && \[ "\$PUBLISH" != true \]; then\n {12}mode=throwaway\n/, 'auto in a dry run never uses the release key')
+  assert.ok(apk.indexOf('"$SIGNING" = auto ] && [ "$mode" = keystore ]') < apk.indexOf('          case "$mode" in\n'), 'before the key is chosen')
+})
+
+test('the release APK is checked for 16 KB memory pages', () => {
+  const wf = read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')
+  const android = workflowJobs(wf).android ?? ''
+  assert.match(android, /"\$tools\/zipalign" -c -P 16 -v 4 "\$apk"/)
+  assert.match(android, /\n {10}node scripts\/native\/check-page-size\.mjs --expect-libs "\$apk"\n/)
+})
+
 test('no git tag may have the name: prepare checks it, and publish again right before gh release create', () => {
   const wf = read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')
   const jobs = workflowJobs(wf)
