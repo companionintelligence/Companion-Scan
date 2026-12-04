@@ -1,7 +1,8 @@
 /**
  * The checks and scripts the release builds run (the workflows under .github/workflows/): what a Quest release APK must
  * say before it goes to Meta, whether native libraries load on 16 KB memory pages, the signing scripts and what the iOS
- * sign job builds from, and that the release workflows sign, upload and publish only when asked.
+ * sign job builds from, that the release workflows sign, upload and publish only when asked, and that the job that
+ * pushes the container image gates it first.
  *
  * Run: npm run test:store-builds
  */
@@ -758,5 +759,81 @@ test('a dry run of the container build says in its summary that nothing was push
   assert.match(dry.summary, /^Nothing was pushed: publish is off\.[^\n]* ghcr\.io\/o\/image:sha-abc1234 ghcr\.io\/o\/image:latest\n$/)
   const live = runStep(say, { env: { PUBLISH: 'true', TAGS } })
   assert.doesNotMatch(live.summary, /Nothing was pushed/)
+})
+
+/** The names of the container's two gates, as the workflow writes them. */
+const HEALTH_GATE = '"Gate: /health reports ok"'
+const PAGES_GATE = '"Gate: static UI served (scanner + editor)"'
+
+/** A job's steps in order: each one's name as written, or '' for one without, and its text without comment lines. */
+function stepsOf(job: string): Array<{ name: string; text: string }> {
+  return job.split(/^ {6}- /m).slice(1).map((step) => ({
+    name: step.match(/^name: (.+)\n/)?.[1] ?? '',
+    text: step.replace(/^ *#.*\n/gm, '').trimEnd(),
+  }))
+}
+
+/** The lines of a build step's inputs that decide what is built: all but where the result goes and the cache. */
+const buildInputs = (step: string) => (step.match(/^ {8}with:\n((?: {10}.*\n?)+)/m)?.[1] ?? '')
+  .split('\n')
+  .filter((line) => line && !/^ {10}(load|push|platforms|tags|cache-from|cache-to):/.test(line))
+
+test('the publish job boots and gates the amd64 image on the builder that pushes it, before it signs in', () => {
+  const jobs = jobsOf(workflow('docker-publish.yml'))
+  const publish = jobs.publish ?? ''
+  const steps = stepsOf(publish)
+  const order = ['Set up Docker Buildx', 'Build image (load for testing)', 'Start container', HEALTH_GATE, PAGES_GATE, 'Log in to GHCR', 'Build and push']
+  const at = order.map((name) => steps.findIndex((step) => step.name === name))
+  assert.ok(at.every((index, i) => index > (at[i - 1] ?? -1)), `the publish job has ${order.join(', ')}, in that order: ${at.join(' ')}`)
+  const text = (name: string) => steps.find((step) => step.name === name)!.text
+  // A step without a condition of its own runs only when all before it passed.
+  for (const name of order) assert.doesNotMatch(text(name), /^ {8}if:/m, `${name}: runs only after what is before it passed`)
+  assert.doesNotMatch(publish, /continue-on-error/, 'no failure is passed over')
+
+  for (const name of ['Start container', HEALTH_GATE, PAGES_GATE]) {
+    assert.equal(stepScript(publish, name), stepScript(jobs.build ?? '', name), `${name}: as the build job does it`)
+  }
+  const load = text('Build image (load for testing)')
+  assert.match(load, /^ {10}load: true\n {10}platforms: linux\/amd64\n/m)
+  assert.match(load, /^ {10}cache-from: type=gha$/m, 'from what the build job built, when the cache has it')
+  assert.doesNotMatch(load, /push:/)
+  const tag = load.match(/^ {10}tags: (\S+)$/m)?.[1]
+  assert.ok(tag, 'the image to gate has a name')
+  assert.ok(text('Start container').includes(`\n          IMAGE: ${tag}\n`), 'what is booted is what was just built')
+
+  // The same builder, from the same inputs: the push takes its amd64 layers from what was gated.
+  assert.equal(publish.match(/uses: docker\/setup-buildx-action@/g)?.length, 1, 'one builder')
+  assert.deepEqual(buildInputs(load), buildInputs(text('Build and push')))
+  assert.match(text('Build and push'), /^ {10}push: true\n {10}platforms: linux\/amd64,linux\/arm64\n/m)
+  assert.equal(publish.match(/push: true/g)?.length, 1, 'nothing else pushes')
+})
+
+test('each gate of the publish job fails for a container that is not healthy or a page that is missing', needsBash, () => {
+  const publish = jobsOf(workflow('docker-publish.yml')).publish ?? ''
+  const dir = mkdtempSync(join(tmpdir(), 'gate-'))
+  try {
+    // The container as the gates see it through curl: /health answers $BODY, and every page is there but $MISSING.
+    writeTree(dir, {
+      curl: '#!/bin/sh\nfor url; do :; done\ncase "${url#http://localhost:8080}" in\n  /health) printf %s "$BODY" ;;\n  "$MISSING") printf 404 ;;\n  *) printf 200 ;;\nesac\n',
+      docker: '#!/bin/sh\necho "docker $*"\n',
+      sleep: '#!/bin/sh\n',
+    })
+    for (const name of ['curl', 'docker', 'sleep']) chmodSync(join(dir, name), 0o755)
+    const gate = (name: string, BODY: string, MISSING = '') => runStep(stepScript(publish, name), { env: { PATH: `${dir}:${process.env.PATH}`, BODY, MISSING } })
+    const healthy = gate(HEALTH_GATE, '{"status":"ok"}')
+    assert.equal(healthy.status, 0, healthy.log)
+    const unhealthy = gate(HEALTH_GATE, '{"status":"starting"}')
+    assert.equal(unhealthy.status, 1, unhealthy.log)
+    assert.match(unhealthy.log, /^container never became healthy$/m)
+    const served = gate(PAGES_GATE, '')
+    assert.equal(served.status, 0, served.log)
+    for (const path of ['/', '/viewer.html', '/icon-192.png']) {
+      const missing = gate(PAGES_GATE, '', path)
+      assert.equal(missing.status, 1, missing.log)
+      assert.ok(missing.log.includes(`GET ${path} → 404\n`), missing.log)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 

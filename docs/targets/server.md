@@ -133,7 +133,8 @@ erasable TypeScript, and a type-only import must say `type`, which that check en
 ([ADR 0016](../adr/0016-the-server-runs-on-node-26.md)). The container image is built from the
 `Dockerfile` by `.github/workflows/docker-publish.yml`, run by hand. With its `publish` input off, the
 default, it builds the image, boots it and checks `/health` and the pages, and pushes nothing; with
-`publish` on it also pushes the multi-arch image to GHCR, and a run from `main` moves `:latest`.
+`publish` on, a second job builds the amd64 image again, checks it the same way, and only then pushes
+the multi-arch image to GHCR, and a run from `main` moves `:latest`.
 
 ## Run
 

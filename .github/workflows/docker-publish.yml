@@ -2,8 +2,9 @@ name: Publish container
 
 # Builds the single-container image (the Node API server + built viewer bundle), boots it,
 # and gates on /health and the static UI. With publish off, the default, that is all: nothing
-# is pushed, and the run summary says so. With publish on, a second job builds the multi-arch
-# image and pushes it to GHCR. Only that job may write packages or sign in to GHCR.
+# is pushed, and the run summary says so. With publish on, a second job builds the amd64 image
+# again, passes it through the same gates, and only then signs in to GHCR and pushes the
+# multi-arch image. Only that job may write packages or sign in to GHCR.
 #
 # PUBLISHING IS MANUAL, and takes publish. Automatic triggers are gated (see the block below), so
 # nothing republishes :latest on its own — and the CI-Marketplace manifest pins
@@ -156,6 +157,51 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      # This is another runner, and the type=gha cache that links it to the build job is best
+      # effort: on a miss, what is built here is an image the gates never saw (the base tags float,
+      # and ffmpeg comes from apt). So the amd64 image is built, booted and gated here too, on the
+      # builder that pushes, before signing in. The multi-arch build below then takes its amd64
+      # layers from this builder's own cache. The tag stays on this runner: nothing pushes it.
+      - name: Build image (load for testing)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          platforms: linux/amd64
+          tags: ci-web-xr-scan:gate
+          cache-from: type=gha
+
+      - name: Start container
+        env:
+          IMAGE: ci-web-xr-scan:gate
+        run: docker run -d --name app -e INFERENCE_MODE=mock -p "8080:${INTERNAL_PORT}" "$IMAGE"
+
+      - name: "Gate: /health reports ok"
+        run: |
+          for i in $(seq 1 60); do
+            body="$(curl -s http://localhost:8080/health || true)"
+            if echo "$body" | grep -q '"status":"ok"'; then echo "healthy: $body"; exit 0; fi
+            sleep 2
+          done
+          echo "container never became healthy"; docker logs app; exit 1
+
+      - name: "Gate: static UI served (scanner + editor)"
+        run: |
+          set -euo pipefail
+          for path in / /viewer.html /icon-192.png; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080${path}")"
+            [ "$code" = "200" ] || { echo "GET ${path} → ${code}"; docker logs app; exit 1; }
+            echo "GET ${path} → 200"
+          done
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: docker logs app || true
+
+      - name: Tear down container
+        if: always()
+        run: docker rm -f app || true
 
       - name: Log in to GHCR
         env:
