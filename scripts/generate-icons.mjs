@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Generates every app icon and launch image from Companion Scan's own icon, the
- * scanner reticle, so the PWA, the iOS shell and the Android shell ship one design:
+ * scanner reticle, so the PWA, the iOS shell, the Android shell and the Quest app
+ * ship one design:
  *
  *   npm run gen-icons
  *
@@ -13,7 +14,7 @@
  * Store icons and launch images must carry no alpha channel. Those outputs are
  * re-encoded as RGB PNG here, because the browser only writes RGBA.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync, inflateSync, crc32 } from 'node:zlib'
@@ -63,6 +64,15 @@ const ANDROID = [
     mark: 0.55,
     transparent: true,
   })),
+]
+
+// The Quest app (meta/) wears the Android app's launcher icon: the same files, copied once they are drawn.
+const QUEST_RES = 'meta/app/src/main/res'
+const QUEST_COPIES = [
+  ...ANDROID.map((target) => target.out.slice(ANDROID_RES.length + 1)),
+  'mipmap-anydpi-v26/ic_launcher.xml',
+  'mipmap-anydpi-v26/ic_launcher_round.xml',
+  'values/ic_launcher_background.xml',
 ]
 
 // Launch images, portrait and landscape, one per density bucket Capacitor writes.
@@ -232,4 +242,10 @@ try {
   }
 } finally {
   await browser.close()
+}
+for (const file of QUEST_COPIES) {
+  const copy = join(ROOT, QUEST_RES, file)
+  mkdirSync(dirname(copy), { recursive: true })
+  copyFileSync(join(ROOT, ANDROID_RES, file), copy)
+  console.log(`${QUEST_RES}/${file}  copied`)
 }

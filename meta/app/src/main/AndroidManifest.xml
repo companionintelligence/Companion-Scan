@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Meta's manifest requirements for release builds ask for android:installLocation="auto" here, and for the
+     headtracking feature, the supported devices and the launch activity's excludeFromRecents below
+     (scripts/native/check-quest-apk.mjs checks the built APK). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+    xmlns:tools="http://schemas.android.com/tools"
+    android:installLocation="auto">
 
     <!-- Keyframe upload and splat download, HTTPS only (usesCleartextTraffic below, and the OkHttp client). -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -24,10 +28,19 @@
          this, so it is not merged in; it is declared from Meta's passthrough documentation, unconfirmed here. -->
     <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
 
+    <!-- The launcher icon is the Android app's, copied by npm run gen-icons (scripts/generate-icons.mjs). -->
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="Scan for Quest"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="false">
+
+        <!-- The headsets the app runs on: it reads the passthrough cameras, which Horizon OS gives apps on
+             Quest 3 and 3S (see HEADSET_CAMERA above). -->
+        <meta-data
+            android:name="com.oculus.supportedDevices"
+            android:value="quest3|quest3s" />
 
         <!-- onnxruntime-android 1.32.0 registers this ContentProvider, which at every app start loads
              libonnxruntime and creates its telemetry HTTP client (ai.onnxruntime.telemetry.HttpClient, which
@@ -40,6 +53,7 @@
 
         <activity
             android:name=".ImmersiveActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>

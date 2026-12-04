@@ -129,6 +129,24 @@ test('the Android launch images exist for every portrait and landscape density',
   }
 })
 
+test("the Quest app wears the Android app's launcher icon: the same files, copied by the generator", () => {
+  const manifest = read('meta/app/src/main/AndroidManifest.xml')
+  assert.match(manifest, /<application\b[^>]*\bandroid:icon="@mipmap\/ic_launcher"/)
+  assert.match(manifest, /<application\b[^>]*\bandroid:roundIcon="@mipmap\/ic_launcher_round"/)
+  const files = [
+    ...['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'].flatMap((density) =>
+      ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'].map((file) => `mipmap-${density}/${file}`)),
+    'mipmap-anydpi-v26/ic_launcher.xml',
+    'mipmap-anydpi-v26/ic_launcher_round.xml',
+    'values/ic_launcher_background.xml',
+  ]
+  for (const file of files) {
+    const copy = readFileSync(join(ROOT, 'meta/app/src/main/res', file))
+    assert.ok(copy.equals(readFileSync(join(ROOT, 'mobile/android/app/src/main/res', file))), `meta's ${file} differs from the Android app's: run npm run gen-icons`)
+  }
+  assert.match(read('scripts/generate-icons.mjs'), /const QUEST_RES = 'meta\/app\/src\/main\/res'/)
+})
+
 test('the gen-icons script runs the generator that writes these files', () => {
   const scripts = JSON.parse(read('package.json')).scripts as Record<string, string>
   assert.equal(scripts['gen-icons'], 'node scripts/generate-icons.mjs')
