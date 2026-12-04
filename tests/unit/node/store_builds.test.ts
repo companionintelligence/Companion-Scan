@@ -24,6 +24,8 @@ const script = (name: string) => join(ROOT, 'scripts/native', name)
 const plist = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${body}</dict></plist>\n`
 const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS and its own tools' }
 const needsBash = { skip: process.platform === 'win32' && 'needs bash' }
+// On macOS its own bash, 3.2, which a runner's step may get, whatever newer one a developer's PATH has first.
+const systemBash = process.platform === 'darwin' ? '/bin/bash' : 'bash'
 
 // ── The Quest release APK ─────────────────────────────────────────────────────────────────────
 
@@ -478,6 +480,31 @@ test('an iOS archive is checked for what App Store Connect asks, and warned abou
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('with upload asked for and no key to sign with, the sign job says that nothing is uploaded', needsBash, () => {
+  const cases = [
+    { file: 'android-release.yml', step: 'See whether the upload key is there', shell: 'bash',
+      secrets: ['ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD'] },
+    { file: 'ios-release.yml', step: 'See which signing secrets exist', shell: systemBash,
+      secrets: ['APPLE_TEAM_ID', 'IOS_DIST_CERT_P12_BASE64', 'IOS_DIST_CERT_PASSWORD', 'IOS_PROVISIONING_PROFILE_BASE64', 'APPSTORE_ISSUER_ID', 'APPSTORE_KEY_ID', 'APPSTORE_PRIVATE_KEY'] },
+  ]
+  const NOT_UPLOADED = 'The unsigned (builds stand|archive stands)\\. Nothing is uploaded: the store takes only a signed build\\.$'
+  for (const { file, step, shell, secrets } of cases) {
+    const sign = jobsOf(workflow(file)).sign ?? ''
+    const text = sign.split(/^ {6}- /m).find((chunk) => chunk.startsWith(`name: ${step}\n`)) ?? ''
+    assert.match(text, /\n {10}UPLOAD: \$\{\{ inputs\.upload \}\}\n/, `${file}: the upload input reaches the script`)
+    const none = Object.fromEntries(secrets.map((name) => [`HAS_${name}`, 'false']))
+    const asked = runStep(stepScript(sign, step), { env: { ...none, UPLOAD: 'true' }, shell })
+    assert.equal(asked.status, 0, asked.log)
+    assert.match(asked.outputs, /^sign=false$/m, file)
+    assert.match(asked.summary, new RegExp(NOT_UPLOADED, 'm'), `${file}: in the summary`)
+    assert.match(asked.log, new RegExp(`^::warning::Nothing is signed: .*${NOT_UPLOADED}`, 'm'), `${file}: and in the warning`)
+    const unasked = runStep(stepScript(sign, step), { env: { ...none, UPLOAD: 'false' }, shell })
+    assert.equal(unasked.status, 0, unasked.log)
+    assert.match(unasked.log, /^::warning::Nothing is signed: /m, file)
+    assert.doesNotMatch(unasked.log + unasked.summary, /uploaded/, `${file}: nothing about an upload nobody asked for`)
   }
 })
 

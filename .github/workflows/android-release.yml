@@ -211,6 +211,7 @@ jobs:
       - name: See whether the upload key is there
         id: secrets
         env:
+          UPLOAD: ${{ inputs.upload }}
           HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
           HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
@@ -229,6 +230,7 @@ jobs:
             4)
               echo "sign=false" >> "$GITHUB_OUTPUT"
               said="Nothing is signed: the environment android-signing has no upload key (${missing[*]}). The unsigned builds stand."
+              [ "$UPLOAD" != true ] || said="$said Nothing is uploaded: the store takes only a signed build."
               echo "$said" >> "$GITHUB_STEP_SUMMARY"
               echo "::warning::$said" ;;
             *)

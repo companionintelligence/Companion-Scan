@@ -235,6 +235,7 @@ jobs:
           upload=false
           if [ "$sign" = false ]; then
             said="Nothing is signed: the environment ios-signing has none of ${missing[*]}. The unsigned archive stands."
+            [ "$UPLOAD" != true ] || said="$said Nothing is uploaded: the store takes only a signed build."
             echo "::warning::$said"
           elif [ "$UPLOAD" != true ]; then
             said="Signing the .ipa. Nothing is uploaded, since upload is off."
