@@ -22,9 +22,11 @@ name: iOS Release
 # Export compliance: Info.plist says ITSAppUsesNonExemptEncryption false (tests/unit/node/mobile_shell_config.test.ts
 # keeps the app's own code free of encryption). Declaring that to Apple is the owner's.
 #
-# Only the sign job sees the secrets, and it runs no npm command. Create the environment (Settings, Environments) with
-# a required reviewer and main as its only deployment branch before adding secrets: GitHub creates a missing environment
-# on first use, with no protection.
+# Only the sign job sees the secrets, and it runs no npm command. It builds from its own checkout: from the build job it
+# takes only what the web build and `cap sync` made, and it gets the Capacitor plugins from the registry, at the SHA-512
+# mobile/package-lock.json records (scripts/native/ios-sign-inputs.sh). Create the environment (Settings, Environments)
+# with a required reviewer and main as its only deployment branch before adding secrets: GitHub creates a missing
+# environment on first use, with no protection.
 #
 # No VITE_API_BASE: the app asks for the person's own Scan server, and no address, key or secret is built in.
 on:
@@ -124,7 +126,17 @@ jobs:
           echo "version=$(node -p "require('./mobile/package.json').version")" >> "$GITHUB_OUTPUT"
           echo "build=$(node -e "import('./scripts/native/check-versions.mjs').then((m) => console.log(m.iosBuildNumber()))")" >> "$GITHUB_OUTPUT"
       - name: Build and sync the web app
-        run: npm run build --prefix mobile
+        run: |
+          set -euo pipefail
+          npm run build --prefix mobile
+          # The sign job builds from its own checkout: a tracked file the build changed here, or a new one git does not
+          # ignore, would be missing from the signed archive.
+          changed="$(git status --porcelain --untracked-files=all -- mobile/ios)"
+          if [ -n "$changed" ]; then
+            printf '%s\n' "$changed"
+            echo "::error::the build changed or added files under mobile/ios that git does not ignore. Run npm run build --prefix mobile and commit them."
+            exit 1
+          fi
       # The on-device splat solve (mobile/ios/SplatKit) links MLX, whose Metal kernels need the Metal compiler.
       # Xcode ships it as a separate component, which the runner image does not always have.
       - name: Metal Toolchain, if the image lacks it
@@ -158,11 +170,11 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 14
-      # What the sign job archives again, so that it runs no npm command beside the signing secrets: the iOS project with
-      # the synced web app, and the two Capacitor plugins its Swift package takes from node_modules.
-      - name: Pack what the sign job builds from
+      # What the sign job's checkout lacks: what the web build and `cap sync` made. Every file git tracks that it builds
+      # from is its own checkout's, and it gets the Capacitor plugins itself (scripts/native/ios-sign-inputs.sh).
+      - name: Pack what cap sync made, for the sign job
         if: inputs.sign
-        run: tar -czf scan-ios-sign-input.tar.gz mobile/ios mobile/node_modules/@capacitor/app mobile/node_modules/@capacitor/browser
+        run: COPYFILE_DISABLE=1 tar -czf scan-ios-sign-input.tar.gz -C mobile/ios/App/App public capacitor.config.json config.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.sign
         with:
@@ -243,7 +255,7 @@ jobs:
           path: ${{ runner.temp }}/input
       - name: Put the build's inputs in place
         if: steps.secrets.outputs.sign == 'true'
-        run: tar -xzf "$RUNNER_TEMP/input/scan-ios-sign-input.tar.gz"
+        run: scripts/native/ios-sign-inputs.sh "$RUNNER_TEMP/input/scan-ios-sign-input.tar.gz"
       - name: Select Xcode
         if: steps.secrets.outputs.sign == 'true'
         env:

@@ -1,18 +1,19 @@
 /**
  * The checks and scripts the release builds run (the workflows under .github/workflows/): what a Quest release APK must
- * say before it goes to Meta, whether native libraries load on 16 KB memory pages, the signing scripts, and that the
- * release workflows sign, upload and publish only when asked.
+ * say before it goes to Meta, whether native libraries load on 16 KB memory pages, the signing scripts and what the iOS
+ * sign job builds from, and that the release workflows sign, upload and publish only when asked.
  *
  * Run: npm run test:store-builds
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { crc32 } from 'node:zlib'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { crc32, gzipSync } from 'node:zlib'
 import { MAX_APK_BYTES, parseXmltree, questApkProblems } from '../../../scripts/native/check-quest-apk.mjs'
 import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
 import { runStep, stepScript } from './support/workflow-steps.ts'
@@ -22,6 +23,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const script = (name: string) => join(ROOT, 'scripts/native', name)
 const plist = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${body}</dict></plist>\n`
 const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS and its own tools' }
+const needsBash = { skip: process.platform === 'win32' && 'needs bash' }
 
 // ── The Quest release APK ─────────────────────────────────────────────────────────────────────
 
@@ -479,6 +481,172 @@ test('an iOS archive is checked for what App Store Connect asks, and warned abou
   }
 })
 
+// ── The iOS sign job's inputs ─────────────────────────────────────────────────────────────────
+
+/** A gzipped ustar archive of the entries given. Type 1 is a hard link and 2 a symbolic link, to `link`. */
+function tarGz(entries: Array<{ name: string; text?: string; type?: '0' | '1' | '2'; link?: string }>): Buffer {
+  const blocks = entries.flatMap(({ name, text = '', type = '0', link = '' }) => {
+    const data = Buffer.from(text)
+    const header = Buffer.alloc(512)
+    header.write(name, 0, 100)
+    header.write('0000644\x000000000\x000000000\0', 100)
+    header.write(`${data.length.toString(8).padStart(11, '0')}\x0000000000000\0`, 124)
+    header.write('        ', 148)
+    header.write(type, 156)
+    header.write(link, 157, 100)
+    header.write('ustar\x0000', 257)
+    header.write(`${header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0')}\0 `, 148)
+    return [header, data, Buffer.alloc((512 - (data.length % 512)) % 512)]
+  })
+  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
+}
+
+const SPM_MANIFEST = 'mobile/ios/App/CapApp-SPM/Package.swift'
+/** The packages the iOS app's Swift package takes from mobile/node_modules, as the lockfile names them. */
+const iosPlugins = () => [...read(SPM_MANIFEST).matchAll(/\.package\([^)\n]*path: "\.\.\/\.\.\/\.\.\/(node_modules\/[^"]+)"/g)].map((m) => m[1]!)
+const sha512 = (data: Buffer) => `sha512-${createHash('sha512').update(data).digest('base64')}`
+
+/** Writes each file of `files` under `dir`. */
+function writeTree(dir: string, files: Record<string, string>) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), text)
+  }
+}
+
+/**
+ * The sign job's fresh checkout, as far as its inputs go: the script, the app's Swift package, a lockfile whose
+ * plugins are archives beside it (`recorded` gives another integrity than theirs), and one tracked file of the app.
+ */
+function signCheckout(dir: string, recorded?: string): string {
+  const root = join(dir, 'checkout')
+  writeTree(root, { 'mobile/ios/App/App/Info.plist': 'from the checkout\n', [SPM_MANIFEST]: read(SPM_MANIFEST) })
+  mkdirSync(join(root, 'scripts/native'), { recursive: true })
+  copyFileSync(script('ios-sign-inputs.sh'), join(root, 'scripts/native/ios-sign-inputs.sh'))
+  chmodSync(join(root, 'scripts/native/ios-sign-inputs.sh'), 0o755)
+  const packages = Object.fromEntries(iosPlugins().map((entry, i) => {
+    const archive = tarGz([{ name: 'package/Package.swift', text: `// ${entry}, as the registry has it\n` }])
+    const file = join(dir, `plugin-${i}.tgz`)
+    writeFileSync(file, archive)
+    return [entry, { resolved: pathToFileURL(file).href, integrity: recorded ?? sha512(archive) }]
+  }))
+  writeFileSync(join(root, 'mobile/package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages }))
+  return root
+}
+
+const needsSignTools = { skip: (process.platform === 'win32' || spawnSync('jq', ['--version']).status !== 0) && 'needs bash, tar, curl, openssl and jq' }
+// The runner's macOS tools first: its /bin/bash is 3.2, whatever newer one a developer's PATH has.
+const systemPath = `/usr/bin:/bin:${process.env.PATH}`
+
+test('every plugin the iOS app takes from node_modules is in the lockfile, at the registry and with a SHA-512', () => {
+  const lock = JSON.parse(read('mobile/package-lock.json'))
+  assert.ok(iosPlugins().length > 0)
+  for (const entry of iosPlugins()) {
+    assert.match(lock.packages[entry]?.resolved ?? '', /^https:\/\/registry\.npmjs\.org\//, entry)
+    assert.match(lock.packages[entry]?.integrity ?? '', /^sha512-[A-Za-z0-9+/]{86}==$/, entry)
+  }
+})
+
+test('the iOS sign job builds from its own checkout, adding only what cap sync made and the lockfile\'s plugins', needsSignTools, () => {
+  const jobs = jobsOf(workflow('ios-release.yml'))
+  const dir = mkdtempSync(join(tmpdir(), 'ios-inputs-'))
+  try {
+    // The build job's tree, after one of its dependencies rewrote what the signed build is made from.
+    const built = join(dir, 'built')
+    writeTree(built, {
+      'mobile/ios/App/App/public/index.html': 'the web app\n',
+      'mobile/ios/App/App/public/assets/app.js': 'its script\n',
+      'mobile/ios/App/App/capacitor.config.json': '{}\n',
+      'mobile/ios/App/App/config.xml': '<widget/>\n',
+      'mobile/ios/App/App/Info.plist': 'rewritten\n',
+      'mobile/ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme': 'a script action\n',
+      'mobile/ios/debug.xcconfig': 'rewritten\n',
+      ...Object.fromEntries(iosPlugins().map((entry) => [`mobile/${entry}/Package.swift`, 'rewritten\n'])),
+    })
+    const packed = runStep(stepScript(jobs.build ?? '', 'Pack what cap sync made, for the sign job'), { cwd: built })
+    assert.equal(packed.status, 0, packed.log)
+    const root = signCheckout(dir)
+    const temp = join(dir, 'runner')
+    mkdirSync(join(temp, 'input'), { recursive: true })
+    copyFileSync(join(built, 'scan-ios-sign-input.tar.gz'), join(temp, 'input/scan-ios-sign-input.tar.gz'))
+    const placed = runStep(stepScript(jobs.sign ?? '', 'Put the build\'s inputs in place'), { cwd: root, env: { RUNNER_TEMP: temp, PATH: systemPath } })
+    assert.equal(placed.status, 0, placed.log)
+    const text = (path: string) => readFileSync(join(root, 'mobile', path), 'utf8')
+    assert.equal(text('ios/App/App/public/index.html'), 'the web app\n')
+    assert.equal(text('ios/App/App/public/assets/app.js'), 'its script\n')
+    assert.equal(text('ios/App/App/capacitor.config.json'), '{}\n')
+    assert.equal(text('ios/App/App/config.xml'), '<widget/>\n')
+    assert.equal(text('ios/App/App/Info.plist'), 'from the checkout\n', 'a tracked file stays the checkout\'s')
+    assert.deepEqual(readdirSync(join(root, 'mobile/ios')), ['App'])
+    assert.deepEqual(readdirSync(join(root, 'mobile/ios/App')).sort(), ['App', 'CapApp-SPM'])
+    for (const entry of iosPlugins()) assert.equal(text(`${entry}/Package.swift`), `// ${entry}, as the registry has it\n`)
+    assert.deepEqual(readdirSync(temp), ['input'], 'nothing is left beside the download')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the iOS sign inputs refuse more than the build makes, a link, a way out, and a plugin the lockfile does not record', needsSignTools, () => {
+  const made = [{ name: 'public/index.html', text: 'x' }, { name: 'capacitor.config.json', text: '{}' }, { name: 'config.xml', text: 'x' }]
+  const cases: Array<[string, Parameters<typeof tarGz>[0], RegExp, string?]> = [
+    ['a file besides', [...made, { name: 'Info.plist', text: 'rewritten' }], /holds more than the build makes: \S*Info\.plist/],
+    ['a symbolic link', [...made, { name: 'public/link', type: '2', link: '../../Info.plist' }], /holds a link or a special file/],
+    ['a hard link', [...made, { name: 'public/twin', type: '1', link: 'config.xml' }], /holds a link or a special file/],
+    ['a way out', [...made, { name: 'public/../../escaped', text: 'x' }], /\.\./],
+    ['too little', made.slice(0, 2), /lacks public\/, capacitor\.config\.json or config\.xml/],
+    ['another plugin', made, /is not the node_modules\/@capacitor\/app that mobile\/package-lock\.json records/, sha512(Buffer.from('something else'))],
+  ]
+  for (const [what, entries, expected, recorded] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), 'ios-refused-'))
+    try {
+      const root = signCheckout(dir, recorded)
+      const temp = join(dir, 'runner')
+      mkdirSync(temp)
+      writeFileSync(join(dir, 'input.tar.gz'), tarGz(entries))
+      const result = spawnSync('bash', [join(root, 'scripts/native/ios-sign-inputs.sh'), join(dir, 'input.tar.gz')],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: systemPath, RUNNER_TEMP: temp } })
+      assert.notEqual(result.status, 0, what)
+      assert.match(result.stderr, expected, what)
+      assert.equal(readFileSync(join(root, 'mobile/ios/App/App/Info.plist'), 'utf8'), 'from the checkout\n', what)
+      assert.ok(!existsSync(join(root, 'mobile/node_modules')), `${what}: no plugin is unpacked`)
+      assert.equal(existsSync(join(root, 'mobile/ios/App/App/public')), recorded !== undefined, `${what}: a refused tarball places nothing`)
+      assert.deepEqual(readdirSync(temp), [], `${what}: nothing is left behind`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('the iOS build stops when it changes a file the sign job takes from its own checkout', needsBash, () => {
+  const build = stepScript(jobsOf(workflow('ios-release.yml')).build ?? '', 'Build and sync the web app')
+  const dir = mkdtempSync(join(tmpdir(), 'ios-sync-'))
+  try {
+    // A stand-in for `npm run build --prefix mobile`: what cap sync writes, and what $STUB writes besides.
+    writeTree(dir, { 'bin/npm': '#!/bin/sh\nmkdir -p mobile/ios/App/App/public\necho x > mobile/ios/App/App/public/index.html\n[ -z "$STUB" ] || echo changed >> "$STUB"\n' })
+    chmodSync(join(dir, 'bin/npm'), 0o755)
+    // Nothing of a git hook's environment, nor of this machine's git settings, reaches the throwaway repository.
+    const hermetic = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))), ...hermetic }
+    const repo = join(dir, 'repo')
+    writeTree(repo, { 'mobile/ios/.gitignore': 'App/App/public/\n', [SPM_MANIFEST]: 'as committed\n' })
+    for (const args of [['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x']]) {
+      execFileSync('git', args, { cwd: repo, env, stdio: 'ignore' })
+    }
+    const run = (stub: string) => runStep(build, { cwd: repo, env: { ...hermetic, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, STUB: stub } })
+    const same = run('')
+    assert.equal(same.status, 0, same.log)
+    for (const changed of [SPM_MANIFEST, 'mobile/ios/App/App/Extra.swift']) {
+      const result = run(changed)
+      assert.equal(result.status, 1, changed)
+      assert.ok(result.log.includes(changed) && /::error::the build changed or added files under mobile\/ios/.test(result.log), result.log)
+      execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: repo, env })
+      rmSync(join(repo, 'mobile/ios/App/App/Extra.swift'), { force: true })
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the Quest release checks the APK as Meta asks, keeps one certificate, and uploads nothing', () => {
   const wf = workflow('quest-release.yml')
   const jobs = jobsOf(wf)
@@ -496,8 +664,6 @@ test('the Quest release checks the APK as Meta asks, keeps one certificate, and 
 })
 
 // ── The container image ───────────────────────────────────────────────────────────────────────
-
-const needsBash = { skip: process.platform === 'win32' && 'needs bash' }
 
 test('the container is pushed only with publish on, by the one job that may write packages', () => {
   const wf = workflow('docker-publish.yml')
