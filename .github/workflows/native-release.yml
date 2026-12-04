@@ -16,8 +16,10 @@ name: Native Release
 #   publish          Make the GitHub pre-release. Off by default.
 #
 # Release key secrets: ANDROID_KEYSTORE_BASE64 (the keystore file, base64), ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Nothing else is secret, and no API key, server
-# address or secret is built into any app: the apps ask for the person's own Scan server.
+# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Their values reach the step that builds the APK, and so
+# Gradle, only in a run that signs with them: keystore, or auto with publish on. Nothing else is secret,
+# and no API key, server address or secret is built into any app: the apps ask for the person's own
+# Scan server.
 #
 # The installers are unsigned, apart from the macOS app's ad-hoc signature (desktop-build.yml can sign
 # and notarize them). The publish job runs only after every build job has succeeded, and uses the gh
@@ -252,20 +254,25 @@ jobs:
         env:
           SIGNING: ${{ inputs.android_signing }}
           PUBLISH: ${{ inputs.publish }}
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Whether each release-key secret is set, for the check below. Their values only in a run that signs with them.
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+          KEYSTORE_BASE64: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           keystore="$RUNNER_TEMP/android-signing.jks"
           trap 'rm -f "$keystore"' EXIT
           # The names of the release-key secrets that are empty (names only, never values).
           missing=()
-          [ -n "$KEYSTORE_BASE64" ] || missing+=(ANDROID_KEYSTORE_BASE64)
-          [ -n "$KEYSTORE_PASSWORD" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
-          [ -n "$KEY_ALIAS" ] || missing+=(ANDROID_KEY_ALIAS)
-          [ -n "$KEY_PASSWORD" ] || missing+=(ANDROID_KEY_PASSWORD)
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            flag="HAS_$name"
+            [ "${!flag}" = true ] || missing+=("$name")
+          done
           mode="$SIGNING"
           if [ "$mode" = auto ]; then
             case "${#missing[@]}" in

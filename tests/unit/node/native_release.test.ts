@@ -8,10 +8,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { androidVersionCode, appVersions, iosBuildNumber, versionProblems } from '../../../scripts/native/check-versions.mjs'
+import { runStep, stepScript } from './support/workflow-steps.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -99,8 +101,8 @@ test('the release workflow: manual only, every build first, gh and no release ac
   for (const action of uses) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${action}: GitHub's own actions only, pinned to a commit`)
   assert.doesNotMatch(wf, /VITE_API_BASE|VITE_[A-Z_]+:/, 'no server address or other VITE_ value is built in')
   const secretLines = wf.split('\n').filter((line) => line.includes('secrets.'))
-  assert.equal(secretLines.length, 4, 'the four release-key secrets, and nothing else')
-  assert.ok(secretLines.every((line) => /\$\{\{ secrets\.ANDROID_KEY(STORE_BASE64|STORE_PASSWORD|_ALIAS|_PASSWORD) \}\}/.test(line)))
+  assert.equal(secretLines.length, 8, 'the four release-key secrets, whether each is set and its value, and nothing else')
+  assert.ok(secretLines.every((line) => /\$\{\{ [^}]*\bsecrets\.ANDROID_KEY(STORE_BASE64|STORE_PASSWORD|_ALIAS|_PASSWORD)\b/.test(line)))
   assert.match(wf, /trap 'rm -f "\$keystore"' EXIT/, 'the keystore file is deleted when the step ends')
   assert.match(wf, /keytool -genkeypair/, 'a throwaway key is made in the job')
 })
@@ -135,10 +137,13 @@ test('auto signing takes the release key with all four secrets, a throwaway key 
     ['KEY_ALIAS', 'ANDROID_KEY_ALIAS'],
     ['KEY_PASSWORD', 'ANDROID_KEY_PASSWORD'],
   ]
+  const used = "(inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish))"
   for (const [env, secret] of secrets) {
-    assert.ok(apk.includes(`${env}: \${{ secrets.${secret} }}`), `${env} comes from ${secret}`)
-    assert.ok(apk.includes(`[ -n "$${env}" ] || missing+=(${secret})`), `an empty ${secret} is named, never its value`)
+    assert.ok(apk.includes(`${env}: \${{ ${used} && secrets.${secret} || '' }}`), `${env} is ${secret}, only where it signs`)
+    assert.ok(apk.includes(`HAS_${secret}: \${{ secrets.${secret} != '' }}`), `whether ${secret} is set`)
   }
+  assert.ok(apk.includes(`for name in ${secrets.map(([, secret]) => secret).join(' ')}; do\n`), 'each of the four is looked at')
+  assert.ok(apk.includes('[ "${!flag}" = true ] || missing+=("$name")'), 'an unset secret is named, never its value')
   assert.match(apk, /if \[ "\$mode" = auto \]; then\n +case "\$\{#missing\[@\]\}" in\n +0\) mode=keystore ;;\n +4\) mode=throwaway ;;\n/, 'all four or none decide')
   assert.match(apk, /\n +\*\) echo "::error::android_signing is auto, but only [^\n]*\$\{missing\[\*\]\}[^\n]*"\n +exit 1 ;;\n +esac\n/, 'one to three secrets set stops the run, naming the missing ones')
   assert.match(apk, /keystore\)\n +\[ "\$\{#missing\[@\]\}" -eq 0 \] \|\| \{ echo "::error::[^\n]*"; exit 1; \}/, 'keystore needs all four')
@@ -152,6 +157,78 @@ test('publishing takes publish on, and a dry run uses the release key only when 
   assert.ok(apk.includes('PUBLISH: ${{ inputs.publish }}'))
   assert.match(apk, /\n {10}if \[ "\$SIGNING" = auto \] && \[ "\$mode" = keystore \] && \[ "\$PUBLISH" != true \]; then\n {12}mode=throwaway\n/, 'auto in a dry run never uses the release key')
   assert.ok(apk.indexOf('"$SIGNING" = auto ] && [ "$mode" = keystore ]') < apk.indexOf('          case "$mode" in\n'), 'before the key is chosen')
+})
+
+/**
+ * The step's environment as the runner would fill it from `context`. Its expressions use only inputs, secrets, text,
+ * brackets, ||, &&, == and !=, which read the same in JavaScript.
+ */
+function stepEnv(job: string, name: string, context: { inputs: Record<string, unknown>; secrets: Record<string, string> }): Record<string, string> {
+  const step = job.split(/^ {6}- /m).find((text) => text.startsWith(`name: ${name}\n`)) ?? ''
+  const lines = (step.match(/^ {8}env:\n((?: {10}.*\n)+)/m)?.[1] ?? '').split('\n').filter((line) => line && !/^ *#/.test(line))
+  return Object.fromEntries(lines.map((line) => {
+    const [, key, expression] = line.match(/^ {10}(\w+): \$\{\{ (.+) \}\}$/) ?? []
+    assert.ok(key && expression, line)
+    assert.match(expression.replace(/(inputs|secrets)\.\w+|'\w*'|\|\||&&|[!=]=|[() ]/g, ''), /^$/, expression)
+    return [key, String(Function('inputs', 'secrets', `return ${expression}`)(context.inputs, context.secrets))]
+  }))
+}
+
+test('the release key reaches the step that runs Gradle only in a run that signs with it', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const android = workflowJobs(read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')).android ?? ''
+  const script = stepScript(android, 'Build the release APK')
+  const key = {
+    ANDROID_KEYSTORE_BASE64: Buffer.from('the release keystore').toString('base64'),
+    ANDROID_KEYSTORE_PASSWORD: 'store-password-of-the-release',
+    ANDROID_KEY_ALIAS: 'alias-of-the-release',
+    ANDROID_KEY_PASSWORD: 'key-password-of-the-release',
+  }
+  const run = (signing: string, publish: boolean, secrets: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'apk-step-'))
+    try {
+      // Stand-ins: keytool makes an empty keystore, and Gradle notes its environment and the keystore it was given.
+      const stubs = {
+        keytool: '#!/bin/sh\nwhile [ "$1" != -keystore ]; do shift; done\n: > "$2"\n',
+        gradlew: '#!/bin/sh\nenv > seen-env\n[ -z "$ANDROID_SIGNING_STORE_FILE" ] || cat "$ANDROID_SIGNING_STORE_FILE" > seen-keystore\n',
+      }
+      for (const [name, body] of Object.entries(stubs)) {
+        writeFileSync(join(dir, name), body)
+        chmodSync(join(dir, name), 0o755)
+      }
+      const env = stepEnv(android, 'Build the release APK', { inputs: { android_signing: signing, publish }, secrets })
+      const result = runStep(script, { cwd: dir, env: { ...env, TAG: 'v0.2.2', PATH: `${dir}:${process.env.PATH}` } })
+      const seen = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
+      return { ...result, env, gradle: seen('seen-env'), keystore: seen('seen-keystore'), mode: result.outputs.match(/^mode=(\w+)$/m)?.[1] }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const dry: Array<[string, boolean, string]> = [['auto', false, 'throwaway'], ['throwaway', false, 'throwaway'], ['skip', false, 'skip'], ['throwaway', true, 'throwaway'], ['skip', true, 'skip']]
+  for (const [signing, publish, mode] of dry) {
+    const what = `${signing}, publish ${publish}`
+    const result = run(signing, publish, key)
+    assert.equal(result.status, 0, `${what}: ${result.log}`)
+    assert.equal(result.mode, mode, what)
+    assert.deepEqual(['KEYSTORE_BASE64', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].map((name) => result.env[name]), ['', '', '', ''], what)
+    for (const value of [...Object.values(key), 'the release keystore']) assert.ok(!(result.gradle + result.keystore).includes(value), `${what}: Gradle does not see the release key`)
+  }
+  for (const [signing, publish] of [['auto', true], ['keystore', false], ['keystore', true]] as const) {
+    const what = `${signing}, publish ${publish}`
+    const result = run(signing, publish, key)
+    assert.equal(result.status, 0, `${what}: ${result.log}`)
+    assert.equal(result.mode, 'keystore', what)
+    assert.equal(result.keystore, 'the release keystore', what)
+    assert.match(result.gradle, /^ANDROID_SIGNING_KEY_ALIAS=alias-of-the-release$/m, what)
+  }
+  const none = Object.fromEntries(Object.keys(key).map((name) => [name, '']))
+  assert.equal(run('auto', true, none).mode, 'throwaway', 'publishing without a release key')
+  // A partly set key stops auto in a dry run too, so that a misnamed secret shows before a run that publishes.
+  for (const publish of [false, true]) {
+    const partly = run('auto', publish, { ...key, ANDROID_KEY_ALIAS: '' })
+    assert.equal(partly.status, 1, partly.log)
+    assert.match(partly.log, /::error::android_signing is auto, but only 3 of the four release-key secrets are set \(missing: ANDROID_KEY_ALIAS\)/)
+    assert.equal(partly.gradle, '')
+  }
 })
 
 test('the release APK is checked for 16 KB memory pages', () => {
