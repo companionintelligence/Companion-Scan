@@ -42,9 +42,19 @@ class RecordingFormatTest {
 
     @Test
     fun aKeyframesLineIsTheQuestMetaThenWhatTheServerAppends() {
+        // The probe has no depth map. For such a keyframe the server's line is the meta, less the two depth
+        // fields that only the server writes, then file, bytes and receivedAt.
+        assertTrue(
+            "server/wp-a-keyframes.ts still keeps all of the meta but depth and depthDropped",
+            serverKeyframes.contains("const { depth: _depth, depthDropped: _dropped, ...meta } = frame.meta"),
+        )
+        assertTrue(
+            "server/wp-a-keyframes.ts still adds no depth field to a keyframe sent without depth",
+            Regex("""const depthFields: Record<string, unknown> = depth === null\s*\? \{\}\s*:""").containsMatchIn(serverKeyframes),
+        )
         assertTrue(
             "server/wp-a-keyframes.ts still appends file, bytes and receivedAt to the meta",
-            serverKeyframes.contains("JSON.stringify({ ...frame.meta, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() })"),
+            serverKeyframes.contains("JSON.stringify({ ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() })"),
         )
         val meta = KeyframeMeta(
             index = 3,
