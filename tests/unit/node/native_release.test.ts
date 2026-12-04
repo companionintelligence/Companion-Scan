@@ -323,7 +323,7 @@ test("the Android and Quest workflows check each release build's dependency lock
   assert.ok(quest.indexOf('\n      - name: Android SDK packages') < quest.indexOf('\n      - name: Check the release dependency lock against Gradle\n'),
     'the Quest step runs once the SDK packages its Gradle build needs are in')
   assert.doesNotMatch(stepNamed(quest, 'Check the release dependency lock against Gradle'), /Native Release/,
-    'no workflow builds the Quest release APK, so the message does not say one does')
+    'Native Release does not build the Quest app, so the message does not say it does')
 })
 
 // Nothing ran the pipeline smoke test (`npm run smoke:pipeline`, scripts/smoke-pipeline.mjs) until Server CI did, so it went on

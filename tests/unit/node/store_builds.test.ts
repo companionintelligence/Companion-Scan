@@ -203,7 +203,7 @@ test('a Developer ID certificate that Apple\'s G2 authority did not issue is war
 // ── The store release workflows ───────────────────────────────────────────────────────────────
 
 /** The release workflows that build for a store. Each is started by hand and signs, or uploads, only when asked. */
-const STORE_RELEASES = ['android-release.yml', 'ios-release.yml']
+const STORE_RELEASES = ['android-release.yml', 'ios-release.yml', 'quest-release.yml']
 
 const workflow = (file: string) => readFileSync(join(ROOT, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n')
 
@@ -380,5 +380,21 @@ test('an iOS archive is checked for what App Store Connect asks, and warned abou
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('the Quest release checks the APK as Meta asks, keeps one certificate, and uploads nothing', () => {
+  const wf = workflow('quest-release.yml')
+  const jobs = jobsOf(wf)
+  const build = jobs.build ?? ''
+  assert.match(build, /\.\/gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon\n/)
+  assert.match(build, /node scripts\/native\/check-quest-apk\.mjs meta\/app\/build\/outputs\/apk\/release\/app-release-unsigned\.apk\n/)
+  assert.match(build, /node scripts\/native\/third-party-notices\.mjs --shell quest\n/)
+  const sign = jobs.sign ?? ''
+  assert.match(sign, /^ {4}environment: quest-release\n/m)
+  assert.match(sign, /scripts\/native\/sign-apk\.sh "\$\{unsigned\[0\]\}"/)
+  assert.match(sign, /EXPECTED_CERT: \$\{\{ vars\.QUEST_CERT_SHA256 \}\}[\s\S]*?\[ "\$digest" != "\$expected" \]; then\n[\s\S]*?exit 1\n/, 'another certificate stops it')
+  for (const script of runScripts(wf)) assert.doesNotMatch(script, /ovr-platform-util|curl /, 'nothing goes to Meta')
+  const gradle = read('meta/app/build.gradle.kts')
+  assert.match(gradle, /minSdk = 34\n {8}targetSdk = 34\n/, 'what Meta asks of a new immersive app')
 })
 

@@ -90,6 +90,22 @@ cd meta
 The APK is `meta/app/build/outputs/apk/debug/app-debug.apk`. It is a debug build: use it on your own
 headset only.
 
+### Release build
+
+[**Quest Release**](../../.github/workflows/quest-release.yml), started by hand, runs the JVM tests,
+builds the release APK and checks it as Meta asks of a release
+(`node scripts/native/check-quest-apk.mjs <apk>`): the package and version, `targetSdkVersion` 34,
+`android:installLocation="auto"`, a required head tracking feature, the supported headsets
+(`com.oculus.supportedDevices`, `quest3|quest3s`), a launcher icon, `excludeFromRecents` on the
+launch activity, not debuggable, under 1 GB. It keeps it unsigned, with a throwaway-signed copy for a
+sideload test, beside its third-party notices. With `sign` on (main only) it signs with APK Signature
+Scheme v2 and v3 using the environment `quest-release` (secrets `QUEST_KEYSTORE_BASE64`,
+`QUEST_KEYSTORE_PASSWORD`, and `QUEST_KEY_PASSWORD` if the key has its own; variables
+`QUEST_KEY_ALIAS` and `QUEST_CERT_SHA256`). Meta takes an update only from the certificate of the
+first upload: set `QUEST_CERT_SHA256` to it, and the job refuses any other. Nothing is uploaded to
+Meta (`tests/unit/node/store_builds.test.ts` holds the workflow to this). The workflow has not run;
+`check-quest-apk.mjs` passed on a release APK built on a Mac on 2026-12-04.
+
 ### Third-party notices
 
 Every library in the release APK, direct or transitive, is locked in `meta/app/gradle.lockfile`. The
@@ -101,8 +117,7 @@ not locked. After changing a dependency, run this in `meta/` and commit the lock
 ```
 
 The **Quest Build** workflow, when someone starts it, runs the same command and fails if the lockfile
-changes. No workflow builds the release APK, so that step is the check that sees a lockfile that no
-longer matches the build before a release is built by hand.
+changes, so that a lockfile that no longer matches the build shows before a release build fails on it.
 
 After the app's build, and `npm ci` in the repo root, this command makes the notices that a release
 attaches beside the APK:
@@ -165,6 +180,5 @@ The Quest Browser checks for the web path stay in [web-webxr.md](web-webxr.md#te
 - Licences:
   - The Meta Spatial SDK is under the Meta Platform Technologies SDK License Agreement, which must be reviewed before the app is distributed.
   - ONNX Runtime is MIT.
-  - The release workflow does not build `meta/` yet. A Quest release is built by hand, and its
-    notices are made with `third-party-notices.mjs --shell quest`, from `meta/app/gradle.lockfile`
-    ([Third-party notices](#third-party-notices)).
+  - Native Release does not build `meta/`. **Quest Release** does, with its notices
+    ([Release build](#release-build)), and has not run yet.
