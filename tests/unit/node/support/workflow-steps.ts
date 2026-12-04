@@ -35,7 +35,8 @@ export interface StepRun {
 
 /**
  * Runs a step's script with `bash -e`, as a run step without a shell of its own is, in `cwd` (an empty folder of its
- * own unless given), with only PATH, the runner's three files and folders, and `env`.
+ * own unless given), with only PATH, the runner's three files and folders, and `env`. No start-up file of this
+ * machine's is read: bash takes the socket Node gives a child as stdin for a remote shell's, and reads ~/.bashrc.
  */
 export function runStep(script: string, { env = {}, cwd, shell = 'bash' }: { env?: Record<string, string>; cwd?: string; shell?: string } = {}): StepRun {
   const temp = mkdtempSync(join(tmpdir(), 'step-'))
@@ -44,9 +45,10 @@ export function runStep(script: string, { env = {}, cwd, shell = 'bash' }: { env
     const outputs = join(temp, 'outputs')
     writeFileSync(summary, '')
     writeFileSync(outputs, '')
-    const result = spawnSync(shell, ['-e', '-c', script], {
+    const result = spawnSync(shell, ['--noprofile', '--norc', '-e', '-c', script], {
       cwd: cwd ?? temp,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: { PATH: process.env.PATH ?? '', RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: outputs, ...env },
     })
     return { status: result.status, log: `${result.stdout}${result.stderr}`, summary: readFileSync(summary, 'utf8'), outputs: readFileSync(outputs, 'utf8') }
