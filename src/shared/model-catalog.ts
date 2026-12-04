@@ -75,6 +75,7 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
     rationale: 'near-flagship reasoning at a fraction of dense compute' },
   { tag: 'qwen3-vl:30b', tier: 'moe-fast-capable', params: '~30B (MoE, active-param count unconfirmed)',
     approxDiskGB: 20, unconfirmed: true, rationale: 'same bet, other family' },
+  { tag: 'qwen4:35b-a3b', tier: 'moe-fast-capable', params: '35B (MoE)', approxDiskGB: 37 },
 
   { tag: 'qwen3.8:27b', tier: 'flagship-dense', params: '27.3B', approxDiskGB: 17.7,
     rationale: 'most VRAM headroom of the three flagships' },
