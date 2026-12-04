@@ -690,6 +690,47 @@ test('the Quest release checks the APK as Meta asks, keeps one certificate, and 
   assert.match(gradle, /minSdk = 34\n {8}targetSdk = 34\n/, 'what Meta asks of a new immersive app')
 })
 
+test('the Quest release keeps a signed APK only when its certificate is the one QUEST_CERT_SHA256 names', needsBash, () => {
+  const sign = jobsOf(workflow('quest-release.yml')).sign ?? ''
+  assert.match(sign, /\n {6}- uses: actions\/upload-artifact@[^\n]*\n {8}if: steps\.secrets\.outputs\.sign == 'true'\n {8}with:\n {10}name: scan-quest-release-signed\n/, 'nothing is kept from a failed signing')
+  const step = stepScript(sign, 'Sign the APK, and hold it to the release certificate')
+  const digest = 'ab'.repeat(32)
+  const run = (expected: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'quest-sign-'))
+    try {
+      // The checkout, with a stand-in for the signing script that names the certificate as apksigner does.
+      writeTree(dir, {
+        'checkout/scripts/native/sign-apk.sh': `#!/bin/sh\ncp "$1" "$2"\necho "Signer #1 certificate SHA-256 digest: ${digest}"\n`,
+        'runner/unsigned/companion-scan-quest_1.0.0-1-unsigned.apk': 'apk',
+        'runner/unsigned/notices/NOTICES.txt': 'notices',
+      })
+      chmodSync(join(dir, 'checkout/scripts/native/sign-apk.sh'), 0o755)
+      const result = runStep(step, {
+        cwd: join(dir, 'checkout'),
+        env: { RUNNER_TEMP: join(dir, 'runner'), KEYSTORE_BASE64: 'a2V5', SIGN_STORE_PASSWORD: 'x', KEY_PASSWORD: '', SIGN_KEY_ALIAS: 'release', EXPECTED_CERT: expected },
+      })
+      assert.ok(!existsSync(join(dir, 'runner/quest-release-key')), 'the keystore does not outlive the step')
+      return { ...result, sums: existsSync(join(dir, 'checkout/signed/SHA256SUMS.txt')) }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const unset = run('')
+  assert.equal(unset.status, 1, unset.log)
+  assert.match(unset.log, new RegExp(`^::error::QUEST_CERT_SHA256 is not set.* This key's certificate SHA-256 is ${digest}:`, 'm'))
+  assert.match(unset.summary, new RegExp(digest), 'the digest to set it to is in the summary')
+  assert.ok(!unset.sums)
+  const another = run('cd'.repeat(32))
+  assert.equal(another.status, 1, another.log)
+  assert.match(another.log, /::error::the APK is signed with the certificate \S+, not the one in QUEST_CERT_SHA256/)
+  assert.ok(!another.sums)
+  // As keytool prints it.
+  const same = run(Array(32).fill('AB').join(':'))
+  assert.equal(same.status, 0, same.log)
+  assert.equal(same.summary, `Signed with the certificate SHA-256 ${digest}.\n`)
+  assert.ok(same.sums)
+})
+
 // ── The container image ───────────────────────────────────────────────────────────────────────
 
 test('the container is pushed only with publish on, by the one job that may write packages', () => {

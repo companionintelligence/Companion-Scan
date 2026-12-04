@@ -102,9 +102,13 @@ sideload test, beside its third-party notices. With `sign` on (main only) it sig
 Scheme v2 and v3 using the environment `quest-release` (secrets `QUEST_KEYSTORE_BASE64`,
 `QUEST_KEYSTORE_PASSWORD`, and `QUEST_KEY_PASSWORD` if the key has its own; variables
 `QUEST_KEY_ALIAS` and `QUEST_CERT_SHA256`). Meta takes an update only from the certificate of the
-first upload: set `QUEST_CERT_SHA256` to it, and the job refuses any other. Nothing is uploaded to
-Meta (`tests/unit/node/store_builds.test.ts` holds the workflow to this). The workflow has not run;
-`check-quest-apk.mjs` passed on a release APK built on a Mac on 2026-12-04.
+first upload, so `QUEST_CERT_SHA256` holds that certificate's SHA-256, and the job fails, keeping
+nothing it signed, when the key's certificate is another one or the variable is empty. With it empty,
+the job prints the key's digest first: if that is the release key, set the variable to it and run
+again. `keytool -list -v -keystore <file> -alias <alias>` shows the same digest, as `SHA256`, before
+any run. Nothing is uploaded to Meta (`tests/unit/node/store_builds.test.ts` holds the workflow to
+this). The workflow has not run; `check-quest-apk.mjs` passed on a release APK built on a Mac on
+2026-12-04.
 
 ### Third-party notices
 
