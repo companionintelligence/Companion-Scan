@@ -15,31 +15,36 @@
  * synthetic — the data path (served .ply → SplatMesh) is identical to a real run.
  *
  * Run:
+ *   npm run test:box -- tests/mock-splat-train.spec.ts   # its own servers, the fixture made fresh
+ * or against servers of your own:
  *   npm run test:splat:make-fixture      # one-time (re-run after edits)
  *   API_URL=http://localhost:8000 VITE_URL=http://localhost:5173 \
  *     npx playwright test --project=chromium-mock mock-splat-train
  */
 import { test, expect } from '@playwright/test'
-import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { openSplatTools, splatFixtureServed } from './support/splat-specs'
 
 const SCAN_BASE = 'splat-fixture'
-const SCANS_DIR = join(process.cwd(), 'scans')
 const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'splat-train', 'screenshots')
 
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
 
-const fixtureReady = existsSync(join(SCANS_DIR, `${SCAN_BASE}.splat-train.manifest.json`))
+let fixtureReady = false
 
 test.describe('Splat-train server processing + viewer splat layer', () => {
-  test.skip(!fixtureReady, 'Fixture missing — run: npm run test:splat:make-fixture')
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
   test.beforeAll(async () => {
+    fixtureReady = await splatFixtureServed(`${SCAN_BASE}.splat-train.manifest.json`)
     await mkdir(SCREENSHOT_DIR, { recursive: true })
+  })
+
+  test.beforeEach(() => {
+    test.skip(!fixtureReady, 'Fixture missing — run: npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
   })
 
   test('server serves the trained-splat manifest + .ply with correct mimes', async ({ request }) => {
@@ -65,7 +70,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
   })
 
   test('server serves the splat-finish manifest + .sog + .compressed.ply with correct mimes', async ({ request }) => {
-    const finishReady = existsSync(join(SCANS_DIR, `${SCAN_BASE}.splat-finish.manifest.json`))
+    const finishReady = await splatFixtureServed(`${SCAN_BASE}.splat-finish.manifest.json`)
     test.skip(!finishReady, 'finish fixture missing — re-run: npm run test:splat:make-fixture')
 
     const manifest = await request.get(apiPath(`/scans/${SCAN_BASE}.splat-finish.manifest.json`))
@@ -107,6 +112,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     await page.goto('/viewer.html?world=default')
     await page.click('.sidebar-tab[data-tab="layers"]')
     await expect(page.locator('#splat-toolbox-section')).toBeVisible()
+    await openSplatTools(page)
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-splat-panel.png'), fullPage: false })
   })
@@ -114,6 +120,8 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
   test('splat-train option appears in the processing-queue dropdown', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
     await page.click('.sidebar-tab[data-tab="world"]')
+    // The job list is in the "Advanced queue" section, which starts closed (opened as mock-editor-inventory does).
+    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     const select = page.locator('#job-type')
     await expect(select).toBeVisible()
     const options = await select.locator('option').allTextContents()
@@ -178,7 +186,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
 
   test('splat layer prefers the finished compressed artifact and the toolbox shows finish output', async ({ page }) => {
     if (!API_URL) test.skip()
-    const finishReady = existsSync(join(SCANS_DIR, `${SCAN_BASE}.splat-finish.manifest.json`))
+    const finishReady = await splatFixtureServed(`${SCAN_BASE}.splat-finish.manifest.json`)
     test.skip(!finishReady, 'finish fixture missing — re-run: npm run test:splat:make-fixture')
     page.on('pageerror', (err) => console.error('[page]', err))
     await page.route('**/scans/**', async (route) => {
@@ -241,6 +249,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     expect(result!.numSplats).toBe(1200)
     expect(result!.statsText).toContain('Compressed:')
     expect(result!.statsText).toContain('.sog')
+    await openSplatTools(page)
     await expect(page.locator('#splat-download-sog-link')).toBeVisible()
     await expect(page.locator('#splat-download-sog-link')).toHaveAttribute('href', /\.sog$/)
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
@@ -249,7 +258,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
 
   test('a failed train surfaces its error and never loads a mesh', async ({ page }) => {
     if (!API_URL) test.skip()
-    const errReady = existsSync(join(SCANS_DIR, `${SCAN_BASE}-err.splat-train.manifest.json`))
+    const errReady = await splatFixtureServed(`${SCAN_BASE}-err.splat-train.manifest.json`)
     test.skip(!errReady, 'error fixture missing — re-run: npm run test:splat:make-fixture')
     page.on('pageerror', (err) => console.error('[page]', err))
     await page.route('**/scans/**', async (route) => {
