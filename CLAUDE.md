@@ -20,7 +20,7 @@ npm start                    # API server (:8000) + Vite HTTPS dev server (:5173
 npm run typecheck:server     # type-check the server and its suite (do this after any server change)
 npm run typecheck:tests      # type-check tests/*.spec.ts — `tsc --noEmit` does NOT
 npm run test:server          # the server unit suite (tests/unit/server/, node:test)
-npm run test:viewport        # pinch-zoom must stay on (WCAG 1.4.4): viewport tags, root touch-action, iOS gesture* handlers, 16px text fields on touch screens. Local only: both workflows are manual
+npm run test:viewport        # pinch-zoom must stay on (WCAG 1.4.4): viewport tags, root touch-action, iOS gesture* handlers, 16px text fields on touch screens. Local only: every workflow is manual
 npm run qr -- "/scanner.html?world=default"   # QR code for on-device testing
 npm run logs:watch           # stream a phone's console (?debug=remote on the page, CLIENT_LOGS_BROADCAST=1 on the server)
 ```
