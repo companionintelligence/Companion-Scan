@@ -588,6 +588,8 @@ BRUSH_E2E=1 node --test --test-name-pattern=BRUSH_E2E \
   tests/unit/server/splat_train.test.ts
 
 # Playwright integration — synthetic fixture + UI + screenshots
+npm run test:box -- tests/mock-splat-train.spec.ts   # its own servers, the fixture made fresh
+# or against servers of your own:
 npm run test:splat:make-fixture      # one-time (re-run after edits)
 API_URL=http://localhost:8000 VITE_URL=http://localhost:5173 \
   npx playwright test --project=chromium-mock mock-splat-train

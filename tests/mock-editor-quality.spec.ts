@@ -15,6 +15,8 @@
  * SparkJS's own URL resolution) hit the test server, mirroring mock-splat-train.
  *
  * Run:
+ *   npm run test:box -- tests/mock-editor-quality.spec.ts   # its own servers, homes and fixture
+ * or against servers of your own:
  *   npm run gen:test-data                 # once, for the plain homes
  *   npm run test:splat:make-fixture       # once, for the Photoreal fixture
  *   API_URL=http://localhost:8000 VITE_URL=http://localhost:5173 \
@@ -24,16 +26,16 @@ import { test, expect } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { splatFixtureServed } from './support/splat-specs'
 
 const SCAN_BASE = 'splat-fixture'
-const SCANS_DIR = join(process.cwd(), 'scans')
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'splat-train', 'screenshots')
 
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
 
-const fixtureReady = existsSync(join(SCANS_DIR, `${SCAN_BASE}.splat-train.manifest.json`))
+let fixtureReady = false
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
 
 // Forward in-page /scans + /sessions fetches to the API server so the viewer's
@@ -59,6 +61,7 @@ test.describe('map-quality headline', () => {
   test.setTimeout(120_000)
 
   test.beforeAll(async ({ request }) => {
+    fixtureReady = await splatFixtureServed(`${SCAN_BASE}.splat-train.manifest.json`)
     await mkdir(SCREENSHOT_DIR, { recursive: true })
     if (!homesAvailable) return
     const index = JSON.parse(readFileSync(join(HOMES_DIR, 'index.json'), 'utf8')) as
@@ -129,7 +132,7 @@ test.describe('map-quality headline', () => {
   })
 
   test('the splat-fixture scan reads Photoreal', async ({ page }) => {
-    test.skip(!fixtureReady, 'fixture missing — run: npm run test:splat:make-fixture')
+    test.skip(!fixtureReady, 'fixture missing — run: npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
     test.skip(!API_URL, 'API_URL required to route fixture artifacts')
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeArtifacts(page)
@@ -147,7 +150,7 @@ test.describe('map-quality headline', () => {
   })
 
   test('the processing line appears when a quality job is queued', async ({ page }) => {
-    test.skip(!fixtureReady, 'fixture missing — run: npm run test:splat:make-fixture')
+    test.skip(!fixtureReady, 'fixture missing — run: npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
     test.skip(!API_URL, 'API_URL required to route fixture artifacts')
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeArtifacts(page)

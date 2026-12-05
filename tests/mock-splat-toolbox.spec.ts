@@ -17,22 +17,23 @@
  * intercepts never send a real video — a tiny fake blob stands in for the 4K clip.
  *
  * Run:
+ *   npm run test:box -- tests/mock-splat-toolbox.spec.ts   # its own servers, the fixture made fresh
+ * or against servers of your own:
  *   npm run test:splat:make-fixture      # one-time (re-run after edits)
  *   API_URL=http://localhost:8000 VITE_URL=http://localhost:5173 \
  *     npx playwright test --project=chromium-mock mock-splat-toolbox
  */
 import { test, expect } from '@playwright/test'
-import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { openSplatTools, splatFixtureServed } from './support/splat-specs'
 
 const SCAN_BASE = 'splat-fixture'
-const SCANS_DIR = join(process.cwd(), 'scans')
 const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'splat-train', 'screenshots')
 
 const API_URL = process.env['API_URL'] ?? ''
 
-const fixtureReady = existsSync(join(SCANS_DIR, `${SCAN_BASE}.splat-detect.manifest.json`))
+let fixtureReady = false
 
 /** Route in-page /scans fetches at the API server (mirrors mock-splat-train). */
 async function routeScansToApi(page: import('@playwright/test').Page): Promise<void> {
@@ -46,24 +47,36 @@ async function routeScansToApi(page: import('@playwright/test').Page): Promise<v
 }
 
 /**
- * The Splat tools section is a <details> that starts closed, so every control in it is hidden until it is opened.
- * Open it the way a person does, by its summary, unless it is open already.
+ * Answers the page's job POST here, so no job runs. On the test server a splat-train or splat-detect job finds no
+ * Brush or detector and writes a 'skipped' manifest over the fixture's, which the tests after it read: the detect
+ * overlay below, mock-splat-train's served manifest and mock-editor-quality's Photoreal tier.
  */
-async function openSplatTools(page: import('@playwright/test').Page): Promise<void> {
-  const section = page.locator('#splat-toolbox-section')
-  if (!(await section.evaluate((el) => (el as HTMLDetailsElement).open))) {
-    await section.locator(':scope > summary').click()
-  }
-  await expect(section).toHaveJSProperty('open', true)
+async function answerJobPosts(page: import('@playwright/test').Page): Promise<void> {
+  await page.route('**/worlds/default/jobs', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    const job = route.request().postDataJSON() as { type?: string; scanId?: string }
+    await route.fulfill({
+      status: 202,
+      contentType: 'application/json',
+      body: JSON.stringify({ jobId: 'job-splat-toolbox-test', type: job.type, scanId: job.scanId, status: 'queued' }),
+    })
+  })
 }
 
 test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
-  test.skip(!fixtureReady, 'Fixture missing — run: npm run test:splat:make-fixture')
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
+  // The viewer registers /sw.js, and a service worker sends fetches past page.route: the job POSTs would reach the
+  // server and run real jobs against the fixture scan (answerJobPosts). Block the worker, as mock-floor-plan does.
+  test.use({ serviceWorkers: 'block' })
 
   test.beforeAll(async () => {
+    fixtureReady = await splatFixtureServed(`${SCAN_BASE}.splat-detect.manifest.json`)
     await mkdir(SCREENSHOT_DIR, { recursive: true })
+  })
+
+  test.beforeEach(() => {
+    test.skip(!fixtureReady, 'Fixture missing — run: npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
   })
 
   test('renders the consolidated toolbox with no planned/future splat row', async ({ page }) => {
@@ -95,6 +108,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
   })
 
   test('Train splat POSTs a splat-train job for the selected scan', async ({ page }) => {
+    await answerJobPosts(page)
     await page.goto('/viewer.html?world=default')
     await page.click('.sidebar-tab[data-tab="layers"]')
 
@@ -117,6 +131,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
   })
 
   test('Detect objects POSTs a splat-detect job with the typed prompt', async ({ page }) => {
+    await answerJobPosts(page)
     await page.goto('/viewer.html?world=default')
     await page.click('.sidebar-tab[data-tab="layers"]')
 
