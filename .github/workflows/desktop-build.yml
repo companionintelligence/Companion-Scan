@@ -1,14 +1,40 @@
 name: Desktop Build
 
-# Developer builds of the desktop app (the editor and viewer) for Windows, macOS and Linux, kept
-# as Actions artifacts for 14 days. Nothing is published here: native-release.yml makes the
-# GitHub pre-release, from the same build steps. The installers are unsigned, except that the
-# macOS app is ad-hoc signed (bundle.macOS.signingIdentity "-"). See desktop/README.md.
+# Builds of the desktop app (the editor and viewer) for Windows, macOS and Linux, kept as Actions
+# artifacts for 14 days. Nothing is published here: native-release.yml makes the GitHub pre-release,
+# from the same build steps. With sign off, the default, nothing is signed but the macOS app, ad hoc
+# (bundle.macOS.signingIdentity "-"). See desktop/README.md.
+#
+# sign (main only) also signs the installers, with the secrets of the environment `desktop-signing`:
+#
+#   macOS    APPLE_CERTIFICATE (base64 of a "Developer ID Application" .p12) and
+#            APPLE_CERTIFICATE_PASSWORD; to notarize and staple as well, APPLE_ID, APPLE_PASSWORD
+#            (an app-specific password) and APPLE_TEAM_ID. APPLE_SIGNING_IDENTITY is optional, for a
+#            .p12 that holds several. The job prints who issued the certificate, and warns unless
+#            that is Apple's Developer ID G2 authority.
+#   Windows  Azure Artifact Signing over GitHub OIDC, as Companion-Hub signs: AZURE_TENANT_ID,
+#            AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT
+#            and AZURE_CERTIFICATE_PROFILE. The Entra app needs a federated credential for this
+#            repository's `desktop-signing` environment, and the signer role on the certificate
+#            profile. The setup .exe and the .msi are signed; the program inside them is not.
+#   Linux    The .deb and .rpm are not signed.
+#
+# A platform whose secrets are missing is left unsigned, and its sign job says which are missing.
+# Only the two sign jobs see these secrets: they run no npm, Cargo or Tauri build, and sign what the
+# build job made. Create the environment (Settings, Environments) with a required reviewer and main
+# as its only deployment branch before adding the secrets: GitHub creates a missing environment on
+# first use, with no protection.
 #
 # No VITE_API_BASE: the app asks for the person's own Scan server, and no address, key or
 # secret is built in.
 on:
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the installers with the desktop-signing secrets and notarize macOS (off builds unsigned)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -19,9 +45,11 @@ permissions:
 env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
+# A newer run cancels an older one, but never a signing run, which may be waiting for its
+# environment's approval or for Apple's notary service.
 concurrency:
-  group: desktop-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-build-${{ github.ref }}-${{ inputs.sign }}
+  cancel-in-progress: ${{ !inputs.sign }}
 
 jobs:
   build:
@@ -37,18 +65,31 @@ jobs:
             rust-targets: x86_64-pc-windows-msvc
             tauri-args: --bundles nsis,msi
             bundle-dir: desktop/src-tauri/target/release/bundle
+            signing: unsigned
           - name: macOS universal
             os: macos-latest
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             tauri-args: --target universal-apple-darwin --bundles app,dmg
             bundle-dir: desktop/src-tauri/target/universal-apple-darwin/release/bundle
+            signing: adhoc-signed
           - name: Linux
             os: ubuntu-22.04
             rust-targets: x86_64-unknown-linux-gnu
             tauri-args: --bundles deb,rpm
             bundle-dir: desktop/src-tauri/target/release/bundle
+            signing: unsigned
+    env:
+      BUNDLE_DIR: ${{ matrix.bundle-dir }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Signing runs from main only
+        if: inputs.sign && github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::sign works only on main, and this run is on another branch: the signing secrets are for builds of main."
+          exit 1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
@@ -88,7 +129,242 @@ jobs:
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: scan-desktop-${{ runner.os }}
+          name: scan-desktop-${{ runner.os }}-${{ matrix.signing }}
           path: ${{ matrix.bundle-dir }}/**
+          if-no-files-found: error
+          retention-days: 14
+      - name: Say how these installers are signed
+        shell: bash
+        env:
+          SIGNING: ${{ matrix.signing }}
+          SIGN: ${{ inputs.sign }}
+        run: |
+          if [ "$SIGN" != true ]; then
+            said="$RUNNER_OS: the installers kept here are $SIGNING, since sign is off."
+          elif [ "$RUNNER_OS" = Linux ]; then
+            said="Linux: the .deb and .rpm are not signed: no Linux signing is set up."
+          else
+            said="$RUNNER_OS: the installers kept here are $SIGNING. The sign job signs them, and keeps the signed ones under a name of their own."
+          fi
+          echo "$said" >> "$GITHUB_STEP_SUMMARY"
+      # The app itself, for the sign job: tar keeps the permissions and links an artifact upload would drop.
+      - name: Pack the macOS app for signing
+        if: inputs.sign && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          apps=("$BUNDLE_DIR"/macos/*.app)
+          [ "${#apps[@]}" -eq 1 ] && [ -d "${apps[0]}" ] || { echo "::error::expected one app in $BUNDLE_DIR/macos, found: ${apps[*]}"; exit 1; }
+          tar -czf scan-macos-app.tar.gz -C "$BUNDLE_DIR/macos" "$(basename "${apps[0]}")"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.sign && runner.os == 'macOS'
+        with:
+          name: scan-desktop-macOS-app
+          path: scan-macos-app.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-macos:
+    name: Sign and notarize the macOS app
+    needs: build
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: desktop-signing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: See which macOS signing secrets exist
+        id: secrets
+        env:
+          HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD != '' }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          missing() {
+            local name flag list=""
+            for name in "$@"; do
+              flag="HAS_$name"
+              [ "${!flag}" = true ] || list="$list${list:+, }$name"
+            done
+            printf '%s' "$list"
+          }
+          no_certificate="$(missing APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD)"
+          no_notary="$(missing APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID)"
+          sign=false
+          notarize=false
+          if [ -n "$no_certificate" ]; then
+            said="macOS is not signed: missing $no_certificate. The ad-hoc signed disk image of the build job stands."
+          elif [ -n "$no_notary" ]; then
+            sign=true
+            said="macOS is signed with Developer ID but not notarized: missing $no_notary. Gatekeeper still stops a downloaded copy."
+          else
+            sign=true
+            notarize=true
+            said="macOS is signed with Developer ID, notarized and stapled by the next steps."
+          fi
+          echo "sign=$sign" >> "$GITHUB_OUTPUT"
+          echo "notarize=$notarize" >> "$GITHUB_OUTPUT"
+          echo "$said" >> "$GITHUB_STEP_SUMMARY"
+          [ "$notarize" = true ] || echo "::warning::$said"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: scan-desktop-macOS-app
+          path: ${{ runner.temp }}/app
+      - name: Sign, and notarize, the app and its disk image
+        if: steps.secrets.outputs.sign == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARIZE: ${{ steps.secrets.outputs.notarize }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$certificate"' EXIT
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          (umask 077 && printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate")
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="${APPLE_SIGNING_IDENTITY:-}"
+          if [ -z "$identity" ]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -n 1)"
+          fi
+          [ -n "$identity" ] || { echo "::error::APPLE_CERTIFICATE holds no Developer ID Application identity."; exit 1; }
+          # APPLE_SIGNING_IDENTITY may be a certificate's name or its hash: the lookup takes a name.
+          case "$identity" in
+            "Developer ID Application:"*) common_name="$identity" ;;
+            *) common_name="Developer ID Application:" ;;
+          esac
+          security find-certificate -c "$common_name" -p "$keychain" > "$RUNNER_TEMP/developer-id.pem"
+          bash scripts/native/developer-id-issuer.sh "$RUNNER_TEMP/developer-id.pem"
+          mkdir -p "$RUNNER_TEMP/stage" signed
+          tar -xzf "$RUNNER_TEMP/app/scan-macos-app.tar.gz" -C "$RUNNER_TEMP/stage"
+          apps=("$RUNNER_TEMP/stage"/*.app)
+          version="$(node -p "require('./desktop/package.json').version")"
+          name="$(node scripts/native/release-notes.mjs --asset macos-dmg --version "$version")"
+          args=(--app "${apps[0]}" --identity "$identity" --keychain "$keychain")
+          if [ "$NOTARIZE" = true ]; then
+            args+=(--notarize)
+          else
+            name="${name%.dmg}-signed-not-notarized.dmg"
+          fi
+          bash scripts/native/sign-macos-app.sh "${args[@]}" --dmg "signed/$name"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: scan-desktop-macOS-signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Delete the signing keychain
+        if: always() && steps.secrets.outputs.sign == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  # No checkout: this job holds the Azure sign-in and runs no repository code. id-token is for that sign-in alone.
+  sign-windows:
+    name: Sign the Windows installers
+    needs: build
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: desktop-signing
+    permissions:
+      id-token: write
+    steps:
+      - name: See which Windows signing secrets exist
+        id: secrets
+        shell: bash
+        env:
+          HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          HAS_AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' }}
+          HAS_AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT != '' }}
+          HAS_AZURE_CERTIFICATE_PROFILE: ${{ secrets.AZURE_CERTIFICATE_PROFILE != '' }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_SUBSCRIPTION_ID AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_CERTIFICATE_PROFILE; do
+            flag="HAS_$name"
+            [ "${!flag}" = true ] || missing="$missing${missing:+, }$name"
+          done
+          if [ -n "$missing" ]; then
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            echo "Windows is not signed: missing $missing. The unsigned installers of the build job stand." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Windows is not signed: missing $missing. The unsigned installers of the build job stand."
+          else
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+            echo "Windows installers are signed with Azure Artifact Signing by the next steps." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: scan-desktop-Windows-unsigned
+          path: signed
+      - name: Sign in to Azure
+        if: steps.secrets.outputs.sign == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the installers with Azure Artifact Signing
+        if: steps.secrets.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\signed
+          files-folder-filter: exe,msi
+          files-folder-recurse: true
+          files-folder-depth: 2
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          # The action caches its signing tools by default; fetch them fresh beside the credential.
+          cache-dependencies: false
+          # The Azure CLI session of the step above, and no other credential source.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Require a valid signature on the setup .exe and the .msi
+        if: steps.secrets.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -Path signed -Recurse -File -Include *.exe, *.msi)
+          if ($files.Count -ne 2) { Write-Host "::error::expected the setup .exe and the .msi, found $($files.Count) installers"; exit 1 }
+          foreach ($file in $files) {
+            $status = (Get-AuthenticodeSignature -FilePath $file.FullName).Status
+            Write-Host "$($file.Name): $status"
+            if ($status -ne 'Valid') { Write-Host "::error::$($file.Name) is not validly signed ($status)"; exit 1 }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: scan-desktop-Windows-signed
+          path: signed/
           if-no-files-found: error
           retention-days: 14

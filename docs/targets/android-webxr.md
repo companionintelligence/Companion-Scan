@@ -61,7 +61,11 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
   It checks that the bundle left the engine out before Gradle runs.
   - It passed in run 45480257543 on 2026-11-24, at `da82b88` on `feat/xreal-aura-target`, which merged as #308.
     The workflow has not changed since.
-  - Native Release does not build this APK.
+  - Native Release does not build this APK. Android Release
+    ([`android-release.yml`](../../.github/workflows/android-release.yml)) builds a release one,
+    unsigned with a throwaway-signed copy, or signed with the upload key on request. That workflow
+    has not run yet; the same Gradle build of it ran here on 2026-12-04, and its APK targets API 36
+    and passed the 16 KB page checks. No device has run it.
 - **Built again for the device kit** on 2026-11-25, at `9872ccb`: a debug APK of 25.6 MiB that names the
   kit's Scan server. It has not run on a device.
 - **Unit tests:**

@@ -57,7 +57,8 @@ Unity is left-handed with +Z forward. The server and WebXR are right-handed with
 
 ## Verified here
 
-- `dotnet run --project Tests/CoreHarness`: 1054 checks, 0 failed (.NET SDK 8.0.133).
+- `dotnet run --project Tests/CoreHarness`: 1054 checks, 0 failed (.NET SDK 8.0.133). The `aura-core` job of the
+  Subsystem Tests workflow runs it, when started by hand.
 - The Unity-facing code compiles against compile-only stubs of the Unity API, for both the Android branch and the editor branch, with 0 errors and 0 warnings. The stubs copy the signatures the code calls. They are not Unity, so the first real compile happens in the Editor.
 - `Packages/manifest.json` and the two `.asmdef` files parse as JSON.
 

@@ -1,0 +1,383 @@
+name: iOS Release
+
+# The App Store Connect build of the iOS app (com.companionintelligence.scan), started by hand.
+#
+# With sign off, the default, it makes an unsigned archive and checks it, and signs and uploads nothing.
+#
+# sign (main only) archives the app again with the owner's distribution certificate and App Store profile, checks the
+# signature and exports the .ipa for App Store Connect. Secrets of the environment `ios-signing`: APPLE_TEAM_ID,
+# IOS_DIST_CERT_P12_BASE64 and IOS_DIST_CERT_PASSWORD (an "Apple Distribution" certificate), and
+# IOS_PROVISIONING_PROFILE_BASE64 (an App Store profile for the app, with the Increased Memory Limit capability).
+# Without any of them nothing is signed, and the sign job says so; with only some it stops.
+#
+# upload (with sign) sends the build to App Store Connect, where TestFlight shows it once Apple has processed it, with
+# an App Store Connect API key: APPSTORE_ISSUER_ID, APPSTORE_KEY_ID and APPSTORE_PRIVATE_KEY (the text of the .p8).
+# Nothing is submitted for review. The app's App Store Connect record must exist.
+#
+# runner and xcode_version choose the Xcode. macos-26 builds with Xcode 26 and the iOS 26 SDK, which App Store Connect
+# asks for now; xcode-27 builds with the iOS 27 SDK, which it asks for from April 2027. The app already targets iOS 18,
+# has a launch screen and uses the UIScene life cycle. The checks fail on anything older than the iOS 26 SDK, and
+# warn below 27.
+#
+# Export compliance: Info.plist says ITSAppUsesNonExemptEncryption false (tests/unit/node/mobile_shell_config.test.ts
+# keeps the app's own code free of encryption). Declaring that to Apple is the owner's.
+#
+# Only the sign job sees the secrets, and it runs no npm command. It builds from its own checkout: from the build job it
+# takes only what the web build and `cap sync` made, and it gets the Capacitor plugins from the registry, at the SHA-512
+# mobile/package-lock.json records (scripts/native/ios-sign-inputs.sh). Create the environment (Settings, Environments)
+# with a required reviewer and main as its only deployment branch before adding secrets: GitHub creates a missing
+# environment on first use, with no protection.
+#
+# No VITE_API_BASE: the app asks for the person's own Scan server, and no address, key or secret is built in.
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign and export the .ipa with the ios-signing environment's certificate and profile (off archives unsigned)
+        required: false
+        default: false
+        type: boolean
+      upload:
+        description: Upload the signed build to App Store Connect for TestFlight (needs sign)
+        required: false
+        default: false
+        type: boolean
+      runner:
+        description: Runner image (macos-26 has Xcode 26; xcode-27 has Xcode 27 and the iOS 27 SDK)
+        required: false
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - xcode-27
+      xcode_version:
+        description: Xcode to select on that runner, such as 26.4 (empty keeps the image's default)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# onnxruntime-node's install script downloads a CUDA build that answers 404 on Linux x64 (see mobile-build.yml); no job
+# here runs a model.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
+# A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+concurrency:
+  group: ios-release-${{ github.ref }}-${{ inputs.sign }}
+  cancel-in-progress: ${{ !inputs.sign }}
+
+jobs:
+  build:
+    name: iOS (unsigned archive)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.versions.outputs.version }}
+      build: ${{ steps.versions.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        env:
+          SIGN: ${{ inputs.sign }}
+          UPLOAD: ${{ inputs.upload }}
+          REF: ${{ github.ref }}
+          XCODE_VERSION: ${{ inputs.xcode_version }}
+        run: |
+          if [ "$SIGN" = true ] && [ "$REF" != refs/heads/main ]; then
+            echo "::error::sign works only on main, and this run is on another branch: the signing secrets are for builds of main."
+            exit 1
+          fi
+          if [ "$UPLOAD" = true ] && [ "$SIGN" != true ]; then
+            echo "::error::upload needs sign: App Store Connect takes only a signed build."
+            exit 1
+          fi
+          if [ -n "$XCODE_VERSION" ] && ! [[ "$XCODE_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::xcode_version is a version such as 26.4, not '$XCODE_VERSION'"
+            exit 1
+          fi
+      - name: Select Xcode
+        env:
+          XCODE_VERSION: ${{ inputs.xcode_version }}
+        run: |
+          if [ -n "$XCODE_VERSION" ]; then
+            dir="/Applications/Xcode_$XCODE_VERSION.app"
+            [ -d "$dir" ] || { echo "::error::this runner has no $dir; it has: $(printf '%s ' /Applications/Xcode*.app)"; exit 1; }
+            sudo xcode-select -s "$dir"
+          fi
+          xcodebuild -version
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix mobile
+      - name: Check shell config and app versions
+        id: versions
+        run: |
+          set -euo pipefail
+          npm run test:native --prefix mobile
+          node scripts/native/check-versions.mjs
+          echo "version=$(node -p "require('./mobile/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "build=$(node -e "import('./scripts/native/check-versions.mjs').then((m) => console.log(m.iosBuildNumber()))")" >> "$GITHUB_OUTPUT"
+      - name: Build and sync the web app
+        run: |
+          set -euo pipefail
+          npm run build --prefix mobile
+          # The sign job builds from its own checkout: a tracked file the build changed here, or a new one git does not
+          # ignore, would be missing from the signed archive.
+          changed="$(git status --porcelain --untracked-files=all -- mobile/ios)"
+          if [ -n "$changed" ]; then
+            printf '%s\n' "$changed"
+            echo "::error::the build changed or added files under mobile/ios that git does not ignore. Run npm run build --prefix mobile and commit them."
+            exit 1
+          fi
+      # The on-device splat solve (mobile/ios/SplatKit) links MLX, whose Metal kernels need the Metal compiler.
+      # Xcode ships it as a separate component, which the runner image does not always have.
+      - name: Metal Toolchain, if the image lacks it
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Archive, unsigned
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" -onlyUsePackageVersionsFromResolvedFile \
+            -archivePath "$RUNNER_TEMP/Scan.xcarchive" CODE_SIGNING_ALLOWED=NO archive
+      - name: Check the archive
+        env:
+          VERSION: ${{ steps.versions.outputs.version }}
+          BUILD: ${{ steps.versions.outputs.build }}
+        run: scripts/native/check-ios-archive.sh "$RUNNER_TEMP/Scan.xcarchive" "$VERSION" "$BUILD"
+      - name: Gather the unsigned archive
+        env:
+          VERSION: ${{ steps.versions.outputs.version }}
+          BUILD: ${{ steps.versions.outputs.build }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          stem="release/companion-scan_${VERSION}-${BUILD}_ios"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/Scan.xcarchive" "$stem-unsigned.xcarchive.zip"
+          cp mobile/build/third-party-notices.json "$stem-third-party-notices.json"
+          cd release
+          shasum -a 256 -- companion-scan_* > SHA256SUMS-ios.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scan-ios-unsigned-archive
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+      # What the sign job's checkout lacks: what the web build and `cap sync` made. Every file git tracks that it builds
+      # from is its own checkout's, and it gets the Capacitor plugins itself (scripts/native/ios-sign-inputs.sh).
+      - name: Pack what cap sync made, for the sign job
+        if: inputs.sign
+        run: COPYFILE_DISABLE=1 tar -czf scan-ios-sign-input.tar.gz -C mobile/ios/App/App public capacitor.config.json config.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.sign
+        with:
+          name: scan-ios-sign-input
+          path: scan-ios-sign-input.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Say how this build is signed
+        env:
+          SIGN: ${{ inputs.sign }}
+        run: |
+          if [ "$SIGN" = true ]; then said="unsigned here; the sign job archives it again and signs it."; else said="unsigned, since sign is off."; fi
+          echo "iOS: $said" >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    name: Sign for App Store Connect
+    needs: build
+    if: inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    environment: ios-signing
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      BUILD: ${{ needs.build.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: See which signing secrets exist
+        id: secrets
+        env:
+          UPLOAD: ${{ inputs.upload }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 != '' }}
+          HAS_IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
+          HAS_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' }}
+          HAS_APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID != '' }}
+          HAS_APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID != '' }}
+          HAS_APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in APPLE_TEAM_ID IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD IOS_PROVISIONING_PROFILE_BASE64; do
+            flag="HAS_$name"
+            [ "${!flag}" = true ] || missing+=("$name")
+          done
+          missing_upload=()
+          for name in APPSTORE_ISSUER_ID APPSTORE_KEY_ID APPSTORE_PRIVATE_KEY; do
+            flag="HAS_$name"
+            [ "${!flag}" = true ] || missing_upload+=("$name")
+          done
+          case "${#missing[@]}" in
+            0) sign=true ;;
+            4) sign=false ;;
+            *) echo "::error::only some of the signing secrets are set (missing: ${missing[*]}). Set all four, or none."
+               exit 1 ;;
+          esac
+          upload=false
+          if [ "$sign" = false ]; then
+            said="Nothing is signed: the environment ios-signing has none of ${missing[*]}. The unsigned archive stands."
+            [ "$UPLOAD" != true ] || said="$said Nothing is uploaded: the store takes only a signed build."
+            echo "::warning::$said"
+          elif [ "$UPLOAD" != true ]; then
+            said="Signing the .ipa. Nothing is uploaded, since upload is off."
+          elif [ "${#missing_upload[@]}" -gt 0 ]; then
+            said="Signing the .ipa. Nothing is uploaded: missing ${missing_upload[*]}."
+            echo "::warning::$said"
+          else
+            upload=true
+            said="Signing the .ipa and uploading the build to App Store Connect."
+          fi
+          echo "sign=$sign" >> "$GITHUB_OUTPUT"
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+          echo "$said" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: scan-ios-sign-input
+          path: ${{ runner.temp }}/input
+      - name: Put the build's inputs in place
+        if: steps.secrets.outputs.sign == 'true'
+        run: scripts/native/ios-sign-inputs.sh "$RUNNER_TEMP/input/scan-ios-sign-input.tar.gz"
+      - name: Select Xcode
+        if: steps.secrets.outputs.sign == 'true'
+        env:
+          XCODE_VERSION: ${{ inputs.xcode_version }}
+        run: |
+          if [ -n "$XCODE_VERSION" ]; then
+            sudo xcode-select -s "/Applications/Xcode_$XCODE_VERSION.app"
+          fi
+          xcodebuild -version
+      - name: Metal Toolchain, if the image lacks it
+        if: steps.secrets.outputs.sign == 'true'
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Install the certificate and the profile
+        if: steps.secrets.outputs.sign == 'true'
+        id: profile
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/ios-signing.keychain-db"
+          p12="$RUNNER_TEMP/distribution.p12"
+          mobileprovision="$RUNNER_TEMP/app.mobileprovision"
+          trap 'rm -f "$p12"' EXIT
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          (umask 077 && printf '%s' "$IOS_DIST_CERT_P12_BASE64" | base64 --decode > "$p12")
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$p12" -k "$keychain" -P "$IOS_DIST_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          certificate="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Apple Distribution: .*/\1/p' | head -n 1)"
+          [ -n "$certificate" ] || { echo "::error::IOS_DIST_CERT_P12_BASE64 holds no Apple Distribution identity."; exit 1; }
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$mobileprovision"
+          security cms -D -i "$mobileprovision" -o "$RUNNER_TEMP/profile.plist"
+          scripts/native/check-ios-profile.sh "$RUNNER_TEMP/profile.plist" "$APPLE_TEAM_ID" com.companionintelligence.scan "$certificate"
+          uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")"
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$mobileprovision" "$dir/$uuid.mobileprovision"
+          done
+          echo "uuid=$uuid" >> "$GITHUB_OUTPUT"
+      - name: Archive, signed
+        if: steps.secrets.outputs.sign == 'true'
+        working-directory: mobile/ios/App
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+        run: |
+          set -euo pipefail
+          xcconfig="$RUNNER_TEMP/signing.xcconfig"
+          # PROFILE_App gives the profile to the app target alone: Swift package targets get none.
+          # shellcheck disable=SC2016
+          printf '%s\n' \
+            "DEVELOPMENT_TEAM = $APPLE_TEAM_ID" \
+            'CODE_SIGN_STYLE = Manual' \
+            'CODE_SIGN_IDENTITY = Apple Distribution' \
+            "PROFILE_App = $PROFILE_UUID" \
+            'PROVISIONING_PROFILE_SPECIFIER = $(PROFILE_$(TARGET_NAME))' > "$xcconfig"
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" -onlyUsePackageVersionsFromResolvedFile -xcconfig "$xcconfig" \
+            -archivePath "$RUNNER_TEMP/Scan-signed.xcarchive" archive
+          "$GITHUB_WORKSPACE/scripts/native/check-ios-archive.sh" "$RUNNER_TEMP/Scan-signed.xcarchive" "$VERSION" "$BUILD" --signed
+      - name: Export the .ipa for App Store Connect
+        if: steps.secrets.outputs.sign == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+        run: |
+          set -euo pipefail
+          scripts/native/ios-export-options.sh --team "$APPLE_TEAM_ID" --profile "$PROFILE_UUID" --out "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Scan-signed.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
+          ipas=("$RUNNER_TEMP"/export/*.ipa)
+          [ "${#ipas[@]}" -eq 1 ] && [ -f "${ipas[0]}" ] || { echo "::error::the export made no single .ipa"; exit 1; }
+          mkdir -p signed
+          stem="signed/companion-scan_${VERSION}-${BUILD}_ios"
+          cp "${ipas[0]}" "$stem-app-store.ipa"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/Scan-signed.xcarchive" "$stem-signed.xcarchive.zip"
+          cd signed
+          shasum -a 256 -- companion-scan_* > SHA256SUMS-ios.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: scan-ios-signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 14
+      # xcodebuild uploads with the API key (altool's --upload-app is deprecated). The upload puts the build in App Store
+      # Connect for TestFlight; it submits nothing for review.
+      - name: Upload the build to App Store Connect
+        if: steps.secrets.outputs.sign == 'true' && steps.secrets.outputs.upload == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/app-store-connect.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$APPSTORE_PRIVATE_KEY" > "$key")
+          scripts/native/ios-export-options.sh --team "$APPLE_TEAM_ID" --profile "$PROFILE_UUID" --destination upload \
+            --out "$RUNNER_TEMP/UploadOptions.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Scan-signed.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/UploadOptions.plist" -exportPath "$RUNNER_TEMP/upload" \
+            -authenticationKeyPath "$key" -authenticationKeyID "$APPSTORE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID"
+          echo "Uploaded build $VERSION ($BUILD) to App Store Connect. TestFlight shows it once Apple has processed it; nothing was submitted for review." >> "$GITHUB_STEP_SUMMARY"
+      - name: Delete the keychain and the profile
+        if: always() && steps.secrets.outputs.sign == 'true'
+        env:
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+        run: |
+          security delete-keychain "$RUNNER_TEMP/ios-signing.keychain-db" || true
+          if [ -n "$PROFILE_UUID" ]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
+              "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi

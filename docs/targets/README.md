@@ -104,7 +104,8 @@ Server CI since wave 18) passed again; the server workflow had failed at `8deb26
 
 The desktop app and the Android app are built from this repository and published only as GitHub
 pre-releases, by [`.github/workflows/native-release.yml`](../../.github/workflows/native-release.yml).
-They are not in any app store. iOS is not built for release.
+They are not in any app store. Signed and store builds, the iOS app's among them, are separate and
+made only on request: see [Store builds](#store-builds). iOS has no GitHub pre-release.
 
 Each app carries `THIRD-PARTY-NOTICES.txt` (generated from the lockfiles for exactly what that
 bundle contains) and `LICENSE.txt`, and shows both under Legal notices. No server address, API
@@ -133,7 +134,7 @@ the notices. The Android release build signs from four environment variables or 
    (`CURRENT_PROJECT_VERSION`) by one, together.
    `node scripts/native/check-versions.mjs` says whether they agree.
 2. Dispatch **Native Release** with the tag `v<version>` (for example `v0.2.0`; `v0.1.0` is the
-   container pre-release) and `android_signing`: `auto` signs with the release key when the four
+   container pre-release), `publish` on, and `android_signing`: `auto` signs with the release key when the four
    repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
    and `ANDROID_KEY_PASSWORD` are set, with a throwaway key made in the job and never stored when
    none of them is, and stops when only some are. The tag must not exist yet, as a release or as
@@ -143,9 +144,32 @@ the notices. The Android release build signs from four environment variables or 
    succeeded: a GitHub pre-release with the installers, the APK, `LICENSE`,
    `THIRD-PARTY-NOTICES.txt`, `SHA256SUMS.txt` and notes on installing each one.
 
+With `publish` off, the default, the run is a dry run: it builds the same installers and APK, keeps
+them as artifacts for 7 days and publishes nothing, and `auto` signs with a throwaway key even when
+the release key is set.
+
 The APK it publishes is the default build, native first. Native Release does not build the 8th Wall
 APK or the WebXR-only APK; the Mobile Build workflow builds a debug one of each
-([android-8thwall.md](android-8thwall.md), [android-webxr.md](android-webxr.md)).
+([android-8thwall.md](android-8thwall.md), [android-webxr.md](android-webxr.md)), and Android
+Release (below) builds a release WebXR-only APK.
+
+### Store builds
+
+Each workflow is started by hand. With its `sign` input off, the default, it builds unsigned and
+uploads nothing. With `sign` on, on `main` only, it signs with the secrets of a GitHub environment,
+and says what it did not sign when one is missing. Create each environment with a required
+reviewer and `main` as its only deployment branch before adding secrets.
+
+| Workflow | Builds | Signs and uploads |
+|---|---|---|
+| [Desktop Build](../../.github/workflows/desktop-build.yml) | The desktop installers | `sign`, environment `desktop-signing`: Developer ID with notarization on macOS, Azure Artifact Signing on Windows ([desktop/README.md](../../desktop/README.md#signing)) |
+| [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a draft, with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
+| [iOS Release](../../.github/workflows/ios-release.yml) | The iOS app: an unsigned archive; signed, an App Store Connect `.ipa` | `sign`, environment `ios-signing`: `APPLE_TEAM_ID`, `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`. `upload`: App Store Connect (TestFlight) with `APPSTORE_ISSUER_ID`, `APPSTORE_KEY_ID`, `APPSTORE_PRIVATE_KEY`; nothing is submitted for review. `runner` `xcode-27` builds with the iOS 27 SDK, required from April 2027 |
+| [Quest Release](../../.github/workflows/quest-release.yml) | The Quest app's release APK, checked as Meta asks | `sign`, environment `quest-release`: `QUEST_KEYSTORE_BASE64`, `QUEST_KEYSTORE_PASSWORD`, variables `QUEST_KEY_ALIAS` and `QUEST_CERT_SHA256`, the release certificate's SHA-256: the job fails without it. Nothing is uploaded to Meta ([meta-quest.md](meta-quest.md#release-build)) |
+
+The Android release builds fail unless the app is at its current version, targets API 36, is not
+debuggable, and loads on 16 KB memory pages, which Google Play requires of updates from
+2027-02-01.
 
 ### Not done yet
 
@@ -153,6 +177,8 @@ APK or the WebXR-only APK; the Mobile Build workflow builds a debug one of each
   They name where each app keeps its local data, so change them before people rely on a build.
 - AR capture in the Android app has not run on a phone, and Companion Account sign-in has not run
   against a real Portal on either app.
-- The installers are not code-signed or notarized, so Windows and macOS warn on first open.
-- iOS, Google Play and the App Store are out of scope here: they need the owner's Apple and
-  Google accounts ([mobile/README.md](../../mobile/README.md#publishing)).
+- The published installers are not code-signed or notarized, so Windows and macOS warn on first
+  open. Desktop Build can sign them once the owner's certificates are in place.
+- Nothing has been uploaded to Google Play or the App Store: that needs the owner's Apple and
+  Google accounts, declarations and device tests first
+  ([mobile/README.md](../../mobile/README.md#publishing)).

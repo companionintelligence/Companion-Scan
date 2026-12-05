@@ -1,9 +1,10 @@
 name: Subsystem Tests
 
 # The gimbal (subsystems/osmo-ble), 4D capture (subsystems/4d-capture) and VPS worker (subsystems/vps-worker)
-# tests. npm run verify runs only some of them: the root's three gimbal unit tests and three of the gimbal's
-# protocol tests. The rest run only through each subsystem's own script, and this is where those run. None
-# needs a gimbal, Bluetooth, a GPU or a model.
+# tests, and the .NET harness of the Aura room scanner's engine-free Core (unity/aura-scanner). npm run verify runs
+# only some of the gimbal's: the root's three gimbal unit tests and three of the gimbal's protocol tests. The rest run
+# only through each subsystem's own script, and this is where those run. None needs a gimbal, Bluetooth, a GPU, a model
+# or Unity.
 #
 # Run by hand, as every workflow here is: server-ci.yml keeps its push and pull request triggers gated.
 on:
@@ -71,3 +72,19 @@ jobs:
       # Node's built-ins only, and stub mode: no image, GPU, Python or weights. The worker's image is never built here.
       - name: The service's tests
         run: npm test --prefix subsystems/vps-worker
+
+  aura-core:
+    name: Aura scanner Core (unity/aura-scanner, .NET)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The engine-free Core, compiled from the sources the Unity project ships, with the runner's own .NET SDK and no
+      # package. The Unity code around it needs the Unity Editor, which no workflow has, so the app is not built here.
+      - name: The Core harness
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+        run: dotnet run --project unity/aura-scanner/Tests/CoreHarness
+

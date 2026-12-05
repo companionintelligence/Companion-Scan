@@ -120,7 +120,8 @@ is [mobile/README.md](../../mobile/README.md).
   45327838056 compiled `main` at `8deb264` with wave 14's changes to `ScanARPlugin.swift` and
   `Info.plist`. On 2026-11-25 `9872ccb` was built on a Mac with Xcode 27.2: for the Simulator, where
   it started, and for a device, development-signed with the owner's team
-  ([Builds of 9872ccb](README.md#builds-of-9872ccb-2026-11-25)). No workflow builds for a device.
+  ([Builds of 9872ccb](README.md#builds-of-9872ccb-2026-11-25)). The iOS Release workflow archives
+  for devices; it has not run.
 - **Sign-in: not run as it is now.** Before the Keychain store and the state check (A-03, A-11),
   the full round trip, the status row after a restart and the return from the sheet ran on the iOS
   Simulator, against a local stand-in for the Portal, not the real one
@@ -132,8 +133,11 @@ is [mobile/README.md](../../mobile/README.md).
   for devices and the Simulator, unsigned, with Xcode 27.2; no CI run has built it. A solve of a
   synthetic capture ran on a Mac's GPU
   ([mobile/README.md](../../mobile/README.md#splats-on-the-iphone)).
-- **Releases: none.** iOS is not built for release, and nothing goes to the App Store or
-  TestFlight from this repository.
+- **Releases: none.** [`ios-release.yml`](../../.github/workflows/ios-release.yml), run by hand,
+  archives the app unsigned, and with the owner's certificate, profile and API key signs it and
+  uploads it to App Store Connect, only on request
+  ([mobile/README.md](../../mobile/README.md#publishing)). It has not run, and nothing has gone to
+  the App Store or TestFlight.
 
 ## Entry points and files
 

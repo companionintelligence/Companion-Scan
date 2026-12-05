@@ -1,22 +1,29 @@
 name: Native Release
 
-# Publishes the desktop and Android apps as a GitHub pre-release. Run it by hand only:
+# Builds the desktop and Android apps and, when asked, publishes them as a GitHub pre-release. Run it
+# by hand only. With publish off, the default, it is a dry run: every build runs and keeps its files
+# as artifacts for 7 days, and nothing is published.
 #
 #   tag              The release tag: v and the apps' version, for example v0.2.0
-#                    (scripts/native/check-versions.mjs holds the six places it is written).
+#                    (scripts/native/check-versions.mjs holds the seven places it is written).
 #                    v0.1.0 is the container pre-release. No release and no git tag may have the
 #                    name yet: the release makes the tag, on the commit it built.
-#   android_signing  auto (default): the release key in the repository secrets when all four are
-#                    set, a throwaway key when none is, and a failed run when only some are.
-#                    keystore: the release key, or fail. throwaway: a key generated in the job
+#   android_signing  auto (default): with publish on, the release key in the repository secrets when
+#                    all four are set, a throwaway key when none is, and a failed run when only some
+#                    are. With publish off, auto signs with a throwaway key even when the secrets are
+#                    set. keystore: the release key, or fail. throwaway: a key generated in the job
 #                    with keytool, used once and never stored. skip: an unsigned APK, named so.
+#   publish          Make the GitHub pre-release. Off by default.
 #
 # Release key secrets: ANDROID_KEYSTORE_BASE64 (the keystore file, base64), ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Nothing else is secret, and no API key, server
-# address or secret is built into any app: the apps ask for the person's own Scan server.
+# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Their values reach the step that builds the APK, and so
+# Gradle, only in a run that signs with them: keystore, or auto with publish on. Nothing else is secret,
+# and no API key, server address or secret is built into any app: the apps ask for the person's own
+# Scan server.
 #
-# The installers are unsigned, apart from the macOS app's ad-hoc signature. The publish job runs
-# only after every build job has succeeded, and uses the gh CLI rather than a release action.
+# The installers are unsigned, apart from the macOS app's ad-hoc signature (desktop-build.yml can sign
+# and notarize them). The publish job runs only after every build job has succeeded, and uses the gh
+# CLI rather than a release action.
 #
 # Only the publish job can write to the repository, and it installs no dependencies. Every other
 # job has a read-only token, since the build jobs run npm, Cargo and Gradle code. No checkout keeps
@@ -38,6 +45,11 @@ on:
           - keystore
           - throwaway
           - skip
+      publish:
+        description: Publish the GitHub pre-release (off builds everything and publishes nothing)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -72,6 +84,15 @@ jobs:
         run: |
           node scripts/native/check-versions.mjs --tag "$TAG"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Say whether this run publishes
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "This run publishes $TAG as a GitHub pre-release once every build has succeeded." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Dry run (publish is off): every build runs and keeps its files as artifacts, and nothing is published. The release key is used only if android_signing is keystore." >> "$GITHUB_STEP_SUMMARY"
+          fi
       # A read-only token sees published releases and pre-releases (the ones gh release create
       # would refuse at the end), but not drafts.
       - name: No release has the tag yet
@@ -232,20 +253,26 @@ jobs:
         working-directory: mobile/android
         env:
           SIGNING: ${{ inputs.android_signing }}
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          # Whether each release-key secret is set, for the check below. Their values only in a run that signs with them.
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+          KEYSTORE_BASE64: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ (inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish)) && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           keystore="$RUNNER_TEMP/android-signing.jks"
           trap 'rm -f "$keystore"' EXIT
           # The names of the release-key secrets that are empty (names only, never values).
           missing=()
-          [ -n "$KEYSTORE_BASE64" ] || missing+=(ANDROID_KEYSTORE_BASE64)
-          [ -n "$KEYSTORE_PASSWORD" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
-          [ -n "$KEY_ALIAS" ] || missing+=(ANDROID_KEY_ALIAS)
-          [ -n "$KEY_PASSWORD" ] || missing+=(ANDROID_KEY_PASSWORD)
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            flag="HAS_$name"
+            [ "${!flag}" = true ] || missing+=("$name")
+          done
           mode="$SIGNING"
           if [ "$mode" = auto ]; then
             case "${#missing[@]}" in
@@ -257,6 +284,12 @@ jobs:
               *) echo "::error::android_signing is auto, but only $((4 - ${#missing[@]})) of the four release-key secrets are set (missing: ${missing[*]}). Set all four to sign with the release key, or run again with android_signing throwaway."
                  exit 1 ;;
             esac
+          fi
+          # A dry run builds with a throwaway key even when the release key is set: using the release key
+          # takes publish on, or android_signing keystore chosen by name.
+          if [ "$SIGNING" = auto ] && [ "$mode" = keystore ] && [ "$PUBLISH" != true ]; then
+            mode=throwaway
+            echo "::notice::Dry run (publish is off): the APK is signed with a throwaway key, not the release key. Run with publish on, or android_signing keystore, to use the release key."
           fi
           case "$mode" in
             keystore)
@@ -289,6 +322,10 @@ jobs:
           grep -q "package: name='com.companionintelligence.scan'" badging.txt
           grep -q "versionName='$VERSION'" badging.txt
           if grep -q "application-debuggable" badging.txt; then echo "::error::the release APK is debuggable"; exit 1; fi
+          # 16 KB memory pages, which Google Play requires of updates from 2027-02-01: every 64-bit library's
+          # load segments, and their place in the APK (ARCore's libraries are in it).
+          "$tools/zipalign" -c -P 16 -v 4 "$apk" > zipalign.txt || { cat zipalign.txt; echo "::error::the APK's native libraries are not aligned for 16 KB pages"; exit 1; }
+          node scripts/native/check-page-size.mjs --expect-libs "$apk"
           cert=""
           if [ "$MODE" != skip ]; then
             "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
@@ -311,6 +348,7 @@ jobs:
   publish:
     name: Publish the pre-release
     needs: [prepare, desktop, android]
+    if: inputs.publish
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:

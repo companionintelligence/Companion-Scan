@@ -718,7 +718,8 @@ routine `verify`.
 CI runs `npm run typecheck:server` and `npm run test:server` only when started by hand, via
 [`.github/workflows/server-ci.yml`](.github/workflows/server-ci.yml) (`workflow_dispatch`). Nothing runs it on push or PR. The pre-push hook runs `npm run verify` locally. The full containerized
 smoke test (Docker build + `/health` + static UI gate) is manual via
-[`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
+[`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml), which pushes the image to GHCR only
+with its `publish` input on (off by default).
 
 ---
 

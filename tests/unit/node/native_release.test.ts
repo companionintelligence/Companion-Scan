@@ -8,10 +8,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { androidVersionCode, appVersions, iosBuildNumber, versionProblems } from '../../../scripts/native/check-versions.mjs'
+import { runStep, stepScript } from './support/workflow-steps.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -99,8 +101,8 @@ test('the release workflow: manual only, every build first, gh and no release ac
   for (const action of uses) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${action}: GitHub's own actions only, pinned to a commit`)
   assert.doesNotMatch(wf, /VITE_API_BASE|VITE_[A-Z_]+:/, 'no server address or other VITE_ value is built in')
   const secretLines = wf.split('\n').filter((line) => line.includes('secrets.'))
-  assert.equal(secretLines.length, 4, 'the four release-key secrets, and nothing else')
-  assert.ok(secretLines.every((line) => /\$\{\{ secrets\.ANDROID_KEY(STORE_BASE64|STORE_PASSWORD|_ALIAS|_PASSWORD) \}\}/.test(line)))
+  assert.equal(secretLines.length, 8, 'the four release-key secrets, whether each is set and its value, and nothing else')
+  assert.ok(secretLines.every((line) => /\$\{\{ [^}]*\bsecrets\.ANDROID_KEY(STORE_BASE64|STORE_PASSWORD|_ALIAS|_PASSWORD)\b/.test(line)))
   assert.match(wf, /trap 'rm -f "\$keystore"' EXIT/, 'the keystore file is deleted when the step ends')
   assert.match(wf, /keytool -genkeypair/, 'a throwaway key is made in the job')
 })
@@ -135,13 +137,105 @@ test('auto signing takes the release key with all four secrets, a throwaway key 
     ['KEY_ALIAS', 'ANDROID_KEY_ALIAS'],
     ['KEY_PASSWORD', 'ANDROID_KEY_PASSWORD'],
   ]
+  const used = "(inputs.android_signing == 'keystore' || (inputs.android_signing == 'auto' && inputs.publish))"
   for (const [env, secret] of secrets) {
-    assert.ok(apk.includes(`${env}: \${{ secrets.${secret} }}`), `${env} comes from ${secret}`)
-    assert.ok(apk.includes(`[ -n "$${env}" ] || missing+=(${secret})`), `an empty ${secret} is named, never its value`)
+    assert.ok(apk.includes(`${env}: \${{ ${used} && secrets.${secret} || '' }}`), `${env} is ${secret}, only where it signs`)
+    assert.ok(apk.includes(`HAS_${secret}: \${{ secrets.${secret} != '' }}`), `whether ${secret} is set`)
   }
+  assert.ok(apk.includes(`for name in ${secrets.map(([, secret]) => secret).join(' ')}; do\n`), 'each of the four is looked at')
+  assert.ok(apk.includes('[ "${!flag}" = true ] || missing+=("$name")'), 'an unset secret is named, never its value')
   assert.match(apk, /if \[ "\$mode" = auto \]; then\n +case "\$\{#missing\[@\]\}" in\n +0\) mode=keystore ;;\n +4\) mode=throwaway ;;\n/, 'all four or none decide')
   assert.match(apk, /\n +\*\) echo "::error::android_signing is auto, but only [^\n]*\$\{missing\[\*\]\}[^\n]*"\n +exit 1 ;;\n +esac\n/, 'one to three secrets set stops the run, naming the missing ones')
   assert.match(apk, /keystore\)\n +\[ "\$\{#missing\[@\]\}" -eq 0 \] \|\| \{ echo "::error::[^\n]*"; exit 1; \}/, 'keystore needs all four')
+})
+
+test('publishing takes publish on, and a dry run uses the release key only when keystore is chosen by name', () => {
+  const wf = read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')
+  assert.match(wf, /\n {6}publish:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/, 'publish is off unless asked for')
+  assert.match(workflowJobs(wf).publish ?? '', /^ {4}if: inputs\.publish\n/m, 'the publish job runs only with publish on')
+  const apk = wf.slice(wf.indexOf('        id: apk\n'), wf.indexOf('      - name: Check the APK'))
+  assert.ok(apk.includes('PUBLISH: ${{ inputs.publish }}'))
+  assert.match(apk, /\n {10}if \[ "\$SIGNING" = auto \] && \[ "\$mode" = keystore \] && \[ "\$PUBLISH" != true \]; then\n {12}mode=throwaway\n/, 'auto in a dry run never uses the release key')
+  assert.ok(apk.indexOf('"$SIGNING" = auto ] && [ "$mode" = keystore ]') < apk.indexOf('          case "$mode" in\n'), 'before the key is chosen')
+})
+
+/**
+ * The step's environment as the runner would fill it from `context`. Its expressions use only inputs, secrets, text,
+ * brackets, ||, &&, == and !=, which read the same in JavaScript.
+ */
+function stepEnv(job: string, name: string, context: { inputs: Record<string, unknown>; secrets: Record<string, string> }): Record<string, string> {
+  const step = job.split(/^ {6}- /m).find((text) => text.startsWith(`name: ${name}\n`)) ?? ''
+  const lines = (step.match(/^ {8}env:\n((?: {10}.*\n)+)/m)?.[1] ?? '').split('\n').filter((line) => line && !/^ *#/.test(line))
+  return Object.fromEntries(lines.map((line) => {
+    const [, key, expression] = line.match(/^ {10}(\w+): \$\{\{ (.+) \}\}$/) ?? []
+    assert.ok(key && expression, line)
+    assert.match(expression.replace(/(inputs|secrets)\.\w+|'\w*'|\|\||&&|[!=]=|[() ]/g, ''), /^$/, expression)
+    return [key, String(Function('inputs', 'secrets', `return ${expression}`)(context.inputs, context.secrets))]
+  }))
+}
+
+test('the release key reaches the step that runs Gradle only in a run that signs with it', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const android = workflowJobs(read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')).android ?? ''
+  const script = stepScript(android, 'Build the release APK')
+  const key = {
+    ANDROID_KEYSTORE_BASE64: Buffer.from('the release keystore').toString('base64'),
+    ANDROID_KEYSTORE_PASSWORD: 'store-password-of-the-release',
+    ANDROID_KEY_ALIAS: 'alias-of-the-release',
+    ANDROID_KEY_PASSWORD: 'key-password-of-the-release',
+  }
+  const run = (signing: string, publish: boolean, secrets: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'apk-step-'))
+    try {
+      // Stand-ins: keytool makes an empty keystore, and Gradle notes its environment and the keystore it was given.
+      const stubs = {
+        keytool: '#!/bin/sh\nwhile [ "$1" != -keystore ]; do shift; done\n: > "$2"\n',
+        gradlew: '#!/bin/sh\nenv > seen-env\n[ -z "$ANDROID_SIGNING_STORE_FILE" ] || cat "$ANDROID_SIGNING_STORE_FILE" > seen-keystore\n',
+      }
+      for (const [name, body] of Object.entries(stubs)) {
+        writeFileSync(join(dir, name), body)
+        chmodSync(join(dir, name), 0o755)
+      }
+      const env = stepEnv(android, 'Build the release APK', { inputs: { android_signing: signing, publish }, secrets })
+      const result = runStep(script, { cwd: dir, env: { ...env, TAG: 'v0.2.2', PATH: `${dir}:${process.env.PATH}` } })
+      const seen = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
+      return { ...result, env, gradle: seen('seen-env'), keystore: seen('seen-keystore'), mode: result.outputs.match(/^mode=(\w+)$/m)?.[1] }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const dry: Array<[string, boolean, string]> = [['auto', false, 'throwaway'], ['throwaway', false, 'throwaway'], ['skip', false, 'skip'], ['throwaway', true, 'throwaway'], ['skip', true, 'skip']]
+  for (const [signing, publish, mode] of dry) {
+    const what = `${signing}, publish ${publish}`
+    const result = run(signing, publish, key)
+    assert.equal(result.status, 0, `${what}: ${result.log}`)
+    assert.equal(result.mode, mode, what)
+    assert.deepEqual(['KEYSTORE_BASE64', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].map((name) => result.env[name]), ['', '', '', ''], what)
+    for (const value of [...Object.values(key), 'the release keystore']) assert.ok(!(result.gradle + result.keystore).includes(value), `${what}: Gradle does not see the release key`)
+  }
+  for (const [signing, publish] of [['auto', true], ['keystore', false], ['keystore', true]] as const) {
+    const what = `${signing}, publish ${publish}`
+    const result = run(signing, publish, key)
+    assert.equal(result.status, 0, `${what}: ${result.log}`)
+    assert.equal(result.mode, 'keystore', what)
+    assert.equal(result.keystore, 'the release keystore', what)
+    assert.match(result.gradle, /^ANDROID_SIGNING_KEY_ALIAS=alias-of-the-release$/m, what)
+  }
+  const none = Object.fromEntries(Object.keys(key).map((name) => [name, '']))
+  assert.equal(run('auto', true, none).mode, 'throwaway', 'publishing without a release key')
+  // A partly set key stops auto in a dry run too, so that a misnamed secret shows before a run that publishes.
+  for (const publish of [false, true]) {
+    const partly = run('auto', publish, { ...key, ANDROID_KEY_ALIAS: '' })
+    assert.equal(partly.status, 1, partly.log)
+    assert.match(partly.log, /::error::android_signing is auto, but only 3 of the four release-key secrets are set \(missing: ANDROID_KEY_ALIAS\)/)
+    assert.equal(partly.gradle, '')
+  }
+})
+
+test('the release APK is checked for 16 KB memory pages', () => {
+  const wf = read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')
+  const android = workflowJobs(wf).android ?? ''
+  assert.match(android, /"\$tools\/zipalign" -c -P 16 -v 4 "\$apk"/)
+  assert.match(android, /\n {10}node scripts\/native\/check-page-size\.mjs --expect-libs "\$apk"\n/)
 })
 
 test('no git tag may have the name: prepare checks it, and publish again right before gh release create', () => {
@@ -170,17 +264,30 @@ test('the desktop builds: Windows NSIS and MSI, a universal ad-hoc signed macOS 
     assert.match(wf, /os: ubuntu-22\.04\n.*\n {12}tauri-args: --bundles deb,rpm/, `${file}: Linux`)
     assert.match(wf, /libwebkit2gtk-4\.1-dev/, `${file}: WebKitGTK 4.1`)
     assert.doesNotMatch(wf, /appimage/i, `${file}: no AppImage`)
-    for (const m of wf.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${file}: ${m[1]}`)
+    assertPinnedActions(file, wf)
   }
   const tauri = JSON.parse(read('desktop/src-tauri/tauri.conf.json'))
   assert.equal(tauri.bundle.macOS.signingIdentity, '-', 'ad-hoc signed, so Apple silicon offers Open Anyway')
   assert.deepEqual(tauri.bundle.targets, ['nsis', 'msi', 'app', 'dmg', 'deb', 'rpm'])
 })
 
-test('the mobile build workflow pins its actions, uses no third-party action, and bakes no server in', () => {
+/**
+ * Every action is GitHub's own, pinned to a commit, but for Azure's two in the desktop build's Windows sign job, pinned
+ * the same way: Azure Artifact Signing, which Companion-Hub signs with, has no action of GitHub's. That job checks
+ * nothing out.
+ */
+function assertPinnedActions(file: string, wf: string) {
+  for (const [id, job] of Object.entries(workflowJobs(wf))) {
+    const azure = file === '.github/workflows/desktop-build.yml' && id === 'sign-windows'
+    const allowed = azure ? /^(actions\/[\w-]+|azure\/(login|artifact-signing-action))@[0-9a-f]{40}$/ : /^actions\/[\w-]+@[0-9a-f]{40}$/
+    for (const m of job.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, allowed, `${file}, ${id}: ${m[1]}`)
+  }
+}
+
+test('the build workflows pin their actions, use no third-party action outside the Windows sign job, and bake no server in', () => {
   for (const file of ['.github/workflows/mobile-build.yml', '.github/workflows/desktop-build.yml', '.github/workflows/quest-build.yml', '.github/workflows/subsystem-tests.yml']) {
-    const wf = read(file)
-    for (const m of wf.matchAll(/uses: (\S+)/g)) assert.match(m[1]!, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${file}: ${m[1]}`)
+    const wf = read(file).replace(/\r\n/g, '\n')
+    assertPinnedActions(file, wf)
     assert.doesNotMatch(wf, /^\s*VITE_API_BASE\s*:/m, `${file}: no server address built in`)
     assert.doesNotMatch(wf, /android-actions\/setup-android|dtolnay\/rust-toolchain/, `${file}: no third-party action`)
   }
@@ -210,6 +317,7 @@ test('every native and subsystem test suite has a workflow job, and every such w
   assert.match(subsystems, /npm test --prefix subsystems\/4d-capture/, "the 4D service's tests")
   assert.ok(JSON.parse(read('subsystems/osmo-ble/package.json')).scripts['test:protocol'], 'the gimbal script the job calls exists')
   assert.ok(JSON.parse(read('subsystems/4d-capture/package.json')).scripts.test, 'and the 4D one')
+  assert.match(subsystems, /\n {2}aura-core:\n[\s\S]*?run: dotnet run --project unity\/aura-scanner\/Tests\/CoreHarness\n/, "the Aura scanner Core's harness")
   for (const file of ['.github/workflows/quest-build.yml', '.github/workflows/subsystem-tests.yml']) {
     const wf = read2(file)
     assert.match(wf, /^on:\n {2}workflow_dispatch:\n\n/m, `${file}: started by hand only, as the other workflows are`)
@@ -217,6 +325,41 @@ test('every native and subsystem test suite has a workflow job, and every such w
     const checkouts = [...wf.matchAll(/- uses: actions\/checkout@[^\n]*\n {8}with:\n {10}persist-credentials: false\n/g)]
     assert.equal(checkouts.length, (wf.match(/- uses: actions\/checkout@/g) ?? []).length, `${file}: no checkout keeps its token`)
   }
+})
+
+test('the desktop build signs only when asked, on main, in jobs that build nothing', () => {
+  const wf = read('.github/workflows/desktop-build.yml').replace(/\r\n/g, '\n')
+  assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}sign:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/m, 'signing is off unless asked for')
+  assert.match(wf, /^permissions:\n {2}contents: read\n/m, 'every job reads by default')
+  const jobs = workflowJobs(wf)
+  assert.deepEqual(Object.keys(jobs), ['build', 'sign-macos', 'sign-windows'])
+  assert.doesNotMatch(jobs.build ?? '', /secrets\./, 'the build sees no secret')
+  assert.match(jobs.build ?? '', /\n {8}if: inputs\.sign && github\.ref != 'refs\/heads\/main'\n[\s\S]*?exit 1\n/, 'signing off main stops the build')
+  for (const id of ['sign-macos', 'sign-windows']) {
+    const job = jobs[id] ?? ''
+    assert.match(job, /^ {4}if: inputs\.sign && github\.ref == 'refs\/heads\/main'\n/m, `${id}: only with sign, on main`)
+    assert.match(job, /^ {4}environment: desktop-signing\n/m, `${id}: behind the environment`)
+    assert.doesNotMatch(job, /\bnpm (ci|install|run)\b|\bcargo\b|\btauri\b/, `${id}: builds nothing`)
+    // Once the secrets are looked for, nothing runs unless they are there.
+    const steps = job.split(/^ {6}- /m).slice(1)
+    const asked = steps.findIndex((step) => step.includes('\n        id: secrets\n'))
+    assert.ok(asked >= 0, `${id}: it looks for its secrets`)
+    for (const step of steps.slice(asked + 1)) {
+      assert.match(step, /\n {8}if: (always\(\) && )?steps\.secrets\.outputs\.sign == 'true'\n/, `${id}: ${step.split('\n')[0]}`)
+    }
+  }
+  const windows = jobs['sign-windows'] ?? ''
+  assert.match(windows, /^ {4}permissions:\n {6}id-token: write\n {4}\S/m, 'the Windows job may sign in to Azure, and nothing more')
+  assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 1, 'no other write permission')
+  assert.doesNotMatch(windows, /actions\/checkout/, 'and runs no repository code beside that sign-in')
+  const mac = jobs['sign-macos'] ?? ''
+  assert.match(mac, /bash scripts\/native\/developer-id-issuer\.sh "\$RUNNER_TEMP\/developer-id\.pem"\n/, 'says who issued the certificate')
+  assert.match(mac, /if \[ "\$NOTARIZE" = true \]; then\n +args\+=\(--notarize\)\n/, 'notarizes only with the notary credentials')
+  assert.match(mac, /if: always\(\) && steps\.secrets\.outputs\.sign == 'true'\n {8}run: security delete-keychain /, 'the keychain goes whatever happens')
+  const script = read('scripts/native/sign-macos-app.sh')
+  assert.match(script, /xcrun notarytool submit /)
+  assert.match(script, /xcrun stapler staple "\$dmg"/)
+  assert.doesNotMatch(script, /altool/)
 })
 
 /** A workflow step, from its `- name:` line up to the next step, the comment above the next step, or the next job. */
@@ -258,7 +401,7 @@ test("the Android and Quest workflows check each release build's dependency lock
   assert.ok(quest.indexOf('\n      - name: Android SDK packages') < quest.indexOf('\n      - name: Check the release dependency lock against Gradle\n'),
     'the Quest step runs once the SDK packages its Gradle build needs are in')
   assert.doesNotMatch(stepNamed(quest, 'Check the release dependency lock against Gradle'), /Native Release/,
-    'no workflow builds the Quest release APK, so the message does not say one does')
+    'Native Release does not build the Quest app, so the message does not say it does')
 })
 
 // Nothing ran the pipeline smoke test (`npm run smoke:pipeline`, scripts/smoke-pipeline.mjs) until Server CI did, so it went on
