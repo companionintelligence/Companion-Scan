@@ -1283,6 +1283,13 @@
       #scanner-action-rail .rail-state:empty { display: none; }
       #scanner-action-rail > .active .rail-state { color: inherit; }
       #scanner-action-rail > [aria-pressed] { gap: 3px; }
+      /* Account's state is a name, which can be long: one line, cut short, and in full in its name and tooltip. */
+      #scanner-action-rail > #account-rail-btn { gap: 3px; }
+      #account-rail-btn .rail-state {
+        box-sizing: border-box; max-width: 100%; padding: 0 6px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      #account-rail-btn[data-state="no-server"] .rail-state { color: #ffd166; }
 
 
       /* Panel content scroll */
@@ -3048,6 +3055,26 @@
       #help-btn.visible { display: flex; }
       /* The side panel's top corner sits under this button. While the panel is open that corner is the panel's, so the help button steps aside. */
       body.side-panel-open #help-btn { visibility: hidden; }
+      /* ── The Companion Account chip ── (src/ui/account-chip.ts) Across the top from the help button, inside
+         #start-screen, so it goes when the start screen does. An icon alone: the start screen's words are budgeted
+         (tests/support/startup-budget.ts), so its colour and shape show the state, and its words are its name and tooltip. */
+      #start-account-chip {
+        position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: max(14px, env(safe-area-inset-left));
+        width: 44px; height: 44px; padding: 0; border-radius: 50%;
+        background: var(--ci-bg-elevated); border: 1px solid var(--ci-line); color: var(--ci-muted);
+        cursor: pointer; display: flex; align-items: center; justify-content: center;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #start-account-chip[hidden] { display: none; }
+      #start-account-chip[data-state="signed-in"] { color: var(--ci-accent); border-color: var(--ci-accent); }
+      /* Signed in, the figure is filled: a shape apart from the outline of signed out, not a colour alone (WCAG 1.4.1). */
+      #start-account-chip[data-state="signed-in"] svg :is(circle + circle, path) { fill: currentColor; }
+      /* Signed in at the Portal, with no Scan server found: amber, with a dot, as the account screen says. */
+      #start-account-chip[data-state="no-server"] { color: #ffd166; border-color: #ffd166; }
+      #start-account-chip[data-state="no-server"]::after {
+        content: ''; position: absolute; top: 2px; right: 2px;
+        width: 10px; height: 10px; border-radius: 50%; background: #ffd166;
+      }
 
       /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
          stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
@@ -3129,6 +3156,10 @@
          #start-ar-btn stays a real <button> so Safari grants iOS motion
          permission from its click handler. -->
     <div id="start-screen">
+      <!-- Companion Account sign-in, without the onboarding overlay (src/ui/account-chip.ts). Ships hidden, and has
+           no word of its own: its state is its colour, its words are the aria-label and title it is given, and the
+           start screen's word budget, which has none to spare, counts neither (tests/support/startup-budget.ts). -->
+      <button id="start-account-chip" type="button" hidden aria-label="Companion Account" title="Companion Account"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.6 18.4a6.2 6.2 0 0 1 10.8 0"/></svg></button>
       <div id="start-brand">
         <div id="start-brand-mark"></div>
         <div id="start-eyebrow">Companion Intelligence</div>
@@ -3413,6 +3444,12 @@
         <a href="/viewer.html" id="viewer-link" aria-label="Open 3D Viewer" title="Desktop 3D Viewer"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg><span class="rail-caption" aria-hidden="true">3D</span></a>
         <button id="finish-scan-btn" aria-label="Export: scan details"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 4.4v9.2L12 21l-8-4.4V7.4z"/><path d="M4 7.4 12 12l8-4.6M12 12v9"/></svg><span class="rail-caption" aria-hidden="true">Export</span></button>
         <a href="/webxr.html" id="xr-mode-link" aria-label="Switch AR runtime" title="Switch to WebXR scanner (HelloXR on iOS)"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.4 9.6A1.7 1.7 0 0 1 5.1 8h13.8a1.7 1.7 0 0 1 1.7 1.6v4.3a1.7 1.7 0 0 1-1.7 1.7h-3.2l-1.9-2.2h-3.6l-1.9 2.2H5.1a1.7 1.7 0 0 1-1.7-1.7z"/></svg><span class="rail-caption" aria-hidden="true">Switch</span></a>
+        <!-- Account opens the Companion Account screen, as the start screen's chip does (src/ui/account-chip.ts), and
+             says the same: Sign in, who is signed in, or No server. Hidden where the server has sign-in off. Help opens
+             the help page (src/ui/help-page.ts). -->
+        <p class="rail-group">Account and help</p>
+        <button id="account-rail-btn" type="button" hidden aria-label="Account: Companion Account" title="Companion Account"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.6 18.4a6.2 6.2 0 0 1 10.8 0"/></svg><span class="rail-caption" aria-hidden="true">Account</span><span class="rail-state" aria-hidden="true"></span></button>
+        <button id="help-rail-btn" type="button" aria-label="Help: scanning, signing in and the controls" title="Help" aria-haspopup="dialog"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.7 9.4a2.4 2.4 0 1 1 3.4 2.2c-.7.4-1.1.9-1.1 1.7v.5"/><path d="M12 16.9h.01"/></svg><span class="rail-caption" aria-hidden="true">Help</span></button>
       </div>
 
       <div id="panel-backdrop" aria-hidden="true"></div>

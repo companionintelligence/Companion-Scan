@@ -58,12 +58,16 @@ is [mobile/README.md](../../mobile/README.md).
   `tests/unit/node/native_ar_provider.test.ts`; Checklist D row 16).
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
-  cannot install it. Sign-in runs in the system browser sheet and comes back on
-  `com.companionintelligence.scan://auth`, with a state of the app's own that a return must carry
-  (`tests/unit/node/shell_sign_in.test.ts`). The session token is kept in the Keychain, on this
-  phone only (`AfterFirstUnlockThisDeviceOnly`), so a backup restored to another phone holds none
-  and the app there asks to sign in again (`tests/unit/node/shell_session_keychain.test.ts`,
-  `tests/unit/node/mobile_shell_config.test.ts`). The token goes in the Authorization header only:
+  cannot install it. Sign-in runs at the Companion Portal with a code
+  (`tests/unit/node/portal_device_sign_in.test.ts`), or at the Scan server in the system browser
+  sheet, which comes back on `com.companionintelligence.scan://auth` with a state of the app's own
+  that a return must carry (`tests/unit/node/shell_sign_in.test.ts`). The tokens of either are kept
+  in the Keychain, on this phone only (`AfterFirstUnlockThisDeviceOnly`), so a backup restored to
+  another phone holds none and the app there asks to sign in again
+  (`tests/unit/node/shell_session_keychain.test.ts`, `tests/unit/node/portal_device_sign_in.test.ts`,
+  `tests/unit/node/mobile_shell_config.test.ts`). Capacitor's log of each plugin answer, which in a
+  debug build would print the start of these tokens to Xcode's console, is off in every iOS build
+  (`ios.loggingBehavior: 'none'`). The token goes in the Authorization header only:
   a picture, a download link or a socket carries a URL token of five minutes, for that path or
   that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):

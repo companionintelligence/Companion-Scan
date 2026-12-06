@@ -43,11 +43,12 @@ Sign-in is fail-closed. `PORTAL_OIDC_ALLOWED_EMAILS` must list the accounts that
 sign in, and an empty list admits nobody.
 
 The session is a cookie on the server's own origin, so a browser keeps it. A native shell
-runs on another origin and cannot send that cookie, so it signs in through the system
-browser sheet and holds a Bearer token instead. The flow is in
-[mobile/README.md](../../mobile/README.md#companion-account-sign-in). It has run on the
-iOS simulator against a stand-in Portal. A real Portal account, and Android, are not
-verified.
+runs on another origin and cannot send that cookie, so it signs in at the Companion Portal
+with a code, or through the system browser sheet, and holds a Bearer token instead. The flow
+is in [mobile/README.md](../../mobile/README.md#companion-account-sign-in). The browser-sheet
+sign-in has run on the iOS simulator against a stand-in Portal; the code sign-in has run only
+against stand-ins in unit tests (`tests/unit/node/portal_device_sign_in.test.ts`). A real
+Portal account, and Android, are not verified.
 
 The desktop app signs in the same way through the person's default browser, and the
 server returns its one-time code to `computer.ci.scan.desktop://auth`

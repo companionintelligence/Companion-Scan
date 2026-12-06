@@ -176,6 +176,28 @@ test('a saved value that no longer parses counts as no server', () => {
   })
 })
 
+test("the desktop app alone reads back its own computer's server at http://localhost, which a Portal sign-in saves", () => {
+  // src/shared/portal-device-sign-in.ts saves it for a server the Portal lists as on this machine; nothing else does.
+  asPage('tauri', (storage) => {
+    storage.set(SCAN_SERVER_KEY, 'http://localhost:8000')
+    assert.equal(savedServerAddress(), 'http://localhost:8000')
+    assert.equal(apiUrl('/projects'), 'http://localhost:8000/projects')
+    assert.equal(wsUrl('/events'), 'ws://localhost:8000/events')
+    // The app's content security policy admits http://localhost:* alone (desktop/src-tauri/tauri.conf.json).
+    for (const elsewhere of ['http://127.0.0.1:8000', 'http://[::1]:8000', 'http://scan.example.ts.net', 'http://localhost:8000/editor']) {
+      storage.set(SCAN_SERVER_KEY, elsewhere)
+      assert.equal(savedServerAddress(), null, elsewhere)
+    }
+  })
+  for (const shell of ['capacitor', 'android', 'ios'] as const) {
+    asPage(shell, (storage) => {
+      storage.set(SCAN_SERVER_KEY, 'http://localhost:8000')
+      assert.equal(savedServerAddress(), null, `${shell}: a phone app uses no plain http server`)
+    })
+  }
+  assert.equal(parseServerAddress('http://localhost:8000').ok, false, 'an address typed in is https, in the desktop app too')
+})
+
 test('saving a different server drops the old session and any sign-in in progress, and says so', () => {
   asPage('tauri', (storage, events) => {
     assert.equal(saveServerAddress('https://a.example.ts.net'), true)

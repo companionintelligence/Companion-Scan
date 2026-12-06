@@ -29,11 +29,19 @@ const config: CapacitorConfig = {
   ios: {
     // Pinch-zoom stays on (WCAG 1.4.4). Capacitor defaults this to false.
     zoomEnabled: true,
+    // Capacitor logs no plugin call, in any build. Its default, `debug`, prints the first 256 characters of every answer
+    // in a debug build, and ScanKeychain's carry the Scan server's session and the Portal sign-in's tokens.
+    // mobile/README.md says how to turn the log on for a build that stays on one developer's own phone.
+    loggingBehavior: 'none',
   },
   android: {
     zoomEnabled: true,
     // HTTPS pages may not load HTTP subresources.
     allowMixedContent: false,
+    // Capacitor logs no plugin call, in any build. Its default, `debug`, logs every call's data in a debuggable build,
+    // and ScanKeystore's carry the Portal sign-in's tokens. mobile/README.md says how to turn the log on for a build
+    // that stays on one developer's own phone.
+    loggingBehavior: 'none',
   },
   plugins: {
     // No HTTP bridge: fetch and XHR go straight to the WebView, so the HTTPS-only rule holds.

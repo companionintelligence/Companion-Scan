@@ -103,10 +103,13 @@ test('every state of every row is free of addresses and secrets', () => {
   }
 })
 
-test('sign-in in a shell: a held session says so and offers nothing; a failed sign-in keeps the control and says so', () => {
+test('sign-in: a held session says so and offers Sign out (GAP-04); a failed sign-in keeps the control and says so', () => {
   const signedIn = ftueRows({ memory: null, engine: null, signIn: { enabled: true, signedIn: true } })[2]!
-  assert.equal(ftueRowText(signedIn), 'Sign-in Signed in.')
-  assert.equal(signedIn.link, undefined, 'nothing left to press')
+  assert.equal(ftueRowText(signedIn), 'Sign-in Signed in. Sign out')
+  assert.equal(signedIn.link, undefined, 'no second sign-in')
+  assert.deepEqual(signedIn.control, { action: 'sign-out', text: 'Sign out' })
+  const shell = ftueRows({ memory: null, engine: null, signIn: { enabled: true, signedIn: true } }, { origin: 'https://scan.example.ts.net:8443' })
+  assert.deepEqual(shell[3], signedIn, 'the same row in a shell, after its Server row')
 
   const failed = ftueRows({ memory: null, engine: null, signIn: { enabled: true, problem: SIGN_IN_FAILED } })[2]!
   assert.deepEqual(failed.link, { href: SIGN_IN_HREF, text: SIGN_IN_FAILED })
@@ -222,8 +225,10 @@ test('shell: every screen ends with the legal notices, the place the XR Engine l
   }
 })
 
-test('browser: no control is ever drawn, so the hosted site keeps its rows', () => {
+test('browser: no control is drawn but a signed-in session\'s Sign out, so the hosted site keeps its rows', () => {
   for (const snapshot of [ANSWERED, { memory: null, engine: null, signIn: null }]) {
     assert.ok(ftueRows(snapshot).every((row) => row.control === undefined))
   }
+  const signedIn = ftueRows({ ...ANSWERED, signIn: { enabled: true, signedIn: true } })
+  assert.deepEqual(signedIn.map((row) => row.control?.action).filter(Boolean), ['sign-out'])
 })

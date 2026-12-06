@@ -1,17 +1,21 @@
 /**
  * What the editor adds inside a native shell (Android, iOS and desktop): the Scan
  * server it talks to, in the Navigate menu, a prompt for one when none is set, and
- * Companion Account sign-in through the system browser.
+ * Companion Account sign-in: at the Portal with a code (src/ui/portal-sign-in-dialog.ts),
+ * or at the server through the system browser.
  *
- * The hosted editor draws none of this. Its server is the origin that served it.
+ * The hosted editor draws none of this but Help (src/ui/help-page.ts), the menu's last
+ * entry on every target. Its server is the origin that served it.
  * A shell has no server of its own, so the person's own Scan server (on their
  * Companion Hub, say) is set here or on the scanner's first-run screen, and kept on
  * the device by src/shared/api-base.ts.
  */
 import { apiBase, isDesktopShell, isNativeShell } from '../shared/api-base.ts'
 import { relabelScanEntryForDesktop } from './desktop-nav.ts'
-import { beginShellSignIn, initShellSignIn } from '../shared/shell-sign-in.ts'
+import { initShellSignIn } from '../shared/shell-sign-in.ts'
+import { openHelp } from '../ui/help-page.ts'
 import { openLegalNotices } from '../ui/legal-notices.ts'
+import { openPortalSignIn, resumePortalSignIn, type PortalSignInOptions } from '../ui/portal-sign-in-dialog.ts'
 import { openServerDialog } from '../ui/server-setting.ts'
 import { ensureShellStyles } from '../ui/shell-dialog.ts'
 
@@ -31,10 +35,30 @@ export function changeServer(): void {
       saved = true
       if (check === 'ok') setTimeout(() => dialog.close(), RELOAD_AFTER_MS)
     },
+    // The Portal can name the server instead. Once a sign-in there has changed anything and its screen is closed, the
+    // editor reloads from it.
+    portalSignIn: () => {
+      openPortalSignIn(reloadAfter(() => {
+        saved = true
+        dialog.close()
+      }))
+    },
   })
   dialog.addEventListener('close', () => {
     if (saved) location.reload()
   })
+}
+
+/**
+ * The Companion Account screen's callbacks for the editor: a sign-in, a server found or a sign-out changes what the
+ * editor may read, so once the screen closes after one, `reload` runs (by default, the page reloads).
+ */
+function reloadAfter(reload: () => void = () => location.reload()): PortalSignInOptions {
+  let changed = false
+  return {
+    onChange: () => { changed = true },
+    onClose: () => { if (changed) reload() },
+  }
 }
 
 /** A Navigate menu entry drawn as a button: the menu's other entries are links. */
@@ -59,45 +83,53 @@ function menuButton(doc: Document, id: string, title: string, detail: string, on
   return item
 }
 
-/** The account chip's words while a sign-in is out in the browser, after one fails, and when this build cannot open a browser. */
-export const CHIP_CONTINUE = 'Continue in your browser'
+/** The account chip's words after the server's own sign-in fails. */
 export const CHIP_FAILED = 'Sign-in failed. Try again.'
-export const CHIP_UNAVAILABLE = 'Sign-in is not available in this app'
 
 /**
- * In a shell the account chip signs in through the system browser (src/shared/shell-sign-in.ts).
- * Its href would load the server's sign-in page inside the app, where the session cannot follow.
- * A finished sign-in reloads the editor, which then reads everything with the new session. A
- * server with sign-in off has no chip: viewer.ts removes it when /authenticate/whoami is a 404.
+ * In a shell the account chip opens the Companion Account screen (src/ui/portal-sign-in-dialog.ts):
+ * signed in, who as, with Sign out; signed out, the Portal sign-in with a code, which also finds
+ * the person's Scan server, and the server's own sign-in in the system browser as the way in for a
+ * server typed in (src/shared/shell-sign-in.ts). Its href would load the server's sign-in page
+ * inside the app, where the session cannot follow. A finished sign-in or a sign-out reloads the
+ * editor, which then reads everything with the session it has. A server with sign-in off has no
+ * chip: viewer.ts removes it when /authenticate/whoami is a 404.
  */
 function wireAccountChip(doc: Document): void {
   const chip = doc.getElementById('account-chip')
   chip?.addEventListener('click', (event) => {
     event.preventDefault()
-    // A sign-in happens on a server, so with none set the control asks for one first.
-    if (!apiBase()) {
-      changeServer()
-      return
-    }
-    beginShellSignIn().then(
-      () => { chip.textContent = CHIP_CONTINUE },
-      () => { chip.textContent = CHIP_UNAVAILABLE },
-    )
+    openPortalSignIn({ account: chip.dataset['account'] ?? null, ...reloadAfter() })
   })
   void initShellSignIn((signedIn) => {
     if (signedIn) location.reload()
     else if (chip) chip.textContent = CHIP_FAILED
   })
+  // A code the page before this one was showing (the app was reloaded while the person approved it) is taken up again.
+  resumePortalSignIn(reloadAfter())
+}
+
+/** Help (src/ui/help-page.ts): the last entry above the account, on every target, the hosted editor's too (G2). */
+function addHelpEntry(doc: Document): void {
+  const panel = doc.querySelector('#workspace-menu .workspace-menu-panel')
+  if (!panel) return
+  panel.insertBefore(
+    menuButton(doc, 'editor-help-link', 'Help', 'Scanning, signing in, and the controls.', () => { openHelp('editor', doc) }),
+    panel.querySelector('.workspace-menu-divider'),
+  )
 }
 
 /**
  * Adds the shell's entries to the Navigate menu, and asks for a server straight away
- * when none is set, since the editor can show nothing without one. Does nothing
- * outside a shell. `askForServer: false` is the view of a splat made on the phone
+ * when none is set, since the editor can show nothing without one. Outside a shell
+ * it adds Help alone. `askForServer: false` is the view of a splat made on the phone
  * (./solved-splat.ts), the one thing the editor shows without a server.
  */
 export function mountShellMenu(doc: Document = document, { askForServer = true }: { askForServer?: boolean } = {}): void {
-  if (!isNativeShell()) return
+  if (!isNativeShell()) {
+    addHelpEntry(doc)
+    return
+  }
   ensureShellStyles(doc)
   // The shells' WebViews have no WebXR, so the WebXR scanner would only explain that it cannot
   // start. Removed rather than hidden: the menu's links are display: grid, which beats `hidden`.
@@ -117,6 +149,7 @@ export function mountShellMenu(doc: Document = document, { askForServer = true }
       divider,
     )
   }
+  addHelpEntry(doc)
   wireAccountChip(doc)
   if (askForServer && !apiBase()) changeServer()
 }

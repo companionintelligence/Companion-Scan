@@ -1,10 +1,11 @@
 /**
  * The small dialogs and controls the native shells add to the scanner and the
- * editor: the Scan server address (src/ui/server-setting.ts) and the legal
- * notices (src/ui/legal-notices.ts).
+ * editor: the Scan server address (src/ui/server-setting.ts), the legal
+ * notices (src/ui/legal-notices.ts) and the Companion Account screen
+ * (src/ui/portal-sign-in-dialog.ts).
  *
- * The hosted web app never draws any of this, so the styles live here and are
- * added to the page the first time a shell draws one of them. The two pages
+ * The hosted web app draws only the account screen, to sign out, so the styles
+ * live here and are added to the page the first time one of them is drawn. The two pages
  * share the CI design tokens (--background, --card, --primary), and every rule
  * is scoped to a `cs-` class, so nothing here can restyle the page around it.
  */
@@ -65,6 +66,17 @@ const CSS = `
 .cs-btn.cs-btn-danger { background: #c93a40; border-color: #ff8a8f; color: #fff; }
 .ftue-control { margin-top: 6px; }
 .ftue-row .cs-server-form { margin-top: 10px; }
+/* The Companion Account screen (./portal-sign-in-dialog.ts): the code is the largest text, the Portal's address next. */
+.cs-portal { display: grid; gap: 12px; }
+.cs-portal-code {
+  font-size: clamp(34px, 11vw, 52px); font-weight: 800; letter-spacing: .08em; line-height: 1.1; text-align: center;
+  color: #eff0f0; font-variant-numeric: tabular-nums; -webkit-user-select: all; user-select: all;
+}
+.cs-portal-address { font-size: 20px; font-weight: 700; text-align: center; color: #72ddd4; overflow-wrap: anywhere; }
+.cs-portal-countdown { text-align: center; color: rgba(239,240,240,.78); font-variant-numeric: tabular-nums; }
+.cs-portal-setting summary { cursor: pointer; color: rgba(239,240,240,.78); min-height: 44px; display: flex; align-items: center; }
+.cs-portal-qr { margin: 0; display: grid; justify-items: center; gap: 6px; color: rgba(239,240,240,.78); }
+.cs-portal-qr svg { display: block; border-radius: 8px; }
 `
 
 /** Adds the shell UI styles to the page once. */

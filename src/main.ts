@@ -105,6 +105,9 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
+import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
+import { mountAccountControls, refreshAccountControls } from './ui/account-chip.ts'
+import { openHelp } from './ui/help-page.ts'
 import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
@@ -399,6 +402,10 @@ async function main() {
   // and the Legal notices, and they matter most on the devices where the boot gives up.
   wireOnboarding(skipOnboarding)
   wireScanMore()
+  // The Companion Account chip on the start screen and Account in More (src/ui/account-chip.ts), and Help in More
+  // (src/ui/help-page.ts): sign-in and help without going through the overlay, wired here for the same reason.
+  mountAccountControls()
+  document.getElementById('help-rail-btn')?.addEventListener('click', () => { openHelp('scanner') })
 
   // Camera, WebXR, and IndexedDB all need a secure context; fail fast with
   // actionable guidance instead of a cascade of cryptic permission errors.
@@ -3781,9 +3788,19 @@ function wireOnboarding(skip: boolean): void {
   // Shell sign-in: the browser sheet hands the app back here. Outside a shell this does nothing.
   void initShellSignIn((signedIn) => {
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
+    void refreshAccountControls()
+  })
+  // A Portal sign-in whose code was on screen when the app was reloaded (while the person approved it in the browser)
+  // is taken up again, and the rows (and the account chip) are redrawn once it has finished. Outside a shell this does nothing.
+  resumePortalSignIn({
+    onChange: () => {
+      void renderFtueStatus(document.getElementById('ftue-status'))
+      void refreshAccountControls()
+    },
   })
 
-  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding()
+  // A sign-in on the overlay's second step changes what the account chip says, so it is read again once the overlay closes.
+  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding().then(() => refreshAccountControls())
 
   // The help button reopens the overlay at any time. It sits above #start-screen (index.html), so
   // "at any time" includes a start screen the boot has given up on.
@@ -3791,7 +3808,7 @@ function wireOnboarding(skip: boolean): void {
   if (helpBtn) {
     helpBtn.classList.add('visible')
     helpBtn.addEventListener('click', () => {
-      void runOnboarding()
+      void runOnboarding().then(() => refreshAccountControls())
     })
   }
 }

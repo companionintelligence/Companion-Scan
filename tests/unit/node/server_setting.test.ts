@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer } from '../../../src/ui/server-setting.ts'
+import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, formAddress } from '../../../src/ui/server-setting.ts'
 import type { ServerAddressProblem } from '../../../src/shared/api-base.ts'
 
 const ORIGIN = 'https://scan.example.ts.net'
@@ -63,4 +63,15 @@ test('a save says it saved, and then what the test found', () => {
   assert.equal(checkMessage('ok', false), 'A Scan server answered.')
   assert.equal(checkMessage('ok', true), 'Saved. A Scan server answered.')
   assert.equal(checkMessage('no-answer', true), `Saved. ${CHECK_TEXT['no-answer']}`)
+})
+
+test('the form takes the address the device already uses as it is, and anything typed must be https', () => {
+  // The desktop app's own computer's server, which only a Portal sign-in sets (src/shared/api-base.ts, savedServerAddress).
+  const local = 'http://localhost:8000'
+  assert.deepEqual(formAddress(local, local), { ok: true, origin: local })
+  assert.deepEqual(formAddress(` ${local} `, local), { ok: true, origin: local })
+  assert.deepEqual(formAddress('http://localhost:8001', local), { ok: false, problem: 'not-https' }, 'another one typed is refused')
+  assert.deepEqual(formAddress(local, ''), { ok: false, problem: 'not-https' }, 'with no server in use, nothing is taken as it is')
+  assert.deepEqual(formAddress('scan.example.ts.net', local), { ok: true, origin: ORIGIN })
+  assert.deepEqual(formAddress('', ''), { ok: false, problem: 'empty' })
 })

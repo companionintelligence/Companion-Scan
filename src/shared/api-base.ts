@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { isLocalHttpOrigin, portalSessionReady, portalTokenFor } from './portal-session.ts'
 import { dropShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 import { SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY } from './storage-keys.ts'
 
@@ -123,12 +124,20 @@ function writeStored(key: string, value: string | null): boolean {
   }
 }
 
-/** The Scan server address saved on this device, or null. A saved value that no longer parses counts as none. */
+/**
+ * The Scan server address saved on this device, or null. A saved value that no longer parses counts as none.
+ *
+ * The desktop app alone also reads back its own computer's Scan server at `http://localhost:<port>`. Only a Companion
+ * Portal sign-in saves one, for a server the Portal lists as reached on that machine (src/shared/portal-device-sign-in.ts,
+ * usableFrom): no network is crossed, and the app's content security policy admits `http://localhost:*`. An address
+ * typed in is https (parseServerAddress), and the phone apps never use a plain http one.
+ */
 export function savedServerAddress(): string | null {
   const saved = readStored(SCAN_SERVER_KEY)
   if (!saved) return null
   const parsed = parseServerAddress(saved)
-  return parsed.ok ? parsed.origin : null
+  if (parsed.ok) return parsed.origin
+  return isDesktopShell() && isLocalHttpOrigin(saved) ? saved : null
 }
 
 /**
@@ -209,15 +218,26 @@ export { SHELL_SESSION_KEY, SHELL_SIGN_IN_CODES_KEY, SHELL_SIGN_IN_PENDING_KEY }
  * The shell's session token, or null outside a shell, before its sign-in, or, on iOS, before the page has read the
  * Keychain ({@link shellSessionReady}). It goes in the Authorization header and nowhere else: never in a URL (A-03).
  * Blocked storage reads as no token.
+ *
+ * It is the session the Scan server issued, when the person signed in there (src/shared/shell-sign-in.ts), else the
+ * access token of a Companion Portal sign-in, which goes only to the Scan server the Portal named for it
+ * (src/shared/portal-session.ts). A Portal sign-in that finds that server drops the server's own session, so whichever
+ * sign-in came last is the one sent.
  */
 export function shellSessionToken(): string | null {
   if (!isNativeShell()) return null
-  return storedShellToken(apiBase())
+  const server = apiBase()
+  return storedShellToken(server) ?? portalTokenFor(server)
 }
 
-/** Settles once the page has read the shell's session: the iOS Keychain answers asynchronously. Never rejects. */
+/**
+ * Settles once the page has read the shell's sessions (the iOS Keychain answers asynchronously) and renewed a Portal
+ * access token for this server that runs out within the minute. Never rejects.
+ */
 export function shellSessionReady(): Promise<void> {
-  return isNativeShell() ? loadShellSession(apiBase()) : Promise.resolve()
+  if (!isNativeShell()) return Promise.resolve()
+  const server = apiBase()
+  return Promise.all([loadShellSession(server), portalSessionReady(server)]).then(() => undefined)
 }
 
 /**

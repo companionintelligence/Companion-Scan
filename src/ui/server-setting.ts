@@ -13,6 +13,7 @@ import {
   apiBase,
   parseServerAddress,
   saveServerAddress,
+  type ServerAddress,
   type ServerAddressProblem,
 } from '../shared/api-base.ts'
 import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
@@ -53,6 +54,17 @@ export const PROBLEM_TEXT: Record<ServerAddressProblem, string> = {
   'own-origin': 'That is this app\'s own address, not a server.',
 }
 
+/**
+ * The address in the form's field: the one this device already uses (`current`, which the field starts with) as it is,
+ * else what was typed, which must be https (parseServerAddress). In the desktop app the one in use may be its own
+ * computer's server at http://localhost, which only a Portal sign-in sets (savedServerAddress in
+ * src/shared/api-base.ts), and testing it again must not be refused as plain http.
+ */
+export function formAddress(value: string, current: string, ownOrigin?: string): ServerAddress {
+  if (current !== '' && value.trim() === current) return { ok: true, origin: current }
+  return parseServerAddress(value, ownOrigin)
+}
+
 /** What a test found, in the form's words. */
 export const CHECK_TEXT: Record<ServerCheck, string> = {
   'ok': 'A Scan server answered.',
@@ -74,6 +86,11 @@ export interface ServerFormOptions {
   autofocus?: boolean
   /** The fetch the test uses. Tests pass a stand-in. */
   fetchFn?: typeof fetch
+  /**
+   * Adds "Sign in to find it", which calls this: a shell opens the Companion Account screen, and the Portal names the
+   * person's Scan server (src/ui/portal-sign-in-dialog.ts). The address typed here stays the way in without it.
+   */
+  portalSignIn?: () => void
 }
 
 /**
@@ -116,6 +133,16 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
   save.className = 'cs-btn cs-btn-primary'
   save.textContent = 'Save'
   actions.append(test, save)
+  if (options.portalSignIn) {
+    const find = doc.createElement('button')
+    find.type = 'button'
+    find.className = 'cs-btn cs-btn-quiet'
+    find.textContent = 'Sign in to find it'
+    find.setAttribute('aria-haspopup', 'dialog')
+    const portalSignIn = options.portalSignIn
+    find.addEventListener('click', () => portalSignIn())
+    actions.append(find)
+  }
 
   const result = doc.createElement('p')
   result.className = 'cs-result'
@@ -136,7 +163,7 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
   }
   /** The typed address, or null after saying why it cannot be used. */
   const address = (): string | null => {
-    const parsed = parseServerAddress(input.value, ownOrigin)
+    const parsed = formAddress(input.value, apiBase(), ownOrigin)
     if (!parsed.ok) {
       say(PROBLEM_TEXT[parsed.problem], 'bad')
       input.focus()
