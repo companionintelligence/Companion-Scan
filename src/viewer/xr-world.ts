@@ -8,7 +8,8 @@
  * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }.
  *
  * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
- * the desktop editor (the world slug, the placement, the GLB lookup) live in ./world-rules.ts.
+ * the desktop editor (the world slug, the placement, the GLB lookup) live in ./world-rules.ts. Each scan's
+ * LiDAR and splat layers are listed and drawn as points by ./xr-scan-layers.ts.
  * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
  * tests/mock-xr-world.spec.ts drives it.
  */
@@ -29,6 +30,7 @@ import type {
 } from '../world/types.ts'
 import { cycleLabel, moveThing, thumbstickStep, type StickLatch } from './xr-world-model'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, worldSlugFrom } from './world-rules'
+import { createXrScanLayers, xrLayerButtonsHint } from './xr-scan-layers'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -118,6 +120,15 @@ class HeadsetWorldEditor {
   private readonly enterButton = element('enter-vr') as HTMLButtonElement
   private readonly statusEl = element('xr-status')
   private readonly worldNameEl = element('world-name')
+  /**
+   * Each scan's LiDAR points and splat as points, a switch each, and A/X and B/Y in a session (./xr-scan-layers.ts). The
+   * panel is not seen in a session, so a press says what it did on the status line.
+   */
+  private readonly layers = createXrScanLayers({
+    fetchServer: (path) => fetch(addAccessToken(path, this.token)),
+    report: ({ text, tone }) => this.setStatus(text, tone),
+    listed: () => this.showLayerButtons(),
+  })
   private edits = new Map<string, ResolvedThingEdit>()
   private world: WorldProject | null = null
   private selectedId: string | null = null
@@ -227,12 +238,23 @@ class HeadsetWorldEditor {
       session.addEventListener('end', () => this.onSessionEnd())
       await this.renderer.xr.setSession(session)
       document.body.dataset['mode'] = 'vr'
-      this.setStatus('In VR. Point the ray at a marker and pull the trigger to select it.')
+      this.setStatus(this.vrIntro())
     } catch (error) {
       if (session) await session.end().catch(() => undefined)
       this.enterButton.disabled = false
       this.setStatus(`Could not start the VR session: ${errorMessage(error)}.`, 'error')
     }
+  }
+
+  /** The status line a session starts with: the trigger, and A/X and B/Y once a scan lists layers. */
+  private vrIntro(): string {
+    const buttons = xrLayerButtonsHint(this.layers.rows())
+    return `In VR. Point the ray at a marker and pull the trigger to select it.${buttons ? ` ${buttons}` : ''}`
+  }
+
+  /** A layer list that arrives once a session has started: the opening line names the buttons, if it still shows. */
+  private showLayerButtons(): void {
+    if (this.renderer.xr.isPresenting && this.statusEl.textContent?.startsWith('In VR.')) this.setStatus(this.vrIntro())
   }
 
   private onSessionEnd(): void {
@@ -249,6 +271,7 @@ class HeadsetWorldEditor {
   private frame(): void {
     if (this.renderer.xr.isPresenting) {
       for (let hand = 0; hand < this.controllers.length; hand++) this.readThumbstick(hand)
+      this.layers.readButtons(this.inputSources)
       this.trackGrab()
     } else {
       this.controls.update()
@@ -378,12 +401,14 @@ class HeadsetWorldEditor {
     const root = new THREE.Group()
     root.name = scan.name || scan.filename
     applyLocalToWorld(root, scan.localToWorld)
+    // In the scene before its GLB arrives: the scan's layers hang under the same root, and are drawn without the GLB.
+    this.scanRoots.add(root)
+    void this.layers.addScan(scan, root)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
     const manifest = await fetchOptimizationManifest(scan.filename, (path) => fetch(addAccessToken(path, this.token)))
     const gltf = await this.loader.loadAsync(addAccessToken(fullScanGlbPath(scan, manifest), this.token))
     root.add(gltf.scene)
-    this.scanRoots.add(root)
   }
 
   private addMarker(thing: Thing, observation: ThingObservation | undefined): void {

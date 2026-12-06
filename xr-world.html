@@ -41,7 +41,7 @@
       }
       .eyebrow {
         color: var(--accent);
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 800;
         letter-spacing: 0.1em;
         text-transform: uppercase;
@@ -58,6 +58,9 @@
         border-radius: 16px;
         background: var(--panel);
         box-shadow: 0 10px 40px rgba(0,0,0,0.35);
+        /* With the scan layers open on a short window, the panel scrolls rather than run off the top. */
+        max-height: calc(100% - 24px);
+        overflow-y: auto;
       }
 
       #xr-status {
@@ -92,11 +95,38 @@
       .help {
         list-style: none;
         margin-top: 12px;
-        font-size: 13px;
+        font-size: 14px;
         line-height: 1.6;
         color: var(--ink-soft);
       }
-      .help strong { color: var(--ink); font-weight: 700; }
+      .help strong, .layers-help strong { color: var(--ink); font-weight: 700; }
+
+      /* Scan layers (src/viewer/xr-scan-layers.ts): a row and a switch per layer, at least 48 px tall, the target Meta
+         asks for in a headset browser, and text of 14 px or more. */
+      .layers { margin-top: 12px; border-top: 1px solid var(--edge); }
+      .layers > summary { padding: 13px 0; font-size: 15px; font-weight: 700; line-height: 22px; cursor: pointer; }
+      .layers-status, .layers-help { margin: 4px 0 8px; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+      .layers-list { max-height: 40vh; overflow-y: auto; }
+      .layer-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        min-height: 48px;
+        padding: 6px 0;
+        border-bottom: 1px solid var(--edge);
+        cursor: pointer;
+      }
+      .layer-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .layer-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+      .layer-meta { font-size: 14px; color: var(--ink-soft); overflow-wrap: anywhere; }
+      .layer-toggle { flex-shrink: 0; width: 28px; height: 28px; accent-color: var(--accent); cursor: pointer; }
+      .layer-toggle:disabled { cursor: not-allowed; }
+
+      /* On a touch screen no text is under 14 px, the editor's floor there (viewer.html). Everything else here is already. */
+      @media (pointer: coarse) {
+        .eyebrow { font-size: 14px; }
+      }
     </style>
   </head>
   <body data-mode="preview" data-selected="" data-drag="">
@@ -114,7 +144,17 @@
         <li><strong>Trigger</strong> selects the marker the ray points at</li>
         <li><strong>Thumbstick up or down</strong> changes the selected marker's label</li>
         <li><strong>Grip and move</strong> moves the selected marker; release to save</li>
+        <li><strong>A or X</strong> shows or hides the scans' LiDAR layers</li>
+        <li><strong>B or Y</strong> shows or hides the scans' splats</li>
       </ul>
+      <!-- Each scan's LiDAR points and Gaussian splat, drawn as points, a switch each. Shown once a scan lists a layer;
+           src/viewer/xr-scan-layers.ts draws the rows. -->
+      <details id="xr-layers" class="layers" hidden>
+        <summary>Scan layers</summary>
+        <p id="xr-layers-status" class="layers-status" role="status" aria-live="polite"></p>
+        <div id="xr-layers-list" class="layers-list"></div>
+        <p class="layers-help"><strong>A or X</strong> in VR shows or hides every LiDAR layer, and <strong>B or Y</strong> every splat.</p>
+      </details>
     </section>
 
     <script type="module" src="/src/viewer/xr-world.ts"></script>
