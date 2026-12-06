@@ -443,7 +443,12 @@ the developer hosts):
 Not answered yet, for either store, for a developer who hosts with sign-in on, which a server others can reach needs
 (`docs/targets/server.md`): Contact info (email address, name) and Identifiers (user ID, the Companion Account `sub`). The
 session token carries them on every signed-in request (`tests/unit/server/portal_auth.test.ts`), and the server logs the
-email at sign-in (`server/portal_auth.ts`). Also open: whether a Place's address is Apple's Physical address rather than other
+email at sign-in and sign-out (`server/portal_auth.ts`), and when the owner pairs the server with their Companion Account or
+unpairs it (`server/portal_pairing.ts`); the pairing it keeps holds the Portal's id for the server and the `sub` of the
+account that paired it, so its page can tell that account from another, and no one's email
+(`tests/unit/server/portal_pairing.test.ts`). It also keeps the `sub` and email as the owner of each capture
+session and uploaded scan a signed-in request makes, in the session's record and the scan's sidecar, and lists them with
+the sessions and scans (`server/scan_owner.ts`; `tests/unit/server/scan_owner.test.ts`). Also open: whether a Place's address is Apple's Physical address rather than other
 data, and the map area a tile host learns from its tiles (section 7). Section 10 lists them for the owner and counsel.
 
 The iOS splat capture adds nothing to these answers: what it captures and makes stays on the phone unless the person shares it

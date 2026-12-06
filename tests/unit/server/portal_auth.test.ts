@@ -24,6 +24,7 @@ import {
   verifyUrlToken,
   type PortalAuthConfig,
 } from '../../../server/portal_auth.ts'
+import { forgetSessionRevocations } from '../../../server/session_revocations.ts'
 import { test } from 'node:test'
 import { serveFetch } from './http_server.ts'
 
@@ -954,4 +955,58 @@ test('url-token: a path that is not one server path, or a use other than get or 
   assertEquals(notJson.status, 400, 'not JSON')
   const big = await app.request(URL_TOKEN_URL, { method: 'POST', headers: auth, body: JSON.stringify({ path: `/${'a'.repeat(5000)}`, use: 'get' }) })
   assertEquals(big.status, 413, 'over the body cap')
+})
+
+// ── Signing out (LOGIN-06) ─────────────────────────────────────────────────────────────────────
+
+/** A browser sign-in against the stub Portal: the session cookie it ends with. */
+async function browserSignIn(app: Hono): Promise<string> {
+  const jar = cookiesFrom(await app.request('https://scan.example/authenticate/oidc'))
+  const state = jar.get('oidc_state')!
+  const cb = await app.request(
+    `https://scan.example/authenticate/oidc/callback?code=c&state=${state}`,
+    { headers: { cookie: `oidc_state=${state}; oidc_pkce=${jar.get('oidc_pkce')}` } },
+  )
+  const session = cookiesFrom(cb).get('cs_session')
+  assert(session, 'session cookie minted')
+  return session
+}
+
+test('logout: ends the session it is sent with on this server, the app\'s or the browser\'s alone; one from before ids lasts', async () => {
+  const portal = await stubPortal({ email: 'owner@example.com' })
+  try {
+    const app = testApp(portal.url, ['owner@example.com'])
+    const whoami = (headers: Record<string, string>) => app.request('https://scan.example/authenticate/whoami', { headers })
+    // Whether the sign-out ended a session here (`revoked`); it answers 200 either way.
+    const logout = async (headers: Record<string, string>): Promise<boolean> => {
+      const res = await app.request('https://scan.example/authenticate/logout', { method: 'POST', headers })
+      assertEquals(res.status, 200)
+      const body = await res.json() as { ok: boolean; revoked: boolean }
+      assertEquals(body.ok, true)
+      return body.revoked
+    }
+
+    const { verifier, challenge } = await createPkcePair()
+    const code = new URL(await shellCallback(app, challenge)).searchParams.get('code')!
+    const appToken = (await (await exchange(app, code, verifier)).json() as { token: string }).token
+    const cookie = await browserSignIn(app)
+    const appSid = (await verifySession(appToken, 'integration-secret'))?.sid
+    const browserSid = (await verifySession(cookie, 'integration-secret'))?.sid
+    assert(appSid && browserSid && appSid !== browserSid, `each sign-in has its own id: ${appSid} ${browserSid}`)
+
+    assertEquals(await logout({ authorization: `Bearer ${appToken}` }), true)
+    assertEquals((await whoami({ authorization: `Bearer ${appToken}` })).status, 401, 'the app is signed out here')
+    assertEquals((await whoami({ cookie: `cs_session=${cookie}` })).status, 200, 'the browser is not')
+
+    assertEquals(await logout({ cookie: `cs_session=${cookie}` }), true)
+    assertEquals((await whoami({ cookie: `cs_session=${cookie}` })).status, 401, "the cookie's session is ended, not only cleared")
+
+    const old = await signSession({ sub: 'u1', email: 'owner@example.com', exp: Math.floor(Date.now() / 1000) + 600 }, 'integration-secret')
+    assertEquals(await logout({ authorization: `Bearer ${old}` }), false)
+    assertEquals((await whoami({ authorization: `Bearer ${old}` })).status, 200, 'a session from before ids lasts until it expires')
+    assertEquals(await logout({}), false, 'nothing to end')
+  } finally {
+    forgetSessionRevocations()
+    await portal.close()
+  }
 })

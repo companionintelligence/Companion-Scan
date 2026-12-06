@@ -20,6 +20,7 @@ writes into the app when it installs or connects it.
 | Public origin | the app is `exposable` | `APP_BASE_URL`, the app's public URL | `server/portal_auth.ts` (the sign-in redirect), `server/host_check.ts` |
 | The app's own names | none: the Hub sets them for every app | `APP_LOCAL_DOMAIN`, `APP_DOMAIN`, `APP_BASE_HOST`, and from Hub v0.3.17 `HUB_GATEWAY_ALLOWED_HOSTS` | `server/host_check.ts` (the names the API answers to) |
 | The proxies in front of it | none: the Hub sets it for every app, from v0.3.2 | `HUB_TRUSTED_PROXY_CIDRS`, Traefik's address and the edge hops before it | `server/forwarded.ts` (the client's address, HTTPS and the page's origin behind a proxy) |
+| The Hub's own id at the Portal | none: the Hub sets it for every app once the Hub is registered with the Portal (Companion-Hub `app.helpers.ts`) | `HUB_DEVICE_ID`, which a Portal access token names as `urn:ci:device:<id>` | `server/portal_auth.ts` (Portal device tokens on the data routes, README "Portal device tokens") |
 | Companion Memory | `memory.url_env` and `token_env`: `CI_SERVER_URL`, `CI_SERVER_TOKEN` | the API base and a minted, memory-scoped key | `server/memory_push.ts` |
 | Vision model | `inference.ollama_host: OLLAMA_HOST`, `vision_model: OLLAMA_MODEL` | the engine host and the model name | `server/inference.ts` |
 

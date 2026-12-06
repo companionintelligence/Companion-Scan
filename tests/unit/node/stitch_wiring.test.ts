@@ -179,7 +179,11 @@ test('an upload\'s transform is set aside and flagged, never refused: no 4xx on 
   const sanitise = /sanitiseUploadMetadata\(metaRaw\)/
   assert.match(route, sanitise)
   inOrder(route, sanitise, 'storeUploadedScan(', 'the metadata is sanitised before anything is stored')
-  assert.match(route, /sidecar: sanitised\?\.metadata \?\? null/, 'what is stored beside the scan is the sanitised text')
+  // The sanitised text, with `owner` set to the signed-in uploader's (LOGIN-08). withOwner changes nothing else the
+  // sanitiser decided: tests/unit/server/scan_owner.test.ts runs the sanitiser's output through it.
+  assert.match(route, /sidecar: withOwner\(sanitised\?\.metadata \?\? null, owner\)/, 'what is stored beside the scan is the sanitised text')
+  assert.equal(route.match(/\bsidecar:/g)?.length, 1, 'the one sidecar this route writes: a path that writes another is to be checked here the same way')
+  inOrder(route, 'const owner = await requestOwner(c)', 'readFormDataCapped(', "the owner is the session's, read before the upload's own fields")
   assert.doesNotMatch(route.slice(route.indexOf('sanitiseUploadMetadata')), /c\.json\([^)]*,\s*4\d\d\)/, 'no 4xx after the sidecar is sanitised')
   assert.match(route, /projectTransformRejected \? \{ projectTransformRejected \} : \{\}/)
   assert.doesNotMatch(route, /fs\.open\(|fs\.writeFile\(/, 'the route does not write scan files itself: scan_store.ts does, in an order a reader cannot catch half made')

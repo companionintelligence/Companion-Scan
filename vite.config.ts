@@ -153,6 +153,7 @@ const PROXIED_ROUTES = [
   '/client-logs',
   '/authenticate',
   '/api/mcp', // the agent MCP server (server/agent_mcp/), so agents reach it at the page's HTTPS address
+  '/api/portal-registration', // CI-Portal's return after pairing, to APP_BASE_URL (server/portal_pairing.ts)
 ]
 
 // Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy adds X-Forwarded-For (the

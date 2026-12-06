@@ -17,6 +17,7 @@ import {
   type PortalAuthConfig,
   type UrlTokenUse,
 } from '../../../server/portal_auth.ts'
+import { forgetSessionRevocations, revokeSession } from '../../../server/session_revocations.ts'
 import { test } from 'node:test'
 
 const SECRET = 'test-session-secret'
@@ -226,4 +227,33 @@ test('urlTokenCovers: the path itself, whole segments below it, and names after 
   assertEquals(urlTokenCovers('/events', '/events/x'), true)
   assertEquals(urlTokenCovers('/events', '/eventsx'), false)
   assertEquals(urlTokenCovers('/events', '/event'), false)
+})
+
+// ── Signing out, and URL tokens made from a Portal device token ──────────────────────────────────
+
+test('a session signed out on this server is refused, and so is a URL token made from it; another session is not', async () => {
+  try {
+    const exp = Math.floor(Date.now() / 1000) + 3600
+    const device = await signSession({ sub: 'user-1', email: ALLOWED, exp, sid: 'sid-device' }, SECRET)
+    const browser = await signSession({ sub: 'user-1', email: ALLOWED, exp, sid: 'sid-browser' }, SECRET)
+    const urlToken = await signUrlToken({ typ: 'url', sub: 'user-1', email: ALLOWED, path: '/scans', use: 'get', exp: exp - 3000, sid: 'sid-device' }, SECRET)
+    const app = appWithGuard(config())
+    assertEquals((await app.request(`/scans?token=${urlToken}`)).status, 200, 'the URL token, before')
+    await revokeSession('sid-device', exp)
+    assertEquals((await app.request('/scans', { headers: { authorization: `Bearer ${device}` } })).status, 401, 'the signed-out session')
+    assertEquals((await app.request(`/scans?token=${urlToken}`)).status, 401, 'a URL token made from it')
+    assertEquals((await app.request('/scans', { headers: { authorization: `Bearer ${browser}` } })).status, 200, 'another session')
+  } finally {
+    forgetSessionRevocations()
+  }
+})
+
+test('a URL token made from a Portal device token needs its account allowlisted, and opens only while the server takes Portal tokens', async () => {
+  const takes = { ...config(), applianceAudience: 'urn:ci:device:hub-1' }
+  const exp = Math.floor(Date.now() / 1000) + URL_TOKEN_TTL_SEC
+  const fromDevice = await signUrlToken({ typ: 'url', sub: 'portal-user-1', email: ALLOWED, path: '/scans', use: 'get', exp, via: 'portal-device' }, SECRET)
+  assertEquals((await appWithGuard(takes).request(`/scans?token=${fromDevice}`)).status, 200, 'allowlisted, Portal tokens taken')
+  assertEquals((await appWithGuard({ ...takes, applianceAudience: null }).request(`/scans?token=${fromDevice}`)).status, 401, 'no appliance')
+  assertEquals((await appWithGuard({ ...takes, allowedEmails: [] }).request(`/scans?token=${fromDevice}`)).status, 401,
+    'an empty allowlist admits nobody, a Portal token as any other (fail-closed)')
 })

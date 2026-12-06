@@ -1,0 +1,143 @@
+/**
+ * public_gate.ts — with sign-in off, keep the data routes to this machine and private networks, when asked to
+ * (LOGIN-10 of the 2026-12-04 sign-in review).
+ *
+ * With sign-in off the data routes ask for no session (main.ts), which suits a tailnet or a home network and nothing
+ * else: anyone who reaches the server can read, change and delete every scan. SCAN_REQUIRE_AUTH=public keeps those routes
+ * open to this machine and to private networks, and answers 403 to a request from anywhere else, saying to turn sign-in
+ * on. It covers the routes the session guard covers once sign-in is on (main.ts SESSION_GUARDED_PATHS and `/worlds`) and
+ * every `/worlds/<slug>` route, which an open install otherwise lets anyone use as an editor. With sign-in on it does
+ * nothing: the session guard and strict world auth are on then. `SCAN_REQUIRE_AUTH=1` is unchanged.
+ *
+ * It is off unless set, because turning it on by default would refuse people it should not:
+ *  - On a Companion Hub from v0.3.16 the Hub's own login stands in front of every app, so a Scan with sign-in off is not
+ *    open when it is exposed, and a person who passed that login reaches the Scan from the internet. This gate would
+ *    refuse them.
+ *  - A computer on a home network that has IPv6 often reaches another by a global IPv6 address, which is not a private
+ *    one. A source checkout reached that way, with sign-in off, would refuse it.
+ *
+ * Where a request comes from is the client's address as server/forwarded.ts reads it: the connection's own, or, from a
+ * proxy on this machine or in HUB_TRUSTED_PROXY_CIDRS, the address that proxy forwarded for. Private means loopback,
+ * 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10 (carrier-grade NAT, where a tailnet's addresses are), fc00::/7
+ * (unique local, a tailnet's IPv6 among them) and fe80::/10, also as IPv4-mapped IPv6. A request is from the internet
+ * when any of these holds:
+ *  - its client address is anything else, or cannot be read;
+ *  - it carries the headers a Cloudflare tunnel's edge adds (`cf-connecting-ip`, `cf-ray`);
+ *  - it came from a peer forwarded.ts does not trust, and an address in its X-Forwarded-For or X-Real-IP is not private.
+ *
+ * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
+ * the client's address is the proxy's own, which is private: without the rule every request through it passes, from
+ * anywhere. The headers are read there only to refuse, never to let a request in. Anyone can send them, but a request
+ * that names an internet address in them shuts out only itself. An entry that is not an address names no one and is
+ * passed over. A proxy that is listed is read as forwarded.ts reads it, the same for sign-in, the per-address budgets and
+ * this gate, so a proxy in front of the server belongs in that list.
+ *
+ * What the gate cannot see is a relay that names no client. One that reaches the server from a private address and
+ * writes neither header (a TCP port forward, or a proxy set up to send neither) looks private, and every request through
+ * it passes. This is a backstop, not sign-in.
+ *
+ * On a Companion Hub the rule changes nothing that works. Traefik is in HUB_TRUSTED_PROXY_CIDRS. Private VPN's
+ * `tailscale serve` reaches the app from a bridge address the Hub does not list, and sets X-Forwarded-For to the
+ * visitor's tailnet address, which is private, or, for a Funnel request, to the public client's.
+ *
+ * Tests: tests/unit/server/public_gate.test.ts.
+ */
+import type { Context } from 'hono'
+import { BlockList, isIP } from 'node:net'
+import { entryAddress, type ForwardedRequest, type ForwardedRequestLike, TRUSTED_PROXIES_VARIABLE } from './forwarded.ts'
+
+/** The SCAN_REQUIRE_AUTH value that turns the gate on. `1` keeps its meaning: the session gate, for every request. */
+export const PUBLIC_GATE_VALUE = 'public'
+
+/** Whether the gate is on: SCAN_REQUIRE_AUTH=public, with sign-in off. */
+export function publicGateOn(scanRequireAuth: string | undefined, signInOn: boolean): boolean {
+  return !signInOn && scanRequireAuth?.trim().toLowerCase() === PUBLIC_GATE_VALUE
+}
+
+/** What a refused request is told. */
+export const PUBLIC_REFUSAL = 'This Scan answers its own network only while sign-in is off. Turn Companion Account sign-in on ' +
+  '(PORTAL_OIDC_ENABLED with OIDC_ISSUER_URL) to use it from the internet.'
+
+/** The boot line while the gate is on: what it keeps out, and the relay it cannot see through (above). */
+export const PUBLIC_GATE_LINE = 'SCAN_REQUIRE_AUTH=public: with sign-in off, the data and world routes answer this machine ' +
+  `and private networks only. List a proxy in front of this server in ${TRUSTED_PROXIES_VARIABLE}. A relay that names no ` +
+  'client in X-Forwarded-For or X-Real-IP, such as a TCP port forward, makes every request through it look private.'
+
+/** The headers a proxy names its client in, read only to refuse: X-Forwarded-For's list, or X-Real-IP's one address. */
+const CLIENT_HEADERS = ['x-forwarded-for', 'x-real-ip'] as const
+
+/** The most entries of one header read, counted back from the last, which the nearest proxy wrote. A real chain has two or three. */
+const MAX_CLIENT_ENTRIES = 32
+
+const PRIVATE = new BlockList()
+PRIVATE.addSubnet('127.0.0.0', 8, 'ipv4')
+PRIVATE.addSubnet('10.0.0.0', 8, 'ipv4')
+PRIVATE.addSubnet('172.16.0.0', 12, 'ipv4')
+PRIVATE.addSubnet('192.168.0.0', 16, 'ipv4')
+PRIVATE.addSubnet('169.254.0.0', 16, 'ipv4')
+PRIVATE.addSubnet('100.64.0.0', 10, 'ipv4')
+PRIVATE.addAddress('::1', 'ipv6')
+PRIVATE.addSubnet('fc00::', 7, 'ipv6')
+PRIVATE.addSubnet('fe80::', 10, 'ipv6')
+
+/** The IPv4 address an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`, `::ffff:a00:1`) carries, else null. */
+function mappedIPv4(address: string): string | null {
+  let short: string
+  try {
+    short = new URL(`http://[${address}]/`).hostname.slice(1, -1)
+  } catch {
+    return null
+  }
+  const match = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(short)
+  if (!match) return null
+  const high = Number.parseInt(match[1]!, 16)
+  const low = Number.parseInt(match[2]!, 16)
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+}
+
+/** Whether `address` is this machine's or on a private network (above). Anything that is not an address is not. */
+export function isPrivateAddress(address: string): boolean {
+  // A link-local peer can come with its interface (`fe80::1%en0`), which names no other address.
+  const bare = address.replace(/%[^%]*$/, '')
+  const family = isIP(bare)
+  try {
+    if (family === 4) return PRIVATE.check(bare, 'ipv4')
+    if (family !== 6) return false
+    const v4 = mappedIPv4(bare)
+    return v4 !== null ? PRIVATE.check(v4, 'ipv4') : PRIVATE.check(bare, 'ipv6')
+  } catch {
+    return false
+  }
+}
+
+/** What the gate needs of forwarded.ts's reading of a request: the client's address, and whether the peer is trusted. */
+export type ClientReading = Pick<ForwardedRequest, 'clientAddress' | 'trusted'>
+
+/** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
+export function namesInternetClient(c: ForwardedRequestLike): boolean {
+  for (const name of CLIENT_HEADERS) {
+    const entries = (c.req.header(name) ?? '').split(',').slice(-MAX_CLIENT_ENTRIES)
+    for (const entry of entries) {
+      const address = entryAddress(entry)
+      if (address !== null && !isPrivateAddress(address)) return true
+    }
+  }
+  return false
+}
+
+/** Whether a request came in from the internet (above). `seen` is forwarded.ts's reading of it. */
+export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): boolean {
+  if (c.req.header('cf-connecting-ip') !== undefined || c.req.header('cf-ray') !== undefined) return true
+  if (!isPrivateAddress(seen.clientAddress)) return true
+  // From a peer forwarded.ts does not trust, the client's address is the peer's own. A proxy there that forwarded the
+  // request for an internet address is refused, as a request from that address would be (above).
+  return !seen.trusted && namesInternetClient(c)
+}
+
+/** Middleware: a request from the internet gets 403 and PUBLIC_REFUSAL; any other goes on. */
+export function refuseInternetRequests(read: (c: Context) => ClientReading) {
+  return async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
+    if (isFromInternet(c, read(c))) return c.json({ error: PUBLIC_REFUSAL }, 403)
+    await next()
+  }
+}
