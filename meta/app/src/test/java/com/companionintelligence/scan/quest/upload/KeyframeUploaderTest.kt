@@ -1,5 +1,8 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.ControlPanel
+import com.companionintelligence.scan.quest.PanelFixtures
+import com.companionintelligence.scan.quest.PanelStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -13,7 +16,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class KeyframeUploaderTest {
     private val https = HttpsTestServer()
@@ -205,6 +213,142 @@ class KeyframeUploaderTest {
         assertEquals(2000, status.sent)
     }
 
+    // ── Withdraw ───────────────────────────────────────────────────────────────────────────────────────
+
+    /** The sessions handed to onWithdrawn, in order: a null when a withdrawn capture never opened one. */
+    private fun recordWithdrawn(u: KeyframeUploader): MutableList<String?> =
+        Collections.synchronizedList(ArrayList<String?>()).also { list -> u.onWithdrawn = { _, id -> list.add(id) } }
+
+    /** A server that opens "sess-1", "sess-2" … and holds each frame's answer until [frames] is released (and each open's until [opens] is). */
+    private fun holdingServer(opens: CountDownLatch = CountDownLatch(0), frames: CountDownLatch = CountDownLatch(0)) {
+        val opened = AtomicInteger()
+        https.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.path == "/sessions" -> {
+                    opens.await(15, TimeUnit.SECONDS)
+                    json(201, """{"sessionId":"sess-${opened.incrementAndGet()}"}""")
+                }
+                request.path!!.endsWith("/keyframes") -> {
+                    frames.await(15, TimeUnit.SECONDS)
+                    json(200, """{"ok":true}""")
+                }
+                else -> json(200)
+            }
+        }
+    }
+
+    private fun awaitSize(list: List<*>, size: Int) {
+        val deadline = System.currentTimeMillis() + 15_000
+        while (list.size < size && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(size, list.size)
+    }
+
+    @Test
+    fun withdrawingAnOpenCaptureSendsNothingMoreAndHandsItsSessionOver() {
+        val frames = CountDownLatch(1)
+        holdingServer(frames = frames)
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        u.start(https.scanClient())
+        assertEquals("sess-1", awaitState(u, KeyframeUploader.State.ACTIVE).sessionId)
+        repeat(3) { assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }) }
+        assertEquals("/sessions", https.server.takeRequest().path)
+        // The first frame is on its way and held there; the other two wait in the queue.
+        assertEquals("/sessions/sess-1/keyframes", https.server.takeRequest().path)
+
+        assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+        assertEquals(listOf<String?>("sess-1"), withdrawn.toList())
+        val status = u.status()
+        assertEquals(KeyframeUploader.State.WITHDRAWN, status.state)
+        assertEquals(0, status.queued)
+        assertEquals(null, status.sessionId)
+        assertFalse(status.withdrawOpening)
+        assertFalse("a withdrawn capture takes no more frames", u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
+        u.finish()
+
+        // The next capture's open is the next request: the two waiting frames and a finalize were dropped, not sent.
+        frames.countDown()
+        assertTrue(u.start(https.scanClient()))
+        assertEquals("/sessions", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+        assertEquals("sess-2", awaitState(u, KeyframeUploader.State.ACTIVE).sessionId)
+        assertEquals(listOf<String?>("sess-1"), withdrawn.toList())
+    }
+
+    @Test
+    fun aCaptureWithdrawnWhileItsSessionOpensHasItDeletedOnceItExists() {
+        val opens = CountDownLatch(1)
+        holdingServer(opens = opens)
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        u.start(https.scanClient())
+        assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
+        assertEquals("/sessions", https.server.takeRequest().path)
+
+        assertEquals(KeyframeUploader.Withdrawn.OPENING, u.withdraw())
+        assertTrue("Start waits while the session is being opened", u.status().withdrawOpening)
+        assertEquals(KeyframeUploader.State.WITHDRAWN, u.status().state)
+        assertTrue(withdrawn.isEmpty())
+
+        opens.countDown()
+        awaitSize(withdrawn, 1)
+        assertEquals(listOf<String?>("sess-1"), withdrawn.toList())
+        assertFalse(u.status().withdrawOpening)
+        assertEquals(KeyframeUploader.State.WITHDRAWN, u.status().state)
+        assertEquals("the frame was never sent", null, https.server.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun aCaptureWithdrawnBeforeItsSessionWasAskedForOpensNone() {
+        // The worker is held on the first capture's open, so the second capture's open is still waiting when it is withdrawn.
+        val opens = CountDownLatch(1)
+        holdingServer(opens = opens)
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        u.start(https.scanClient())
+        assertEquals("/sessions", https.server.takeRequest().path)
+        assertEquals(KeyframeUploader.Withdrawn.OPENING, u.withdraw())
+        assertTrue(u.start(https.scanClient()))
+        assertEquals(KeyframeUploader.Withdrawn.OPENING, u.withdraw())
+
+        opens.countDown()
+        awaitSize(withdrawn, 2)
+        assertEquals(listOf("sess-1", null), withdrawn.toList())
+        assertFalse(u.status().withdrawOpening)
+        assertEquals("only the first capture asked for a session", 1, https.server.requestCount)
+    }
+
+    @Test
+    fun aFinishedCaptureIsWithdrawnToo() {
+        https.server.enqueue(json(201, """{"sessionId":"sess-10"}"""))
+        https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
+        https.server.enqueue(json(200, """{"sessionId":"sess-10","keyframeCount":1}"""))
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        u.start(https.scanClient())
+        u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }
+        u.finish()
+        assertEquals(KeyframeUploader.State.FINISHED, awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED).state)
+
+        assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+        assertEquals(listOf<String?>("sess-10"), withdrawn.toList())
+        assertEquals("a second press finds nothing more", KeyframeUploader.Withdrawn.NOTHING_SENT, u.withdraw())
+        assertEquals(1, withdrawn.size)
+    }
+
+    @Test
+    fun withdrawingWhenNothingWasSentHandsNothingOver() {
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        assertEquals(KeyframeUploader.Withdrawn.NOTHING_SENT, u.withdraw())
+
+        https.server.enqueue(json(401, """{"error":"A Companion session is required"}"""))
+        u.start(https.scanClient())
+        awaitState(u, KeyframeUploader.State.FAILED)
+        assertEquals("a refused open made no session", KeyframeUploader.Withdrawn.NOTHING_SENT, u.withdraw())
+        assertEquals(KeyframeUploader.State.WITHDRAWN, u.status().state)
+        assertTrue(withdrawn.isEmpty())
+    }
+
     @Test
     fun anotherCaptureCannotStartWhileOneIsOpen() {
         https.server.enqueue(json(201, """{"sessionId":"sess-5"}"""))
@@ -216,5 +360,247 @@ class KeyframeUploaderTest {
         awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
         https.server.enqueue(json(201, """{"sessionId":"sess-6"}"""))
         assertTrue("a finished capture can be followed by a new one", u.start(https.scanClient()))
+    }
+
+    // ── Withdraw stops sending at once (review 2026-12-05, majors 0 and 1) ─────────────────────────────
+
+    @Test
+    fun aFrameOnItsWayIsCancelledByWithdrawAndNotSentAgain() {
+        val frames = CountDownLatch(1)
+        holdingServer(frames = frames)
+        try {
+            val u = newUploader()
+            recordWithdrawn(u)
+            u.start(https.scanClient())
+            awaitState(u, KeyframeUploader.State.ACTIVE)
+            assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
+            assertEquals("/sessions", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+            assertEquals("/sessions/sess-1/keyframes", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+
+            assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+            // The frame's answer is still held: only a cancelled call lets the worker reach the next capture's open.
+            assertTrue(u.start(https.scanClient()))
+            assertEquals("/sessions", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+            assertEquals("sess-2", awaitState(u, KeyframeUploader.State.ACTIVE).sessionId)
+            assertTrue("no retry was waited for", sleeps.isEmpty())
+            assertEquals("the cancelled frame was not sent again", 3, https.server.requestCount)
+            assertEquals(0, u.status().failed)
+        } finally {
+            frames.countDown()
+        }
+    }
+
+    @Test
+    fun aRetryWaitingWhenTheCaptureIsWithdrawnIsNotSent() {
+        https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
+        https.server.enqueue(json(503, """{"error":"busy"}"""))
+        https.server.enqueue(json(201, """{"sessionId":"sess-2"}"""))
+        val sleeping = CountDownLatch(1)
+        val wake = CountDownLatch(1)
+        val u = KeyframeUploader(sleeper = { ms ->
+            sleeps.add(ms)
+            sleeping.countDown()
+            wake.await(15, TimeUnit.SECONDS)
+        }).also { uploader = it }
+        recordWithdrawn(u)
+        u.start(https.scanClient())
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
+        assertTrue("the frame's first attempt failed and its retry waits", sleeping.await(15, TimeUnit.SECONDS))
+
+        assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+        wake.countDown()
+        assertTrue(u.start(https.scanClient()))
+        assertEquals("sess-2", awaitState(u, KeyframeUploader.State.ACTIVE).sessionId)
+        assertEquals("/sessions", https.server.takeRequest().path)
+        assertEquals("/sessions/sess-1/keyframes", https.server.takeRequest().path)
+        assertEquals("the retry was dropped: the next request is the next capture's open", "/sessions", https.server.takeRequest().path)
+        assertEquals(listOf(500L), sleeps.toList())
+    }
+
+    @Test
+    fun aWithdrawWhileTheCaptureIsSavedDropsItsFinalize() {
+        val frames = CountDownLatch(1)
+        holdingServer(frames = frames)
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        u.start(https.scanClient())
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        repeat(3) { assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }) }
+        assertEquals("/sessions", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+        assertEquals("/sessions/sess-1/keyframes", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+
+        // Stop, as the app's Stop does: the capture is being saved, then withdrawn.
+        u.finish()
+        assertEquals(KeyframeUploader.State.FINALIZING, u.status().state)
+        assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+        assertEquals(listOf<String?>("sess-1"), withdrawn.toList())
+        frames.countDown()
+
+        assertTrue(u.start(https.scanClient()))
+        assertEquals("the next request is the next capture's open", "/sessions", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+        u.finish()
+        awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
+        val paths = generateSequence { https.server.takeRequest(300, TimeUnit.MILLISECONDS) }.map { it.path!! }.toList()
+        assertEquals("only the second capture is finalized", listOf("/sessions/sess-2/finalize"), paths.filter { it.endsWith("/finalize") })
+    }
+
+    @Test
+    fun forgetEndsTheLastCapturesHoldOnItsSession() {
+        https.server.enqueue(json(201, """{"sessionId":"sess-10"}"""))
+        https.server.enqueue(json(200, """{"sessionId":"sess-10","keyframeCount":0}"""))
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        val client = https.scanClient()
+        u.start(client)
+        assertEquals(client.baseUrl, u.status().server)
+        assertFalse("not while the capture is open", u.forget())
+        u.finish()
+        awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
+        assertEquals("a finished capture's server is still named", client.baseUrl, u.status().server)
+
+        // A scan that sends nothing starts: Withdraw no longer reaches the last scan's session.
+        assertTrue(u.forget())
+        val status = u.status()
+        assertEquals(KeyframeUploader.State.IDLE, status.state)
+        assertEquals(null, status.sessionId)
+        assertEquals(null, status.server)
+        assertEquals(KeyframeUploader.Withdrawn.NOTHING_SENT, u.withdraw())
+        assertTrue(withdrawn.isEmpty())
+    }
+
+    @Test
+    fun aListenerThatThrowsEndsNeitherWithdrawNorTheWorker() {
+        val opens = CountDownLatch(1)
+        holdingServer(opens = opens)
+        val logged = Collections.synchronizedList(ArrayList<String>())
+        val u = KeyframeUploader(sleeper = { sleeps.add(it) }, log = { logged.add(it) }).also { uploader = it }
+        u.onWithdrawn = { _, _ -> throw IllegalStateException("the app is closing") }
+        u.start(https.scanClient())
+        assertEquals("/sessions", https.server.takeRequest(15, TimeUnit.SECONDS)!!.path)
+        assertEquals(KeyframeUploader.Withdrawn.OPENING, u.withdraw())
+        // The late session is handed over on the worker, and the listener throws there.
+        opens.countDown()
+        val deadline = System.currentTimeMillis() + 15_000
+        while (u.status().withdrawOpening && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse(u.status().withdrawOpening)
+
+        assertTrue(u.start(https.scanClient()))
+        assertEquals("the worker goes on", "sess-2", awaitState(u, KeyframeUploader.State.ACTIVE).sessionId)
+        // And on the caller's thread: a session known at once is handed over there.
+        assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+        assertEquals(2, logged.count { it.contains("could not be handed over") })
+    }
+
+    // ── A job that throws (pass 4) ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * The test server's client, with an interceptor that sets a token with a line break in it on the requests [throwsOn]
+     * picks (after [before]), so OkHttp's header check throws an IllegalArgumentException, which no IOException catch takes.
+     */
+    private fun throwingClient(throwsOn: (path: String) -> Boolean, before: () -> Unit = {}): ScanServerClient {
+        val http = https.client.newBuilder().addInterceptor { chain ->
+            if (throwsOn(chain.request().url.encodedPath)) {
+                before()
+                chain.request().newBuilder().header("Authorization", "Bearer made-up\ntoken")
+            }
+            chain.proceed(chain.request())
+        }.build()
+        return ScanServerClient(https.server.url("/"), http)
+    }
+
+    /** The badge the panel shows for [status], while a scan runs ([capturing]) or after it. */
+    private fun badge(status: KeyframeUploader.Status, capturing: Boolean = false) =
+        PanelStatus.snapshot(PanelFixtures.inputs(capture = PanelFixtures.capture(capturing = capturing), upload = status)).badge.value
+
+    /** [e] as Log.w writes it under its message: its first line, then its stack. */
+    private fun printed(e: Throwable) = StringWriter().also { e.printStackTrace(PrintWriter(it)) }.toString()
+
+    /** Nothing of the token [throwingClient] sets, nor of its header, is in [text]. */
+    private fun assertNoToken(text: String) =
+        assertFalse(text, text.contains("made-up") || text.contains("Bearer") || text.contains("Authorization"))
+
+    /** What the panel shows of [status] that a thrown job's words reach: the Upload row and the Details page's line. */
+    private fun panelWords(status: KeyframeUploader.Status) =
+        PanelStatus.snapshot(PanelFixtures.inputs(upload = status)).let { "${it.upload.value}\n${it.details.upload}" }
+
+    @Test
+    fun anOpenThatThrowsFailsTheCaptureAndSaysWhy() {
+        val warned = Collections.synchronizedList(ArrayList<Pair<String, Throwable>>())
+        val u = KeyframeUploader(sleeper = { sleeps.add(it) }, warn = { message, e -> warned.add(message to e) })
+            .also { uploader = it }
+        u.start(throwingClient({ it == "/sessions" }))
+        val status = awaitState(u, KeyframeUploader.State.FAILED)
+        // The exception's class, never its message: OkHttp's quotes the whole Authorization header, token and all.
+        assertEquals("Could not open a session (IllegalArgumentException)", status.lastError)
+        assertNoToken(panelWords(status))
+        assertFalse(status.withdrawOpening)
+        assertTrue("not CONNECTING for the rest of the scan", badge(status, capturing = true).startsWith(ControlPanel.DOT))
+        assertEquals("OFFLINE", badge(status))
+        // Nor does the Server row say it is still connecting to the server the scan was to go to.
+        val row = PanelStatus.snapshot(
+            PanelFixtures.inputs(
+                capture = PanelFixtures.capture(capturing = true),
+                upload = status,
+                serverAddress = https.server.url("/").toString(),
+            ),
+        ).server
+        assertEquals(ControlPanel.Status("localhost:${https.server.port} · could not connect", ControlPanel.Tone.BAD), row)
+        assertEquals("nothing reached the server", 0, https.server.requestCount)
+        assertEquals(1, warned.size)
+        // The log gets the class and the stack alone, so logcat has no token either.
+        val (message, thrown) = warned.single()
+        assertEquals("java.lang.IllegalArgumentException", thrown.toString())
+        assertTrue(printed(thrown), printed(thrown).contains("\tat "))
+        assertNoToken(message)
+        assertNoToken(printed(thrown))
+
+        // The worker goes on: the next capture opens its session.
+        https.server.enqueue(json(201, """{"sessionId":"sess-2"}"""))
+        assertTrue(u.start(https.scanClient()))
+        assertEquals("sess-2", awaitState(u, KeyframeUploader.State.ACTIVE).sessionId)
+    }
+
+    @Test
+    fun anOpenThatThrowsAfterAWithdrawIsHandedOverWithNoSession() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val u = newUploader()
+        val withdrawn = recordWithdrawn(u)
+        u.start(
+            throwingClient({ it == "/sessions" }) {
+                entered.countDown()
+                release.await(15, TimeUnit.SECONDS)
+            },
+        )
+        assertTrue(entered.await(15, TimeUnit.SECONDS))
+        assertEquals(KeyframeUploader.Withdrawn.OPENING, u.withdraw())
+        assertEquals("WITHDRAWING", badge(u.status()))
+
+        release.countDown()
+        awaitSize(withdrawn, 1)
+        assertEquals("no session was opened, so there is nothing to delete", listOf<String?>(null), withdrawn.toList())
+        val status = u.status()
+        assertFalse(status.withdrawOpening)
+        assertEquals(KeyframeUploader.State.WITHDRAWN, status.state)
+        assertEquals("not WITHDRAWING until a restart", "READY", badge(status))
+        assertEquals(0, https.server.requestCount)
+    }
+
+    @Test
+    fun aFinalizeThatThrowsFailsTheCaptureInsteadOfLeavingItSaving() {
+        https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
+        https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
+        val u = newUploader()
+        u.start(throwingClient({ it.endsWith("/finalize") }))
+        assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
+        u.finish()
+        val status = awaitState(u, KeyframeUploader.State.FAILED)
+        assertEquals("Finalize failed (IllegalArgumentException)", status.lastError)
+        assertNoToken(panelWords(status))
+        assertEquals(1, status.sent)
+        assertEquals("the session is kept, so Withdraw still reaches it", "sess-1", status.sessionId)
+        assertEquals("not SAVING", "NOT FINALIZED", badge(status))
+        assertEquals("the open and the frame; the finalize never left", 2, https.server.requestCount)
     }
 }

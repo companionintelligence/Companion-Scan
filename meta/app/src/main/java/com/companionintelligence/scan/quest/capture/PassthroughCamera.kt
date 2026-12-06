@@ -100,24 +100,38 @@ class PassthroughCamera(private val context: Context, private val listener: List
                 reader = imageReader
                 opening = true
                 manager.openCamera(id, object : CameraDevice.StateCallback() {
+                    /**
+                     * True when this open is no longer wanted: close() ran while the camera was opening (the app went
+                     * to the background), so [imageReader] is closed and its surface abandoned, or a newer open()
+                     * replaced it. On 2026-12-05 a camera that opened after close() made the session's
+                     * OutputConfiguration throw "Surface was abandoned" and crashed the app.
+                     */
+                    private fun stale() = reader !== imageReader
+
                     override fun onOpened(camera: CameraDevice) {
+                        if (stale()) {
+                            Log.i(TAG, "camera $id opened after it was closed; closing it again")
+                            camera.close()
+                            return
+                        }
                         opening = false
                         device = camera
-                        startSession(camera, imageReader)
-                        listener.onCameraOpened(calibration, clock)
+                        if (startSession(camera, imageReader)) listener.onCameraOpened(calibration, clock)
                     }
 
                     override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        if (stale()) return
                         opening = false
                         closeOnThread()
-                        camera.close()
                         listener.onCameraState("Camera disconnected", true)
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
+                        camera.close()
+                        if (stale()) return
                         opening = false
                         closeOnThread()
-                        camera.close()
                         listener.onCameraState("Camera error $error", true)
                     }
                 }, handler)
@@ -145,7 +159,8 @@ class PassthroughCamera(private val context: Context, private val listener: List
         }
     }
 
-    private fun startSession(camera: CameraDevice, imageReader: ImageReader) {
+    /** Starts the repeating capture into [imageReader]. False, with the camera closed and the error reported, if it cannot. */
+    private fun startSession(camera: CameraDevice, imageReader: ImageReader): Boolean {
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 session = s
@@ -176,8 +191,20 @@ class PassthroughCamera(private val context: Context, private val listener: List
                 ),
             )
         } catch (e: CameraAccessException) {
+            closeOnThread()
             listener.onCameraState("Camera session failed: ${e.message}", true)
+            return false
+        } catch (e: IllegalArgumentException) {
+            // The reader's surface is gone ("Surface was abandoned"): report it instead of crashing the camera thread.
+            closeOnThread()
+            listener.onCameraState("Camera session failed: ${e.message}", true)
+            return false
+        } catch (e: IllegalStateException) {
+            closeOnThread()
+            listener.onCameraState("Camera session failed: ${e.message}", true)
+            return false
         }
+        return true
     }
 
     private fun closeOnThread() {

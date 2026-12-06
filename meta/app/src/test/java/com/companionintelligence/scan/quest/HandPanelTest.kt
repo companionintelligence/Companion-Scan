@@ -1,0 +1,77 @@
+package com.companionintelligence.scan.quest
+
+import com.companionintelligence.scan.quest.pose.Quat
+import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.pose.Vec3
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HandPanelTest {
+    private val eps = 1e-9
+    private val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY) // looking along +Z
+    private val hand = Vec3(-0.2, 1.1, 0.4)
+
+    @Test
+    fun thePanelSitsAboveTheHandAndBeyondIt() {
+        val pose = HandPanelPlacement.aboveHand(hand, head.position, panelHeight = 0.26)
+        // Lower edge LIFT over the hand: the centre is LIFT plus half the height up.
+        assertEquals(1.1 + HandPanelPlacement.LIFT + 0.13, pose.position.y, eps)
+        // OUTWARD beyond the hand, away from the head along the floor.
+        val flat = Vec3(-0.2, 0.0, 0.4) * (1.0 / Vec3(-0.2, 0.0, 0.4).length())
+        val out = pose.position - hand
+        assertEquals(HandPanelPlacement.OUTWARD, Vec3(out.x, 0.0, out.z).dot(flat), eps)
+        assertEquals(0.0, Vec3(out.x, 0.0, out.z).cross(flat).length(), eps)
+    }
+
+    @Test
+    fun itFacesTheHeadInYawAndPitchWithoutRolling() {
+        val panel = Vec3(0.3, 1.2, 0.5)
+        val q = HandPanelPlacement.facing(panel, head.position)
+        val away = panel - head.position
+        val d = away * (1.0 / away.length())
+        val z = q.rotate(Vec3.Z)
+        assertEquals("+Z points from the head to the panel", 1.0, z.dot(d), 1e-9)
+        assertEquals("no roll: the panel's X stays level", 0.0, q.rotate(Vec3.X).y, 1e-9)
+        assertTrue("its up leans towards world up", q.rotate(Vec3.Y).y > 0.0)
+    }
+
+    @Test
+    fun withoutAHandItGoesInFrontOnceAndStaysThere() {
+        val follower = HandPanelFollower(panelHeight = 0.26)
+        val first = follower.update(nowMs = 1_000, dtS = 0.0, head = head, leftHand = null, rightHand = null)
+        assertNotNull(first)
+        assertEquals(0.65, first!!.position.z, eps)
+        assertEquals(1.6 - 0.2, first.position.y, eps)
+        assertNull("it stays where it was put", follower.update(1_100, 0.1, head, null, null))
+    }
+
+    @Test
+    fun itFollowsTheHandAndHoldsWhileTheOtherHandReachesForIt() {
+        val follower = HandPanelFollower(panelHeight = 0.26)
+        val placed = follower.update(1_000, 0.0, head, hand, rightHand = null)!!
+        assertEquals(HandPanelPlacement.aboveHand(hand, head.position, 0.26).position, placed.position)
+        val moved = hand + Vec3(0.05, 0.0, 0.0)
+        val next = follower.update(1_011, 0.011, head, moved, rightHand = null)!!
+        assertTrue("it moves towards the hand, smoothly", next.position.x > placed.position.x)
+        val target = HandPanelPlacement.aboveHand(moved, head.position, 0.26).position
+        assertTrue(next.position.x < target.x)
+        // The right hand close to the panel: it holds still while the left hand moves a little.
+        val reaching = next.position + Vec3(0.0, 0.0, -0.1)
+        assertNull(follower.update(1_022, 0.011, head, moved + Vec3(0.05, 0.0, 0.0), reaching))
+        // Its own hand moving farther than BREAK_HOLD_M ends the hold.
+        assertNotNull(follower.update(1_033, 0.011, head, moved + Vec3(0.3, 0.0, 0.0), reaching))
+    }
+
+    @Test
+    fun aLostHandIsWaitedForBeforeThePanelGoesInFront() {
+        val follower = HandPanelFollower(panelHeight = 0.26)
+        follower.update(1_000, 0.0, head, hand, null)
+        assertNull("within the grace", follower.update(1_500, 0.5, head, null, null))
+        val front = follower.update(1_800, 0.3, head, null, null)
+        assertNotNull("after it", front)
+        assertEquals(0.65, front!!.position.z, eps)
+    }
+}

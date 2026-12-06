@@ -1,28 +1,93 @@
 package com.companionintelligence.scan.quest
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.ReplacementSpan
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.companionintelligence.scan.quest.qr.QrView
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
- * The 2D panel: server address and sign-in, start and stop, counters and upload state, local dataset switch, the
- * vision hook's status and the splat viewer. Plain Android views built in code, hosted by a Spatial SDK
- * ViewPanelRegistration (ImmersiveActivity.registerPanels). [render] must run on the main thread.
+ * The 2D panel over the left hand (ImmersiveActivity keeps it there), laid out and coloured as Companion Scan's Unity hand
+ * panel (companion-unity's `WorldPanel` in its `Handheld` style, `ScanStatusView` and `IconButton`), so the two apps read
+ * and work alike:
+ * - a title band with the page's icon and name, and a badge that says what the scan is doing (REC with its time, SAVING)
+ *   or whether one can start (READY, OFFLINE), on every page;
+ * - on the main page a row for each part of the scan (the server, sign-in, the camera, the keyframes and the upload), its
+ *   icon in the colour of its state and its value in words, then the latest message and how to use the panel;
+ * - a grid of large buttons that keep their places whatever the text above says: Start (Stop while a scan runs) bottom
+ *   left, Settings top middle, Withdraw top right, where Unity has it.
+ * Settings and Details are pages of the same panel, with Back where Start is; so are the Companion Account page (Unity's
+ * AccountPage: a code to approve on a phone, its QR code and the time left, or the account) and the consent page asked
+ * before a scan's first frame leaves the headset (Unity's ScanApp consent page). Withdraw asks to be pressed again within
+ * [ARM_MS] before it withdraws: the first press turns it red and makes it read "Confirm withdraw", and any other button, or
+ * another page, puts it back. The panel is Unity's size, 300 by 260 mm, at 2 dp a millimetre, so every measure below is
+ * Unity's in millimetres times two. Until 2026-12-05 the panel was three bare pages of plain Android widgets. Plain Android
+ * views built in code, hosted by a Spatial SDK ViewPanelRegistration (ImmersiveActivity.registerPanels). [render] must run
+ * on the main thread.
  */
-class ControlPanel(private val actions: Actions) {
+class ControlPanel(
+    private val actions: Actions,
+    /** The clock Withdraw's confirmation is timed by: uptime in the app; the tests set it by hand. */
+    private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
+) {
 
+    /** What the panel's buttons, fields and boxes do; ImmersiveActivity does it, on the main thread. */
     interface Actions {
         fun onSaveAddress(text: String)
-        fun onSignIn()
+
+        /** The Companion Account page opened from Settings: the CI Portal sign-in begins (a code, or the account). */
+        fun onOpenAccount()
+
+        fun onNewCode()
+
+        /** Cancel on the account page while a code is asked for or shown: no more polls. */
+        fun onCancelSignIn()
+
+        /** Sign out: the CI Portal's sign-in and the browser's, both. */
+        fun onSignOut()
+
+        /** Use browser: the Scan server's own sign-in in the system browser, for a server the Portal's sign-in does not reach. */
+        fun onBrowserSignIn()
+
+        /** The consent page's answer: Allow (true) starts the scan, Not now (false) does not. */
+        fun onConsent(allowed: Boolean)
+
+        /** Withdraw, pressed again to confirm: nothing more is sent, and what this headset sent for the scan is deleted. */
+        fun onWithdraw()
+
         fun onStartCapture()
         fun onStopCapture()
         fun onRecordDatasetChanged(on: Boolean)
@@ -30,172 +95,1299 @@ class ControlPanel(private val actions: Actions) {
         fun onShowLocalSplat()
         fun onHideSplat()
         fun onMirrorChanged(on: Boolean)
-        fun onRecallPanel()
     }
 
-    /** Everything the panel shows, as text. */
-    data class Snapshot(
-        val message: String?,
+    /** A status row's state, shown by its icon's colour as Unity's lights are: grey, green, amber, red. The value says it too. */
+    enum class Tone { IDLE, OK, BUSY, BAD }
+
+    /** One row of the main page: what follows its label, and its state. */
+    data class Status(val value: String, val tone: Tone)
+
+    /** The Details page: every status line in full. */
+    data class Details(
+        val server: String,
         val camera: String,
-        val cameraError: Boolean,
-        /** Whether the app holds a Companion Account session for the saved server, and for whom. */
         val signIn: String,
         val headPose: String,
         val capture: String,
         val upload: String,
-        val signInRequired: Boolean,
         val dataset: String,
         val vision: String,
         val splat: String,
         val warnings: List<String>,
-        val capturing: Boolean,
     )
 
-    private var message: TextView? = null
-    private var camera: TextView? = null
-    private var signIn: TextView? = null
-    private var headPose: TextView? = null
-    private var capture: TextView? = null
-    private var upload: TextView? = null
-    private var dataset: TextView? = null
-    private var vision: TextView? = null
-    private var splat: TextView? = null
-    private var warnings: TextView? = null
-    private var start: Button? = null
-    private var stop: Button? = null
+    /** Everything the panel shows; PanelStatus words it from the app's state. */
+    data class Snapshot(
+        /** The title band's badge: what the scan is doing, or whether one can start. A leading "●" is drawn as a dot. */
+        val badge: Status,
+        val server: Status,
+        val signIn: Status,
+        val camera: Status,
+        val keyframes: Status,
+        val upload: Status,
+        /** The latest action's result, shown above the help line. */
+        val message: String?,
+        /** The first thing that needs attention (CaptureController's warnings), shown in the caution colour. */
+        val warning: String?,
+        /** A scan runs: Start is Stop. */
+        val scanning: Boolean,
+        /** Stopped, and the last keyframes and the finalize are still being sent: Start waits. */
+        val saving: Boolean,
+        /** Start would start: there is a server or a local dataset to record to, and the camera is open without an error. */
+        val canStart: Boolean,
+        /** A sign-in held for the scan just saved is being kept: Start waits for it (StartWait). */
+        val finishingSignIn: Boolean = false,
+        /** A Start waits for the account's Scan server to be found (StartWait). */
+        val findingServer: Boolean = false,
+        /** Use browser can be pressed: a server is chosen and no scan runs (the browser pauses the app, which ends a scan). */
+        val canSignIn: Boolean,
+        /** Settings' line under the address: the Scan server in use, where its address came from, and why. */
+        val serverInUse: String,
+        /** Clear can be pressed: an address is typed and saved. */
+        val canClearAddress: Boolean,
+        val details: Details,
+        val account: Account,
+        val consent: Consent,
+        /** Withdraw can be pressed: a scan is being sent, or the session it sent is known. */
+        val canWithdraw: Boolean,
+        /** A withdrawal's delete is under way: the badge says WITHDRAWING and Start waits. */
+        val withdrawing: Boolean,
+    )
+
+    /** The Companion Account page, as Unity's AccountPage shows it: a code to approve, or a headline and the details. */
+    data class Account(
+        /** The page's title: "Sign in to Companion", or "Companion Account" once signed in. */
+        val title: String,
+        /** The code in groups for reading (WDJB-MJHT) while one is shown; null shows [headline] instead. */
+        val code: String?,
+        /** What the QR code holds: the address with the code in it. */
+        val qr: String?,
+        /** The short address to open on the phone. */
+        val uri: String?,
+        /** "Expires in 4:59", while a code is shown. */
+        val countdown: String?,
+        /** Without a code: signed in, or what went wrong. */
+        val headline: String,
+        /** The headline is a problem (expired, declined, failed): it is drawn in the caution colour. */
+        val problem: Boolean,
+        /** Under the code, what is happening; without one, the details. Each ends with what signing in does in this app. */
+        val status: String,
+        /** A code is being asked for or is shown: the first button is Cancel, otherwise Back. */
+        val underWay: Boolean,
+        val offerCode: Boolean,
+        /** New code would ask for one now: no wait after too many attempts runs. */
+        val canAskForCode: Boolean,
+        val offerSignOut: Boolean,
+        /** Use browser: the chosen server is one neither sign-in reaches yet. */
+        val offerBrowser: Boolean,
+        /** New code and Sign out can be pressed: no scan runs or is being saved, whose account must not change under it. */
+        val canChange: Boolean = true,
+    )
+
+    /** The consent page: the question as its title, and what is sent, where, and what Withdraw does. */
+    data class Consent(val title: String, val body: String)
+
+    /** The panel's pages; internal so that the screenshot test can open each. */
+    internal enum class Page { MAIN, SETTINGS, DETAILS, ACCOUNT, CONSENT }
+
+    /**
+     * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
+     * it does under the hand as a code is asked for and shown: Cancel or Back, New code, Use browser when it is offered,
+     * Sign out.
+     */
+    private class AccountViews(
+        val layout: AccountLayout,
+        val row: GridRow,
+        val cancel: PanelButton,
+        val newCode: PanelButton,
+        val browser: PanelButton,
+        val signOut: PanelButton,
+    )
+
+    private class Row(val light: IconDrawable, val value: TextView)
+
+    private var page = Page.MAIN
+    private var pages: Map<Page, View> = emptyMap()
+    private var title: TextView? = null
+    private var titleIcon: IconDrawable? = null
+    private var badge: TextView? = null
+    private var badgeFill: GradientDrawable? = null
+    private var shownBadge: Status? = null
+    private var rows: List<Row> = emptyList()
+    private var notice: TextView? = null
+    private var shownNotice: String? = null
+    private var startStop: PanelButton? = null
+    private var withdrawButton: PanelButton? = null
+    /** When Withdraw was first pressed ([clockMs]), or [NOT_ARMED]. */
+    private var armedAtMs = NOT_ARMED
+    /** Where Cancel or Back on the account page goes: Settings, or the main page when the app opened it at launch. */
+    private var accountReturn = Page.SETTINGS
+    private var accountViews: AccountViews? = null
+    private var consentBody: TextView? = null
+    private val browserButtons = mutableListOf<PanelButton>()
+    private var signInLine: TextView? = null
+    private var serverInUseLine: TextView? = null
+    private var clearButton: PanelButton? = null
+    private var splatNote: TextView? = null
+    private var detailRows: List<Pair<View, TextView>> = emptyList()
     private var last: Snapshot? = null
 
     fun build(context: Context, settings: AppSettings): View {
-        val column = LinearLayout(context).apply {
+        // Any button but Withdraw puts an armed Withdraw back.
+        val ui = Ui(context) { pressed -> if (pressed !== withdrawButton) disarm() }
+        browserButtons.clear()
+        shownBadge = null
+        shownNotice = null
+        val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 28, 32, 28)
-            setBackgroundColor(Color.rgb(24, 26, 30))
+            val side = ui.px(Dimen.FRAME + Dimen.PAD)
+            setPadding(side, ui.px(Dimen.FRAME + Dimen.TITLE_INSET), side, ui.px(Dimen.FRAME + Dimen.CONTENT_BOTTOM))
+            // Opaque inside, see-through at the rounded corners: the panel's layer is alpha-masked (UIPanelSettings'
+            // default), so transparent pixels show the room and the rest is drawn as it is.
+            background = GradientDrawable().apply {
+                setColor(Theme.PANEL)
+                // GradientDrawable rounds the middle of its stroke; Unity's frame is rounded 8 mm on the outside.
+                cornerRadius = ui.pxF(Dimen.CORNER - Dimen.FRAME / 2)
+                setStroke(ui.px(Dimen.FRAME), Theme.FRAME)
+            }
+            // A sub-page's scroll bar sits in the padding, outside the page (Ui.subPage).
+            clipChildren = false
+            clipToPadding = false
         }
-
-        column.addView(text(context, "Companion Scan for Quest", 26f, bold = true))
-        column.addView(
-            text(
-                context,
-                "Scans the room with the left passthrough camera and sends keyframes to your Companion Scan server " +
-                    "over HTTPS. If your server has sign-in on, sign in with your Companion Account first.",
-                15f,
-            ).apply { setTextColor(Color.rgb(180, 186, 196)) },
-        )
-
-        column.addView(section(context, "Server"))
-        val address = EditText(context).apply {
-            setText(settings.serverAddress)
-            hint = "https:// address of your Companion Scan server"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            textSize = 18f
-        }
-        column.addView(address)
-        column.addView(button(context, "Save address") { actions.onSaveAddress(address.text.toString()) })
-        column.addView(button(context, "Sign in with Companion Account") { actions.onSignIn() })
-        signIn = status(context).also { column.addView(it) }
-
-        column.addView(section(context, "Capture"))
-        column.addView(
-            CheckBox(context).apply {
-                text = "Also record a local dataset (mq3drecon legacy layout, raw YUV, about 5 MB/s)"
-                isChecked = settings.recordLocalDataset
-                setTextColor(Color.WHITE)
-                textSize = 16f
-                setOnCheckedChangeListener { _, on -> actions.onRecordDatasetChanged(on) }
+        root.addView(header(ui), LinearLayout.LayoutParams(MATCH, ui.px(Dimen.TITLE_BAND - Dimen.TITLE_INSET - Dimen.TITLE_GAP)))
+        root.addView(
+            View(context).apply { setBackgroundColor(Theme.DIVIDER) },
+            LinearLayout.LayoutParams(MATCH, ui.px(Dimen.DIVIDER)).apply {
+                topMargin = ui.px(Dimen.TITLE_GAP - Dimen.DIVIDER / 2)
+                // The pages start at the line's middle, where Unity's title band ends.
+                bottomMargin = -ui.px(Dimen.DIVIDER / 2)
             },
         )
-        val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        start = button(context, "Start capture") { actions.onStartCapture() }.also { buttons.addView(it) }
-        stop = button(context, "Stop capture") { actions.onStopCapture() }.also { buttons.addView(it) }
-        buttons.addView(button(context, "Bring panel here") { actions.onRecallPanel() })
-        column.addView(buttons)
-
-        message = text(context, "", 16f).apply { setTextColor(Color.rgb(255, 214, 102)) }.also { column.addView(it) }
-        camera = status(context).also { column.addView(it) }
-        headPose = status(context).also { column.addView(it) }
-        capture = status(context).also { column.addView(it) }
-        upload = status(context).also { column.addView(it) }
-        dataset = status(context).also { column.addView(it) }
-        warnings = status(context).apply { setTextColor(Color.rgb(255, 150, 120)) }.also { column.addView(it) }
-
-        column.addView(section(context, "On-device vision"))
-        vision = status(context).also { column.addView(it) }
-
-        column.addView(section(context, "Splat"))
-        val splatInput = EditText(context).apply {
-            setText(settings.splatInput)
-            hint = "kitchen.splat.ply, or an https:// URL"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            textSize = 18f
-        }
-        column.addView(splatInput)
-        val splatButtons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        splatButtons.addView(button(context, "Download and show") { actions.onLoadSplat(splatInput.text.toString()) })
-        splatButtons.addView(button(context, "Show newest local") { actions.onShowLocalSplat() })
-        splatButtons.addView(button(context, "Hide") { actions.onHideSplat() })
-        column.addView(splatButtons)
-        column.addView(
-            CheckBox(context).apply {
-                text = "Mirror Z (the splat is right-handed, the scene left-handed)"
-                isChecked = settings.mirrorSplat
-                setTextColor(Color.WHITE)
-                textSize = 16f
-                setOnCheckedChangeListener { _, on -> actions.onMirrorChanged(on) }
-            },
+        val stack = FrameLayout(context).apply { clipChildren = false }
+        pages = mapOf(
+            Page.MAIN to mainPage(ui),
+            Page.SETTINGS to settingsPage(ui, settings),
+            Page.DETAILS to detailsPage(ui),
+            Page.ACCOUNT to accountPage(ui),
+            Page.CONSENT to consentPage(ui),
         )
-        splat = status(context).also { column.addView(it) }
-
+        pages.values.forEach { stack.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
+        root.addView(stack, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        show(page)
         last?.let { render(it) }
-        return ScrollView(context).apply { addView(column) }
+        return root
     }
 
     fun render(s: Snapshot) {
         last = s
-        set(message, s.message.orEmpty())
-        set(camera, "Camera: ${s.camera}")
-        set(signIn, "Sign-in: ${s.signIn}")
-        camera?.setTextColor(if (s.cameraError) Color.rgb(255, 150, 120) else Color.WHITE)
-        set(headPose, "Head pose: ${s.headPose}")
-        set(capture, "Capture: ${s.capture}")
-        set(upload, "Upload: ${s.upload}")
-        upload?.setTextColor(if (s.signInRequired) Color.rgb(255, 150, 120) else Color.WHITE)
-        set(dataset, "Local dataset: ${s.dataset}")
-        set(warnings, s.warnings.joinToString("\n"))
-        set(vision, s.vision)
-        set(splat, s.splat)
-        start?.isEnabled = !s.capturing
-        stop?.isEnabled = s.capturing
+        rows.zip(listOf(s.server, s.signIn, s.camera, s.keyframes, s.upload)).forEach { (row, status) ->
+            set(row.value, status.value)
+            row.light.color = Theme.tone(status.tone)
+        }
+        renderBadge(s.badge)
+        renderNotice(s)
+        startStop?.let { button ->
+            when {
+                s.scanning -> button.set("Stop scan", PanelIcon.STOP, ButtonFill.DANGER)
+                // Unity's StartLabel while its capture is withdrawing.
+                s.withdrawing -> button.set("Withdrawing…", PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.saving -> button.set("Saving…", PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.finishingSignIn -> button.set(FINISHING_SIGN_IN, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.findingServer -> button.set(FINDING_SERVER, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                else -> button.set("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY)
+            }
+            button.isEnabled = s.scanning || (!s.saving && !s.withdrawing && s.canStart)
+        }
+        if (armedAtMs != NOT_ARMED && (!s.canWithdraw || clockMs() - armedAtMs > ARM_MS)) armedAtMs = NOT_ARMED
+        renderWithdraw()
+        browserButtons.forEach { it.isEnabled = s.canSignIn }
+        set(signInLine, s.details.signIn)
+        set(serverInUseLine, s.serverInUse)
+        clearButton?.isEnabled = s.canClearAddress
+        set(splatNote, s.details.splat)
+        detailRows.zip(s.details.lines()).forEach { (row, text) ->
+            set(row.second, text)
+            row.first.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+        renderAccount(s.account)
+        set(consentBody, s.consent.body)
+        renderTitle()
+    }
+
+    /** Shows page [p]. Another page puts an armed Withdraw back. */
+    internal fun show(p: Page) {
+        disarm()
+        page = p
+        pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
+        renderTitle()
+    }
+
+    /** Opens the Companion Account page; its Cancel or Back goes to [returnTo]. */
+    internal fun openAccount(returnTo: Page) {
+        accountReturn = returnTo
+        show(Page.ACCOUNT)
+    }
+
+    /** The page shown now. */
+    internal val shownPage: Page get() = page
+
+    private fun renderTitle() {
+        val s = last
+        val text = when (page) {
+            Page.MAIN -> "Scan for Quest"
+            Page.SETTINGS -> "Settings"
+            Page.DETAILS -> "Details"
+            Page.ACCOUNT -> s?.account?.title ?: PanelStatus.SIGN_IN_TITLE
+            Page.CONSENT -> s?.consent?.title ?: ScanConsent.WORDS.title
+        }
+        set(title, text)
+        titleIcon?.icon = when (page) {
+            Page.MAIN -> PanelIcon.APP
+            Page.SETTINGS -> PanelIcon.SETTINGS
+            Page.DETAILS -> PanelIcon.DETAILS
+            Page.ACCOUNT -> PanelIcon.ACCOUNT
+            // Unity's consent page has the keyframes icon: it asks about the frames.
+            Page.CONSENT -> PanelIcon.KEYFRAMES
+        }
+    }
+
+    // ── Withdraw ────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** The first press arms Withdraw; a second within [ARM_MS] withdraws. */
+    private fun onWithdrawPressed() {
+        val now = clockMs()
+        if (armedAtMs != NOT_ARMED && now - armedAtMs <= ARM_MS) {
+            armedAtMs = NOT_ARMED
+            renderWithdraw()
+            actions.onWithdraw()
+        } else {
+            armedAtMs = now
+            renderWithdraw()
+        }
+    }
+
+    private fun disarm() {
+        if (armedAtMs == NOT_ARMED) return
+        armedAtMs = NOT_ARMED
+        renderWithdraw()
+    }
+
+    /** Withdraw in Unity's caution tone, or, armed, in the danger colour asking to be pressed again. */
+    private fun renderWithdraw() {
+        val button = withdrawButton ?: return
+        if (armedAtMs != NOT_ARMED) {
+            button.set(CONFIRM_WITHDRAW, PanelIcon.WITHDRAW, ButtonFill.DANGER)
+        } else {
+            button.set(WITHDRAW, PanelIcon.WITHDRAW, ButtonFill.CAUTION)
+        }
+        button.isEnabled = last?.canWithdraw == true
+    }
+
+    // ── The account page ────────────────────────────────────────────────────────────────────────────────────
+
+    private fun renderAccount(a: Account) {
+        val v = accountViews ?: return
+        val l = v.layout
+        val code = a.code != null
+        l.showingCode = code
+        for (view in listOf(l.code, l.codeBeside, l.address, l.uri, l.countdown, l.qr)) view.visibility = if (code) View.VISIBLE else View.GONE
+        l.headline.visibility = if (code) View.GONE else View.VISIBLE
+        set(l.code, a.code ?: "")
+        set(l.codeBeside, a.code ?: "")
+        set(l.uri, a.uri ?: "")
+        set(l.countdown, a.countdown ?: "")
+        set(l.headline, a.headline)
+        l.headline.setTextColor(if (a.problem) Theme.CAUTION_TEXT else Theme.TITLE)
+        set(l.status, a.status)
+        l.qr.payload = a.qr
+        if (a.underWay) v.cancel.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL) else v.cancel.set("Back", PanelIcon.BACK, ButtonFill.NORMAL)
+        v.newCode.visibility = if (a.offerCode) View.VISIBLE else View.GONE
+        v.newCode.isEnabled = a.canAskForCode && a.canChange
+        // Four columns while Use browser is offered, three otherwise; a button not offered leaves its column empty.
+        v.row.columns = if (a.offerBrowser) 4 else 3
+        v.browser.visibility = if (a.offerBrowser) View.VISIBLE else View.GONE
+        v.row.place(v.signOut, if (a.offerBrowser) 3 else 2)
+        v.signOut.visibility = if (a.offerSignOut) View.VISIBLE else View.GONE
+        v.signOut.isEnabled = a.canChange
+    }
+
+    // ── Pages ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** The title band: the page's icon and name, and the badge at the right, as Unity's `ScanStatusView` puts it. */
+    private fun header(ui: Ui): View {
+        val context = ui.context
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val icon = IconDrawable(PanelIcon.APP, Theme.ACCENT).also { titleIcon = it }
+        header.addView(View(context).apply { background = icon }, LinearLayout.LayoutParams(ui.px(Dimen.TITLE_ICON), ui.px(Dimen.TITLE_ICON)))
+        val name = ui.text("", Type.TITLE, Theme.TITLE, bold = true).apply {
+            maxLines = 1
+            includeFontPadding = false
+            gravity = Gravity.CENTER_VERTICAL
+            // A long title gets smaller, down to 65 % as Unity's, rather than run under the badge.
+            ui.autoSize(this, Type.TITLE * 0.65f, Type.TITLE)
+        }.also { title = it }
+        header.addView(
+            name,
+            LinearLayout.LayoutParams(0, MATCH, 1f).apply {
+                marginStart = ui.px(Dimen.TITLE_ICON_GAP)
+                marginEnd = ui.px(Dimen.BODY)
+            },
+        )
+        val pill = GradientDrawable().apply {
+            cornerRadius = ui.pxF(Dimen.BADGE_H / 2)
+            setColor(Theme.IDLE)
+        }.also { badgeFill = it }
+        val state = ui.text("READY", Type.BODY, Theme.PRIMARY_TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            includeFontPadding = false
+            background = pill
+            // Unity's longest, NOT FINALIZED, fits at full size; anything longer gets smaller rather than wraps.
+            ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
+        }.also { badge = it }
+        header.addView(state, LinearLayout.LayoutParams(ui.px(Dimen.BADGE_W), ui.px(Dimen.BADGE_H)))
+        return header
+    }
+
+    /**
+     * The main page, as Unity's: the status rows, the notice (the latest message, a warning, how to use the panel) and two
+     * rows of three buttons. The notice takes what height is left and never more, so the buttons stay where they are.
+     */
+    private fun mainPage(ui: Ui): View {
+        val context = ui.context
+        val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        rows = ROWS.map { (label, icon) ->
+            val light = IconDrawable(icon, Theme.IDLE)
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(View(context).apply { background = light }, LinearLayout.LayoutParams(ui.px(Dimen.ROW_ICON), ui.px(Dimen.ROW_ICON)))
+            row.addView(
+                ui.text(label, Type.BODY, Theme.TITLE, bold = true).apply {
+                    maxLines = 1
+                    includeFontPadding = false
+                },
+                LinearLayout.LayoutParams(ui.px(Dimen.LABEL_WIDTH), WRAP).apply { marginStart = ui.px(Dimen.LABEL_LEFT - Dimen.ROW_ICON) },
+            )
+            val value = ui.text("", Type.BODY, Theme.BODY).apply {
+                maxLines = 1
+                includeFontPadding = false
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL
+                // A long value gets smaller, as Unity's, but not below the status text's least size; then it loses its end.
+                ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
+            }
+            row.addView(value, LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = ui.px(Dimen.VALUE_GAP) })
+            page.addView(row, LinearLayout.LayoutParams(MATCH, ui.px(Dimen.ROW)))
+            Row(light, value)
+        }
+        val lines = ui.text("", Type.NOTICE, Theme.BODY).apply {
+            maxLines = NOTICE_LINES
+            ellipsize = TextUtils.TruncateAt.END
+            ui.autoSize(this, Type.STATUS_MIN, Type.NOTICE)
+        }.also { notice = it }
+        page.addView(lines, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = ui.px(Dimen.NOTICE_GAP) })
+        val withdraw = ui.button(WITHDRAW, PanelIcon.WITHDRAW, ButtonFill.CAUTION) { onWithdrawPressed() }.also { withdrawButton = it }
+        page.addView(
+            ui.grid(
+                ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) } to GridRow.Cell(0),
+                ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) } to GridRow.Cell(1),
+                withdraw to GridRow.Cell(2),
+            ),
+            ui.rowParams(Dimen.BUTTON, top = Dimen.GAP),
+        )
+        val start = ui.button("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY) {
+            if (last?.scanning == true) actions.onStopCapture() else actions.onStartCapture()
+        }.also { startStop = it }
+        page.addView(
+            ui.grid(
+                start to GridRow.Cell(0),
+                ui.button("Show splat", PanelIcon.SHOW) { actions.onShowLocalSplat() } to GridRow.Cell(1),
+                ui.button("Hide splat", PanelIcon.HIDE) { actions.onHideSplat() } to GridRow.Cell(2),
+            ),
+            ui.rowParams(Dimen.BUTTON, top = Dimen.GAP),
+        )
+        return page
+    }
+
+    /**
+     * Settings: the server and the Companion Account (Unity's Settings has its "Companion Account" entry), the local
+     * dataset, and the splat viewer, each control a hand's target apart. Under the address, the Scan server in use and where
+     * its address came from (the account's, or the typed one, and why), with Clear for the typed address.
+     */
+    private fun settingsPage(ui: Ui, settings: AppSettings): View {
+        val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(ui.section("Server", first = true))
+        val address = ui.field(settings.serverAddress, "https:// address of your Companion Scan server")
+        column.addView(
+            ui.grid(
+                address to GridRow.Cell(0, span = 2),
+                ui.button("Save", PanelIcon.CHECK) { actions.onSaveAddress(address.text.toString()) } to GridRow.Cell(2),
+            ),
+            ui.rowParams(Dimen.SMALL),
+        )
+        val inUse = ui.text("", Type.SMALL, Theme.BODY).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }.also { serverInUseLine = it }
+        val clear = ui.button("Clear", PanelIcon.CLOSE) {
+            address.setText("")
+            actions.onSaveAddress("")
+        }.also { clearButton = it }
+        column.addView(ui.grid(inUse to GridRow.Cell(0, span = 2), clear to GridRow.Cell(2)), ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+        val who = ui.text("", Type.SMALL, Theme.BODY).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }.also { signInLine = it }
+        // Unity's Settings entry (ScanApp's "Companion Account", GAP-11): two lines at full size in its column.
+        val account = ui.button(PanelStatus.SIGNED_IN_TITLE, PanelIcon.ACCOUNT) {
+            openAccount(Page.SETTINGS)
+            actions.onOpenAccount()
+        }
+        column.addView(ui.grid(who to GridRow.Cell(0, span = 2), account to GridRow.Cell(2)), ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+        column.addView(ui.section("Capture"))
+        column.addView(
+            ui.check("Also record a local dataset (mq3drecon legacy layout, raw YUV, about 5\u00a0MB/s)", settings.recordLocalDataset) {
+                actions.onRecordDatasetChanged(it)
+            },
+        )
+        column.addView(ui.section("Splat"))
+        val splatInput = ui.field(settings.splatInput, "kitchen.splat.ply, or an https:// URL")
+        column.addView(
+            ui.grid(
+                splatInput to GridRow.Cell(0, span = 2),
+                ui.button("Download", PanelIcon.DOWNLOAD) { actions.onLoadSplat(splatInput.text.toString()) } to GridRow.Cell(2),
+            ),
+            ui.rowParams(Dimen.SMALL),
+        )
+        column.addView(
+            ui.grid(
+                ui.button("Show splat", PanelIcon.SHOW) { actions.onShowLocalSplat() } to GridRow.Cell(0),
+                ui.button("Hide splat", PanelIcon.HIDE) { actions.onHideSplat() } to GridRow.Cell(1),
+            ),
+            ui.rowParams(Dimen.SMALL, top = Dimen.GAP),
+        )
+        column.addView(
+            ui.check("Mirror Z (the splat is right-handed, the scene left-handed)", settings.mirrorSplat) { actions.onMirrorChanged(it) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) },
+        )
+        splatNote = ui.text("", Type.SMALL, Theme.BODY).also { column.addView(it) }
+        return ui.subPage(column) { show(Page.MAIN) }
+    }
+
+    /** Details: every status line, label and value, for when the main page's short values are not enough. */
+    private fun detailsPage(ui: Ui): View {
+        val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        detailRows = DETAILS.mapIndexed { i, label ->
+            val row = LinearLayout(ui.context).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(ui.text(label, Type.SMALL, Theme.TITLE, bold = true), LinearLayout.LayoutParams(ui.px(Dimen.LABEL_WIDTH), WRAP))
+            val value = ui.text("", Type.SMALL, if (label == WARNINGS) Theme.CAUTION_TEXT else Theme.BODY)
+            row.addView(value, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = ui.px(Dimen.VALUE_GAP) })
+            column.addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { if (i > 0) topMargin = ui.px(Dimen.DETAIL_GAP) })
+            row to value
+        }
+        return ui.subPage(column) { show(Page.MAIN) }
+    }
+
+    /**
+     * The Companion Account page, Unity's AccountPage on a hand panel: the code in large letters, the QR code of the address
+     * with the code in it, the code again with what to do, the address and the time left beside it, and the status; or,
+     * without a code, a headline and the details. Its buttons along the bottom: Cancel (Back when nothing is under way),
+     * New code, Sign out; and Use browser, for a server the Portal's sign-in does not reach, where one of those is not.
+     */
+    private fun accountPage(ui: Ui): View {
+        val context = ui.context
+        fun label(size: Float, color: Int, gravity: Int, bold: Boolean, least: Float, oneLine: Boolean) =
+            ui.text("", size, color, bold).apply {
+                this.gravity = gravity
+                includeFontPadding = false
+                if (oneLine) maxLines = 1
+                ui.autoSize(this, least, size)
+            }
+        val top = Gravity.TOP or Gravity.START
+        val layout = AccountLayout(
+            context,
+            // Unity's least sizes for each (a half, three fifths, three quarters, seven tenths), but nothing that says
+            // what is happening below the status text's least size.
+            code = label(Type.CODE, Theme.ACCENT, Gravity.CENTER, bold = true, least = Type.CODE * 0.5f, oneLine = true),
+            headline = label(Type.TITLE, Theme.TITLE, top, bold = true, least = Type.TITLE * 0.75f, oneLine = false),
+            codeBeside = label(Type.CODE_BESIDE, Theme.TITLE, top, bold = true, least = Type.CODE_BESIDE * 0.6f, oneLine = true),
+            address = label(Type.BODY, Theme.BODY, top, bold = false, least = Type.STATUS_MIN, oneLine = false).apply { text = ADDRESS_LINE },
+            uri = label(Type.BODY, Theme.TITLE, top, bold = false, least = Type.BODY * 0.5f, oneLine = true),
+            countdown = label(Type.BODY, Theme.TITLE, Gravity.BOTTOM or Gravity.START, bold = true, least = Type.STATUS_MIN, oneLine = true),
+            status = label(Type.BODY, Theme.BODY, top, bold = false, least = Type.STATUS_MIN, oneLine = false),
+            qr = QrView(context).apply { contentDescription = "QR code of the sign-in address" },
+            buttons = View(context),
+        )
+        val cancel = ui.button("Back", PanelIcon.BACK) {
+            if (last?.account?.underWay == true) actions.onCancelSignIn()
+            show(accountReturn)
+        }
+        val newCode = ui.button("New code", PanelIcon.RESET) { actions.onNewCode() }
+        val browser = ui.button(USE_BROWSER, PanelIcon.ACCOUNT) { actions.onBrowserSignIn() }.also { browserButtons += it }
+        val signOut = ui.button("Sign out", PanelIcon.SIGN_OUT, ButtonFill.CAUTION) { actions.onSignOut() }
+        val row = ui.grid(
+            cancel to GridRow.Cell(0),
+            newCode to GridRow.Cell(1),
+            browser to GridRow.Cell(2),
+            signOut to GridRow.Cell(2),
+        )
+        layout.setButtons(row)
+        accountViews = AccountViews(layout, row, cancel, newCode, browser, signOut)
+        return layout
+    }
+
+    /**
+     * The consent page, as Unity's: what the scan sends and where, a size smaller than the body text, with Allow and Not now
+     * side by side along the bottom. Either goes back to the main page; Allow then starts the scan.
+     */
+    private fun consentPage(ui: Ui): View {
+        val body = ui.text("", Type.SMALL, Theme.BODY).also { consentBody = it }
+        val row = ui.grid(
+            ui.button(ScanConsent.ALLOW, PanelIcon.CHECK, ButtonFill.PRIMARY) {
+                show(Page.MAIN)
+                actions.onConsent(true)
+            } to GridRow.Cell(0),
+            ui.button(ScanConsent.DECLINE, PanelIcon.CLOSE) {
+                show(Page.MAIN)
+                actions.onConsent(false)
+            } to GridRow.Cell(1),
+            columns = 2,
+        )
+        return ui.scrollPage(body, row)
+    }
+
+    private fun renderBadge(status: Status) {
+        if (status == shownBadge) return
+        shownBadge = status
+        badgeFill?.setColor(Theme.tone(status.tone))
+        // Unity's REC badge starts with a dot; it is drawn (DotSpan), so no font needs the glyph.
+        badge?.text = if (status.value.startsWith(DOT)) {
+            SpannableStringBuilder(status.value).apply { setSpan(DotSpan(), 0, DOT.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        } else {
+            status.value
+        }
+    }
+
+    private fun renderNotice(s: Snapshot) {
+        val key = "${s.message}\u0000${s.warning}"
+        if (key == shownNotice) return
+        shownNotice = key
+        val text = SpannableStringBuilder()
+        fun line(value: String, color: Int) {
+            if (text.isNotEmpty()) text.append('\n')
+            val start = text.length
+            text.append(value)
+            text.setSpan(ForegroundColorSpan(color), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        s.message?.let { line(it, Theme.BODY) }
+        s.warning?.let { line(it, Theme.CAUTION_TEXT) }
+        line(HELP, Theme.NOTICE)
+        notice?.text = text
     }
 
     private fun set(view: TextView?, value: String) {
         if (view != null && view.text.toString() != value) view.text = value
     }
 
-    private fun text(context: Context, value: String, size: Float, bold: Boolean = false) = TextView(context).apply {
-        text = value
-        textSize = size
-        setTextColor(Color.WHITE)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, 6, 0, 6)
+    private fun Details.lines() = listOf(server, camera, signIn, headPose, capture, upload, dataset, warnings.joinToString("\n"), vision, splat)
+
+    internal companion object {
+        /** The line under the latest message: how this panel is used. */
+        const val HELP = "Touch a button with your right hand, or point and pinch. The panel follows your left hand."
+
+        /** The main page's rows, as Unity's ScanStatusView has its own: a label and an icon each. */
+        private val ROWS = listOf(
+            "Server" to PanelIcon.SERVER,
+            "Sign-in" to PanelIcon.ACCOUNT,
+            "Camera" to PanelIcon.CAMERA,
+            "Keyframes" to PanelIcon.KEYFRAMES,
+            "Upload" to PanelIcon.UPLOAD,
+        )
+
+        private const val WARNINGS = "Warnings"
+
+        /** The Details page's labels, in the order of [Details.lines]. */
+        private val DETAILS = listOf("Server", "Camera", "Sign-in", "Head pose", "Capture", "Upload", "Dataset", WARNINGS, "Vision", "Splat")
+
+        /** The notice's most lines: what the space between the rows and the buttons holds at its least size. */
+        private const val NOTICE_LINES = 6
+
+        /** The badge's leading dot while a scan records, as Unity writes it. */
+        const val DOT = "●"
+
+        const val WITHDRAW = "Withdraw"
+        const val CONFIRM_WITHDRAW = "Confirm withdraw"
+        const val USE_BROWSER = "Use browser"
+
+        /** Start's words while it waits for a sign-in being finished, or for the account's Scan server (StartWait). */
+        const val FINISHING_SIGN_IN = "Finishing the sign-in…"
+        const val FINDING_SERVER = "Finding your Scan server…"
+
+        /** How long an armed Withdraw waits for its second press: a few seconds. */
+        const val ARM_MS = 4_000L
+        private const val NOT_ARMED = Long.MIN_VALUE
+
+        /** What to do with the code, as Unity's AccountPage says it on a headset. */
+        const val ADDRESS_LINE = "On your phone, open this address and enter the code, or scan the QR code:"
+
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     }
 
-    private fun section(context: Context, title: String) = text(context, title, 20f, bold = true).apply {
-        setPadding(0, 22, 0, 4)
+    // ── Measures and colours ────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Unity's measures in dp: its `PanelStyle.Handheld` (2 mm frame, 10 mm padding, 8 mm corners, a 26 mm title band, 13 mm
+     * icons), `ScanStatusView` (rows 1.65 body sizes high) and the hand layout of its buttons (30 mm high, 12 mm apart, the
+     * least gap Meta asks for between hand targets), at 2 dp a millimetre.
+     */
+    private object Dimen {
+        const val MM = 2f
+        const val FRAME = 2 * MM
+        const val CORNER = 8 * MM
+        const val PAD = 10 * MM
+        const val TITLE_INSET = 6 * MM
+        const val TITLE_GAP = 4 * MM
+        const val TITLE_BAND = 26 * MM
+        const val CONTENT_BOTTOM = 10 * MM
+        const val TITLE_ICON = 13 * MM
+        const val TITLE_ICON_GAP = TITLE_ICON * 0.45f
+        const val DIVIDER = 1 * MM
+
+        /** The body text's size in Unity (9 mm), which its status rows and badge are measured in. */
+        const val BODY = 9 * MM
+        const val ROW = BODY * 1.65f
+        const val ROW_ICON = BODY * 1.15f
+        const val LABEL_LEFT = ROW_ICON + BODY * 0.6f
+        const val LABEL_WIDTH = BODY * 5.6f
+        const val VALUE_GAP = BODY * 0.4f
+        const val NOTICE_GAP = BODY * 0.5f
+        const val BADGE_W = BODY * 9.5f
+        const val BADGE_H = BODY * 1.6f
+
+        const val BUTTON = 30 * MM
+        const val SMALL = 26 * MM
+        const val GAP = 12 * MM
+        const val BUTTON_ICON = 13 * MM
+        const val BUTTON_CORNER = 6 * MM
+        const val BUTTON_PAD = BODY * 0.45f
+        const val ICON_GAP = BUTTON_ICON * 0.35f
+
+        const val FIELD_PAD = 6 * MM
+        const val STROKE = 1 * MM
+        const val CHECK = 11 * MM
+        const val CHECK_GAP = 5 * MM
+        const val SECTION_TOP = 9 * MM
+        const val SECTION_BOTTOM = 3 * MM
+        const val DETAIL_GAP = 4 * MM
+        const val SCROLL_GUTTER = 6 * MM
+        const val SCROLLBAR = 2 * MM
     }
 
-    private fun status(context: Context) = text(context, "", 15f)
+    /**
+     * Text sizes in sp: Unity's 12 mm titles and 9 mm body text, its notice a size smaller, at 2 dp a millimetre. Nothing
+     * that reports status gets smaller than [STATUS_MIN] to fit, the least size Meta's guidance gives for it.
+     */
+    private object Type {
+        const val TITLE = 24f
+        /** The account page's code: twice the title, as Unity's AccountPage.Metrics.For. */
+        const val CODE = TITLE * 2
+        /** The code again beside the QR code: Unity's body size times 1.6, rounded (14 mm). */
+        const val CODE_BESIDE = 28f
+        const val BODY = 18f
+        const val NOTICE = 16f
+        const val SMALL = 16f
+        const val STATUS_MIN = 15f
+    }
 
-    private fun button(context: Context, label: String, onClick: () -> Unit) = Button(context).apply {
-        text = label
-        textSize = 16f
-        isAllCaps = false
-        setOnClickListener { onClick() }
+    /**
+     * Companion Scan's colours: companion-unity's `UiTheme.Card` (@companionintelligence/tokens v0.3, phthalo #0a6358 and
+     * sage #c5e8dc) and the lights of its `ScanStatusView`. Where Unity draws a colour partly transparent ([PANEL],
+     * [DIVIDER], [NOTICE], a faded button) it is worked out here as Unity blends it, in linear light ([blend]), and drawn
+     * opaque, so it looks as it does in the Unity app.
+     */
+    internal object Theme {
+        val FRAME = Color.rgb(0x0a, 0x63, 0x58)
+        /** Unity's fill, #0a221f at 92 % over its frame. */
+        val PANEL = blend(FRAME, Color.rgb(0x0a, 0x22, 0x1f), 0.92f)
+        /** The line under the title band: the frame at 55 %. */
+        val DIVIDER = blend(PANEL, FRAME, 0.55f)
+        val TITLE = Color.rgb(0xc5, 0xe8, 0xdc)
+        val BODY = Color.rgb(0xe8, 0xf4, 0xef)
+        /** The notice's help line: body text at 85 %, as Unity's notice. */
+        val NOTICE = blend(PANEL, BODY, 0.85f)
+        val ACCENT = Color.rgb(0x4f, 0xd1, 0xb5)
+        val BUTTON = Color.rgb(0x0a, 0x63, 0x58)
+        val BUTTON_TEXT = Color.rgb(0xf2, 0xfb, 0xf7)
+        val PRIMARY_TEXT = Color.rgb(0x06, 0x20, 0x1c)
+        val DANGER = Color.rgb(0xc4, 0x41, 0x3c)
+        val DANGER_TEXT = Color.rgb(0xff, 0xf4, 0xf3)
+        /**
+         * The caution ink, on the panel and on a button's fill alike: Unity's GAP-07 proposal (#ffc4c0), 4.73:1 on the
+         * button fill #0a6358 and 9.92:1 on the panel. Unity's UiTheme.Card has #ffaba6, 3.96:1 on the fill (GAP-07).
+         */
+        val CAUTION_TEXT = Color.rgb(0xff, 0xc4, 0xc0)
+
+        /** A text field's fill, darker than the panel (not in UiTheme: Unity's panel has no fields). */
+        val FIELD = Color.rgb(0x05, 0x16, 0x14)
+
+        val IDLE = Color.rgb(0x7d, 0x96, 0x90)
+        val OK = Color.rgb(0x4f, 0xd1, 0xb5)
+        val BUSY = Color.rgb(0xf2, 0xc1, 0x4e)
+        val BAD = Color.rgb(0xef, 0x6f, 0x6c)
+
+        fun tone(t: Tone) = when (t) {
+            Tone.IDLE -> IDLE
+            Tone.OK -> OK
+            Tone.BUSY -> BUSY
+            Tone.BAD -> BAD
+        }
+
+        fun withAlpha(color: Int, alpha: Float) = (color and 0x00ffffff) or ((alpha * 255).roundToInt() shl 24)
+
+        /** [over] at [alpha] on [under], blended in linear light as Unity blends (Android blends sRGB values). */
+        fun blend(under: Int, over: Int, alpha: Float): Int {
+            fun linear(c: Int): Float {
+                val v = c / 255f
+                return if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
+            }
+            fun srgb(l: Float): Int {
+                val v = if (l <= 0.0031308f) l * 12.92f else 1.055f * l.pow(1 / 2.4f) - 0.055f
+                return (v * 255).roundToInt().coerceIn(0, 255)
+            }
+            fun mixed(a: Int, b: Int) = srgb(linear(a) + (linear(b) - linear(a)) * alpha)
+            return Color.rgb(mixed(Color.red(under), Color.red(over)), mixed(Color.green(under), Color.green(over)), mixed(Color.blue(under), Color.blue(over)))
+        }
+
+        fun mix(a: Int, b: Int, t: Float) = Color.rgb(
+            (Color.red(a) + (Color.red(b) - Color.red(a)) * t).roundToInt(),
+            (Color.green(a) + (Color.green(b) - Color.green(a)) * t).roundToInt(),
+            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).roundToInt(),
+        )
+    }
+
+    /** A button's colours, as Unity's `ButtonTone`: the fill and the ink of its icon and label. */
+    internal enum class ButtonFill(val fill: Int, val ink: Int) {
+        NORMAL(Theme.BUTTON, Theme.BUTTON_TEXT),
+        PRIMARY(Theme.ACCENT, Theme.PRIMARY_TEXT),
+        DANGER(Theme.DANGER, Theme.DANGER_TEXT),
+        /** Unity's ButtonTone.Caution, Withdraw's and Sign out's: the normal fill with the caution colour's ink. */
+        CAUTION(Theme.BUTTON, Theme.CAUTION_TEXT),
+        ;
+
+        /** Dark ink on a light fill: only PRIMARY. */
+        val darkInk: Boolean get() = this == PRIMARY
+    }
+
+    /**
+     * A button's colours in each state, apart from the view so a test can check every pair (ButtonPaintTest). Pressed
+     * darkens the fill a quarter. Hover keeps the label at 4.5:1 or more: a fill with light ink darkens 12 % and gets a ring
+     * in the accent colour, and PRIMARY, with dark ink, lightens a fifth toward white as Unity's highlight does (Unity
+     * lightens every fill, which takes light ink under 4.5:1: 2.5:1 for Withdraw). A button that cannot be pressed fades
+     * as a whole to [PanelButton.DISABLED_ALPHA], its fill on the panel and its ink on that.
+     */
+    internal object ButtonPaint {
+        fun fill(f: ButtonFill, enabled: Boolean, pressed: Boolean, hovered: Boolean): Int = when {
+            !enabled -> Theme.blend(Theme.PANEL, f.fill, PanelButton.DISABLED_ALPHA)
+            pressed -> Theme.mix(f.fill, Color.BLACK, 0.25f)
+            hovered && f.darkInk -> Theme.mix(f.fill, Color.WHITE, 0.2f)
+            hovered -> Theme.mix(f.fill, Color.BLACK, 0.12f)
+            else -> f.fill
+        }
+
+        fun ink(f: ButtonFill, enabled: Boolean): Int =
+            if (enabled) f.ink else Theme.blend(fill(f, enabled = false, pressed = false, hovered = false), f.ink, PanelButton.DISABLED_ALPHA)
+
+        /** The hover ring's colour, or null for none: only a hovered fill with light ink, which is not pressed, has one. */
+        fun ring(f: ButtonFill, enabled: Boolean, pressed: Boolean, hovered: Boolean): Int? =
+            if (enabled && hovered && !pressed && !f.darkInk) Theme.ACCENT else null
+
+        /** The ring's width, in dp. */
+        const val RING_DP = 2f
+    }
+
+    // ── Views ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** View builders in the panel's measures and colours. [onPress] hears every button and check box before its action. */
+    private class Ui(val context: Context, private val onPress: (View) -> Unit = {}) {
+        private val metrics = context.resources.displayMetrics
+
+        fun px(dp: Float) = (dp * metrics.density).roundToInt()
+
+        fun pxF(dp: Float) = dp * metrics.density
+
+        private fun spPx(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics)
+
+        fun text(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
+            text = value
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            setTextColor(color)
+            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+
+        /** Text that gets smaller, from [max] down to [min] sp, before it is cut, as Unity's best fit does. */
+        fun autoSize(view: TextView, min: Float, max: Float) =
+            view.setAutoSizeTextTypeUniformWithConfiguration(spPx(min).roundToInt(), spPx(max).roundToInt(), 1, TypedValue.COMPLEX_UNIT_PX)
+
+        fun section(title: String, first: Boolean = false) = text(title, Type.BODY, Theme.TITLE, bold = true).apply {
+            setPadding(0, if (first) 0 else px(Dimen.SECTION_TOP), 0, px(Dimen.SECTION_BOTTOM))
+        }
+
+        fun button(label: String, icon: PanelIcon, fill: ButtonFill = ButtonFill.NORMAL, onClick: () -> Unit) =
+            PanelButton(context, label, icon, fill).apply {
+                setOnClickListener {
+                    onPress(it)
+                    onClick()
+                }
+            }
+
+        fun grid(vararg cells: Pair<View, GridRow.Cell>, columns: Int = 3) = GridRow(context, columns = columns, gap = px(Dimen.GAP)).apply {
+            cells.forEach { (view, cell) -> addView(view, cell) }
+        }
+
+        fun rowParams(height: Float, top: Float = 0f) = LinearLayout.LayoutParams(MATCH, px(height)).apply { topMargin = px(top) }
+
+        /** A one-line field: dark, framed, the frame in the accent colour while it has the keyboard. */
+        fun field(value: String, hintText: String) = EditText(context).apply {
+            setText(value)
+            hint = hintText
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            isSingleLine = true
+            setTextColor(Theme.BODY)
+            setHintTextColor(Theme.withAlpha(Theme.BODY, 0.5f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, Type.BODY)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(Dimen.FIELD_PAD), 0, px(Dimen.FIELD_PAD), 0)
+            background = GradientDrawable().apply {
+                setColor(Theme.FIELD)
+                cornerRadius = pxF(Dimen.BUTTON_CORNER)
+                setStroke(
+                    px(Dimen.STROKE),
+                    ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(Theme.ACCENT, Theme.FRAME)),
+                )
+            }
+            textCursorDrawable = GradientDrawable().apply {
+                setColor(Theme.ACCENT)
+                setSize(px(Dimen.STROKE), 0)
+            }
+            highlightColor = Theme.withAlpha(Theme.ACCENT, 0.4f)
+        }
+
+        /** A check box a hand's target high (the whole line can be pressed), drawn in the panel's colours. */
+        fun check(label: String, on: Boolean, onChange: (Boolean) -> Unit) = CheckBox(context).apply {
+            text = label
+            isChecked = on
+            setTextColor(Theme.BODY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, Type.SMALL)
+            buttonTintList = null
+            buttonDrawable = CheckDrawable(px(Dimen.CHECK), pxF(Dimen.STROKE))
+            background = null
+            minHeight = px(Dimen.SMALL)
+            setPadding(px(Dimen.CHECK_GAP), 0, 0, 0)
+            setOnCheckedChangeListener { view, checked ->
+                onPress(view)
+                onChange(checked)
+            }
+        }
+
+        /** A sub-page: its content scrolls above a bottom row with Back where Start is on the main page. */
+        fun subPage(content: View, back: () -> Unit) =
+            scrollPage(content, grid(button("Back", PanelIcon.BACK, onClick = back) to GridRow.Cell(0)))
+
+        /**
+         * A page whose content scrolls above a row of buttons. The scroll bar is always shown, so a page that goes on below
+         * is seen to, and sits in the panel's padding, outside the content.
+         */
+        fun scrollPage(content: View, row: View) = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            val gutter = px(Dimen.SCROLL_GUTTER)
+            val scroll = ScrollView(context).apply {
+                isVerticalScrollBarEnabled = true
+                isScrollbarFadingEnabled = false
+                scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+                scrollBarSize = px(Dimen.SCROLLBAR)
+                verticalScrollbarThumbDrawable = GradientDrawable().apply {
+                    setColor(Theme.FRAME)
+                    cornerRadius = pxF(Dimen.SCROLLBAR / 2)
+                }
+                setEdgeEffectColor(Theme.ACCENT)
+                setPadding(0, 0, gutter, 0)
+                addView(content)
+            }
+            addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f).apply {
+                topMargin = px(Dimen.TITLE_GAP)
+                marginEnd = -gutter
+            })
+            addView(row, rowParams(Dimen.BUTTON, top = Dimen.GAP))
+        }
+    }
+
+    /** A row of Unity's button grid: [columns] equal columns with [gap] pixels between them, each child in its [Cell]. */
+    private class GridRow(context: Context, columns: Int, private val gap: Int) : ViewGroup(context) {
+        /** The column a child starts in, and how many it spans. */
+        class Cell(var column: Int, val span: Int = 1) : ViewGroup.LayoutParams(MATCH, MATCH)
+
+        var columns: Int = columns
+            set(value) {
+                if (field == value) return
+                field = value
+                requestLayout()
+            }
+
+        /** Moves [child] to [column]. */
+        fun place(child: View, column: Int) {
+            val cell = child.layoutParams as Cell
+            if (cell.column == column) return
+            cell.column = column
+            requestLayout()
+        }
+
+        private fun columnWidth(width: Int) = (width - gap * (columns - 1)).toFloat() / columns
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val height = MeasureSpec.getSize(heightMeasureSpec)
+            val column = columnWidth(width)
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                val cell = child.layoutParams as Cell
+                val w = (column * cell.span + gap * (cell.span - 1)).roundToInt()
+                child.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            }
+            setMeasuredDimension(width, height)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val column = columnWidth(r - l)
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                val left = ((column + gap) * (child.layoutParams as Cell).column).roundToInt()
+                child.layout(left, 0, left + child.measuredWidth, b - t)
+            }
+        }
+
+        override fun shouldDelayChildPressedState() = false
+    }
+
+    /**
+     * A button as Unity's `IconButton`: an icon and a bold label side by side, centred together, on a rounded fill. Each
+     * state shows, as Meta asks of every control ([ButtonPaint]): under a ray a fill with light ink darkens 12 % and gets a
+     * ring in the accent colour, so its label stays readable, and the primary fill, with dark ink, lightens a fifth; every
+     * fill darkens a quarter while pressed, when the whole button also sinks a little (hands have no haptics); and a button
+     * that cannot be pressed now fades as a whole, fill, icon and label, to Unity's [DISABLED_ALPHA], each blended opaque
+     * over what is under it as the panel's other alphas are. A label too long for its button gets smaller, down to three
+     * quarters; past that it takes two lines, broken at a space, and only past that loses its end.
+     */
+    private class PanelButton(context: Context, label: String, icon: PanelIcon, fill: ButtonFill) : View(context) {
+        private val density = resources.displayMetrics.density
+        private val textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, Type.BODY, resources.displayMetrics)
+        private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
+        private val iconDrawable = IconDrawable(icon, fill.ink)
+        private val shape = GradientDrawable().apply { cornerRadius = Dimen.BUTTON_CORNER * density }
+        private var label = ""
+        private var fill = fill
+
+        /** False until the fields above exist: View's constructor may report a state change before they do. */
+        private var ready = false
+
+        init {
+            isClickable = true
+            isFocusable = true
+            background = shape
+            ready = true
+            set(label, icon, fill, force = true)
+        }
+
+        fun set(label: String, icon: PanelIcon, fill: ButtonFill, force: Boolean = false) {
+            if (!force && label == this.label && icon == iconDrawable.icon && fill == this.fill) return
+            this.label = label
+            this.fill = fill
+            contentDescription = label
+            iconDrawable.icon = icon
+            iconDrawable.color = fill.ink
+            paintFill()
+            invalidate()
+        }
+
+        /**
+         * The fill (and the hover ring) for the state the view is in now, read from the view itself ([ButtonPaint]). Until
+         * 2026-12-05 it was a ColorStateList on the shape, which the shape resolved against its own drawable state; that
+         * state was not the view's, so every button drew its faded fill whether it could be pressed or not (Start at
+         * #369581 whether it could start or not).
+         */
+        private fun paintFill() {
+            if (!ready) return
+            shape.setColor(ButtonPaint.fill(fill, isEnabled, isPressed, isHovered))
+            val ring = ButtonPaint.ring(fill, isEnabled, isPressed, isHovered)
+            shape.setStroke(if (ring == null) 0 else (ButtonPaint.RING_DP * density).roundToInt(), ring ?: Color.TRANSPARENT)
+        }
+
+        /** The icon and the label: faded on the faded fill when the button cannot be pressed. */
+        private fun ink() = ButtonPaint.ink(fill, isEnabled)
+
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            if (!ready) return
+            val scale = if (isPressed) PRESSED_SCALE else 1f
+            scaleX = scale
+            scaleY = scale
+            paintFill()
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val pad = Dimen.BUTTON_PAD * density
+            val gap = Dimen.ICON_GAP * density
+            val icon = min(Dimen.BUTTON_ICON * density, h - pad)
+            val room = max(0f, w - 2 * pad - icon - gap)
+            val lines = labelLines(room, h - pad)
+            val widths = lines.map { paint.measureText(it) }
+            val textWidth = widths.maxOrNull() ?: 0f
+            val left = (w - (icon + gap + textWidth)) / 2
+            val cy = h / 2
+            val ink = ink()
+            iconDrawable.color = ink
+            iconDrawable.setBounds(left.roundToInt(), (cy - icon / 2).roundToInt(), (left + icon).roundToInt(), (cy + icon / 2).roundToInt())
+            iconDrawable.draw(canvas)
+            paint.color = ink
+            val metrics = paint.fontMetrics
+            val spacing = paint.fontSpacing
+            var baseline = cy - (spacing * (lines.size - 1) + metrics.descent - metrics.ascent) / 2 - metrics.ascent
+            lines.forEachIndexed { k, line ->
+                // Two lines are centred on each other.
+                canvas.drawText(line, left + icon + gap + (textWidth - widths[k]) / 2, baseline, paint)
+                baseline += spacing
+            }
+        }
+
+        /**
+         * The label as drawn, sizing [paint]: one line, smaller down to three quarters as Unity's best fit; past that two
+         * lines broken at the space nearest the middle, when they fit [room] and [tall] at three quarters or more; past that
+         * one line at three quarters that loses its end.
+         */
+        private fun labelLines(room: Float, tall: Float): List<String> {
+            paint.textSize = textSize
+            val full = paint.measureText(label)
+            if (full <= room) return listOf(label)
+            val least = textSize * LEAST_LABEL
+            if (textSize * room / full >= least) {
+                paint.textSize = textSize * room / full
+                return listOf(label)
+            }
+            val split = label.indices.filter { label[it] == ' ' }.minByOrNull { kotlin.math.abs(it - label.length / 2) }
+            if (split != null) {
+                val first = label.substring(0, split)
+                val second = label.substring(split + 1)
+                val widest = max(paint.measureText(first), paint.measureText(second))
+                var size = textSize * min(1f, room / widest)
+                paint.textSize = size
+                size *= min(1f, tall / (2 * paint.fontSpacing))
+                if (size >= least) {
+                    paint.textSize = size
+                    return listOf(first, second)
+                }
+            }
+            paint.textSize = least
+            return listOf(TextUtils.ellipsize(label, paint, room, TextUtils.TruncateAt.END).toString())
+        }
+
+        companion object {
+            /** Unity's `IconButton.PressedScale`: a press you can see. */
+            const val PRESSED_SCALE = 0.96f
+
+            /** Unity's `IconButton.DisabledAlpha`: how far a button that cannot be pressed now fades. */
+            const val DISABLED_ALPHA = 0.45f
+
+            /** The least a label gets, as a share of its size, before it takes two lines. */
+            const val LEAST_LABEL = 0.75f
+        }
+    }
+
+    /**
+     * The account page's texts, QR code and buttons, placed as Unity's AccountPage.Layout places them where the space is
+     * wide, as on a hand panel. Unity measures up from the bottom, so [place] takes its numbers as they are and turns them
+     * the right way up. With a code: the code across the top, the status above the buttons, and between them the QR code on
+     * the left, at most 45 % of the width, with the code again, what to do, the address and the time left beside it.
+     * Without a code: the headline at the top and the details under it. The sizes are the panel's (its button row and gap,
+     * its body, title and code sizes), in dp, as Unity's are in its canvas units.
+     */
+    private class AccountLayout(
+        context: Context,
+        val code: TextView,
+        val headline: TextView,
+        val codeBeside: TextView,
+        val address: TextView,
+        val uri: TextView,
+        val countdown: TextView,
+        val status: TextView,
+        val qr: QrView,
+        buttons: View,
+    ) : ViewGroup(context) {
+        var buttons: View = buttons
+            private set
+
+        var showingCode = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    requestLayout()
+                }
+            }
+
+        private val frames = LinkedHashMap<View, Rect>()
+
+        init {
+            for (view in listOf(code, headline, codeBeside, address, uri, countdown, status, qr, buttons)) addView(view)
+        }
+
+        /** The row of buttons along the bottom, in place of the one it was made with. */
+        fun setButtons(row: View) {
+            removeView(buttons)
+            buttons = row
+            addView(row)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val height = MeasureSpec.getSize(heightMeasureSpec)
+            frame(width, height)
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                val f = frames[child] ?: Rect()
+                child.measure(MeasureSpec.makeMeasureSpec(f.width(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(f.height(), MeasureSpec.EXACTLY))
+            }
+            setMeasuredDimension(width, height)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                val f = frames[child] ?: Rect()
+                child.layout(f.left, f.top, f.right, f.bottom)
+            }
+        }
+
+        private fun frame(widthPx: Int, heightPx: Int) {
+            frames.clear()
+            val d = resources.displayMetrics.density
+            val w = widthPx / d
+            val h = heightPx / d
+            fun place(view: View, x: Float, y: Float, width: Float, height: Float) {
+                frames[view] = Rect((x * d).roundToInt(), ((h - y - height) * d).roundToInt(), ((x + width) * d).roundToInt(), ((h - y) * d).roundToInt())
+            }
+            val bottom = Dimen.BUTTON + Dimen.GAP
+            val gap = Dimen.GAP * 0.5f
+            place(buttons, 0f, 0f, w, Dimen.BUTTON)
+            if (!showingCode) {
+                val headlineHeight = Type.TITLE * 2.6f
+                place(headline, 0f, h - headlineHeight, w, headlineHeight)
+                place(status, 0f, bottom, w, max(1f, h - headlineHeight - gap - bottom))
+                return
+            }
+            val codeHeight = Type.CODE * 1.3f
+            val line = Type.BODY * 1.3f
+            val besideHeight = Type.BODY * 1.6f * 1.3f
+            place(code, 0f, h - codeHeight, w, codeHeight)
+            val midTop = h - codeHeight - gap
+            val statusHeight = Type.BODY * 1.25f * 3f
+            place(status, 0f, bottom, w, statusHeight)
+            val midBottom = bottom + statusHeight + gap
+            val midHeight = max(1f, midTop - midBottom)
+            val side = max(1f, min(midHeight, w * 0.45f))
+            val qrY = midBottom + (midHeight - side) * 0.5f
+            place(qr, 0f, qrY, side, side)
+            val sideX = side + Dimen.GAP
+            val sideWidth = max(1f, w - sideX)
+            val sideTop = qrY + side
+            place(codeBeside, sideX, sideTop - besideHeight, sideWidth, besideHeight)
+            place(countdown, sideX, qrY, sideWidth, line)
+            val addressTop = sideTop - besideHeight - gap * 0.5f
+            val countdownTop = qrY + line
+            val addressHeight = (addressTop - countdownTop - line).coerceIn(line, line * 3f)
+            place(address, sideX, addressTop - addressHeight, sideWidth, addressHeight)
+            place(uri, sideX, max(countdownTop, addressTop - addressHeight - line), sideWidth, line)
+        }
+    }
+
+    /** Settings' check box in the panel's colours: an accent square with a dark tick when on, an accent outline when off. */
+    private class CheckDrawable(private val size: Int, private val stroke: Float) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val box = RectF()
+        private val matrix = Matrix()
+        private val tick = Path()
+        private var checked = false
+
+        override fun isStateful() = true
+
+        override fun onStateChange(state: IntArray): Boolean {
+            val now = android.R.attr.state_checked in state
+            if (now == checked) return false
+            checked = now
+            invalidateSelf()
+            return true
+        }
+
+        override fun getIntrinsicWidth() = size
+
+        override fun getIntrinsicHeight() = size
+
+        override fun draw(canvas: Canvas) {
+            box.set(bounds)
+            box.inset(stroke / 2, stroke / 2)
+            val radius = bounds.width() * 0.22f
+            paint.style = Paint.Style.FILL
+            if (checked) {
+                paint.color = Theme.ACCENT
+                canvas.drawRoundRect(box, radius, radius, paint)
+                matrix.setScale(bounds.width() / PanelIcons.GRID, bounds.height() / PanelIcons.GRID)
+                matrix.postTranslate(bounds.left.toFloat(), bounds.top.toFloat())
+                PanelIcons.path(PanelIcon.CHECK).transform(matrix, tick)
+                paint.color = Theme.PRIMARY_TEXT
+                canvas.drawPath(tick, paint)
+            } else {
+                paint.color = Theme.FIELD
+                canvas.drawRoundRect(box, radius, radius, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = stroke
+                paint.color = Theme.ACCENT
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /** The REC badge's dot: a round dot in the text's colour, as wide as a letter, centred on the capitals. */
+    private class DotSpan : ReplacementSpan() {
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) paint.getFontMetricsInt(fm)
+            return (paint.textSize * 0.42f).roundToInt()
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            val r = paint.textSize * 0.2f
+            canvas.drawCircle(x + r, y - paint.textSize * 0.355f, r, paint)
+        }
     }
 }

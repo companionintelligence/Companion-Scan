@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+    The CI Portal the Companion Account sign-in uses (auth/PortalSignIn): companion-unity's default, PortalSignIn.DefaultPortal
+    in its core package. A build for another Portal changes it here; the app takes it from no intent or setting, so nothing
+    outside the build can point the sign-in at another host.
+    -->
+    <string name="portal_url" translatable="false">https://hub.ci.computer</string>
+</resources>

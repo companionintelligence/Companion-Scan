@@ -1,5 +1,7 @@
 package com.companionintelligence.scan.quest.upload
 
+import okhttp3.Call
+import okhttp3.HttpUrl
 import java.io.Closeable
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -13,7 +15,13 @@ import java.util.concurrent.LinkedBlockingQueue
  *   408 and 429 are retried like a 5xx (ScanServerClient.classify says why);
  * - a 413 skips that frame and the capture goes on. Only a session over its byte budget, which a 413 whose `maxBytes`
  *   the frame is well under says, or [TOO_LARGE_IN_A_ROW] 413s in a row, stop the offers; the session is still finalized;
- * - a frame belongs to the capture it was taken in and is never sent to a later one.
+ * - a frame belongs to the capture it was taken in and is never sent to a later one;
+ * - [withdraw] ends a capture at once, sent or not: its queued frames are dropped, it is not finalized, a frame or a
+ *   finalize on its way is cancelled and not tried again, and the session it opened is handed to [onWithdrawn] to be
+ *   deleted, also when the session is still being opened (it is handed over the moment it exists). The open itself is not
+ *   cancelled, as Unity's CancelUploads leaves it: a session the server made would then never be known, nor deleted;
+ * - [forget] ends the last capture's hold on its session when a scan that sends nothing starts, so Withdraw only ever
+ *   reaches what the current or last scan sent, as Unity's BeginRecording clears its last session for every scan.
  *
  * The numbers are the web client's (src/capture/keyframes.ts): three frames queued, three attempts, a 10 s pause after
  * a frame that failed every attempt (OFFLINE_RETRY_MS) and a 5 s drain when the capture stops. The headset gives no reason
@@ -35,9 +43,15 @@ class KeyframeUploader(
     private val drainTimeoutMs: Long = 5_000,
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val log: (String) -> Unit = {},
+    /**
+     * For a job that threw: the app logs it with Log.w and the throwable, which is only its class and stack ([Redacted]),
+     * never its message.
+     */
+    private val warn: (String, Throwable) -> Unit = { message, e -> log("$message (${e.javaClass.simpleName})") },
 ) : Closeable {
 
-    enum class State { IDLE, OPENING, ACTIVE, FINALIZING, FINISHED, FAILED }
+    enum class State { IDLE, OPENING, ACTIVE, FINALIZING, FINISHED, FAILED, WITHDRAWN }
 
     data class Status(
         val state: State,
@@ -49,7 +63,30 @@ class KeyframeUploader(
         val lastError: String?,
         val signInRequired: Boolean,
         val finalized: Boolean,
+        /** A withdrawn capture's session is still being opened: it is deleted as soon as it exists. */
+        val withdrawOpening: Boolean = false,
+        /** The server the capture sends to (or sent to), from [start] until [forget]; null with no capture. */
+        val server: HttpUrl? = null,
     )
+
+    /** What [withdraw] found to delete. */
+    enum class Withdrawn {
+        /** No session was opened for the capture, so nothing of it reached the server; or there was no capture. */
+        NOTHING_SENT,
+
+        /** Its session was handed to [onWithdrawn] to be deleted. */
+        DELETING,
+
+        /** Its session is still being opened: [onWithdrawn] gets it as soon as the server answers. */
+        OPENING,
+    }
+
+    /**
+     * Gets each session a withdrawal must delete, with the client of the server it is on; a null id when a withdrawn
+     * capture's session turned out never to be opened. Called on the caller's thread or the uploader's. Set it once, first.
+     */
+    @Volatile
+    var onWithdrawn: ((client: ScanServerClient, sessionId: String?) -> Unit)? = null
 
     private sealed interface Job {
         val generation: Int
@@ -82,18 +119,86 @@ class KeyframeUploader(
     private var tooLargeInARow = 0
     private var pausedUntilMs = 0L
     private var drainDeadlineMs = Long.MAX_VALUE
+    /** The captures withdrawn while their session was being opened, by generation: their late session is deleted. */
+    private val withdrawnOpening = HashSet<Int>()
+    /** The frames and finalizes on their way, with the generation each was sent for: [withdraw] cancels them. */
+    private val inFlight = HashMap<Call, Int>()
 
     private val worker = Thread(::runLoop, "keyframe-uploader").apply {
         isDaemon = true
         start()
     }
 
+    /**
+     * Withdraws the latest capture: nothing more of it is sent (its queued frames are dropped and it is not finalized), and
+     * the session it opened goes to [onWithdrawn] to be deleted: at once when it is known, or, while it is still being
+     * opened, as soon as the server answers. A finished or failed capture whose session exists is withdrawn too: Withdraw
+     * deletes what this headset sent. Returns what there was to delete.
+     */
+    fun withdraw(): Withdrawn {
+        val handOver: Pair<ScanServerClient, String>?
+        val opening: Boolean
+        val cancel: List<Call>
+        synchronized(lock) {
+            if (state == State.IDLE || state == State.WITHDRAWN) return Withdrawn.NOTHING_SENT
+            val id = sessionId
+            val target = client
+            // Still being opened: OPENING, or FINALIZING when the capture was stopped before the server answered.
+            opening = id == null && (state == State.OPENING || state == State.FINALIZING)
+            if (opening) withdrawnOpening += generation
+            // A new generation: this capture's queued frames and its finalize are dropped when the worker reaches them, and
+            // a retry of one under way is not sent (withRetries).
+            generation++
+            state = State.WITHDRAWN
+            sessionId = null
+            queuedFrames = 0
+            finalized = false
+            lastError = null
+            signInRequired = false
+            sessionFull = false
+            // Every frame or finalize on its way was this capture's.
+            cancel = inFlight.keys.toList()
+            handOver = if (id != null && target != null) target to id else null
+        }
+        // Stops sending at once: a frame or a finalize on its way is cancelled, not left to finish.
+        cancel.forEach { it.cancel() }
+        if (handOver == null) return if (opening) Withdrawn.OPENING else Withdrawn.NOTHING_SENT
+        handOver(handOver.first, handOver.second)
+        return Withdrawn.DELETING
+    }
+
     /** Begins a new capture against [client]. Refused (false) while a capture is still open or finalizing. */
     fun start(client: ScanServerClient): Boolean = synchronized(lock) {
-        if (state == State.OPENING || state == State.ACTIVE || state == State.FINALIZING) return false
-        generation++
+        if (busyLocked()) return false
+        resetLocked()
         state = State.OPENING
         this.client = client
+        jobs.add(Open(generation, client))
+        true
+    }
+
+    /**
+     * Forgets the last capture: a scan that sends nothing (a local dataset alone) is starting, so Withdraw must not reach
+     * back to the session an earlier scan sent. Unity's BeginRecording clears its last session for every scan, local or
+     * not. Refused (false) while a capture is still open or finalizing, as [start] is. A withdrawn capture whose session is
+     * still being opened is still handed over when it opens.
+     */
+    fun forget(): Boolean = synchronized(lock) {
+        if (busyLocked()) return false
+        resetLocked()
+        state = State.IDLE
+        client = null
+        true
+    }
+
+    /** True while a capture is open or finalizing: [start] and [forget] would refuse. */
+    fun busy(): Boolean = synchronized(lock) { busyLocked() }
+
+    private fun busyLocked() = state == State.OPENING || state == State.ACTIVE || state == State.FINALIZING
+
+    /** A new generation with nothing sent: the jobs still queued for the last capture are dropped. Guarded by lock. */
+    private fun resetLocked() {
+        generation++
         sessionId = null
         nextIndex = 0
         queuedFrames = 0
@@ -107,8 +212,6 @@ class KeyframeUploader(
         tooLargeInARow = 0
         pausedUntilMs = 0
         drainDeadlineMs = Long.MAX_VALUE
-        jobs.add(Open(generation, client))
-        true
     }
 
     /** True when a keyframe offered now would be accepted. Cheap; the camera thread asks before copying a frame. */
@@ -139,9 +242,11 @@ class KeyframeUploader(
             buildMeta(index)
         } catch (e: IllegalArgumentException) {
             synchronized(lock) {
-                queuedFrames--
-                failed++
-                lastError = "Keyframe $index not sent: ${e.message}"
+                if (gen == generation) {
+                    queuedFrames--
+                    failed++
+                    lastError = "Keyframe $index not sent: ${e.message}"
+                }
             }
             return false
         }
@@ -160,14 +265,20 @@ class KeyframeUploader(
     }
 
     fun status(): Status = synchronized(lock) {
-        Status(state, sessionId, sent, queuedFrames, skipped, failed, lastError, signInRequired, finalized)
+        Status(
+            state, sessionId, sent, queuedFrames, skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
+            client?.baseUrl,
+        )
     }
 
     /**
-     * Stops the worker once the jobs already queued are done, so a finalize queued by [finish] is still sent.
-     * The worker is a daemon thread and does not keep the process alive.
+     * Stops the worker once the jobs already queued are done, so a finalize queued by [finish] is still sent (the app
+     * finishes a running capture when it is paused, before it is closed). A withdrawn capture's call still on its way is
+     * cancelled. The worker is a daemon thread and does not keep the process alive.
      */
     override fun close() {
+        val stale = synchronized(lock) { inFlight.filterValues { it != generation }.keys.toList() }
+        stale.forEach { it.cancel() }
         jobs.add(Stop)
     }
 
@@ -177,37 +288,109 @@ class KeyframeUploader(
     private fun runLoop() {
         try {
             while (true) {
-                when (val job = jobs.take()) {
-                    is Stop -> return
-                    is Open -> handleOpen(job)
-                    is Frame -> handleFrame(job)
-                    is Finalize -> handleFinalize(job)
+                val job = jobs.take()
+                if (job is Stop) return
+                try {
+                    when (job) {
+                        is Open -> handleOpen(job)
+                        is Frame -> handleFrame(job)
+                        is Finalize -> handleFinalize(job)
+                        is Stop -> Unit
+                    }
+                } catch (e: RuntimeException) {
+                    // One job's failure must not end the worker, nor take the process with it, nor leave its capture
+                    // waiting for an answer that never comes.
+                    settleThrown(job, e)
                 }
             }
         } catch (_: InterruptedException) {
-            // close() was called.
+            // The thread was interrupted: nothing more is sent.
         }
     }
 
-    private fun isCurrent(job: Job): Boolean = synchronized(lock) { job.generation == generation }
+    private fun isCurrent(generation: Int): Boolean = synchronized(lock) { generation == this.generation }
+
+    /** Hands a withdrawn capture's session (or null: none was opened) to [onWithdrawn], whose failure is only logged. */
+    private fun handOver(client: ScanServerClient, sessionId: String?) {
+        try {
+            onWithdrawn?.invoke(client, sessionId)
+        } catch (e: RuntimeException) {
+            warn("a withdrawn session could not be handed over", Redacted(e))
+        }
+    }
+
+    /**
+     * A job threw instead of coming to a result: OkHttp's header check refusing a token with a control character in it
+     * (an IllegalArgumentException from SessionBearer), say, which ScanServerClient does not catch as it does an
+     * IOException. Settled under the lock as a failed call would be, so nothing waits for an answer that never comes: an
+     * open or a finalize of the current capture fails it, saying the exception's class (the badge leaves CONNECTING or
+     * SAVING); the open of a capture withdrawn meanwhile leaves [withdrawnOpening] and is handed over with no session (the
+     * badge leaves WITHDRAWING); a frame of the current capture counts as failed; a job of an earlier capture is dropped.
+     * The exception's message goes nowhere, the panel and the log included: OkHttp's header check quotes the header it
+     * refused, token and all.
+     */
+    private fun settleThrown(job: Job, e: RuntimeException) {
+        warn("a ${job.javaClass.simpleName.lowercase()} job threw; the uploader goes on", Redacted(e))
+        val why = "(${e.javaClass.simpleName})"
+        val withdrawn = synchronized(lock) {
+            when (job) {
+                is Open -> when {
+                    withdrawnOpening.remove(job.generation) -> return@synchronized job.client
+                    job.generation == generation && sessionId == null -> failLocked("Could not open a session $why", false)
+                    else -> Unit
+                }
+                is Finalize -> if (job.generation == generation && state == State.FINALIZING) failLocked("Finalize failed $why", false)
+                is Frame -> if (job.generation == generation) {
+                    failed++
+                    lastError = "Keyframe ${job.index} not sent $why"
+                }
+                is Stop -> Unit
+            }
+            null
+        }
+        // After the lock, as handleOpen hands one over.
+        if (withdrawn != null) handOver(withdrawn, null)
+    }
 
     private fun handleOpen(job: Open) {
-        if (!isCurrent(job)) return
-        when (val result = withRetries { job.client.openSession() }) {
-            is CallResult.Ok -> synchronized(lock) {
-                if (job.generation != generation) return
-                sessionId = result.value
-                if (state == State.OPENING) state = State.ACTIVE
+        // Before the call, in one step: withdrawn already (none is opened, so there is nothing to delete), or still this
+        // capture's. A withdraw from here on finds the capture opening and leaves its generation in withdrawnOpening.
+        val withdrawnFirst = synchronized(lock) {
+            when {
+                withdrawnOpening.remove(job.generation) -> true
+                job.generation != generation -> return
+                else -> false
             }
-            is CallResult.Fail -> failCapture(job.generation, result.reason, result.kind == FailKind.SIGN_IN_REQUIRED)
-            is CallResult.Retry -> failCapture(job.generation, "Could not open a session: ${result.reason}", false)
         }
+        if (withdrawnFirst) {
+            handOver(job.client, null)
+            return
+        }
+        // Not cancelled on withdraw (see the class comment), but not tried again once withdrawn.
+        val result = withRetries(job.generation) { _ -> job.client.openSession() }
+        // After it, in one step: withdrawn meanwhile (the session goes to be deleted the moment it exists), or kept.
+        synchronized(lock) {
+            if (!withdrawnOpening.remove(job.generation)) {
+                if (job.generation != generation) return
+                when (result) {
+                    is CallResult.Ok -> {
+                        sessionId = result.value
+                        if (state == State.OPENING) state = State.ACTIVE
+                    }
+                    is CallResult.Fail -> failLocked(result.reason, result.kind == FailKind.SIGN_IN_REQUIRED)
+                    is CallResult.Retry -> failLocked("Could not open a session: ${result.reason}", false)
+                }
+                return
+            }
+        }
+        handOver(job.client, (result as? CallResult.Ok)?.value)
     }
 
     private fun handleFrame(job: Frame) {
         val (id, target) = synchronized(lock) {
-            queuedFrames--
             val current = job.generation == generation
+            // A frame of an earlier capture was already left out of the count when that capture ended (start, withdraw).
+            if (current) queuedFrames--
             val usable = current && (state == State.ACTIVE || state == State.FINALIZING) && !sessionFull
             if (!usable || sessionId == null) {
                 if (current) failed++
@@ -220,7 +403,7 @@ class KeyframeUploader(
             }
             sessionId!! to client!!
         }
-        val result = withRetries { target.postKeyframe(id, job.index, job.jpeg, job.meta) }
+        val result = withRetries(job.generation) { watcher -> target.postKeyframe(id, job.index, job.jpeg, job.meta, watcher) }
         synchronized(lock) {
             if (job.generation != generation) return
             if (!(result is CallResult.Fail && result.kind == FailKind.TOO_LARGE)) tooLargeInARow = 0
@@ -262,7 +445,7 @@ class KeyframeUploader(
             }
             id to client!!
         }
-        val result = withRetries { target.finalizeSession(id) }
+        val result = withRetries(job.generation) { watcher -> target.finalizeSession(id, watcher) }
         synchronized(lock) {
             if (job.generation != generation) return
             when (result) {
@@ -283,8 +466,8 @@ class KeyframeUploader(
         }
     }
 
-    private fun failCapture(gen: Int, reason: String, signIn: Boolean) = synchronized(lock) {
-        if (gen != generation) return@synchronized
+    /** Guarded by lock. */
+    private fun failLocked(reason: String, signIn: Boolean) {
         state = State.FAILED
         lastError = reason
         if (signIn) signInRequired = true
@@ -299,16 +482,34 @@ class KeyframeUploader(
     private fun sessionOverBudget(job: Frame, maxBytes: Long?): Boolean =
         maxBytes != null && job.jpeg.size.toLong() + job.meta.length + MULTIPART_ALLOWANCE_BYTES < maxBytes
 
-    /** Runs [attempt] up to [maxAttempts] times while it says Retry, sleeping 0.5 s, 1 s, 2 s … (capped) between. */
-    private fun <T> withRetries(attempt: () -> CallResult<T>): CallResult<T> {
-        var result = attempt()
-        var n = 1
-        while (result is CallResult.Retry && n < maxAttempts) {
-            sleeper(minOf(maxBackoffMs, baseBackoffMs shl (n - 1)))
-            result = attempt()
+    /**
+     * Runs [attempt] up to [maxAttempts] times while it says Retry, sleeping 0.5 s, 1 s, 2 s … (capped) between, for the
+     * capture of [generation] only: once it is withdrawn, nothing more is sent, so its generation is checked before each
+     * attempt and each sleep. Each attempt gets the watcher that keeps its call where [withdraw] can cancel it.
+     */
+    private fun <T> withRetries(generation: Int, attempt: (ScanServerClient.CallWatcher) -> CallResult<T>): CallResult<T> {
+        val watcher = Watcher(generation)
+        var n = 0
+        while (true) {
+            if (!isCurrent(generation)) return ENDED
+            val result = attempt(watcher)
             n++
+            if (result !is CallResult.Retry || n >= maxAttempts) return result
+            if (!isCurrent(generation)) return ENDED
+            sleeper(minOf(maxBackoffMs, baseBackoffMs shl (n - 1)))
         }
-        return result
+    }
+
+    /** Keeps each call of the capture of [generation] in [inFlight] while it is on its way, or cancels it at once when that capture is over. */
+    private inner class Watcher(private val generation: Int) : ScanServerClient.CallWatcher {
+        override fun sending(call: Call) {
+            val current = synchronized(lock) { (generation == this@KeyframeUploader.generation).also { if (it) inFlight[call] = generation } }
+            if (!current) call.cancel()
+        }
+
+        override fun ended(call: Call) {
+            synchronized(lock) { inFlight.remove(call) }
+        }
     }
 
     companion object {
@@ -317,5 +518,8 @@ class KeyframeUploader(
 
         /** 413s in a row that end the offers even without a `maxBytes`: a server that refuses every frame is full. */
         const val TOO_LARGE_IN_A_ROW = 3
+
+        /** What a call of a capture that has ended (withdrawn) comes to: never read, since its generation is checked after. */
+        private val ENDED = CallResult.Fail("the capture was withdrawn", null, FailKind.REJECTED)
     }
 }
