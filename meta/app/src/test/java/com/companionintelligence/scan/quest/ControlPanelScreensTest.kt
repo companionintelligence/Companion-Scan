@@ -58,6 +58,7 @@ class ControlPanelScreensTest {
             "lab.example.org:5173 · typed: your account lists none",
             typed = PanelFixtures.TYPED,
         )
+        shows("01g-main-stylus-left", PanelFixtures.stylus(Stylus.LEFT_HAND), "The panel follows your right hand, or waits in front of you.")
         shows("02-main-recording", PanelFixtures.recording(), "${ControlPanel.DOT} REC 01:23")
         shows("03-main-saving", PanelFixtures.saving(), "Saving…")
         shows("03a-main-finishing-sign-in", PanelFixtures.finishingSignIn(), ControlPanel.FINISHING_SIGN_IN)
@@ -73,6 +74,9 @@ class ControlPanelScreensTest {
             ControlPanel.Page.SETTINGS,
             typed = PanelFixtures.TYPED,
         )
+        shows("06c-settings-stylus", PanelFixtures.stylus(Stylus.LEFT_HAND), ControlPanel.STYLUS_ROW, ControlPanel.Page.SETTINGS) {
+            scrollTo(it, ControlPanel.STYLUS_TITLE)
+        }
         shows("07-sign-in-code", PanelFixtures.signInCode(), "WDJB-MJHT", ControlPanel.Page.ACCOUNT)
         shows("07a-sign-in-expired", PanelFixtures.signInExpired(), "The code expired", ControlPanel.Page.ACCOUNT)
         shows("07b-sign-in-denied", PanelFixtures.signInDenied(), "Sign-in declined", ControlPanel.Page.ACCOUNT)
@@ -272,6 +276,10 @@ class ControlPanelScreensTest {
         press(root, "New code")
         press(root, "Cancel")
         assertEquals("back to Settings, where it was opened", ControlPanel.Page.SETTINGS, panel.shownPage)
+        press(root, "Left hand")
+        press(root, "Left hand")
+        press(root, "Right hand")
+        press(root, "Off")
         press(root, "Download")
         press(root, "Show splat")
         press(root, "Hide splat")
@@ -306,6 +314,7 @@ class ControlPanelScreensTest {
             listOf(
                 "start", "stop", "show local", "hide",
                 "save https://scan.example.org:5174", "save ", "open account", "new code", "cancel sign-in",
+                "stylus left", "stylus right", "stylus off",
                 "load kitchen.splat.ply", "show local", "hide",
                 "dataset true", "mirror false",
                 "browser sign-in", "sign out",
@@ -315,6 +324,82 @@ class ControlPanelScreensTest {
             ),
             calls,
         )
+    }
+
+    @Test
+    fun theStylusRowSaysWhatItIsForAndAPressChangesTheSettingAtOnce() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        lay(root)
+        val texts = shown<android.widget.TextView>(root).map { it.text.toString() }
+        assertTrue(texts.toString(), ControlPanel.STYLUS_TITLE in texts)
+        val row = texts.single { it == ControlPanel.STYLUS_ROW }
+        val says = listOf(
+            "Logitech MX Ink",
+            "same hand as in the Quest's own MX Ink settings",
+            "Point the stylus at a button and press the middle button.",
+            "The panel follows your other hand, or waits in front of you.",
+        )
+        for (words in says) assertTrue("\"$words\" in: $row", words in row)
+        // This build reads neither the tip's pressure nor the tip on a real surface, so the row speaks of neither; and
+        // whether a touch of the tip presses is not known until it is tried on a headset, so it does not promise that.
+        for (words in listOf("pressure", "surface", "tip")) assertFalse("\"$words\" in: $row", words in row.lowercase())
+        fun selected() = listOf("Off", "Right hand", "Left hand").map { button(root, it).isSelected }
+        assertEquals("off until set", listOf(true, false, false), selected())
+        // Before any press, the row shows what the activity hands over in each state.
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.LEFT_HAND)))
+        assertEquals("the state's choice", listOf(false, false, true), selected())
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        assertEquals(listOf(true, false, false), selected())
+
+        press(root, "Left hand")
+        assertEquals(listOf("stylus left"), calls)
+        assertEquals("shown at once", listOf(false, false, true), selected())
+        press(root, "Left hand")
+        assertEquals("the choice shown already does nothing", listOf("stylus left"), calls)
+        // The activity keeps it and hands it back in the next state: the row stays on it.
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.LEFT_HAND)))
+        assertEquals(listOf(false, false, true), selected())
+        press(root, "Off")
+        assertEquals(listOf("stylus left", "stylus off"), calls)
+        assertEquals(listOf(true, false, false), selected())
+    }
+
+    @Test
+    fun theMainPagesHelpLineSaysHowAStylusPressesAndWhichHandThePanelFollows() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() }
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        lay(root)
+        assertTrue(notice().text.toString(), notice().text.endsWith(ControlPanel.HELP))
+
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.LEFT_HAND)))
+        val left = notice().text.toString()
+        for (words in listOf("Point the stylus at a button and press the middle button.", "The panel follows your right hand, or waits in front of you.")) {
+            assertTrue("\"$words\" in: $left", words in left)
+        }
+        assertFalse("a stylus does not pinch: $left", "pinch" in left)
+        assertFalse("a touch of the tip is not promised: $left", "tip" in left)
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.RIGHT_HAND)))
+        assertTrue(notice().text.toString(), notice().text.endsWith("The panel follows your left hand, or waits in front of you."))
+
+        // Under a message and a warning, the stylus line still fits whole, at no less than the notice's least size: 15 sp,
+        // the status text's, which is 27 px at 288 dpi.
+        panel.render(PanelStatus.snapshot(PanelFixtures.withMessage().copy(stylus = Stylus.LEFT_HAND)))
+        lay(root)
+        val layout = notice().layout
+        assertEquals(notice().text.toString(), 0, layout.getEllipsisCount(layout.lineCount - 1))
+        assertEquals(27, notice().autoSizeMinTextSize)
+        assertTrue("${notice().textSize} px", notice().textSize >= notice().autoSizeMinTextSize)
+
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        assertTrue(notice().text.toString(), notice().text.endsWith(ControlPanel.HELP))
     }
 
     @Test
@@ -470,6 +555,18 @@ class ControlPanelScreensTest {
         splatInput = "kitchen.splat.ply"
     }
 
+    /** Scrolls the page shown so the text [text] is at the top of its scroll view: a picture of the middle of the page. */
+    private fun scrollTo(root: View, text: String) {
+        val scroll = shown<ScrollView>(root).single()
+        var view: View = shown<android.widget.TextView>(root).single { it.text.toString() == text }
+        var top = 0
+        while (view !== scroll) {
+            top += view.top
+            view = view.parent as View
+        }
+        scroll.scrollTo(0, top)
+    }
+
     /** Measures and lays out the panel at its size in pixels, which it returns. */
     private fun lay(root: View): Pair<Int, Int> {
         val scale = DPI / 160f
@@ -561,6 +658,10 @@ class ControlPanelScreensTest {
 
         override fun onMirrorChanged(on: Boolean) {
             calls += "mirror $on"
+        }
+
+        override fun onStylusChanged(stylus: Stylus) {
+            calls += "stylus ${stylus.stored}"
         }
     }
 

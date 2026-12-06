@@ -42,7 +42,9 @@ import com.meta.spatial.splat.SpatialSDKExperimentalSplatAPI
 import com.meta.spatial.splat.SplatFeature
 import com.meta.spatial.toolkit.AppSystemActivity
 import com.meta.spatial.toolkit.AvatarBody
+import com.meta.spatial.toolkit.AvatarSystem
 import com.meta.spatial.toolkit.Controller
+import com.meta.spatial.toolkit.ControllerType
 import com.meta.spatial.toolkit.DpDisplayOptions
 import com.meta.spatial.toolkit.Panel
 import com.meta.spatial.toolkit.PanelRegistration
@@ -166,6 +168,18 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private val panelFollower = HandPanelFollower(PANEL_HEIGHT_M)
     private var lastPanelMs = 0L
     private var lastPanelLogMs = 0L
+
+    /** Settings' Stylus row as it is now (AppSettings.stylus): which hand the panel follows, and which presses it. */
+    private var stylus = Stylus.OFF
+
+    /** The app's changes to the hands' direct touch, so each can be given back (DirectTouchKeeper). */
+    private val directTouch = DirectTouchKeeper()
+    private var lastStylusLogMs = 0L
+
+    /** Every button each hand's Controller has had down since the last [stylus] log line (logStylus). */
+    private var leftButtonsSeen = 0
+    private var rightButtonsSeen = 0
+
     private var ticks = 0L
     private var lastUiMs = 0L
     /** When the running scan started (SystemClock.elapsedRealtime), for the badge's clock. */
@@ -225,6 +239,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         settings = AppSettings(this)
+        stylus = settings.stylus
         super.onCreate(savedInstanceState)
         vision = OnnxVisionModel(File(filesDir, "models"))
         capture = CaptureController(poses, epochs, uploader, vision)
@@ -264,7 +279,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         scene.setReferenceSpace(ReferenceSpace.STAGE)
         scene.enablePassthrough(true)
         systemManager.tryFindSystem<LocomotionSystem>()?.enableLocomotion(false)
-        // Not grabbable: it follows the left hand (updatePanel), and a grab would fight that.
+        showControllerModels()
+        // Not grabbable: it follows a hand (updatePanel), and a grab would fight that.
         panelEntity = Entity.create(listOf(Panel(R.id.control_panel), Transform(Pose(Vector3(0f, 1.3f, 0.9f)))))
         openCameraIfPermitted(askIfMissing = true)
     }
@@ -626,6 +642,40 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         splats.setMirror(on)
     }
 
+    /**
+     * Kept, and applied from the next frame: the panel's hand, the hand that presses it and direct touch (updatePanel),
+     * the controller models ([showControllerModels]) and the main page's help line (snapshot).
+     */
+    override fun onStylusChanged(stylus: Stylus) {
+        if (stylus == this.stylus) return
+        val moves = PanelHands.of(stylus) != PanelHands.of(this.stylus)
+        settings.stylus = stylus
+        this.stylus = stylus
+        // Placed afresh over its new hand: left to follow, the panel would hold still where it is, since the hand that now
+        // presses it is the one it was over, until the new hand moved away by HandPanelFollower.BREAK_HOLD_M.
+        if (moves) panelFollower.reset()
+        leftButtonsSeen = 0
+        rightButtonsSeen = 0
+        lastStylusLogMs = 0L
+        showControllerModels()
+        Log.i(TAG, "[stylus] set to ${stylus.stored}: the panel follows the ${PanelHands.of(stylus).panel.word} hand")
+    }
+
+    /**
+     * Spatial SDK's controller models: hidden while a stylus is set, shown otherwise. Under the legacy Touch mapping the
+     * MX Ink arrives as a Touch controller, so Spatial SDK would draw a Touch controller's model where the stylus is.
+     * AvatarSystem's setting is global, so a Touch controller in the other hand loses its model too; in passthrough the
+     * real stylus and controller stay in view. Written only when it changes, and not at all without an AvatarSystem
+     * (ToolkitFeature registers one for every AppSystemActivity).
+     */
+    private fun showControllerModels() {
+        val avatars = systemManager.tryFindSystem<AvatarSystem>() ?: return
+        val show = stylus == Stylus.OFF
+        if (avatars.getShowControllers() == show) return
+        avatars.setShowControllers(show)
+        Log.i(TAG, "[stylus] controller models ${if (show) "shown again" else "hidden while a stylus is set"}")
+    }
+
     // ── Internals ───────────────────────────────────────────────────────────────────────────────────────────
 
     /**
@@ -691,9 +741,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
-     * Once per frame: the panel hovers over the left hand (or the left controller), or waits in front of the eyes while
-     * that hand is not tracked (HandPanelFollower). The hands are the local player's AvatarBody, read the way Meta's
-     * Spatial Scanner sample reads them for its wrist-attached panels (WristAttachedSystem).
+     * Once per frame: the panel hovers over its hand (or that hand's controller), the left one, or the right one while a
+     * stylus is set for the left (PanelHands), or waits in front of the eyes while that hand is not tracked
+     * (HandPanelFollower). The hands are the local player's AvatarBody, read the way Meta's Spatial Scanner sample reads
+     * them for its wrist-attached panels (WristAttachedSystem). Direct touch is kept here too (DirectTouchKeeper): off
+     * for the panel's hand, on for the stylus.
      */
     private fun updatePanel() {
         val entity = panelEntity ?: return
@@ -706,11 +758,26 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val body = Query.where { has(AvatarBody.id) }.eval()
             .firstOrNull { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
             ?.getComponent<AvatarBody>()
-        body?.leftHand?.let(::noPokeFromHoldingHand)
-        val left = body?.leftHand?.let(::trackedPosition)
-        val right = body?.rightHand?.let(::trackedPosition)
-        logPanelPosition(now, head, left, right)
-        val next = panelFollower.update(now, dt, head, left, right) ?: return
+        val hands = PanelHands.of(stylus)
+        val leftHand = body?.leftHand
+        val rightHand = body?.rightHand
+        val leftController = leftHand?.tryGetComponent<Controller>()
+        val rightController = rightHand?.tryGetComponent<Controller>()
+        val changes = directTouch.update(hands, stylus.hand) { hand ->
+            val e = hand.of(leftHand, rightHand)
+            val c = hand.of(leftController, rightController)
+            if (e != null && c != null) ControllerTouch(e, c) else null
+        }
+        for (change in changes) Log.i(TAG, "[hand-panel] $change")
+        val left = leftHand?.let { trackedPosition(it, leftController) }
+        val right = rightHand?.let { trackedPosition(it, rightController) }
+        logPanelPosition(now, head, hands.panel, left, right)
+        stylus.hand?.let { logStylus(now, it, leftHand, rightHand, leftController, rightController) }
+        val next = panelFollower.update(
+            now, dt, head,
+            panelHand = hands.panel.of(left, right),
+            pressingHand = hands.pressing.of(left, right),
+        ) ?: return
         val q = next.rotation
         entity.setComponent(
             Transform(
@@ -724,41 +791,100 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
-     * The hand under the panel does not press it: with the panel just above that hand its own fingers would touch it.
-     * Unity's HandPanelAnchor turns off poke for the holding hand the same way. Only written when it changes.
+     * The Controller in one of AvatarBody's slots as DirectTouchKeeper sees it, read once a frame; a change is written back
+     * to its entity. Each side has two entities, a hand and a controller, and the slot holds the active one, so the keeper
+     * tells them apart by the entity's id. MX Ink under the legacy Touch mapping reads as ControllerType.CONTROLLER, a
+     * tracked hand as HAND.
      */
-    private fun noPokeFromHoldingHand(hand: Entity) {
-        val controller = hand.tryGetComponent<Controller>() ?: return
-        if (!controller.directTouchEnabled) return
-        controller.directTouchEnabled = false
-        hand.setComponent(controller)
-        Log.i(TAG, "[hand-panel] left hand poke off, so the hand under the panel cannot press it")
+    private class ControllerTouch(private val entity: Entity, private val controller: Controller) : DirectTouchKeeper.Touch {
+        override val id: Any get() = entity.id
+        override val isActive: Boolean get() = controller.isActive
+        override val isController: Boolean get() = controller.type == ControllerType.CONTROLLER
+        override var directTouchEnabled: Boolean
+            get() = controller.directTouchEnabled
+            set(value) {
+                controller.directTouchEnabled = value
+                entity.setComponent(controller)
+            }
     }
 
     /**
-     * Once a second: the head, both hands and the panel, in metres in the room, plus the
-     * panel's centre above and beyond the left hand. This is how the placement is tuned against what the owner sees.
+     * Once a second: the head, both hands and the panel, in metres in the room, plus the panel's centre above and beyond
+     * its hand ([panelHand]). This is how the placement is tuned against what the owner sees. The fields are named by
+     * side, so with the panel over the left hand a line reads as it did before the stylus setting.
      */
-    private fun logPanelPosition(now: Long, head: RigidPose, left: Vec3?, right: Vec3?) {
+    private fun logPanelPosition(now: Long, head: RigidPose, panelHand: Hand, left: Vec3?, right: Vec3?) {
         if (now - lastPanelLogMs < 1000) return
         lastPanelLogMs = now
         val panel = panelFollower.current?.position
-        val rel = if (panel != null && left != null) {
-            val d = panel - left
-            val flat = Vec3(left.x - head.position.x, 0.0, left.z - head.position.z)
+        val under = panelHand.of(left, right)
+        val rel = if (panel != null && under != null) {
+            val d = panel - under
+            val flat = Vec3(under.x - head.position.x, 0.0, under.z - head.position.z)
             val out = if (flat.length() > 1e-3) d.x * flat.x / flat.length() + d.z * flat.z / flat.length() else 0.0
-            " panelAboveLeft=%.3f panelBeyondLeft=%.3f leftBelowHead=%.3f leftAhead=%.3f".format(
-                Locale.US, d.y, out, head.position.y - left.y, flat.length(),
+            val side = panelHand.of("Left", "Right")
+            " panelAbove$side=%.3f panelBeyond$side=%.3f ${panelHand.word}BelowHead=%.3f ${panelHand.word}Ahead=%.3f".format(
+                Locale.US, d.y, out, head.position.y - under.y, flat.length(),
             )
         } else ""
         Log.i(TAG, "[hand-panel] head=${head.position.fmt()} left=${left?.fmt()} right=${right?.fmt()} panel=${panel?.fmt()}$rel")
     }
 
+    /**
+     * Once a second while a stylus is set for [hand], a line for reading the MX Ink off a headset log: the setting; for
+     * each hand, what Spatial SDK reports (its Controller's type, whether it is active, its buttons as bits, those changed
+     * this frame, every bit down since the last line as `seen`, so a press shorter than a second still shows, and whether
+     * direct touch and the ray are on); and the stylus's pose against the panel: its distance from the panel's centre and
+     * how far in front of the panel's face it is, towards the eyes (`inFront`, negative behind it). States and positions
+     * in the room only.
+     */
+    private fun logStylus(
+        now: Long,
+        hand: Hand,
+        leftHand: Entity?,
+        rightHand: Entity?,
+        leftController: Controller?,
+        rightController: Controller?,
+    ) {
+        leftController?.let { leftButtonsSeen = leftButtonsSeen or it.buttonState }
+        rightController?.let { rightButtonsSeen = rightButtonsSeen or it.buttonState }
+        if (now - lastStylusLogMs < 1000) return
+        lastStylusLogMs = now
+        fun state(c: Controller?, seen: Int) = if (c == null) "none" else {
+            "(%s active=%b buttons=0x%08x changed=0x%08x seen=0x%08x directTouch=%b laser=%b)".format(
+                Locale.US, c.type, c.isActive, c.buttonState, c.changedButtons, seen, c.directTouchEnabled, c.laserEnabled,
+            )
+        }
+        val line = StringBuilder("[stylus] setting=${stylus.stored}")
+        line.append(" left=").append(state(leftController, leftButtonsSeen))
+        line.append(" right=").append(state(rightController, rightButtonsSeen))
+        leftButtonsSeen = 0
+        rightButtonsSeen = 0
+        val holder = hand.of(leftHand, rightHand)
+        val at = holder?.let { trackedPosition(it, hand.of(leftController, rightController)) }
+        val panel = panelFollower.current
+        if (holder == null || at == null) {
+            line.append(" stylus=none")
+        } else {
+            line.append(" stylus=").append(at.fmt())
+            holder.tryGetComponent<Transform>()?.transform?.q?.let { q ->
+                val forward = Quat(q.x.toDouble(), q.y.toDouble(), q.z.toDouble(), q.w.toDouble()).rotate(Vec3.Z)
+                line.append(" forward=").append(forward.fmt())
+            }
+            if (panel != null) {
+                val d = at - panel.position
+                // The panel's +Z points away from the eyes, so its face looks along -Z.
+                line.append(" toPanel=%.3f inFront=%.3f".format(Locale.US, d.length(), -d.dot(panel.rotation.rotate(Vec3.Z))))
+            }
+        }
+        Log.i(TAG, line.toString())
+    }
+
     private fun Vec3.fmt() = "(%.3f, %.3f, %.3f)".format(Locale.US, x, y, z)
 
     /** Where a hand (or controller) is, or null when it is not tracked: inactive, or with no pose yet. */
-    private fun trackedPosition(hand: Entity): Vec3? {
-        if (hand.tryGetComponent<Controller>()?.isActive == false) return null
+    private fun trackedPosition(hand: Entity, controller: Controller?): Vec3? {
+        if (controller?.isActive == false) return null
         val t = hand.tryGetComponent<Transform>()?.transform?.t ?: return null
         val p = Vec3(t.x.toDouble(), t.y.toDouble(), t.z.toDouble())
         return if (p.isFinite() && p.length() > 0.05) p else null
@@ -829,6 +955,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 signInHeld = signIn.holding(),
                 signInKeeping = keepingHeld.get(),
                 startWaiting = startWait.waiting,
+                stylus = stylus,
             ),
         )
     }

@@ -53,6 +53,8 @@ internal data class PanelInputs(
     val signInKeeping: Boolean = false,
     /** A Start waits for the account's Scan server to be found, or for a sign-in to be finished (StartWait). */
     val startWaiting: Boolean = false,
+    /** Settings' Stylus row: the main page's help line says how a stylus presses, and which hand the panel follows. */
+    val stylus: Stylus = Stylus.OFF,
 )
 
 /**
@@ -117,6 +119,7 @@ internal object PanelStatus {
             consent = consent(i.consentServer ?: server?.toString()),
             canWithdraw = !withdrawing && canWithdraw(u),
             withdrawing = withdrawing,
+            stylus = i.stylus,
         )
     }
 

@@ -39,6 +39,8 @@ internal enum class PanelIcon {
     RESET,
     /** Sign out: an arrow leaving a door frame. */
     SIGN_OUT,
+    /** Settings' Stylus row, on its Right hand and Left hand buttons: a pen, its tip at the lower left. */
+    STYLUS,
 }
 
 /**
@@ -47,9 +49,9 @@ internal enum class PanelIcon {
  * immersive apps), made of circles, rounded boxes, polygons and strokes with round ends, joined and cut with path
  * operations. Where Unity has the icon (the app mark, the gear, the record ring, the stop square, the person, the server,
  * the camera, the cloud, the back arrow, the check, Withdraw's cloud, the cross, New code's turning arrow and Sign out's
- * door) the shape is Unity's, from the same numbers; the eye, the stack of
- * frames, the info sign and the download cloud are drawn the same way. Coordinates below are Unity's, y up; [path] turns
- * each shape the right way up once, and keeps it.
+ * door) the shape is Unity's, from the same numbers; the eye, the stack of frames, the info sign, the download cloud and
+ * the stylus are drawn the same way. Coordinates below are Unity's, y up; [path] turns each shape the right way up once,
+ * and keeps it.
  */
 internal object PanelIcons {
     /** The design grid: an icon is drawn on a square of this many units. */
@@ -118,6 +120,8 @@ internal object PanelIcons {
             segment(9.5f, 12f, 19f, 12f, 2.4f),
             polyline(2.4f, 15f, 16.2f, 19.4f, 12f, 15f, 7.8f),
         )
+        // A pen along the diagonal: the barrel, a gap, and the cone of the tip, which points to the lower left.
+        PanelIcon.STYLUS -> union(rotatedBox(14.4f, 14.4f, 7.4f, 2.6f, 1f, PI / 4), polygon(3.5f, 3.5f, 9.8f, 6.1f, 6.1f, 9.8f))
     }
 
     // ── Shapes, in grid units, y up ─────────────────────────────────────────────────────────────────────────────

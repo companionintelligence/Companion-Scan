@@ -40,9 +40,9 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * The 2D panel over the left hand (ImmersiveActivity keeps it there), laid out and coloured as Companion Scan's Unity hand
- * panel (companion-unity's `WorldPanel` in its `Handheld` style, `ScanStatusView` and `IconButton`), so the two apps read
- * and work alike:
+ * The 2D panel over the left hand, or the right one while a stylus is set for the left (ImmersiveActivity keeps it there,
+ * PanelHands), laid out and coloured as Companion Scan's Unity hand panel (companion-unity's `WorldPanel` in its
+ * `Handheld` style, `ScanStatusView` and `IconButton`), so the two apps read and work alike:
  * - a title band with the page's icon and name, and a badge that says what the scan is doing (REC with its time, SAVING)
  *   or whether one can start (READY, OFFLINE), on every page;
  * - on the main page a row for each part of the scan (the server, sign-in, the camera, the keyframes and the upload), its
@@ -95,6 +95,9 @@ class ControlPanel(
         fun onShowLocalSplat()
         fun onHideSplat()
         fun onMirrorChanged(on: Boolean)
+
+        /** Settings' Stylus row, pressed on another choice: kept, and applied at once. */
+        fun onStylusChanged(stylus: Stylus)
     }
 
     /** A status row's state, shown by its icon's colour as Unity's lights are: grey, green, amber, red. The value says it too. */
@@ -153,6 +156,8 @@ class ControlPanel(
         val canWithdraw: Boolean,
         /** A withdrawal's delete is under way: the badge says WITHDRAWING and Start waits. */
         val withdrawing: Boolean,
+        /** Settings' Stylus row: off, or the hand a stylus is held in. The main page's help line says how it presses. */
+        val stylus: Stylus = Stylus.OFF,
     )
 
     /** The Companion Account page, as Unity's AccountPage shows it: a code to approve, or a headline and the details. */
@@ -230,6 +235,10 @@ class ControlPanel(
     private var serverInUseLine: TextView? = null
     private var clearButton: PanelButton? = null
     private var splatNote: TextView? = null
+    /** Settings' Stylus row: a button for each choice, in the order of [Stylus.entries]. */
+    private var stylusButtons: List<Pair<Stylus, PanelButton>> = emptyList()
+    /** The choice the Stylus row shows now. */
+    private var shownStylus = Stylus.OFF
     private var detailRows: List<Pair<View, TextView>> = emptyList()
     private var last: Snapshot? = null
 
@@ -306,6 +315,7 @@ class ControlPanel(
         set(serverInUseLine, s.serverInUse)
         clearButton?.isEnabled = s.canClearAddress
         set(splatNote, s.details.splat)
+        renderStylus(s.stylus)
         detailRows.zip(s.details.lines()).forEach { (row, text) ->
             set(row.second, text)
             row.first.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -383,6 +393,34 @@ class ControlPanel(
         }
         button.isEnabled = last?.canWithdraw == true
     }
+
+    // ── The Stylus row ──────────────────────────────────────────────────────────────────────────────────────
+
+    /** A press on the Stylus row: another choice is shown at once and handed on; the one shown already does nothing. */
+    private fun chooseStylus(choice: Stylus) {
+        if (choice == shownStylus) return
+        renderStylus(choice)
+        actions.onStylusChanged(choice)
+    }
+
+    /**
+     * The Stylus row showing [choice]: its button in the accent fill with a tick, and selected for accessibility; the
+     * others plain with their own icons. The state does not rest on colour alone.
+     */
+    private fun renderStylus(choice: Stylus) {
+        shownStylus = choice
+        for ((option, button) in stylusButtons) {
+            val chosen = option == choice
+            button.set(
+                STYLUS_LABELS.getValue(option),
+                if (chosen) PanelIcon.CHECK else stylusIcon(option),
+                if (chosen) ButtonFill.PRIMARY else ButtonFill.NORMAL,
+            )
+            button.isSelected = chosen
+        }
+    }
+
+    private fun stylusIcon(option: Stylus) = if (option == Stylus.OFF) PanelIcon.CLOSE else PanelIcon.STYLUS
 
     // ── The account page ────────────────────────────────────────────────────────────────────────────────────
 
@@ -517,8 +555,11 @@ class ControlPanel(
 
     /**
      * Settings: the server and the Companion Account (Unity's Settings has its "Companion Account" entry), the local
-     * dataset, and the splat viewer, each control a hand's target apart. Under the address, the Scan server in use and where
-     * its address came from (the account's, or the typed one, and why), with Clear for the typed address.
+     * dataset, the stylus, and the splat viewer, each control a hand's target apart. Under the address, the Scan server in
+     * use and where its address came from (the account's, or the typed one, and why), with Clear for the typed address.
+     * The Stylus row is three buttons side by side, Off, Right hand and Left hand, under a line that says what it is for:
+     * the chosen one filled in the accent with a tick in place of its icon, so the choice reads by its icon as well as its
+     * colour ([renderStylus]).
      */
     private fun settingsPage(ui: Ui, settings: AppSettings): View {
         val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
@@ -558,6 +599,16 @@ class ControlPanel(
                 actions.onRecordDatasetChanged(it)
             },
         )
+        column.addView(ui.section(STYLUS_TITLE))
+        column.addView(ui.text(STYLUS_ROW, Type.SMALL, Theme.BODY))
+        stylusButtons = Stylus.entries.map { option ->
+            option to ui.button(STYLUS_LABELS.getValue(option), stylusIcon(option)) { chooseStylus(option) }
+        }
+        column.addView(
+            ui.grid(*stylusButtons.mapIndexed { i, (_, button) -> button to GridRow.Cell(i) }.toTypedArray()),
+            ui.rowParams(Dimen.SMALL, top = Dimen.GAP),
+        )
+        renderStylus(settings.stylus)
         column.addView(ui.section("Splat"))
         val splatInput = ui.field(settings.splatInput, "kitchen.splat.ply, or an https:// URL")
         column.addView(
@@ -688,7 +739,7 @@ class ControlPanel(
     }
 
     private fun renderNotice(s: Snapshot) {
-        val key = "${s.message}\u0000${s.warning}"
+        val key = "${s.message}\u0000${s.warning}\u0000${s.stylus}"
         if (key == shownNotice) return
         shownNotice = key
         val text = SpannableStringBuilder()
@@ -700,7 +751,7 @@ class ControlPanel(
         }
         s.message?.let { line(it, Theme.BODY) }
         s.warning?.let { line(it, Theme.CAUTION_TEXT) }
-        line(HELP, Theme.NOTICE)
+        line(help(s.stylus), Theme.NOTICE)
         notice?.text = text
     }
 
@@ -711,8 +762,36 @@ class ControlPanel(
     private fun Details.lines() = listOf(server, camera, signIn, headPose, capture, upload, dataset, warnings.joinToString("\n"), vision, splat)
 
     internal companion object {
-        /** The line under the latest message: how this panel is used. */
+        /** The line under the latest message without a stylus: how this panel is used. */
         const val HELP = "Touch a button with your right hand, or point and pinch. The panel follows your left hand."
+
+        /**
+         * The line under the latest message with [stylus] as Settings has it. With a stylus, [HELP] would be wrong twice:
+         * the stylus presses with its middle button rather than a pinch, and a stylus in the left hand moves the panel
+         * over the right one (PanelHands). It also says where the panel goes while that hand is not tracked, in front of
+         * the eyes (HandPanelFollower), which a stylus makes likely: Meta's Hands page lists hands and controllers at once
+         * as not supported in Spatial SDK.
+         */
+        fun help(stylus: Stylus): String = if (stylus == Stylus.OFF) {
+            HELP
+        } else {
+            "$STYLUS_PRESS The panel follows your ${PanelHands.of(stylus).panel.word} hand, or waits in front of you."
+        }
+
+        /**
+         * Settings' Stylus row: its heading, what it is for, and its buttons. It names the hand setting in the Quest's own
+         * MX Ink settings because this app cannot read it, and a stylus set here for the wrong hand puts the panel over the
+         * stylus. It promises the ray and the middle button only: the app turns on direct touch for the stylus
+         * (DirectTouchKeeper), but whether a touch of the tip presses a button, and where on the stylus that touch sits,
+         * are not known until they are tried on a headset. Nothing here speaks of pressure or of writing on a surface:
+         * this build uses neither.
+         */
+        const val STYLUS_TITLE = "Stylus"
+        const val STYLUS_PRESS = "Point the stylus at a button and press the middle button."
+        const val STYLUS_ROW =
+            "For a Logitech MX Ink. Choose the same hand as in the Quest's own MX Ink settings. $STYLUS_PRESS " +
+                "The panel follows your other hand, or waits in front of you."
+        val STYLUS_LABELS = mapOf(Stylus.OFF to "Off", Stylus.RIGHT_HAND to "Right hand", Stylus.LEFT_HAND to "Left hand")
 
         /** The main page's rows, as Unity's ScanStatusView has its own: a label and an icon each. */
         private val ROWS = listOf(

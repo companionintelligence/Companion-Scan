@@ -349,6 +349,26 @@ class AppSettingsTest {
     }
 
     @Test
+    fun theStylusIsOffUntilSetAndKeptForTheNextLaunch() {
+        assertEquals("a first run", Stylus.OFF, settings().stylus)
+        settings().stylus = Stylus.LEFT_HAND
+        assertEquals("another instance, as at the next launch", Stylus.LEFT_HAND, settings().stylus)
+        assertEquals("kept by its own name", "left", prefs.getString("stylus", null))
+        settings().stylus = Stylus.RIGHT_HAND
+        assertEquals(Stylus.RIGHT_HAND, settings().stylus)
+        settings().stylus = Stylus.OFF
+        assertEquals(Stylus.OFF, settings().stylus)
+    }
+
+    @Test
+    fun aStylusSettingThisBuildDoesNotKnowReadsAsOff() {
+        prefs.edit().putString("stylus", "both hands").commit()
+        assertEquals(Stylus.OFF, settings().stylus)
+        prefs.edit().putInt("stylus", 2).commit()
+        assertEquals("not text", Stylus.OFF, settings().stylus)
+    }
+
+    @Test
     fun theKeystoreBoxWithNoKeystoreSealsNothingAndDropsNothing() {
         // Robolectric has no AndroidKeyStore provider: every use of the key fails, as a Keystore that is down does.
         val box = AndroidKeystoreBox("companion-scan-quest-test")

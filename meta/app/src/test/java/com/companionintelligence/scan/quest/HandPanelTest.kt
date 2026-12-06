@@ -41,7 +41,7 @@ class HandPanelTest {
     @Test
     fun withoutAHandItGoesInFrontOnceAndStaysThere() {
         val follower = HandPanelFollower(panelHeight = 0.26)
-        val first = follower.update(nowMs = 1_000, dtS = 0.0, head = head, leftHand = null, rightHand = null)
+        val first = follower.update(nowMs = 1_000, dtS = 0.0, head = head, panelHand = null, pressingHand = null)
         assertNotNull(first)
         assertEquals(0.65, first!!.position.z, eps)
         assertEquals(1.6 - 0.2, first.position.y, eps)
@@ -51,10 +51,10 @@ class HandPanelTest {
     @Test
     fun itFollowsTheHandAndHoldsWhileTheOtherHandReachesForIt() {
         val follower = HandPanelFollower(panelHeight = 0.26)
-        val placed = follower.update(1_000, 0.0, head, hand, rightHand = null)!!
+        val placed = follower.update(1_000, 0.0, head, hand, pressingHand = null)!!
         assertEquals(HandPanelPlacement.aboveHand(hand, head.position, 0.26).position, placed.position)
         val moved = hand + Vec3(0.05, 0.0, 0.0)
-        val next = follower.update(1_011, 0.011, head, moved, rightHand = null)!!
+        val next = follower.update(1_011, 0.011, head, moved, pressingHand = null)!!
         assertTrue("it moves towards the hand, smoothly", next.position.x > placed.position.x)
         val target = HandPanelPlacement.aboveHand(moved, head.position, 0.26).position
         assertTrue(next.position.x < target.x)
@@ -63,6 +63,31 @@ class HandPanelTest {
         assertNull(follower.update(1_022, 0.011, head, moved + Vec3(0.05, 0.0, 0.0), reaching))
         // Its own hand moving farther than BREAK_HOLD_M ends the hold.
         assertNotNull(follower.update(1_033, 0.011, head, moved + Vec3(0.3, 0.0, 0.0), reaching))
+    }
+
+    @Test
+    fun aStylusInTheLeftHandPutsThePanelOverTheRightHandAndItHoldsWhileTheStylusComesNear() {
+        val hands = PanelHands.of(Stylus.LEFT_HAND)
+        val follower = HandPanelFollower(panelHeight = 0.26)
+        val stylus = Vec3(-0.2, 1.1, 0.4)
+        val right = Vec3(0.25, 1.05, 0.35)
+        fun update(nowMs: Long, stylusAt: Vec3, rightAt: Vec3) = follower.update(
+            nowMs, 0.011, head,
+            panelHand = hands.panel.of(stylusAt, rightAt),
+            pressingHand = hands.pressing.of(stylusAt, rightAt),
+        )
+        val placed = update(1_000, stylus, right)!!
+        assertEquals("over the right hand", HandPanelPlacement.aboveHand(right, head.position, 0.26).position, placed.position)
+        // The stylus moving about, away from the panel, does not move it.
+        val still = update(1_011, stylus + Vec3(-0.1, 0.2, 0.0), right)!!
+        assertEquals(placed.position.x, still.position.x, eps)
+        assertEquals(placed.position.y, still.position.y, eps)
+        assertEquals(placed.position.z, still.position.z, eps)
+        // The stylus close to the panel: it holds still while the right hand moves a little.
+        val near = placed.position + Vec3(0.0, 0.0, -0.1)
+        assertNull(update(1_022, near, right + Vec3(0.05, 0.0, 0.0)))
+        // The right hand moving farther than BREAK_HOLD_M ends the hold.
+        assertNotNull(update(1_033, near, right + Vec3(0.3, 0.0, 0.0)))
     }
 
     @Test
