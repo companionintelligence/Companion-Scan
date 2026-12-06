@@ -242,3 +242,449 @@ properties = [
   "relinkAfterANewGenerationTest (progress: staleness is never a dead end)",
 ]
 notes = "One model, placeLinkModel: three Places, generation ids minted once (frameModel's rule, assumed), links stored on their from Place behind a compare-and-swap on placeLinksVersion, proposals as job artifacts, and the solve as reachability over accepted current links, with a cache keyed on every Place's versions and frame. Planted bugs: placeLinksWithoutGenerationCheck, placeLinksWithoutVersionCheck, placeLinksAppliedByTheJob, placeLinksStaleCache. Replays come with 0007 (links) and 0008 (the network). `node spec/quint/check-links.mjs --deep` adds Apalache (Java 21, port 8846)."
+
+[[spec]]
+id = "consent-before-sending"
+title = "Streamed keyframes, address lookups and map tiles leave the device only after a yes"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "src/capture/keyframe-consent.ts",
+  "src/capture/keyframe-consent-controller.ts",
+  "src/ui/keyframe-consent-ui.ts",
+  "src/geo/consent.ts",
+  "src/geo/geocode-consent.ts",
+  "src/geo/geo-tracker.ts",
+  "src/geo/basemap-layer.ts",
+  "src/geo/tile-source.ts",
+]
+notes = "Model consent per device, Scan server and wording version, and egress per host: a keyframe is streamed only on a yes to the current wording for that server, a withdrawal drops queued keyframes at once and is never turned back into a yes, and an address lookup or map tile goes only to an allowed host, the page's own origin or its Scan server. Room photos and positions are personal data."
+
+[[spec]]
+id = "scan-data-deletion"
+title = "Deleting a scan, session or Place removes all of its data, and no job writes it back"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/scan_deletion.ts",
+  "server/session_deletion.ts",
+  "server/place_deletion.ts",
+  "server/scan_job_guard.ts",
+  "server/keyframe_retention.ts",
+  "server/scan_summaries.ts",
+  "server/physag3d/asset_files.ts",
+  "server/vps/vps_map_deletion.ts",
+  "server/world/scan_removal_patches.ts",
+]
+notes = "Model one scan's deletion against waiting and running jobs, readers and the keyframe purge: a marked scan is never served or written back, a running job never blocks it, a retry finishes a partial deletion, a session that another scan or a running job still uses, or that an uploaded scan came from, is kept, and the purge deletes only on a real pass with a period set in the environment. Deletion is how a person takes their rooms back, so nothing of a deleted scan may stay or return."
+
+[[spec]]
+id = "request-admission"
+title = "Requests are admitted by host, origin, client address and sign-in before they are served"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "server/portal_auth.ts",
+  "server/forwarded.ts",
+  "server/host_check.ts",
+  "server/origin.ts",
+  "server/listen_host.ts",
+  "server/main.ts",
+  "src/shared/url-token.ts",
+  "vite.config.ts",
+]
+notes = "Property-test the admission decision over peer address, forwarded chain, Host, Origin, method, path, session and URL token: only trusted proxy hops are believed, a Host the server does not answer to and a cross-site JSON body are refused, a session never comes from the query string, a guarded route needs a session when sign-in is on except the two take clip routes the 4D service reads with its own credential, and a URL token opens only its own path, the paths below it or one scan's files, for one request kind, for at most five minutes. The Scan can be reached from the public web, and this decision runs before every route."
+
+[[spec]]
+id = "world-role-gates"
+title = "World roles, share links and agent keys never grant more than their role"
+kind = "invariant"
+tool = "lemmascript"
+status = "planned"
+covers = [
+  "server/world/world_access.ts",
+  "server/world/world_members.ts",
+  "server/wp-a-auth.ts",
+  "server/world/job_request.ts",
+  "server/vps/vps_map_routes.ts",
+]
+notes = "Prove the role functions: a caller acts with its valid credential's role, or as an editor when it has none on an install without strict world auth, invalid credentials alone are refused, only an owner gets the owner link or other members' tokens, and an agent key is a read-only viewer that expires. A job that sends data off the server, and a real keyframe purge, need an editor-or-better token or a Companion session even on an open install."
+
+[[spec]]
+id = "off-box-egress"
+title = "Scan data leaves the server only for a configured destination and an allowed caller"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "server/world/job_request.ts",
+  "server/person4d/person_4d.ts",
+  "server/physag3d/physag3d.ts",
+  "server/physag3d/asset_files.ts",
+  "server/memory_push.ts",
+  "server/inference.ts",
+  "server/grounding_dino.ts",
+  "subsystems/4d-capture/server/service.mjs",
+]
+notes = "Property-test the decision over job type, caller, strict mode, settings and child environment: no other machine is contacted while its setting is unset, on an install without strict world auth a job that sends scan data off the server needs an editor-or-better token or a Companion session, and a PhysAg3D child gets only its allowlisted environment. Capture photos, take clips, keyframes and finished scans are personal data, and some destinations are paid GPU hosts."
+
+[[spec]]
+id = "companion-sign-in"
+title = "Sign-in with a Companion account completes only for the attempt that started it"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/portal_auth.ts",
+  "server/session_secret.ts",
+  "src/shared/shell-sign-in.ts",
+  "src/shared/shell-session-store.ts",
+  "src/shared/api-base.ts",
+  "meta/app/src/main/java/com/companionintelligence/scan/quest/auth/*.kt",
+  "mobile/ios/App/App/ScanKeychainPlugin.swift",
+  "desktop/src-tauri/src/main.rs",
+]
+notes = "Model the web, phone, desktop and Quest apps, the server and the identity provider, with stray return links: a sign-in completes only with its attempt's code verifier, before the attempt expires, for a verified email on the allowlist, a stray return link leaves an attempt in progress as it was, and each one-time code is exchanged at most once. A session is signed, expires and goes only to the server that issued it, and the return address stays on this site, because a session opens every guarded route."
+
+[[spec]]
+id = "gimbal-backend-access"
+title = "Only allowed callers reach the gimbal backend, and a phone's own token goes only to that phone"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "subsystems/osmo-ble/server/access.mjs",
+  "subsystems/osmo-ble/protocol/device_registry.mjs",
+  "subsystems/osmo-ble/server/device-config.mjs",
+  "subsystems/osmo-ble/server/android-capture.mjs",
+]
+notes = "Property-test the backend's access rules and token choice: a browser request is served only for an allowed origin, matched whole, no route but the preflight is served without the backend credential, a phone's own token goes only to its registered address, and the shared token never goes to an address taken from a request. The backend drives the gimbal's motors over the network."
+
+[[spec]]
+id = "off-box-runs-once"
+title = "A paid off-box GPU run starts at most once for each take"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/person4d/person_4d.ts",
+  "subsystems/4d-capture/server/service.mjs",
+  "subsystems/4d-capture/server/pipeline.mjs",
+  "server/physag3d/physag3d.ts",
+]
+notes = "Model the job pump, the person-4d job, the 4D service and restarts per take id: a take is submitted once, after a restart the job attaches to the run already started for that take, only a run that ended in error or was skipped is submitted again, and a PhysAg3D case with an execution record is never run again. Each extra run is paid GPU time."
+
+[[spec]]
+id = "offline-writes-and-replays"
+title = "Queueable writes made offline are kept, sent again, applied once, and dropped only with notice"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "public/sw.js",
+  "src/page-upload-queue.ts",
+  "src/shared/offline-queue.ts",
+  "src/pwa.ts",
+  "src/ui/queue-notice.ts",
+  "server/scan_upload_replay.ts",
+  "server/wp-a-keyframes.ts",
+  "meta/app/src/main/java/com/companionintelligence/scan/quest/upload/KeyframeUploader.kt",
+  "meta/app/src/main/java/com/companionintelligence/scan/quest/upload/ScanServerClient.kt",
+  "unity/aura-scanner/Assets/AuraScanner/Core/UploadPolicy.cs",
+]
+notes = "Model the page and service worker queues, the Quest and Unity retry rules and the server's replay window: a queueable write is queued and sent again and one marked not to queue never is, the queue keeps count and age limits with Place writes dropped last and every drop shown, an upload sent again is stored once, a keyframe index is stored once, and no queued request stores a credential. The person was told these writes would sync, so a drop must be shown and a repeat must not make a second scan."
+
+[[spec]]
+id = "assistant-redaction"
+title = "Every answer to an assistant or agent goes through redaction, and the agent interface only reads"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "server/assist/assist_redaction.ts",
+  "server/assist/assist_routes.ts",
+  "server/agent_mcp/*.ts",
+  "subsystems/scan-assist/server/*.mjs",
+  "server/wp-a-log.ts",
+  "server/wp-a-client-logs.ts",
+]
+notes = "Property-test redaction over nested values with planted member tokens, credentials, keys, paths, emails, private host names and IP addresses: the secrets the server knows are removed wherever they occur, the shapes it recognises are removed, object keys are redacted like values, each string is cut at 2000 characters, and a second pass changes nothing. A hosted model may read these answers, so the agent interface is off unless turned on, takes viewer keys only, gives no positions on the Earth, gives photos and object values only when each is turned on, and logs keep no query strings or tokens."
+
+[[spec]]
+id = "gimbal-dome-reach-and-stall"
+title = "Dome plans stay inside the gimbal's reachable arc, and a stalled move is stopped"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "subsystems/osmo-ble/protocol/dome.mjs",
+  "subsystems/osmo-ble/protocol/stall.mjs",
+]
+notes = "Property-test the dome planner and the stall guard over arcs across the 180 degree wrap, station counts, and stuck, noisy and non-finite angle traces: every planned pan is inside the reachable arc, a stuck trace is flagged at the tick limit and a progressing one never is, a non-finite angle never counts as progress, and a one-station run is never reported as a capture. A pan into the dead zone or a missed jam drives the motors against their end-stop."
+
+[[spec]]
+id = "device-code-grant"
+title = "A headset signs in with a code only after a signed-in person approves that code"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = ["server/device_sign_in.ts"]
+notes = "Model each device code from issue to redemption: a session is issued at most once, only after a person signed in with an allowed account approves its user code, and never after expiry, denial or burning; early polls slow the device and the third ends the code, only a hash of the code is kept, and pending codes per address are limited. The code stands in for a browser sign-in on a headset, so it must open exactly one session, for the person who approved it."
+
+[[spec]]
+id = "world-job-pump"
+title = "World jobs run one at a time, end by a deadline, and survive a restart"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/world/world_job_pump.ts",
+  "server/world/job_request.ts",
+  "server/run_with_deadline.ts",
+  "server/subprocess.ts",
+  "server/exit_with_parent.ts",
+]
+notes = "Model the waiting list and the running slot: one job runs at a time, a deletion goes first, a job and its child processes have ended by its deadline plus a grace period, a restart puts every job in flight back in the queue, and a repeat request joins the job already waiting. A stuck job must not hold the queue for good, and a restart must not lose a job."
+
+[[spec]]
+id = "on-device-solve-frames"
+title = "Frames copied for an on-device solve are kept only while the solve needs them"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "desktop/src-tauri/src/splat_solve.rs",
+  "desktop/src-tauri/src/splat_input.rs",
+  "src/viewer/mac-splat-solve.ts",
+  "src/viewer/mac-splat-plan.ts",
+  "mobile/ios/SplatKit/Sources/SplatSolve/Core/PendingCapture.swift",
+  "mobile/ios/SplatKit/Sources/SplatSolve/Core/SplatSolver.swift",
+  "mobile/ios/SplatKit/Sources/SplatSolve/UI/SplatSolveModel.swift",
+  "mobile/ios/SplatKit/Sources/SplatSolve/Core/SessionFolder.swift",
+]
+notes = "Model the Mac solve and the iPhone recovery copy: on the Mac one solve runs at a time, its frames go as soon as it succeeds, its folder goes on discard, replace, cancel, page leave, quit and the next launch, and a frame over the limits is refused before it is written; on the iPhone there is at most one recovery copy, kept out of backups and removed when training succeeds or the person cancels or discards it. These are photos of the inside of a home, held outside the Scan server."
+
+[[spec]]
+id = "place-frame-outbox"
+title = "A Place's frame is saved before its photos and never overwrites a newer revision"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "src/project/frame-sync.ts",
+  "src/project/frame-status.ts",
+  "server/place_frame_routes.ts",
+  "server/project_media.ts",
+  "server/project_media_meta.ts",
+  "src/world/frame-replacement.ts",
+  "src/world/spatial-frame.ts",
+]
+notes = "Model one Place's pending frame, base revision and server revision: a changed frame is recorded on the device before it is sent and stays pending there until the server holds it, a save names the revision it was based on and a newer one comes back as a conflict, and photos go only after their frame is saved. The frame is a Place's one durable reference, and its photos must belong to the frame that was kept."
+
+[[spec]]
+id = "vps-map-revisions"
+title = "A Place has at most one active visual map, and a map of a replaced frame never answers"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "src/world/vps-maps.ts",
+  "server/vps/vps_map_write.ts",
+  "server/vps/vps_map_routes.ts",
+  "server/vps/vps_map_deletion.ts",
+  "server/vps/vps_worker.ts",
+  "subsystems/vps-worker/server/service.mjs",
+  "subsystems/vps-worker/server/build.mjs",
+]
+notes = "Model revisions from building to removal against frame writes, owner writes with the version they read, deletions and restarts: at most one revision is active and it answers only while the Place holds its frame, a new frame turns building, qualified and active revisions stale in the same step, stale and revoked are final, a write with an old version changes nothing, and a requeued build re-attaches to its own revision. An answer from a replaced frame would place a person in the wrong spot."
+
+[[spec]]
+id = "local-scan-store"
+title = "The local scan store has one writer and never overwrites a stored capture"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "src/scene/store.ts",
+  "src/shared/scanner-lock.ts",
+  "src/shared/capture-index.ts",
+]
+notes = "Model tabs as writer, reader and superseded, with lock grants, a lock request that times out, a missing lock API, resume, adopt, erase and rename: there are never two writers, a tab that is not the writer never writes, a new capture index is above every stored one in its session, and an erased record never returns. A capture lives only on the device until it is sent."
+
+[[spec]]
+id = "live-camera-room"
+title = "The live camera feed has one phone and one viewer per room and stops when the person stops it"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/world/rtc_rooms.ts",
+  "src/rtc/broadcaster.ts",
+  "src/rtc/feature.ts",
+  "src/viewer/livefeed.ts",
+]
+notes = "Model a room's phone and viewer slots and its capture members, with joins, reconnects, closes, stop, panel close and a late URL token: at most one phone, one viewer and eight capture members, a superseded socket's close never clears the current holder, no socket opens after stop, and with the live feed off phone and viewer joins are refused. The feed is a live view from a phone's camera inside a home."
+
+[[spec]]
+id = "event-stream-scope"
+title = "The event stream sends each socket only the events its caller may read, and phone logs only when turned on"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "server/main.ts",
+  "src/shared/events.ts",
+]
+notes = "Property-test the /events fan-out over sign-in, the debug setting, Origin, session, the world a socket names and a stream of scoped and unscoped events: no phone console record goes out while the setting is off, no socket opens for a disallowed origin or, with sign-in on, without a session, and a socket gets only unscoped events and those of the worlds its caller may read. The stream carries job records, scan names and phone consoles."
+
+[[spec]]
+id = "unsaved-work-leave-guard"
+title = "Leaving a page with an unsaved scan or edit asks first"
+kind = "ui-flow"
+tool = "bombadil"
+status = "planned"
+covers = [
+  "src/main.ts",
+  "src/capture/scan-teardown.ts",
+  "src/viewer/viewer.ts",
+  "src/viewer/editor.ts",
+  "src/viewer/object-edits.ts",
+  "src/viewer/stitch-tools.ts",
+]
+notes = "A Bombadil suite for the scanner and the Spatial Editor against a stubbed API: leaving with pending, posting or unsaved work always raises the browser's prompt and leaving with none never does, a refused edit stays shown as not saved and is not posted again without a new change, and the count of edits dropped by a Place switch matches the edits lost. A scan lost on a reload means walking the room again."
+
+[[spec]]
+id = "place-merge-and-move"
+title = "A merge or scan move never puts scans in another frame unless the caller accepts it"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/place_moves.ts",
+  "server/place_frames.ts",
+  "server/project_media.ts",
+  "src/world/frame-generations.ts",
+]
+notes = "Model Places with and without a frame and scans measured in a frame or in none, through merge, move, accepted mismatch, filing and photo copies: a mismatch without acceptance changes no Place, a Place with no frame takes the scans' frame and its photos in one revision step, and a request that files no scan leaves every Place as it was. Scans filed under another frame would sit in the wrong spot in the room."
+
+[[spec]]
+id = "verdicts-follow-evidence"
+title = "Quality and alignment verdicts never read better than their evidence"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "server/colmap/colmap_poses.ts",
+  "server/capture/capture_review_route.ts",
+  "server/capture/known_distance.ts",
+  "server/capture/station_dome.ts",
+  "server/capture/station_movement.ts",
+  "server/splat/splat_quality.ts",
+  "src/shared/capture-review.ts",
+  "src/shared/capture-guidance.ts",
+  "src/shared/capture-suggestions.ts",
+  "src/ar/calibration-commit.ts",
+  "src/ar/constellation-flow.ts",
+  "src/ar/alignment-status.ts",
+  "src/world/frame-fit.ts",
+  "server/calibration_fields.ts",
+]
+notes = "Property-test the pure verdict functions from registered frames, solved points, station spread, known distances, fit residuals and point counts: worse inputs never give a better verdict, missing inputs give unknown, a declared station the photos or the solve disagree with is flagged or refused, and an alignment from fewer than three points never reads better than provisional. People decide whether to scan again from these verdicts."
+
+[[spec]]
+id = "georeference-write-version"
+title = "A Place's georeference changes only from the version the writer last read"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "server/world/georef_write.ts",
+  "server/world/georef_routes.ts",
+  "src/world/georef.ts",
+]
+notes = "Model two writers with stale and fresh reads and a retry after a lost reply: the version only grows, by one per stored change, a write that names an old version answers 409 and changes nothing, writing the record already held is not a conflict, and a whole-record Place write never touches the georeference or its version. The georeference ties a Place to the Earth, and a lost update would move it."
+
+[[spec]]
+id = "migrations-and-prune"
+title = "Migrations and pruning never remove data they cannot account for"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "server/migrations/migrate_scan_ids.ts",
+  "server/migrations/migrate_jobs.ts",
+  "server/world/world_prune.ts",
+  "server/wp-a-prune-count.ts",
+]
+notes = "Property-test over data folders with scans, sessions, jobs and manifests, empty and partial listings included: running a migration twice changes nothing more than once, a migration runs only with the server stopped, the scan id migration backs up the world files before its first write and writes nothing when it would clear more session links than its limit without the force flag or the sessions folder is missing, the jobs migration writes the world file whole and leaves its source in place, and prune removes nothing when the listing is thinner than the manifest. The manifest holds alignment, names and status that exist nowhere else."
+
+[[spec]]
+id = "request-input-bounds"
+title = "Client bodies, ranges and ids are bounded and stay inside their folders"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "server/wp-a-body.ts",
+  "server/multipart_stream.ts",
+  "server/http_range.ts",
+  "server/ingest_slots.ts",
+  "server/scan_id.ts",
+  "server/session_id.ts",
+  "server/take_id.ts",
+  "src/shared/session-id.ts",
+  "src/shared/take-id.ts",
+  "server/world/patch_validate.ts",
+  "server/main.ts",
+]
+notes = "Property-test the parsers and validators over chunked bodies with wrong lengths, malformed multipart parts, range headers, and ids with dots, slashes, encodings and control characters: bytes read never pass the limit, a refused multipart upload leaves no file, a served range stays inside the file, a resolved path stays under its root, and busy ingest slots answer 503 with Retry-After before a byte is read. The server takes large uploads from phones and can be reached from the web."
+
+[[spec]]
+id = "memory-push-event"
+title = "Events sent to Companion Memory keep one schema and one source name"
+kind = "data-contract"
+tool = "effect-schema"
+status = "planned"
+covers = [
+  "server/memory_push.ts",
+  "src/shared/object-facts.ts",
+]
+notes = "Schemas for the file upload and the event body (source system, idempotency key, timestamps, object facts with units and sources, an optional georeference): encode then decode is the identity, the idempotency key is stable across retries, unknown fact sources are refused, nothing is sent unless both the address and the credential are set, and an upload over the size cap is never tried. Companion Memory recognises a repeat by its source name and key, and no camera frame is sent."
+
+[[spec]]
+id = "native-ar-bridge-contract"
+title = "Native AR plugin messages decode to whole poses and frames, or are refused"
+kind = "data-contract"
+tool = "effect-schema"
+status = "planned"
+covers = [
+  "src/ar/native-codec.ts",
+  "src/ar/native-bridge.ts",
+  "src/ar/native-provider.ts",
+  "src/ar/native.ts",
+  "mobile/ios/App/App/ScanARPlugin.swift",
+  "mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java",
+  "mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRules.java",
+]
+notes = "Schemas for the iOS and Android plugins' frame, pose, intrinsics and tracking messages: valid messages round-trip, a transform that is not sixteen finite numbers in column order is refused, a float payload of the wrong byte length is refused, an unknown tracking word reads as unknown, and both plugins send the same shapes. Every pose and keyframe the phone apps record comes through this bridge."
+
+[[spec]]
+id = "georeference-round-trip"
+title = "Room and Earth coordinates convert both ways and agree"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "src/world/georef.ts",
+  "src/world/georef-client.ts",
+  "src/world/enu.ts",
+  "src/world/geo.ts",
+  "src/world/declination.ts",
+  "server/world/georef_write.ts",
+  "server/world/georef_routes.ts",
+  "server/world/georef_seed.ts",
+]
+notes = "Property-test the conversions with anchors over the whole globe, the poles and the antimeridian included, heights, room offsets, headings and dates: room to Earth to room is the identity within a stated tolerance, the local east-north-up axes stay orthonormal, and declination matches the bundled model's reference values and is absent outside its dates. Scans from different visits and Places meet through these coordinates."
