@@ -53,6 +53,12 @@ export interface PlyHeader {
   xyz: { offset: number; type: string }[]
   /** Property names in declared order — the ascii path indexes columns by these. */
   propertyNames: string[]
+  /** The vertex properties' scalar types, in the order of `propertyNames`. */
+  propertyTypes: string[]
+  /** Every element the header declares, in order, with the count it gives (NaN when that is not a number). */
+  elements: { name: string; count: number }[]
+  /** The text of each `comment` line, in order, without the word `comment`. */
+  comments: string[]
 }
 
 /**
@@ -80,14 +86,20 @@ export function parsePlyHeader(bytes: Uint8Array): PlyHeader | null {
   let stride = 0
   const xyzByName = new Map<string, { offset: number; type: string }>()
   const propertyNames: string[] = []
+  const propertyTypes: string[] = []
+  const elements: { name: string; count: number }[] = []
+  const comments: string[] = []
 
   for (const line of lines) {
     const parts = line.split(/\s+/)
-    if (parts[0] === 'format') {
+    if (parts[0] === 'comment') {
+      comments.push(line.slice('comment'.length).trim())
+    } else if (parts[0] === 'format') {
       if (parts[1] === 'binary_little_endian') format = 'binary_little_endian'
       else if (parts[1] === 'ascii') format = 'ascii'
       else return null // binary_big_endian: no producer here emits it
     } else if (parts[0] === 'element') {
+      elements.push({ name: parts[1] ?? '', count: Number(parts[2]) })
       inVertexElement = parts[1] === 'vertex'
       if (inVertexElement) vertexCount = Number(parts[2])
     } else if (parts[0] === 'property' && inVertexElement) {
@@ -100,6 +112,7 @@ export function parsePlyHeader(bytes: Uint8Array): PlyHeader | null {
       if (size === undefined) return null
       const name = parts[2]
       propertyNames.push(name)
+      propertyTypes.push(parts[1])
       if (name === 'x' || name === 'y' || name === 'z') {
         xyzByName.set(name, { offset: stride, type: parts[1] })
       }
@@ -117,6 +130,9 @@ export function parsePlyHeader(bytes: Uint8Array): PlyHeader | null {
     stride: format === 'binary_little_endian' ? stride : 0,
     xyz: xyz as { offset: number; type: string }[],
     propertyNames,
+    propertyTypes,
+    elements,
+    comments,
   }
 }
 

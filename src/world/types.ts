@@ -1861,6 +1861,7 @@ export type {
   PanopticLiftManifest,
   SplatFinishManifest,
   SplatFinishSizes,
+  DepthReconstructManifest,
   FloorPlanAlignment,
   FloorPlanEstimatedOpening,
   FloorPlanFile,

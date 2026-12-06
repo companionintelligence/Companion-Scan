@@ -9,6 +9,11 @@
  *     translated to `thing.position` (already in the Place frame, see the
  *     thing-correspondence job), with extras
  *     `{ tagId, thingId, label, observationCount, scanIds }`.
+ *   - with `includeLayers` (off by default, an export asks for it) each scan's
+ *     layers (`<base>.lidar.glb`, `<base>.splat.glb`, src/shared/scan-layers.ts)
+ *     under that scan's node, each layer's node as its file has it, and the
+ *     splats of the whole file within one budget; a layer left out is named in
+ *     `layersLeftOut` (server/layers/export_layers.ts).
  *   - scene extras `{ worldId, frame: 'place', exportedAt, scanCount,
  *     thingCount, missingScans, axes, georeference }`. `georeference` is where
  *     the Place is on Earth (src/world/georef.ts `georeferenceBlock`: the origin,
@@ -54,9 +59,24 @@
  * here except the result shape.
  */
 import { Document, type mat4, type Node as GltfNode, NodeIO, type Scene } from '@gltf-transform/core'
-import { ALL_EXTENSIONS, KHRDracoMeshCompression } from '@gltf-transform/extensions'
+import { KHRDracoMeshCompression } from '@gltf-transform/extensions'
 import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions'
 import { getGltfReadIO } from './pipeline.ts'
+import {
+  KHR_GAUSSIAN_SPLATTING,
+  SCAN_GLTF_EXTENSIONS,
+  documentHasSplats,
+  nestedSplatExtensions,
+  writeScanGlb,
+} from './layers/khr_gaussian_splatting.ts'
+import {
+  EXPORT_SPLAT_BUDGET,
+  attachScanLayers,
+  settleSplatExtension,
+  type ExportLayerSource,
+  type ExportSplatBudget,
+  type LayerLeftOut,
+} from './layers/export_layers.ts'
 import { georeferenceBlock, placeGeorefVersion, toGeoPoseBasicQuaternion } from '../src/world/georef.ts'
 import { isHandPlaced } from '../src/world/scan-hand-placement.ts'
 import type { EditPatch, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
@@ -72,6 +92,10 @@ export interface WorldExportResult {
   missingScans: string[]
   /** Human-readable notes for the job result: missing scans, empty output, unusable data. */
   warnings: string[]
+  /** Layer nodes written: 0 unless the export asked for layers (`includeLayers`). */
+  layerCount: number
+  /** Layers of exported scans that the file does not hold, with why. Empty unless the export asked for layers. */
+  layersLeftOut: LayerLeftOut[]
 }
 
 export interface ComposeWorldExportOptions {
@@ -82,6 +106,15 @@ export interface ComposeWorldExportOptions {
    * asks with `payload.includeGeoPose`. Ignored for a Place with no georeference, which has no pose to give.
    */
   includeGeoPose?: boolean
+  /**
+   * Also put each scan's layers under the scan's node, from `scanLayers` (server/layers/export_layers.ts). Off unless asked:
+   * an export job asks with `payload.includeLayers`.
+   */
+  includeLayers?: boolean
+  /** Each scan's layers by scanId, for `includeLayers`. A layer is read only if the export takes it. */
+  scanLayers?: ReadonlyMap<string, readonly ExportLayerSource[]>
+  /** The most splat the export holds, the scans' own splats included. `EXPORT_SPLAT_BUDGET` when left out. */
+  splatBudget?: ExportSplatBudget
 }
 
 const IDENTITY_MATRIX: mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -152,6 +185,11 @@ export async function composeWorldExport(
     attachScanGeometry(doc, root, source, label, warnings)
   }
 
+  // Each scan's layers under its node, when the export asks for them (G16). The scene holds only the scan nodes yet.
+  const layers = options.includeLayers
+    ? await attachScanLayers(doc, scene.listChildren(), options.scanLayers ?? new Map(), options.splatBudget ?? EXPORT_SPLAT_BUDGET, warnings)
+    : { layerCount: 0, layersLeftOut: [] }
+
   const observationsByThing = groupObservations(world.thingObservations)
   let thingCount = 0
   for (const thing of world.things) {
@@ -200,6 +238,7 @@ export async function composeWorldExport(
     axes: world.localFrame?.axes ?? null,
     georeference: georeferenceBlock(world.georeference, placeGeorefVersion(world)),
     ...(options.includeGeoPose && world.georeference ? { geopose: toGeoPoseBasicQuaternion(world.georeference) } : {}),
+    ...(options.includeLayers ? { layerCount: layers.layerCount, layersLeftOut: layers.layersLeftOut } : {}),
   })
 
   // mergeDocuments copies every node of a source, including any that no scene
@@ -219,8 +258,11 @@ export async function composeWorldExport(
   for (const extension of doc.getRoot().listExtensionsUsed()) {
     if (extension.extensionName === KHRDracoMeshCompression.EXTENSION_NAME) extension.dispose()
   }
-  const bytes = await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(doc)
-  return { bytes, scanCount, thingCount, missingScans, warnings }
+  // Used and never required, and not listed once no splat is left (server/layers/export_layers.ts).
+  settleSplatExtension(doc)
+  // SCAN_GLTF_EXTENSIONS, so a scan that carries a Gaussian splat keeps it in the export (the read IO registers it too).
+  const bytes = await writeScanGlb(new NodeIO().registerExtensions(SCAN_GLTF_EXTENSIONS), doc)
+  return { bytes, scanCount, thingCount, missingScans, warnings, ...layers }
 }
 
 function scanLabel(scan: ScanManifest): string {
@@ -260,6 +302,25 @@ function attachScanGeometry(
   const sourceScenes = sourceRoot.listScenes()
   const sourceDefault = sourceRoot.getDefaultScene() ?? sourceScenes[0] ?? null
   const copies = mergeDocuments(doc, source)
+
+  // A splat that carries an extension of its own (SPZ compression, say) cannot be written back
+  // (server/layers/khr_gaussian_splatting.ts), and the write would refuse the whole Place for it. Its copy is left out,
+  // with a warning, and the rest of the scan is exported; prune drops the mesh it leaves empty.
+  const uncarried = new Set<string>()
+  for (const mesh of sourceRoot.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const nested = nestedSplatExtensions(prim)
+      if (nested.length === 0) continue
+      for (const name of nested) uncarried.add(name)
+      copies.get(prim)?.dispose()
+    }
+  }
+  if (uncarried.size > 0) {
+    warnings.push(`Scan "${label}" has a Gaussian splat that uses ${[...uncarried].sort().join(' and ')}, which this server cannot write back; the splat is not in this export.`)
+    // The merge listed the extension as used. With no splat left in the export it would say one is there; a later
+    // scan's merge lists it again.
+    if (!documentHasSplats(doc)) doc.disposeExtension(KHR_GAUSSIAN_SPLATTING)
+  }
 
   if (!sourceDefault) {
     warnings.push(`Scan "${label}" GLB has no scene, so its geometry is empty in this export.`)

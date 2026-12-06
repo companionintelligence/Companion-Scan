@@ -51,6 +51,7 @@
  * directory, not left in a folder nothing points to. A repeated delete finds nothing to do and succeeds.
  */
 import { within } from './run_with_deadline.ts'
+import { isDerivedScanFile } from '../src/shared/scan-layers.ts'
 import { loadSessionIndex, type SessionIndex } from './scan_index.ts'
 import {
   holdDeletion,
@@ -87,7 +88,14 @@ export interface ScanSessionPlan {
   retained: Array<{ sessionId: string; usedBy: string[] }>
 }
 
-const DERIVED_GLB = /\.(opt|lod\d+|lingbot)\.glb$/
+/**
+ * Whether `name`, in a scans folder whose files are `files`, is a scan's GLB: the scan listing's rule
+ * (src/shared/scan-layers.ts), so a layer is not a scan while its scan is beside it, and an upload stored under a
+ * layer-like name before uploads were renamed still is.
+ */
+function isScanGlbAmong(name: string, files: ReadonlySet<string>): boolean {
+  return name.endsWith('.glb') && !isDerivedScanFile(name, (scan) => files.has(scan))
+}
 
 /**
  * Files read at once when a directory is measured or its scans' sidecars are read. Adopted, not measured (ADR 0005
@@ -166,9 +174,10 @@ export async function collectScanSessionLinks(
   const glbs = new Set<string>()
   const uploadSidecars: string[] = []
   const parts: string[] = []
-  for (const entry of await fs.readdir(scansDir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    if (entry.name.endsWith('.glb') && !DERIVED_GLB.test(entry.name)) glbs.add(entry.name)
+  const entries = (await fs.readdir(scansDir, { withFileTypes: true })).filter((entry) => entry.isFile())
+  const files = new Set(entries.map((entry) => entry.name))
+  for (const entry of entries) {
+    if (isScanGlbAmong(entry.name, files)) glbs.add(entry.name)
     else if (entry.name.endsWith(`.glb${PART_SUFFIX}`)) parts.push(entry.name)
     else if (entry.name.endsWith('.json') && isSessionId(entry.name.slice(0, -'.json'.length))) uploadSidecars.push(entry.name)
   }
@@ -601,8 +610,6 @@ export async function scansMadeFromSession(
   const record = await readSidecar(`${dir}/session.json`)
   if (isUploadSource(record)) return found
   const names = new Set<string>()
-  const made = record['glbFilename']
-  if (typeof made === 'string' && isPlainGlbName(made)) names.add(made)
   const entries: Array<{ name: string; isFile: boolean }> = []
   try {
     for (const entry of await fs.readdir(scansDir, { withFileTypes: true })) entries.push({ name: entry.name, isFile: entry.isFile() })
@@ -610,7 +617,10 @@ export async function scansMadeFromSession(
     if (!isNotFound(error)) throw error
   }
   const files = new Set(entries.filter((entry) => entry.isFile).map((entry) => entry.name))
-  const published = [...files].filter((name) => name.endsWith('.glb') && !DERIVED_GLB.test(name))
+  // After the listing: whether a layer-like name is a layer depends on what is beside it.
+  const made = record['glbFilename']
+  if (typeof made === 'string' && isPlainGlbName(made, files)) names.add(made)
+  const published = [...files].filter((name) => isScanGlbAmong(name, files))
   // A `.part` beside its `.glb` is one whose claim lost to an upload that had just finished (scan_store.ts): not a scan.
   const parts = [...files].filter((name) => name.endsWith(`.glb${PART_SUFFIX}`) && !files.has(name.slice(0, -PART_SUFFIX.length)))
   await mapBounded(published, async (filename) => {
@@ -633,9 +643,9 @@ export async function scansMadeFromSession(
   return found
 }
 
-/** Whether `name` is a plain scan file name: a `.glb` with no separators, not hidden, not one of the derived files. */
-function isPlainGlbName(name: string): boolean {
-  return name.endsWith('.glb') && !name.startsWith('.') && !/[\\/\u0000-\u001f\u007f]/.test(name) && !DERIVED_GLB.test(name)
+/** Whether `name` is a plain scan file name: a `.glb` with no separators, not hidden, not one of the derived files beside `files`. */
+function isPlainGlbName(name: string, files: ReadonlySet<string>): boolean {
+  return !name.startsWith('.') && !/[\\/\u0000-\u001f\u007f]/.test(name) && isScanGlbAmong(name, files)
 }
 
 /** One scan's deletion, as `deleteScan` (server/scan_deletion.ts) answers it. */

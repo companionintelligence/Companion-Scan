@@ -1,7 +1,8 @@
 /**
  * "Solve on this Mac", in the macOS desktop app only: fetches a scan's camera frames from the connected Scan server
  * with its existing routes, hands them to the app through a few narrow commands (desktop/src-tauri/src/splat_solve.rs),
- * which run the bundled solver (mobile/ios/SplatKit, scan-splat-solve), and returns the splat. Nothing is uploaded.
+ * which run the bundled solver (mobile/ios/SplatKit, scan-splat-solve), and returns the splat. The splat stays on this
+ * Mac unless the person sends it to the server as the scan's splat layer (./device-splat-send.ts, from the panel).
  *
  * The page never names a file or a program: it passes numbers and bytes, and the app builds every path.
  */
@@ -50,7 +51,10 @@ export type MacSolveProgress =
   | { phase: 'solving', stage: string, label: string, fraction: number }
 
 export interface MacSolveSummary {
+  /** Rows in the PLY, the background shell's included. */
   gaussians: number
+  /** Rows at the end of the PLY that are the background shell: the server's layer leaves them out. */
+  background: number
   frames: number
   iterations: number
   seconds: number
@@ -222,6 +226,7 @@ export async function runMacSolve(options: MacSolveOptions): Promise<MacSolveRes
       job,
       view,
       gaussians: count(summary.gaussians),
+      background: count(summary.background),
       frames: count(summary.frames),
       iterations: count(summary.iterations),
       seconds: count(summary.seconds),
@@ -242,6 +247,11 @@ export async function runMacSolve(options: MacSolveOptions): Promise<MacSolveRes
 /** Opens the system's save panel for the finished splat. Answers whether a file was written. */
 export async function saveMacSplat(core: TauriCore, job: string, format: 'spz' | 'ply'): Promise<boolean> {
   return await core.invoke('splat_solve_save', { job, format }) === true
+}
+
+/** The finished splat's PLY as the solver wrote it, background shell included: what is sent to the server. */
+export async function macSplatPly(core: TauriCore, job: string): Promise<ArrayBuffer> {
+  return await core.invoke('splat_solve_output', { job, format: 'ply' }) as ArrayBuffer
 }
 
 /** Deletes the app's copy of a solve's frames and splat. */

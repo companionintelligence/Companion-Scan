@@ -12,6 +12,12 @@
  *                          than the raw PLY, loads directly in SparkJS.
  *   <base>.compressed.ply  SuperSplat compressed PLY — ~4x smaller, loads
  *                          through Spark's standard PLY path.
+ *   <base>.splat.glb       the scan's splat layer: KHR_gaussian_splatting, placed
+ *                          in the scan frame, indexed in <base>.layers.json
+ *                          (server/layers/splat_layer.ts). Written when the
+ *                          caller asks for it (`splatLayer`), after the two above,
+ *                          and never at their expense: a layer that cannot be
+ *                          made is recorded in the manifest, not a failed run.
  *
  * The driver never hard-crashes the server:
  *   - a missing input splat, a missing splat-transform CLI or a missing node
@@ -41,6 +47,12 @@ import { budgetFromEnv, finishRun, intFromEnv, KILL_GRACE_MS, runWithDeadline, w
 import type { SplatFinishManifest, SplatFinishSizes } from '../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import type { Stats } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { buildSplatLayerGlb, type SplatPlacement } from '../layers/splat_layer.ts'
+import { changeLayerFile, readScanLayers, upsertScanLayer, writeFileAtomically } from '../layers/scan_layers.ts'
+import { layerFileName } from '../../src/shared/scan-layers.ts'
+import { readBytes } from '../fs_util.ts'
 export type { SplatFinishManifest, SplatFinishSizes }
 
 /**
@@ -81,6 +93,20 @@ export interface SplatFinishRunOptions {
   ) => Promise<{ code: number; stderr: string; timeoutReason?: string | null }>
   /** Provenance forwarded into the manifest. */
   provenance?: { sessionId?: string; scanId?: string }
+  /**
+   * Make the scan's splat layer too: a third splat-transform run writes a KHR_gaussian_splatting GLB, which
+   * server/layers/splat_layer.ts places in the scan frame and gives a linear COLOR_0, and the result is written beside
+   * the scan as `<base>.splat.glb` and indexed in `<base>.layers.json`.
+   */
+  splatLayer?: {
+    /** The scan's file name, `<base>.glb`. */
+    scanFile: string
+    /** The directory the scan is in: the layer and its index go beside it. */
+    scansDir: string
+    placement: SplatPlacement
+    /** What the layer record's `source` says beyond the job and the PLY: the trainer, say. */
+    source?: Record<string, unknown>
+  }
   /**
    * Stops the run when it fires: the job pump passes its job's signal, so a job
    * it has given up on does not leave its child running (F-27).
@@ -131,6 +157,11 @@ export function buildSogArgs(
     inputPly,
     outputSog,
   ]
+}
+
+/** CLI args for the PLY → KHR_gaussian_splatting GLB leg. The format follows the `.glb` name; no GPU involved. */
+export function buildGlbArgs(cliPath: string, inputPly: string, outputGlb: string): string[] {
+  return [cliPath, '-w', inputPly, outputGlb]
 }
 
 /** CLI args for the PLY → compressed PLY leg (no GPU involved). */
@@ -283,16 +314,22 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     }, 0, `${sogRun.stderr}\n${compressedRun.stderr}`.trim())
   }
 
+  // 7. Leg 3, when asked: the scan's splat layer.
+  const layer = opts.splatLayer ? await writeSplatLayer(opts, opts.splatLayer, nodeBin, params.cliPath) : null
+
   const sizes: SplatFinishSizes = {
     inputBytes,
     sogBytes: sogInfo.size,
     compressedBytes: compressedInfo.size,
+    ...(layer?.ok ? { splatGlbBytes: layer.bytes } : {}),
   }
   const manifest: SplatFinishManifest = {
     ...baseManifest,
     status: 'ok',
     sogPath: opts.outputSogPath.split('/').pop(),
     compressedPlyPath: opts.outputCompressedPlyPath.split('/').pop(),
+    ...(layer?.ok ? { splatGlbPath: layer.file, splatGlbPlacement: opts.splatLayer!.placement.state } : {}),
+    ...(layer && !layer.ok ? { splatGlbError: layer.error } : {}),
     sizes,
     timing: { elapsedMs: Date.now() - started },
   }
@@ -304,9 +341,89 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     sogPath: opts.outputSogPath,
     compressedPlyPath: opts.outputCompressedPlyPath,
     sizes,
-    log: `${sogRun.stderr}\n${compressedRun.stderr}`.trim(),
+    log: [sogRun.stderr, compressedRun.stderr, layer?.log ?? ''].join('\n').trim(),
     exitCode: 0,
   }
+}
+
+type SplatLayerOutcome = { ok: true; file: string; bytes: number; log: string } | { ok: false; error: string; log: string }
+
+/**
+ * The third leg: splat-transform writes its GLB into a temporary folder (never beside the scans, where a half-written
+ * `.glb` would be listed), splat_layer.ts makes it the layer, and the layer replaces the old one in one rename, in a turn
+ * of the layer file's writers (server/layers/scan_layers.ts changeLayerFile).
+ *
+ * A leg that fails takes away the splat-finish layer it would have replaced, which showed the splat this run has just
+ * replaced, and the file it wrote itself when its record could not be written. A splat sent from a device stays: it is a
+ * splat of its own, and a run that replaced nothing says nothing about it. So does a file the index has no record of.
+ */
+async function writeSplatLayer(
+  opts: SplatFinishRunOptions,
+  layer: NonNullable<SplatFinishRunOptions['splatLayer']>,
+  nodeBin: string,
+  cliPath: string,
+): Promise<SplatLayerOutcome> {
+  const file = layerFileName(layer.scanFile, 'gaussian-splat')
+  const target = `${layer.scansDir}/${file}`
+  let dir: string | null = null
+  let log = ''
+  try {
+    dir = await fs.mkdtemp(join(tmpdir(), 'splat-layer-'))
+    const rawPath = join(dir, 'splat.glb')
+    const args = buildGlbArgs(cliPath, opts.splatPlyPath, rawPath)
+    const run = opts._spawn
+      ? await opts._spawn(nodeBin, args, {})
+      : await defaultSpawn(nodeBin, args, {}, opts.signal)
+    log = run.stderr
+    if (run.code !== 0) {
+      throw new Error(run.timeoutReason
+        ? `splat-transform (glb) ${run.timeoutReason} and was stopped`
+        : `splat-transform (glb) exited ${run.code}`)
+    }
+    const raw = await readBytes(rawPath)
+    const { bytes, record } = await buildSplatLayerGlb(raw, {
+      scanFile: layer.scanFile,
+      file,
+      placement: layer.placement,
+      producer: await splatTransformProducer(cliPath),
+      createdAt: new Date().toISOString(),
+      source: { ply: basename(opts.splatPlyPath), ...layer.source },
+    })
+    await changeLayerFile(target, async () => {
+      await writeFileAtomically(target, bytes)
+      try {
+        await upsertScanLayer(layer.scansDir, layer.scanFile, record)
+      } catch (err) {
+        // This run's own file, which no record lists: it goes in the same turn, before another writer's can land.
+        await fs.rm(target, { force: true }).catch(() => {})
+        throw err
+      }
+    })
+    return { ok: true, file, bytes: bytes.byteLength, log }
+  } catch (e) {
+    await changeLayerFile(target, async () => {
+      if (await isSplatFinishLayer(layer.scansDir, layer.scanFile, file)) await fs.rm(target, { force: true })
+    }).catch(() => {})
+    const msg = e instanceof Error ? e.message : String(e)
+    return { ok: false, error: `the splat layer was not written: ${msg}`, log }
+  } finally {
+    if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** Whether the scan's index says its splat layer file is a splat-finish run's. */
+async function isSplatFinishLayer(scansDir: string, scanFile: string, file: string): Promise<boolean> {
+  const { layers } = await readScanLayers(scansDir, scanFile)
+  return layers.some((record) => record.type === 'gaussian-splat' && record.file === file && record.source.job === 'splat-finish')
+}
+
+/** `splat-transform <version>`, read from the package beside the CLI; the bare name when it cannot be read. */
+async function splatTransformProducer(cliPath: string): Promise<string> {
+  try {
+    const pkg = JSON.parse(await fs.readFile(join(dirname(cliPath), '..', 'package.json'), 'utf8')) as { name?: unknown; version?: unknown }
+    if (pkg.name === '@playcanvas/splat-transform' && typeof pkg.version === 'string') return `splat-transform ${pkg.version}`
+  } catch { /* a CLI outside its package */ }
+  return 'splat-transform'
 }
 
 async function statQuietly(path: string): Promise<Stats | null> {

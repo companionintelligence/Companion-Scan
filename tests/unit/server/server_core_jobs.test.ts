@@ -9,13 +9,14 @@
  *   F-30   /process-scan files its job in the scan's own Place world, with no newest-GLB fallback; `.lingbot.glb` is
  *          not a scan; a frames `limit` that is not a number is the default.
  *   FN-148 Whole-world jobs dedupe per world, and a dry-run purge never stands in for a real one.
+ *   G16    An export asked for its layers or GeoPose is not served by one that was not asked for them.
  */
 import { assert, assertEquals, assertFalse, assertMatch } from './assert.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
-import { dedupeKeyFor, jobNeedsScan, panopticLiftFollowsScan, WORLD_JOB_RULES } from '../../../server/world/job_request.ts'
+import { dedupeKeyFor, jobNeedsScan, panopticLiftFollowsScan, reuseWorldJob, WORLD_JOB_RULES } from '../../../server/world/job_request.ts'
 import { deleteSessionDirectories } from '../../../server/session_deletion.ts'
 import { configFromEnv as memoryConfig, pushScanToMemory } from '../../../server/memory_push.ts'
-import type { ScanManifest } from '../../../src/world/types.ts'
+import type { ScanManifest, WorldJob } from '../../../src/world/types.ts'
 import { defaultWorldTokens, type JobRecord, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -68,6 +69,58 @@ test('FN-148: whole-world jobs are one per world; a real purge and a dry run are
   assert(key('splat-train', 'scan-a') !== key('splat-train', 'scan-b'), 'a scan job is one per scan')
   assertEquals(key('optimize-scan', undefined, { filename: 'a.glb' }), 'target:a.glb')
   assertEquals(key('ingest'), undefined, 'a job with no target is never deduped')
+})
+
+test('G16: an export asked for its layers or GeoPose is the waiting export, asked for them too, or a new one after a running one', async () => {
+  // main.ts's createWorldJob, through which every job is queued (ADR 0003), asks it first.
+  const main = await read('server/main.ts')
+  const start = main.indexOf('function createWorldJob(')
+  const create = main.slice(start, main.indexOf('world.jobs.unshift(job)', start))
+  assert(create.includes('const existing = reuseWorldJob(world.jobs, { type, scanId, payload })\n  if (existing) return existing'), create)
+
+  const job = (jobId: string, status: WorldJob['status'], payload?: Record<string, unknown>, type: WorldJob['type'] = 'export-world'): WorldJob => ({
+    jobId, worldId: 'w-1', type, status, payload, capabilities: [], createdAt: '2026-12-06T10:00:00.000Z', updatedAt: '2026-12-06T10:00:00.000Z',
+  })
+  const layers = { includeLayers: true }
+
+  // ADR 0003 as it was: a request that asks nothing more is the job of its kind already there, waiting or running.
+  const plainWaiting = job('job-plain', 'queued')
+  assertEquals(reuseWorldJob([plainWaiting], { type: 'export-world' }), plainWaiting)
+  assertEquals(plainWaiting.payload, undefined, 'nothing asked, nothing added')
+  const running = job('job-running', 'processing')
+  assertEquals(reuseWorldJob([running], { type: 'export-world', scanId: 'scan-a' }), running)
+  assertEquals(reuseWorldJob([job('job-done', 'completed')], { type: 'export-world' }), undefined)
+
+  // A waiting plain export is asked for the layers, and the GeoPose after: its one run makes all three requests' file.
+  assertEquals(reuseWorldJob([plainWaiting], { type: 'export-world', payload: { ...layers, label: 'x' } }), plainWaiting)
+  assertEquals(plainWaiting.payload, { includeLayers: true }, 'the flag only: the request\'s other keys are its own')
+  assertEquals(reuseWorldJob([plainWaiting], { type: 'export-world', payload: { includeGeoPose: true } }), plainWaiting)
+  assertEquals(plainWaiting.payload, { includeLayers: true, includeGeoPose: true })
+  // Anything but true asks for nothing.
+  const other = job('job-other', 'queued', { source: 'editor' })
+  assertEquals(reuseWorldJob([other], { type: 'export-world', payload: { includeLayers: 'true' } }), other)
+  assertEquals(other.payload, { source: 'editor' })
+
+  // A running export without the layers cannot be asked for more: the request is a new job, queued after it, and the
+  // next such request is that one.
+  assertEquals(reuseWorldJob([running], { type: 'export-world', payload: layers }), undefined)
+  const after = job('job-after', 'queued', layers)
+  assertEquals(reuseWorldJob([after, running], { type: 'export-world', payload: layers }), after)
+  // A plain request is served by either; the one with the layers running serves a request for them.
+  assertEquals(reuseWorldJob([after, running], { type: 'export-world' }), after)
+  const runningWithLayers = job('job-running-layers', 'processing', layers)
+  assertEquals(reuseWorldJob([runningWithLayers], { type: 'export-world', payload: layers }), runningWithLayers)
+  // A running export with the layers but not the GeoPose, and one waiting without either: the waiting one is asked.
+  const waiting = job('job-waiting', 'queued')
+  assertEquals(reuseWorldJob([waiting, runningWithLayers], { type: 'export-world', payload: { includeGeoPose: true } }), waiting)
+  assertEquals(waiting.payload, { includeGeoPose: true })
+
+  // Only an export's flags count: another type's keys are not asked of a job.
+  const correspondence = job('job-things', 'queued', undefined, 'thing-correspondence')
+  assertEquals(reuseWorldJob([correspondence], { type: 'thing-correspondence', payload: layers }), correspondence)
+  assertEquals(correspondence.payload, undefined)
+  // Another kind of job is never this one.
+  assertEquals(reuseWorldJob([correspondence], { type: 'export-world' }), undefined)
 })
 
 test('F-27: a session removal stops at the deadline, before the next session', async () => {

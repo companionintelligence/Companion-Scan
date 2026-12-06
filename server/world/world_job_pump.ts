@@ -287,8 +287,9 @@ export function findDuplicateWorldJob(
   type: WorldJobType,
   target: string | undefined,
   /**
-   * How a job's target is read, for comparing with `target`. Defaults to `worldJobTarget`; main.ts passes
-   * `dedupeKeyFor` (server/world/job_request.ts), which also makes the whole-world types one per world (FN-148).
+   * How a job's target is read, for comparing with `target`. Defaults to `worldJobTarget`; `dedupeKeyFor` also makes the
+   * whole-world types one per world (FN-148). main.ts's createWorldJob uses `reuseWorldJob` instead, which compares by
+   * `dedupeKeyFor` and also tells an export asked for its layers from one that was not (both server/world/job_request.ts).
    */
   targetOf: (job: WorldJob) => string | undefined = worldJobTarget,
 ): WorldJob | undefined {

@@ -627,6 +627,8 @@ export async function runSplatAlign(opts: SplatAlignRunOptions): Promise<SplatAl
     ...base,
     status: 'ok',
     projectTransform,
+    // The calibration the fit mapped through, so a later reader goes back to the scan frame by the same one.
+    sessionToProject: [...sessionToProject],
     scale: fit.scale,
     residualM: fit.residualM,
     residualSource: 'camera-path',
@@ -764,6 +766,8 @@ async function runKnownDistanceTier(
     ...kdBase,
     status: 'ok',
     projectTransform,
+    // The derived calibration this run persists to the scan's sidecar: the one projectTransform was built from.
+    sessionToProject: [...frame.calibration.sessionToProject],
     scale: frame.scale,
     residualM: frame.residualM,
     residualSource: frame.residualSource,

@@ -497,7 +497,8 @@ export async function scanSessionFor(c: Context, cfg: PortalAuthConfig): Promise
 }
 
 /**
- * Middleware for the Scan's own API: a request without an allowlisted Companion session gets a 401.
+ * Middleware for the Scan's own API: a request without an allowlisted Companion session gets a 401, `code:
+ * 'needs-session'`, so an app can tell it from a 401 that asks for something else (a world's owner token).
  *
  * `admit` lets one kind of request through without a session, and is asked first. main.ts passes the 4D clip contract
  * (`isPersonClipFetch`): the off-box 4d-capture service has no Companion Account, and fetches a take's clips and pose
@@ -510,7 +511,7 @@ export function requireScanSession(cfg: PortalAuthConfig, admit?: (c: Context) =
       return
     }
     const claims = await scanSessionFor(c, cfg)
-    if (!claims) return c.json({ error: 'Sign in with your Companion Account to use this Scan.' }, 401)
+    if (!claims) return c.json({ error: 'Sign in with your Companion Account to use this Scan.', code: 'needs-session' }, 401)
     await next()
   }
 }

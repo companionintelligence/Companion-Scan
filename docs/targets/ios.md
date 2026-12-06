@@ -68,9 +68,11 @@ is [mobile/README.md](../../mobile/README.md).
   that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
   "Make a splat on this iPhone" on the start screen captures with ARKit and trains a 3D Gaussian
-  splat on the phone's GPU (iPhone 12 or later), with nothing uploaded. The editor shows it, and the
-  share sheet takes the PLY and SPZ out. The capture and trainer are Splatelier's, vendored.
-  Compiled; not run on a device.
+  splat on the phone's GPU (iPhone 12 or later), with nothing uploaded unless the person sends it.
+  The editor shows it, the share sheet takes the PLY and SPZ out, and, signed in to a server that
+  has sign-in on, **Send to server** sends the PLY to one of the server's scans as that scan's splat
+  layer (`tests/unit/node/splat_solve.test.ts`). A server with sign-in off is not offered it.
+  The capture and trainer are Splatelier's, vendored. Compiled; not run on a device.
 - **RealityKit: compiled, not run on a device.** Since 2026-11-23 the native view is RealityKit's
   `ARView` in camera mode `.ar`, and the plugin still configures and runs the session itself. Hit
   samples are ARKit raycasts: `hitTest` through the view, and the hit grid from the camera through
@@ -222,7 +224,9 @@ From [mobile/README.md](../../mobile/README.md#not-done):
 - `ScanAR` on a device: a development-signed build exists, and Checklist D has not run on it.
   A distribution build for TestFlight has not been made.
 - The splat solve has not run on a phone, and no build with its memory entitlement has been signed.
-  No server route stores a splat, so it stays on the phone unless the person shares it.
+  A finished splat stays on the phone unless the person shares it, or sends it to one of the server's scans as that scan's
+  splat layer (**Send to server**; `tests/unit/node/splat_solve.test.ts`). That send has not run on a phone either, and the
+  layer is unaligned: nothing registers a phone's splat to the scan it is sent to.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
 - Room, the RoomPlan prototype, has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to

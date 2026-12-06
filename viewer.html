@@ -2667,6 +2667,7 @@
         z-index: 50;
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         padding: 8px 10px;
         border: 1px solid var(--ci-line);
@@ -2674,7 +2675,7 @@
         background: rgba(4,22,32,0.88);
       }
       #solved-splat-bar[hidden] { display: none; }
-      #solved-splat-back, #solved-splat-share {
+      #solved-splat-back, #solved-splat-share, #solved-splat-send, #solved-splat-scan {
         flex-shrink: 0;
         display: inline-flex;
         align-items: center;
@@ -2690,7 +2691,9 @@
         text-decoration: none;
         cursor: pointer;
       }
-      #solved-splat-share[hidden] { display: none; }
+      #solved-splat-share[hidden], #solved-splat-send[hidden], #solved-splat-scan[hidden] { display: none; }
+      #solved-splat-scan { max-width: 40%; text-overflow: ellipsis; }
+      #solved-splat-send:disabled { opacity: 0.45; cursor: default; }
       #solved-splat-status {
         flex: 1;
         min-width: 0;
@@ -3162,6 +3165,8 @@
                       <button type="button" class="job-btn" id="btn-mac-splat-save-ply" style="flex:1;">Save .ply…</button>
                       <button type="button" class="job-btn" id="btn-mac-splat-discard">Discard</button>
                     </div>
+                    <!-- The splat as the scan's splat layer on the server (src/viewer/device-splat-send.ts). -->
+                    <button type="button" class="job-btn" id="btn-mac-splat-send" style="width:100%;margin-top:6px;" hidden>Send to server</button>
                   </div>
                 </div>
 
@@ -3543,6 +3548,9 @@
             <a id="solved-splat-back" href="/">Back to Scan</a>
             <div id="solved-splat-status" role="status" aria-live="polite"></div>
             <button type="button" id="solved-splat-share" hidden>Share…</button>
+            <!-- Sends the splat to a scan on the server, as that scan's splat layer (src/viewer/device-splat-send.ts). -->
+            <select id="solved-splat-scan" aria-label="Scan to send the splat to" hidden></select>
+            <button type="button" id="solved-splat-send" hidden>Send to server</button>
           </div>
         </div>
       </div>

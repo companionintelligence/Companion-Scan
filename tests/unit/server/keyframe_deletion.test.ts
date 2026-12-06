@@ -191,6 +191,24 @@ test('collectScanSessionLinks reads every GLB scan and every upload scan, and no
   })
 })
 
+test('a scan stored under a layer-like name is still a scan to session deletion; a layer beside its scan is not', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { glbFilename: '100_old.splat.glb' })
+    await makeSession(sessions, S2, { glbFilename: '200_room.glb' })
+    // An upload called room.splat.glb, stored under that name before uploads were renamed: no 100_old.glb beside it.
+    await makeScan(scans, '100_old.splat.glb', { sessionId: S1 })
+    // A scan and its two layers (src/shared/scan-layers.ts).
+    await makeScan(scans, '200_room.glb', { sessionId: S2 })
+    await fs.writeFile(`${scans}/200_room.splat.glb`, new Uint8Array(8))
+    await fs.writeFile(`${scans}/200_room.lidar.glb`, new Uint8Array(8))
+    const links = await collectScanSessionLinks(scans, await loadSessionIndex(sessions))
+    assertEquals([...links.keys()].sort(), ['100_old.splat.glb', '200_room.glb'])
+    assertEquals(links.get('100_old.splat.glb'), [S1])
+    assertEquals(await scansMadeFromSession(scans, sessions, S1), { filenames: ['100_old.splat.glb'], arriving: false })
+    assertEquals(await scansMadeFromSession(scans, sessions, S2), { filenames: ['200_room.glb'], arriving: false })
+  })
+})
+
 test('a session another scan still names is kept, with the scans that hold it', () => {
   const links = new Map<string, string[]>([
     ['a.glb', [S1, S2]],

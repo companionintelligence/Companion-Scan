@@ -29,6 +29,7 @@
 import * as fs from 'node:fs/promises'
 import { isNotFound, isAlreadyExists } from '../fs_util.ts'
 import { ROOM_PLAN_SUFFIX } from '../room_plan.ts'
+import { DERIVED_SCAN_GLB_RE } from '../../src/shared/scan-layers.ts'
 import type { FileHandle } from 'node:fs/promises'
 
 export const PART_SUFFIX = '.part'
@@ -80,11 +81,17 @@ export async function writeAll(handle: ByteSink, bytes: Uint8Array): Promise<voi
   while (offset < bytes.byteLength) offset += (await handle.write(bytes.subarray(offset))).bytesWritten
 }
 
-/** Stores the scan and returns the file name it was given: `<ts>_<name>.glb`, or with a suffix when that name was taken. */
+/**
+ * Stores the scan and returns the file name it was given: `<ts>_<name>.glb`, or with a suffix when that name was taken.
+ * A name that ends like a file made from a scan (`room.splat.glb`, `room.opt.glb`: src/shared/scan-layers.ts) has its
+ * last dot made a dash, `<ts>_room-splat.glb`: under its own name `<ts>_room.opt.glb` would be stored and never listed,
+ * and `<ts>_room.splat.glb` would be a scan only while no `<ts>_room.glb` sat beside it (isDerivedScanFile).
+ */
 export async function storeUploadedScan(request: StoreRequest): Promise<string> {
   const { dir, ts, bytes, sidecar, observe } = request
   const room = request.room ?? null
-  const stem = request.safeName.replace(/\.glb$/, '')
+  const named = request.safeName.replace(/\.glb$/, '')
+  const stem = DERIVED_SCAN_GLB_RE.test(`${named}.glb`) ? named.replace(/\.(?=[^.]*$)/, '-') : named
 
   // The name is claimed by the filesystem and not by a check followed by a write, which two uploads can both win.
   let filename: string | null = null

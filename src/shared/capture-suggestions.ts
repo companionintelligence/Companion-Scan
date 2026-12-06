@@ -49,7 +49,10 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'align-scan': placeholder(),
   'merge-points': placeholder(),
   'semantic-pass': placeholder(),
-  'depth-reconstruct': placeholder(),
+  // Fuses the session's depth maps into the scan's lidar layer (server/layers/lidar_layer.ts). Not proposed: a finalize
+  // whose session has depth it can place queues it, and what a skipped run lacks is depth in the capture, which running
+  // it again does not add.
+  'depth-reconstruct': local(['keyframes'], false),
   'thing-correspondence': local(),
   'lingbot-map-reconstruct': local(['keyframes']),
   'colmap-poses': local(['keyframes']),

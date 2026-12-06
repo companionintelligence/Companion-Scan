@@ -784,6 +784,13 @@ export interface SplatAlignManifest extends PipelineManifestBase {
    * here and asserted in tests rather than left to the reader.
    */
   projectTransform?: number[]
+  /**
+   * The scan calibration's `sessionToProject` (column-major, as `ScanCalibration` stores it) that the fit mapped
+   * through, on an `ok` run. With it the splat layer goes from the Place back to the scan frame by the same calibration
+   * the fit used, not whatever the scan's sidecar holds later (server/layers/splat_layer.ts). Absent on a run from
+   * before it was recorded.
+   */
+  sessionToProject?: number[]
   /** Uniform scale factor: multiply an SfM-space length by this to get metres. */
   scale?: number
   /** RMS fit residual in metres. Large = the correspondence disagreed; do not trust the fit. */
@@ -881,6 +888,8 @@ export interface SplatFinishSizes {
   inputBytes: number
   sogBytes?: number | null
   compressedBytes?: number | null
+  /** The splat layer, `<base>.splat.glb`, when it was written. */
+  splatGlbBytes?: number | null
 }
 
 /** splat_finish.ts's manifest — the @playcanvas/splat-transform driver. */
@@ -894,12 +903,59 @@ export interface SplatFinishManifest extends PipelineManifestBase {
   sizes?: SplatFinishSizes
   /** Number of gaussians in the input PLY. */
   gaussianCount?: number
+  /**
+   * Basename of the splat layer (`<base>.splat.glb`, KHR_gaussian_splatting in the scan frame), when it was written.
+   * The layer is a third output: the .sog and .compressed.ply are the editor's, so a layer that could not be made
+   * leaves `status: 'ok'` and says why in `splatGlbError`.
+   */
+  splatGlbPath?: string
+  splatGlbError?: string
+  /** How the layer's node places the splat in the scan frame (server/layers/splat_layer.ts). */
+  splatGlbPlacement?: 'capture' | 'aligned' | 'unaligned'
   params: {
     nodeBin: string
     cliPath: string
     gpu: string
     iterations: number
   }
+}
+
+/**
+ * The depth-reconstruct job's manifest: the session's measured depth maps fused into the scan's lidar layer,
+ * `<base>.lidar.glb` (server/layers/lidar_layer.ts).
+ */
+export interface DepthReconstructManifest extends PipelineManifestBase {
+  tool: 'depth-fusion'
+  params: {
+    /** Edge of the cells the samples are merged in, metres. */
+    voxelM: number
+    /** Samples nearer or farther than these are left out, metres. */
+    minRangeM: number
+    maxRangeM: number
+  }
+  /** Basename of the layer file, when status is 'ok'. */
+  layerPath?: string
+  /** Points in the layer. */
+  pointCount?: number
+  /** Points that took a colour from a keyframe image; the rest are mid grey. */
+  colouredPoints?: number
+  /** True when the layer stopped taking new cells at its cap; the cells it has are whole. */
+  truncated?: boolean
+  keyframes?: {
+    /** Lines of keyframes.jsonl that name a depth file. */
+    withDepth: number
+    /** Of those, the ones whose samples are in the layer. */
+    used: number
+    /** Why the rest are not, by reason. */
+    skipped: Record<string, number>
+  }
+  /** The `source` of each depth map used: 'arkit', 'arcore', 'meta-environment-depth'. */
+  depthSources?: string[]
+  /**
+   * What `_CONFIDENCE` is. No depth format here carries a per-sample confidence, so it is how many keyframes saw the
+   * cell, as a fraction of `fullConfidenceViews` (server/layers/lidar_layer.ts).
+   */
+  confidence?: { source: 'multi-view-support'; fullConfidenceViews: number }
 }
 
 /**
