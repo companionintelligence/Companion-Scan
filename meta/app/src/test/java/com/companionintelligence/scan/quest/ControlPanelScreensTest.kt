@@ -77,6 +77,18 @@ class ControlPanelScreensTest {
         shows("06c-settings-stylus", PanelFixtures.stylus(Stylus.LEFT_HAND), ControlPanel.STYLUS_ROW, ControlPanel.Page.SETTINGS) {
             scrollTo(it, ControlPanel.STYLUS_TITLE)
         }
+        shows(
+            "06d-settings-mx-ink-found",
+            PanelFixtures.mxInkFound(Stylus.OFF, Hand.RIGHT),
+            "MX Ink found in your right hand.",
+            ControlPanel.Page.SETTINGS,
+        ) { scrollTo(it, ControlPanel.STYLUS_TITLE) }
+        shows(
+            "06e-settings-mx-ink-found-left",
+            PanelFixtures.mxInkFound(Stylus.OFF, Hand.LEFT),
+            "MX Ink found in your left hand. Turn Stylus on to move the panel to your right hand.",
+            ControlPanel.Page.SETTINGS,
+        ) { scrollTo(it, ControlPanel.STYLUS_TITLE) }
         shows("07-sign-in-code", PanelFixtures.signInCode(), "WDJB-MJHT", ControlPanel.Page.ACCOUNT)
         shows("07a-sign-in-expired", PanelFixtures.signInExpired(), "The code expired", ControlPanel.Page.ACCOUNT)
         shows("07b-sign-in-denied", PanelFixtures.signInDenied(), "Sign-in declined", ControlPanel.Page.ACCOUNT)
@@ -400,6 +412,74 @@ class ControlPanelScreensTest {
 
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         assertTrue(notice().text.toString(), notice().text.endsWith(ControlPanel.HELP))
+    }
+
+    @Test
+    fun theHelpLineFollowsTheHandTheMxInkLayerFindsTheStylusInWhenOnlyThatHandChanges() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() }.text.toString()
+        fun follows(hand: String) = "The panel follows your $hand hand, or waits in front of you."
+        // Set for the right hand, with the stylus found in the left: the panel goes over the right hand.
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.RIGHT_HAND, Hand.LEFT)))
+        lay(root)
+        assertTrue(notice(), notice().endsWith(follows("right")))
+        // The same setting with the stylus in the right hand: only the held hand changed, and the line with it.
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.RIGHT_HAND, Hand.RIGHT)))
+        assertTrue(notice(), notice().endsWith(follows("left")))
+        // Docked, or in neither hand: the hands the panel has without a stylus, and the help that says so.
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(stylus = Stylus.RIGHT_HAND, mxInk = MxInkFinding(active = true, left = false, right = false))))
+        assertTrue(notice(), notice().endsWith(ControlPanel.HELP))
+        // Without the layer, the setting decides as before.
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.RIGHT_HAND)))
+        assertTrue(notice(), notice().endsWith(follows("left")))
+    }
+
+    @Test
+    fun theMxInkLineUnderTheStylusRowShowsOnlyWhileTheLayerFindsTheStylusInAHand() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        panel.show(ControlPanel.Page.SETTINGS)
+        fun texts() = shown<android.widget.TextView>(root).map { it.text.toString() }
+        fun found() = texts().filter { "MX Ink found" in it }
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        lay(root)
+        assertEquals("no layer, no line", emptyList<String>(), found())
+
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.OFF, Hand.RIGHT)))
+        lay(root)
+        assertEquals("with the setting Off, a stylus in the right hand already presses", listOf("MX Ink found in your right hand."), found())
+        // It sits under the Stylus row's buttons, before the next section.
+        val texts = texts()
+        val at = texts.indexOf(found().single())
+        assertTrue(texts.toString(), texts.indexOf(ControlPanel.STYLUS_ROW) < at && at < texts.indexOf("Splat"))
+        fun line() = shown<android.widget.TextView>(root).single { "MX Ink found" in it.text.toString() }.layout
+        assertEquals("whole", 0, line().getEllipsisCount(line().lineCount - 1))
+
+        // In the left hand with the setting Off, the stylus is in the hand the panel follows: the longest line, whole, in
+        // two lines at most.
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.OFF, Hand.LEFT)))
+        lay(root)
+        val left = "MX Ink found in your left hand. Turn Stylus on to move the panel to your right hand."
+        assertEquals(listOf(left), found())
+        assertEquals("whole", 0, line().getEllipsisCount(line().lineCount - 1))
+        assertEquals("whole", left.length, line().getLineEnd(line().lineCount - 1))
+        assertTrue("${line().lineCount} lines", line().lineCount <= 2)
+
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.LEFT_HAND, Hand.LEFT)))
+        assertEquals(listOf("MX Ink found in your left hand"), found())
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.RIGHT_HAND, Hand.LEFT)))
+        assertEquals("the layer's hand, whatever the setting", listOf("MX Ink found in your left hand"), found())
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(stylus = Stylus.RIGHT_HAND, mxInk = MxInkFinding(active = true, left = false, right = false))))
+        assertEquals("docked or in neither hand", emptyList<String>(), found())
+        panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.RIGHT_HAND, Hand.RIGHT)))
+        assertEquals(listOf("MX Ink found in your right hand"), found())
+        panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.RIGHT_HAND)))
+        assertEquals("the layer not loaded", emptyList<String>(), found())
+        // The rest of the row stays as it is with the layer and without it.
+        assertTrue(ControlPanel.STYLUS_ROW in texts())
     }
 
     @Test

@@ -45,7 +45,9 @@
  *     app's does, each with the licence QUEST_LICENCES gives it. The Meta Spatial SDK gets the
  *     copyright notice its agreement asks for and the agreement's text, and its notices.html goes
  *     beside the notices: both files are read from the SDK's AARs, in the Gradle cache that the
- *     app's build filled (questNotices).
+ *     app's build filled (questNotices). The one component no lockfile pins, the OpenXR headers its
+ *     MX Ink layer is compiled against, is listed as vendored code with the LICENSE kept beside the
+ *     headers (QUEST_OPENXR_HEADERS).
  *
  * Every component gets its licence text: the files it ships, or, for one that ships none, its
  * project's text kept in scripts/native/licence-texts/ (SUPPLIED_TEXTS). A proprietary SDK whose
@@ -659,6 +661,24 @@ export const QUEST_LICENCES = [
   { match: /^org\.jetbrains:annotations$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/java-annotations' },
 ]
 
+/** The OpenXR headers the Quest app's MX Ink layer is compiled against, with their LICENSE and a README naming each file. */
+export const QUEST_OPENXR_HEADERS_DIR = join(ROOT, 'meta', 'app', 'src', 'main', 'cpp', 'third_party', 'openxr')
+
+/**
+ * How the Quest app's notices list those headers: as code no package manager lists, in the group the web shells'
+ * vendored code takes (addVendored). questNotices gives them the LICENSE beside them, the Apache License 2.0; the
+ * headers themselves say SPDX Apache-2.0 OR MIT. The README there names the tag and each file's blob SHA.
+ */
+export const QUEST_OPENXR_HEADERS = {
+  group: 'vendored',
+  name: 'OpenXR headers (Khronos OpenXR-SDK), in meta/app/src/main/cpp/third_party/openxr',
+  version: '1.1.65',
+  licence: 'Apache-2.0 OR MIT',
+  source: 'https://github.com/KhronosGroup/OpenXR-SDK/tree/release-1.1.65',
+  note: 'Files: include/openxr/openxr.h, openxr_platform.h, openxr_platform_defines.h and openxr_loader_negotiation.h, '
+    + 'unmodified, compiled into the MX Ink layer (libci_mxink_layer.so). Its text is the LICENSE beside them.',
+}
+
 /**
  * The licence texts a QUEST_LICENCES entry puts in the notices: androidLicenceTexts' for every entry but the Meta
  * Spatial SDK's, which gets META_SPATIAL_SDK_NOTICE and then `metaSdk.licence`, the agreement its AARs carry.
@@ -772,8 +792,8 @@ export function questVersion(gradle = readFileSync(join(ROOT, 'meta', 'app', 'bu
 
 /**
  * Builds the Quest app's notices (meta/): every library its release build pins, sorted by name, with the licence
- * QUEST_LICENCES gives it, the Meta Spatial SDK's with its notice and agreement. A BOM is left out, as addAndroid
- * leaves it out. Returns the notices, and the SDK's notices.html, which goes beside them (writeQuestNotices).
+ * QUEST_LICENCES gives it, the Meta Spatial SDK's with its notice and agreement, then the vendored OpenXR headers
+ * (QUEST_OPENXR_HEADERS). A BOM is left out, as addAndroid leaves it out. Returns the notices, and the SDK's notices.html, which goes beside them (writeQuestNotices).
  * @param {object} [options]
  * @param {string} [options.lockfile] the lockfile's text: meta/app/gradle.lockfile's, unless the tests give another
  * @param {(libraries: Array<{ group: string, artifact: string, version: string }>) => { licence: string, noticesHtml: Buffer }} [options.readMetaSdk]
@@ -813,6 +833,11 @@ export function questNotices({ lockfile, readMetaSdk = metaSpatialSdkFiles } = {
       note: of(entry.note, library),
     }, questLicenceTexts(entry, metaSdk))
   }
+  const openxrLicence = join(QUEST_OPENXR_HEADERS_DIR, 'LICENSE')
+  if (!existsSync(openxrLicence)) {
+    throw new Error('meta/app/src/main/cpp/third_party/openxr/LICENSE is missing, and the OpenXR headers cannot be listed without it')
+  }
+  notices.add(QUEST_OPENXR_HEADERS, [readFileSync(openxrLicence, 'utf8').replace(/\r\n/g, '\n').trim()])
   const json = notices.toJSON()
   const bare = componentsWithoutText(json)
   if (bare.length) {

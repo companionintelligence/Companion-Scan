@@ -71,6 +71,10 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 - `dataset/`: the local recording.
 - `splat/`: the splat viewer.
 - `vision/`: the ONNX Runtime hook.
+- `meta/app/src/main/cpp/`: the MX Ink stylus's OpenXR API layer, `libci_mxink_layer.so` (`mxink/`, built by
+  `CMakeLists.txt`), and the OpenXR headers it is compiled against (`third_party/openxr/`). The OpenXR loader finds it
+  by its manifest, `meta/app/src/main/assets/openxr/1/api_layers/implicit.d/ci_mxink_layer.json`, and `MxInk.kt` reads
+  what it finds. Not run on a headset.
 - `meta/app/src/main/AndroidManifest.xml`: permissions and features.
 - Eight pure-Kotlin files are compiled into the Android XR probe as well, from here:
   - `pose/` (all five);
@@ -82,7 +86,10 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 
 ## Build
 
-JDK 21 and the Android SDK (platform 36) are needed. No NDK is needed.
+JDK 21, the Android SDK (platform 36), NDK 27.3.13750724 and CMake 3.22.1 are needed: the build compiles the MX Ink
+stylus's OpenXR API layer from `meta/app/src/main/cpp/` (`externalNativeBuild` in `meta/app/build.gradle.kts`). The
+SDK Manager installs both (`sdkmanager "ndk;27.3.13750724" "cmake;3.22.1"`). The layer's decisions also have host
+tests, which need only clang++: `sh meta/app/src/test/cpp/run_host_tests.sh`.
 
 ```bash
 cd meta
@@ -139,7 +146,9 @@ It writes three files to `meta/build/third-party-notices/` (or the folder `--out
     text; a library the table does not name stops it. A BOM is left out, as in the Android app's
     notices: it only aligns versions, and puts nothing in the APK;
   - for the Meta Spatial SDK, the copyright notice section 1.3 of its agreement asks for, then the
-    agreement as the SDK's AARs carry it (`LICENSE`).
+    agreement as the SDK's AARs carry it (`LICENSE`);
+  - the OpenXR headers the MX Ink layer is compiled against (`QUEST_OPENXR_HEADERS`), vendored in
+    `meta/app/src/main/cpp/third_party/openxr/`, with the `LICENSE` kept beside them.
 - `META-SPATIAL-SDK-NOTICES.html`: the `notices.html` the SDK's AARs carry, unchanged, which lists the
   third-party code in its native libraries.
 - `third-party-notices.json`: the same notices, for `--merge`.

@@ -1,0 +1,13 @@
+/*
+ * What libci_mxink_layer.so exports: the OpenXR loader's negotiation entry point, and the two JNI functions MxInkLayer
+ * (MxInk.kt) calls. Everything else stays local, the static libc++ included. MxInkFilesTest checks this list against
+ * the native methods MxInkLayer declares.
+ */
+{
+  global:
+    xrNegotiateLoaderApiLayerInterface;
+    Java_com_companionintelligence_scan_quest_MxInkLayer_nativeRead;
+    Java_com_companionintelligence_scan_quest_MxInkLayer_nativeState;
+  local:
+    *;
+};

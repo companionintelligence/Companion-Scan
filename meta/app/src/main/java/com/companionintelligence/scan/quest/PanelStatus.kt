@@ -55,6 +55,8 @@ internal data class PanelInputs(
     val startWaiting: Boolean = false,
     /** Settings' Stylus row: the main page's help line says how a stylus presses, and which hand the panel follows. */
     val stylus: Stylus = Stylus.OFF,
+    /** What the MX Ink layer says of the stylus (MxInkFinding.of): where it is held, ahead of [stylus]'s hand. */
+    val mxInk: MxInkFinding = MxInkFinding.NONE,
 )
 
 /**
@@ -120,6 +122,8 @@ internal object PanelStatus {
             canWithdraw = !withdrawing && canWithdraw(u),
             withdrawing = withdrawing,
             stylus = i.stylus,
+            stylusHand = i.stylus.heldHand(i.mxInk),
+            mxInkFound = i.mxInk.found(i.stylus.hand),
         )
     }
 

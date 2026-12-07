@@ -8,6 +8,8 @@ plugins {
 android {
     namespace = "com.companionintelligence.scan.quest"
     compileSdk = 36
+    // The MX Ink OpenXR layer (src/main/cpp) is built with this NDK and the CMake version below.
+    ndkVersion = "27.3.13750724"
 
     defaultConfig {
         applicationId = "com.companionintelligence.scan.quest"
@@ -20,6 +22,21 @@ android {
         // x86_64 libraries to the APK as well. Filtering needs no NDK.
         ndk {
             abiFilters += "arm64-v8a"
+        }
+
+        // The layer links libc++ statically and keeps it hidden (src/main/cpp/mxink/exports.map), and its loadable
+        // segments are aligned for 16 KB pages, which scripts/native/check-page-size.mjs checks.
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 

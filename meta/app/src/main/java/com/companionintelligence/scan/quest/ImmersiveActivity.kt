@@ -172,6 +172,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     /** Settings' Stylus row as it is now (AppSettings.stylus): which hand the panel follows, and which presses it. */
     private var stylus = Stylus.OFF
 
+    /** The MX Ink layer as the app reads it (MxInk.kt), once a frame ([readMxInk]): it can find the stylus's hand. */
+    private val mxInk: MxInkSource = MxInkLayer
+    /** The layer's state at the last frame; null before the first, so the first is logged. */
+    private var mxInkState: MxInkState? = null
+    private var mxInkReading: MxInkReading? = null
+    private var mxInkFinding = MxInkFinding.NONE
+
+    /** The hands the panel had at the last frame, so it is placed afresh over a new one; null before the first. */
+    private var panelHands: PanelHands? = null
+
     /** The app's changes to the hands' direct touch, so each can be given back (DirectTouchKeeper). */
     private val directTouch = DirectTouchKeeper()
     private var lastStylusLogMs = 0L
@@ -289,6 +299,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         super.onSceneTick()
         samplePose()
         ticks++
+        readMxInk()
         updatePanel()
         val now = SystemClock.uptimeMillis()
         if (now - lastUiMs >= UI_PERIOD_MS) {
@@ -643,22 +654,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
-     * Kept, and applied from the next frame: the panel's hand, the hand that presses it and direct touch (updatePanel),
-     * the controller models ([showControllerModels]) and the main page's help line (snapshot).
+     * Kept, and applied from the next frame: the panel's hand, the hand that presses it and direct touch (updatePanel,
+     * which places the panel afresh when its hand changes), the controller models ([showControllerModels]) and the main
+     * page's help line (snapshot).
      */
     override fun onStylusChanged(stylus: Stylus) {
         if (stylus == this.stylus) return
-        val moves = PanelHands.of(stylus) != PanelHands.of(this.stylus)
         settings.stylus = stylus
         this.stylus = stylus
-        // Placed afresh over its new hand: left to follow, the panel would hold still where it is, since the hand that now
-        // presses it is the one it was over, until the new hand moved away by HandPanelFollower.BREAK_HOLD_M.
-        if (moves) panelFollower.reset()
         leftButtonsSeen = 0
         rightButtonsSeen = 0
         lastStylusLogMs = 0L
         showControllerModels()
-        Log.i(TAG, "[stylus] set to ${stylus.stored}: the panel follows the ${PanelHands.of(stylus).panel.word} hand")
+        val held = stylus.heldHand(mxInkFinding)
+        Log.i(TAG, "[stylus] set to ${stylus.stored}: the stylus is held in ${held?.let { "the ${it.word} hand" } ?: "neither hand"}")
     }
 
     /**
@@ -741,8 +750,25 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
+     * Once a frame, before the panel moves: the MX Ink layer's state and snapshot, and so where it finds the stylus
+     * (MxInkFinding), which Stylus.heldHand weighs against the setting. Changes are logged once, never each frame.
+     */
+    private fun readMxInk() {
+        val state = mxInk.state
+        val reading = mxInk.read()
+        val finding = MxInkFinding.of(state, reading)
+        if (state != mxInkState) Log.i(TAG, "[stylus] MX Ink layer: ${state.word}")
+        if (finding != mxInkFinding) {
+            Log.i(TAG, "[stylus] MX Ink layer finds the stylus out of its dock: left=${finding.left} right=${finding.right}")
+        }
+        mxInkState = state
+        mxInkReading = reading
+        mxInkFinding = finding
+    }
+
+    /**
      * Once per frame: the panel hovers over its hand (or that hand's controller), the left one, or the right one while a
-     * stylus is set for the left (PanelHands), or waits in front of the eyes while that hand is not tracked
+     * stylus is in the left (Stylus.heldHand, PanelHands), or waits in front of the eyes while that hand is not tracked
      * (HandPanelFollower). The hands are the local player's AvatarBody, read the way Meta's Spatial Scanner sample reads
      * them for its wrist-attached panels (WristAttachedSystem). Direct touch is kept here too (DirectTouchKeeper): off
      * for the panel's hand, on for the stylus.
@@ -758,12 +784,22 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val body = Query.where { has(AvatarBody.id) }.eval()
             .firstOrNull { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
             ?.getComponent<AvatarBody>()
-        val hands = PanelHands.of(stylus)
+        val held = stylus.heldHand(mxInkFinding)
+        val hands = PanelHands.holding(held)
+        if (hands != panelHands) {
+            // Placed afresh over its new hand: left to follow, the panel would hold still where it is, since the hand that
+            // now presses it is the one it was over, until the new hand moved away by HandPanelFollower.BREAK_HOLD_M.
+            if (panelHands != null) {
+                panelFollower.reset()
+                Log.i(TAG, "[stylus] the panel follows the ${hands.panel.word} hand now")
+            }
+            panelHands = hands
+        }
         val leftHand = body?.leftHand
         val rightHand = body?.rightHand
         val leftController = leftHand?.tryGetComponent<Controller>()
         val rightController = rightHand?.tryGetComponent<Controller>()
-        val changes = directTouch.update(hands, stylus.hand) { hand ->
+        val changes = directTouch.update(hands, held) { hand ->
             val e = hand.of(leftHand, rightHand)
             val c = hand.of(leftController, rightController)
             if (e != null && c != null) ControllerTouch(e, c) else null
@@ -772,7 +808,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val left = leftHand?.let { trackedPosition(it, leftController) }
         val right = rightHand?.let { trackedPosition(it, rightController) }
         logPanelPosition(now, head, hands.panel, left, right)
-        stylus.hand?.let { logStylus(now, it, leftHand, rightHand, leftController, rightController) }
+        // While a stylus is set, or the layer finds one: the hand it is in, else the one the setting names.
+        (held ?: mxInkFinding.found(stylus.hand) ?: stylus.hand)?.let {
+            logStylus(now, it, held, leftHand, rightHand, leftController, rightController)
+        }
         val next = panelFollower.update(
             now, dt, head,
             panelHand = hands.panel.of(left, right),
@@ -831,16 +870,19 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
-     * Once a second while a stylus is set for [hand], a line for reading the MX Ink off a headset log: the setting; for
-     * each hand, what Spatial SDK reports (its Controller's type, whether it is active, its buttons as bits, those changed
-     * this frame, every bit down since the last line as `seen`, so a press shorter than a second still shows, and whether
-     * direct touch and the ray are on); and the stylus's pose against the panel: its distance from the panel's centre and
-     * how far in front of the panel's face it is, towards the eyes (`inFront`, negative behind it). States and positions
-     * in the room only.
+     * Once a second while a stylus is set or the MX Ink layer finds one, for [hand], a line for reading the MX Ink off a
+     * headset log: the setting and the hand that holds the stylus now ([held]); for each hand, what Spatial SDK reports
+     * (its Controller's type, whether it is active, its buttons as bits, those changed this frame, every bit down since the
+     * last line as `seen`, so a press shorter than a second still shows, and whether direct touch and the ray are on); the
+     * MX Ink layer's state and what it read in each hand (mxInkLog: the real profile and whether Spatial SDK is told Touch,
+     * the forces, the buttons, docked, and the tip in the aim and grip spaces); and the stylus's pose against the panel:
+     * its distance from the panel's centre and how far in front of the panel's face it is, towards the eyes (`inFront`,
+     * negative behind it). States and positions only.
      */
     private fun logStylus(
         now: Long,
         hand: Hand,
+        held: Hand?,
         leftHand: Entity?,
         rightHand: Entity?,
         leftController: Controller?,
@@ -855,9 +897,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 Locale.US, c.type, c.isActive, c.buttonState, c.changedButtons, seen, c.directTouchEnabled, c.laserEnabled,
             )
         }
-        val line = StringBuilder("[stylus] setting=${stylus.stored}")
+        val line = StringBuilder("[stylus] setting=${stylus.stored} held=${held?.word ?: "none"}")
         line.append(" left=").append(state(leftController, leftButtonsSeen))
         line.append(" right=").append(state(rightController, rightButtonsSeen))
+        line.append(mxInkLog(mxInkState ?: MxInkState.NOT_LOADED, mxInkReading))
         leftButtonsSeen = 0
         rightButtonsSeen = 0
         val holder = hand.of(leftHand, rightHand)
@@ -956,6 +999,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 signInKeeping = keepingHeld.get(),
                 startWaiting = startWait.waiting,
                 stylus = stylus,
+                mxInk = mxInkFinding,
             ),
         )
     }
