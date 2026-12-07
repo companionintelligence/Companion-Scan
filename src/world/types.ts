@@ -235,6 +235,14 @@ export interface Project {
    */
   georefVersion?: number
   /**
+   * The georeferences this Place held before the current one, oldest first: one entry each time a write replaced or cleared
+   * the record (see {@link GeoreferenceHistoryEntry}). Only the server writes it, in the same step as the write
+   * (`applyGeoreferenceWrite` and `applyGeoreferenceClear`, server/world/georef_write.ts), and keeps the last 20. A whole-record
+   * PUT carries the stored value over and ignores the body's, as it does for `georeference`. Absent on a Place whose record
+   * was never replaced since the field existed: absence is not proof that it never was.
+   */
+  georeferenceHistory?: GeoreferenceHistoryEntry[]
+  /**
    * The Place's visual maps (ADR 0018 decision 3): every {@link VpsMapRevision} it holds, oldest first. Only the server
    * writes it, through the writers in server/vps/vps_map_write.ts: the map jobs, the owner's routes
    * (`/projects/:id/vps-maps`), the frame write, which marks the revisions of a replaced frame `stale` in the same step, and
@@ -599,6 +607,17 @@ export type FrameReplaceReason = 'override' | 'upgrade' | 'merge'
  * being replaced (WP-08), and never edit it after. The scans made against it are found by `frameId` in their
  * `ScanManifest.calibrationFrameId`.
  */
+/** A georeference a Place held before: the record as it was stored, the version it was stored at, and what ended it. */
+export interface GeoreferenceHistoryEntry {
+  georeference: ProjectGeoreference
+  /** The `georefVersion` the record was stored at. */
+  georefVersion: number
+  /** When the server replaced or cleared it, an ISO time. */
+  supersededAt: string
+  /** `'replaced'`: another record was saved over it. `'cleared'`: `DELETE /projects/:id/georeference` removed it. */
+  reason: 'replaced' | 'cleared'
+}
+
 export interface FrameHistoryEntry {
   /** The replaced frame's `frameId`. Null when it was written before frame ids existed: an unknown generation. */
   frameId: string | null
@@ -962,17 +981,24 @@ export interface Quat {
  * A GPS fix with the compass bearing the phone had when it was taken. It is NOT an OGC GeoPose (OGC 21-056r11,
  * https://www.ogc.org/standards/geopose/), whatever the name suggests: a GeoPose is a position and the
  * orientation of an object, and nothing here is the orientation of a frame. `bearing` is the phone's compass
- * heading, in degrees clockwise from MAGNETIC north (see src/geo/compass-heading.ts), not the bearing of any
- * scan or Place frame. `altitudeM` has no datum the code can name (w3c/geolocation issue 210 records Safari
- * returning height above mean sea level and Chrome on Android the ellipsoid value; OGC's `h` is ellipsoidal),
- * and every number may be null here where OGC requires one. `lng` is `lon` there. An export in the OGC
- * encoding is an explicit conversion, not this type under another name.
+ * heading, in degrees clockwise from the north `bearingReference` names: MAGNETIC unless it says 'true' (see
+ * src/geo/compass-heading.ts), not the bearing of any scan or Place frame. `altitudeM` has no datum the code
+ * can name (w3c/geolocation issue 210 records Safari returning height above mean sea level and Chrome on
+ * Android the ellipsoid value; OGC's `h` is ellipsoidal), and every number may be null here where OGC requires
+ * one. `lng` is `lon` there. An export in the OGC encoding is an explicit conversion, not this type under
+ * another name.
  */
 export interface GeoPose {
   lat: number | null
   lng: number | null
   altitudeM: number | null
   bearing: number | null
+  /**
+   * The north `bearing` counts from, as the capture's sidecar says (`geoBearingReference`): 'true' for a heading the
+   * phone gave from true north (the iOS shell's Core Location heading), 'magnetic' for any other compass. Null with no
+   * bearing. Absent on a pose read before the field existed, whose bearing is magnetic: anything but 'true' is.
+   */
+  bearingReference?: 'magnetic' | 'true' | null
   accuracyM: number | null
   fixedAt?: string | null
   address?: string | null
@@ -1331,7 +1357,50 @@ export interface EditPatch {
   revertsPatchId?: string
   /** Set only on a scan patch a person applied from a place-register proposal. */
   provenance?: EditPatchProvenance
+  /**
+   * Set only on a scan placement patch written by the map placement editor's route (`PUT /worlds/:slug/scans/:scanId/geo-pose`,
+   * server/world/scan_geo_routes.ts): the pose on Earth the person gave the scan, which the patch's matrix was solved from under the
+   * world's origin of that moment (`placementFromEarthAnchor`, src/world/scan-geo.ts). While it is the scan's last live placement
+   * patch the scan is held on Earth, not in the scene: when the Place's georeference moves the scene's origin, the server solves the
+   * matrix again from this and records that as another patch carrying the same anchor (`applyPlaceGeoreference`,
+   * server/world/world_origin.ts). The patches route never stores one a client sends.
+   */
+  geoAnchor?: ScanEarthAnchor
+  /**
+   * Set only on a scope-'scan' patch with no matrix written by the scan details route (`PUT /worlds/:slug/scans/:scanId/details`,
+   * server/world/scan_details.ts, TAM-9): the name and notes a person gave the scan. A field left out is not changed, and a null
+   * `notes` clears them. The log is the record: the row's `name` and `notes` are the patches folded in order
+   * (`settleScanDetails`), so they travel with the scan's other patches when it changes Places (server/world/scan_carry.ts).
+   */
+  scanDetails?: { name?: string; notes?: string | null }
   createdAt: string
+}
+
+/** A height with the datum it is measured from (ADR 0015): never a bare number. The shape of `GeoreferenceHeight` in ./georef.ts. */
+export type ScanEarthHeight =
+  | { datum: 'ellipsoid'; heightM: number }
+  | { datum: 'orthometric'; heightM: number; geoidModel: string }
+
+/**
+ * A scan's placement given as a pose on Earth: where its origin is and which way it faces (the map placement editor,
+ * src/world/scan-geo.ts). Saved on the placement patch it made (`EditPatch.geoAnchor`).
+ */
+export interface ScanEarthAnchor {
+  datum: 'WGS84'
+  /** Latitude of the scan's origin (its local (0, 0, 0)), degrees, WGS84. */
+  lat: number
+  /** Longitude of the scan's origin, degrees, WGS84, in [-180, 180]. */
+  lng: number
+  /** Height of the scan's origin with its datum, or null: the scan then keeps the height it has in the scene. */
+  height: ScanEarthHeight | null
+  /** TRUE bearing of the scan's forward axis (its local -Z), degrees clockwise from true north, in [0, 360). */
+  headingDeg: number
+  /** Horizontal accuracy of the position, metres (R68), held to the floor of `source` (`ACCURACY_FLOORS`, ./georef.ts). */
+  accuracyM: number
+  /** One standard deviation of the heading, degrees, held to the floor of `source`. */
+  headingAccuracyDeg: number
+  /** How the person gave it: on the map, typed, or from a survey. */
+  source: 'map-click' | 'typed' | 'survey'
 }
 
 /**
@@ -1352,6 +1421,8 @@ export interface ScanManifest {
   sessionId: string | null
   filename: string
   name: string
+  /** What a person wrote about the scan (TAM-9): the scan details patches folded (`EditPatch.scanDetails`). Absent when none. */
+  notes?: string
   glbUrl: string
   metadataUrl?: string
   geoPose: GeoPose

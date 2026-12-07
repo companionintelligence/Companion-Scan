@@ -1023,11 +1023,14 @@ export async function pushScanToMemory(
           lon: geo.lng ?? null,
           address: geo.address ?? null,
           display_address: geo.displayAddress ?? null,
-          // The phone's compass heading when the scan was exported: where the phone happened to point, from MAGNETIC north (a web compass
-          // is magnetic on every platform). It is not the heading of the scan or of its frame, which is what the old name `bearing` was
-          // read as; the heading of the Place frame is `spatial_frame.georeference.bearingDeg`, true north.
+          // The phone's compass heading when the scan was exported: where the phone happened to point. It is not the heading of the
+          // scan or of its frame, which is what the old name `bearing` was read as; the heading of the Place frame is
+          // `spatial_frame.georeference.bearingDeg`, true north. `northReference` is the north it counts from, as the capture's
+          // sidecar says (`geoBearingReference`, which the scan's geoPose carries as `bearingReference`): 'true' only when it says
+          // so, as the iOS shell's Core Location heading does. Anything else is 'magnetic': a web compass's reading, a sidecar that
+          // names no north, and one that names a north this does not know.
           device_heading_at_export: geo.bearing ?? null,
-          northReference: 'magnetic',
+          northReference: geo.bearingReference === 'true' ? 'true' : 'magnetic',
           // DEPRECATED, kept so a consumer that still reads it does not break: the same number as `device_heading_at_export`, with the
           // meaning it always had and never said. It will be removed.
           bearing: geo.bearing ?? null,

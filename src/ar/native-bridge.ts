@@ -8,6 +8,7 @@
  */
 import { isNativeShell } from '../shared/api-base.ts'
 import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
+import type { NativeHeadingAnswer } from '../geo/native-heading.ts'
 
 export interface NativeListenerHandle {
   remove(): Promise<void>
@@ -345,6 +346,12 @@ export interface ScanARPlugin {
    * capabilities().roomPlan is true (ScanARPlugin+RoomPlan.swift). A prototype (R-18 of the 2026-12-02 iOS review).
    */
   captureRoom?(): Promise<{ room?: unknown; cancelled?: boolean }>
+  /**
+   * Core Location's latest heading (`CLHeading`), from true north once Core Location has a location, for the geo tracker
+   * (src/geo/native-heading.ts, G31). It starts Core Location's heading on the first call, once the app has location
+   * permission (it never asks for it), and `{ stop: true }` stops it. iOS only: the Android plugin has no such method.
+   */
+  heading?(options?: { stop?: boolean }): Promise<NativeHeadingAnswer>
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>

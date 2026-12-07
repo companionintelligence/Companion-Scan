@@ -2,6 +2,7 @@ import ARKit
 import AVFoundation
 import Capacitor
 import CoreImage.CIFilterBuiltins
+import CoreLocation
 import Foundation
 import RealityKit
 import UIKit
@@ -89,6 +90,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         CAPPluginMethod(name: "listSplats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareSplat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureRoom", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "heading", returnType: CAPPluginReturnPromise),
     ]
 
     /// Event cadence, in seconds. Pose is what the overlay needs each frame; the rest is coarser.
@@ -218,6 +220,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     var splatSolve: UIViewController?
     /// RoomPlan's screen while it is open over a scan (captureRoom, ScanARPlugin+RoomPlan.swift). Nil otherwise.
     var roomCapture: UIViewController?
+    /// Core Location's heading for heading() (G31), made on the first call. Nil until then.
+    var headingStream: HeadingStream?
     /// What ARKit is busy with, for ScanARPlugin+SplatSolve.swift: ARKit runs one session at a time.
     var isScanRunning: Bool { arView != nil }
     var isGeoViewOpen: Bool { geoView != nil || presentingGeoView != nil }
@@ -1647,6 +1651,96 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             }
         @unknown default:
             return "notAvailable"
+        }
+    }
+}
+
+// MARK: - Heading (G31)
+
+/// Core Location's heading, for the page's compass (src/geo/native-heading.ts, G31). WebKit's `webkitCompassHeading` is the
+/// heading from magnetic north. Core Location also gives `trueHeading`, from true north, once it has a location to work the
+/// declination out from. The page asks for it once a second while it tracks its location, and uses it while it is valid.
+extension ScanARPlugin {
+    /// Answers Core Location's latest heading: `{ available: true, trueHeading, magneticHeading, headingAccuracy, timestamp }`
+    /// with CLHeading's numbers as they are (trueHeading is below 0 while Core Location has no location, headingAccuracy is
+    /// below 0 when the heading is not valid), or `{ available: false }` before the first one. A call starts Core Location's
+    /// heading and location updates once the app has location permission. It never asks for it (the page's own geolocation
+    /// prompt does), so a call before the permission starts nothing and a later one starts them. `{ stop: true }` stops them
+    /// until the next call.
+    @objc func heading(_ call: CAPPluginCall) {
+        let stop = call.getBool("stop") ?? false
+        DispatchQueue.main.async {
+            if stop {
+                self.headingStream?.stop()
+                call.resolve(["available": false])
+                return
+            }
+            let stream = self.headingStream ?? HeadingStream()
+            self.headingStream = stream
+            stream.startIfAllowed()
+            guard let latest = stream.latest else {
+                call.resolve(["available": false])
+                return
+            }
+            call.resolve([
+                "available": true,
+                "trueHeading": latest.trueHeading,
+                "magneticHeading": latest.magneticHeading,
+                "headingAccuracy": latest.headingAccuracy,
+                "timestamp": latest.timestamp.timeIntervalSince1970 * 1000,
+            ])
+        }
+    }
+}
+
+/// Core Location's heading, and the location updates `trueHeading` needs, for heading(). Made and used on the main queue
+/// only: a location manager calls its delegate on the run loop of the thread it was made on.
+final class HeadingStream: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var running = false
+    /// The latest heading Core Location gave while running. Nil before the first one, and after stop().
+    private(set) var latest: CLHeading?
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        // A degree is finer than the compass is good for, and the declination needs no more than a town's worth of location.
+        manager.headingFilter = 1
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+    }
+
+    /// Starts the updates when the phone has a compass and the app may use its location. Asks for nothing.
+    func startIfAllowed() {
+        guard !running, CLLocationManager.headingAvailable() else { return }
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            running = true
+            manager.startUpdatingLocation()
+            manager.startUpdatingHeading()
+        default:
+            return
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        latest = nil
+        manager.stopUpdatingHeading()
+        manager.stopUpdatingLocation()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        guard running else { return }
+        latest = newHeading
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            return
+        default:
+            stop()
         }
     }
 }

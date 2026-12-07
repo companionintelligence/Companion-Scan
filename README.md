@@ -556,10 +556,11 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
 | `POST /comments` | A commenter token or higher |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
+| `PUT /scans/:scanId/geo-pose`, `PUT /scans/:scanId/details` (a scan's place on the map, its name and notes) | An editor token or higher. Their `GET`s ask for what the record's `GET` asks for. |
 | `POST /members` (an agent key) | An editor token or higher |
 | `POST /members/:memberId/revoke` | The owner token, also without strict mode |
 
-So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
+So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`. The scan geo-pose and details routes call the same gate (`scanRouteAccess` in `server/main.ts`), but their tests drive them with the gate stubbed (`tests/unit/server/scan_geo_routes.test.ts`, `tests/unit/server/scan_details.test.ts`), so no test runs them through it yet.
 
 **Strict mode covers only the `/worlds/<slug>` routes.** The Place (`/projects`), scan, session and `/process-scan` routes never ask for a world token, except the two below, and some of them change or delete a world. Among other things, a caller they admit can rename a Place (`PUT /projects/:id`), delete a scan, which takes it out of its world (`DELETE /scans/:filename`), delete a Place that has no scans left, together with its world file (`DELETE /projects/:id`), and queue a job into a Place's world (`POST /process-scan`) even though `POST /worlds/<slug>/jobs` refuses that caller (`tests/unit/server/server_core_world_access.test.ts`). Who they admit:
 

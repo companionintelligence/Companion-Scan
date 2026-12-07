@@ -445,6 +445,55 @@
         color: rgba(255,255,255,0.6);
       }
 
+      /* What a person wrote about a scan (TAM-9), two lines of it in the list; and the selected scan's own actions,
+         its place on the map and its name and notes, shown on the selected row only. */
+      .scan-notes {
+        margin-bottom: 3px;
+        font-size: 12px;
+        color: rgba(255,255,255,0.72);
+        white-space: pre-line;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+      }
+      .scan-notes[hidden] { display: none; }
+      .scan-item-actions { display: none; grid-column: 2; flex-wrap: wrap; gap: 6px; }
+      .scan-item.active .scan-item-actions { display: flex; }
+      .scan-item-actions button,
+      .scan-details-actions button {
+        min-height: 28px;
+        padding: 0 10px;
+        border-radius: 7px;
+        border: 1px solid rgba(114,221,212,0.42);
+        background: rgba(114,221,212,0.08);
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .scan-details-form { grid-column: 2; display: flex; flex-direction: column; gap: 6px; cursor: default; }
+      .scan-details-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: rgba(255,255,255,0.72); }
+      .scan-details-form input,
+      .scan-details-form textarea {
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255,255,255,0.22);
+        background: rgba(255,255,255,0.06);
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+      }
+      .scan-details-form textarea { resize: vertical; }
+      .scan-details-status { min-height: 14px; font-size: 12px; color: rgba(255,255,255,0.72); }
+      .scan-details-actions { display: flex; gap: 6px; }
+      .scan-details-actions button[disabled] { opacity: 0.45; cursor: default; }
+      @media (pointer: coarse) {
+        .scan-item-actions button,
+        .scan-details-actions button { min-height: 44px; }
+      }
+
       /* What a scan's calibration does not prove, and the warning when its frame was made another way from the Place's.
          The words carry the meaning; the colour only echoes it. */
       .scan-calibration-note {
@@ -625,6 +674,18 @@
       #georef-earlier-frame, #georef-replaces-confirmed, #georef-old-scans, #georef-height-note { color:#ffb74d; }
       #georef-message[data-tone="error"] { color:#ff8a80; }
       .georef-actions { display:grid; gap:6px; }
+      /* Place on map, Clear location and History (G29: src/viewer/place-georef-history.ts). No text under 12px. */
+      #georef-place-on-map, #georef-clear { min-height:34px; font-size:12px; }
+      .georef-history summary { cursor:pointer; font-size:12px; font-weight:700; color:var(--ci-paper); }
+      .georef-history-note { margin:6px 0 0; font-size:12px; color:rgba(255,255,255,0.72); }
+      .georef-history-list { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:8px; }
+      .georef-history-row { display:grid; gap:2px; font-size:12px; color:rgba(255,255,255,0.78); }
+      .georef-history-title { font-weight:700; color:#fff; }
+      .georef-history-row button { justify-self:start; min-height:32px; padding:0 10px; border-radius:7px; border:1px solid rgba(114,221,212,0.42); background:rgba(114,221,212,0.08); color:#fff; font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
+      .georef-history-row button[disabled] { opacity:0.45; cursor:default; }
+      @media (pointer: coarse) {
+        #georef-place-on-map, #georef-clear, .georef-history-row button { min-height:44px; }
+      }
       /* The mirrored-placement flag of an older world, beside the location readout */
       /* The HUD lets clicks through to the canvas, so the flag takes its own, or its button is out of reach. */
       #placement-flag { pointer-events:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; padding:6px 8px; font-size:10px; color:#ffb74d; background:rgba(0,0,0,0.55); border:1px solid rgba(255,183,77,0.35); border-radius:8px; }
@@ -2739,6 +2800,7 @@
             <label class="view-mode-row"><span>Render mode</span><select class="ci-select" id="view-mode-select" aria-label="View type"><option value="solid">Solid</option><option value="points">Points</option><option value="wireframe">Wireframe</option><option value="semantic">Semantic</option></select></label>
             <label class="view-toggle"><span>GIS map</span><input id="view-toggle-map" type="checkbox" /></label>
             <label class="view-toggle"><span>Ground grid</span><input id="view-toggle-grid" type="checkbox" checked /></label>
+            <label class="view-toggle" title="Open a Place to show the map under its scans."><span>Map under scans</span><input id="view-toggle-map-plane" type="checkbox" /></label>
             <label class="view-toggle"><span>Tags</span><input id="view-toggle-labels" type="checkbox" checked /></label>
             <label class="view-toggle" title="Where each scan's calibration origin was placed — turn on to align repeat scans of the same place"><span>Calibration anchors</span><input id="view-toggle-anchors" type="checkbox" /></label>
           </div>
@@ -2921,6 +2983,7 @@
                 <div class="layer-tool-body georef-body">
                   <div id="georef-status" class="layer-meta" aria-live="polite"></div>
                   <div id="georef-earlier-frame" class="layer-meta" hidden></div>
+                  <button id="georef-place-on-map" class="job-btn" type="button" hidden>Place on map</button>
                   <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -2943,6 +3006,14 @@
                     <button id="georef-confirm" class="job-btn" type="button">Confirm location and heading</button>
                   </div>
                   <div id="georef-message" class="layer-meta" aria-live="polite"></div>
+                  <div class="georef-actions">
+                    <button id="georef-clear" class="job-btn" type="button" disabled>Clear location</button>
+                  </div>
+                  <details id="georef-history" class="georef-history">
+                    <summary>History</summary>
+                    <p id="georef-history-note" class="georef-history-note" hidden></p>
+                    <ol id="georef-history-list" class="georef-history-list"></ol>
+                  </details>
                 </div>
               </details>
 
@@ -3468,6 +3539,9 @@
             <div id="coord-readout">World: --</div>
             <div id="placement-flag" hidden></div>
           </div>
+
+          <!-- The map at true scale under the scans: its opacity, basemap and credit, and a scan's nudge (src/viewer/map-plane-panel.ts) -->
+          <section id="map-plane-panel" hidden></section>
 
           <!-- Area and angle measurement (src/viewer/measure-area-tool.ts) -->
           <section id="measure-area-panel" aria-label="Area and angle measurement" hidden>

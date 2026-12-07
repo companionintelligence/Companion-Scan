@@ -18,6 +18,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { accessTokenFrom, addAccessToken } from '../shared/access-token'
 import { resolveThingEditsForWorld, type ResolvedThingEdit } from '../shared/thing_tags'
+import { createXrMapPlane } from './map-plane-panel'
 import type {
   EditPatch,
   ScanManifest,
@@ -104,6 +105,13 @@ class HeadsetWorldEditor {
   private readonly scanRoots = new THREE.Group()
   private readonly markerRoot = new THREE.Group()
   private readonly preview = new THREE.PerspectiveCamera(60, 1, 0.05, 500)
+  /** The map at true scale under the scans, its switch in the panel, and the thumbstick press in a session (./map-plane-panel.ts). */
+  private readonly mapPlane = createXrMapPlane({
+    scene: this.scene,
+    renderer: this.renderer,
+    camera: this.preview,
+    container: document.getElementById('xr-map'),
+  })
   private readonly controls: OrbitControls
   private readonly loader = new GLTFLoader()
   private readonly raycaster = new THREE.Raycaster()
@@ -181,6 +189,7 @@ class HeadsetWorldEditor {
 
     const world = this.world
     this.worldNameEl.textContent = world.name
+    this.mapPlane.setWorld(world)
     this.edits = resolveThingEditsForWorld(world.editPatches ?? [], world.things ?? [])
     const observations = world.thingObservations ?? []
     for (const thing of world.things ?? []) this.addMarker(thing, observationFor(thing, observations))
@@ -253,6 +262,7 @@ class HeadsetWorldEditor {
     } else {
       this.controls.update()
     }
+    this.mapPlane.frame(this.inputSources)
     this.renderer.render(this.scene, this.preview)
   }
 

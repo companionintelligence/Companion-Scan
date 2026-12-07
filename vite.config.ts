@@ -148,6 +148,7 @@ const PROXIED_ROUTES = [
   '/worlds',
   '/scan-locations',
   '/project-locations',
+  '/map-tiles', // GET /map-tiles/:z/:x/:y, the map tiles the server fetches when MAP_TILE_SOURCE asks for its proxy
   '/sessions',
   '/jobs',
   '/client-logs',
