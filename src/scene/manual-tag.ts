@@ -19,18 +19,19 @@
 import type { Quat, Vec3 } from '../world/types.ts'
 import { observationFromDetection } from '../spatial/resolver.ts'
 import type { WorldDetection } from '../spatial/resolver.ts'
+import { cleanLabel, MAX_LABEL_CHARS } from '../shared/tag-limits.ts'
 
 export const MANUAL_TAG_KEY_PREFIX = 'user:'
 
-/** A tag's label is a short name: the same 80 characters a fact's short text is held to. */
-export const MAX_TAG_LABEL_CHARS = 80
+/**
+ * A tag's label is a short name: the same 80 characters a fact's short text is held to. The one limit every client and
+ * the server keep (src/shared/tag-limits.ts, TAM-11).
+ */
+export const MAX_TAG_LABEL_CHARS = MAX_LABEL_CHARS
 
 /** The tag's label as stored: trimmed, single spaces, at most MAX_TAG_LABEL_CHARS. Null for one with no text. */
 export function cleanTagLabel(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const label = raw.replace(/\s+/g, ' ').trim()
-  if (label === '') return null
-  return label.length > MAX_TAG_LABEL_CHARS ? label.slice(0, MAX_TAG_LABEL_CHARS).trim() : label
+  return cleanLabel(raw)
 }
 
 /** A fresh key for a tag placed by hand. */

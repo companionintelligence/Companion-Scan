@@ -1,5 +1,6 @@
 import type { EditPatch, EditPatchCreate, ObjectFacts, Thing, ThingObservation, Vec3 } from '../world/types.ts'
 import { OBJECT_FACT_KEYS } from './object-facts.ts'
+import { applyTagFieldsPatch, type TagFields } from './tag-fields.ts'
 
 /**
  * What the patch log says a person set on one object, field by field. A field that is absent was never set, or was
@@ -18,6 +19,8 @@ export interface ResolvedThingTag {
    * shows its scan's value again. Values only, never `null`: apply it with applyFactsPatch().
    */
   facts?: ObjectFacts
+  /** The person's own fields (EditPatch.fields), as the patches left them: a later `null` removes a key. */
+  fields?: TagFields
 }
 
 export function buildThingObservationIndex(
@@ -96,6 +99,12 @@ function applyPatch(resolved: Map<string, ResolvedThingTag>, targetId: string, p
     }
     if (Object.keys(facts).length > 0) next.facts = facts as ObjectFacts
     else delete next.facts
+  }
+  const patchFields = patch.fields
+  if (patchFields && typeof patchFields === 'object' && !Array.isArray(patchFields)) {
+    const fields = applyTagFieldsPatch(next.fields, patchFields)
+    if (fields) next.fields = fields
+    else delete next.fields
   }
   resolved.set(targetId, next)
 }

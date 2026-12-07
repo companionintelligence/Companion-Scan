@@ -27,6 +27,13 @@ export const OBJECT_FACT_KEYS: readonly ObjectFactKey[] = [
   'composition', 'lengthMm', 'widthMm', 'heightMm', 'massG', 'volumeMl', 'estimatedValue', 'currency',
 ]
 
+/** How each fact is named in a sentence: the editor's details form rows (src/viewer/object-details.ts), in lower case. */
+export const FACT_NAMES: Readonly<Record<ObjectFactKey, string>> = {
+  name: 'name', category: 'category', subcategory: 'subcategory', brand: 'brand', model: 'model', condition: 'condition',
+  colors: 'colours', colorHex: 'swatch', materials: 'materials', composition: 'composition', lengthMm: 'length',
+  widthMm: 'width', heightMm: 'height', massG: 'mass', volumeMl: 'capacity', estimatedValue: 'value', currency: 'currency',
+}
+
 /** Memory's `condition` CHECK values, in the order a form lists them. */
 export const OBJECT_CONDITIONS: readonly ObjectCondition[] = ['new', 'like_new', 'good', 'fair', 'poor', 'broken', 'n/a']
 

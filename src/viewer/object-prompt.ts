@@ -4,6 +4,7 @@
  * answers the earlier question with null.
  */
 import { escapeHtml } from './html.ts'
+import { MAX_LABEL_CHARS } from '../shared/tag-limits.ts'
 
 export interface LabelPromptOptions {
   /** Where the object goes, for the form's title ("in Living room"). */
@@ -53,7 +54,8 @@ export function promptObjectLabel(options: LabelPromptOptions): Promise<string |
     const onSubmit = (event: Event) => {
       event.preventDefault()
       const label = input.value.replace(/\s+/g, ' ').trim()
-      if (label) finish(label.slice(0, 120))
+      // The server keeps a label to MAX_LABEL_CHARS (TAM-11), so a longer one would be refused, not cut.
+      if (label) finish(label.slice(0, MAX_LABEL_CHARS).trim())
       else input.focus()
     }
     const onCancel = () => finish(null)

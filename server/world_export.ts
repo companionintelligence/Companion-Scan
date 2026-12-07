@@ -22,6 +22,10 @@
  *     east, up, -north), and `z: 'north'` is an older world whose GPS-placed scans
  *     are mirrored. The matrices above are in these axes, in metres from the
  *     origin, never in latitude and longitude (a glTF position is a float32).
+ *   - each scan's tags as people left them in the editor (src/shared/scan-object-edits.ts): a hidden tag is left
+ *     out, an edited one carries the person's label, category, notes, description, facts and fields in its extras, a
+ *     moved one sits where it was moved, and an object added by hand is a node of its own. The scan node's extras then
+ *     name the last patch laid over it (`editRevision`).
  *   - each scan node's extras say how the scan was placed, when the world does
  *     (`placementSource`: `'georeference'` is carried by the Place's georeference and
  *     is as sure as its `placementUncertaintyM`; `'place-frame'` has a place in the
@@ -59,6 +63,12 @@ import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions'
 import { getGltfReadIO } from './pipeline.ts'
 import { georeferenceBlock, placeGeorefVersion, toGeoPoseBasicQuaternion } from '../src/world/georef.ts'
 import { isHandPlaced } from '../src/world/scan-hand-placement.ts'
+import { isObjectId } from '../src/shared/object-id.ts'
+import { type ObjectEdit, type ScanObjectEdits, scanObjectEdits } from '../src/shared/scan-object-edits.ts'
+import { resolveThingEditsForWorld } from '../src/shared/thing_tags.ts'
+import { applyFactsPatch, isFactsEmpty } from '../src/shared/object-facts.ts'
+import { applyTagFieldsPatch, readTagFields } from '../src/shared/tag-fields.ts'
+import { isTriangleMode, movedTagMatrix, type TagNodeFrames } from '../src/shared/object-move.ts'
 import type { EditPatch, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
 export interface WorldExportResult {
@@ -150,26 +160,38 @@ export async function composeWorldExport(
       })
     scene.addChild(root)
     attachScanGeometry(doc, root, source, label, warnings)
+    // What people did to the scan's tags in the editor is what the file holds (TAM-2). The source document is untouched:
+    // only the copy under `root` is changed.
+    const edits = scanObjectEdits(world, scan)
+    if (edits.revision) {
+      applyObjectEdits(doc, root, edits)
+      root.setExtras({ ...root.getExtras(), editRevision: edits.revision })
+    }
   }
 
   const observationsByThing = groupObservations(world.thingObservations)
+  // A Thing relabelled or moved in the Things tab is exported as it was left (resolveThingEditsForWorld, TAM-2).
+  const thingEdits = resolveThingEditsForWorld(world.editPatches ?? [], world.things)
   let thingCount = 0
   for (const thing of world.things) {
-    if (!isFinitePoint(thing.position)) {
+    const edit = thingEdits.get(thing.thingId)
+    const position = edit?.position ?? thing.position
+    const thingLabel = edit?.label ?? thing.canonicalLabel
+    if (!isFinitePoint(position)) {
       warnings.push(`Thing ${thing.thingId} has no finite position; it is not in this export.`)
       continue
     }
     const { observationCount, scanIds } = thingProvenance(thing, observationsByThing.get(thing.thingId) ?? [])
-    const node = doc.createNode(`${thing.canonicalLabel}-${thing.thingId.slice(-6)}`)
-      .setTranslation([thing.position.x, thing.position.y, thing.position.z])
+    const node = doc.createNode(`${thingLabel}-${thing.thingId.slice(-6)}`)
+      .setTranslation([position.x, position.y, position.z])
       .setExtras({
         tagId: thing.thingId,
         thingId: thing.thingId,
-        label: thing.canonicalLabel,
+        label: thingLabel,
         observationCount,
         scanIds,
         // What its observations say it is (server/thing_match.ts merges them): Companion Memory's names and units, with
-        // where each fact came from. A person's edits stay patches in the world, as the label's do.
+        // where each fact came from. A person's own edits to the objects it was seen as are on those objects' nodes.
         ...(thing.description ? { description: thing.description } : {}),
         ...(thing.facts ? { facts: thing.facts, factSources: thing.factSources ?? {} } : {}),
       })
@@ -274,6 +296,102 @@ function attachScanGeometry(
   }
   if (sourceScenes.length > 1) {
     warnings.push(`Scan "${label}" GLB has ${sourceScenes.length} scenes; only its default scene is exported, as the viewer draws it.`)
+  }
+}
+
+/** A tag or detection node: one with a label of its own and no labelled ancestor below the scan root (collectDetections). */
+function tagNodesUnder(root: GltfNode): GltfNode[] {
+  const found: GltfNode[] = []
+  const walk = (node: GltfNode, labelledAbove: boolean): void => {
+    const labelled = Boolean((node.getExtras() as Record<string, unknown>)['label'])
+    if (labelled && !labelledAbove) found.push(node)
+    for (const child of node.listChildren()) walk(child, labelledAbove || labelled)
+  }
+  for (const child of root.listChildren()) walk(child, false)
+  return found
+}
+
+/** A tag node's extras with a person's edit laid over them, as the editor shows it. `moved`: their move was applied. */
+function editedExtras(extras: Record<string, unknown>, edit: ObjectEdit, moved = false): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...extras }
+  if (edit.label) {
+    next['label'] = edit.label
+    next['labelSource'] = 'user'
+  }
+  if (edit.category) next['category'] = edit.category
+  if (edit.notes) next['notes'] = edit.notes
+  if (edit.description) next['description'] = edit.description
+  if (edit.facts) {
+    const base = { facts: (extras['facts'] ?? {}) as Record<string, never>, sources: (extras['factSources'] ?? {}) as Record<string, never> }
+    const applied = applyFactsPatch(base, edit.facts)
+    if (isFactsEmpty(applied.facts)) {
+      delete next['facts']
+      delete next['factSources']
+    } else {
+      next['facts'] = applied.facts
+      next['factSources'] = applied.sources
+    }
+  }
+  if (edit.fields) {
+    // Over the scan's own fields key by key, as the editor shows them (src/viewer/object-edits.ts) and the Memory push
+    // sends them: the scan's other keys stay (TAM-6).
+    const fields = applyTagFieldsPatch(readTagFields(extras['fields']), edit.fields)
+    if (fields) next['fields'] = fields
+    else delete next['fields']
+  }
+  if (moved) next['movedByHand'] = true
+  return next
+}
+
+/** Whether `node` holds a mesh three's GLTFLoader loads as a Mesh: one primitive, of triangles. */
+function holdsTriangleMesh(node: GltfNode): boolean {
+  const primitives = node.getMesh()?.listPrimitives() ?? []
+  return primitives.length === 1 && isTriangleMode(primitives[0]!.getMode())
+}
+
+/**
+ * The local matrices a tag node's move is read against (src/shared/object-move.ts): its own, and the child holding its
+ * mesh when it holds none (an optimized GLB), found as the editor finds it (resolveDetectionMesh, src/viewer/detections.ts).
+ */
+function tagNodeFrames(node: GltfNode): TagNodeFrames {
+  const geometry = holdsTriangleMesh(node) ? undefined : node.listChildren().find(holdsTriangleMesh)
+  return { node: [...node.getMatrix()], geometry: geometry ? [...geometry.getMatrix()] : null }
+}
+
+/**
+ * Lays people's edits over the copy of one scan's tags under `root`: a hidden tag (the editor's Delete) is left out, an
+ * edited one carries the person's values in its extras, a moved one sits where they put it, and an object added by hand
+ * is a node of its own at its place in the scan, with its label and fields in its extras.
+ */
+function applyObjectEdits(doc: Document, root: GltfNode, edits: ScanObjectEdits): void {
+  for (const node of tagNodesUnder(root)) {
+    const extras = node.getExtras() as Record<string, unknown>
+    const key = isObjectId(extras['objectId']) ? extras['objectId'] : node.getName()
+    const edit = edits.byKey.get(key)
+    if (!edit) continue
+    if (edit.hidden) {
+      node.dispose()
+      continue
+    }
+    // The whole move, its rotation and scale too, in the tag node's own frame (movedTagMatrix).
+    const moved = edit.move ? movedTagMatrix(tagNodeFrames(node), edit.move) : null
+    if (moved) node.setMatrix(moved as mat4)
+    node.setExtras(editedExtras(extras, edit, moved !== null))
+  }
+  for (const added of edits.added) {
+    const node = doc.createNode(added.label)
+    if (added.matrix) node.setMatrix(added.matrix as mat4)
+    else node.setTranslation([added.position.x, added.position.y, added.position.z])
+    node.setExtras(editedExtras({
+      objectId: added.targetId,
+      objectType: 'detection',
+      label: added.label,
+      origin: 'user',
+      labelSource: 'user',
+      addedByHand: true,
+      ...(added.placedFrom ? { placedFrom: added.placedFrom } : {}),
+    }, { ...added.edit, label: undefined, move: undefined }))
+    root.addChild(node)
   }
 }
 

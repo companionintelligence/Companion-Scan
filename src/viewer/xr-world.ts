@@ -5,7 +5,10 @@
  * localToWorld matrix, and draws each Thing as a marker at its position. In VR a controller ray picks
  * a marker (trigger), the thumbstick relabels it (up / down), and grip plus motion moves it. Every
  * committed change is POSTed to /worlds/:slug/patches, the endpoint and body the desktop editor uses:
- * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }.
+ * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }. Each
+ * carries the revision of the world's patch log the page had drawn when the change was made (`baseRevision`,
+ * TAM-7): a save someone else's change beat draws theirs, and another editor's patch is drawn as it is stored
+ * or as a save's answer brings it. The saves and that following live in ./xr-world-patches.ts.
  *
  * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
  * the desktop editor (the world slug, the placement, the GLB lookup) live in ./world-rules.ts.
@@ -19,7 +22,6 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { accessTokenFrom, addAccessToken } from '../shared/access-token'
 import { resolveThingEditsForWorld, type ResolvedThingEdit } from '../shared/thing_tags'
 import type {
-  EditPatch,
   ScanManifest,
   Thing,
   ThingObservation,
@@ -29,6 +31,8 @@ import type {
 } from '../world/types.ts'
 import { cycleLabel, moveThing, thumbstickStep, type StickLatch } from './xr-world-model'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, worldSlugFrom } from './world-rules'
+import { signedWsUrl } from '../shared/url-token'
+import { HeadsetPatches } from './xr-world-patches'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -57,6 +61,8 @@ interface Grab {
   marker: Marker
   start: Vec3
   last: Vec3
+  /** The revision drawn when the grip began: a redraw while it is held leaves this marker where the hand has it. */
+  base: number | null
 }
 
 /** The body POSTed to /worlds/:slug/patches. Field names and nesting match the desktop editor's patches. */
@@ -67,12 +73,6 @@ interface ThingPatchBody {
   originTargetId?: string
   label?: string
   transform?: TransformPatch
-}
-
-interface PatchResponse {
-  ok: boolean
-  patch: EditPatch
-  world: WorldProject
 }
 
 function element(id: string): HTMLElement {
@@ -122,7 +122,23 @@ class HeadsetWorldEditor {
   private world: WorldProject | null = null
   private selectedId: string | null = null
   private grab: Grab | null = null
-  private saveQueue: Promise<void> = Promise.resolve()
+  /**
+   * Sends each change with the revision of the world drawn when it was made, and draws other editors' patches (TAM-7,
+   * ./xr-world-patches.ts).
+   */
+  private readonly patches = new HeadsetPatches({
+    world: () => this.world,
+    post: (slug, body) => fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    }),
+    load: (slug) => this.loadWorld(slug),
+    connect: async (path) => new WebSocket(await signedWsUrl(path)),
+    keep: (world) => { this.world = world },
+    redraw: (world) => this.redraw(world),
+    status: (text, tone) => this.setStatus(text, tone),
+  })
 
   constructor() {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -202,6 +218,7 @@ class HeadsetWorldEditor {
       this.enterButton.disabled = false
       this.setStatus(`${things}${noGeometry}. Enter VR to edit.`)
     }
+    this.patches.follow(world.shareSlug)
   }
 
   /** Why a headset session cannot start here, or null when it can. */
@@ -301,7 +318,7 @@ class HeadsetWorldEditor {
   private beginGrab(hand: number): void {
     const marker = this.selectedMarker()
     if (this.grab || !marker) return
-    this.grab = { hand, marker, start: { ...marker.position }, last: this.handPosition(hand) }
+    this.grab = { hand, marker, start: { ...marker.position }, last: this.handPosition(hand), base: this.patches.revision() }
     document.body.dataset['drag'] = 'active'
     this.setStatus(`Moving ${marker.label}. Release grip to save.`)
   }
@@ -323,7 +340,7 @@ class HeadsetWorldEditor {
     if (sample) this.trackGrab()
     this.grab = null
     delete document.body.dataset['drag']
-    const { marker, start } = grab
+    const { marker, start, base } = grab
     if (distance(start, marker.position) < MIN_MOVE_M) {
       this.placeMarker(marker, start)
       return
@@ -332,31 +349,36 @@ class HeadsetWorldEditor {
       { ...this.patchBase(marker), transform: { position: { ...marker.position } } },
       () => this.placeMarker(marker, start),
       `Saved position of ${marker.label}.`,
+      base,
     )
   }
 
   /**
-   * Sends one patch. Patches go out one at a time, in order, so each response's world is
-   * the state after every earlier edit. A failed one reverts its own change.
+   * Sends one patch. Patches go out one at a time, in order, each with the revision of the world this page had drawn when
+   * the change was made (./xr-world-patches.ts): `base` for a grip, the revision drawn when it began. One someone else's
+   * change beat draws their change; any other failed one reverts its own.
    */
-  private commit(body: ThingPatchBody, revert: () => void, doneText: string): void {
-    this.saveQueue = this.saveQueue
-      .then(async () => {
-        const slug = this.world?.shareSlug ?? ''
-        const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        if (!response.ok) throw new Error(`the Scan server answered ${response.status}`)
-        const payload = await response.json() as PatchResponse
-        this.world = payload.world
-        this.setStatus(doneText)
-      })
-      .catch((error: unknown) => {
-        revert()
-        this.setStatus(`Not saved, so the change was reverted: ${errorMessage(error)}.`, 'error')
-      })
+  private commit(body: ThingPatchBody, revert: () => void, doneText: string, base?: number | null): void {
+    this.patches.save({ body, revert, doneText, base })
+  }
+
+  /**
+   * Holds and draws `world`: another editor's patch, or the change a refused save lost to (TAM-7). Each marker takes
+   * its Thing's label and position from the world's patches, as addMarker does, but for what this page's saves change
+   * and have not had answered, and the marker a grip is moving.
+   */
+  private redraw(world: WorldProject): void {
+    this.world = world
+    this.edits = resolveThingEditsForWorld(world.editPatches ?? [], world.things ?? [])
+    for (const thing of world.things ?? []) {
+      const marker = this.markers.get(thing.thingId)
+      if (!marker) continue
+      const edit = this.edits.get(thing.thingId)
+      const unsaved = this.patches.unsaved(thing.thingId)
+      const label = edit?.label ?? thing.canonicalLabel
+      if (!unsaved.has('label') && label !== marker.label) this.paintLabel(marker, label)
+      if (!unsaved.has('transform') && this.grab?.marker !== marker) this.placeMarker(marker, edit?.position ?? thing.position)
+    }
   }
 
   private patchBase(marker: Marker): Pick<ThingPatchBody, 'scope' | 'scanId' | 'targetId' | 'originTargetId'> {

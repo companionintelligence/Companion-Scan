@@ -261,6 +261,13 @@ once what is in it has been handed over.
 - **A walk that never exported anything** (the stream ran, the page ended, no autosave or export happened) streamed frames that
   name no scan. Nothing deletes them but the retention setting, `DELETE /sessions/:id`, and "Delete frames this phone sent" (for the
   sessions that phone remembers). This is audit W4-4, still open: one session per scan is not built.
+- **The copy a resave replaced** (TAM-1). A scan the Quest app sends again for its capture session, after a tag edit, is stored over
+  the scan, and the copy it replaced is kept for 10 minutes in the scans folder's hidden `.replaced/` folder, with a record a restart
+  reads, so that the app can take the resave back. A `DELETE /scans/:filename` in those 10 minutes puts that copy back instead of
+  deleting, and answers 409 with `restored: true` (the withdrawal contract's `reply.restored`: not gone, so a client asks again);
+  asked again, it deletes the scan. Every deletion of the scan, or of its session with its scans, removes the copy kept aside, and
+  so does the end of the 10 minutes, or the next start of a server that was down then (`tests/unit/server/scan_resave_route.test.ts`,
+  `tests/unit/server/scan_replace.test.ts`, `tests/unit/server/scan_contract.test.ts`).
 - **A temporary copy of a write that was killed** (a server stopped between writing a world or an export and renaming it into place)
   stays beside the file as `<name>.<id>.tmp`: a write that fails cleans its copy up, one that never got the chance does not, and no
   deletion looks for it. They are in the worlds and scans folders, and hold what the file they were to replace held.

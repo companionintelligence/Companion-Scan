@@ -1,0 +1,304 @@
+/**
+ * A scan sent again for the same capture session (TAM-1): what the Quest app does when a person edits a tag after Stop.
+ *
+ * The app (ScanCapture.Resave in the Unity capture package) uploads the scan again, finalizes the session naming the
+ * filename the upload answered with, and when that name is not the earlier one it deletes the earlier copy. A scan's id is
+ * its filename's, so before the server kept one scan per capture session that delete took the scan's editor patches, its
+ * comments and everything made from it with it. These tests run that sequence against the real server, spawned as the other
+ * route tests do (georef_server_support.ts), and check that what people did to the scan is still there afterwards.
+ */
+import { assert, assertEquals } from './assert.ts'
+import { type RunningServer, readWorld, startServer } from './georef_server_support.ts'
+import type { EditPatch, ReviewComment, WorldProject } from '../../../src/world/types.ts'
+import * as fs from 'node:fs/promises'
+import { test } from 'node:test'
+
+/**
+ * The withdrawal contract both clients follow (tests/fixtures/scan-contract, shared byte for byte with companion-unity):
+ * `status` means gone, `pending` taken on, and `restored` a delete that put back the copy a resave replaced.
+ */
+const WITHDRAWAL = JSON.parse(
+  await fs.readFile(new URL('../../fixtures/scan-contract/withdrawal.json', import.meta.url), 'utf8'),
+) as { reply: { status: number[]; pending: number[]; restored: number[] } }
+
+/** Whether `status` is the answer withdrawal.json gives a delete that put back the copy an upload replaced. */
+const isRestored = (status: number): boolean => WITHDRAWAL.reply.restored.includes(status)
+
+const REQUEST_TIMEOUT_MS = 20_000
+
+interface Uploaded {
+  status: number
+  body: { filename?: string; replaced?: boolean; error?: string }
+}
+
+/** POST /upload-scan as the Quest app sends it: the GLB bytes and the sidecar as `metadata`. */
+async function upload(server: RunningServer, name: string, bytes: Uint8Array<ArrayBuffer>, sidecar: Record<string, unknown>): Promise<Uploaded> {
+  const form = new FormData()
+  form.append('file', new Blob([bytes], { type: 'model/gltf-binary' }), name)
+  form.append('metadata', JSON.stringify(sidecar))
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    const res = await fetch(`${server.base}/upload-scan`, { method: 'POST', body: form, signal: controller.signal })
+    return { status: res.status, body: await res.json() as Uploaded['body'] }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Bytes the route stores as they are (it does not read the geometry), told apart by their length and fill. */
+const glbBytes = (length: number, fill: number): Uint8Array<ArrayBuffer> => new Uint8Array(new ArrayBuffer(length)).fill(fill)
+
+/** The tag's objectId as a Quest with stable ids mints it (TagBook, a Guid in its "D" form). */
+const SOFA_ID = '3f2b8c1e-9d4a-4e6b-8c2f-1a5d7e9b0c34'
+
+/** The sidecar the Quest app sends: a resave of the same capture has the same pose and point counts. */
+const sidecarOf = (sessionId: string, label: string, objectId: string = SOFA_ID, poseCount = 3): Record<string, unknown> => ({
+  sessionId,
+  scanName: 'Kitchen',
+  capturedAt: '2026-12-04T10:00:00.000Z',
+  detections: [{ objectId, label, worldPos: [1, 0, 2], confidence: 0.9 }],
+  detectionCount: 1,
+  pointCount: 0,
+  poseCount,
+})
+
+async function openSession(server: RunningServer): Promise<string> {
+  const reply = await server.send('POST', '/sessions', {})
+  assertEquals(reply.status, 201, reply.text)
+  return (reply.json as { sessionId: string }).sessionId
+}
+
+async function finalize(server: RunningServer, sessionId: string, glbFilename: string): Promise<void> {
+  const reply = await server.send('POST', `/sessions/${sessionId}/finalize`, { glbFilename, detectionCount: 1, poseCount: 3 })
+  assertEquals(reply.status, 200, reply.text)
+}
+
+/** What the person did to the scan between Stop and the resave: a renamed tag and a comment. */
+async function editScan(server: RunningServer, scanId: string): Promise<void> {
+  const patch = await server.send('POST', '/worlds/default/patches', {
+    scope: 'object',
+    scanId,
+    targetId: `${scanId}:${SOFA_ID}:lod`,
+    label: 'Couch',
+  })
+  assertEquals(patch.status, 200, patch.text)
+  const comment = await server.send('POST', '/worlds/default/comments', { scanId, body: 'The couch is by the window.' })
+  assertEquals(comment.status, 201, comment.text)
+}
+
+/** Stop, edit, resave: the Quest app's sequence, up to the delete it sends when the resave came back under another name. */
+async function stopEditResave(server: RunningServer): Promise<{ sessionId: string; first: string; scanId: string; second: Uploaded }> {
+  const sessionId = await openSession(server)
+  const first = await upload(server, 'quest-scan.glb', glbBytes(600, 1), sidecarOf(sessionId, 'sofa'))
+  assertEquals(first.status, 200, JSON.stringify(first.body))
+  const firstName = first.body.filename!
+  await finalize(server, sessionId, firstName)
+  const row = (await readWorld(server)).scans.find((scan) => scan.filename === firstName)
+  assert(row, `the world lists ${firstName}`)
+  await editScan(server, row.scanId)
+
+  // The tag edited on the headset after Stop: the scan is built and sent again for the same session.
+  const second = await upload(server, 'quest-scan.glb', glbBytes(900, 2), sidecarOf(sessionId, 'armchair'))
+  assertEquals(second.status, 200, JSON.stringify(second.body))
+  return { sessionId, first: firstName, scanId: row.scanId, second }
+}
+
+function patchesOf(world: WorldProject, scanId: string): EditPatch[] {
+  return world.editPatches.filter((patch) => patch.scanId === scanId)
+}
+
+function commentsOf(world: WorldProject, scanId: string): ReviewComment[] {
+  return (world.comments ?? []).filter((comment) => comment.scanId === scanId)
+}
+
+test('a scan sent again for its capture session keeps its id, its patches and its comments through the Quest app\'s resave', async () => {
+  const server = await startServer()
+  try {
+    const { sessionId, first, scanId, second } = await stopEditResave(server)
+    const resaved = second.body.filename!
+    await finalize(server, sessionId, resaved)
+    // ScanCapture.Resave: "only then is the earlier copy deleted", when the name differs.
+    if (resaved !== first) {
+      const removed = await server.send('DELETE', `/scans/${encodeURIComponent(first)}`)
+      assert(removed.status === 200 || removed.status === 202, removed.text)
+    }
+
+    const world = await readWorld(server)
+    const rows = world.scans.filter((scan) => scan.scanId === scanId)
+    assertEquals(rows.length, 1, `the scan keeps its id ${scanId}; the world lists ${world.scans.map((scan) => scan.scanId).join(', ')}`)
+    assertEquals(patchesOf(world, scanId).map((patch) => patch.label), ['Couch'], 'the tag rename made before the resave is kept')
+    assertEquals(commentsOf(world, scanId).map((comment) => comment.body), ['The couch is by the window.'], 'the comment is kept')
+    assertEquals(world.scans.length, 1, 'one capture session is one scan')
+
+    // The scan holds what was sent last: its bytes and its sidecar's detections.
+    const stored = await fs.readFile(`${server.scansDir}/${rows[0]!.filename}`)
+    assertEquals(stored.length, 900, 'the GLB is the one sent last')
+    const sidecar = JSON.parse(await fs.readFile(`${server.scansDir}/${rows[0]!.filename.replace(/\.glb$/, '.json')}`, 'utf8')) as {
+      detections: Array<{ label: string }>
+      capturedAt: string
+    }
+    assertEquals(sidecar.detections.map((detection) => detection.label), ['armchair'])
+    assertEquals(sidecar.capturedAt, '2026-12-04T10:00:00.000Z', 'the capture time is the capture\'s, not the resave\'s')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a resave whose finalize failed is taken back by the delete the Quest app sends, and the scan is as it was', async () => {
+  const server = await startServer()
+  try {
+    const { first, scanId, second } = await stopEditResave(server)
+    // ScanCapture.Resave when the finalize is refused: "The new copy names no session yet, so it goes, and the earlier copy
+    // stays as it was." The scan is not gone, so the answer is withdrawal.json's `restored`, not one it counts as gone.
+    const removed = await server.send('DELETE', `/scans/${encodeURIComponent(second.body.filename!)}`)
+    assert(isRestored(removed.status), `${removed.status} ${removed.text}`)
+    assertEquals((removed.json as { restored?: boolean }).restored, true)
+
+    const world = await readWorld(server)
+    const row = world.scans.find((scan) => scan.scanId === scanId)
+    assert(row, `the scan ${scanId} is still listed`)
+    assertEquals(row.filename, first)
+    assertEquals(patchesOf(world, scanId).map((patch) => patch.label), ['Couch'])
+    assertEquals(commentsOf(world, scanId).length, 1)
+    const stored = await fs.readFile(`${server.scansDir}/${first}`)
+    assertEquals(stored.length, 600, 'the earlier copy is back')
+    const sidecar = JSON.parse(await fs.readFile(`${server.scansDir}/${first.replace(/\.glb$/, '.json')}`, 'utf8')) as {
+      detections: Array<{ label: string }>
+    }
+    assertEquals(sidecar.detections.map((detection) => detection.label), ['sofa'])
+
+    // Asked again, the delete is a delete: the copy that came back is the scan, and it goes with what was made of it.
+    const again = await server.send('DELETE', `/scans/${encodeURIComponent(first)}`)
+    assertEquals(again.status, 200, again.text)
+    const after = await readWorld(server)
+    assertEquals(after.scans.filter((scan) => scan.scanId === scanId).length, 0)
+    const left = await fs.readdir(server.scansDir, { recursive: true })
+    assertEquals(left.filter((name) => String(name).includes(first.replace(/\.glb$/, ''))), [], 'no copy of the scan is left anywhere')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a withdrawal right after a resave deletes the scan and the copy it replaced', async () => {
+  const server = await startServer()
+  try {
+    const { sessionId, second } = await stopEditResave(server)
+    const resaved = second.body.filename!
+    await finalize(server, sessionId, resaved)
+    // ScanCapture.WithdrawConsent sends both, and keeps each until the server confirms it (withdrawal.json's `status`).
+    // Inside the window the scan's delete puts the replaced copy back (`restored`): not gone, so the client asks again.
+    const scan = await server.send('DELETE', `/scans/${encodeURIComponent(resaved)}`)
+    assert(isRestored(scan.status), `${scan.status} ${scan.text}`)
+    const session = await server.send('DELETE', `/sessions/${sessionId}?withScans=1`)
+    assertEquals(session.status, 200, session.text)
+    const again = await server.send('DELETE', `/scans/${encodeURIComponent(resaved)}`)
+    assert(WITHDRAWAL.reply.status.includes(again.status), `asked again, the scan is gone: ${again.status} ${again.text}`)
+
+    const world = await readWorld(server)
+    assertEquals(world.scans.length, 0, 'no scan of the withdrawn session is listed')
+    const left = (await fs.readdir(server.scansDir, { recursive: true })).map(String)
+    assertEquals(left.filter((name) => name.endsWith('.glb') || name.endsWith('.json')), [], `nothing of the capture is left: ${left.join(', ')}`)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('an upload naming a session that is still open, or none, is a scan of its own as before', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = await openSession(server)
+    const a = await upload(server, 'phone-autosave.glb', glbBytes(600, 1), sidecarOf(sessionId, 'sofa'))
+    const b = await upload(server, 'phone-autosave.glb', glbBytes(700, 3), sidecarOf(sessionId, 'sofa'))
+    const c = await upload(server, 'no-session.glb', glbBytes(800, 4), { detections: [] })
+    for (const reply of [a, b, c]) assertEquals(reply.status, 200, JSON.stringify(reply.body))
+    assertEquals(new Set([a.body.filename, b.body.filename, c.body.filename]).size, 3)
+    assertEquals(b.body.replaced, undefined)
+    assertEquals((await readWorld(server)).scans.length, 3)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a take-back that reaches a restarted server inside the window still puts the earlier copy back, and deletes nothing', async () => {
+  const server = await startServer()
+  let restarted: RunningServer | null = null
+  try {
+    const { first, scanId, second } = await stopEditResave(server)
+    assertEquals(second.body.filename, first, 'the resave was stored over the scan')
+    // The server stops between the resave and the app's one take-back delete: a deploy, a crash, a reload.
+    await server.stop(true)
+    restarted = await startServer({}, { root: server.root })
+
+    const removed = await restarted.send('DELETE', `/scans/${encodeURIComponent(first)}`)
+    assert(isRestored(removed.status), `${removed.status} ${removed.text}`)
+    assertEquals((removed.json as { restored?: boolean }).restored, true)
+    const world = await readWorld(restarted)
+    const row = world.scans.find((scan) => scan.scanId === scanId)
+    assert(row, `the scan ${scanId} is still listed`)
+    assertEquals(patchesOf(world, scanId).map((patch) => patch.label), ['Couch'])
+    assertEquals(commentsOf(world, scanId).length, 1)
+    assertEquals((await fs.readFile(`${restarted.scansDir}/${first}`)).length, 600, 'the earlier copy is back')
+
+    // Asked again, the delete is a delete.
+    const again = await restarted.send('DELETE', `/scans/${encodeURIComponent(first)}`)
+    assertEquals(again.status, 200, again.text)
+    const left = (await fs.readdir(restarted.scansDir, { recursive: true })).map(String)
+    assertEquals(left.filter((name) => name.includes(first.replace(/\.glb$/, ''))), [], `no copy of the scan is left: ${left.join(', ')}`)
+  } finally {
+    await (restarted ?? server).stop()
+  }
+})
+
+test('a client that withdraws the scan by name alone, as withdrawal.json says, is not told it is gone until it is', async () => {
+  const server = await startServer()
+  try {
+    const { sessionId, first, second } = await stopEditResave(server)
+    await finalize(server, sessionId, second.body.filename!)
+    // An answer in `status` means gone; one in `pending` or `restored` is asked again, as "any other answer" is.
+    const answers: number[] = []
+    while (answers.length < 40) {
+      const reply = await server.send('DELETE', `/scans/${encodeURIComponent(first)}`)
+      answers.push(reply.status)
+      if (WITHDRAWAL.reply.status.includes(reply.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+    assert(isRestored(answers[0]!), `the first delete put the earlier copy back: ${answers.join(', ')}`)
+    assert(!WITHDRAWAL.reply.status.includes(answers[0]!) && !WITHDRAWAL.reply.pending.includes(answers[0]!), 'which is neither gone nor pending')
+    assert(WITHDRAWAL.reply.status.includes(answers.at(-1)!), `asked again until it was gone: ${answers.join(', ')}`)
+    assertEquals((await readWorld(server)).scans.length, 0, 'the scan is gone when the client is told so')
+    const left = (await fs.readdir(server.scansDir, { recursive: true })).map(String)
+    assertEquals(left.filter((name) => name.includes(first.replace(/\.glb$/, ''))), [], `no copy of the scan is left: ${left.join(', ')}`)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a resave from a Quest that numbers its tags, or one carrying other geometry, is a scan of its own', async () => {
+  const server = await startServer()
+  try {
+    // A Quest built before stable ids: its tags are keyed by label and place, which a deleted tag moves.
+    const numbered = await openSession(server)
+    const a = await upload(server, 'quest-scan.glb', glbBytes(600, 1), sidecarOf(numbered, 'sofa', 'sofa_001'))
+    await finalize(server, numbered, a.body.filename!)
+    const b = await upload(server, 'quest-scan.glb', glbBytes(900, 2), sidecarOf(numbered, 'armchair', 'sofa_001'))
+    assertEquals(b.status, 200, JSON.stringify(b.body))
+    assert(b.body.filename !== a.body.filename, 'stored under a name of its own')
+    assertEquals(b.body.replaced, undefined)
+
+    // The same session with more of the room in it: not the capture the scan holds.
+    const grown = await openSession(server)
+    const c = await upload(server, 'phone-autosave.glb', glbBytes(600, 1), sidecarOf(grown, 'sofa', SOFA_ID, 3))
+    await finalize(server, grown, c.body.filename!)
+    const d = await upload(server, 'phone-autosave.glb', glbBytes(900, 2), sidecarOf(grown, 'sofa', SOFA_ID, 8))
+    assertEquals(d.status, 200, JSON.stringify(d.body))
+    assert(d.body.filename !== c.body.filename, 'stored under a name of its own')
+    assertEquals(d.body.replaced, undefined)
+
+    assertEquals((await readWorld(server)).scans.length, 4)
+    assertEquals((await fs.readFile(`${server.scansDir}/${a.body.filename}`)).length, 600, 'the earlier scans are as they were')
+    assertEquals((await fs.readFile(`${server.scansDir}/${c.body.filename}`)).length, 600)
+  } finally {
+    await server.stop()
+  }
+})

@@ -54,7 +54,12 @@
  *                                and each object's facts in ci.objects names
  *                                (see "Capture-time detections"); Memory's
  *                                promote stage does not read them yet
- *   location                     where on Earth the whole thing sits
+ *   location                     where on Earth the whole thing sits, as
+ *                                the phone fixed it at capture
+ *   geo_pose                     where the scan sits now that people placed
+ *                                it, heading from true north
+ *                                (./memory_geo_pose.ts), when given one
+ *   notes                        what a person wrote about the scan
  */
 import type { Context, Hono } from 'hono'
 import type {
@@ -74,6 +79,15 @@ import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/obje
 import * as fs from 'node:fs/promises'
 import { isNotFound, readBytes } from './fs_util.ts'
 import { MEASURED_BOX_BASES, readSidecarDetections, type SidecarDetection } from './world/sidecar_detections.ts'
+import { legacyObjectName } from '../src/shared/object-id.ts'
+import { noObjectEdits, type ObjectEdit, type ScanObjectEdits } from '../src/shared/scan-object-edits.ts'
+import { capText, MAX_CATEGORY_CHARS, MAX_LABEL_CHARS, MAX_NOTES_CHARS } from '../src/shared/tag-limits.ts'
+import { applyFactsPatch, isFactsEmpty } from '../src/shared/object-facts.ts'
+import { applyTagFieldsPatch } from '../src/shared/tag-fields.ts'
+import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
+import { transformPoint } from '../src/world/geo.ts'
+import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
+import { memoryGeoPose, type ScanGeoPoseInput } from './memory_geo_pose.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -160,6 +174,29 @@ export interface PushDeps {
    * before. Absent, `spatial_frame` is exactly what it was before a Place could be georeferenced.
    */
   place?: { georeference: ProjectGeoreference | null; georefVersion: number }
+  /**
+   * What people did to the scan's tags in the editor (src/shared/scan-object-edits.ts, TAM-2): applied to the capture's
+   * detections before they are sent, and the objects added by hand sent with them. Absent, the capture is sent as uploaded.
+   * Its `scanRevision` names the version sent: the last patch to the tags or to the scan itself (G23).
+   */
+  edits?: ScanObjectEdits
+  /**
+   * Where the scan is on Earth now that people placed it (G23): the geo-map package's `scanGeoPoseOf(world, scan)`, or the
+   * geo-pose route's reply, read by ./memory_geo_pose.ts and sent as `geo_pose`, heading from true north. Absent or with no
+   * pose, the event has no `geo_pose`: the capture's own fix still goes as `location`.
+   */
+  geoPose?: ScanGeoPoseInput | null
+}
+
+/**
+ * The `source_id` of a scan's event: its scanId while the capture is as uploaded and unedited, so a re-push of the same
+ * scan is a duplicate. A scan stored over by a resave of its capture (`replacements` in its sidecar,
+ * server/world/scan_replace.ts) and one people edited (`revision`, the last patch to its tags or to the scan itself:
+ * ScanObjectEdits.scanRevision, so a rename, new notes, a move or a place on the map count) carries what changed after it,
+ * so the changed scan reaches Memory as a new event of the same scan instead of being skipped as the one it already has.
+ */
+export function memorySourceId(scanId: string, replacements: number, revision: string | null): string {
+  return scanId + (replacements > 0 ? `#r${replacements}` : '') + (revision ? `#${revision}` : '')
 }
 
 // ── Core push ─────────────────────────────────────────────────────────────────
@@ -651,21 +688,67 @@ function spatialFrame(
 // The sidecar is read by server/world/sidecar_detections.ts, the reader thing
 // correspondence uses too, so the two can no longer disagree on what an entry is.
 
-/** One capture-time detection on the wire. Only what the sidecar carried: nothing is defaulted. */
-function meshObjectWire(d: SidecarDetection) {
+/**
+ * One capture-time detection on the wire, with what a person set on it in the editor (`edit`, TAM-2) laid over what the
+ * sidecar carried: their label, description, facts (each marked theirs in `facts_source`), category, notes, own fields
+ * and where they moved it. Nothing is defaulted. The label is held to the length every client keeps (TAM-11).
+ *
+ * A move is placed with the tag node's frames in the scan's GLB (`frames`, server/world/scan_tag_frames.ts): its point
+ * goes where the move took the node, and a measured box turns and stretches with it (tagMotion, src/shared/object-move.ts).
+ * Without the frames nobody can say where the move put it, and it goes where the capture put it, not marked moved.
+ */
+function meshObjectWire(d: SidecarDetection, edit: ObjectEdit = {}, frames?: ScanTagFrames) {
   const measured = d.obb && MEASURED_BOX_BASES.has(d.obb.basis) ? d.obb : null
+  const motion = edit.move && frames ? tagMotion(frames, edit.move) : null
+  const applied = edit.facts ? applyFactsPatch({ facts: d.facts ?? {}, sources: d.factSources ?? {} }, edit.facts) : null
+  const facts = applied ? (isFactsEmpty(applied.facts) ? undefined : applied.facts) : d.facts
+  const factSources = applied ? applied.sources : d.factSources
+  // A person's fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts): a key they
+  // set replaces the scan's value of it, and the scan's other keys are still sent (TAM-6).
+  const fields = edit.fields ? applyTagFieldsPatch(d.fields, edit.fields) : d.fields
   return {
-    label: d.label.trim(),
-    world_pos: d.worldPos,
+    label: capText((edit.label ?? d.label).trim(), MAX_LABEL_CHARS),
+    world_pos: motion ? transformPoint(motion.matrix, d.worldPos) : d.worldPos,
     ...(d.confidence !== null ? { confidence: d.confidence } : {}),
     ...(d.objectId ? { object_id: d.objectId } : {}),
-    ...(d.description ? { description: d.description } : {}),
+    ...(edit.description ?? d.description ? { description: edit.description ?? d.description } : {}),
     // name, category, brand, ..., length_mm, mass_g: Memory's column names (`name` is facts.name).
-    ...(d.facts ? factsToMemoryProperties(d.facts) : {}),
-    ...(d.facts && d.factSources ? { facts_source: factSourcesToMemory(d.factSources) } : {}),
-    ...(d.labelSource ? { label_source: d.labelSource } : {}),
+    ...(facts ? factsToMemoryProperties(facts) : {}),
+    ...(facts && factSources ? { facts_source: factSourcesToMemory(factSources) } : {}),
+    ...(edit.label ? { label_source: 'user' } : d.labelSource ? { label_source: d.labelSource } : {}),
     ...(d.origin ? { origin: d.origin } : {}),
-    ...(measured ? { extent_m: measured.size, rotation: measured.rotation } : {}),
+    ...(edit.category ? { tag_category: capText(edit.category, MAX_CATEGORY_CHARS) } : {}),
+    ...(edit.notes ? { notes: capText(edit.notes, MAX_NOTES_CHARS) } : {}),
+    // A person's own typed fields, in the Quest's wire form ({key: {type, value}}): their keys are never Memory's names.
+    ...(fields ? { fields } : {}),
+    ...(motion ? { moved_by_hand: true } : {}),
+    ...(measured
+      ? motion
+        ? {
+          extent_m: { x: measured.size.x * Math.abs(motion.stretch.x), y: measured.size.y * Math.abs(motion.stretch.y), z: measured.size.z * Math.abs(motion.stretch.z) },
+          rotation: multiplyQuat(motion.turn, measured.rotation),
+        }
+        : { extent_m: measured.size, rotation: measured.rotation }
+      : {}),
+  }
+}
+
+/** An object a person added to the scan by hand in the editor, on the wire as a capture-time detection is. */
+function addedObjectWire(object: ScanObjectEdits['added'][number]) {
+  const edit = object.edit
+  return {
+    label: capText(object.label.trim(), MAX_LABEL_CHARS),
+    world_pos: object.position,
+    object_id: object.targetId,
+    ...(edit.description ? { description: edit.description } : {}),
+    ...(edit.facts ? factsToMemoryProperties(edit.facts) : {}),
+    ...(edit.facts ? { facts_source: factSourcesToMemory(applyFactsPatch({ facts: {}, sources: {} }, edit.facts).sources) } : {}),
+    label_source: 'user',
+    origin: 'user',
+    ...(edit.category ? { tag_category: capText(edit.category, MAX_CATEGORY_CHARS) } : {}),
+    ...(edit.notes ? { notes: capText(edit.notes, MAX_NOTES_CHARS) } : {}),
+    ...(edit.fields ? { fields: edit.fields } : {}),
+    added_by_hand: true,
   }
 }
 
@@ -841,6 +924,15 @@ function extentProvenance(manifest: SplatDetectManifest | null, fit: MetricFit |
   }
 }
 
+/**
+ * What a person wrote about the scan, or null: the row's `notes` (the geo-map package's ScanManifest.notes, its scan details
+ * patches folded), read without its type, which this tree's ScanManifest does not have yet.
+ */
+function scanNotesOf(scan: ScanManifest): string | null {
+  const notes: unknown = (scan as { notes?: unknown }).notes
+  return typeof notes === 'string' && notes.trim() !== '' ? notes : null
+}
+
 /** Human-readable one-liner for the memory event title. */
 function scanTitle(scan: Pick<ScanManifest, 'name' | 'scanId'>, geo: GeoPose | null | undefined): string {
   const place = geo?.address ?? geo?.displayAddress
@@ -874,7 +966,7 @@ export async function pushScanToMemory(
   const readFile = deps.readFile ?? ((path: string) => readBytes(path))
   const readTextFile = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
   const statFile = deps.statFile ?? ((path: string) => fs.stat(path))
-  const sourceId = scan.scanId
+  const edits = deps.edits ?? noObjectEdits()
   const base = scan.filename.replace(/\.glb$/i, '')
 
   // 1. GLB → POST {base}/files/upload (multipart field `files`).
@@ -951,12 +1043,35 @@ export async function pushScanToMemory(
   //    population of Things, each with a real world position and its own
   //    confidence, which until now reached Memory only as a count. A label
   //    that is only spaces is no label here.
-  let meshDetections: SidecarDetection[] = []
+  //    Each goes with what people did to it in the editor (TAM-2): a tag they deleted (hid) is not sent, and the objects
+  //    they added by hand are sent with the rest. A tag is keyed as the exporter keyed its node: its objectId, or its
+  //    label and place among the entries for a sidecar older than objectIds (thingLikesForScan does the same).
+  let meshDetections: Array<{ detection: SidecarDetection; edit: ObjectEdit; key: string }> = []
+  let replacements = 0
   try {
     const meta = JSON.parse(await readTextFile(`${deps.scansDir}/${base}.json`)) as Record<string, unknown>
-    meshDetections = readSidecarDetections(meta?.['detections']).filter((d) => d.label.trim() !== '')
+    const count = meta?.['replacements']
+    replacements = typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : 0
+    meshDetections = readSidecarDetections(meta?.['detections'])
+      .map((detection, index) => {
+        const key = detection.objectId ?? legacyObjectName(detection.label, index + 1)
+        return { detection, edit: edits.byKey.get(key) ?? {}, key }
+      })
+      .filter(({ detection, edit }) => !edit.hidden && (edit.label ?? detection.label).trim() !== '')
   } catch { /* no upload sidecar (or an older one without positions) */ }
-  const meshObjects = meshDetections.map(meshObjectWire)
+  // Where a moved tag's node sits in the GLB the editor drew, read only when a tag was moved.
+  const frames = meshDetections.some(({ edit }) => edit.move)
+    ? await readScanTagFrames(deps.scansDir, scan.filename, { readFile, readTextFile })
+    : new Map<string, ScanTagFrames>()
+  const meshObjects = [
+    ...meshDetections.map(({ detection, edit, key }) => meshObjectWire(detection, edit, frames.get(key))),
+    ...edits.added.map(addedObjectWire),
+  ]
+  const sourceId = memorySourceId(scan.scanId, replacements, edits.scanRevision)
+  // Where the scan is now, as people placed it (G23), and what they wrote about it: the name is the title's, read off the
+  // row as the notes are (the geo-map package folds a scan's details patches onto its row).
+  const geoPose = memoryGeoPose(deps.geoPose)
+  const scanNotes = scanNotesOf(scan)
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
   // the controller folds `payload` into event.metadata — so location travels in
@@ -984,6 +1099,13 @@ export async function pushScanToMemory(
     description: descriptionParts.join(' ') || 'A 3D room scan.',
     payload: {
       scan_id: scan.scanId,
+      // What the scan's content is as of, only when it changed after the upload: how many times a resave of its capture
+      // replaced it, and the last editor patch laid over it or over the scan itself (a move, a rename, its notes, its place
+      // on the map). `source_id` carries both, so each version is its own event (memorySourceId). Absent for a scan as
+      // uploaded, whose payload stays what it always was.
+      ...(replacements > 0 ? { scan_replacements: replacements } : {}),
+      ...(edits.scanRevision ? { edit_revision: edits.scanRevision } : {}),
+      ...(scanNotes ? { notes: scanNotes } : {}),
       session_id: scan.sessionId ?? null,
       glb_filename: scan.filename,
       glb_file_id: glbFileId,
@@ -1023,11 +1145,14 @@ export async function pushScanToMemory(
           lon: geo.lng ?? null,
           address: geo.address ?? null,
           display_address: geo.displayAddress ?? null,
-          // The phone's compass heading when the scan was exported: where the phone happened to point, from MAGNETIC north (a web compass
-          // is magnetic on every platform). It is not the heading of the scan or of its frame, which is what the old name `bearing` was
-          // read as; the heading of the Place frame is `spatial_frame.georeference.bearingDeg`, true north.
+          // The phone's compass heading when the scan was exported: where the phone happened to point. It is not the heading of the
+          // scan or of its frame, which is what the old name `bearing` was read as; the heading of the Place frame is
+          // `spatial_frame.georeference.bearingDeg`, true north. `northReference` is the north it counts from, as the capture's
+          // sidecar says (`geoBearingReference`, which the scan's geoPose carries as `bearingReference`): 'true' only when it says
+          // so, as the iOS shell's Core Location heading does. Anything else is 'magnetic': a web compass's reading, a sidecar that
+          // names no north, and one that names a north this does not know.
           device_heading_at_export: geo.bearing ?? null,
-          northReference: 'magnetic',
+          northReference: geo.bearingReference === 'true' ? 'true' : 'magnetic',
           // DEPRECATED, kept so a consumer that still reads it does not break: the same number as `device_heading_at_export`, with the
           // meaning it always had and never said. It will be removed.
           bearing: geo.bearing ?? null,
@@ -1035,6 +1160,9 @@ export async function pushScanToMemory(
           accuracy_m: geo.accuracyM ?? null,
         }
         : null,
+      // Where the scan sits now, which a move or a place on the map changed since the capture: heading from TRUE north
+      // (./memory_geo_pose.ts). Absent when the caller has no pose, so such a payload is what it was.
+      ...(geoPose ? { geo_pose: geoPose } : {}),
       ...(glbSkippedReason ? { glb_skipped_reason: glbSkippedReason } : {}),
     },
   }
@@ -1066,7 +1194,7 @@ export async function pushScanToMemory(
     splatArtifactCount: splatArtifacts.length,
     splatFileIds,
     spatialFrameMetric: fit !== null,
-    meshObjectCount: meshDetections.length,
+    meshObjectCount: meshObjects.length,
     sourceId,
   }
 }

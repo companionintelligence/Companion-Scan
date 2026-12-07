@@ -506,8 +506,21 @@ export class SceneEditor {
   }
 }
 
-/** What a save run reports to the Edit panel. */
-export type EditSaveState = 'saving' | 'saved' | 'failed'
+/**
+ * What a save run reports to the Edit panel. 'conflict': an edit was refused because someone else changed the same field
+ * first (isEditConflictError); it is no longer pending, and the other person's value is shown.
+ */
+export type EditSaveState = 'saving' | 'saved' | 'failed' | 'conflict'
+
+/**
+ * True when the server refused an edit because someone else changed the same field of the same object since this editor
+ * read the world (a 409 with `conflicts`, TAM-7). postEditPatch in viewer.ts marks the error `conflict: true` once it has
+ * drawn the other person's value and dropped the refused one: sending the edit again would write over a change its
+ * person never saw, so it is not kept pending.
+ */
+export function isEditConflictError(error: unknown): boolean {
+  return (error as { conflict?: unknown } | null)?.conflict === true
+}
 
 /**
  * True when the server refused an edit for good: a 4xx other than 408 or 429. Sending the
@@ -536,6 +549,8 @@ interface PendingEdit {
   refused: boolean
   /** The world link refused this edit (401, 403). Only meaningful once refused is true. */
   linkRefused: boolean
+  /** Dropped because someone else changed the same field first (isEditConflictError): it never reached the server. */
+  conflicted: boolean
 }
 
 /** A save's own edit and the key it was queued under. */
@@ -554,9 +569,12 @@ type RunResult = boolean | 'superseded'
  * Patch saves for in-memory edits. An edit that fails stays pending, and every later
  * save tries the pending edits again, oldest first, so it reaches the server once a
  * save succeeds. An edit the server refuses for good stays pending too, so it still
- * counts as unsaved, but later saves do not post it again. Runs are serialized, so two
- * saves never post at the same time. A newer save for the same key replaces the older
- * closure, which already reads the latest in-memory state.
+ * counts as unsaved, but later saves do not post it again. An edit refused because
+ * someone else changed the same field first (isEditConflictError) is dropped instead:
+ * the other person's value is what the scene shows, and the queue reports 'conflict'
+ * once it drains. Runs are serialized, so two saves never post at the same time. A newer
+ * save for the same key replaces the older closure, which already reads the latest
+ * in-memory state.
  */
 export class PendingSaves {
   private readonly _notify: (state: EditSaveState) => void
@@ -566,6 +584,8 @@ export class PendingSaves {
   private _chain: Promise<void> = Promise.resolve()
   private _queued = 0
   private _epoch = 0
+  /** An edit was dropped for a conflict since the queue last drained: the drain reports 'conflict'. */
+  private _conflicted = false
 
   constructor(notify: (state: EditSaveState) => void) {
     this._notify = notify
@@ -610,7 +630,7 @@ export class PendingSaves {
   save(key: string | null, edit?: () => Promise<void>): Promise<boolean> {
     // Taken now, not when the run starts: a Place switch between the two makes this run stale.
     const epoch = this._epoch
-    const own: OwnEdit | null = key !== null && edit ? { key, entry: { edit, refused: false, linkRefused: false } } : null
+    const own: OwnEdit | null = key !== null && edit ? { key, entry: { edit, refused: false, linkRefused: false, conflicted: false } } : null
     if (own) this._pending.set(own.key, own.entry)
     this._queued++
     const run = this._chain.then(() => this._run(epoch, own))
@@ -624,6 +644,7 @@ export class PendingSaves {
     this._epoch++
     this._pending.clear()
     this._newestRun.clear()
+    this._conflicted = false
   }
 
   /** A save that a newer save replaced answers with the newer save's run: its edit is the one that posts. */
@@ -662,7 +683,12 @@ export class PendingSaves {
           console.error('[viewer] edit not saved:', error)
           anyFailed = true
           if (entry === own?.entry) ownPosted = false
-          if (isPermanentEditError(error)) {
+          if (isEditConflictError(error)) {
+            // Its value lost to a newer one, which is shown: nothing of it is left to send.
+            entry.conflicted = true
+            if (this._pending.get(key) === entry) this._pending.delete(key)
+            if (current()) this._conflicted = true
+          } else if (isPermanentEditError(error)) {
             entry.refused = true
             entry.linkRefused = isLinkRefusalError(error)
           }
@@ -670,14 +696,20 @@ export class PendingSaves {
       }
     }
     this._queued--
-    // Report once the queue drains, and only if no Place switch overtook this run. The panel
-    // says "Not saved" while any edit is still pending, including one the server refused.
-    if (current() && this._queued === 0) this._notify(this._pending.size > 0 ? 'failed' : 'saved')
+    // Report once the queue drains, and only if no Place switch overtook this run. A conflict is said first, since the
+    // person's own value was replaced on screen; the panel's conflict line also says whether anything is still unsaved.
+    // Otherwise the panel says "Not saved" while any edit is still pending, including one the server refused.
+    if (current() && this._queued === 0) {
+      const conflicted = this._conflicted
+      this._conflicted = false
+      this._notify(conflicted ? 'conflict' : this._pending.size > 0 ? 'failed' : 'saved')
+    }
     if (own === null) return current() && !anyFailed && this._pending.size === 0
     if (ownPosted !== undefined) return ownPosted
     // This run did not reach the save's edit. A Place switch dropped it. Otherwise an earlier
-    // run already posted it (it has left the queue), or a newer save for the key replaced it.
-    if (!current()) return false
+    // run already posted it (it has left the queue), or dropped it for a conflict, or a newer
+    // save for the key replaced it.
+    if (!current() || own.entry.conflicted) return false
     return this._pending.has(own.key) ? 'superseded' : true
   }
 }

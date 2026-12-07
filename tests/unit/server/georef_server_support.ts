@@ -37,6 +37,8 @@ export interface Credential {
 
 export interface RunningServer {
   root: string
+  /** Where it listens (`http://127.0.0.1:<port>`), for a request `send` cannot make, such as a multipart upload. */
+  base: string
   registryFile: string
   worldsDir: string
   scansDir: string
@@ -147,6 +149,7 @@ export async function startServer(env: Record<string, string> = {}, options: Sta
     const base = `http://127.0.0.1:${outcome.port}`
     return {
       root,
+      base,
       registryFile,
       worldsDir,
       scansDir,

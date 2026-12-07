@@ -11,11 +11,14 @@
  *
  * ## The fields
  *
- * `label`, the semantic `tag` (EditPatch.category), `notes`, `description` and `facts` (with `factSources`). The first
+ * `label`, the semantic `tag` (EditPatch.category), `notes`, `description`, `facts` (with `factSources`) and a person's
+ * own typed `fields` (src/shared/tag-fields.ts, TAM-6), which the Quest adds and the Edit tab's Fields section edits
+ * (./object-fields-panel.ts). The first
  * time a node is touched its scan's values are kept under `userData.baseFields`, so a clear (a `null` in a patch, the
  * details form's Revert) puts the scan's value back: the vision model's, the runtime scene's, or an edit a phone user
  * made before the upload. A person's value carries the source 'user' (`labelSource`, `descriptionSource`,
- * `factSources`), and `reviewedByUser` says whether any field came from a person.
+ * `factSources`), and `reviewedByUser` says whether any field came from a person. A person's own `fields` are laid over
+ * the scan's key by key with applyTagFieldsPatch, as the replay, the export and the Memory push lay them.
  *
  * The replay (applyStoredPatches in viewer.ts) resolves the log with resolveThingTagsForScan (src/shared/thing_tags.ts),
  * each object patch under its object's own id (editTargetPatches), and lays the result over the base with
@@ -34,6 +37,7 @@
 import * as THREE from 'three'
 import type { ResolvedThingTag, UserObjectSpec } from '../shared/thing_tags.ts'
 import { applyFactsPatch, OBJECT_FACT_KEYS } from '../shared/object-facts.ts'
+import { applyTagFieldsPatch, mergeTagFieldsPatches, readTagFields, type TagFields, type TagFieldsPatch } from '../shared/tag-fields.ts'
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import type { EditPatch, FactSource, LabelSource, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectFactsPatch } from '../world/types.ts'
 import { hasLabelledAncestor } from './detections.ts'
@@ -121,6 +125,8 @@ export interface ObjectFieldsPatch {
   notes?: string | null
   description?: string | null
   facts?: ObjectFactsPatch
+  /** A person's own typed fields (TAM-6): a field sets its key, `null` takes the person's value of it back. */
+  fields?: TagFieldsPatch
 }
 
 /** What the scan itself says about an object, kept once on the node under `baseFields`. */
@@ -134,6 +140,8 @@ export interface ObjectBase {
   facts: ObjectFacts
   factSources: ObjectFactSources
   reviewedByUser: boolean
+  /** The typed fields the Quest exported with the tag (TAM-6), read as the server reads them. */
+  fields?: TagFields
 }
 
 const BASE_KEY = 'baseFields'
@@ -195,6 +203,8 @@ export function baseOf(node: THREE.Object3D): ObjectBase {
     factSources: plainSources(ud['factSources'], facts),
     reviewedByUser: ud['reviewedByUser'] === true,
   }
+  const fields = readTagFields(ud['fields'])
+  if (fields) base.fields = fields
   ud[BASE_KEY] = base
   return base
 }
@@ -275,7 +285,24 @@ export function applyObjectFields(node: THREE.Object3D, fields: ObjectFieldsPatc
     ud['factSources'] = sources
   }
 
+  if (fields.fields && typeof fields.fields === 'object') setOrDelete(ud, 'fields', applyOwnFieldsPatch(readTagFields(ud['fields']), base.fields, fields.fields))
+
   ud['reviewedByUser'] = base.reviewedByUser || hasUserField(ud)
+}
+
+/**
+ * `patch` over the own fields an object shows now (`current`), its scan's being `base`: a field sets its key, and a
+ * `null` takes the person's value back, so the scan's own value of the key shows again, or the key goes when the scan
+ * has none. The replay gives the same fields for the same log: applyTagFieldsPatch, key by key.
+ */
+export function applyOwnFieldsPatch(current: TagFields | undefined, base: TagFields | undefined, patch: TagFieldsPatch): TagFields | undefined {
+  const live: TagFieldsPatch = {}
+  for (const [key, entry] of Object.entries(patch)) {
+    const baseKey = entry === null ? Object.keys(base ?? {}).find((candidate) => candidate.toLowerCase() === key.toLowerCase()) : undefined
+    if (baseKey !== undefined) live[baseKey] = base![baseKey]!
+    else live[key] = entry
+  }
+  return applyTagFieldsPatch(current, live)
 }
 
 /** Puts every field back to what the scan says. */
@@ -292,6 +319,7 @@ export function resetObjectFields(node: THREE.Object3D): void {
   ud['facts'] = plainFacts(base.facts)
   ud['factSources'] = { ...base.factSources }
   ud['reviewedByUser'] = base.reviewedByUser
+  setOrDelete(ud, 'fields', base.fields)
 }
 
 /**
@@ -315,6 +343,8 @@ export function applyResolvedTag(node: THREE.Object3D, tag: ResolvedThingTag | u
     ud['factSources'] = sources
     ud['reviewedByUser'] = base.reviewedByUser || hasUserField(ud)
   }
+  // A person's own fields over the Quest's, key by key, as the Memory push and the export lay them (TAM-6).
+  if (tag.fields) setOrDelete(node.userData as Record<string, unknown>, 'fields', applyTagFieldsPatch(baseOf(node).fields, tag.fields))
 }
 
 // ─── Saving only what changed ───────────────────────────────────────────────
@@ -330,6 +360,8 @@ export function mergeObjectFields(a: ObjectFieldsPatch | undefined, b: ObjectFie
     if (b[key] !== undefined) out[key] = b[key]
   }
   if (b.facts) out.facts = { ...(a?.facts ?? {}), ...cloneFactsPatch(b.facts) }
+  // Key by key, another spelling of a key and a `null` included (mergeTagFieldsPatches, src/shared/tag-fields.ts).
+  if (b.fields) out.fields = mergeTagFieldsPatches(a?.fields, b.fields)
   return out
 }
 
@@ -345,7 +377,9 @@ function cloneFactsPatch(patch: ObjectFactsPatch): ObjectFactsPatch {
 
 export function isEmptyObjectFields(fields: ObjectFieldsPatch | undefined): boolean {
   if (!fields) return true
-  return FIELD_KEYS.every((key) => fields[key] === undefined) && (!fields.facts || Object.keys(fields.facts).length === 0)
+  return FIELD_KEYS.every((key) => fields[key] === undefined)
+    && (!fields.facts || Object.keys(fields.facts).length === 0)
+    && (!fields.fields || Object.keys(fields.fields).length === 0)
 }
 
 /** The fields of a patch body: only those set, and `facts` only when it names a key. */
@@ -355,6 +389,7 @@ export function objectFieldsBody(fields: ObjectFieldsPatch): ObjectFieldsPatch {
     if (fields[key] !== undefined) body[key] = fields[key]
   }
   if (fields.facts && Object.keys(fields.facts).length > 0) body.facts = cloneFactsPatch(fields.facts)
+  if (fields.fields && Object.keys(fields.fields).length > 0) body.fields = mergeTagFieldsPatches(undefined, fields.fields)
   return body
 }
 
@@ -391,7 +426,40 @@ export class PendingObjectFields {
       }
       if (Object.keys(current.facts).length === 0) delete current.facts
     }
+    if (sent.fields && current.fields) {
+      // A key spelled again while the post was out stays, as a value changed again does.
+      for (const fieldKey of Object.keys(sent.fields)) {
+        if (Object.hasOwn(current.fields, fieldKey) && sameValue(current.fields[fieldKey], sent.fields[fieldKey])) delete current.fields[fieldKey]
+      }
+      if (Object.keys(current.fields).length === 0) delete current.fields
+    }
     if (isEmptyObjectFields(current)) this._byKey.delete(key)
+  }
+
+  /**
+   * Forgets the staged fields `names`, named as changedFields names them (src/world/patch-revision.ts: `label`,
+   * `category`, `notes`, `description`, `facts.<key>`, `fields.<key>` in lower case): their save was refused because
+   * someone else changed them first (TAM-7), so the other person's value is the one to show, and a later save of the
+   * object must not send them again. A typed field is matched by its key with case ignored, as the server compares it.
+   * Returns what is still staged for `key`.
+   */
+  drop(key: string, names: Iterable<string>): ObjectFieldsPatch | undefined {
+    const current = this._byKey.get(key)
+    if (!current) return undefined
+    for (const name of names) {
+      const field = FIELD_KEYS.find((candidate) => candidate === name)
+      if (field) delete current[field]
+      else if (name.startsWith('facts.') && current.facts) delete current.facts[name.slice('facts.'.length) as keyof ObjectFactsPatch]
+      else if (name.startsWith('fields.') && current.fields) {
+        const lower = name.slice('fields.'.length).toLowerCase()
+        for (const fieldKey of Object.keys(current.fields)) if (fieldKey.toLowerCase() === lower) delete current.fields[fieldKey]
+      }
+    }
+    if (current.facts && Object.keys(current.facts).length === 0) delete current.facts
+    if (current.fields && Object.keys(current.fields).length === 0) delete current.fields
+    if (!isEmptyObjectFields(current)) return current
+    this._byKey.delete(key)
+    return undefined
   }
 
   /** Forgets everything. Called with the Place switch that drops the unsaved edits (PendingSaves.clear). */

@@ -11,8 +11,11 @@
 import type { WorldDetection } from '../spatial/resolver.ts'
 import { formatFactsSummary } from '../shared/object-facts.ts'
 
-/** The question the panel and the drawer ask before a person's Delete. */
-export const DELETE_TAG_CONFIRM = 'Delete this tag from the scan? It goes from this phone and from the next export.'
+/**
+ * The question the panel and the drawer ask before a person's Delete. The Delete also hides the tag in the scans it
+ * already went up in (TAM-5, src/scene/uploaded-tags.ts), as the editor's Delete does.
+ */
+export const DELETE_TAG_CONFIRM = 'Delete this tag? It goes from this phone, from the scans it already went up in, and from the next export.'
 
 /** The name, then size · mass · colours · materials, as far as they are known. Empty when nothing is. */
 export function detectionFactsLine(det: Pick<WorldDetection, 'facts'>): string {

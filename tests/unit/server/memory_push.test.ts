@@ -10,11 +10,18 @@
 import { Hono } from 'hono'
 import {
   configFromEnv,
+  memorySourceId,
   pushScanToMemory,
   registerMemoryPush,
   type MemoryPushConfig,
 } from '../../../server/memory_push.ts'
-import type { ScanManifest } from '../../../src/world/types.ts'
+import type { ScanGeoPoseInput } from '../../../server/memory_geo_pose.ts'
+import type { EditPatch, ScanManifest } from '../../../src/world/types.ts'
+import { scanObjectEdits } from '../../../src/shared/scan-object-edits.ts'
+import { composeMat4 } from '../../../src/shared/object-move.ts'
+import { multiplyMat4 } from '../../../src/world/mat4.ts'
+import { Document, NodeIO } from '@gltf-transform/core'
+import { optimizeScan } from '../../../server/pipeline.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -1478,4 +1485,345 @@ test('GET /memory/status: reports enabled without ever exposing the token', asyn
   assertEquals(body.enabled, true)
   assertEquals(body.baseUrl, 'http://gateway:8642/api')
   assertEquals(body.reachable, true)
+})
+
+// ── What people did in the editor (TAM-2) ────────────────────────────────────
+
+/** The table's box in FACTS_SIDECAR: turned a quarter about +Y. */
+const TABLE_TURN = [0, 0.7071, 0, 0.7071]
+
+/**
+ * room.glb as src/export/gltf.ts writes it for FACTS_SIDECAR: each detection's node is its box (a centred mesh of its
+ * size), at the box's centre and turned as the box is, with the wireframe overlay (lines) under it.
+ */
+async function roomGlb(): Promise<Uint8Array> {
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const detections = doc.createNode('Detections')
+  const box = (name: string, objectId: string, label: string, centre: number[], turn: number[], size: number[]) => {
+    const [hx, hy, hz] = size.map((side) => side / 2)
+    const corners = new Float32Array([-hx, -hy, -hz, hx, -hy, -hz, hx, hy, -hz, -hx, hy, -hz, -hx, -hy, hz, hx, -hy, hz, hx, hy, hz, -hx, hy, hz])
+    const triangles = new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0])
+    const primitive = (mode: 1 | 4) => doc.createPrimitive().setMode(mode)
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(corners.slice()).setBuffer(buffer))
+      .setIndices(doc.createAccessor().setType('SCALAR').setArray(triangles.slice()).setBuffer(buffer))
+    detections.addChild(doc.createNode(name)
+      .setMesh(doc.createMesh(name).addPrimitive(primitive(4)))
+      .setTranslation(centre as [number, number, number])
+      .setRotation(turn as [number, number, number, number])
+      .setExtras({ label, objectId, objectType: 'detection' })
+      .addChild(doc.createNode().setMesh(doc.createMesh(`${name}-wire`).addPrimitive(primitive(1)))))
+  }
+  box('table_001', 'table_001', 'table', [1, 0.375, -2], TABLE_TURN, [1.6, 0.75, 0.9])
+  box('Gran_s_chair_002', 'Gran_s_chair_002', "Gran's chair", [0, 0.45, -1], [0, 0, 0, 1], [0.6, 0.9, 0.6])
+  const cloud = new Float32Array(3000)
+  for (let i = 0; i < cloud.length; i++) cloud[i] = (i % 97) / 97
+  const points = doc.createNode('point-cloud').setMesh(doc.createMesh('cloud').addPrimitive(
+    doc.createPrimitive().setMode(0).setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(cloud).setBuffer(buffer))))
+  doc.createScene('room').addChild(points).addChild(detections)
+  return new NodeIO().writeBinary(doc)
+}
+
+/** The patches an editor leaves on SCAN's tags (FACTS_SIDECAR), as POST /worlds/:slug/patches stores them. */
+function editorPatches(): EditPatch[] {
+  const at = (n: number) => `2026-12-04T10:0${n}:00.000Z`
+  const object = (n: number, targetId: string, over: Partial<EditPatch>): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-a', scanId: SCAN.scanId, targetId, scope: 'object', createdAt: at(n), ...over,
+  })
+  const table = `${SCAN.scanId}:table_001:lod`
+  return [
+    object(1, table, { label: 'Dining table', category: 'dining', notes: 'Seats six.' }),
+    object(2, table, { facts: { brand: 'Ercol' }, fields: { serial: { type: 'string', value: 'SN-9' } } }),
+    // The editor's LOD took the table node's place in room.glb (an upload's GLB): its box slid half a metre along x.
+    object(3, table, { transform: { matrix: composeMat4([1.5, 0.375, -2], TABLE_TURN, [1, 1, 1]) } }),
+    // The editor's Delete of the chair: a hide.
+    object(4, `${SCAN.scanId}:Gran_s_chair_002:lod`, { visible: false }),
+    object(5, `${SCAN.scanId}:user-plant`, {
+      label: 'Fern', create: { kind: 'object', origin: 'user', placedFrom: 'editor-3d' }, transform: { position: { x: 2, y: 0, z: 1 } },
+    }),
+  ]
+}
+
+test('push: what people did in the editor is sent: their label, notes, facts, fields and move, no deleted tag, and added objects', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  await fs.writeFile(`${dir}/room.glb`, await roomGlb())
+  try {
+    const edits = scanObjectEdits({ editPatches: editorPatches(), things: [], thingObservations: [] }, SCAN)
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, edits })
+    const mesh = payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>
+    assertDeepEquals(mesh.map((object) => object.label), ['Dining table', 'Fern'], 'the chair a person deleted is not sent')
+    const [table, fern] = mesh
+    assertEquals(table.object_id, 'table_001')
+    assertEquals(table.label_source, 'user')
+    assertEquals(table.tag_category, 'dining')
+    assertEquals(table.notes, 'Seats six.')
+    assertEquals(table.brand, 'Ercol')
+    assertEquals((table.facts_source as Record<string, unknown>).brand, 'user')
+    assertEquals(table.name, 'oak table', 'what the scan said and the person did not change is still sent')
+    assertDeepEquals(table.fields, { serial: { type: 'string', value: 'SN-9' } })
+    // Half a metre along x from where the capture put it, to within rounding.
+    const at = table.world_pos as { x: number; y: number; z: number }
+    assert(Math.abs(at.x - 1.5) < 1e-9 && Math.abs(at.y - 0.4) < 1e-9 && Math.abs(at.z + 2) < 1e-9, `world_pos ${JSON.stringify(at)}`)
+    assertEquals(table.moved_by_hand, true)
+    assertDeepEquals(fern, {
+      label: 'Fern',
+      world_pos: { x: 2, y: 0, z: 1 },
+      object_id: `${SCAN.scanId}:user-plant`,
+      label_source: 'user',
+      origin: 'user',
+      added_by_hand: true,
+    })
+    assertEquals(result.meshObjectCount, 2)
+    // The edited scan is a new event of the same scan: Memory has the unedited one already, and would skip it.
+    assertEquals(result.sourceId, `${SCAN.scanId}#patch-5`)
+    assertEquals(srv.seen.eventBody!.events[0].source_id, `${SCAN.scanId}#patch-5`)
+    assertEquals(payloadOf(srv.seen).edit_revision, 'patch-5')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a person\'s fields go over the scan\'s key by key, and null brings the scan\'s value back (TAM-6)', async () => {
+  // The Quest's own typed fields on the table, as its sidecar carries them.
+  const captured = {
+    serial: { type: 'string', value: 'SN-1' },
+    bought: { type: 'date', value: '2024-05-01' },
+  }
+  const sidecar = { detections: [{ ...FACTS_SIDECAR.detections[0], fields: captured }, FACTS_SIDECAR.detections[1]] }
+  const table = `${SCAN.scanId}:table_001:lod`
+  const patch = (n: number, fields: EditPatch['fields']): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-a', scanId: SCAN.scanId, targetId: table, scope: 'object',
+    createdAt: `2026-12-04T10:0${n}:00.000Z`, fields,
+  })
+  const pushed = async (patches: EditPatch[]): Promise<Record<string, unknown>> => {
+    const srv = await stubServer()
+    const dir = await tempScans('none', { sidecars: { 'room.json': sidecar } })
+    try {
+      const edits = scanObjectEdits({ editPatches: patches, things: [], thingObservations: [] }, SCAN)
+      await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, edits })
+      return (payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>)[0]!
+    } finally {
+      await srv.close()
+      await fs.rm(dir, { recursive: true })
+    }
+  }
+  const renumbered = [patch(1, { Serial: { type: 'string', value: 'SN-9' }, colour: { type: 'string', value: 'teal' } })]
+  assertDeepEquals((await pushed(renumbered)).fields, {
+    bought: { type: 'date', value: '2024-05-01' },
+    // The person's spelling of the key replaces the scan's, as the editor shows it (applyTagFieldsPatch).
+    Serial: { type: 'string', value: 'SN-9' },
+    colour: { type: 'string', value: 'teal' },
+  }, 'the scan\'s other keys are still sent')
+  const takenBack = [...renumbered, patch(2, { Serial: null })]
+  assertDeepEquals((await pushed(takenBack)).fields, {
+    serial: { type: 'string', value: 'SN-1' },
+    bought: { type: 'date', value: '2024-05-01' },
+    colour: { type: 'string', value: 'teal' },
+  }, 'null takes back the person\'s value: the scan\'s own shows again')
+  assertDeepEquals((await pushed([])).fields, captured, 'with no edit the scan\'s fields go as they are')
+})
+
+test('push: a moved tag in the optimizer\'s GLB is sent where the editor drew it, turned and stretched; an undone move is not (TAM-2)', async () => {
+  // The editor draws the optimizer's GLB (the scan's manifest names it): quantize hoisted the table's box into a child
+  // with its dequantization transform, and the editor's LOD took that child's place inside the table node.
+  const optimized = (await optimizeScan(await roomGlb())).optimized.bytes
+  // Where the LOD sat before the move: the hoisted box's transform, read from the GLB's JSON chunk.
+  const jsonLength = new DataView(optimized.buffer, optimized.byteOffset, optimized.byteLength).getUint32(12, true)
+  const json = JSON.parse(new TextDecoder().decode(optimized.subarray(20, 20 + jsonLength)))
+  const tableNode = json.nodes.find((node: { name?: string }) => node.name === 'table_001')
+  const lodNode = json.nodes[tableNode.children.find((index: number) => json.meshes[json.nodes[index].mesh].primitives[0].mode === 4)]
+  assert(!('mesh' in tableNode) && lodNode, 'the optimizer hoisted the table\'s box into a child')
+  const lod = composeMat4(lodNode.translation ?? [0, 0, 0], lodNode.rotation ?? [0, 0, 0, 1], lodNode.scale ?? [1, 1, 1])
+  // The gizmo, in the table node's frame: half a metre along its x, an eighth of a turn about its y, half again as long.
+  const c = Math.cos(Math.PI / 4)
+  const move = multiplyMat4([c, 0, -c, 0, 0, 1, 0, 0, c, 0, c, 0, 0.5, 0, 0, 1], multiplyMat4(lod, [1.5, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))
+  const table = `${SCAN.scanId}:table_001:lod`
+  const patch = (n: number, matrix: number[], revertsPatchId?: string): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-a', scanId: SCAN.scanId, targetId: table, scope: 'object',
+    createdAt: `2026-12-04T10:0${n}:00.000Z`, transform: { matrix }, ...(revertsPatchId ? { revertsPatchId } : {}),
+  })
+  const pushed = async (patches: EditPatch[], files: 'optimized' | 'none'): Promise<Record<string, unknown>> => {
+    const srv = await stubServer()
+    const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+    if (files === 'optimized') {
+      await fs.writeFile(`${dir}/room.opt.glb`, optimized)
+      await fs.writeFile(`${dir}/room.manifest.json`, JSON.stringify({ artifacts: { optimized: { filename: 'room.opt.glb' } } }))
+    }
+    try {
+      const edits = scanObjectEdits({ editPatches: patches, things: [], thingObservations: [] }, SCAN)
+      await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, edits })
+      return (payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>)[0]!
+    } finally {
+      await srv.close()
+      await fs.rm(dir, { recursive: true })
+    }
+  }
+  const close = (got: unknown, want: Record<string, number>, what: string) => {
+    for (const [axis, value] of Object.entries(want)) {
+      const actual = (got as Record<string, number>)[axis]!
+      assert(Math.abs(actual - value) < 1e-4, `${what}.${axis} is ${actual}, want ${value}`)
+    }
+  }
+
+  const moved = await pushed([patch(1, move)], 'optimized')
+  // The table's x is the scan's -z (its quarter turn), so its box slid from z -2 to -2.5; the sidecar's point, 2.5 cm
+  // above the box's centre, went with it.
+  close(moved.world_pos, { x: 1, y: 0.4, z: -2.5 }, 'world_pos')
+  assertEquals(moved.moved_by_hand, true)
+  // A measured box (a scene volume): its quarter turn and the eighth make three eighths about +Y, and its own x is half
+  // again as long.
+  close(moved.rotation, { x: 0, y: Math.sin(3 * Math.PI / 8), z: 0, w: Math.cos(3 * Math.PI / 8) }, 'rotation')
+  close(moved.extent_m, { x: 2.4, y: 0.75, z: 0.9 }, 'extent_m')
+
+  // Undoing the first move sends the place the scan gave it back: not moved.
+  const undone = await pushed([patch(1, move), patch(2, lod, 'patch-1')], 'optimized')
+  assertDeepEquals(undone.world_pos, { x: 1, y: 0.4, z: -2 })
+  assertEquals('moved_by_hand' in undone, false)
+  assertDeepEquals(undone.rotation, { x: 0, y: 0.7071, z: 0, w: 0.7071 })
+
+  // No GLB to read the table's node from: nobody can say where the move put it, so it goes where the capture put it.
+  const unread = await pushed([patch(1, move)], 'none')
+  assertDeepEquals(unread.world_pos, { x: 1, y: 0.4, z: -2 })
+  assertEquals('moved_by_hand' in unread, false)
+})
+
+test('push: a scan nobody edited keeps its scanId as source_id, so a re-push is still a duplicate', async () => {
+  assertEquals(memorySourceId('scan-a', 0, null), 'scan-a')
+  assertEquals(memorySourceId('scan-a', 2, null), 'scan-a#r2')
+  assertEquals(memorySourceId('scan-a', 1, 'patch-9'), 'scan-a#r1#patch-9')
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    const edits = scanObjectEdits({ editPatches: [], things: [], thingObservations: [] }, SCAN)
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, edits })
+    assertEquals(result.sourceId, SCAN.scanId)
+    assertEquals('edit_revision' in payloadOf(srv.seen), false)
+    assertEquals(result.meshObjectCount, 2)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+// ── The scan itself, as people left it (G23) ──────────────────────────────────
+
+/**
+ * A patch of the scan itself, as the routes store one: scope 'scan', named by the scan's id and its file name. The geo-map
+ * package's scan details route (a rename, notes) and map placement route (a matrix and its `geoAnchor`) store theirs this
+ * way, and the editor's move of a scan is one with a matrix. `scanDetails` and `geoAnchor` are that package's fields, which
+ * this tree's EditPatch does not have yet: the push reads neither, only that the scan's own patches change its version.
+ */
+function scanPatch(n: number, over: Record<string, unknown>): EditPatch {
+  return {
+    patchId: `scan-patch-${n}`, worldId: 'world-a', scanId: SCAN.scanId, targetId: SCAN.filename, scope: 'scan',
+    createdAt: `2026-12-04T11:0${n}:00.000Z`, ...over,
+  } as EditPatch
+}
+
+/** What one push of `scan` sends, after `patches`, with `geoPose` when given. */
+async function pushedEvent(scan: ScanManifest, patches: EditPatch[], geoPose?: unknown) {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    const edits = scanObjectEdits({ editPatches: patches, things: [], thingObservations: [] }, scan)
+    const result = await pushScanToMemory(cfgFor(srv.base), scan, {
+      scansDir: dir, edits, ...(geoPose !== undefined ? { geoPose: geoPose as ScanGeoPoseInput | null } : {}),
+    })
+    return { sourceId: result.sourceId, title: srv.seen.eventBody!.events[0].title, payload: payloadOf(srv.seen) }
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+}
+
+test('push G23: a scan renamed and given notes is a new event of the same scan, with its new name and its notes', async () => {
+  const before = await pushedEvent(SCAN, [])
+  assertEquals(before.sourceId, SCAN.scanId)
+  assertEquals('notes' in before.payload, false)
+
+  // The details route stores the patch and folds the name and notes onto the row the push reads (geo-map's
+  // settleScanDetails): the row is given here as that fold leaves it.
+  const details = scanPatch(1, { scanDetails: { name: 'Gran\'s front room', notes: 'Before the new carpet.' } })
+  const renamed = { ...SCAN, name: 'Gran\'s front room', notes: 'Before the new carpet.' } as ScanManifest
+  const after = await pushedEvent(renamed, [details])
+  assertEquals(after.sourceId, `${SCAN.scanId}#scan-patch-1`, 'a new source_id, so Memory does not skip it as the event it has')
+  assertEquals(after.payload.edit_revision, 'scan-patch-1')
+  assertEquals(after.title, 'Scanned Gran\'s front room — 220 Sample Street, Exampleville, CA')
+  assertEquals(after.payload.notes, 'Before the new carpet.')
+
+  // Pushed again as it is: the same source_id, a duplicate Memory skips.
+  assertEquals((await pushedEvent(renamed, [details])).sourceId, after.sourceId)
+  // Notes of only spaces are none.
+  assertEquals('notes' in (await pushedEvent({ ...renamed, notes: '   ' } as ScanManifest, [details])).payload, false)
+})
+
+test('push G23: a move of the scan, its undo and a place on the map change its version; another scan\'s do not', async () => {
+  const MOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, -1, 1]
+  const move = scanPatch(1, { transform: { matrix: MOVED } })
+  assertEquals((await pushedEvent(SCAN, [move])).sourceId, `${SCAN.scanId}#scan-patch-1`)
+  const undo = scanPatch(2, { transform: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, revertsPatchId: move.patchId })
+  assertEquals((await pushedEvent(SCAN, [move, undo])).sourceId, `${SCAN.scanId}#scan-patch-2`)
+  const onTheMap = scanPatch(3, {
+    transform: { matrix: MOVED },
+    geoAnchor: { lat: 35.0047, lng: -116.0016, height: null, headingDeg: 90 },
+  })
+  assertEquals((await pushedEvent(SCAN, [move, undo, onTheMap])).sourceId, `${SCAN.scanId}#scan-patch-3`)
+
+  // A patch named only by the scan's file name is the scan's too (patchTargetsScan); another scan's is not.
+  const byFile = { ...scanPatch(4, { transform: { matrix: MOVED } }), scanId: undefined } as EditPatch
+  assertEquals((await pushedEvent(SCAN, [move, byFile])).sourceId, `${SCAN.scanId}#scan-patch-4`)
+  const other = scanPatch(5, { scanId: 'scan-other', targetId: 'other.glb', transform: { matrix: MOVED } })
+  assertEquals((await pushedEvent(SCAN, [other])).sourceId, SCAN.scanId)
+
+  // The tags' own patches still count, after or before the scan's: the newest of all names the version.
+  const tag = { patchId: 'patch-9', worldId: 'world-a', scanId: SCAN.scanId, targetId: `${SCAN.scanId}:table_001:lod`, scope: 'object', createdAt: '', label: 'Desk' } as EditPatch
+  assertEquals((await pushedEvent(SCAN, [move, tag])).sourceId, `${SCAN.scanId}#patch-9`)
+  assertEquals((await pushedEvent(SCAN, [tag, move])).sourceId, `${SCAN.scanId}#scan-patch-1`)
+})
+
+test('push G23: the scan\'s pose on Earth as people placed it goes as geo_pose, heading from true north; the capture\'s fix stays as it was', async () => {
+  // A pose as the geo-map package's scanGeoPoseOf(world, scan) gives it (its src/world/scan-geo.ts).
+  const pose = {
+    lat: 35.00471, lng: -116.00163, height: { datum: 'ellipsoid', heightM: 812.4 }, headingDeg: -30, accuracyM: 0.4,
+    headingAccuracyDeg: 2, source: 'earth-anchor', registered: true, distanceM: 12.5,
+  }
+  const geopose = { position: { lat: 35.00471, lon: -116.00163, h: 812.4 }, quaternion: { x: 0, y: 0, z: 0.2588, w: 0.9659 } }
+  const ofWorld = { ok: true, pose, geopose: { geopose, meta: { source: 'earth-anchor' } }, northReference: 'true' }
+  const sent = await pushedEvent(SCAN, [], ofWorld)
+  assertDeepEquals(sent.payload.geo_pose, {
+    lat: 35.00471,
+    lon: -116.00163,
+    height_m: 812.4,
+    height_datum: 'ellipsoid',
+    heading_deg: 330,
+    north_reference: 'true',
+    accuracy_m: 0.4,
+    heading_accuracy_deg: 2,
+    source: 'earth-anchor',
+    registered: true,
+    geopose,
+  })
+  // The phone's compass at export is still the magnetic bearing it was, in `location`.
+  const location = sent.payload.location as Record<string, unknown>
+  assertEquals(location.device_heading_at_export, 81.5)
+  assertEquals(location.northReference, 'magnetic')
+
+  // The geo-pose route's reply: its pose, which has no GeoPose quaternion; an orthometric height says its geoid.
+  const reply = { scanId: SCAN.scanId, revision: 2, pose: { ...pose, height: { datum: 'orthometric', heightM: 845, geoidModel: 'EGM2008' }, headingDeg: 45 } }
+  const fromRoute = (await pushedEvent(SCAN, [], reply)).payload.geo_pose as Record<string, unknown>
+  assertDeepEquals([fromRoute.height_m, fromRoute.height_datum, fromRoute.geoid_model, fromRoute.heading_deg, 'geopose' in fromRoute], [845, 'orthometric', 'EGM2008', 45, false])
+
+  // A heading from any other north is not sent as a true one; a pose with no heading says so.
+  const magnetic = (await pushedEvent(SCAN, [], { ...ofWorld, northReference: 'magnetic' })).payload.geo_pose as Record<string, unknown>
+  assertDeepEquals([magnetic.heading_deg, magnetic.heading_accuracy_deg, magnetic.lat], [null, null, 35.00471])
+  const level = (await pushedEvent(SCAN, [], { pose: { ...pose, headingDeg: null } })).payload.geo_pose as Record<string, unknown>
+  assertEquals(level.heading_deg, null)
+
+  // No pose: none sent, and the payload is what it was.
+  for (const none of [{ ok: false, reason: 'no-origin', message: 'The Place is not on Earth.' }, { pose: null }, { pose: { ...pose, lat: 91 } }, null]) {
+    assertEquals('geo_pose' in (await pushedEvent(SCAN, [], none)).payload, false, JSON.stringify(none))
+  }
+  assertEquals('geo_pose' in (await pushedEvent(SCAN, [])).payload, false)
 })

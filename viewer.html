@@ -2580,6 +2580,11 @@
       .details-status[data-tone="ok"] { color: #a5d6a7; }
       .tag-clear-row { margin-top: 6px; }
 
+      /* ── Fields (Edit tab): a person's own fields on an object, each edited as its type (src/viewer/object-fields-panel.ts) ── */
+      .own-field-type { font-weight: 600; opacity: 0.75; }
+      .own-field-add { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
+      .own-field-add select.details-input { flex: 0 0 auto; }
+
       /* ── Room map: the schematic plan over the 3D view (src/viewer/map-panel.ts). Above the object chips. ── */
       .schematic-map-panel {
         position: absolute;
@@ -3220,6 +3225,12 @@
           <div class="sidebar-panel" id="tab-edit" role="tabpanel" aria-labelledby="tab-btn-edit">
             <div id="edit-panel-content">
               <div id="edit-save-status" role="status" aria-live="polite" style="font-size:11px;min-height:0;margin:0 0 8px;"></div>
+              <!-- Undo for this editor's own object edits, a Delete included (src/viewer/object-undo.ts). It sits outside the
+                   inspector, which a Delete closes. -->
+              <div class="edit-section" id="object-undo-section" hidden>
+                <button class="job-btn" id="edit-undo-btn" type="button" hidden style="width:100%;">Undo</button>
+                <span class="layer-meta" id="edit-undo-status" role="status" aria-live="polite"></span>
+              </div>
               <div class="no-selection-msg" id="edit-no-selection">
                 Click a scan or object in the viewport to move it, label it, and assign semantic categories.
               </div>
@@ -3243,7 +3254,7 @@
                   <label class="object-field" for="edit-obj-rename">
                     <span>Name</span>
                     <span class="object-field-row">
-                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="120" autocomplete="off" aria-label="Object name" />
+                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="80" autocomplete="off" aria-label="Object name" />
                       <button class="job-btn" id="edit-rename-btn" type="button">Rename</button>
                     </span>
                   </label>
@@ -3275,6 +3286,20 @@
                     <button class="job-btn details-delete" id="details-delete" type="button" title="Takes it out of the scan. It can be brought back from Hidden objects.">Delete</button>
                   </div>
                   <div class="layer-meta details-status" id="details-status" role="status" aria-live="polite"></div>
+                </div>
+
+                <!-- The object's own fields (TAM-6), the ones the headset's tag sheet adds: each edited as its type, saved at
+                     once. The rows are built by src/viewer/object-fields-panel.ts. -->
+                <div class="edit-section" id="edit-fields-section" hidden>
+                  <div class="edit-section-title">Fields</div>
+                  <p class="layer-meta" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
+                  <div class="details-fields" id="own-fields"></div>
+                  <div class="own-field-add">
+                    <input class="ci-input details-input" id="own-field-name" type="text" maxlength="40" autocomplete="off" placeholder="Field name, such as Serial number" aria-label="New field's name" />
+                    <select class="ci-select details-input" id="own-field-type" aria-label="What the new field holds"></select>
+                    <button class="job-btn" id="own-field-add" type="button">Add field</button>
+                  </div>
+                  <div class="layer-meta details-status" id="own-fields-status" role="status" aria-live="polite"></div>
                 </div>
 
                 <div class="edit-section">
@@ -3379,6 +3404,7 @@
                 <div class="edit-section">
                   <div class="edit-section-title">Notes</div>
                   <textarea id="edit-notes"
+                    maxlength="10000"
                     placeholder="Add notes about this object…"
                     style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:#fff;font-size:12px;padding:8px;resize:vertical;min-height:64px;outline:none;font-family:inherit;"
                   ></textarea>
@@ -3507,7 +3533,7 @@
             <form id="add-object-form">
               <div class="add-object-title" id="add-object-title">New object</div>
               <div class="add-object-row">
-                <input class="details-input" id="add-object-label" type="text" maxlength="120" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
+                <input class="details-input" id="add-object-label" type="text" maxlength="80" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
                 <button class="job-btn" type="submit">Add</button>
                 <button class="job-btn" id="add-object-cancel" type="button">Cancel</button>
               </div>

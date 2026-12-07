@@ -14,6 +14,7 @@ import { readSidecarDetections } from '../../../server/world/sidecar_detections.
 import { storedKeyframeIndices } from '../../../server/wp-a-keyframes.ts'
 import { PART_WRITE_QUIET_MS } from '../../../server/session_deletion.ts'
 import { PART_SUFFIX } from '../../../server/world/scan_store.ts'
+import { REPLACED_DIR } from '../../../server/world/scan_replace.ts'
 import { UPLOAD_KEY_HEADER, UPLOAD_KEY_MAX_CHARS, UPLOAD_REPLAY_WINDOW_MS, UPLOAD_REPLAYED_HEADER } from '../../../server/scan_upload_replay.ts'
 import { asScaleMode, scaleKindOfMode } from '../../../src/world/scale-mode.ts'
 import { emptyGlb } from './georef_server_support.ts'
@@ -64,6 +65,7 @@ interface CallFixture {
   reply: {
     status: number[]
     pending?: number[]
+    restored?: number[]
     refused?: number[]
     missing?: number[]
     contentType?: string
@@ -477,17 +479,18 @@ async function jobsSettled(server: RunningServer): Promise<void> {
 }
 
 /**
- * Withdraws `path` as a client does: an answer in withdrawal.json's `reply.pending` is asked again, once the jobs have
- * settled, until the answer is one in its `reply.status`. Every answer, in order.
+ * Withdraws `path` as a client does: an answer in withdrawal.json's `reply.pending` or `reply.restored` is asked again,
+ * once the jobs have settled, until the answer is one in its `reply.status`. Every answer, in order.
  */
 async function withdraw(server: RunningServer, path: string): Promise<number[]> {
-  const { status: gone, pending = [] } = calls.withdrawal.reply
+  const { status: gone, pending = [], restored = [] } = calls.withdrawal.reply
   const answers: number[] = []
   while (answers.length < 10) {
     const reply = await server.request('DELETE', path)
     answers.push(reply.status)
     if (gone.includes(reply.status)) return answers
-    assert(pending.includes(reply.status), `DELETE ${path} answered ${reply.status}: ${reply.text}`)
+    assert(pending.includes(reply.status) || restored.includes(reply.status), `DELETE ${path} answered ${reply.status}: ${reply.text}`)
+    if (restored.includes(reply.status)) assertEquals(reply.json<{ restored?: boolean }>().restored, true, 'a restored answer says so')
     await jobsSettled(server)
   }
   throw new Error(`DELETE ${path} was still pending when asked ${answers.length} times: ${answers.join(', ')}`)
@@ -677,6 +680,37 @@ test('one scan, call by call, as the fixtures have it: each answer has the field
       assertEquals((await server.request('DELETE', `/sessions/${sessionId}`)).status, 404)
       assert(calls.withdrawal.reply.status.includes(404))
       assertEquals(calls.withdrawal.reply.pending, [202], 'a 202 is not gone: the server finishes it later')
+      assertEquals(calls.withdrawal.reply.restored, [409], 'a delete that put back a replaced copy is not gone either')
+      for (const status of calls.withdrawal.reply.restored!) {
+        assert(!calls.withdrawal.reply.status.includes(status) && !calls.withdrawal.reply.pending!.includes(status), `${status} is in one list only`)
+      }
+    })
+
+    await t.test('withdrawal of a scan an upload was stored over a moment ago: restored first, not gone, and gone when asked again', async () => {
+      const opened = await server.post('/sessions', calls.sessionCreate.request.example)
+      const id = opened.json<{ sessionId: string }>().sessionId
+      // The example sidecar sent twice for one finalized session, its tags keyed by ids minted for them: the Quest app's
+      // resave of the same capture, which is stored over the scan (server/world/scan_replace.ts).
+      const example = sidecar.example as Record<string, Json>
+      const detections = (example['detections'] as Array<Record<string, Json>>)
+        .map((detection, index) => ({ ...detection, objectId: `3f2b8c1e-9d4a-4e6b-8c2f-${String(index).padStart(12, '0')}` }))
+      const resave = { ...example, sessionId: id, detections }
+      const stored = await server.request('POST', '/upload-scan', { body: uploadForm(emptyGlb(), resave) })
+      assertReply(stored, calls.scanUpload, 'POST /upload-scan')
+      const scan = stored.json<{ filename: string }>().filename
+      assertReply(await server.post(`/sessions/${id}/finalize`, { ...(calls.finalize.request.example as Record<string, Json>), glbFilename: scan }), calls.finalize, 'POST /sessions/:id/finalize')
+      const again = await server.request('POST', '/upload-scan', { body: uploadForm(emptyGlb(), resave) })
+      assertReply(again, calls.scanUpload, 'the resave')
+      assertEquals([again.json<{ filename: string }>().filename, again.json<{ replaced?: boolean }>().replaced], [scan, true])
+
+      await jobsSettled(server)
+      const answers = await withdraw(server, `/scans/${encodeURIComponent(scan)}`)
+      assert(calls.withdrawal.reply.restored!.includes(answers[0]!), `the first delete put the earlier copy back: ${answers.join(', ')}`)
+      assert(calls.withdrawal.reply.status.includes(answers.at(-1)!), `asked again until it was gone: ${answers.join(', ')}`)
+      assertEquals((await scanFiles(server)).includes(scan), false, 'gone when the client is told so')
+      const base = scan.replace(/\.glb$/, '')
+      const aside = await fs.readdir(`${server.scansDir}/${REPLACED_DIR}`).catch(() => [] as string[])
+      assertEquals(aside.filter((name) => name.startsWith(base)), [], 'and so is the copy it replaced')
     })
 
     await t.test('withdrawal with withScans=1 while a scan made from the session may still be arriving: pending until it is not', async () => {
