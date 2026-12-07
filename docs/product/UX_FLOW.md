@@ -359,6 +359,11 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - `src/world/enu.ts` sets this out. Fixing it is a pending owner decision (the right-handed, z-south scene).
 - **No-GPS scans** ("manual align") land on a fallback 3 m grid, six to a row. Video-ingest scans get the same grid placement.
 - **Manual alignment** is the gizmo and **Save Transform** (a `scope: 'scan'` `EditPatch`). A reload re-applies it, and **Undo last save** takes the last one back.
+- **Match to neighbour** (Edit → Compare, G22) asks the server to match the selected scan to the loaded scan whose footprint it overlaps most (`POST /worlds/:slug/neighbour-match`).
+  - The selected scan starts from where it is shown, a move not saved yet included. The scan it lines up with is read where it is saved, so it must have no unsaved move: while it has one, nothing is sent and the editor names it and says to save or discard that move first (`tests/unit/node/stitch_tools_dom.test.ts`).
+  - A match is put on the scan as an unsaved move, with how far it moves (and how much it resizes the scan, when the two sessions ran in different units) and how well the walls fit (cells lined up, RMS); **Accept match** saves it as the same patch Save Transform writes, and **Discard match** puts the scan back (`tests/unit/node/stitch_tools_dom.test.ts`, `tests/unit/server/neighbour_match.test.ts`).
+  - A match is offered only while the scan it lines up with stays where it was: once that scan moves, saved or not, Accept goes and the note names it. A match that would not move the scan says it already lines up, with the fit, and offers nothing to accept (`tests/unit/node/stitch_tools_dom.test.ts`).
+  - A poor fit is refused with the reason, for instance "Too little overlap", and moves nothing (`tests/unit/server/neighbour_match_route.test.ts`).
 
 **Guidance signals:**
 - the scan list's calibration, frame and coverage lines;
@@ -368,11 +373,11 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **Gaps:**
 - There is no "1. Import 2. Align 3. Reconstruct 4. Export" sequence telling a non-expert what to do next beyond the Guided Processing steps.
-- Heavy jargon remains ("ENU", "Extract layers", "Merge points", "semantic pass").
-- `align-scan` and `merge-points` *look* like automated registration but are placeholders.
+- Heavy jargon remains ("ENU", "semantic pass").
+- Placeholder jobs still run when asked for, though G22 took `merge-points` and `extract-layers` out of the Advanced queue.
   - They report `completed`, and the job list prints their `No-op:` result.
   - The guided Prepare and Understand steps say in their own copy that indexing, layer extraction and semantic analysis are not built yet.
-  - Real alignment today is the gizmo and the Alignment checks' Apply.
+  - Real alignment today is the gizmo, the Alignment checks' Apply and Match to neighbour's Accept match. `align-scan` queues an alignment check for every unplaced scan; each proposes, and nothing moves until a person applies it (`tests/unit/server/align_scan.test.ts`).
 - The timeline narrows the scans shown by capture time. There is no before/after diff of two visits.
 - The editor has no keyboard shortcuts.
 
@@ -406,7 +411,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - It is filtered *out* of the job list, so upload bursts cannot crowd out the reconstruction jobs.
 
 **World job types (24):** the `WorldJobType` union in `src/world/types.ts`; [`../architecture.md`](../architecture.md) § World Job Types & Processing describes them.
-- **The Advanced queue's `#job-type` select** offers 13 of them (`POST /worlds/:slug/jobs`): `ingest`, `extract-layers`, `merge-points`, `semantic-pass`, `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`, `export-world` and `place-register`.
+- **The Advanced queue's `#job-type` select** offers 12 of them (`POST /worlds/:slug/jobs`): `ingest`, `semantic-pass`, `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`, `export-world`, `place-register` and `align-scan`. `extract-layers` and `merge-points`, which compute nothing, are no longer offered (G22, `tests/unit/node/honest_placeholders.test.ts`).
   - A job that reads one scan needs a selected scan (`SCAN_REQUIRED_JOB_TYPES`, `src/world/job-types.ts`). The line under the select says whether the chosen job runs on the selected scan or the whole Place, and **Queue Job** refuses a scan-backed job with no scan selected.
 - **Other surfaces:**
   - Splat tools queue `splat-train` and `splat-detect` with their own payload.
@@ -447,7 +452,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 |---|---|---|
 | `ingest` | ⚠ | `ingest-report`; job list only |
 | `extract-layers` | ⚠ | `layer-manifest`; job list only |
-| `align-scan` | ⚠ | `alignment-report` (`method: local-placeholder-open3d-ready`, labelled a placeholder); moves nothing and sets no status; the result says `No-op:`; not offered in the editor |
+| `align-scan` | ✅ | `align-scan-plan`: the `place-register` checks it queued, one for each scan with a Place calibration, no saved move and an earlier calibrated scan of its area (at most twelve a run), and the scans it left out with why; each check's proposal shows under **Project → Alignment checks**. Offered in the Advanced queue as "Alignment check, every scan". It moves nothing and sets no status (`tests/unit/server/align_scan.test.ts`) |
 | `merge-points` | ⚠ | `merge-points-report`; job list only |
 | `semantic-pass` | ⚠ | `semantic-report`; job list only |
 | `depth-reconstruct` | ⚠ | `depth-plan`; job list only |
@@ -469,7 +474,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 - A missing GPU tool writes a **`skipped` manifest with a remediation hint**, and the job still shows `completed`.
 
 **Gaps:**
-- **Planned-vs-real is half visible.** Six job types (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`, `depth-reconstruct`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
+- **Planned-vs-real is half visible.** Five job types (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`, `depth-reconstruct`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
 - **When-to-run-which is only partly in the UI.** The Advanced queue says when a job needs a scan, but not its other prerequisites:
   - `splat-detect` needs a trained splat first;
   - `splat-train` needs a keyframe session.
@@ -560,7 +565,7 @@ Building on the merged accessibility/onboarding work:
 ## 7. Open questions / next design iterations
 
 1. **Guided world flow.** Should the desktop editor gain an explicit, dismissible "Import → Align → Reconstruct → Export" wizard for first-time worlds, or stay a flat expert panel with better in-context hints? What's the right default for a non-expert vs a returning power user?
-2. **Placeholder-vs-real legibility.** What's the clearest way to show that `align-scan` / `merge-points` currently record intent rather than produce artifacts — a badge, a disabled state, a "coming soon" tag — without lying about capability?
+2. **Placeholder-vs-real legibility.** What's the clearest way to show that `merge-points` / `semantic-pass` currently record intent rather than produce artifacts — a badge, a disabled state, a "coming soon" tag — without lying about capability?
 3. **Time navigation.** The data for a real 4D experience exists (`capturedAt`, per-frame timestamps, `EditPatch[]` history), and the editor's timeline (`#timeline-scrubber`) already narrows the scans by capture time. What's the next useful slice — a two-scan before/after toggle, a camera-path scrubber, or an edit-history timeline?
 4. **Verdict-gated export.** Once the verdict is on the phone, how hard should `needs-rescan` gate export — a soft confirm, or a stronger nudge? How do we avoid nagging users who legitimately want a partial scan?
 5. **Capture-mode defaults.** Should keyframe streaming be on by default (so reconstruction jobs "just work" later) or stay opt-in to save bandwidth? How do we teach the tradeoff without a wall of text?

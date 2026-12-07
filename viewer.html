@@ -937,7 +937,9 @@
       /* Place precisely and Compare (src/viewer/stitch-tools.ts) */
       #stitch-section[hidden],
       #stitch-compare[hidden],
-      #stitch-match[hidden] { display: none; }
+      #stitch-match[hidden],
+      #stitch-proposal[hidden] { display: none; }
+      .stitch-proposal { margin-top: 8px; }
       #stitch-section button:disabled,
       #stitch-compare button:disabled,
       #transform-scale:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -2951,8 +2953,6 @@
                 <div class="layer-tool-body">
                 <select class="ci-select ci-select-block" id="job-type" aria-label="Processing job">
                   <option value="ingest">Ingest</option>
-                  <option value="extract-layers">Extract layers</option>
-                  <option value="merge-points">Merge points</option>
                   <option value="semantic-pass">Semantic pass</option>
                   <option value="depth-reconstruct">Depth reconstruct</option>
                   <option value="thing-correspondence">Thing correspondence</option>
@@ -2963,6 +2963,7 @@
                   <option value="sensenova-vision">SenseNova Vision</option>
                   <option value="export-world">Export world</option>
                   <option value="place-register">Alignment check (proposes a move)</option>
+                  <option value="align-scan">Alignment check, every scan (proposes moves)</option>
                 </select>
                 <div class="layer-meta" id="job-type-hint" role="status" aria-live="polite"></div>
                 <button class="job-btn" id="btn-queue-job" style="width:100%;">Queue Job</button>
@@ -3366,6 +3367,14 @@
                   </div>
                   <!-- Appears when a registration proposal is registered (StitchTools.setNeighbourMatch). -->
                   <button type="button" class="job-btn" id="stitch-match" hidden>Match to neighbour</button>
+                  <!-- While a match's placement is on the scan and not saved: how well the walls fit, and Accept or Discard. -->
+                  <div class="stitch-proposal" id="stitch-proposal" role="group" aria-label="Match to neighbour" hidden>
+                    <p class="layer-meta" id="stitch-proposal-fit"></p>
+                    <div class="stitch-actions">
+                      <button type="button" class="job-btn" id="stitch-proposal-accept">Accept match</button>
+                      <button type="button" class="job-btn" id="stitch-proposal-discard">Discard match</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="edit-section">

@@ -21,9 +21,10 @@ their own; each is pointed at a Scan server by its https address.
   `server/world/world_job_pump.ts`, with crash recovery, dedupe and bounded history
   ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
   (`server/pipeline.ts`: quantization, Draco and point-cloud LODs). There are twenty-four job
-  types, and a client may queue twenty-three of them by name (all but `optimize-scan`). Eighteen
-  have a runner; six (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`,
-  `depth-reconstruct`) are No-op placeholders that complete without doing anything. They are
+  types, and a client may queue twenty-three of them by name (all but `optimize-scan`). Five
+  (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`, `depth-reconstruct`) are No-op
+  placeholders that complete without doing anything, and the rest have a runner; `align-scan` got
+  one in G22 (`tests/unit/node/honest_placeholders.test.ts`). They are
   listed in [architecture.md](../architecture.md#world-job-types--processing-worldsslugjobs).
 - **Reconstruction.** Two pipelines run as `WorldJob`s: the fast GLB optimizer above, and the
   slower chain of poses (LingBot-Map, or COLMAP with a quality verdict), Gaussian-splat training

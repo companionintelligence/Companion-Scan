@@ -394,7 +394,9 @@ the fetch script.
 - `cameraToWorld` matrices in `lingbot-map.poses.json` are in the LingBot-Map
   output frame, not Companion-Scan's ENU/Y-up world frame. The viewer renders
   them under the selected scan's transform — gizmo edits move both together,
-  but cross-scan alignment requires an `align-scan` pass.
+  but cross-scan alignment comes from moving the scan: the gizmo, an Alignment
+  check's Apply, or Match to neighbour's Accept match (`align-scan` queues those
+  checks for every unplaced scan of a Place).
 - Quantising the GLB at 14 bits/position is fine for indoor scans but starts
   to clip detail past ~30 m walkthroughs. Override via a future
   `quantize: 16` option on the GLB build call if needed.

@@ -328,7 +328,7 @@ import { defaultLayerIndex } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
 import { recordEpoch } from '../src/shared/keyframe-epoch.ts'
 import { formatSetupBanner } from '../src/shared/model-catalog.ts'
-import { ALIGN_SCAN_NEEDS_TWO_SCANS, healPlaceholderJobs, placeholderJobResult } from '../src/shared/placeholder-jobs.ts'
+import { healPlaceholderJobs, placeholderJobResult } from '../src/shared/placeholder-jobs.ts'
 import {
   belongsToWorldProject,
   ensureWorldProjectCollections,
@@ -361,6 +361,15 @@ import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
 import { composeWorldExport, readScanGlb } from './world_export.ts'
 import { guardRegistrationPatch, type PlaceRegisterSfmHost, queuePlaceRegisterForScan, runPlaceRegisterJob } from './register/place_register.ts'
+import {
+  answerNeighbourMatch,
+  createNeighbourMatchGate,
+  NEIGHBOUR_MATCH_BUSY,
+  NEIGHBOUR_MATCH_RETRY_AFTER_S,
+  parseNeighbourMatchRequest,
+} from './register/neighbour_match.ts'
+import { NEIGHBOUR_MATCH_MAX_BYTES } from '../src/world/neighbour-match.ts'
+import { runAlignScanJob } from './register/align_scan.ts'
 import { sfmEnabled } from './register/place_register_sfm.ts'
 import { sweepAllWorkDirs, WORK_ROOT_DIR } from './register/sfm_workspace.ts'
 import type { Document } from '@gltf-transform/core'
@@ -4347,7 +4356,8 @@ async function enqueueLegacyProcessJob(action: string, filename: string): Promis
     'scene-description': 'semantic-pass',
     'floor-plan': 'extract-layers',
     'mesh-cleanup': 'merge-points',
-    'room-segment': 'align-scan',
+    // 'room-segment' queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
+    // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
   }
   const type = mapping[action]
   if (!type) return null
@@ -4672,7 +4682,12 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
-    // Generic placeholder-type completion path (the six WorldJobTypes with
+    if (job.type === 'align-scan') {
+      await _runAlignScanJob(slug, jobId, signal)
+      return
+    }
+
+    // Generic placeholder-type completion path (the five WorldJobTypes with
     // no dedicated runner — ADR 0003 "Placeholder WorldJobTypes"). Was its
     // own detached `setTimeout(..., 650)`; now `await sleep(650)` so the pump
     // waits for it to settle before dequeuing the next entry, per ADR 0003
@@ -6285,6 +6300,21 @@ function _runPlaceRegisterJob(slug: string, jobId: string): Promise<void> {
 }
 
 /**
+ * align-scan — queue a place-register check for every scan of the Place that nothing has placed yet
+ * (server/register/align_scan.ts says which, and why the rest are left out). It compares nothing itself, and nothing
+ * here moves a scan or sets its status: each check proposes, and a person applies.
+ */
+function _runAlignScanJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  return runAlignScanJob({
+    commit: commitWorldJob,
+    fail: failWorldJob,
+    create: createWorldJob,
+    enqueue: completeJobSoon,
+    stopIfOverdue: () => stopIfOverdue(signal),
+  }, slug, jobId)
+}
+
+/**
  * What the photo method of place-register (server/register/place_register_sfm.ts) needs from this server. Off unless PLACE_REGISTER_SFM=1.
  * Its working files go in a folder of the Place's own data directory and its reference model in the earlier scan's session folder, so
  * both are removed wherever the frames are.
@@ -6722,9 +6752,7 @@ function jobFailureReason(job: WorldJob, world: WorldProject, preflight: JobPref
   if (KEYFRAME_JOB_TYPES.includes(job.type) && preflight.stationCaptureBlock) {
     return preflight.stationCaptureBlock
   }
-  if (job.type === 'align-scan' && world.scans.length < 2) {
-    return ALIGN_SCAN_NEEDS_TWO_SCANS
-  }
+  // align-scan's "needs two scans" is runAlignScanJob's own first check (server/register/align_scan.ts).
   return null
 }
 
@@ -6758,8 +6786,9 @@ function readyStatusFor(scan: ScanManifest): ScanManifestStatus {
 function applyCompletedJobToWorld(job: WorldJob, world: WorldProject): void {
   const scan = scanForJob(job, world)
   if (!scan) return
-  // The six placeholder types (src/shared/placeholder-jobs.ts) are deliberately absent: they compute nothing, so
-  // they have no outcome to record on a scan. align-scan used to stamp 'aligned', and semantic-pass, extract-layers
+  // The five placeholder types (src/shared/placeholder-jobs.ts) are deliberately absent: they compute nothing, so
+  // they have no outcome to record on a scan. align-scan, absent too, used to stamp 'aligned' as a placeholder; its
+  // runner now only queues checks, which propose (server/register/align_scan.ts). semantic-pass, extract-layers
   // and merge-points set the status again from the capture's quality, which cleared a 'needs-rescan' or
   // 'needs-review' verdict that no job had re-judged.
   if (job.type === 'lingbot-map-reconstruct') {
@@ -6804,15 +6833,19 @@ function splatTrainResult(tool: string): string {
 
 function jobResultFor(job: WorldJob): string {
   switch (job.type) {
-    // The six types with no worker. What a completed one says is src/shared/placeholder-jobs.ts's:
+    // The five types with no worker. What a completed one says is src/shared/placeholder-jobs.ts's:
     // it starts with 'No-op:', which the editor's job list prints.
     case 'ingest':
     case 'extract-layers':
-    case 'align-scan':
     case 'merge-points':
     case 'semantic-pass':
     case 'depth-reconstruct':
       return placeholderJobResult(job.type)
+    case 'align-scan':
+      // Dead branch at runtime: runAlignScanJob always sets the result itself (which scans it queued checks for, and
+      // why it left the rest out) and never calls jobResultFor. Present only so this switch stays exhaustive under
+      // `npm run typecheck:server`.
+      return 'Alignment checks were queued for the Place\'s unplaced scans. Each proposes a move; nothing is applied.'
     case 'thing-correspondence':
       return 'Thing correspondence resolved scan observations into durable cross-session objects.'
     case 'lingbot-map-reconstruct':
@@ -6886,16 +6919,6 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
         url: `/worlds/${encodeURIComponent(world.shareSlug)}`,
         metadata: { scanId: scan.scanId, layers: scan.layerIndex.length },
       }] : []
-    case 'align-scan':
-      return scan ? [{
-        type: 'alignment-report',
-        label: `${scan.name} alignment placeholder`,
-        metadata: {
-          seed: hasGeoPose(scan.geoPose) ? 'gps-compass' : 'manual-local-grid',
-          method: 'local-placeholder-open3d-ready',
-          matrix: scan.localToWorld,
-        },
-      }] : []
     case 'semantic-pass':
       return scan ? [{
         type: 'semantic-report',
@@ -6912,6 +6935,7 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
     case 'keyframe-purge':
     case 'scan-delete':
     case 'session-delete':
+    case 'align-scan':
       // Dead branch at runtime, like optimize-scan's: the runner writes its own result.
       return []
     case 'thing-correspondence':
@@ -7375,6 +7399,32 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
   } catch (error) {
     if (error instanceof PlacementRefused) return c.json({ error: error.message }, error.status)
     throw error
+  }
+})
+
+// "Match to neighbour" (G22): the place-register comparison of the two scans the body names, answered at once and stored
+// nowhere (server/register/neighbour_match.ts). The answer is the first half of a move, so the caller is held to the patch
+// route's checks; and a search is seconds of the one thread every route shares, so one runs at a time.
+const neighbourMatchGate = createNeighbourMatchGate()
+app.post('/worlds/:slug/neighbour-match', async (c) => {
+  const authWorld = await findWorld(c.req.param('slug'))
+  if (!authWorld) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, authWorld, 'editor')
+  if (denied) return denied
+  const text = await readTextCapped(c.req.raw, NEIGHBOUR_MATCH_MAX_BYTES)
+  if (text === null) return c.json({ error: `The request is over ${NEIGHBOUR_MATCH_MAX_BYTES} bytes.` }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
+  const parsed = parseNeighbourMatchRequest(text)
+  if (!parsed.ok) return c.json({ error: parsed.message }, 400)
+  if (!neighbourMatchGate.tryEnter()) {
+    c.header('Retry-After', String(NEIGHBOUR_MATCH_RETRY_AFTER_S))
+    return c.json({ error: NEIGHBOUR_MATCH_BUSY, code: 'match-busy' }, 503)
+  }
+  try {
+    const reply = await answerNeighbourMatch(listedWorld(authWorld), parsed.request, { readScanGlbBytes: scanGlbBytesForExport })
+    return c.json(reply.body, reply.status)
+  } finally {
+    neighbourMatchGate.leave()
   }
 })
 

@@ -1,9 +1,11 @@
 /**
  * Jobs that do nothing must not look as if they did something.
  *
- * Six `WorldJobType`s have no worker (`ingest`, `extract-layers`, `align-scan`, `merge-points`,
- * `semantic-pass`, `depth-reconstruct`): the pump sleeps 650 ms, checks an input, writes a sentence and a
- * report artifact, and completes. Before this change the sentences read like outcomes ("Alignment recorded
+ * Five `WorldJobType`s have no worker (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`,
+ * `depth-reconstruct`): the pump sleeps 650 ms, checks an input, writes a sentence and a report artifact, and
+ * completes. `align-scan` was the sixth until it got a runner that queues an alignment check per unplaced scan
+ * (server/register/align_scan.ts, tests/unit/server/align_scan.test.ts); what an older build stored for it is still
+ * corrected here. Before this change the sentences read like outcomes ("Alignment recorded
  * from current world transform"), `align-scan` stamped the scan `'aligned'`, the editor's guided Prepare step
  * queued it under the words "check alignment", the quality panel said "Improving your scan - aligning", and the
  * job list showed only `completed`. A person who pressed Prepare saw a green result for a step that moved
@@ -24,6 +26,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ALIGN_SCAN_BEFORE_WORKER,
   ALIGN_SCAN_NEEDS_TWO_SCANS,
   NO_OP_PREFIX,
   PLACEHOLDER_JOB_TYPES,
@@ -64,19 +67,25 @@ function worldJobTypes(): WorldJobType[] {
   return [...types.slice(start, end).matchAll(/^\s*\| '([a-z0-9-]+)'/gm)].map((m) => m[1] as WorldJobType)
 }
 
-const SIX: WorldJobType[] = ['ingest', 'extract-layers', 'align-scan', 'merge-points', 'semantic-pass', 'depth-reconstruct']
+const FIVE: WorldJobType[] = ['ingest', 'extract-layers', 'merge-points', 'semantic-pass', 'depth-reconstruct']
+
+/** Every sentence a job list can show for a job that did nothing: the five placeholders', and align-scan's from before its runner. */
+const NO_OP_SENTENCES: Array<[string, string]> = [
+  ...PLACEHOLDER_JOB_TYPES.map((type): [string, string] => [type, placeholderJobResult(type)]),
+  ['align-scan (before its runner)', ALIGN_SCAN_BEFORE_WORKER],
+]
 
 // ── The sentences ────────────────────────────────────────────────────────────────────────────
 
-test('the jobs with no worker are exactly these six, and no job with a worker is listed', () => {
-  assert.deepEqual([...PLACEHOLDER_JOB_TYPES].sort(), [...SIX].sort())
-  for (const type of SIX) assert.equal(isPlaceholderJobType(type), true, type)
-  for (const type of worldJobTypes().filter((t) => !SIX.includes(t))) assert.equal(isPlaceholderJobType(type), false, `${type} has a worker`)
+test('the jobs with no worker are exactly these five, and no job with a worker is listed', () => {
+  assert.deepEqual([...PLACEHOLDER_JOB_TYPES].sort(), [...FIVE].sort())
+  for (const type of FIVE) assert.equal(isPlaceholderJobType(type), true, type)
+  for (const type of worldJobTypes().filter((t) => !FIVE.includes(t))) assert.equal(isPlaceholderJobType(type), false, `${type} has a worker`)
+  assert.equal(isPlaceholderJobType('align-scan'), false, 'align-scan has a runner now')
 })
 
 test('a completed placeholder says No-op first, and then what was not done, as its first words', () => {
-  for (const type of PLACEHOLDER_JOB_TYPES) {
-    const result = placeholderJobResult(type)
+  for (const [type, result] of NO_OP_SENTENCES) {
     assert.ok(result.startsWith(NO_OP_PREFIX), `${type}: ${result}`)
     assert.equal(NO_OP_PREFIX, 'No-op:')
     // "No-op: no points were merged." / "No-op: nothing was ingested.": the first clause is the negation. A sentence that
@@ -84,25 +93,24 @@ test('a completed placeholder says No-op first, and then what was not done, as i
     // behind a prefix, which is worse than none.
     assert.match(result, /^No-op: (no|nothing) /, `${type} must begin by saying what was not done: ${result}`)
   }
-  assert.match(placeholderJobResult('align-scan'), /no alignment was computed and no scan was moved/)
+  assert.match(ALIGN_SCAN_BEFORE_WORKER, /no alignment was computed and no scan was moved/)
   assert.match(placeholderJobResult('merge-points'), /no points were merged/)
 })
 
 test('none of the old sentences, which each claimed an outcome, survive', () => {
   const OLD_CLAIMS = /recorded|indexed|validated|queued through|can refine|is available from|resolved|attach here|attach to this job/i
-  for (const type of PLACEHOLDER_JOB_TYPES) assert.doesNotMatch(placeholderJobResult(type), OLD_CLAIMS, type)
+  for (const [type, result] of NO_OP_SENTENCES) assert.doesNotMatch(result, OLD_CLAIMS, type)
 })
 
 test('a sentence names no worker that does not exist, no future worker, and no capability the job lacks', () => {
-  for (const type of PLACEHOLDER_JOB_TYPES) {
-    assert.doesNotMatch(placeholderJobResult(type), /Open3D|GPU|Depth Anything|WebXR depth/i, type)
-    assert.doesNotMatch(placeholderJobResult(type), /\b(will|queued|attach|worker will|later)\b/i, `${type} promises something the job does not do`)
+  for (const [type, result] of NO_OP_SENTENCES) {
+    assert.doesNotMatch(result, /Open3D|GPU|Depth Anything|WebXR depth/i, type)
+    assert.doesNotMatch(result, /\b(will|queued|attach|worker will|later)\b/i, `${type} promises something the job does not do`)
   }
 })
 
 test('a sentence is one short line the job list can show: under 200 characters, no line breaks', () => {
-  for (const type of PLACEHOLDER_JOB_TYPES) {
-    const result = placeholderJobResult(type)
+  for (const [type, result] of NO_OP_SENTENCES) {
     assert.ok(result.length < 200, `${type} is ${result.length} characters`)
     assert.doesNotMatch(result, /\n/)
   }
@@ -118,10 +126,14 @@ test('source shape: the types the pump dispatches no runner for are exactly the 
     'a type got a runner (its "No-op:" sentence is now false) or a type reached the placeholder path unlisted')
 })
 
-test('source shape: jobResultFor takes the six sentences from one place, and the placeholder path still calls it', () => {
+test('source shape: jobResultFor takes the five sentences from one place, and the placeholder path still calls it', () => {
   const main = code(read('server/main.ts'))
   const result = functionSource(main, 'function jobResultFor(')
-  assert.match(result, /case 'ingest':\s*case 'extract-layers':\s*case 'align-scan':\s*case 'merge-points':\s*case 'semantic-pass':\s*case 'depth-reconstruct':\s*return placeholderJobResult\(job\.type\)/)
+  assert.match(result, /case 'ingest':\s*case 'extract-layers':\s*case 'merge-points':\s*case 'semantic-pass':\s*case 'depth-reconstruct':\s*return placeholderJobResult\(job\.type\)/)
+  // align-scan's runner writes its own result; its case is the dead branch every runner's type has, and claims no alignment.
+  const alignCase = /case 'align-scan':\s*return '([^']*)'/.exec(result)
+  assert.ok(alignCase, "align-scan has its own case in jobResultFor")
+  assert.doesNotMatch(alignCase[1]!, /\baligned\b|recorded/i, alignCase[1])
   assert.match(main, /import \{[^}]*\bplaceholderJobResult\b[^}]*\} from '\.\.\/src\/shared\/placeholder-jobs\.ts'/)
   const dispatcher = functionSource(main, 'async function _dispatchWorldJob(')
   assert.match(dispatcher, /currentJob\.result = jobResultFor\(currentJob\)/, 'the generic completion path writes the result jobResultFor gives')
@@ -138,7 +150,8 @@ test('source shape: completing a job with no worker writes no status on the scan
   // The six compute nothing, so they have no outcome to record. Three of them (semantic-pass, extract-layers,
   // merge-points) used to set the status again from the capture's quality, which cleared a needs-rescan or needs-review
   // verdict that no job had re-judged. The header of src/shared/placeholder-jobs.ts says no scan is changed.
-  for (const type of PLACEHOLDER_JOB_TYPES) {
+  // align-scan has a runner now, and still records nothing on a scan: its checks propose, and a person applies.
+  for (const type of [...PLACEHOLDER_JOB_TYPES, 'align-scan']) {
     assert.doesNotMatch(apply, new RegExp(`job\\.type === '${type}'`), `${type} has an outcome on the scan again`)
   }
   assert.match(apply, /job\.type === 'lingbot-map-reconstruct'/, 'the jobs with a worker still record theirs')
@@ -225,16 +238,24 @@ test('source shape: the guided copy no longer claims a result the jobs it queues
   assert.doesNotMatch(read('viewer.html'), /check alignment/i)
 })
 
-test('source shape: the advanced job menu no longer offers Align scan, and still offers every job the guided steps and the other menu entries need', () => {
+test('source shape: the advanced job menu offers align-scan as the check it is, drops merge-points and extract-layers, and keeps the rest', () => {
   const html = read('viewer.html')
   const menu = /<select class="ci-select ci-select-block" id="job-type"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1]
   assert.ok(menu, 'the job menu moved')
-  const offered = [...menu.matchAll(/<option value="([a-z0-9-]+)">/g)].map((m) => m[1]!)
-  assert.ok(!offered.includes('align-scan'), 'the menu offers a job that registers nothing under a name that says it does')
+  const options = [...menu.matchAll(/<option value="([a-z0-9-]+)">([^<]*)<\/option>/g)].map((m) => [m[1]!, m[2]!] as const)
+  const offered = options.map(([type]) => type)
   const known = new Set(worldJobTypes())
   for (const type of offered) assert.ok(known.has(type as WorldJobType), `${type} is not a job type`)
-  for (const type of ['ingest', 'extract-layers', 'merge-points', 'semantic-pass', 'depth-reconstruct', 'lingbot-map-reconstruct', 'splat-train']) {
-    assert.ok(offered.includes(type), `${type} is gone from the menu: only align-scan was meant to go`)
+  // align-scan queues checks that propose; its name says so, and does not say it aligns.
+  const align = options.find(([type]) => type === 'align-scan')
+  assert.ok(align, 'the menu offers align-scan now that it has a runner')
+  assert.match(align[1], /proposes moves/)
+  // The verb, as the old "Align scan" label had it; "Alignment check" is the noun place-register's own label uses.
+  assert.doesNotMatch(align[1], /^Align\b/i, 'not "Align scan": nothing is aligned until a person applies a proposal')
+  // Two placeholders G22 named, which compute nothing, are no longer offered as if they did.
+  for (const type of ['merge-points', 'extract-layers']) assert.ok(!offered.includes(type), `${type} has no worker and is still offered`)
+  for (const type of ['ingest', 'semantic-pass', 'depth-reconstruct', 'lingbot-map-reconstruct', 'splat-train', 'place-register']) {
+    assert.ok(offered.includes(type), `${type} is gone from the menu: only merge-points and extract-layers were meant to go`)
   }
 })
 
@@ -251,13 +272,13 @@ test("source shape: the job list is drawn by the job-row module, with the viewer
 const mark = (text: string) => `«${text}»`
 const realEscape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-const job = (over: Partial<PlaceholderJobFields> & { status: WorldJobStatus }): PlaceholderJobFields => ({ type: 'align-scan', ...over })
+const job = (over: Partial<PlaceholderJobFields> & { status: WorldJobStatus }): PlaceholderJobFields => ({ type: 'merge-points', ...over })
 
 test('a job row prints the outcome sentence under the status, and as the row title', () => {
-  const html = jobRowMarkup(job({ status: 'completed', result: placeholderJobResult('align-scan') }), 'Kitchen', '10:00', mark)
-  assert.ok(html.includes('<div class="job-title">«align-scan»</div>'))
+  const html = jobRowMarkup(job({ status: 'completed', result: placeholderJobResult('merge-points') }), 'Kitchen', '10:00', mark)
+  assert.ok(html.includes('<div class="job-title">«merge-points»</div>'))
   assert.ok(html.includes('<div class="job-meta">«completed» · «Kitchen»</div>'))
-  assert.ok(html.includes(`<div class="job-meta job-result" title="«${placeholderJobResult('align-scan')}»">«${placeholderJobResult('align-scan')}»</div>`))
+  assert.ok(html.includes(`<div class="job-meta job-result" title="«${placeholderJobResult('merge-points')}»">«${placeholderJobResult('merge-points')}»</div>`))
   assert.ok(html.includes('<span class="job-meta">«10:00»</span>'))
 })
 
@@ -286,17 +307,18 @@ test('a job row with nothing to say prints no outcome line, and a failed job pri
 
 // ── Jobs an older build already completed ────────────────────────────────────────────────────
 
-/** The sentences each of the six carried before this change, as worlds on disk still hold them. */
+/** The sentences each of the five carried before this change, as worlds on disk still hold them. */
 const OLDER_BUILD_SENTENCES: Record<string, string> = {
   ingest: 'Scan ingest indexed GLB metadata, quality summary, layers, and sidecar references.',
   'extract-layers': 'Layer index is available from GLB extras, scene graph conventions, and sidecar manifests.',
-  'align-scan': 'Alignment recorded from current world transform. A GPU/Open3D worker can refine this with registration artifacts.',
   'merge-points': 'Point merge plan recorded. A worker should replace this with a merged cloud artifact.',
   'semantic-pass': 'Semantic pass queued through the local coordinator. Server masks/detections can attach to this job artifact.',
   'depth-reconstruct': 'Depth reconstruction inputs validated. Depth Anything or WebXR depth artifacts can attach here.',
 }
+/** The sixth: what align-scan carried before it was a placeholder, which worlds on disk still hold too. */
+const OLDER_ALIGN_SCAN_CLAIM = 'Alignment recorded from current world transform. A GPU/Open3D worker can refine this with registration artifacts.'
 
-test('a placeholder job an older build completed with a claim is given the No-op sentence, for each of the six', () => {
+test('a placeholder job an older build completed with a claim is given the No-op sentence, for each of the five', () => {
   assert.deepEqual(Object.keys(OLDER_BUILD_SENTENCES).sort(), [...PLACEHOLDER_JOB_TYPES].sort())
   for (const type of PLACEHOLDER_JOB_TYPES) {
     assert.deepEqual(
@@ -305,6 +327,15 @@ test('a placeholder job an older build completed with a claim is given the No-op
       type,
     )
   }
+})
+
+test("an align-scan an older build completed with its claim is given the No-op sentence its successor wrote, and the runner's own result is left alone", () => {
+  assert.deepEqual(honestPlaceholderText({ type: 'align-scan', status: 'completed', result: OLDER_ALIGN_SCAN_CLAIM }), { result: ALIGN_SCAN_BEFORE_WORKER })
+  assert.equal(honestPlaceholderText({ type: 'align-scan', status: 'completed', result: ALIGN_SCAN_BEFORE_WORKER }), null, 'already honest')
+  const fromRunner = 'Queued an alignment check for 1 scan ("Kitchen 2"). Each proposes a move against its best neighbour, and nothing moves until you apply it in the editor.'
+  assert.equal(honestPlaceholderText({ type: 'align-scan', status: 'completed', result: fromRunner }), null, 'the runner says what it did')
+  assert.equal(honestPlaceholderText({ type: 'align-scan', status: 'completed', result: 'Alignment check skipped: no scan needs a new check.' }), null)
+  assert.equal(honestPlaceholderText({ type: 'align-scan', status: 'completed' }), null, 'a job with a runner is not given a No-op it did not say')
 })
 
 test('a completed placeholder with no result at all says what it did, and one that already says No-op is left alone', () => {
@@ -347,16 +378,20 @@ test('healing a stored world corrects the jobs that hold a claim, in place, says
     ({ jobId: `job-${type}-${status}`, worldId: 'w', type, status, capabilities: [], progress: 1, createdAt: at, updatedAt: at, ...extra })
   const jobs: WorldJob[] = [
     ...PLACEHOLDER_JOB_TYPES.map((type) => stored(type, 'completed', { result: OLDER_BUILD_SENTENCES[type] })),
+    stored('align-scan', 'completed', { result: OLDER_ALIGN_SCAN_CLAIM }),
     stored('splat-train', 'completed', { result: 'Gaussian splat trained.' }),
     stored('align-scan', 'queued'),
+    stored('align-scan', 'completed', { jobId: 'job-align-scan-runner', result: 'Alignment check skipped: no scan needs a new check.' }),
     stored('depth-reconstruct', 'failed', { error: 'depth-reconstruct requires a selected scan.', result: 'depth-reconstruct requires a selected scan.' }),
   ]
-  const before = JSON.stringify(jobs.slice(6))
+  const corrected = PLACEHOLDER_JOB_TYPES.length + 1
+  const before = JSON.stringify(jobs.slice(corrected))
   assert.equal(healPlaceholderJobs(jobs), true)
   for (const type of PLACEHOLDER_JOB_TYPES) {
     assert.equal(jobs.find((job) => job.type === type && job.status === 'completed')!.result, placeholderJobResult(type), type)
   }
-  assert.equal(JSON.stringify(jobs.slice(6)), before, 'a real job, a queued one and a true failure are not touched')
+  assert.equal(jobs[corrected - 1]!.result, ALIGN_SCAN_BEFORE_WORKER, "align-scan's older claim")
+  assert.equal(JSON.stringify(jobs.slice(corrected)), before, 'a real job, a queued one, a runner\'s result and a true failure are not touched')
   assert.ok(jobs.every((job) => job.updatedAt === at && job.createdAt === at), 'the times are facts about the run and stay')
   assert.equal(healPlaceholderJobs(jobs), false, 'nothing left to correct the second time')
   assert.equal(healPlaceholderJobs([]), false)
@@ -372,7 +407,7 @@ test('the job list says the honest sentence for a stored job, whichever field ho
   assert.equal(jobOutcomeText({ type: 'splat-train', status: 'completed', result: '  Gaussian splat trained.  ' }), 'Gaussian splat trained.', 'a real job keeps its words, trimmed')
   assert.equal(jobOutcomeText({ type: 'splat-train', status: 'failed', error: 'Brush is not installed.' }), 'Brush is not installed.')
   assert.equal(jobOutcomeText({ type: 'splat-train', status: 'queued' }), '')
-  const html = jobRowMarkup({ type: 'align-scan', status: 'completed', result: OLDER_BUILD_SENTENCES['align-scan'] }, null, '10:00', mark)
+  const html = jobRowMarkup({ type: 'align-scan', status: 'completed', result: OLDER_ALIGN_SCAN_CLAIM }, null, '10:00', mark)
   assert.doesNotMatch(html, /Alignment recorded|Open3D|can refine/, 'the row of a job an older build completed does not repeat its claim')
   assert.match(html, /«No-op: no alignment was computed/)
 })
@@ -383,8 +418,12 @@ test('source shape: the server corrects what older builds stored when it reads a
   assert.match(refresh, /if \(healPlaceholderJobs\(world\.jobs \?\? \[\]\)\) changed = true/, 'what it corrects is written back: the world is marked changed')
   assert.ok(refresh.indexOf('healPlaceholderJobs(') > refresh.indexOf('world.scans = world.scans.map('), 'after the scans, in the same read that writes the file when something changed')
   assert.ok(refresh.indexOf('healPlaceholderJobs(') < refresh.indexOf('await writeWorldUnlocked(world)'), 'before the file is written')
-  assert.match(main, /import \{ ALIGN_SCAN_NEEDS_TWO_SCANS, healPlaceholderJobs, placeholderJobResult \} from '\.\.\/src\/shared\/placeholder-jobs\.ts'/)
-  assert.match(functionSource(main, 'function jobFailureReason('), /return ALIGN_SCAN_NEEDS_TWO_SCANS/)
+  assert.match(main, /import \{ healPlaceholderJobs, placeholderJobResult \} from '\.\.\/src\/shared\/placeholder-jobs\.ts'/)
+  // The two-scan rule is the runner's own first check now, with the same sentence (align_scan.test.ts runs it).
+  assert.doesNotMatch(functionSource(main, 'function jobFailureReason('), /align-scan/)
+  const runner = code(read('server/register/align_scan.ts'))
+  assert.match(runner, /import \{ ALIGN_SCAN_NEEDS_TWO_SCANS \} from '\.\.\/\.\.\/src\/shared\/placeholder-jobs\.ts'/)
+  assert.match(functionSource(runner, 'export async function runAlignScanJob('), /job\.error = ALIGN_SCAN_NEEDS_TWO_SCANS/)
 })
 
 test("the quality panel stays silent about a job that does nothing, and keeps naming the ones that work", () => {
@@ -412,8 +451,9 @@ test("source shape: nothing in the server or the editor still offers 'a manual c
   assert.deepEqual(offenders, [], 'the phrase survives only in the one constant that recognises the older text')
 })
 
-test('source shape: the align-scan report artifact is labelled a placeholder', () => {
-  const artifacts = functionSource(read('server/main.ts'), 'function jobArtifactsFor(')
-  assert.match(artifacts, /label: `\$\{scan\.name\} alignment placeholder`/)
-  assert.doesNotMatch(artifacts, /alignment report/)
+test("source shape: align-scan's artifacts are its runner's, and no report claims an alignment", () => {
+  const artifacts = code(functionSource(read('server/main.ts'), 'function jobArtifactsFor('))
+  // The runner writes its own (a plan of the checks it queued, or a skip); this switch's case is a dead branch.
+  assert.match(artifacts, /case 'align-scan':\s*\/?\/?[^\n]*\n?\s*return \[\]/)
+  assert.doesNotMatch(artifacts, /alignment report|alignment-report|alignment placeholder/)
 })
