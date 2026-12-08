@@ -129,7 +129,7 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
             textSize = 13f
         }
         val title = TextView(this).apply {
-            text = "Scan XR probe: camera 0 and the head pose on one clock"
+            text = "Scan Probe: camera 0 and the head pose on one clock"
             textSize = 18f
         }
         val column = LinearLayout(this).apply {
@@ -140,7 +140,7 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
             addView(status)
         }
         setContentView(ScrollView(this).apply { addView(column) })
-        report("probe", "Scan XR probe ${versionName()}")
+        report("probe", "Scan Probe ${versionName()}")
         report("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), build ${Build.ID}")
         report("options", "${options.seconds} s, ${options.size} requested, a keyframe every ${options.keyframeMs} ms")
         if (options.autostart) startRun()
@@ -369,7 +369,7 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         val f = facts
         val xr = xrOutcome
         return buildJsonObject {
-            put("probe", "Scan XR probe ${versionName()}")
+            put("probe", "Scan Probe ${versionName()}")
             put("startedAtUnixMs", startedAtUnixMs)
             putJsonObject("device") {
                 put("manufacturer", Build.MANUFACTURER)

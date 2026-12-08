@@ -29,6 +29,14 @@ if (signingFromEnv.values().every { it }) {
     }
 }
 
+// A web bundle built with a forced AR runtime (`npm run build:8thwall` or `build:webxr` in mobile/) makes
+// "Scan 8W" or "Scan WebXR": the name and launcher icon in src/runtime-<name>/res are laid over src/main's.
+// The bundle `cap sync` copied in names its runtime in index.html (vite.config.ts, forcedRuntimeMeta), so the
+// name follows what the APK runs. All three builds keep one app ID and replace each other on a device.
+def webPage = file('src/main/assets/public/index.html')
+def runtimeTag = webPage.exists() ? (webPage.getText('UTF-8') =~ /<meta name="scan-ar-runtime" content="(8thwall|webxr)"/) : null
+def forcedRuntime = runtimeTag?.find() ? runtimeTag.group(1) : null
+
 android {
     namespace = "com.companionintelligence.scan"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -65,6 +73,13 @@ android {
             if (releaseSigning) {
                 signingConfig signingConfigs.release
             }
+        }
+    }
+    sourceSets {
+        // A build type's resources override src/main's; product flavors would rename the Gradle tasks CI runs.
+        if (forcedRuntime) {
+            debug.res.srcDir "src/runtime-${forcedRuntime}/res"
+            release.res.srcDir "src/runtime-${forcedRuntime}/res"
         }
     }
 }

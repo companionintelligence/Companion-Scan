@@ -15,6 +15,8 @@ starts on the 8th Wall engine and never on the phone's ARCore session.
 - The engine is bundled unmodified, as in the default build, and the status line reads
   "8th Wall ready" when the engine has loaded. If the engine does not load, the scanner tries
   WebXR, which the Android WebView does not have.
+- The launcher shows it as **Scan 8W**, with a badged icon: `mobile/android/app/build.gradle` lays
+  `src/runtime-8thwall/res` over `src/main` when the web bundle names this runtime.
 - Everything else is the default shell: the same `applicationId`, `com.companionintelligence.scan`,
   the same Scan server setting, sign-in, permissions and notices.
 

@@ -11,7 +11,9 @@ const config = JSON.parse(await readFile(path.join(here, '../src-tauri/tauri.con
 const pkg = JSON.parse(await readFile(path.join(here, '../package.json'), 'utf8'));
 
 test('Scan desktop is a bundled Tauri app with a local development server', () => {
-  assert.equal(config.productName, 'Companion Scan');
+  assert.equal(config.productName, 'Scan Editor');
+  assert.equal(config.app.windows[0].title, 'Scan Editor');
+  assert.equal(config.identifier, 'computer.ci.scan.desktop');
   // vite.config.ts serves HTTPS; vite.http.config.ts is the plain-HTTP dev server the webview can load.
   assert.equal(config.build.devUrl, 'http://localhost:5199');
   assert.match(config.build.beforeDevCommand, /--config vite\.http\.config\.ts/);
@@ -54,8 +56,17 @@ test('Scan desktop policy keeps TLS for remote services and WebAssembly for loca
 
 test('desktop build generates all required platform icons', () => {
   assert.deepEqual(config.bundle.icon, ['icons/32x32.png', 'icons/128x128.png', 'icons/128x128@2x.png', 'icons/icon.icns', 'icons/icon.ico']);
-  assert.match(pkg.scripts.icons, /^tauri icon /);
+  assert.match(pkg.scripts.icons, /^tauri icon app-icon\.png /);
   assert.match(pkg.scripts.build, /npm run icons && tauri build/);
+});
+
+// The app was "Companion Scan" up to 0.2.2. These keep its installers upgrading one another under the new name:
+// the MSI by the upgrade code Tauri derived from the old name, deb and rpm by replacing the old package.
+test('a build under the new name replaces an installed Companion Scan', () => {
+  assert.equal(config.bundle.windows.wix.upgradeCode, 'dc662131-829b-56e5-ac01-0ed6ead45284');
+  assert.deepEqual(config.bundle.linux.deb.replaces, ['companion-scan']);
+  assert.deepEqual(config.bundle.linux.deb.conflicts, ['companion-scan']);
+  assert.deepEqual(config.bundle.linux.rpm.obsoletes, ['companion-scan']);
 });
 
 const capabilities = JSON.parse(await readFile(path.join(here, '../src-tauri/capabilities/default.json'), 'utf8'));

@@ -1,6 +1,6 @@
 # Android XR probe (XREAL Aura)
 
-A small Android app that tests whether an XREAL Aura can capture the way the Quest app does: Camera2 frames from the
+A small Android app, **Scan Probe** on the launcher, that tests whether an XREAL Aura can capture the way the Quest app does: Camera2 frames from the
 glasses' camera, each paired with the glasses' pose on the same clock. It writes a short recording in the shape of a Scan
 capture session. It is the spike for wave 17 ticket
 [0003](../docs/factory/17-xr-device-targets/0003-native-android-xr-capture.md), not the capture runtime: it uploads

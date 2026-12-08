@@ -20,7 +20,7 @@ iPad Safari, which have no WebXR AR.
 - The engine is Niantic Spatial's XR Engine: free to use, proprietary, and not open source. It
   carries its own licence agreement, reproduced in the header of `public/xr.js` and separate from
   this repository's licence ([NOTICE.md](../../NOTICE.md)).
-- The web app is a PWA: it can be added to the home screen, and its offline queue holds uploads,
+- The web app is a PWA: it can be added to the home screen, as **Scan Web**, and its offline queue holds uploads,
   keyframes, patches, jobs, summaries and project writes until the network returns.
 
 ## Status
