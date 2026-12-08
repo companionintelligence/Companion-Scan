@@ -6,9 +6,10 @@
  *
  * Run: npm run test:inference-errors
  */
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { inferViaServer } from '../../../src/inference/server.ts'
+import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 
 /** Answers every /infer request with the same status and body, and counts the attempts. */
 function stubFetch(status: number, body: string) {
@@ -49,4 +50,41 @@ test('other failure statuses keep their own code and are not retried', async () 
   } finally {
     stub.restore()
   }
+})
+
+/** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */
+function asShell(t: TestContext, saved: string | null): void {
+  for (const [name, value] of [
+    ['Capacitor', { isNativePlatform: () => true }],
+    ['localStorage', { getItem: (key: string) => (key === SCAN_SERVER_KEY ? saved : null) }],
+  ] as const) {
+    const had = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (had) Object.defineProperty(globalThis, name, had)
+      else delete (globalThis as Record<string, unknown>)[name]
+    })
+  }
+}
+
+test('in an app with no Scan server saved, a failed request says that', async (t) => {
+  asShell(t, null)
+  // The app answers any path with its own start page, which is not JSON.
+  t.mock.method(globalThis, 'fetch', async () => new Response('<!doctype html>'))
+  await assert.rejects(inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), { code: 'no-server' })
+})
+
+test('a shell with no Scan server saved still takes an answer, as from the dev server behind its pages', async (t) => {
+  asShell(t, null)
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('[]'))
+  t.mock.method(console, 'log', () => {})
+  assert.deepEqual(await inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), [])
+  assert.equal(String(request.mock.calls[0]?.arguments[0]), '/infer')
+})
+
+test('a shell with a Scan server saved asks that server, and keeps the error it gives', async (t) => {
+  asShell(t, 'https://scan.example.ts.net')
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('no', { status: 400 }))
+  await assert.rejects(inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), { code: 'http' })
+  assert.equal(String(request.mock.calls[0]?.arguments[0]), 'https://scan.example.ts.net/infer')
 })

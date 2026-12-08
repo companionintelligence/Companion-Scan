@@ -373,7 +373,7 @@ export function resolveCapture(subject: CaptureSubject, device: DeviceCapture): 
   const best = planFor(bestMethod, subject)
   const alternatives = ordered.slice(1).map(method => planFor(method, subject))
 
-  return { subject, best, alternatives, note: noteFor(bestMethod, device) }
+  return { subject, best, alternatives, note: noteFor(best, device) }
 }
 
 function isLive(method: CaptureMethod): boolean {
@@ -386,12 +386,15 @@ function isLive(method: CaptureMethod): boolean {
  * Only two situations earn it, and both are situations where the recommendation
  * could otherwise be read as a smaller promise than it is: a live path that is
  * advertised but unproven (say so, and name what is behind it), and a device
- * where no live path exists at all (say that too, once — the recommendation
- * below it is not a consolation prize, it is the path that works here).
+ * where no live path exists at all (say that too, once — the recommended card
+ * is not a consolation prize, it is the path that works here).
+ *
+ * The screen draws this line under every card, not beside the recommended one,
+ * so it names the card it means.
  */
-function noteFor(bestMethod: CaptureMethod, device: DeviceCapture): string | null {
-  if (isLive(bestMethod)) {
-    if (availability(bestMethod, device) === 'unknown') {
+function noteFor(best: MethodPlan, device: DeviceCapture): string | null {
+  if (isLive(best.method)) {
+    if (availability(best.method, device) === 'unknown') {
       return 'If this does not start, the other ways here still work.'
     }
     return null
@@ -399,7 +402,7 @@ function noteFor(bestMethod: CaptureMethod, device: DeviceCapture): string | nul
   const liveRuledOut = availability('live-native', device) === 'no'
     && availability('live-browser', device) === 'no'
   if (!liveRuledOut) return null
-  return 'This phone cannot capture live; this one does.'
+  return `This phone cannot capture live; “${best.title}” works here.`
 }
 
 /**

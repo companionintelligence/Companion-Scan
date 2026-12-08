@@ -85,6 +85,15 @@ test('a device with no live capture at all is never recommended one', () => {
   }
 })
 
+test('with no live capture, the note names the card it recommends', () => {
+  // The screen draws the note under all the cards (index.html), so "this one" pointed at nothing in particular.
+  const dead: DeviceCapture = { secureContext: true, nativeAr: 'no', browserAr: 'no' }
+  for (const subject of SUBJECTS) {
+    const rec = resolveCapture(subject, dead)
+    assert.ok(rec.note?.includes(`“${rec.best.title}”`), `${subject}: "${rec.note}" does not name "${rec.best.title}"`)
+  }
+})
+
 test('an insecure page keeps every no-camera path and drops the live ones', () => {
   // main.ts returns before an AR runtime exists on an insecure context, so this
   // is a real state a user reaches. The photo paths run there anyway — they

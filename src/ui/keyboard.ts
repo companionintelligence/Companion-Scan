@@ -20,7 +20,16 @@ const TEXT_ENTRY =
 /** The keyboard takes a few hundred milliseconds to slide up. */
 const KEYBOARD_SETTLE_MS = 300
 
-export function installKeyboardAvoidance(win: Window = window, doc: Document = document): void {
+/** The pages whose visible area is already published. */
+const published = new WeakSet<Document>()
+
+/**
+ * Publishes what is visible, above any on-screen keyboard, as `--vv-h` and `--vv-top` on <html>, and keeps it current.
+ * Each thing sized to it may call this: a page listens once.
+ */
+export function publishVisibleViewport(win: Window = window, doc: Document = document): void {
+  if (published.has(doc)) return
+  published.add(doc)
   const root = doc.documentElement
   const visual = win.visualViewport
 
@@ -31,6 +40,16 @@ export function installKeyboardAvoidance(win: Window = window, doc: Document = d
     root.style.setProperty('--vv-top', `${Math.round(top)}px`)
   }
 
+  publish()
+  win.addEventListener('resize', publish)
+  visual?.addEventListener('scroll', publish)
+  visual?.addEventListener('resize', publish)
+}
+
+export function installKeyboardAvoidance(win: Window = window, doc: Document = document): void {
+  // First, so that the height is already published when the listener below reveals a field.
+  publishVisibleViewport(win, doc)
+
   const focusedField = (): HTMLElement | null => {
     const active = doc.activeElement
     return active instanceof HTMLElement && active.matches(TEXT_ENTRY) ? active : null
@@ -40,11 +59,7 @@ export function installKeyboardAvoidance(win: Window = window, doc: Document = d
     field.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }
 
-  publish()
-  win.addEventListener('resize', publish)
-  visual?.addEventListener('scroll', publish)
-  visual?.addEventListener('resize', () => {
-    publish()
+  win.visualViewport?.addEventListener('resize', () => {
     // The keyboard opening or closing changes the height under a field that is
     // already focused, so the field is brought back on screen here as well.
     const field = focusedField()
