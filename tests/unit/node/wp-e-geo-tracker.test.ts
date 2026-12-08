@@ -210,3 +210,68 @@ test('a fix restored from an earlier session keeps its address only while the fi
   assert.equal(moved?.displayAddress, null)
   assert.equal(moved?.addressComponents, null)
 })
+
+/**
+ * A GPS that has said nothing yet, as while a permission prompt is up. The test answers through what is returned, when
+ * it likes. `stored` is what an earlier page of this tab kept.
+ */
+function silentGps(t: TestContext, stored: GeoFix | null) {
+  t.mock.method(console, 'warn', () => {})
+  stubGlobal(t, 'sessionStorage', { getItem: () => (stored ? JSON.stringify(stored) : null), setItem: () => {} })
+  stubGlobal(t, 'window', { addEventListener: () => {} })
+  const platform = { fix: (_: FakePosition) => {}, error: (_: { message: string }) => {} }
+  stubGlobal(t, 'navigator', {
+    geolocation: {
+      watchPosition: (onFix: typeof platform.fix, onError: typeof platform.error) => {
+        platform.fix = onFix
+        platform.error = onError
+        return 1
+      },
+      clearWatch: () => {},
+    },
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  lookups(t, () => new Promise<Response>(() => {}))
+  /** What `start()` has answered so far: undefined while it is still waiting. */
+  const seen: { answer?: GeoFix | null } = {}
+  const started = new GeoTracker({ geocodeConsent: LOOKUPS_ALLOWED }).start().then((fix) => (seen.answer = fix))
+  const wait = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise<void>((done) => setImmediate(done))
+  }
+  return { platform, seen, started, wait }
+}
+
+test('a permission prompt answered late still gives start() the fix', async (t) => {
+  const gps = silentGps(t, null)
+  await gps.wait(60_000)
+  assert.equal(gps.seen.answer, undefined, 'silence is not "no fix": the caller draws the first answer once')
+
+  gps.platform.fix(at(ROOM_A))
+  assert.equal((await gps.started)?.lat, ROOM_A.lat)
+})
+
+test('a refusal given late answers start() with no fix', async (t) => {
+  const gps = silentGps(t, null)
+  await gps.wait(60_000)
+  gps.platform.error({ message: 'User denied Geolocation' })
+  assert.equal(await gps.started, null)
+})
+
+test('a fix this tab kept stands in for a GPS that stays silent for 8 s', async (t) => {
+  const gps = silentGps(t, {
+    lat: ROOM_B.lat,
+    lng: ROOM_B.lng,
+    accuracy: 5,
+    altitudeM: null,
+    bearing: null,
+    fixedAt: '2026-01-01T00:00:00.000Z',
+    address: null,
+    displayAddress: null,
+    addressComponents: null,
+  })
+  await gps.wait(7_999)
+  assert.equal(gps.seen.answer, undefined)
+  await gps.wait(1)
+  assert.equal(gps.seen.answer?.lat, ROOM_B.lat)
+})
