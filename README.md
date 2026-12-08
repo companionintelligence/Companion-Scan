@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
-<p align="center"><a href="docs/README.md">Documentation</a> · <a href="#device-targets">Device targets</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
+<p align="center"><a href="docs/README.md">Documentation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
   <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
@@ -20,6 +20,38 @@
 Companion Scan captures with 8th Wall or WebXR in a browser, or with the phone's own ARKit or ARCore session in the apps. An engine-agnostic vision layer detects objects, and Three.js renders the **Companion Scan Spatial Editor** at `/editor`. Several scans combine in one Place, are assigned to Areas such as rooms or floors, and remain independently traceable through layers and Things. Inference defaults to local Ollama; bundled ONNX and deterministic mock CV engines are alternatives selected via `INFERENCE_MODE`.
 
 The current product contract is [Place-First Product Design](docs/product/PLACE_SCAN_DESIGN.md). `WorldProject` remains the internal ENU scene format during the compatibility migration; it is not the primary user-facing noun.
+
+---
+
+## Builds
+
+Each build is named **Scan** plus what sets it apart from the other builds on the same device. The
+device in your hand already says which platform you are on, so the name leaves that out and this
+table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
+Android ARCore app wear the scanner reticle alone, and every other app adds a badge to it
+(`scripts/icon-source/badges.mjs`).
+
+| Icon | Name | Runs on | How it captures | Build | Docs |
+|---|---|---|---|---|---|
+| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
+| <img src="docs/images/builds/8thwall.png" width="44" alt="Scan 8W icon"> | **Scan 8W** | Android phones and tablets | 8th Wall, never ARCore | `npm run build:8thwall` in `mobile/`, then Gradle | [android-8thwall.md](docs/targets/android-8thwall.md) |
+| <img src="docs/images/builds/webxr.png" width="44" alt="Scan WebXR icon"> | **Scan WebXR** | XREAL Aura, PICO | WebXR only | `npm run build:webxr` in `mobile/`, then Gradle | [android-webxr.md](docs/targets/android-webxr.md) |
+| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for iPhone and iPad | iPhone, iPad | ARKit | `tools/build.sh scan ios <out>`, then `tools/xcode-build.sh` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for Android | Android phones and tablets | ARCore | `tools/build.sh scan android <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for Quest | Quest 3 | OpenXR and the passthrough camera | `tools/build.sh scan quest3 <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for Aura | XREAL Aura | OpenXR | `tools/build.sh scan aura <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for PICO | PICO 4 Pro | Poses only, no camera frames | `tools/build.sh scan pico4pro <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/quest.png" width="44" alt="Scan for Quest icon"> | **Scan for Quest** | Quest 3, 3S | Native, on the Meta Spatial SDK | `./gradlew assembleDebug` in `meta/` | [meta-quest.md](docs/targets/meta-quest.md) |
+| <img src="docs/images/builds/mapper.png" width="44" alt="Scan Mapper icon"> | **Scan Mapper** | Quest 3 | A WebXR page in an app wrapper | `quest/build.sh <out>` in Companion-Scan-Meta, after the site is deployed | [Companion-Scan-Meta](https://github.com/companionintelligence/Companion-Scan-Meta#readme) |
+| <img src="docs/images/builds/web.png" width="44" alt="Scan Web icon"> | **Scan Web** | Phone and headset browsers | 8th Wall or WebXR | `npm run build` | [web-8thwall.md](docs/targets/web-8thwall.md), [web-webxr.md](docs/targets/web-webxr.md) |
+| <img src="docs/images/builds/editor.png" width="44" alt="Scan Editor icon"> | **Scan Editor** | Windows, macOS, Linux | Does not capture | `npm run build` in `desktop/` | [desktop/README.md](desktop/README.md) |
+| <img src="docs/images/builds/sessions.png" width="44" alt="Scan Sessions icon"> | **Scan Sessions** | macOS | Does not capture: shows sessions | `tools/build.sh scan macos <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/probe.png" width="44" alt="Scan Probe icon"> | **Scan Probe** | XREAL Aura | A diagnostic recording, uploads nothing | `./gradlew :probe:assembleDebug` in `android-xr/` | [android-xr/README.md](android-xr/README.md) |
+|  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
+
+The three Android app builds (Scan, Scan 8W and Scan WebXR) share one app ID, so each replaces the
+others on a device. What each target has run on hardware is [below](#device-targets).
 
 ---
 
@@ -45,31 +77,34 @@ store. How they are built and released: [docs/targets/README.md](docs/targets/RE
 
 ### Names on each surface
 
-The product does not show one name everywhere. This is what each surface shows today, read from
-the file that sets it. `tests/unit/node/wp-surface-names.test.ts` holds each row this repository
-sets to its file.
+The apps carry the names under [Builds](#builds). Other surfaces still say something else. This is
+what each one shows, read from the file that sets it. `tests/unit/node/wp-surface-names.test.ts`
+holds each row this repository sets to its file.
 
 | Surface | Shows | Set in |
 |---|---|---|
 | iOS app, home screen | Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
 | Android app, launcher | Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
+| Android app, 8th Wall build, launcher | Scan 8W | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-8thwall/res/values/strings.xml` |
+| Android app, WebXR-only build, launcher | Scan WebXR | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-webxr/res/values/strings.xml` |
 | Meta Quest app, launcher | Scan for Quest | `android:label` in `meta/app/src/main/AndroidManifest.xml` |
-| Desktop app, app name and window title | Companion Scan | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
+| Android XR probe, launcher | Scan Probe | `android:label` in `android-xr/probe/src/main/AndroidManifest.xml` |
+| Desktop app, app name and window title | Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
-| Web app, installed from the browser | Companion Scan | `name` and `short_name` in `public/manifest.json` |
+| Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
 | Start screen, in the browser and the phone apps | Spatial Memory | `#start-title` in `index.html`, under the line "Companion Intelligence" |
 | Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
 | Product video, title card | CI-Spatial | `app.name` and the `title` scene's `title` in `video/storyboard.json` |
-| Unity Scan app, home screen | Companion Scan | companion-unity's build (`Assets/Build/Editor/PlayerConfigurator.cs`); its `ProjectSettings.asset` says `Companion` between builds |
+| Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |
 | This repository | Companion-Scan | GitHub, which still redirects links that use the repository's earlier name |
 
-Which name each surface should show is the owners' decision (X-02 of the 2026-12-02 iOS review), so
-none is renamed here. The package names, the glTF `generator` tag, the geocoder's `User-Agent` and the
-public site's Cloudflare project still say `ci-spatial`, after the repository's earlier name, and the
-gimbal subsystem's backend still reads `CI_SPATIAL_URL`;
-[foundation-updates/0011](docs/factory/foundation-updates/0011-name-ci-spatial.md) records that choice
-for the web package, the tag and the `User-Agent`. They are identifiers rather than names the apps
-show, so they keep their values unless the owners decide to migrate them.
+What the start screen, the editor's tab and the product video should say is the owners' decision
+(X-02 of the 2026-12-02 iOS review). The package names, the glTF `generator` tag, the geocoder's
+`User-Agent` and the public site's Cloudflare project still say `ci-spatial`, after the repository's
+earlier name, and the gimbal subsystem's backend still reads `CI_SPATIAL_URL`;
+[foundation-updates/0011](docs/factory/foundation-updates/0011-name-ci-spatial.md) records that
+choice for the web package, the tag and the `User-Agent`. They are identifiers rather than names the
+apps show, so they keep their values unless the owners decide to migrate them.
 
 ## Common server
 
@@ -627,8 +662,10 @@ So a signed-in person who opened the editor with no world token can read the wor
 │   ├── manifest.json          # PWA manifest
 │   ├── sw.js                  # Service worker (precache + offline write queue)
 │   ├── icon-192.png           # app icons, drawn by npm run gen-icons (scripts/generate-icons.mjs)
-│   ├── icon-512.png
-│   ├── icon-maskable-512.png  #   maskable variant: the mark sits inside the safe circle
+│   ├── icon-512.png           #   the plain mark: the browser tab's
+│   ├── icon-web-192.png       #   "Scan Web", the installed web app's, with its badge
+│   ├── icon-web-512.png
+│   ├── icon-maskable-512.png  #   maskable variant: the design sits inside the safe circle
 │   ├── apple-touch-icon.png   #   iOS home-screen icon (180 px, opaque)
 │   ├── camera-check.html / compass-bench.html / smoke.html   # device diagnostic pages
 │   ├── models/                 # ONNX model files for INFERENCE_MODE=onnx (gitignored, 2.2GB;

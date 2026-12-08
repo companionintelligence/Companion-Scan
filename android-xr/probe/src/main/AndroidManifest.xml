@@ -22,7 +22,8 @@
 
     <application
         android:allowBackup="false"
-        android:label="Scan XR probe"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Scan Probe"
         android:supportsRtl="true">
 
         <!-- Home Space, a panel beside other apps. A capture needs the device pose, which ARCore for Jetpack XR gives in

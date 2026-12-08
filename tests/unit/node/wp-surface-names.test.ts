@@ -22,7 +22,8 @@
  *  - no doc calls the repository CI-Spatial, except the lines that HISTORY keeps.
  *
  * Which name each surface should show is the owners' decision. These tests hold the docs to what the files say today,
- * whatever that is.
+ * whatever that is. The README's table of builds must give each app of this repository the name it shows, and an icon
+ * that `npm run gen-icons` has drawn.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-surface-names.test.ts
  * Also run by npm run test:wave, which matches tests/unit/node/wp-*.test.ts.
@@ -86,6 +87,14 @@ test("the README's table of names says what each file of this repository sets, a
   // The launcher shows the launcher activity's own label, and the application's when the activity has none.
   assert.match(android, /<application\b[^>]*\bandroid:label="@string\/app_name"/)
   assert.match(android, /<activity\b[^>]*\bandroid:label="@string\/title_activity_main"/)
+  const variantStrings = (runtime: string) => `mobile/android/app/src/runtime-${runtime}/res/values/strings.xml`
+  const variantNames = (runtime: string) => ['app_name', 'title_activity_main'].map((name) =>
+    captured(read(variantStrings(runtime)), new RegExp(`<string name="${name}">([^<]*)</string>`), `${variantStrings(runtime)}'s ${name}`))
+  const probeManifest = 'android-xr/probe/src/main/AndroidManifest.xml'
+  const probe = read(probeManifest)
+  assert.doesNotMatch(probe, /<activity\b[^>]*\bandroid:label=/, 'the XR probe\'s activity carries no label of its own')
+  const webPages = ['index.html', 'scanner.html', 'viewer.html', 'webxr.html']
+  const appleTitle = (path: string) => captured(read(path), /<meta name="apple-mobile-web-app-title" content="([^"]*)"/, `${path}'s apple-mobile-web-app-title`)
   const questManifest = 'meta/app/src/main/AndroidManifest.xml'
   const quest = read(questManifest)
   assert.doesNotMatch(quest, /<activity\b[^>]*\bandroid:label=/, 'the Quest app\'s activities carry no label of their own, so its launcher shows the application\'s')
@@ -103,10 +112,13 @@ test("the README's table of names says what each file of this repository sets, a
   const expected: Record<string, { shows: string[]; setIn: string[] }> = {
     'iOS app, home screen': { shows: [captured(read(plist), /<key>CFBundleDisplayName<\/key>\s*<string>([^<]*)<\/string>/, 'Info.plist\'s CFBundleDisplayName')], setIn: [plist] },
     'Android app, launcher': { shows: [androidString('app_name'), androidString('title_activity_main')], setIn: [strings] },
+    'Android app, 8th Wall build, launcher': { shows: variantNames('8thwall'), setIn: [variantStrings('8thwall')] },
+    'Android app, WebXR-only build, launcher': { shows: variantNames('webxr'), setIn: [variantStrings('webxr')] },
+    'Android XR probe, launcher': { shows: [captured(probe, /<application\b[^>]*\bandroid:label="([^"]*)"/, 'the XR probe\'s label')], setIn: [probeManifest] },
     'Meta Quest app, launcher': { shows: [captured(quest, /<application\b[^>]*\bandroid:label="([^"]*)"/, 'the Quest application\'s label')], setIn: [questManifest] },
     'Desktop app, app name and window title': { shows: [tauri.productName, tauri.app.windows[0].title], setIn: [tauriConf] },
     'Web app, browser tab': { shows: [html('index.html')], setIn: ['index.html'] },
-    'Web app, installed from the browser': { shows: [manifest.name, manifest.short_name], setIn: [webManifest] },
+    'Web app, installed from the browser': { shows: [manifest.name, manifest.short_name, ...webPages.map(appleTitle)], setIn: [webManifest, ...webPages] },
     'Start screen, in the browser and the phone apps': { shows: [captured(index, /<div id="start-title">([^<]*)<\/div>/, 'the start screen\'s #start-title')], setIn: ['index.html'] },
     'Editor, browser tab': { shows: [html('viewer.html')], setIn: ['viewer.html', 'src/viewer/viewer.ts'] },
     'Product video, title card': { shows: [storyboard.app.name, titleCard.title], setIn: [storyboardFile] },
@@ -132,6 +144,28 @@ test("the README's table of names says what each file of this repository sets, a
 
   // A row this test does not check would be a name nobody holds to its file.
   assert.deepEqual([...rows.keys()].filter((surface) => !(surface in expected)), [UNITY_ROW], 'every row but the Unity app\'s is checked here')
+})
+
+test("the README's table of builds gives each app the name it shows, and an icon that gen-icons has drawn", () => {
+  const section = read('README.md').split('\n## Builds\n')[1]?.split('\n## ')[0] ?? ''
+  const rows = section.split('\n').filter((line) => /^\|.*\|$/.test(line)).slice(2)
+    .map((line) => line.slice(1, -1).split('|').map((cell) => cell.trim()))
+  assert.ok(rows.length > 0, 'README.md has a table of builds under "## Builds"')
+  const names = new Set(rows.map((cells) => captured(cells[1]!, /^\*\*([^*]+)\*\*/, `the bold name in "${cells[1]}"`)))
+  const surfaces = namesTable()
+  const apps = [
+    'iOS app, home screen', 'Android app, launcher', 'Android app, 8th Wall build, launcher', 'Android app, WebXR-only build, launcher',
+    'Meta Quest app, launcher', 'Android XR probe, launcher', 'Desktop app, app name and window title', 'Web app, installed from the browser',
+  ]
+  for (const surface of apps) {
+    const name = surfaces.get(surface)?.shows
+    assert.ok(name && names.has(name), `the table of builds has no row for "${name}", which "${surface}" shows`)
+  }
+  for (const cells of rows) {
+    const picture = cells[0]!.match(/src="([^"]+)"/)?.[1]
+    if (picture) assert.ok(existsSync(join(ROOT, picture)), `${picture} is missing: run npm run gen-icons`)
+    else assert.equal(cells[0], '', `"${cells[1]}" shows a picture or nothing`)
+  }
 })
 
 test('CREDITS.md, NOTICE.md and THIRD_PARTY.md say they were generated for Companion-Scan', () => {

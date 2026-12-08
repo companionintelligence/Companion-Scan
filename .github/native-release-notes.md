@@ -3,7 +3,7 @@ Companion Scan {{VERSION}} for desktop and Android. **This is a pre-release, not
 ## Before you install
 
 - **The apps need your own Scan server.** They have no server of their own. Run Companion Scan on your Companion Hub, or on a machine you run, and enter its https address in the app the first time you open it. See [Companion Hub: how Scan finds its services](https://github.com/companionintelligence/Companion-Scan/blob/main/docs/operations/COMPANION_HUB.md). The apps accept https addresses only.
-- **The desktop app is the editor and viewer only.** It opens the Place Scan Editor and cannot capture. Scan with a phone, then review, edit and export on the desktop.
+- **The desktop app is the editor and viewer only.** It is **Scan Editor**: it opens the Place Scan Editor and cannot capture. Scan with a phone, then review, edit and export on the desktop.
 - **AR capture in the Android app has not been tried on a phone yet.** The app installs and opens, but the camera capture path (the phone's own ARCore session, with the 8th Wall engine as the fallback) is unverified. Expect problems there.
 
 ## Downloads
@@ -21,9 +21,9 @@ Companion Scan {{VERSION}} for desktop and Android. **This is a pre-release, not
 
 ## Installing
 
-**Windows.** The installers are not code-signed, so SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**.
+**Windows.** The installers are not code-signed, so SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**. The desktop app was called Companion Scan before: the setup `.exe` installs Scan Editor beside an earlier one, which you can then uninstall.
 
-**macOS.** The app is ad-hoc signed and not notarized, so macOS will not open it with a double-click the first time. Drag it to Applications, then right-click (or Control-click) it, choose **Open**, and choose **Open** again. If macOS still refuses, open **System Settings > Privacy & Security** and choose **Open Anyway** next to the message about Companion Scan.
+**macOS.** The app is ad-hoc signed and not notarized, so macOS will not open it with a double-click the first time. Drag it to Applications, then right-click (or Control-click) it, choose **Open**, and choose **Open** again. If macOS still refuses, open **System Settings > Privacy & Security** and choose **Open Anyway** next to the message about Scan Editor. An earlier Companion Scan.app stays in Applications until you delete it.
 
 **Linux.** Install the package with your package manager, which also installs WebKitGTK 4.1: `sudo apt install ./{{LINUX_DEB}}` or `sudo dnf install ./{{LINUX_RPM}}`.
 

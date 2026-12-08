@@ -1,8 +1,9 @@
 /**
  * The app's icons and launch screens (scripts/generate-icons.mjs writes
  * them): every surface uses the one night-space background, every size is
- * where the manifest, the HTML and the native projects expect it, and the store
- * images carry no alpha channel.
+ * where the manifest, the HTML and the native projects expect it, the store
+ * images carry no alpha channel, and each build that needs telling apart wears
+ * its own badge (scripts/icon-source/badges.mjs).
  *
  * Run: npm run test:app-icons
  */
@@ -129,22 +130,56 @@ test('the Android launch images exist for every portrait and landscape density',
   }
 })
 
-test("the Quest app wears the Android app's launcher icon: the same files, copied by the generator", () => {
-  const manifest = read('meta/app/src/main/AndroidManifest.xml')
-  assert.match(manifest, /<application\b[^>]*\bandroid:icon="@mipmap\/ic_launcher"/)
-  assert.match(manifest, /<application\b[^>]*\bandroid:roundIcon="@mipmap\/ic_launcher_round"/)
-  const files = [
-    ...['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'].flatMap((density) =>
-      ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'].map((file) => `mipmap-${density}/${file}`)),
-    'mipmap-anydpi-v26/ic_launcher.xml',
-    'mipmap-anydpi-v26/ic_launcher_round.xml',
-    'values/ic_launcher_background.xml',
+const LEGACY = { mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192 }
+const FOREGROUND = { mdpi: 108, hdpi: 162, xhdpi: 216, xxhdpi: 324, xxxhdpi: 432 }
+const ANDROID_RES = 'mobile/android/app/src/main/res'
+const bytes = (path: string) => readFileSync(join(ROOT, path))
+
+/** The files of one launcher icon set under `res`, with the size each must be. */
+function launcherFiles(res: string): Array<[string, number]> {
+  return [
+    ...Object.entries(LEGACY).flatMap(([density, size]): Array<[string, number]> =>
+      [[`${res}/mipmap-${density}/ic_launcher.png`, size], [`${res}/mipmap-${density}/ic_launcher_round.png`, size]]),
+    ...Object.entries(FOREGROUND).map(([density, size]): [string, number] => [`${res}/mipmap-${density}/ic_launcher_foreground.png`, size]),
   ]
-  for (const file of files) {
-    const copy = readFileSync(join(ROOT, 'meta/app/src/main/res', file))
-    assert.ok(copy.equals(readFileSync(join(ROOT, 'mobile/android/app/src/main/res', file))), `meta's ${file} differs from the Android app's: run npm run gen-icons`)
+}
+
+test('the 8th Wall, WebXR-only and Quest apps each wear a badged launcher icon, in every size the Android app has', () => {
+  const sets = ['mobile/android/app/src/runtime-8thwall/res', 'mobile/android/app/src/runtime-webxr/res', 'meta/app/src/main/res']
+  for (const res of sets) {
+    for (const [path, size] of launcherFiles(res)) {
+      const info = pngInfo(path)
+      assert.deepEqual([info.width, info.height], [size, size], path)
+      assert.ok(!bytes(path).equals(bytes(path.replace(res, ANDROID_RES))), `${path} is the plain icon: run npm run gen-icons`)
+    }
   }
-  assert.match(read('scripts/generate-icons.mjs'), /const QUEST_RES = 'meta\/app\/src\/main\/res'/)
+  const foregrounds = sets.map((res) => bytes(`${res}/mipmap-xxxhdpi/ic_launcher_foreground.png`).toString('base64'))
+  assert.equal(new Set(foregrounds).size, sets.length, 'each of the three has its own badge')
+})
+
+test('the Quest app and the XR probe name their icons and take the adaptive background from the Android app', () => {
+  const quest = read('meta/app/src/main/AndroidManifest.xml')
+  assert.match(quest, /<application\b[^>]*\bandroid:icon="@mipmap\/ic_launcher"/)
+  assert.match(quest, /<application\b[^>]*\bandroid:roundIcon="@mipmap\/ic_launcher_round"/)
+  assert.match(read('android-xr/probe/src/main/AndroidManifest.xml'), /<application\b[^>]*\bandroid:icon="@mipmap\/ic_launcher"/)
+  for (const [res, files] of [
+    ['meta/app/src/main/res', ['mipmap-anydpi-v26/ic_launcher.xml', 'mipmap-anydpi-v26/ic_launcher_round.xml', 'values/ic_launcher_background.xml']],
+    ['android-xr/probe/src/main/res', ['mipmap-anydpi-v26/ic_launcher.xml', 'values/ic_launcher_background.xml']],
+  ] as const) {
+    for (const file of files) assert.ok(bytes(`${res}/${file}`).equals(bytes(`${ANDROID_RES}/${file}`)), `${res}/${file} differs from the Android app's: run npm run gen-icons`)
+  }
+  // The probe's minSdk is 34, so the adaptive icon is the only one a device reads.
+  for (const [density, size] of Object.entries(FOREGROUND)) {
+    const info = pngInfo(`android-xr/probe/src/main/res/mipmap-${density}/ic_launcher_foreground.png`)
+    assert.deepEqual([info.width, info.height, info.hasAlpha], [size, size, true], density)
+  }
+})
+
+test('the installed web app and the desktop app have badged icons of their own', () => {
+  for (const icon of manifest.icons) assert.ok(!['/icon-192.png', '/icon-512.png'].includes(icon.src), `${icon.src} is the plain browser-tab icon`)
+  const source = pngInfo('desktop/app-icon.png')
+  assert.deepEqual([source.width, source.height], [1024, 1024])
+  assert.equal(JSON.parse(read('desktop/package.json')).scripts.icons, 'tauri icon app-icon.png --output src-tauri/icons')
 })
 
 test('the gen-icons script runs the generator that writes these files', () => {

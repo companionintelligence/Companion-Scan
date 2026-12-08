@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
  * Generates every app icon and launch image from Companion Scan's own icon, the
- * scanner reticle, so the PWA, the iOS shell, the Android shell and the Quest app
- * ship one design:
+ * scanner reticle, so the PWA, the iOS and Android shells, the desktop app, the
+ * Quest app and the Android XR probe ship one design:
  *
  *   npm run gen-icons
+ *
+ * The phone apps wear the reticle alone. Each other build adds a badge
+ * (scripts/icon-source/badges.mjs), so builds on one home screen can be told
+ * apart. README.md, "Builds", names each of them.
  *
  * The source is scripts/icon-source/scan-reticle.svg. The background is the night-space
  * colour the app already uses (--background, theme_color, the Capacitor
@@ -19,21 +23,32 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync, inflateSync, crc32 } from 'node:zlib'
 import { chromium } from '@playwright/test'
+import { BADGES, badgedSvg } from './icon-source/badges.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const BG = '#041620'
 const BG_RGB = [0x04, 0x16, 0x20]
 
 // `mark` is the mark's width as a share of the image's shorter side. `rgb`
-// writes an opaque RGB PNG. `round` clips to a circle, `transparent` drops the
-// background (Android adaptive foregrounds).
+// writes an opaque RGB PNG. `round` clips to a circle, `rounded` rounds the
+// corners, `transparent` drops the background (Android adaptive foregrounds).
+// `badge` names a design in badges.mjs, drawn in place of the plain mark; its
+// `mark` then pulls the whole design in as far as it pulls in the plain one.
+const PLAIN = 0.82
 const WEB = [
+  // The browser tab's icon: the plain mark.
   { out: 'public/icon-192.png', width: 192, height: 192, mark: 0.82 },
   { out: 'public/icon-512.png', width: 512, height: 512, mark: 0.82 },
+  // The installed web app is "Scan Web": the manifest's icons and the iOS home screen's.
+  { out: 'public/icon-web-192.png', width: 192, height: 192, mark: 0.82, badge: 'web' },
+  { out: 'public/icon-web-512.png', width: 512, height: 512, mark: 0.82, badge: 'web' },
   // Maskable icons are cropped to a circle or squircle, so the mark sits inside the central 80%.
-  { out: 'public/icon-maskable-512.png', width: 512, height: 512, mark: 0.55 },
-  { out: 'public/apple-touch-icon.png', width: 180, height: 180, mark: 0.82, rgb: true },
+  { out: 'public/icon-maskable-512.png', width: 512, height: 512, mark: 0.55, badge: 'web' },
+  { out: 'public/apple-touch-icon.png', width: 180, height: 180, mark: 0.82, rgb: true, badge: 'web' },
 ]
+
+// The desktop app, "Scan Editor". desktop/package.json's `icons` script makes the platform sizes from it.
+const DESKTOP = [{ out: 'desktop/app-icon.png', width: 1024, height: 1024, mark: 0.82, badge: 'editor' }]
 
 const IOS_ICON = 'mobile/ios/App/App/Assets.xcassets'
 const IOS = [
@@ -52,28 +67,47 @@ const ANDROID_RES = 'mobile/android/app/src/main/res'
 const LEGACY = { mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192 }
 const FOREGROUND = { mdpi: 108, hdpi: 162, xhdpi: 216, xxhdpi: 324, xxxhdpi: 432 }
 // Android 7.1+ round launchers take the round icon; the foreground keeps the mark inside the 66dp safe circle.
-const ANDROID = [
+const foregrounds = (res, badge) => Object.entries(FOREGROUND).map(([density, size]) => ({
+  out: `${res}/mipmap-${density}/ic_launcher_foreground.png`,
+  width: size,
+  height: size,
+  mark: 0.55,
+  transparent: true,
+  badge,
+}))
+const launcher = (res, badge) => [
   ...Object.entries(LEGACY).flatMap(([density, size]) => [
-    { out: `${ANDROID_RES}/mipmap-${density}/ic_launcher.png`, width: size, height: size, mark: 0.82 },
-    { out: `${ANDROID_RES}/mipmap-${density}/ic_launcher_round.png`, width: size, height: size, mark: 0.82, round: true },
+    { out: `${res}/mipmap-${density}/ic_launcher.png`, width: size, height: size, mark: 0.82, badge },
+    { out: `${res}/mipmap-${density}/ic_launcher_round.png`, width: size, height: size, mark: 0.82, round: true, badge },
   ]),
-  ...Object.entries(FOREGROUND).map(([density, size]) => ({
-    out: `${ANDROID_RES}/mipmap-${density}/ic_launcher_foreground.png`,
-    width: size,
-    height: size,
-    mark: 0.55,
-    transparent: true,
-  })),
+  ...foregrounds(res, badge),
 ]
+const ANDROID = launcher(ANDROID_RES)
 
-// The Quest app (meta/) wears the Android app's launcher icon: the same files, copied once they are drawn.
+// "Scan 8W" and "Scan WebXR", the Android app built with a forced AR runtime: mobile/android/app/build.gradle
+// lays this folder over src/main for such a web bundle. Each folder's values/strings.xml holds the name.
+const ANDROID_VARIANTS = ['8thwall', 'webxr'].flatMap((runtime) => launcher(`mobile/android/app/src/runtime-${runtime}/res`, runtime))
+
+// "Scan for Quest" (meta/), and "Scan Probe" (android-xr/), which reads only the adaptive icon (minSdk 34).
 const QUEST_RES = 'meta/app/src/main/res'
-const QUEST_COPIES = [
-  ...ANDROID.map((target) => target.out.slice(ANDROID_RES.length + 1)),
-  'mipmap-anydpi-v26/ic_launcher.xml',
-  'mipmap-anydpi-v26/ic_launcher_round.xml',
-  'values/ic_launcher_background.xml',
-]
+const PROBE_RES = 'android-xr/probe/src/main/res'
+const HEADSETS = [...launcher(QUEST_RES, 'quest'), ...foregrounds(PROBE_RES, 'probe')]
+
+// The adaptive icon's XML and its background colour are the Android app's own, copied.
+const COPIES = {
+  [QUEST_RES]: ['mipmap-anydpi-v26/ic_launcher.xml', 'mipmap-anydpi-v26/ic_launcher_round.xml', 'values/ic_launcher_background.xml'],
+  [PROBE_RES]: ['mipmap-anydpi-v26/ic_launcher.xml', 'values/ic_launcher_background.xml'],
+}
+
+// The pictures in README.md's table of builds, the other repositories' builds included.
+const README_ICONS = ['scan', ...Object.keys(BADGES)].map((name) => ({
+  out: `docs/images/builds/${name}.png`,
+  width: 128,
+  height: 128,
+  mark: 0.82,
+  rounded: true,
+  badge: name === 'scan' ? undefined : name,
+}))
 
 // Launch images, portrait and landscape, one per density bucket Capacitor writes.
 const SPLASH = [
@@ -99,23 +133,27 @@ function markInner() {
 }
 
 async function renderPng(page, target, inner) {
-  const { width, height, mark, round, transparent } = target
-  const markPx = Math.round(Math.min(width, height) * mark)
+  const { width, height, mark, round, rounded, transparent, badge } = target
+  const side = Math.min(width, height)
+  const markPx = Math.round(side * mark)
+  const clipped = Boolean(round || rounded)
   // The page must be transparent wherever the image is: outside a round icon, and everywhere on a foreground.
-  const pageBackground = transparent || round ? 'transparent' : BG
+  const pageBackground = transparent || clipped ? 'transparent' : BG
   const stageBackground = transparent ? 'transparent' : BG
+  const corners = round ? 'border-radius: 50%;' : rounded ? 'border-radius: 22.5%;' : ''
+  const art = badge
+    ? badgedSvg(inner, badge, side, BG, mark / PLAIN)
+    : `<svg id="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 247.182 247.182"
+      width="${markPx}" height="${markPx}">${inner}</svg>`
   // Headless Chromium cannot capture very small viewports, so draw on at least 512px and clip to the image.
   await page.setViewportSize({ width: Math.max(width, 512), height: Math.max(height, 512) })
   await page.setContent(`<!doctype html><html><head><style>
     html, body { margin: 0; background: ${pageBackground}; }
     #stage { width: ${width}px; height: ${height}px; display: flex; align-items: center; justify-content: center;
-      background: ${stageBackground}; overflow: hidden; ${round ? 'border-radius: 50%;' : ''} }
-  </style></head><body><div id="stage">
-    <svg id="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 247.182 247.182"
-      width="${markPx}" height="${markPx}">${inner}</svg>
-  </div></body></html>`)
-  // Centre the mark on its own ink, not on the padded viewBox the SVG ships with.
-  await page.evaluate(() => {
+      background: ${stageBackground}; overflow: hidden; ${corners} }
+  </style></head><body><div id="stage">${art}</div></body></html>`)
+  // Centre the plain mark on its own ink, not on the padded viewBox the SVG ships with. A badge places it itself.
+  if (!badge) await page.evaluate(() => {
     const svg = document.getElementById('mark')
     const box = svg.getBBox()
     const side = Math.max(box.width, box.height)
@@ -125,7 +163,7 @@ async function renderPng(page, target, inner) {
   })
   return page.screenshot({
     type: 'png',
-    omitBackground: Boolean(transparent) || Boolean(round),
+    omitBackground: Boolean(transparent) || clipped,
     clip: { x: 0, y: 0, width, height },
   })
 }
@@ -222,7 +260,7 @@ function toRgbPng(png) {
   ])
 }
 
-const targets = [...WEB, ...IOS, ...ANDROID, ...SPLASH]
+const targets = [...WEB, ...DESKTOP, ...IOS, ...ANDROID, ...ANDROID_VARIANTS, ...HEADSETS, ...README_ICONS, ...SPLASH]
 const inner = markInner()
 let browser
 try {
@@ -243,9 +281,11 @@ try {
 } finally {
   await browser.close()
 }
-for (const file of QUEST_COPIES) {
-  const copy = join(ROOT, QUEST_RES, file)
-  mkdirSync(dirname(copy), { recursive: true })
-  copyFileSync(join(ROOT, ANDROID_RES, file), copy)
-  console.log(`${QUEST_RES}/${file}  copied`)
+for (const [res, files] of Object.entries(COPIES)) {
+  for (const file of files) {
+    const copy = join(ROOT, res, file)
+    mkdirSync(dirname(copy), { recursive: true })
+    copyFileSync(join(ROOT, ANDROID_RES, file), copy)
+    console.log(`${res}/${file}  copied`)
+  }
 }

@@ -16,6 +16,8 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
 
 ## What it is
 
+- **Scan WebXR** on the launcher, with a badged icon (`mobile/android/app/src/runtime-webxr/res`). It
+  shares the default build's app ID, so one replaces the other on a device.
 - **WebXR only.** The web bundle is built with `VITE_AR_RUNTIME=webxr`
   (`scripts/native/build-web.mjs --ar-runtime=webxr`). `pageForcedRuntime` in
   `src/ar/runtime-select.ts` then forces WebXR, whatever the address says.

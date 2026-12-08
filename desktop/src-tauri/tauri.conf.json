@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Companion Scan",
+  "productName": "Scan Editor",
   "version": "0.2.2",
   "identifier": "computer.ci.scan.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Companion Scan",
+        "title": "Scan Editor",
         "url": "viewer.html",
         "width": 1440,
         "height": 960,
@@ -53,6 +53,21 @@
       "minimumSystemVersion": "12.0",
       "infoPlist": "Info.plist",
       "signingIdentity": "-"
+    },
+    "windows": {
+      "wix": {
+        "upgradeCode": "dc662131-829b-56e5-ac01-0ed6ead45284"
+      }
+    },
+    "linux": {
+      "deb": {
+        "conflicts": ["companion-scan"],
+        "replaces": ["companion-scan"]
+      },
+      "rpm": {
+        "conflicts": ["companion-scan"],
+        "obsoletes": ["companion-scan"]
+      }
     },
     "icon": [
       "icons/32x32.png",
