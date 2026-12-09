@@ -68,7 +68,7 @@ env:
 jobs:
   prepare:
     name: Check the release
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -215,7 +215,7 @@ jobs:
   android:
     name: Android (release APK)
     needs: prepare
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -349,7 +349,7 @@ jobs:
     name: Publish the pre-release
     needs: [prepare, desktop, android]
     if: inputs.publish
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
