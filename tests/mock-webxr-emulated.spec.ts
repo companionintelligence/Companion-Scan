@@ -30,6 +30,17 @@ test.describe('WebXR emulated scanner', () => {
     await expect(page.locator('#btn-start')).toBeVisible()
   })
 
+  test('with no runtime in the address, a browser with immersive-ar starts on WebXR and offers 8th Wall', async ({ page }) => {
+    await page.goto('/?mock=webxr')
+    // The switch offers the other runtime, so it names which one this page chose.
+    await expect(page.locator('#xr-mode-link')).toHaveAttribute('aria-label', 'Switch to 8th Wall scanner', { timeout: 60_000 })
+    await expect(page.locator('#xr-mode-link')).toHaveAttribute('href', /[?&]ar=8thwall/)
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.click('#start-ar-btn')
+    await dismissPlacePicker(page)
+    await expect(page.locator('#status-text')).not.toContainText('not available', { timeout: 20_000 })
+  })
+
   test('forced WebXR mode starts an emulated immersive-ar session', async ({ page }) => {
     await page.goto('/?ar=webxr&mock=webxr')
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 15_000 })

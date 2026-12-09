@@ -73,15 +73,15 @@ async function started(t: Context, world: ChromeWorld, search: string, session: 
 
 const SCENE_FEATURES = ['local-floor', 'plane-detection', 'mesh-detection', 'anchors']
 
-test('phone mode asks for what it always has, logs what was granted, and has no scene', async (t) => {
+test('phone mode asks for its features, logs what was granted, and has no scene', async (t) => {
   const world = new ChromeWorld({ features: ['local-floor', 'anchors', 'plane-detection'] })
   const { provider, logs } = await started(t, world, '')
   assert.deepEqual(xr.requests[0]!.options.requiredFeatures, ['hit-test'])
-  assert.deepEqual(xr.requests[0]!.options.optionalFeatures, ['dom-overlay', 'local-floor', 'anchors'])
+  assert.deepEqual(xr.requests[0]!.options.optionalFeatures, ['dom-overlay', 'local-floor', 'anchors', 'camera-access'])
   assert.equal(provider.sceneGraph, undefined, 'phone mode never reads planes, whatever the browser granted')
   const line = logs.filter((l) => l.startsWith('[webxr] session:'))
   assert.equal(line.length, 1, 'logged once')
-  assert.match(line[0]!, /mode phone; asked required \[hit-test\] optional \[dom-overlay, local-floor, anchors\]; granted \[local-floor, anchors, plane-detection\]/)
+  assert.match(line[0]!, /mode phone; asked required \[hit-test\] optional \[dom-overlay, local-floor, anchors, camera-access\]; granted \[local-floor, anchors, plane-detection\]/)
   provider.stop()
 })
 

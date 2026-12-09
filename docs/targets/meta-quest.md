@@ -59,6 +59,8 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   - the uploader, against an HTTPS mock server;
   - the local recording's names, keys, CSV header and byte layout.
 - **Not verified:** everything on a headset. That includes the camera, the timestamp pairing, the panel, the splat rendering, and whether a dialog pauses and finalizes a capture.
+- On 2026-12-07/08 the 108 JVM tests passed again (one timed out under load and passed on a rerun), and
+  the panel's views were drawn in a harness on a phone emulator ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Entry points and files
 

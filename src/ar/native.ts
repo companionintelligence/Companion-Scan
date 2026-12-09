@@ -77,7 +77,7 @@ import type { AnchorCapability } from './anchors'
 import { NativeScene } from './native-scene.ts'
 import type { TrackingStatus } from './tracking-quality'
 import { FrameEpochTracker, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
-import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict } from './preflight.ts'
+import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict, reportedStartFailure } from './preflight.ts'
 import { poseDistance, usefulWorldPoint } from './point-filter.ts'
 import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } from '../spatial/resolver.ts'
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
@@ -225,29 +225,6 @@ function leaveTransparentPage(): void {
 /** A native frame time (seconds on the native layer's clock) as the tracker's milliseconds, or null for an event that carries none. */
 function frameClockMs(timestamp: unknown): number | null {
   return typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp * 1000 : null
-}
-
-/** What `startFailureVerdict()` says of a refused camera, which is the one failure here that a person can do something about. */
-const CAMERA_REFUSED = new Error('camera permission denied')
-
-/** Whether the page would tell the person their camera is refused for this failure (`startFailureVerdict`, src/ar/preflight.ts). */
-function refusedCamera(failure: unknown): boolean {
-  return startFailureVerdict(failure).headline === startFailureVerdict(CAMERA_REFUSED).headline
-}
-
-/**
- * The failure the page is handed when the native session cannot start and the web runtime that took over cannot either (the page
- * classifies it with startFailureVerdict, and the web runtimes in a WebView mostly say "WebXR not supported", which is true and
- * is not why the person is stuck). The native runtime's failure is the one the shell is built around, so it is reported, unless
- * the web runtime was refused the camera and the native session was not: a refused camera is what the person can fix, so it is
- * never hidden behind the other. The failure not reported is the new error's `cause`, and the page's log has both.
- */
-function reportedStartFailure(native: unknown, web: unknown): Error {
-  const chosen = refusedCamera(web) && !refusedCamera(native) ? web : native
-  const other = chosen === native ? web : native
-  const error = new Error(chosen instanceof Error ? chosen.message : String(chosen), { cause: other })
-  if (chosen instanceof Error) error.name = chosen.name
-  return error
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {

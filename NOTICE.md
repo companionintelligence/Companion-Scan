@@ -21,11 +21,12 @@ Not everything here is under a permissive licence. These are the exceptions:
   in a product that is sold and gets its value mainly from the engine (section 1.2). Material
   that uses the engine must name Niantic Spatial as its creator, carry its copyright notice,
   and refer to the Agreement and its disclaimer of warranties (section 1.3.2). The hosted web
-  app and the Android and iOS apps include it, and the apps show this notice under Legal
-  notices. The hosted web app does not show it yet; whether it must is on the owner's XR
-  Engine sign-off list (mobile/README.md, *xr.js licence*). The desktop app leaves it out. The
-  files are @8thwall/engine-binary 1.0.0 byte for byte; `scripts/native/check-xr-engine.mjs`
-  checks them against its published hashes.
+  app and the Android, iOS and desktop apps include it, and the apps show this notice under
+  Legal notices. The desktop app's window never loads it: the app carries it for the web
+  scanner it serves to phones. Neither that scanner nor the hosted web app shows the notice in
+  the browser yet; whether they must is on the owner's XR Engine sign-off list
+  (mobile/README.md, *xr.js licence*). The files are @8thwall/engine-binary 1.0.0 byte for
+  byte; `scripts/native/check-xr-engine.mjs` checks them against its published hashes.
 
   > This product includes the XR Engine software developed by Niantic Spatial, Inc.
   >

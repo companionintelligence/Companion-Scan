@@ -146,6 +146,13 @@ interface TakenKeyframe {
   motionBlurPx?: number
 }
 
+/** A picture's lens after it is resized to `size`. */
+function lensAt(lens: CameraIntrinsics, size: { width: number; height: number }): CameraIntrinsics {
+  const x = size.width / lens.width
+  const y = size.height / lens.height
+  return { fx: lens.fx * x, fy: lens.fy * y, cx: lens.cx * x, cy: lens.cy * y, width: size.width, height: size.height }
+}
+
 /** The JPEG of a frame and what is known of its picture. */
 interface Picture {
   blob: Blob
@@ -607,6 +614,12 @@ export class KeyframeStreamer {
     // And so is the unit the pose is in, which 8th Wall's absolute scale changes while tracking settles.
     const scaleMode = scaleModeNow(this.provider)
 
+    // A frame that carries its own lens is the camera's picture (WebXR camera access, ../ar/webxr.ts), not a video
+    // element's: it is kept at the size and quality the native apps keep theirs.
+    const ownCamera = !('jpeg' in frame) && frame.intrinsics !== undefined
+    const maxLongEdgePx = ownCamera ? this._given.maxLongEdgePx ?? NATIVE_KEYFRAME_LONG_EDGE_PX : this._opts.maxLongEdgePx
+    const jpegQuality = ownCamera ? this._given.jpegQuality ?? NATIVE_KEYFRAME_JPEG_QUALITY : this._opts.jpegQuality
+
     const picture: Picture = 'jpeg' in frame
       ? {
         blob: new Blob([frame.jpeg as unknown as BlobPart], { type: 'image/jpeg' }),
@@ -620,14 +633,13 @@ export class KeyframeStreamer {
       }
       : {
         // The size the JPEG is encoded at, which the intrinsics below describe.
-        ...fitLongEdge(frame.width, frame.height, this._opts.maxLongEdgePx),
+        ...fitLongEdge(frame.width, frame.height, maxLongEdgePx),
         sourceWidth: frame.width,
         sourceHeight: frame.height,
+        // The lens of a picture the runtime knows it for, in the uploaded pixels.
+        ...(frame.intrinsics ? { lens: lensAt(frame.intrinsics, fitLongEdge(frame.width, frame.height, maxLongEdgePx)) } : {}),
         // The one frame encoder (./frame-image.ts), in one pass: a keyframe is never re-encoded smaller.
-        blob: await encodeFrameJpeg(frame.pixels, frame.width, frame.height, {
-          maxLongEdgePx: this._opts.maxLongEdgePx,
-          quality: this._opts.jpegQuality,
-        }),
+        blob: await encodeFrameJpeg(frame.pixels, frame.width, frame.height, { maxLongEdgePx, quality: jpegQuality }),
       }
     const { width: w, height: h, lens, exposure, motionBlurPx } = picture
 

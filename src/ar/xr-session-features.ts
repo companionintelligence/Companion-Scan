@@ -1,17 +1,18 @@
 /**
  * What the WebXR session asks the browser for, by mode. Pure: no DOM, no session, so the lists are tested in Node.
  *
- * Phone mode is the scanner's session as it has always been: `hit-test` required (the point cloud and every tap need
- * it), and `dom-overlay`, `local-floor` and `anchors` optional. A browser that cannot give `hit-test` refuses the
- * session, which is what Android Chrome without ARCore does today, and nothing about that changes here.
+ * Phone mode is the scanner's session: `hit-test` required (the point cloud and every tap need it), and `dom-overlay`,
+ * `local-floor`, `anchors` and `camera-access` optional. A browser that cannot give `hit-test` refuses the session,
+ * which is what Android Chrome without ARCore does. `camera-access` (WebXR Raw Camera Access) is the session's own
+ * camera picture, which the scanner photographs from where it is granted (./webxr-camera-image.ts).
  *
  * Scene mode (`?xrscene=on`, which /quest.html sets) is the headset's: the room structure the runtime already knows
  * (Quest Space Setup through `plane-detection` and `mesh-detection`) is the geometry detections land on, so nothing is
  * required and everything is optional: a Quest Browser that refuses `hit-test` still starts, and a session without
  * planes still scans. `depth-sensing` is asked for only under `?xrdepth=on`, with the `depthSensing` dictionary the
  * Depth Sensing Module needs beside it, and `camera-access` only under `?xrcam=on` (the survey DEVICE_TESTING.md asks
- * for: whether the browser grants it). Neither changes what the scanner does with the session yet; they are there so
- * a device run can read what is granted.
+ * for: whether the browser grants it). Depth changes nothing the scanner does yet; it is there so a device run can read
+ * what is granted.
  *
  * The mode is decided before the session is requested, from the address alone: no user-agent sniffing, and no second
  * request after a refusal, which would come after the tap's user activation is spent (src/ar/webxr.ts start()).
@@ -69,10 +70,10 @@ export function xrSessionModeFrom(search: string): XrSessionMode {
 export function xrSessionInit(mode: XrSessionMode, overlayRoot?: Element): XrSessionInit {
   const domOverlay = overlayRoot ? { domOverlay: { root: overlayRoot } } : {}
   if (!mode.scene) {
-    // Today's init, unchanged: tests/unit/node/wp-17a-runtime-anchors.test.ts and wp-17b-chrome-anchors.test.ts hold it.
+    // tests/unit/node/wp-17a-runtime-anchors.test.ts and wp-17b-chrome-anchors.test.ts hold this.
     return {
       requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay', 'local-floor', ANCHORS_FEATURE],
+      optionalFeatures: ['dom-overlay', 'local-floor', ANCHORS_FEATURE, CAMERA_ACCESS_FEATURE],
       ...domOverlay,
     }
   }
@@ -93,6 +94,26 @@ export function xrSessionInit(mode: XrSessionMode, overlayRoot?: Element): XrSes
       ? { depthSensing: { usagePreference: ['cpu-optimized', 'gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short'] } }
       : {}),
   }
+}
+
+/** Whether the browser granted the session's camera picture, and can hand it to a WebGL page. */
+export function cameraImageGranted(session: Pick<XRSession, 'enabledFeatures'>): boolean {
+  return Array.isArray(session.enabledFeatures) && session.enabledFeatures.includes(CAMERA_ACCESS_FEATURE)
+    && typeof XRWebGLBinding !== 'undefined'
+}
+
+/** Whether the browser says there is none. A browser that reports no features (before Chrome 111) has said neither. */
+export function cameraImageRefused(session: Pick<XRSession, 'enabledFeatures'>): boolean {
+  return Array.isArray(session.enabledFeatures) && !cameraImageGranted(session)
+}
+
+/**
+ * Whether the session is on a handheld screen, where the one view is the phone's own camera, and not a headset's eyes.
+ * The AR module's `interactionMode` says so, and so does a `dom-overlay` laid over the screen where there is no such
+ * attribute.
+ */
+export function isHandheldSession(session: Pick<XRSession, 'interactionMode' | 'domOverlayState'>): boolean {
+  return session.interactionMode === 'screen-space' || session.domOverlayState?.type === 'screen'
 }
 
 /** The part of a session the log line reads. Depth getters can throw when depth sensing was not granted. */

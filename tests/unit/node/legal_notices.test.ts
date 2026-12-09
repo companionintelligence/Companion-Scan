@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, XR_ENGINE_NOTICE, legalSections, openLegalNotices } from '../../../src/ui/legal-notices.ts'
-import { engineInBundle } from '../../../src/ar/engine-state.ts'
+import { engineShipped } from '../../../src/ar/engine-state.ts'
 import { buildForcedRuntime } from '../../../src/ar/runtime-select.ts'
 import { ARCORE_NOTICE as NOTICES_FILE_ARCORE_NOTICE, IOS_NOTICES_NAME } from '../../../scripts/native/third-party-notices.mjs'
 
@@ -52,19 +52,20 @@ test('the engine section carries what section 1.3.2 of the Agreement asks for', 
   assert.deepEqual(engine.links, [{ text: 'XR Engine License Agreement', href: 'https://github.com/8thwall/engine/blob/main/LICENSE' }])
 })
 
-test('the desktop app, whose bundle leaves the engine out, shows no engine notice', () => {
+test('a build that ships no engine shows no engine notice; the desktop app ships it in the scanner it serves to phones', () => {
   assert.equal(legalSections(false).some((section) => section.heading === XR_ENGINE_NOTICE.name), false)
   assert.deepEqual(legalSections(false).map((s) => s.heading), [APP_NOTICE.name, THIRD_PARTY])
+  assert.equal(engineShipped(buildForcedRuntime(undefined)), true, 'the desktop app, which forces no runtime')
 })
 
 test("the Android app's WebXR-only build leaves the engine out, so it shows no engine notice, and keeps the ARCore one for the library it carries", () => {
-  const webxrOnly = legalSections(engineInBundle(false, buildForcedRuntime('webxr')), true).map((s) => s.heading)
+  const webxrOnly = legalSections(engineShipped(buildForcedRuntime('webxr')), true).map((s) => s.heading)
   assert.deepEqual(webxrOnly, [APP_NOTICE.name, ARCORE_NOTICE.name, THIRD_PARTY])
-  const android = legalSections(engineInBundle(false, buildForcedRuntime(undefined)), true).map((s) => s.heading)
+  const android = legalSections(engineShipped(buildForcedRuntime(undefined)), true).map((s) => s.heading)
   assert.deepEqual(android, [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'control: the default Android app')
   // The dialog's default reads the build's runtime, so the WebXR-only build needs no flag of its own.
   const source = readFileSync(join(ROOT, 'src/ui/legal-notices.ts'), 'utf8')
-  assert.match(source, /engineBundled = engineInBundle\(isDesktopShell\(\), buildForcedRuntime\(import\.meta\.env\?\.VITE_AR_RUNTIME as string \| undefined\)\)/)
+  assert.match(source, /engineBundled = engineShipped\(buildForcedRuntime\(import\.meta\.env\?\.VITE_AR_RUNTIME as string \| undefined\)\)/)
 })
 
 test("the app's own notice is the Required Notice in LICENSE", () => {
@@ -95,16 +96,16 @@ test('each build shows its own sections in order, and ARCore only where it runs'
     "Android: ARCore ahead of the engine, whose five paragraphs fill a phone's first screen and would push Google's sentence below the fold")
   assert.deepEqual(headings(true), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'iOS: the engine, and no ARCore unless the build says so')
   assert.deepEqual(headings(true, false), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY])
-  assert.deepEqual(headings(false), [APP_NOTICE.name, THIRD_PARTY], 'desktop: neither')
+  assert.deepEqual(headings(false), [APP_NOTICE.name, THIRD_PARTY], 'a build with neither')
   assert.deepEqual(headings(false, false), [APP_NOTICE.name, THIRD_PARTY])
 })
 
 test('the iOS and desktop apps do not run ARCore, so nothing they show mentions it', () => {
   const builds: Array<[string, ReturnType<typeof legalSections>]> = [
-    ['iOS', legalSections(true)],
-    ['iOS, ARCore off', legalSections(true, false)],
-    ['desktop', legalSections(false)],
-    ['desktop, ARCore off', legalSections(false, false)],
+    ['iOS and desktop', legalSections(true)],
+    ['iOS and desktop, ARCore off', legalSections(true, false)],
+    ['a build without the engine', legalSections(false)],
+    ['a build without the engine, ARCore off', legalSections(false, false)],
   ]
   for (const [name, sections] of builds) {
     assert.doesNotMatch(JSON.stringify(sections), /ARCore|Google Play Services|play\.google\.com|developers\.google\.com\/ar/i, name)
@@ -133,7 +134,7 @@ test("the ARCore notice in the Android app's THIRD-PARTY-NOTICES.txt is the one 
 
 test('nothing the view says calls the software it lists open source: ARCore and the XR Engine are proprietary', () => {
   assert.equal(THIRD_PARTY, legalSections(false).at(-1)!.heading)
-  for (const [name, sections] of [['Android', legalSections(true, true)], ['iOS', legalSections(true)], ['desktop', legalSections(false)]] as const) {
+  for (const [name, sections] of [['Android', legalSections(true, true)], ['iOS and desktop', legalSections(true)], ['without the engine', legalSections(false)]] as const) {
     assert.doesNotMatch(JSON.stringify(sections), /open[- ]source/i, name)
   }
   assert.match(legalSections(false).at(-1)!.paragraphs.join(' '), /third-party software/)
@@ -202,7 +203,7 @@ test('each shell is drawn the sections it runs: ARCore in the Android app alone'
   const shown = (shell: DialogShell) => blocks(draw(shell)).map(headingOf)
   assert.deepEqual(shown('android'), [APP_NOTICE.name, ARCORE_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY])
   assert.deepEqual(shown('ios'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'iOS is a Capacitor shell too, and runs ARKit')
-  assert.deepEqual(shown('tauri'), [APP_NOTICE.name, THIRD_PARTY], 'the desktop app leaves the engine out and has no AR')
+  assert.deepEqual(shown('tauri'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'the desktop app has no AR, and ships the engine for phones')
   assert.deepEqual(shown('browser'), [APP_NOTICE.name, XR_ENGINE_NOTICE.name, THIRD_PARTY], 'outside a shell: the engine as before, and no ARCore')
 })
 

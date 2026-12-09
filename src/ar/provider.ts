@@ -37,6 +37,11 @@ export interface RawFrame {
    * could give one. Absent from a web runtime, from a device with no depth, and from a frame ARCore had none for yet.
    */
   depth?: RawDepth
+  /**
+   * The lens of these pixels, where the runtime knows it for the very picture: a WebXR session's own camera picture
+   * (src/ar/webxr.ts). Absent elsewhere, and a consumer then derives it from `getCameraFovY()`.
+   */
+  intrinsics?: CameraIntrinsics
 }
 
 /** A depth map of one captured frame, in the frame's own orientation. */

@@ -78,6 +78,8 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 - **Releases.** The release APK is published only as a GitHub pre-release, signed with the release
   key or a throwaway key and named for which ([Releases](README.md#releases)). It is not on Google
   Play.
+- **Emulator run, 2026-12-07/08, with the one web client.** On an Android emulator without ARCore the
+  app fell back to 8th Wall. The 24 JVM tests passed ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Entry points and files
 

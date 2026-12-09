@@ -57,7 +57,7 @@ const READ_OUT_OF_THE_ENGINE: ReadonlyArray<{ rule: string; pattern: RegExp }> =
 ]
 
 const TEXT_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.md', '.html', '.json', '.yml', '.yaml', '.txt', '.css', '.py', '.sh', '.swift', '.java', '.kt', '.rs', '.toml'])
-const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist', 'www', 'build', 'target', '.gradle', 'Pods', 'DerivedData', '.turbo', 'coverage', 'test-results', 'playwright-report', 'scans'])
+const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist', 'served-web', 'www', 'build', 'target', '.gradle', 'Pods', 'DerivedData', '.turbo', 'coverage', 'test-results', 'playwright-report', 'scans'])
 const MAX_BYTES = 3_000_000
 
 /** Files and folders the rules are not applied to, as paths from the repository root with forward slashes. */

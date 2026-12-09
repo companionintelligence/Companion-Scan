@@ -3,8 +3,10 @@
 Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Scan
 Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
 person sets in it (the editor asks for one when none is set); it does not run the Scan
-server, and it cannot capture. On a Mac with Apple silicon it can also train a splat of
-a captured scan itself ([Solve on this Mac](#solve-on-this-mac)).
+server, and its own window cannot capture. It can serve the web scanner to a phone on the
+same network ([Scan with a phone](#scan-with-a-phone-on-this-network)). On a Mac with Apple
+silicon it can also train a splat of a captured scan itself
+([Solve on this Mac](#solve-on-this-mac)).
 
 ```sh
 npm ci                      # in the repo root, once
@@ -25,8 +27,8 @@ on Linux (`libwebkit2gtk-4.1-dev` and the rest of Tauri's prerequisites to build
 
 ## What the app is
 
-The window opens `viewer.html`, the editor. There is no AR capture on a desktop, so the
-app never loads the 8th Wall engine, and its bundle leaves it out.
+The window opens `viewer.html`, the editor. There is no AR capture in the window, so it
+never loads the 8th Wall engine, and the window's bundle leaves it out.
 
 - `npm run build` runs `scripts/native/build-web.mjs desktop` first. That is the root
   Vite build with `VITE_DISABLE_PWA=1` (no service worker, no web manifest) into
@@ -35,7 +37,9 @@ app never loads the 8th Wall engine, and its bundle leaves it out.
   runtime that runs only on those weights (`ort/` and the WebGPU worker; the app never
   offers on-device inference, `tests/unit/node/inference_router.test.ts`). It refuses a `.env` file that
   sets a `VITE_` variable, so no local setting is baked in, and it writes
-  `THIRD-PARTY-NOTICES.txt` and `LICENSE.txt` into the bundle.
+  `THIRD-PARTY-NOTICES.txt` and `LICENSE.txt` into the bundle. The same command then builds
+  the scanner the app serves to phones into `desktop/served-web`, with the 8th Wall engine,
+  which the app carries as its `web/` resources (about 40 MB).
 - Links stay inside the app only when they are its own pages. The start screen's editor
   card goes to `/viewer.html`, because `/editor` is a rewrite that only a Scan server
   and the public site make; in the app an unknown path falls back to the scanner. A
@@ -64,6 +68,36 @@ app never loads the 8th Wall engine, and its bundle leaves it out.
 A build can name a default server with `VITE_API_BASE` in the parent environment;
 an address saved in the app overrides it. Release builds set none. Do not ship a
 developer's private LAN address in a public release.
+
+## Scan with a phone on this network
+
+**Navigate → Phone on this network → Start** serves the web scanner from this computer over
+HTTPS (a browser gives a page the camera and WebXR only in a secure context), then shows its
+address and a QR code. The phone's browser runs WebXR with passthrough where it has it, and the
+8th Wall engine otherwise. The code is the open Place's scanner link moved onto this computer,
+so a scan goes into that Place.
+
+- The pages come from the app. Every other request goes on to the Scan server the app is set
+  to, which must be `https`, or `http` on this computer, so a phone needs no route of its own to
+  that server. The app's sign-in is never added to what a phone asks.
+- It listens on port 8443, or the next one that is free and that no other program answers on at
+  an address it offers, on every network interface, with a certificate the app makes for itself. The phone's browser warns about it once.
+- It is off until Start is pressed, and it ends with the app. It restarts when the app's Scan
+  server changes.
+- A request must name this computer (an IP address, `localhost` or its own host name), and one
+  that says where it comes from must come from the served page itself
+  (`src-tauri/src/phone_server.rs`).
+- A server that asks people to sign in cannot be signed in to through it, and the served
+  scanner has no service worker: uploads wait in the page's own queue while the network is away.
+
+Tried on 2026-12-07 on a Mac, with the built scanner and a stand-in Scan server, from a desktop
+Chromium: the pages, the engine, uploads and the live-update socket worked. No phone has opened
+it, and no Windows or Linux build of it has been made.
+
+On 2026-12-07/08 a test copy of the whole app ran on a Mac against a local server container. Start
+showed the address and QR code, and the scanner answered over loopback; the network addresses did
+not answer while a macOS prompt was open and unanswered. The port rule above fixes a fault found
+then, and is unit-tested only ([the run](../docs/testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Solve on this Mac
 
@@ -227,10 +261,12 @@ A platform whose secrets are missing stays unsigned, and its job says which are 
   folder where the app keeps its local data, so changing it after people use a build
   orphans that data. The sign-in scheme follows it: change both, and
   `DESKTOP_RETURN_URL` and `DESKTOP_RETURN_PREFIX`, together.
-- WebXR and the 8th Wall camera path are not in this app. Live AR capture stays in the
-  web, headset and phone paths.
-- The bundle does not include `public/xr.js` or the rest of the engine, so the engine's
-  licence conditions do not apply to it.
+- The app's window has no WebXR and no 8th Wall capture. Live AR capture is on the phone
+  or headset, in an app or a browser, the scanner this app serves among them.
+- The app carries the 8th Wall engine for the scanner it serves, so the engine's licence
+  conditions apply to it: Legal notices names Niantic Spatial. The served scanner shows no
+  notice in the phone's browser, like the hosted web app; that is on the owner's XR Engine
+  sign-off list ([mobile/README.md](../mobile/README.md#gates)).
 - Signing on Windows and notarization on macOS (which need the owner's certificates,
   above), product artwork and privacy declarations come before any store submission, which
   is the owner's to do.

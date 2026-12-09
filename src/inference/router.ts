@@ -86,8 +86,8 @@ const WORKER_TIMEOUT_READY_MS = 45_000
 const WEBGPU_PROBE_TIMEOUT_MS = 2_000
 
 /**
- * Whether this build carries the on-device path. The app builds (scripts/native/build-web.mjs, the only builds that
- * set VITE_DISABLE_PWA) do not. The worker runs on model weights that no app carries (NATIVE_EXCLUDED there), so it
+ * Whether this build carries the on-device path. The app builds, and the scanner the desktop app serves to phones
+ * (scripts/native/build-web.mjs, the only builds that set VITE_DISABLE_PWA), do not. The worker runs on model weights that no app carries (NATIVE_EXCLUDED there), so it
  * could never load in an app, and that script leaves the worker and its onnxruntime-web WebAssembly out of the bundle
  * (ON_DEVICE_RUNTIME there, about 55 MB). The bundler folds this to a constant, so an app's main chunk does not
  * name the worker either. The hosted web app and the dev server keep the path.

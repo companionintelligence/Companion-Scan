@@ -49,6 +49,9 @@
     "license": "PolyForm-Noncommercial-1.0.0",
     "category": "GraphicsAndDesign",
     "shortDescription": "Inspect, edit and export spatial scans",
+    "resources": {
+      "../served-web/": "web/"
+    },
     "macOS": {
       "minimumSystemVersion": "12.0",
       "infoPlist": "Info.plist",

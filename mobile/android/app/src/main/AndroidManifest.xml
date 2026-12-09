@@ -4,6 +4,8 @@
 
     <!-- AR is optional: a phone without ARCore still runs the app, on the web runtimes. -->
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
+    <!-- Asking for the camera would otherwise require autofocus, and hide the app from fixed-focus phones. -->
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- No backup and no device-to-device transfer: the WebView's storage holds the session
          token and the scans, which stay on this phone. allowBackup="false" covers Android 11 and

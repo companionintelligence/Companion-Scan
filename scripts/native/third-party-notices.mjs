@@ -2,7 +2,7 @@
 /**
  * Third-party notices for a native app bundle, generated from the lockfiles.
  *
- *   node scripts/native/third-party-notices.mjs --shell desktop|mobile --bundle-report <json>
+ *   node scripts/native/third-party-notices.mjs --shell desktop|mobile|served --bundle-report <json>
  *        --out <THIRD-PARTY-NOTICES.txt> [--json <notices.json>] [--targets <rust triple,...>]
  *   node scripts/native/third-party-notices.mjs --merge <a.json> <b.json>... --out <file.txt>
  *   node scripts/native/third-party-notices.mjs --shell quest [--out-dir <folder>]
@@ -30,7 +30,8 @@
  *     and fails when its libraries are not the ones the lockfile lists, so this list cannot fall
  *     behind the APK.
  *   - Components no package manager knows: the vendored XR Engine (mobile, except a build that forces
- *     WebXR, which leaves it out: scripts/native/build-web.mjs, bundlesEngine), the Draco decoder,
+ *     WebXR, which leaves it out; the scanner the desktop app serves to phones, and so the desktop app:
+ *     scripts/native/build-web.mjs, shipsEngine), the Draco decoder,
  *     qrcodegen, and the WebView2 loader (Windows). No app carries the onnxruntime-web WASM files
  *     (build-web.mjs, ON_DEVICE_RUNTIME).
  *   - Data the bundle includes by its module: the World Magnetic Model coefficients (NOAA NCEI), when
@@ -517,12 +518,16 @@ export function desktopCarriesSolver(targets) {
   return targets.some((target) => target.endsWith('-apple-darwin'))
 }
 
+/** What each bundle's notices are headed with. */
+const BUNDLE_TITLES = { desktop: 'Desktop app', mobile: 'Android app', served: 'Web scanner the desktop app serves to phones' }
+
 /**
- * Builds the notices for one bundle. `engineBundled` says whether it carries the XR Engine: the mobile bundle does,
- * unless it was built to run WebXR alone (scripts/native/build-web.mjs, bundlesEngine); the desktop bundle never does.
+ * Builds the notices for one bundle. `engineBundled` says whether it ships the XR Engine: the mobile bundle does,
+ * unless it was built to run WebXR alone, and so do the scanner the desktop app serves to phones and the desktop
+ * app that carries it (scripts/native/build-web.mjs, shipsEngine).
  */
-export function bundleNotices({ shell, bundledModules, targets = [], title, engineBundled = shell === 'mobile' }) {
-  const notices = new Notices(title ?? `${shell === 'desktop' ? 'Desktop app' : 'Android app'}${targets.length ? ` (${targets.join(', ')})` : ''}`)
+export function bundleNotices({ shell, bundledModules, targets = [], title, engineBundled = true }) {
+  const notices = new Notices(title ?? `${BUNDLE_TITLES[shell] ?? shell}${targets.length ? ` (${targets.join(', ')})` : ''}`)
   addVendored(notices, shell, targets, engineBundled)
   addBundledData(notices, bundledModules)
   addNpmPackages(notices, bundledModules)

@@ -5,10 +5,12 @@ generations of it matter here:
 
 - **PICO OS 5** runs on the headsets on sale: PICO 4 Ultra, PICO 4 (with 4 Pro and 4 Enterprise)
   and the Neo3 series.
-- **PICO OS 6** runs only on PICO Space Pro and on the PICO Emulator. PICO says Space Pro
-  launches globally in 2026; until then there is an early access programme.
+- **PICO OS 6** runs only on PICO Space Pro and on the PICO Emulator. PICO's FAQ, read on
+  2026-11-24, says Space Pro launches globally in 2026. Reports say it went on sale in China on
+  2026-12-02 ([DarkString](https://darkstring.com/en/articles/pico-space-pro-launch-2026),
+  [VRAR Wiki](https://vrarwiki.com/wiki/Pico_Space_Pro)); none read says it is on sale elsewhere.
 
-Scan has two ways onto a PICO headset, and neither has run on one yet:
+Scan has three ways onto a PICO headset, and none has run on one yet:
 
 1. **The [WebXR-only Android build](android-webxr.md).**
    - On PICO OS 6, PICO documents WebXR in the system WebView, with passthrough AR, hit test and
@@ -17,6 +19,11 @@ Scan has two ways onto a PICO headset, and neither has run on one yet:
 2. **PICO Browser**, opening the server's `/webxr.html`. That is the existing
    [Web, WebXR](web-webxr.md) target, and it needs no build. PICO documents WebXR in its browser
    on both generations.
+3. **Scan Unity**, from [companion-unity](https://github.com/companionintelligence/companion-unity)
+   (`tools/build.sh scan pico4pro <out>`), for PICO 4 and 4 Pro. By default it is built on the Khronos
+   OpenXR plugin with no PICO code; with `COMPANION_PICO_ROUTE=integration` the build installs PICO's
+   Integration SDK 3.4.0 for that build only. Neither route reads the camera, so it records poses and no
+   camera frames.
 
 Plan: [wave 17](../factory/17-xr-device-targets/README.md).
 
@@ -40,6 +47,24 @@ Read on 2026-11-24. Nothing here was checked on a device. The [sources](#sources
 | adb | Android Studio lists a connected PICO OS 6 device and installs on it (Spatial SDK 6.2.x quickstart). |
 | Emulator | The PICO Emulator runs the full PICO OS 6 image. It runs on Windows, with 8 GB of GPU memory, and on Apple-silicon macOS. |
 
+## Camera frames in PICO's Unity SDKs
+
+Read in the SDKs' sources on 2026-12-07; neither was compiled with Scan or run.
+
+- `com.bytedance.pico.xr` 6.3.2 ([`Pico-Developer/PICO-Unity-SDK`](https://github.com/Pico-Developer/PICO-Unity-SDK)
+  at `a4010e7`) has `PXR_CameraImage`, over the `XR_PICO_camera_image` OpenXR extension: the cameras,
+  their intrinsics and extrinsics, RGBA frames and each frame's capture time. It has the Camera Pack
+  too. Camera access asks for `android.permission.CAMERA` and `com.picovr.permission.SPATIAL_DATA`.
+- The PICO Unity Integration SDK 3.4.0 (`Unity.XR.PXR`), which companion-unity's `integration` route
+  installs, has `PXR_CameraImage` as well, with spatial mesh and plane detection. What was read does
+  not say which headsets give camera images through it.
+- companion-unity records that PICO's Unity OpenXR SDK 1.4.0 does not compile on Unity 6000.6.
+
+So a Unity capture on PICO could have camera frames with their intrinsics and pose, which the WebXR
+routes may not. That needs a frame source in companion-unity that implements its `IFrameSource`, and,
+for PICO Space Pro, the newer SDK, which companion-unity does not install. PICO's licence does not
+allow its SDKs to be copied into a repository.
+
 ## Why the APK runs WebXR alone on a PICO headset
 
 The headset gets the [WebXR-only Android build](android-webxr.md); that page says what the build
@@ -49,9 +74,9 @@ is, how to make it, and what was checked. These are the reasons for it on this d
   Play Services. The pages read say nothing about ARCore on PICO OS 5.
 - **WebXR is PICO's documented runtime for web content.** On PICO OS 6 every web runtime has it,
   the app's WebView included.
-- **No 8th Wall.** The engine takes its camera through `getUserMedia`. The only route to camera
-  frames that PICO documents is its Unity SDK's Camera Pack, and no page says what a WebView's
-  camera stream shows. That is unverified: [first-run check 6](#first-run-on-a-pico-headset-what-to-record) shows it.
+- **No 8th Wall.** The engine takes its camera through `getUserMedia`. The routes to camera
+  frames that PICO documents are in its [Unity SDKs](#camera-frames-in-picos-unity-sdks), and no
+  page says what a WebView's camera stream shows. That is unverified: [first-run check 6](#first-run-on-a-pico-headset-what-to-record) shows it.
 - **No PICO libraries or manifest entries.** PICO's native route for PICO OS 6, the PICO Spatial
   SDK, needs `minSdk` and `compileSdk` 35, Kotlin 2.0 or later, and PICO's own versions of
   Jetpack Compose modules. The shell is a Java Capacitor app with `minSdk` 24, so a native PICO
@@ -81,8 +106,8 @@ The scanner asks for an `immersive-ar` session with `hit-test` required, and `do
 
 ## Status
 
-**Not run on a PICO headset or on the PICO Emulator** (2026-11-24). The emulator needs Windows or
-macOS, and this work was done on Linux. The build's own status is on
+**Not run on a PICO headset or on the PICO Emulator** (2026-12-08). The emulator runs on Windows
+and on Apple-silicon Macs, and has not been downloaded here. The build's own status is on
 [android-webxr.md](android-webxr.md#status).
 
 ## Run
@@ -136,11 +161,11 @@ with the date, the device and its PICO OS version, back into [Status](#status) a
 
 - **PICO OS 5's WebView:** no page read says whether it has WebXR. Until check 4 runs, the APK
   should be expected not to capture there.
-- **Camera frames:** PICO documents them for apps only through the Camera Pack in its Unity SDK.
+- **Camera frames:** PICO documents them for apps only through [its Unity SDKs](#camera-frames-in-picos-unity-sdks).
   In the APK or the browser a capture may get poses and hit tests and no images.
 - **A native capture app** for PICO would be a separate app, like `meta/` for Quest
-  ([ticket 0005](../factory/17-xr-device-targets/0005-native-pico-capture.md)). Its one documented
-  route to frames is a Unity app with Camera Pack, so it would not share code with the Kotlin Quest app.
+  ([ticket 0005](../factory/17-xr-device-targets/0005-native-pico-capture.md)). The documented
+  routes to frames are in Unity, so it would not share code with the Kotlin Quest app.
 - **Not run:** no PICO headset, and no PICO Emulator, which runs on Windows and macOS only.
 - **The build's own gaps** (the ARCore notice, the portrait lock, the store's implied features, the
   provisional identifiers) are on [android-webxr.md](android-webxr.md#known-gaps).
@@ -162,3 +187,7 @@ Read on 2026-11-24, at `developer.picoxr.com`:
 
 And PICO's [Camera Pack sample](https://github.com/Pico-Developer/PICO-Unity-SDK-Samples-CameraPack)
 (MIT; its README, `docs/pico-camera-pack-sample.md`, its Android manifest and its `Packages/manifest.json`, last pushed 2026-11-14).
+
+Read on 2026-12-07 and 2026-12-08: [PICO's Unity SDK](https://github.com/Pico-Developer/PICO-Unity-SDK),
+its [Integration SDK](https://github.com/Pico-Developer/PICO-Unity-Integration-SDK), and the two reports
+linked at the top.

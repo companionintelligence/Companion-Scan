@@ -21,6 +21,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
+import { engineExpected } from '../../../src/ar/engine-state.ts'
+import { webRuntimeOrder } from '../../../src/ar/runtime-select.ts'
 import { isClientId, isTakeId, newClientId, newTakeId } from '../../../src/shared/take-id.ts'
 import {
   IOS_APP_MOTION_DENIAL,
@@ -58,7 +60,7 @@ const at = (needle: string) => {
   return index
 }
 const insecureReturn = () => at('if (!window.isSecureContext) {')
-const noRuntimeReturn = () => at("console.error('[main] No AR runtime available:', e)")
+const noRuntimeReturn = () => at("console.error('[main] No AR runtime available:', webxrFailure)")
 
 // ── F-14: what has to work before the boot can give up ───────────────────────────────────────────
 
@@ -84,9 +86,9 @@ test('F-14: the help button paints above the start screen and below the overlay 
   assert.ok(z('#help-btn') < z('#onboarding-overlay'), 'under the overlay it opens')
 })
 
-// ── F-16: the fallback from 8th Wall to WebXR ────────────────────────────────────────────────────
+// ── F-16: the web runtimes, tried in order ───────────────────────────────────────────────────────
 
-const FALLBACK = between(main, '    let webRuntime: ARProvider | null = null', '    provider = webRuntime') + '    provider = webRuntime'
+const FALLBACK = between(main, '    const order = webRuntimeOrder(forcedMode, immersiveArAdvertised)', '    provider = webRuntime') + '    provider = webRuntime'
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<Record<string, unknown>>
 
 interface Boot {
@@ -97,6 +99,19 @@ interface Boot {
   xr8Load?: string
   /** The runtime the build forces (VITE_AR_RUNTIME), which the block hands to showArHelp. */
   buildRuntime?: string | null
+  /** The browser says it has an immersive AR session (webRuntimeOrder). */
+  immersive?: boolean
+  forced?: string | null
+}
+
+/** Stands in for FallbackARProvider: what it was built from. */
+class StandInFallback {
+  readonly first: unknown
+  readonly next: () => Promise<unknown>
+  constructor(first: unknown, next: () => Promise<unknown>) {
+    this.first = first
+    this.next = next
+  }
 }
 
 async function runFallback(b: Boot) {
@@ -104,9 +119,13 @@ async function runFallback(b: Boot) {
   const statuses: string[] = []
   // The block returns from main() on a double failure, so it is run as the body of a function of its own.
   const block = stripTypeScriptTypes(`const block = async () => {\n${FALLBACK}\n}`)
+  let preloads = 0
+  const asked: unknown[] = []
+  const next = async () => ({ kind: 'the runtime that takes over' })
   const run = new AsyncFunction(
     'xr8Available', 'createEighthWallProvider', 'createWebXRProvider', 'overlay', 'nativeChoice', 'forcedMode', 'xr8Load',
-    'desktopApp', 'showArHelp', 'console', 'buildRuntime',
+    'desktopApp', 'showArHelp', 'console', 'buildRuntime', 'immersiveArAdvertised', 'webRuntimeOrder', 'engineExpected',
+    'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk',
     `let use8thWall = false
      let arRuntimeError = null
      let provider = null
@@ -114,15 +133,18 @@ async function runFallback(b: Boot) {
      await block()
      return { use8thWall, arRuntimeError, provider }`,
   )
+  const eighthWallLoaded = () => b.xr8Available
   const out = await run(
-    b.xr8Available, b.eighthWall, b.webxr,
+    b.xr8Available, b.eighthWall, (options: unknown) => { asked.push(options); return b.webxr() },
     { setStatus: (text: string) => { statuses.push(text) } },
-    { note: null }, null, b.xr8Load ?? (b.xr8Available ? 'ready' : 'absent'),
+    { note: null }, b.forced ?? null, b.xr8Load ?? (b.xr8Available ? 'ready' : 'absent'),
     b.desktopApp ?? false, (reason: string) => { help.push(reason) },
     { warn() {}, error() {} },
     b.buildRuntime ?? null,
+    b.immersive ?? false, webRuntimeOrder, engineExpected,
+    () => b.desktopApp ?? false, StandInFallback, eighthWallLoaded, next, () => { preloads++ },
   )
-  return { ...out, help, statuses }
+  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded }
 }
 
 const fails = () => Promise.reject(new Error('no'))
@@ -151,6 +173,45 @@ test('F-16: 8th Wall works: WebXR is not asked', async () => {
   assert.equal(r.provider, eighthWall)
   assert.equal(r.use8thWall, true)
   assert.equal(asked, false)
+})
+
+test('an immersive AR browser starts on WebXR, with 8th Wall behind it and asked for nothing yet', async () => {
+  const webxr = { kind: 'webxr' }
+  let eighthWallMade = false
+  const r = await runFallback({ xr8Available: true, immersive: true, eighthWall: async () => { eighthWallMade = true; return {} }, webxr: async () => webxr })
+  const provider = r.provider as unknown as StandInFallback
+  assert.ok(provider instanceof StandInFallback)
+  assert.equal(provider.first, webxr)
+  assert.equal(provider.next, r.next, 'what takes over is the 8th Wall runtime')
+  assert.deepEqual(r.asked, [{ requireCameraImage: r.eighthWallLoaded }], 'a phone with no camera picture may be given up for 8th Wall')
+  assert.equal(eighthWallMade, false)
+  assert.equal(r.use8thWall, false)
+  assert.deepEqual(r.statuses, ['✓ WebXR ready'])
+})
+
+test('an immersive AR browser in the desktop app has no engine behind WebXR, so nothing takes over', async () => {
+  const webxr = { kind: 'webxr' }
+  const r = await runFallback({ xr8Available: false, immersive: true, desktopApp: true, eighthWall: fails, webxr: async () => webxr })
+  assert.equal(r.provider, webxr)
+  assert.deepEqual(r.asked, [{}])
+})
+
+test('?ar=webxr is WebXR alone, and ?ar=8thwall starts on 8th Wall even where WebXR is supported', async () => {
+  const webxr = { kind: 'webxr' }
+  const forced = await runFallback({ xr8Available: false, immersive: true, forced: 'webxr', eighthWall: fails, webxr: async () => webxr })
+  assert.equal(forced.provider, webxr)
+  assert.deepEqual(forced.asked, [{}])
+  const eighthWall = { kind: '8thwall' }
+  const other = await runFallback({ xr8Available: true, immersive: true, forced: '8thwall', eighthWall: async () => eighthWall, webxr: fails })
+  assert.equal(other.provider, eighthWall)
+  assert.equal(other.preloads, 1, 'the SLAM chunk is asked for ahead of the start')
+})
+
+test('WebXR that cannot be made on an immersive AR browser gives way to 8th Wall', async () => {
+  const eighthWall = { kind: '8thwall' }
+  const r = await runFallback({ xr8Available: true, immersive: true, eighthWall: async () => eighthWall, webxr: fails })
+  assert.equal(r.provider, eighthWall)
+  assert.equal(r.use8thWall, true)
 })
 
 test('F-16: no engine and no WebXR: the ladder\'s reason, as before', async () => {

@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 /**
- * The web build a native shell ships: `node scripts/native/build-web.mjs desktop|mobile [--ar-runtime=8thwall|webxr]`.
+ * The web build a native shell ships: `node scripts/native/build-web.mjs desktop|mobile|served [--ar-runtime=8thwall|webxr]`.
  *
  * Both shells bundle the Scan web app rather than loading a page from a server. This is that
  * build, run by desktop/src-tauri/tauri.conf.json (beforeBuildCommand) and mobile/package.json
- * (build:web), the same way on Windows, macOS and Linux:
+ * (build:web), the same way on Windows, macOS and Linux.
+ *
+ * `desktop` also makes `served`: the scanner the desktop app serves to phones over HTTPS
+ * (desktop/src-tauri/src/phone_server.rs, bundled as the app's `web/` resources). It is the web client
+ * for a phone's browser, so it carries the 8th Wall engine, names no API server (the pages ask the
+ * desktop app, which passes requests on) and, like the apps, has no PWA. The steps:
  *
  *   1. VITE_API_BASE may be unset: the app then asks for the person's Scan server. When it is
  *      set it must be an https origin (mobile/scripts/check-api-base.mjs).
  *   2. No .env file may set a VITE_ variable. Vite would bake it into the bundle, and a native
  *      build must carry no developer's address, key or secret.
  *   3. tsc --noEmit, then vite build with VITE_DISABLE_PWA=1 (no service worker and no manifest,
- *      see pwaSwitch() in vite.config.ts) into desktop/dist or mobile/www.
- *   4. The desktop app is the editor and viewer, with no AR capture, so its bundle leaves out the
- *      8th Wall engine: xr.js, xr-slam.js, xr-face.js and resources/.
+ *      see pwaSwitch() in vite.config.ts) into desktop/dist, mobile/www or desktop/served-web.
+ *   4. The desktop app is the editor and viewer, with no AR capture, so its own bundle leaves out the
+ *      8th Wall engine: xr.js, xr-slam.js, xr-face.js and resources/. The scanner it serves to phones
+ *      carries it, so the desktop app's notices name it (shipsEngine).
  *   5. No app bundles what NATIVE_EXCLUDED lists. public/ is copied whole, and a developer's
  *      public/models (the on-device model weights, whose licence is unchecked) would otherwise
  *      ride along into an installer or an APK. Nor the DEV_PAGES: device-test pages that no page of
@@ -30,12 +36,15 @@
  *      (bundlesEngine): no page of that build loads it (index.html reads the forced runtime from the
  *      meta tag vite.config.ts writes).
  *   6. The bundle gets THIRD-PARTY-NOTICES.txt, generated from the lockfiles for exactly what it
- *      contains (scripts/native/third-party-notices.mjs), and LICENSE.txt. The mobile bundle also gets
+ *      contains (scripts/native/third-party-notices.mjs; the desktop app's also name what it serves to
+ *      phones), and LICENSE.txt. The mobile bundle also gets
  *      THIRD-PARTY-NOTICES-IOS.txt, for what only the iOS app compiles in (mobile/ios/SplatKit). The app's Legal notices
  *      view shows both. The same notices go to <shell>/build/third-party-notices.json, which the
  *      release workflow merges into the release asset.
+ *   6a. The mobile bundle also gets webview-update.html (mobile/), the page the app shows on a phone whose
+ *      WebView is older than the web build is written for.
  *   7. The bundle is checked for what must not be in it, and for files its pages and scripts name
- *      that it does not hold (missingReferences). The mobile bundle must also carry the XR
+ *      that it does not hold (missingReferences). A bundle with the engine must also carry the XR
  *      Engine exactly as Niantic publishes it (scripts/native/check-xr-engine.mjs): a Windows clone
  *      made before .gitattributes holds converted copies in public/, which the build would ship.
  *      Then its contents are listed.
@@ -50,16 +59,19 @@ import { IOS_NOTICES_NAME, bundleNotices, iosNotices, packageOfModule, renderNot
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
-/** Where each shell's bundle goes. */
-export const OUT_DIRS = { desktop: 'desktop/dist', mobile: 'mobile/www' }
+/** Where each bundle goes. */
+export const OUT_DIRS = { desktop: 'desktop/dist', mobile: 'mobile/www', served: 'desktop/served-web' }
 
-/** Where each shell's notices JSON and module list go: git-ignored build/ folders, never inside the bundle. */
-export const BUILD_DIRS = { desktop: 'desktop/build', mobile: 'mobile/build' }
+/** Where each bundle's notices JSON and module list go: git-ignored build/ folders, never inside the bundle. */
+export const BUILD_DIRS = { desktop: 'desktop/build', mobile: 'mobile/build', served: 'desktop/build/served' }
 
 /** The licence files every bundle carries at its root. The Legal notices view reads them. */
 export const NOTICE_FILES = ['THIRD-PARTY-NOTICES.txt', 'LICENSE.txt']
 
-/** The AR engine. The desktop bundle leaves it out: the editor and viewer never load it. So does a build that forces WebXR. */
+/** The page the mobile app shows when its WebView is too old (mobile/capacitor.config.ts, server.errorPath). */
+export const WEBVIEW_UPDATE_PAGE = 'webview-update.html'
+
+/** The AR engine. The desktop app's own bundle leaves it out: the editor and viewer never load it. So does a build that forces WebXR. */
 export const ENGINE_FILES = ['xr.js', 'xr-slam.js', 'xr-face.js', 'resources']
 
 /** The PWA files pwaSwitch() removes when VITE_DISABLE_PWA is set. A shell cannot use them. */
@@ -129,12 +141,21 @@ export function onDeviceRuntimeIn(outDir) {
 export const AR_RUNTIMES = ['8thwall', 'webxr']
 
 /**
- * Whether a shell's bundle carries the 8th Wall engine, for the runtime the build forces (or null). Only the
- * mobile app runs it, and not when it is built to run WebXR alone: the desktop app and the WebXR-only build
- * leave it out. src/ar/engine-state.ts (engineInBundle) is the same rule as the app's Legal notices see it.
+ * Whether a bundle carries the 8th Wall engine, for the runtime the build forces (or null). The mobile app and
+ * the scanner the desktop app serves to phones run it; the desktop app's own bundle and a build made to run
+ * WebXR alone leave it out. src/ar/engine-state.ts (engineInBundle) is the same rule as a page sees it.
  */
 export function bundlesEngine(shell, arRuntime = null) {
-  return shell === 'mobile' && arRuntime !== 'webxr'
+  return shell !== 'desktop' && arRuntime !== 'webxr'
+}
+
+/**
+ * Whether what is built ships the engine at all, so its notices must name it: a bundle that carries it, and the
+ * desktop app, which carries it in the scanner it serves to phones. src/ar/engine-state.ts (engineShipped) is the
+ * same rule as the app's Legal notices see it.
+ */
+export function shipsEngine(shell, arRuntime = null) {
+  return shell === 'desktop' || bundlesEngine(shell, arRuntime)
 }
 
 /**
@@ -212,8 +233,7 @@ export function missingReferences(outDir) {
 
 /**
  * The XR Engine files in a finished bundle that are missing or not Niantic's published bytes, as
- * `[file, problem]` pairs. Only the mobile app carries the engine; the desktop bundle and the WebXR-only
- * build have none.
+ * `[file, problem]` pairs. The desktop app's own bundle and the WebXR-only build carry none.
  */
 export function engineProblemsInBundle(outDir, shell, arRuntime = null) {
   return bundlesEngine(shell, arRuntime) ? engineProblems(outDir) : []
@@ -244,7 +264,8 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
   if (!outRel) fail(`unknown shell "${shell}": use one of ${Object.keys(OUT_DIRS).join(', ')}`)
   const outDir = join(ROOT, outRel)
   const runtime = arRuntime ?? process.env.VITE_AR_RUNTIME ?? null
-  console.log(`[native web build] ${shell}: AR runtime ${runtime ? `forced to ${runtime} (VITE_AR_RUNTIME)` : 'chosen at run time (native first in the shell)'}`)
+  const chosen = shell === 'served' ? 'chosen at run time (WebXR, with 8th Wall behind it)' : 'chosen at run time (native first in the shell)'
+  console.log(`[native web build] ${shell}: AR runtime ${runtime ? `forced to ${runtime} (VITE_AR_RUNTIME)` : chosen}`)
 
   const problem = apiBaseProblem(process.env.VITE_API_BASE)
   if (problem) fail(problem)
@@ -267,6 +288,8 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
     VITE_DISABLE_PWA: '1',
     NATIVE_BUNDLE_REPORT: report,
     ...(arRuntime ? { VITE_AR_RUNTIME: arRuntime } : {}),
+    // The served scanner asks the desktop app that served it, whatever server the app itself was built for.
+    ...(shell === 'served' ? { VITE_API_BASE: '' } : {}),
   })
 
   for (const [name, why] of Object.entries(NATIVE_EXCLUDED)) {
@@ -302,11 +325,12 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
     shell,
     bundledModules: modules,
     targets: shell === 'desktop' ? rustTargets() : [],
-    engineBundled: bundlesEngine(shell, runtime),
+    engineBundled: shipsEngine(shell, runtime),
   })
   const version = JSON.parse(readFileSync(join(ROOT, 'desktop', 'package.json'), 'utf8')).version
   writeFileSync(join(outDir, 'THIRD-PARTY-NOTICES.txt'), renderNotices(notices, version))
   if (shell === 'mobile') writeFileSync(join(outDir, IOS_NOTICES_NAME), renderNotices(iosNotices(), version))
+  if (shell === 'mobile') copyFileSync(join(ROOT, 'mobile', WEBVIEW_UPDATE_PAGE), join(outDir, WEBVIEW_UPDATE_PAGE))
   copyFileSync(join(ROOT, 'LICENSE'), join(outDir, 'LICENSE.txt'))
   writeFileSync(join(buildDir, 'third-party-notices.json'), JSON.stringify(notices))
   console.log(`[native web build] notices: ${notices.components.length} components (${notices.titles.join('; ')})`)
@@ -325,4 +349,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     fail(err.message)
   }
   buildShellWeb(options.shell, { arRuntime: options.arRuntime })
+  // The desktop app carries the scanner it serves to phones (tauri.conf.json, bundle.resources).
+  if (options.shell === 'desktop') buildShellWeb('served')
 }

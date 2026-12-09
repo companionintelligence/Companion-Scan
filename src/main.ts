@@ -10,12 +10,13 @@
  *   6. Wire capture button → infer → resolve → store → UI update loop
  *   7. Wire auto-capture toggle → pose-delta-based automated capture
  */
-import { createEighthWallProvider } from './ar/eighthwall'
+import { createEighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
 import { roomPlanSurfaceCount } from './world/room-plan.ts'
 import { probeNativeAR } from './ar/native-bridge'
-import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe } from './ar/runtime-select'
+import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
+import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
@@ -53,7 +54,7 @@ const screenWakeLock = createScreenWakeLock()
 import { ScanQualityMonitor, isFrameUnusable, motionHintText } from './capture/quality-monitor'
 import type { FrameQuality } from './capture/quality-monitor'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict } from './ar/preflight'
-import { engineExpected, type XR8Load } from './ar/engine-state'
+import { engineExpected, engineInBundle, type XR8Load } from './ar/engine-state'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
@@ -414,10 +415,11 @@ async function main() {
 
   registerPWA({ flushQueue: !readOnlyScanner })
   // A native shell has no service worker, and its server is on another origin, which a worker could not
-  // see anyway. The page runs the worker's queue itself there, in the same contract and database (F-15,
+  // see anyway. Nor has a build without the PWA, such as the scanner the desktop app serves to phones.
+  // The page runs the worker's queue itself there, in the same contract and database (F-15,
   // src/page-upload-queue.ts). A read-only tab queues what it is asked to send, and leaves the sending of
   // the queue to the writer tab, as registerPWA() does.
-  if (isNativeShell()) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })
+  if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })
 
   const canvas = document.getElementById('camerafeed') as HTMLCanvasElement
   const overlay = setupStatusOverlay()
@@ -974,9 +976,9 @@ async function main() {
   let use8thWall = false
   let nativeActive = false
 
-  // Forced runtime: /webxr.html redirects here with ?ar=webxr — used in
-  // WebXR-capable iOS browsers (e.g. HelloXR) where the native WebXR session
-  // beats the 8th Wall SLAM fallback.  ?ar=8thwall forces the inverse. A build made with
+  // One web client for every browser: where the browser has an immersive AR session, WebXR goes first with 8th Wall
+  // behind it, and everywhere else 8th Wall goes first (webRuntimeOrder). The URL overrides: /webxr.html redirects here
+  // with ?ar=webxr, which is WebXR alone, and ?ar=8thwall starts on 8th Wall. A build made with
   // VITE_AR_RUNTIME=8thwall forces it too, when the URL names no runtime (the Android 8th Wall APK).
   // A build made with VITE_AR_RUNTIME=webxr (the WebXR-only APK) forces WebXR whatever the URL says:
   // its bundle leaves the 8th Wall engine out, so it has no other runtime, and no switch to one.
@@ -1009,10 +1011,10 @@ async function main() {
   )
   const nativeChoice = chooseNativeRuntime(forcedMode, nativeProbe)
   nativeActive = nativeChoice.native
-  // If the engine never arrives we fall back to WebXR. index.html skips loading
-  // xr.js entirely when ?ar=webxr is set. The wait follows xr.js's own state, not
-  // a short timer: the page preloads a 5.5 MB `slam` chunk (data-preload-chunks), and
-  // a slow phone link can outlast any short timer (see waitForXR8).
+  // The engine is waited for whichever web runtime goes first: it is the start screen's evidence that this page can
+  // scan, and behind WebXR it is what takes over. index.html skips loading xr.js entirely when ?ar=webxr is set.
+  // The wait follows xr.js's own state, not a short timer: where 8th Wall goes first the page preloads a 5.5 MB `slam`
+  // chunk with the engine (data-preload-chunks), and a slow phone link can outlast any short timer (see waitForXR8).
   // The desktop app never loads the engine (index.html skips it there, and the desktop
   // bundle leaves it out), so waiting for it would only delay the start screen's upload path.
   // A page that never loads the engine starts, and stays, 'absent'. It is not 'failed': the
@@ -1025,73 +1027,82 @@ async function main() {
   }
   const xr8Available = xr8Load === 'ready'
 
+  // isSessionSupported() is only trustworthy in the negative (probeVerdict): a yes is a reason to try WebXR first, and
+  // the hand-over to 8th Wall covers the browser that says yes and then cannot.
+  const immersiveArAdvertised = nativeActive ? false : await isImmersiveARSupported()
+
   if (nativeActive && nativeProbe) {
     provider = createNativeARProvider({ fallback: createWebRuntimeProvider })
     overlay.setStatus(nativeProbe.engine === 'arcore' ? 'ARCore ready' : 'ARKit ready')
   } else {
-    // The web runtimes, 8th Wall first when its engine loaded, then WebXR. An 8th Wall provider that
-    // fails to start falls back to WebXR, and a WebXR that then fails ends in the same place as a WebXR
-    // that was the only choice: the reason below, on the start screen and in arRuntimeError (F-16).
-    // That fallback used to be outside every catch, so a double failure escaped to main().catch with no
-    // reason in #ar-help, and an open Place picker could still confirm into "Starting AR…".
+    // The web runtimes in webRuntimeOrder. One that cannot be made gives way to the next, and when none can be made the
+    // reason is below, on the start screen and in arRuntimeError (F-16). That second attempt used to be outside every
+    // catch, so a double failure escaped to main().catch with no reason in #ar-help, and an open Place picker could still
+    // confirm into "Starting AR…".
+    const order = webRuntimeOrder(forcedMode, immersiveArAdvertised)
     let webRuntime: ARProvider | null = null
-    if (xr8Available) {
-      try {
-        webRuntime = await createEighthWallProvider()
-        use8thWall = true
-        overlay.setStatus(nativeChoice.note ?? '8th Wall ready')
-      } catch (e) {
-        console.warn('[main] 8th Wall init failed, falling back to WebXR:', e)
+    let webxrFailure: unknown = null
+    for (const runtime of order) {
+      if (runtime === '8thwall') {
+        if (!xr8Available) continue
+        try {
+          webRuntime = await createEighthWallProvider()
+          use8thWall = true
+          // The page does not preload the SLAM chunk where the browser has WebXR (index.html), so it is asked for here.
+          preloadSlamChunk()
+          overlay.setStatus(nativeChoice.note ?? '8th Wall ready')
+        } catch (e) {
+          console.warn('[main] 8th Wall init failed:', e)
+        }
+      } else {
+        // Behind WebXR, 8th Wall takes over when the session does not start, or gives the page no camera picture.
+        const backed = order[0] === 'webxr' && order.includes('8thwall') && engineExpected(forcedMode, isDesktopShell())
+        try {
+          const webxr = await createWebXRProvider(backed ? { requireCameraImage: eighthWallLoaded } : {})
+          webRuntime = backed ? new FallbackARProvider(webxr, createEighthWallRuntime) : webxr
+          overlay.setStatus(forcedMode === 'webxr' ? '✓ WebXR ready\n• Native AR session' : '✓ WebXR ready')
+        } catch (e) {
+          webxrFailure = e
+        }
       }
+      if (webRuntime) break
     }
     if (!webRuntime) {
-      try {
-        webRuntime = await createWebXRProvider()
-        overlay.setStatus(forcedMode === 'webxr' ? '✓ WebXR ready\n• Native AR session' : '✓ WebXR ready')
-      } catch (e) {
-        // A load that failed or stalled is not a device that cannot do AR, so it gets
-        // its own line with the reload hint. Only "not available" means the device. A page
-        // that never loads the engine ('absent': the desktop app, a page forced into WebXR)
-        // has no download to blame, so it falls to the WebXR line or the device line, and
-        // never to a reload hint.
-        const reason = forcedMode === 'webxr'
-          ? 'WebXR is not available here'
-          : xr8Load === 'timeout'
-            ? 'The AR engine did not load in time\n• Reload the page to try again'
-            : xr8Load === 'failed'
-              ? 'The AR engine did not load\n• Reload the page. If it keeps failing, the server may be down'
-              : 'AR not available on this device'
-        overlay.setStatus(reason)
-        // The reason goes on the start screen too, where the reader is looking. The
-        // overlay above sits under it. See showArHelp(). The desktop app's start screen already
-        // says why it cannot capture (FN-019), which is more use to its reader than this.
-        if (!desktopApp) showArHelp(reason, buildRuntime)
-        // Arms the section-0 gate to report this instead of dead-ending — see
-        // arRuntimeError. Must be set BEFORE the return, because the tap that
-        // needs it may still be sitting behind the open Place picker.
-        arRuntimeError = reason
-        console.error('[main] No AR runtime available:', e)
-        return
-      }
+      // A load that failed or stalled is not a device that cannot do AR, so it gets
+      // its own line with the reload hint. Only "not available" means the device. A page
+      // that never loads the engine ('absent': the desktop app, a page forced into WebXR)
+      // has no download to blame, so it falls to the WebXR line or the device line, and
+      // never to a reload hint.
+      const reason = forcedMode === 'webxr'
+        ? 'WebXR is not available here'
+        : xr8Load === 'timeout'
+          ? 'The AR engine did not load in time\n• Reload the page to try again'
+          : xr8Load === 'failed'
+            ? 'The AR engine did not load\n• Reload the page. If it keeps failing, the server may be down'
+            : 'AR not available on this device'
+      overlay.setStatus(reason)
+      // The reason goes on the start screen too, where the reader is looking. The
+      // overlay above sits under it. See showArHelp(). The desktop app's start screen already
+      // says why it cannot capture (FN-019), which is more use to its reader than this.
+      if (!desktopApp) showArHelp(reason, buildRuntime)
+      // Arms the section-0 gate to report this instead of dead-ending — see
+      // arRuntimeError. Must be set BEFORE the return, because the tap that
+      // needs it may still be sitting behind the open Place picker.
+      arRuntimeError = reason
+      console.error('[main] No AR runtime available:', webxrFailure)
+      return
     }
     provider = webRuntime
   }
-  // Only offer the WebXR toggle when it would actually work — no point
-  // sending desktop/unsupported-browser users to a dead-end landing page.
-  //
-  // One call, two readers. The preflight probe below wants the same answer, and
-  // it wants it for its LIMITS as much as its value: isSessionSupported() is
-  // only trustworthy in the negative (see probeVerdict), so asking twice would
-  // buy two chances to read it as a green light.
-  const immersiveArAdvertised = nativeActive ? false : await isImmersiveARSupported()
-  const webxrSupported = use8thWall ? immersiveArAdvertised : true
+  // The switch is offered only where the other runtime can be had: WebXR where the browser has an immersive session,
+  // 8th Wall where this bundle carries the engine.
   if (nativeActive || buildRuntime === 'webxr') {
     // The WebXR / 8th Wall switch is a web-only choice. The native runtime has no such switch, and a
     // build that forces WebXR has no 8th Wall to switch to (it was hidden above, and stays hidden).
     const modeLink = document.getElementById('xr-mode-link')
     if (modeLink) modeLink.style.display = 'none'
   } else {
-    updateXrModeLink(use8thWall, webxrSupported)
+    updateXrModeLink(use8thWall, use8thWall ? immersiveArAdvertised : engineInBundle(desktopApp, buildRuntime))
   }
 
   // ── 3b. Preflight — what can this device honestly do, said before the tap ───
@@ -1130,8 +1141,8 @@ async function main() {
   const capture = new CaptureModule(provider)
   // The asynchronous hit test serves calibration exactly: WebXR asks its session, and native asks
   // the ARKit / ARCore session (or, after a fallback, the web runtime it handed over to).
-  const asyncHitTest = !use8thWall && (provider instanceof WebXRProvider || provider instanceof NativeARProvider)
-    ? (x: number, y: number) => (provider as WebXRProvider | NativeARProvider).hitTestAsync(x, y)
+  const asyncHitTest = !use8thWall && (provider instanceof WebXRProvider || provider instanceof NativeARProvider || provider instanceof FallbackARProvider)
+    ? (x: number, y: number) => (provider as WebXRProvider | NativeARProvider | FallbackARProvider).hitTestAsync(x, y)
     : undefined
   // How a floor tap is read, by the calibration and by the probe taps after it: a burst of hits read as one measurement
   // (src/ar/calibration-taps.ts). `?tap=single` is the one-hit arm DX2 compares it with.
@@ -1371,6 +1382,9 @@ async function main() {
         // Server-path inference failures carry a typed code — map each to
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
+          case 'no-server':
+            overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
+            break
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')
             break
@@ -5241,8 +5255,7 @@ const XR8_OVERALL_TIMEOUT_MS = 150_000
  */
 function waitForXR8(timeoutMs: number): Promise<XR8Load> {
   return new Promise((resolve) => {
-    const engineReady = () => typeof (window as unknown as Record<string, unknown>)['XR8'] !== 'undefined'
-    if (engineReady()) {
+    if (eighthWallLoaded()) {
       resolve('ready')
       return
     }
@@ -5255,7 +5268,7 @@ function waitForXR8(timeoutMs: number): Promise<XR8Load> {
     // is async, which makes that race real rather than theoretical. The poll
     // makes arrival detectable however it happened.
     const poll = setInterval(() => {
-      if (engineReady()) {
+      if (eighthWallLoaded()) {
         settle('ready')
         return
       }
@@ -5295,22 +5308,36 @@ function waitForXR8(timeoutMs: number): Promise<XR8Load> {
   })
 }
 
+/** Whether the 8th Wall engine has set XR8 on this page. */
+function eighthWallLoaded(): boolean {
+  return typeof (window as unknown as Record<string, unknown>)['XR8'] !== 'undefined'
+}
+
 /**
- * The web runtime a native session falls back to: 8th Wall when its engine loads, otherwise
- * WebXR. The same order the scanner uses when there is no native layer. The 8th Wall configuration
- * (xr.js, its load timeout, its provider) is unchanged; native only chooses to wait for it later.
- *
- * "Loads" is `ready` and nothing else: waitForXR8 answers a state, and `failed` and `timeout` are strings, so a test for
- * truth lets them through. createEighthWallProvider waits for the engine's `xrloaded` with no bound of its own, so asked
- * for an engine that is not coming it never settles, and neither does the start that is waiting for this.
+ * The 8th Wall provider for a runtime that is taking over. "Loads" is `ready` and nothing else: waitForXR8 answers a
+ * state, and `failed` and `timeout` are strings, so a test for truth lets them through. createEighthWallProvider waits
+ * for the engine's `xrloaded` with no bound of its own, so asked for an engine that is not coming it never settles, and
+ * neither does the start that is waiting for this.
+ */
+async function createEighthWallRuntime(): Promise<ARProvider> {
+  if ((await waitForXR8(XR8_LOAD_TIMEOUT_MS)) !== 'ready') throw new Error('the AR engine did not load')
+  return createEighthWallProvider()
+}
+
+/**
+ * The web runtime a native session falls back to, in the same order the scanner uses when there is no native layer
+ * (webRuntimeOrder): WebXR with 8th Wall behind it where the browser has an immersive session, else 8th Wall and then
+ * WebXR. An app's WebView has no WebXR, so there it is 8th Wall. The 8th Wall configuration (xr.js, its load timeout,
+ * its provider) is unchanged; native only chooses to wait for it later.
  */
 async function createWebRuntimeProvider(): Promise<ARProvider> {
-  if ((await waitForXR8(XR8_LOAD_TIMEOUT_MS)) === 'ready') {
-    try {
-      return await createEighthWallProvider()
-    } catch (e) {
-      console.warn('[main] 8th Wall init failed, falling back to WebXR:', e)
-    }
+  if (webRuntimeOrder(null, await isImmersiveARSupported())[0] === 'webxr') {
+    return new FallbackARProvider(await createWebXRProvider({ requireCameraImage: eighthWallLoaded }), createEighthWallRuntime)
+  }
+  try {
+    return await createEighthWallRuntime()
+  } catch (e) {
+    console.warn('[main] 8th Wall init failed, falling back to WebXR:', e)
   }
   return createWebXRProvider()
 }
@@ -5319,43 +5346,43 @@ async function createWebRuntimeProvider(): Promise<ARProvider> {
  * The runtime that is giving a session its poses and hits, in the words the `?debug=probe` line records as `rt`
  * (src/capture/probe-log.ts): `native` while the ARKit / ARCore session runs, and the web runtime that took over after a native
  * session failed to start, which createWebRuntimeProvider chooses between: `webxr` or `8thwall`. A page with no native layer is
- * whichever web runtime it chose at the start. `use8thWall` is set where 8th Wall is chosen at the start, so it says nothing about
- * a hand-over, and it used to be all this line asked, which called every native run `webxr`.
+ * whichever web runtime it chose at the start, or the one that took over from it (FallbackARProvider). `use8thWall` is set where
+ * 8th Wall is chosen at the start, so it says nothing about a hand-over, and it used to be all this line asked, which called
+ * every native run `webxr`.
  */
 function probeRuntimeLabel(provider: ARProvider, use8thWall: boolean): 'native' | '8thwall' | 'webxr' {
-  if (provider instanceof NativeARProvider) {
-    const web = provider.webRuntime()
+  let running = provider
+  if (running instanceof NativeARProvider) {
+    const web = running.webRuntime()
     if (!web) return 'native'
-    return web instanceof WebXRProvider ? 'webxr' : '8thwall'
+    running = web
   }
-  return use8thWall ? '8thwall' : 'webxr'
+  if (running instanceof FallbackARProvider) running = running.runtime()
+  if (running instanceof WebXRProvider) return 'webxr'
+  return use8thWall || running !== provider ? '8thwall' : 'webxr'
 }
 
 /**
- * Points the runtime-switch nav button at the other AR engine. 8th Wall is
- * the default; the WebXR toggle is only shown when this browser can actually
- * run an `immersive-ar` session (`webxrSupported`) — otherwise it's hidden
- * rather than sending the user to a dead-end landing page. A WebXR session
- * always links back to the 8th Wall scanner.
+ * Points the runtime-switch nav button at the other web runtime, for the person who wants to override the page's choice
+ * (webRuntimeOrder). Hidden when the other one cannot be had (`otherAvailable`), rather than sending them to a dead end.
  */
-function updateXrModeLink(use8thWall: boolean, webxrSupported: boolean): void {
+function updateXrModeLink(use8thWall: boolean, otherAvailable: boolean): void {
   const link = document.getElementById('xr-mode-link') as HTMLAnchorElement | null
   if (!link) return
+  if (!otherAvailable) {
+    link.style.display = 'none'
+    return
+  }
+  link.style.display = ''
   if (use8thWall) {
-    if (!webxrSupported) {
-      link.style.display = 'none'
-      return
-    }
-    link.style.display = ''
     // The page's other query parameters go with it (FN-013).
     link.href = runtimeSwitchHref(location.search, 'webxr')
     link.title = 'Switch to WebXR scanner'
     link.setAttribute('aria-label', 'Switch to WebXR scanner')
     link.classList.remove('active')
   } else {
-    link.style.display = ''
-    link.href = runtimeSwitchHref(location.search, 'default')
-    link.title = 'WebXR mode active — switch back to 8th Wall scanner'
+    link.href = runtimeSwitchHref(location.search, '8thwall')
+    link.title = 'WebXR mode active — switch to 8th Wall scanner'
     link.setAttribute('aria-label', 'Switch to 8th Wall scanner')
     link.classList.add('active')
   }

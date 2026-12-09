@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import config from '../../../mobile/capacitor.config.ts'
+import { WEBVIEW_UPDATE_PAGE } from '../../../scripts/native/build-web.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -44,6 +45,25 @@ test('both shells name the app to a tile host: one distinct, stable token in the
 
 test('the bundle is the one scripts build into mobile/www', () => {
   assert.equal(config.webDir, 'www')
+})
+
+// The 8th Wall build is for old phones, and an old phone's WebView may never have been updated. The web bundle is
+// written for Vite's default target, so below it the app says to update instead of opening to a blank screen.
+test('an old Android WebView gets a page that says to update it, not a blank screen', async () => {
+  const { resolveConfig } = await import('vite')
+  const { build } = await resolveConfig({ configFile: false, logLevel: 'silent' }, 'build')
+  const chrome = [build.target].flat().map(String).find((target) => target.startsWith('chrome'))
+  assert.ok(chrome, `Vite names the oldest Chrome it builds for: ${String(build.target)}`)
+  assert.equal(config.android?.minWebViewVersion, Number(chrome.slice('chrome'.length)), "the app asks for that Chrome")
+  assert.doesNotMatch(read('vite.config.ts'), /\btarget:\s*\[?\s*['"](?:chrome|es\d|baseline|safari)/, 'and vite.config.ts does not build for another')
+
+  assert.equal(config.server?.errorPath, WEBVIEW_UPDATE_PAGE, 'the page the build puts in www/')
+  const page = read(`mobile/${WEBVIEW_UPDATE_PAGE}`)
+  assert.match(page.replace(/\s+/g, ' '), new RegExp(`version ${config.android?.minWebViewVersion} or later`))
+  assert.doesNotMatch(page, /<script/i, 'it renders in the old engine it is about')
+
+  // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
+  assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)
 })
 
 test('the Android app stays out of backup and device-to-device transfer, which would copy its session token', () => {

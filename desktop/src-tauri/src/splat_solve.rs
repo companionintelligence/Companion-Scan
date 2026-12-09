@@ -502,7 +502,8 @@ pub async fn splat_solve_discard(solver: State<'_, Solver>, job: String) -> Resu
     Ok(())
 }
 
-/// Adds the commands, their state, and the end of a solve when its page is left.
+/// Adds the commands, their state, and the end of a solve when its page is left. The phone server's commands are here
+/// too, because a builder takes one invoke_handler.
 pub fn register(builder: Builder<Wry>) -> Builder<Wry> {
     builder
         .manage(Solver::default())
@@ -515,6 +516,9 @@ pub fn register(builder: Builder<Wry>) -> Builder<Wry> {
             splat_solve_output,
             splat_solve_save,
             splat_solve_discard,
+            crate::phone_server::phone_server_start,
+            crate::phone_server::phone_server_stop,
+            crate::phone_server::phone_server_status,
         ])
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started {

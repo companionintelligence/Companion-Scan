@@ -2,7 +2,7 @@ import type { NativeARCapabilities } from './native-bridge.ts'
 
 /**
  * Whether the scanner starts on the native AR runtime (ARKit on iOS, ARCore on Android)
- * instead of the web runtimes (8th Wall, then WebXR). Kept pure so the rule is tested without
+ * instead of the web runtimes (webRuntimeOrder below). Kept pure so the rule is tested without
  * a device.
  *
  * The web runtimes keep their URL switches: `?ar=webxr` and `?ar=8thwall` never pick native,
@@ -87,19 +87,36 @@ export function chooseNativeRuntime(forced: string | null, probe: NativeARCapabi
   return { native, note }
 }
 
+/** The two runtimes a browser can scan with. */
+export type WebRuntime = 'webxr' | '8thwall'
+
+/**
+ * The web runtimes in the order the scanner tries them. One client for every browser: where the browser has an
+ * immersive AR session, which is the one that shows the room through (`immersiveAr`, isSessionSupported
+ * ('immersive-ar')), WebXR goes first and 8th Wall stands behind it. Everywhere else, 8th Wall first.
+ *
+ * `?ar=webxr` is WebXR alone: such a page never loads the 8th Wall engine (index.html). `?ar=8thwall` is 8th Wall
+ * first, with WebXR behind it, as it has been.
+ */
+export function webRuntimeOrder(forced: string | null, immersiveAr: boolean): WebRuntime[] {
+  if (forced === 'webxr') return ['webxr']
+  if (forced === '8thwall' || !immersiveAr) return ['8thwall', 'webxr']
+  return ['webxr', '8thwall']
+}
+
 /**
  * Where the scanner's runtime switch (#xr-mode-link) goes: the scanner, with every query parameter this page
- * has except `ar`, and `ar=webxr` when it switches to WebXR. Switching back to the default runtime drops `ar`,
- * which is what '/' always did.
+ * has except `ar`, and `ar=webxr` or `ar=8thwall` when it switches to that runtime. `'default'` drops `ar`, which
+ * lets the page choose (webRuntimeOrder).
  *
  * The switch used to go to '/?ar=webxr' or '/', so `?debug=pose`, `?project=`, `?world=` and the rest were lost
  * on the way, while webxr.html, the other entry to WebXR, carries them (its scannerUrl()) (FN-013). `ar` is set
  * last, as webxr.html sets it, so the switch always wins over an `ar` the page already had.
  */
-export function runtimeSwitchHref(search: string, target: 'webxr' | 'default'): string {
+export function runtimeSwitchHref(search: string, target: WebRuntime | 'default'): string {
   const params = new URLSearchParams(search)
   params.delete('ar')
-  if (target === 'webxr') params.set('ar', 'webxr')
+  if (target !== 'default') params.set('ar', target)
   const query = params.toString()
   return query ? `/?${query}` : '/'
 }

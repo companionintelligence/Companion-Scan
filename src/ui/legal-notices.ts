@@ -4,14 +4,14 @@
  * uses ARCore (the Android app only), and the licences of the other software in the bundle.
  *
  * The XR Engine (public/xr.js, xr-slam.js, xr-face.js and public/resources/) ships in
- * the Android and iOS apps, unmodified. Its licence (section 1.3.2 of the XR Engine
+ * the Android and iOS apps, unmodified, and in the desktop app, inside the scanner it
+ * serves to phones. Its licence (section 1.3.2 of the XR Engine
  * License Agreement) asks any material that uses it to name Niantic Spatial as its
  * creator, carry its copyright notice, say it is licensed under that Agreement with a
  * link to it, and refer to the Agreement's disclaimer of warranties. Niantic asks a
- * packaged app to show this somewhere a person can find it. The desktop app is the
- * editor and viewer only and leaves the engine out of its bundle, so it shows no
- * engine notice. Nor does the Android app's WebXR-only build (VITE_AR_RUNTIME=webxr),
- * which runs WebXR alone and leaves the engine out too (engineInBundle, src/ar/engine-state.ts).
+ * packaged app to show this somewhere a person can find it. The Android app's
+ * WebXR-only build (VITE_AR_RUNTIME=webxr) runs WebXR alone and leaves the engine out,
+ * so it shows no engine notice (engineShipped, src/ar/engine-state.ts).
  *
  * The Android app also runs ARCore. That is Google's and proprietary: the SDK is under the
  * ARCore Additional Terms of Service, not an open-source licence. Google's user privacy
@@ -25,9 +25,9 @@
  * tests/unit/node/legal_notices.test.ts holds the notice to the engine's own header, and the
  * ARCore notice to the one THIRD-PARTY-NOTICES.txt carries.
  */
-import { engineInBundle } from '../ar/engine-state.ts'
+import { engineShipped } from '../ar/engine-state.ts'
 import { buildForcedRuntime } from '../ar/runtime-select.ts'
-import { isAndroidShell, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
+import { isAndroidShell, isCapacitorShell } from '../shared/api-base.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The XR Engine's notice, word for word from the header Niantic ships at the top of public/xr.js. */
@@ -91,9 +91,9 @@ export interface LegalSection {
 }
 
 /**
- * The sections a build shows. `engineBundled` is false for the desktop app and for the Android
- * app's WebXR-only build, whose bundles leave the XR Engine out. `arcoreBundled` is true for
- * the Android app alone, the one that carries ARCore.
+ * The sections a build shows. `engineBundled` is false for the Android app's WebXR-only build,
+ * which ships no XR Engine. `arcoreBundled` is true for the Android app alone, the one that
+ * carries ARCore.
  */
 export function legalSections(engineBundled: boolean, arcoreBundled = false): LegalSection[] {
   const sections: LegalSection[] = [{
@@ -176,13 +176,13 @@ function fileDisclosure(doc: Document, label: string, path: string): HTMLElement
 }
 
 /**
- * Opens the legal notices in a dialog. In the desktop app, and in the Android app's WebXR-only build, the
- * engine notice is left out, as is the engine. The ARCore notice is shown in the Android app alone, which is
- * the one shell that carries ARCore; the WebXR-only build carries the library too, though it never starts a session.
+ * Opens the legal notices in a dialog. In the Android app's WebXR-only build the engine notice is left out, as is
+ * the engine. The ARCore notice is shown in the Android app alone, which is the one shell that carries ARCore;
+ * the WebXR-only build carries the library too, though it never starts a session.
  * The iOS app also shows the licences of its on-device splat solve.
  */
 export function openLegalNotices(
-  engineBundled = engineInBundle(isDesktopShell(), buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),
+  engineBundled = engineShipped(buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),
   arcoreBundled = isAndroidShell(),
   splatSolveBundled = isCapacitorShell() && !isAndroidShell(),
 ): HTMLDialogElement {

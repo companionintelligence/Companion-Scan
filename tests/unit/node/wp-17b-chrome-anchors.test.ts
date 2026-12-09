@@ -108,7 +108,7 @@ test('a session that was not granted anchors starts and tracks, has no anchor ca
   const world = new ChromeWorld({ features: ['local-floor'], granted: false })
   const run = await started(t, world)
   assert.equal(xr.requests[0].mode, 'immersive-ar')
-  assert.deepEqual(xr.requests[0].options.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE], 'asked for, as optional, every time')
+  assert.deepEqual(xr.requests[0].options.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE, 'camera-access'], 'asked for, as optional, every time')
   assert.deepEqual(xr.requests[0].options.requiredFeatures, ['hit-test'], 'and never required')
   assert.equal(run.provider.anchors, undefined)
   assert.equal(await byNow(tryCreateAnchor(run.provider, poseAt(0, 0, 0))), null)

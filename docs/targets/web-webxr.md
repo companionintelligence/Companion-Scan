@@ -1,12 +1,19 @@
 # Web, WebXR: Android Chrome and Meta Quest Browser
 
 The same scanner page on a native WebXR `immersive-ar` session instead of the 8th Wall engine.
-It is for browsers with WebXR AR: Chrome on an Android device with ARCore, and the Meta Quest
-Browser, which open it directly. Safari on iOS has no WebXR AR, so on an iPhone the page has to be
-opened inside a WebXR-enabled iOS browser such as HelloXR.
+It is for browsers with WebXR AR, the kind that shows the room through: Chrome on an Android device
+with ARCore, and the Meta Quest Browser. Safari on iOS has no WebXR AR, so on an iPhone the page
+has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
 
 ## What it is
 
+- One client for every browser. At `/` the scanner asks
+  `navigator.xr.isSessionSupported('immersive-ar')`: where the answer is yes it starts WebXR, with
+  8th Wall behind it, and everywhere else it starts [8th Wall](web-8thwall.md)
+  (`webRuntimeOrder` in `src/ar/runtime-select.ts`). 8th Wall takes over from WebXR when the
+  session does not start, or when a phone grants it no camera picture
+  (`src/ar/fallback-provider.ts`).
+- `?ar=webxr` is WebXR alone, with no hand-over. `?ar=8thwall` is 8th Wall first.
 - `/webxr.html` asks `navigator.xr.isSessionSupported('immersive-ar')`. When the answer is yes, it
   forwards to the scanner at `/?ar=webxr`, keeping the rest of the query. When it is no, it says
   so and offers the 8th Wall scanner. On iOS it also offers
@@ -28,21 +35,24 @@ opened inside a WebXR-enabled iOS browser such as HelloXR.
   session logs what it was granted as one `[webxr] session:` line, in either mode.
 - Under `?ar=webxr`, `index.html` does not load the 8th Wall engine at all, and `src/main.ts`
   starts the WebXR provider, `src/ar/webxr.ts`.
-- The session is requested in `start()` of `src/ar/webxr.ts`: in phone mode (`/webxr.html`)
-  `hit-test` is required; `dom-overlay`, `local-floor` and `anchors` are optional, and
+- The session is requested in `start()` of `src/ar/webxr.ts`: in phone mode `hit-test` is
+  required; `dom-overlay`, `local-floor`, `anchors` and `camera-access` are optional, and
   `document.body` is the overlay root, so the HUD stays visible over the camera. A runtime without
   `local-floor` falls back to a `local` reference space.
 - WebXR exposes no SLAM feature points, so the point cloud grows from per-frame hit-test samples.
   Sweep the camera slowly across surfaces: points grow slower than with SLAM, as expected.
-- Capture frames come from a second camera stream (`getUserMedia`) beside the session, because
-  WebXR raw camera access is not used. A capture whose companion video has frozen is refused
-  rather than re-encoding the old frame.
+- Capture frames are the session's own camera picture where the browser grants `camera-access`
+  (`src/ar/webxr-camera-image.ts`): the image it tracks against, with that frame's pose and lens,
+  up to 1920 px. Without it, a phone hands the scan to 8th Wall; a headset, or a page opened with
+  `?ar=webxr`, takes them from a second camera stream (`getUserMedia`) beside the session, which
+  is not matched to the pose. A capture whose companion video has frozen is refused rather than
+  re-encoding the old frame.
 - Runtime anchors are asked for, not used yet. When the browser grants `anchors`, the capability
   exists (`src/ar/anchors.ts`), and the build makes no anchor of its own
   ([AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md#what-is-built-and-what-is-not)).
 - The 🥽 button in the scanner and the WebXR scanner link in the editor move between the two
-  runtimes. In WebXR mode the button links back to the 8th Wall scanner; in the 8th Wall scanner it
-  appears only when `immersive-ar` is supported.
+  runtimes. In WebXR mode the button links to the 8th Wall scanner (`?ar=8thwall`); in the 8th
+  Wall scanner it appears only when `immersive-ar` is supported.
 - On a headset, `xr-world.html?world=<slug>` is the world editor (`src/viewer/xr-world.ts`): enter
   VR, then select, relabel and move a Thing with a controller. The edits are saved as patches.
 
@@ -83,6 +93,8 @@ opened inside a WebXR-enabled iOS browser such as HelloXR.
   headless Chromium. `&mockscene=room` adds a room for scene mode: iwer gives planes and meshes only
   from a synthetic environment module (`@iwer/sem`, not installed here), so the emulation installs a
   stand-in for one.
+- **Run of 2026-12-07/08.** On the iwer Quest 3 emulator a scene-mode capture ran and the headset
+  editor opened ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Entry points and files
 
@@ -101,7 +113,10 @@ opened inside a WebXR-enabled iOS browser such as HelloXR.
 ## Build
 
 The same web build as the 8th Wall path: `npm start` in development, `npm run build` for the
-bundle that [DEPLOY.md](../operations/DEPLOY.md) serves. A device needs nothing installed.
+bundle that [DEPLOY.md](../operations/DEPLOY.md) serves. A device needs nothing installed. The
+container serves it over HTTPS on port 8443 ([DEPLOY.md](../operations/DEPLOY.md)), and the
+desktop app can serve it to a phone on its network
+([desktop/README.md](../../desktop/README.md#scan-with-a-phone-on-this-network)).
 
 ## Run
 
@@ -143,8 +158,10 @@ refuses the session.
 - Nothing past a session start has run on an Android device, and nothing has run on a Quest.
 - Whether the Quest Browser draws the page's overlay inside the session is not confirmed
   (Procedure 6).
-- Android Chrome opens the 8th Wall scanner at `/`. It reaches this path only through
-  `/webxr.html` or `?ar=webxr`. Whether Android Chrome should default to WebXR is owner decision D11.
+- Android Chrome with WebXR now starts on it at `/` (owner decision D11, changed 2026-12-07).
+  No phone has run that path, the session's camera picture included: its row order is read from the
+  specification, not measured (Checklist B step 7). In a WebXR session the live video the editor
+  watches carries no camera picture.
 - The companion camera stream and the session can contend for the camera. On a Lume Pad 2
   (ARCore, Chrome 151) the video froze while it still reported data; a capture is refused in that
   case (`src/ar/webxr.ts`).
