@@ -713,10 +713,13 @@ the plain-HTTP port stays on this machine.
 
 The Three.js scene graph is the single source of truth for a scan: each detection
 is an `Object3D` carrying its metadata in `userData` (label, confidence,
-description, dimensions, thumbnail). `GLTFExporter` serializes the whole graph to
+description, dimensions, a reference to its photo crop). `GLTFExporter` serializes the whole graph to
 `.glb` on demand, and `userData` survives as GLTF `extras` (see the node
 hierarchy in section 3). Nothing bespoke is needed to "save" — the render graph
-*is* the document.
+*is* the document. The one exception is each detection's photo crop: it goes with the upload as its own file,
+stored as `<scan>.crops/<objectId>.jpg`, and the node's `thumbnailUrl` points at it, so the GLB stays the size of
+its geometry (`src/shared/scan-crops.ts`; `tests/unit/node/crops_export.test.ts`). A GLB from before that carries
+the crop as `thumbnailDataUrl`, which readers still take.
 
 ### Canonical inference prompt
 
