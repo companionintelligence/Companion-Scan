@@ -242,6 +242,31 @@ test('estimate_seating says whether 30 guests fit', async () => {
   await client.close()
 })
 
+test("list_objects gives a person's name and Companion Memory category for an object they edited", async () => {
+  // A person renamed the home's first chair and filed it under Office in the editor (two EditPatches on its id).
+  const target = 'scan-home:chair_001:lod'
+  const edited = {
+    ...HOME,
+    editPatches: [
+      { patchId: 'p1', worldId: HOME.worldId, scope: 'object', scanId: 'scan-home', targetId: target, label: "Gran's chair", createdAt: '2026-12-08T09:00:01Z' },
+      { patchId: 'p2', worldId: HOME.worldId, scope: 'object', scanId: 'scan-home', targetId: target, facts: { category: 'office' }, createdAt: '2026-12-08T09:00:02Z' },
+    ],
+  } as WorldProject
+  const client = await connect({ worlds: [edited] })
+  const answer = structured(await client.callTool({ name: 'list_objects', arguments: { label: 'chair' } }))
+  const objects = answer['objects'] as Array<Structured>
+  assertEquals(objects.length, 3, 'the renamed chair is still a chair')
+  const gran = objects.find((o) => o['label'] === "Gran's chair")
+  assert(gran, JSON.stringify(objects))
+  assertEquals([gran['labelSource'], gran['kind'], gran['category'], gran['categorySource']], ['person', 'chair', 'Office', 'person'])
+  assertEquals(objects.filter((o) => o !== gran).map((o) => [o['label'], o['category'], o['categorySource']]),
+    [['chair', 'Furniture', 'suggested'], ['chair', 'Furniture', 'suggested']])
+  // Seats go by kind: the rename does not lose a seat.
+  const seating = structured(await client.callTool({ name: 'estimate_seating', arguments: {} }))
+  assertEquals(((seating['byType'] as Array<Structured>).find((line) => line['label'] === 'chair')?.['objects'] as Structured | undefined)?.['value'], 3)
+  await client.close()
+})
+
 test('list_objects filters by material, for the flammable-things question', async () => {
   const client = await connect({ worlds: [HOME] })
   const answer = structured(await client.callTool({ name: 'list_objects', arguments: { material: 'fabric' } }))

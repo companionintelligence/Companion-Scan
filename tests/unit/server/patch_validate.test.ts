@@ -906,6 +906,18 @@ test('patchFieldsProblem: an object added by hand is kept as the create record, 
   })
 })
 
+test('patchFieldsProblem: an object tagged from a photo is kept as placed from the photo, and an unknown place is still refused', () => {
+  assertEquals(fieldsOf(createBody({ create: { ...CREATE, placedFrom: 'editor-photo' } }), 'object', 'scan-kitchen:user-7'), {
+    ok: true,
+    fields: { create: { kind: 'object', origin: 'user', placedFrom: 'editor-photo' } },
+  })
+  for (const word of ['photo', 'editor-photos', 'Editor-Photo', '', 7]) {
+    const result = fieldsOf(createBody({ create: { ...CREATE, placedFrom: word } }), 'object', 'scan-kitchen:user-7')
+    assertEquals(result.ok, false, `placedFrom ${JSON.stringify(word)}`)
+    if (!result.ok) assertStringIncludes(result.problem, 'editor-photo')
+  }
+})
+
 test('patchFieldsProblem: an object added by hand needs a label, a position, a scan of this world and its own kind of id', () => {
   const problem = (body: Record<string, unknown>, targetId = 'scan-kitchen:user-1', scope: EditPatch['scope'] = 'object') => {
     const result = fieldsOf(body, scope, targetId)

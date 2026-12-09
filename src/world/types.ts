@@ -1280,8 +1280,11 @@ export interface EditPatchProvenance {
 export interface EditPatchCreate {
   kind: 'object'
   origin: 'user'
-  /** Where it was placed: on a scanned surface (3D view), on the schematic map, or in AR on the scanner. */
-  placedFrom?: 'editor-3d' | 'editor-map' | 'scanner'
+  /**
+   * Where it was placed: on a scanned surface (3D view), on the schematic map, in AR on the scanner, or by pointing at
+   * it in one of the scan's photos (the ray from that photo's camera to the scan's mesh; wave 25, ticket 0007).
+   */
+  placedFrom?: 'editor-3d' | 'editor-map' | 'scanner' | 'editor-photo'
 }
 
 export interface EditPatch {

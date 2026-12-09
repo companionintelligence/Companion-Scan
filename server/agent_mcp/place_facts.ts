@@ -5,8 +5,10 @@
  *
  * Nothing here invents a new domain record (ADR 0001). Objects are Things: the world's stored ones when thing
  * correspondence has run, and otherwise the same `runThingCorrespondence` (server/thing_match.ts) run in memory and
- * never written back, so an agent's question can never change a world. Facts are the vision model's `ObjectFacts`
- * (src/shared/object-facts.ts) as the scan sidecars carry them.
+ * never written back, so an agent's question can never change a world. Their rows come from the Place's inventory
+ * (server/inventory.ts, the rows `GET /worlds/:slug/inventory` serves), so an agent sees what a person named and filed
+ * them as in the editor, and not an object they deleted. Facts are the vision model's `ObjectFacts`
+ * (src/shared/object-facts.ts) as the scan sidecars carry them, with a person's over them.
  *
  * Every figure is a `Figure` of the answer contract (./answer_contract.ts): a value with its unit, its basis, the method
  * that reached it, a confidence, and the ids it rests on. A Quest or phone scan measures where objects are but not
@@ -21,9 +23,11 @@
  */
 import { createHash } from 'node:crypto'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
+import { identityMatrix } from '../../src/world/geo.ts'
 import type {
   FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
+import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
 import { type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
@@ -50,11 +54,23 @@ export type PositionFrame = 'place' | 'scan'
 
 export interface PlaceObject {
   id: string
-  /** The label the object is filed under (normalizeThingLabel). */
+  /** What it is called: the name a person gave it in the editor, else the label it is filed under. */
   label: string
+  /** Whose `label` is: a person's, or the scan's. */
+  labelSource?: 'person' | 'scan'
+  /**
+   * The label it is filed under (normalizeThingLabel of the scan's label): what kind of thing it is, the same after a
+   * person renames it. Counts and seats go by it. Absent, `label` is the kind.
+   */
+  kind?: string
   /** What the vision model called this particular one, when it named it. */
   name?: string
+  /** Its Companion Memory category (a person's, else the scan's, else one its name suggests); else the room word below, else 'object'. */
   category: string
+  /** Whose `category` is (server/inventory.ts); absent when none is known. */
+  categorySource?: InventoryCategorySource
+  /** The editor's room word for it (furniture, lighting, decor, plant…): a person's tag, else its kind's. */
+  sceneCategory?: string
   /** How many times scans saw it, after sightings of one object were merged. */
   sightings: number
   /** The ids of those sightings (thing observations), oldest first: the evidence its figures cite. */
@@ -212,46 +228,107 @@ export function sizeFigure(facts: ObjectFacts | undefined, sources: ObjectFactSo
   return figure(value, 'm', basis, how.method, how.confidence, evidence)
 }
 
+/**
+ * What an inventory row (server/inventory.ts) says of an object: the name and category a person set over the scan's, what
+ * kind of thing it is, and its facts with a person's over the scan's (a fact a person set has the source 'user'). No
+ * free-text description or notes: like the scan assist reads (server/assist/assist_routes.ts), a vision model's prose
+ * can quote what it read in a frame, and an agent's answers go on to its model provider.
+ */
+function taggedAs(row: InventoryRow): {
+  fields: Pick<PlaceObject, 'label' | 'labelSource' | 'kind' | 'name' | 'category' | 'categorySource' | 'sceneCategory' | 'colors' | 'materials'>
+  facts?: ObjectFacts
+  factSources?: ObjectFactSources
+} {
+  const facts = row.facts ?? undefined
+  const sceneCategory = row.tag ?? defaultCategoryForTag(row.kind) ?? undefined
+  return {
+    fields: {
+      label: row.label,
+      labelSource: row.labelSource,
+      kind: row.kind,
+      ...(facts?.name ? { name: facts.name } : {}),
+      category: row.category ?? row.categoryAsWritten ?? sceneCategory ?? 'object',
+      ...(row.categorySource ? { categorySource: row.categorySource } : {}),
+      ...(sceneCategory ? { sceneCategory } : {}),
+      colors: lowerList(facts?.colors),
+      materials: lowerList(facts?.materials),
+    },
+    ...(facts ? { facts } : {}),
+    ...(row.factSources ? { factSources: row.factSources } : {}),
+  }
+}
+
 function toPlaceThing(
   thing: Thing,
+  row: InventoryRow,
   observations: readonly ThingObservation[],
   frame: PositionFrame,
   placements: ReadonlyMap<string, ObjectPlacement | undefined>,
 ): PlaceThing {
   const mine = observations.filter((o) => o.thingId === thing.thingId).sort(byObservedAt)
   const ids = mine.map((o) => o.observationId)
-  const facts = thing.facts
+  const { fields, facts, factSources } = taggedAs(row)
   // Where it was seen last: the matcher keeps a Thing where it was first seen, even after it moved.
   const last = mine.at(-1)
   const at = last?.worldPos ?? thing.position
   const how = placementBasis(last ? placements.get(last.targetId) : undefined)
-  const size = sizeFigure(facts, thing.factSources, ids)
+  const size = sizeFigure(facts, factSources, ids)
   const object: PlaceObject = {
     id: thing.thingId,
-    label: thing.canonicalLabel,
-    ...(facts?.name ? { name: facts.name } : {}),
-    category: facts?.category || defaultCategoryForTag(thing.canonicalLabel) || 'object',
-    // No free-text description: like the scan assist reads (server/assist/assist_routes.ts), a vision model's prose can
-    // quote what it read in a frame, and an agent's answers go on to its model provider.
+    ...fields,
     sightings: Math.max(1, mine.length),
     observations: ids,
     scanIds: [...new Set(mine.length ? mine.map((o) => o.scanId) : [thing.firstSeenScanId, thing.lastSeenScanId])],
     position: { ...figure({ x: round(at.x), y: round(at.y), z: round(at.z) }, 'm', how.basis, how.method, how.confidence, last ? [last.observationId] : []), frame },
-    colors: lowerList(facts?.colors),
-    materials: lowerList(facts?.materials),
     ...(size ? { size } : {}),
   }
-  return { object, sightings: mine, ...(facts ? { facts } : {}), ...(thing.factSources ? { factSources: thing.factSources } : {}) }
+  return { object, sightings: mine, ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
 }
 
 /** Oldest scan first, so the matcher's first and last sightings are the first and last in time. */
 const byCapturedAt = (a: ScanInput, b: ScanInput) => (a.scan.capturedAt ?? '').localeCompare(b.scan.capturedAt ?? '')
 
+/** A scan as the inventory reads it: in the Place frame, or in its own (`scan`), with no photos. */
+function inventoryScan(input: ScanInput, frame: PositionFrame): InventoryScan {
+  return {
+    // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
+    scan: frame === 'scan' ? { ...input.scan, localToWorld: identityMatrix() } : input.scan,
+    detections: readSidecarDetections(input.meta['detections']),
+    frames: [],
+  }
+}
+
+/**
+ * An object a person placed by hand that no Thing holds (an inventory row with no Thing), where they put it. Nothing a
+ * scan saw is its evidence, so it cites no sighting.
+ */
+function addedThing(row: InventoryRow, frame: PositionFrame): PlaceThing | null {
+  if (!row.position) return null
+  const { fields, facts, factSources } = taggedAs(row)
+  const how = placementBasis('manual')
+  const size = sizeFigure(facts, factSources, [])
+  const { x, y, z } = row.position
+  const object: PlaceObject = {
+    id: row.id,
+    ...fields,
+    sightings: row.sightings,
+    observations: [],
+    scanIds: [row.scanId],
+    position: { ...figure({ x: round(x), y: round(y), z: round(z) }, 'm', how.basis, how.method, how.confidence, []), frame },
+    ...(size ? { size } : {}),
+  }
+  return { object, sightings: [], ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
+}
+
 /**
  * The Place's objects, one per Thing. Scans placed in the Place are matched together (the world's stored Things when it
- * has any, else the matcher in memory); each scan that is not placed is matched on its own, in its own frame.
+ * has any, else the matcher in memory); each scan that is not placed is matched on its own, in its own frame. Either way
+ * the rows are the inventory's, so a person's names, categories and deletions in the editor hold.
  */
-export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'>, scans: readonly ScanInput[]): PlaceObjects {
+export function placeObjects(
+  world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> & Partial<Pick<WorldProject, 'editPatches' | 'projectId'>>,
+  scans: readonly ScanInput[],
+): PlaceObjects {
   const unplacedSightings: Record<string, number> = {}
   const people = { count: 0 }
   const things: PlaceThing[] = []
@@ -264,6 +341,28 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
     return sightings
   }
   const scansNotMatched: string[] = []
+  const editPatches = world.editPatches ?? []
+  /**
+   * The objects of these Things and scans as the Place's inventory has them (server/inventory.ts): with what a person set
+   * in the editor, and without what they deleted, whose Thing has no row. An object a person placed by hand that no
+   * Thing holds is one too.
+   */
+  const add = (matched: { things: readonly Thing[]; observations: readonly ThingObservation[] }, inputs: readonly ScanInput[], frame: PositionFrame) => {
+    const rows = buildInventory(
+      { projectId: world.projectId ?? null, editPatches, things: [...matched.things], thingObservations: [...matched.observations] },
+      inputs.map((input) => inventoryScan(input, frame)),
+      { photosPerRow: 0, byThing: true },
+    )
+    const byThing = new Map(rows.flatMap((row) => (row.thingId ? [[row.thingId, row] as const] : [])))
+    for (const thing of matched.things) {
+      const row = byThing.get(thing.thingId)
+      if (row) things.push(toPlaceThing(thing, row, matched.observations, frame, placements))
+    }
+    for (const row of rows) {
+      const added = row.thingId === null ? addedThing(row, frame) : null
+      if (added) things.push(added)
+    }
+  }
 
   if (placed.length > 0) {
     const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), unplacedSightings, people) }))
@@ -275,9 +374,7 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
       const observations = world.thingObservations.filter((o) => !guessed(o))
       const guessedOnly = new Set(world.thingObservations.filter(guessed).map((o) => o.thingId))
       for (const o of observations) guessedOnly.delete(o.thingId)
-      things.push(...world.things
-        .filter((thing) => !NOT_PLACE_CONTENTS.has(thing.canonicalLabel) && !guessedOnly.has(thing.thingId))
-        .map((thing) => toPlaceThing(thing, observations, 'place', placements)))
+      add({ things: world.things.filter((thing) => !NOT_PLACE_CONTENTS.has(thing.canonicalLabel) && !guessedOnly.has(thing.thingId)), observations }, placed, 'place')
       // A scan placed since the stored job last ran has sightings that no stored Thing holds yet.
       const matchedScans = new Set(world.thingObservations.map((o) => o.scanId))
       for (const { input, likes } of measured) if (likes.length > 0 && !matchedScans.has(input.scan.scanId)) scansNotMatched.push(input.scan.scanId)
@@ -287,14 +384,14 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
       }
     } else {
       const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, measured.flatMap((m) => m.likes)))
-      things.push(...result.things.map((thing) => toPlaceThing(thing, result.observations, 'place', placements)))
+      add(result, placed, 'place')
     }
   }
   for (const input of outside) {
     // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
     const likes = measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), unplacedSightings, people)
     const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
-    things.push(...result.things.map((thing) => toPlaceThing(thing, result.observations, 'scan', placements)))
+    add(result, [input], 'scan')
   }
   if (outside.length > 1 || (outside.length > 0 && placed.length > 0)) {
     notes.push(placed.length > 0
@@ -308,6 +405,9 @@ export function placeObjects(world: Pick<WorldProject, 'worldId' | 'things' | 't
   if (people.count > 0) notes.push(`${people.count} sighting${people.count === 1 ? ' of a person or a hand was' : 's of people or hands were'} left out: they are not contents of the Place.`)
   if (things.length > 0) {
     notes.push('Objects come from a small vision model run on the scan\'s frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge only within 0.75 m, so treat counts as approximate and more likely high than low.')
+  }
+  if (things.some(({ object }) => object.labelSource === 'person' || object.categorySource === 'person')) {
+    notes.push('A label or category marked "person" was set by someone in the editor; it stands over what the scan said.')
   }
   things.sort((a, b) => a.object.label.localeCompare(b.object.label) || b.object.sightings - a.object.sightings || a.object.id.localeCompare(b.object.id))
   return {
@@ -564,17 +664,19 @@ export function estimateSeating(objects: readonly PlaceObject[], guests?: number
   const lines = new Map<string, { objects: PlaceObject[]; seats: number; rule: string }>()
   const beds: PlaceObject[] = []
   for (const object of objects) {
-    if (object.label === 'bed') beds.push(object)
-    const rule = SEAT_RULES[object.label]
+    // By kind: a chair a person renamed "Gran's chair" still seats one.
+    const kind = kindOf(object)
+    if (kind === 'bed') beds.push(object)
+    const rule = SEAT_RULES[kind]
     if (!rule) continue
-    const line = lines.get(object.label) ?? {
+    const line = lines.get(kind) ?? {
       objects: [],
       seats: 0,
       rule: rule.byLength ? `${rule.seats} each, or one per ${SEAT_WIDTH_M} m of length when its size is known` : `${rule.seats} each`,
     }
     line.objects.push(object)
     line.seats += seatsFor(rule, object)
-    lines.set(object.label, line)
+    lines.set(kind, line)
   }
   const byType: SeatingLine[] = [...lines.entries()]
     .map(([label, line]) => ({ label, objects: countFigure(line.objects), seats: seatFigure(line.seats, line.objects), rule: line.rule }))
@@ -745,28 +847,36 @@ export function dominantColors(rgb: Uint8Array, k = 6, iterations = 12): ColorSw
     .sort((a, b) => b.share - a.share)
 }
 
-/** A short inventory: how many objects of each label, most first, each count a figure. */
+/** What kind of thing an object is: the label it is filed under, which a person's rename does not change. */
+export function kindOf(object: Pick<PlaceObject, 'label' | 'kind'>): string {
+  return object.kind ?? object.label
+}
+
+/** A short inventory: how many objects of each kind (not a person's name for one), most first, each count a figure. */
 export function labelCounts(objects: readonly PlaceObject[]): Array<{ label: string; count: Figure }> {
-  const byLabel = new Map<string, PlaceObject[]>()
+  const byKind = new Map<string, PlaceObject[]>()
   for (const object of objects) {
-    const list = byLabel.get(object.label) ?? []
+    const list = byKind.get(kindOf(object)) ?? []
     list.push(object)
-    byLabel.set(object.label, list)
+    byKind.set(kindOf(object), list)
   }
-  return [...byLabel.entries()]
+  return [...byKind.entries()]
     .map(([label, list]) => ({ label, count: countFigure(list) }))
     .sort((a, b) => b.count.value - a.count.value || a.label.localeCompare(b.label))
 }
 
-/** Objects matching every filter given: label (filed or named), category, material and colour, each a case-insensitive substring. */
+/**
+ * Objects matching every filter given: label (a person's name, the label it is filed under, or the vision model's name),
+ * category (Companion Memory's or the editor's room word), material and colour, each a case-insensitive substring.
+ */
 export function filterObjects(
   objects: readonly PlaceObject[],
   filter: { label?: string; category?: string; material?: string; color?: string },
 ): PlaceObject[] {
   const has = (value: string | undefined, needle: string | undefined) => !needle || (value ?? '').toLowerCase().includes(needle.trim().toLowerCase())
   return objects.filter((o) =>
-    (has(o.label, filter.label) || has(o.name, filter.label))
-    && has(o.category, filter.category)
+    (has(o.label, filter.label) || has(o.kind, filter.label) || has(o.name, filter.label))
+    && (has(o.category, filter.category) || (!!o.sceneCategory && has(o.sceneCategory, filter.category)))
     && (!filter.material || o.materials.some((m) => has(m, filter.material)))
     && (!filter.color || o.colors.some((c) => has(c, filter.color))))
 }

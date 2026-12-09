@@ -415,3 +415,25 @@ test('colours and materials are counted per object, with examples, and objects f
   assertEquals(filterObjects(objects, { label: 'dining' }).map((o) => o.label), ['chair'], 'a label filter also matches the name')
   assertEquals(filterObjects(objects, { color: 'black', category: 'light' }).map((o) => o.label), ['lamp'])
 })
+
+test("an object's edits in the editor hold: its ids are the editor's even after a guessed sighting, and a deleted one is gone", () => {
+  // The first sighting is a guess, left out of matching; the ids still number every sighting, as the GLB's boxes do.
+  const scan: ScanInput = {
+    scan: scanManifest({ scanId: 'scan-den' }),
+    meta: { detections: [detection('chair', 6, 0, { placement: 'fallback' }), detection('chair', 1, 1), detection('couch', 0, 3), detection('lamp', 3, 3)] },
+  }
+  const patches = [
+    { patchId: 'p1', worldId: 'world-home', scope: 'object', scanId: 'scan-den', targetId: 'scan-den:chair_002:lod', label: 'Reading chair', createdAt: '2026-12-08T09:00:01Z' },
+    { patchId: 'p2', worldId: 'world-home', scope: 'object', scanId: 'scan-den', targetId: 'scan-den:chair_002:lod', facts: { category: 'Collectibles' }, createdAt: '2026-12-08T09:00:02Z' },
+    { patchId: 'p3', worldId: 'world-home', scope: 'object', scanId: 'scan-den', targetId: 'scan-den:lamp_004:lod', visible: false, createdAt: '2026-12-08T09:00:03Z' },
+  ] as WorldProject['editPatches']
+  const { objects, unplacedSightings } = placeObjects({ ...world(), editPatches: patches }, [scan])
+  assertEquals(objects.map((o) => [o.label, o.kind, o.category, o.categorySource, o.labelSource]), [
+    ['Reading chair', 'chair', 'Collectibles', 'person', 'person'],
+    ['sofa', 'sofa', 'Furniture', 'suggested', 'scan'],
+  ])
+  assertEquals(unplacedSightings, { chair: 1 })
+  assertEquals(labelCounts(objects).map((line) => [line.label, line.count.value]), [['chair', 1], ['sofa', 1]])
+  assertEquals(estimateSeating(objects).byType.map((line) => [line.label, line.objects.value]), [['sofa', 1], ['chair', 1]])
+  assertEquals(filterObjects(objects, { label: 'chair' }).length, 1, 'a label filter finds it by its kind too')
+})

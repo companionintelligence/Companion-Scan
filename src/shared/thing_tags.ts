@@ -135,6 +135,36 @@ export function resolveThingEditsForWorld(
   return resolved
 }
 
+// ─── One scan's patches ─────────────────────────────────────────────────────
+
+/**
+ * The world's patches as one scan replays them: a patch that named the scan by its file name is this scan's too, so
+ * resolveThingTagsForScan (which compares scan ids) reads it as one. The editor and the server's inventory both read a
+ * scan's patches through this.
+ */
+export function patchesForScan(patches: readonly EditPatch[], scan: { scanId: string; filename: string }): EditPatch[] {
+  return patches.map((patch) => (patch.scanId === scan.filename ? { ...patch, scanId: scan.scanId } : patch))
+}
+
+/**
+ * The patches with every object patch of scan `scanId` under its object's own id. `editTargetIdOf` takes the id a patch
+ * names to the id of that object's edit target (in the editor, resolveEditTarget of the node with that id), or gives
+ * null when the scan has no object with the id. An old patch named the labelled node of an optimized GLB, and a newer
+ * one names its LOD: under one id, the replay (resolveThingTagsForScan) folds them in log order, so a later clear takes
+ * out an earlier value whichever id set it.
+ */
+export function editTargetPatches(
+  patches: readonly EditPatch[],
+  scanId: string,
+  editTargetIdOf: (targetId: string) => string | null,
+): EditPatch[] {
+  return patches.map((patch) => {
+    if (patch.scope !== 'object' || (patch.scanId && patch.scanId !== scanId)) return patch
+    const id = editTargetIdOf(patch.targetId)
+    return id && id !== patch.targetId ? { ...patch, targetId: id } : patch
+  })
+}
+
 // ─── Objects a person added by hand (EditPatch.create) ──────────────────────
 
 /**
