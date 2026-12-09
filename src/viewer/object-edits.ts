@@ -35,7 +35,7 @@ import * as THREE from 'three'
 import type { ResolvedThingTag, UserObjectSpec } from '../shared/thing_tags.ts'
 import { applyFactsPatch, OBJECT_FACT_KEYS } from '../shared/object-facts.ts'
 import { labelDisplayHex } from '../shared/cv-palette.ts'
-import type { EditPatch, FactSource, LabelSource, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectFactsPatch } from '../world/types.ts'
+import type { FactSource, LabelSource, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectFactsPatch } from '../world/types.ts'
 import { hasLabelledAncestor } from './detections.ts'
 
 // ─── Which node holds an object ────────────────────────────────────────────
@@ -66,23 +66,8 @@ export function objectNodesOf(root: THREE.Object3D): THREE.Object3D[] {
   return found
 }
 
-/**
- * The patches with every object patch of scan `scanId` under its object's own id. `editTargetIdOf` takes the id a patch
- * names to the id of that node's edit target (resolveEditTarget), or gives null when no node of the scan has the id. An
- * old patch named the labelled node of an optimized GLB, and a newer one names its LOD: under one id, the replay
- * (resolveThingTagsForScan) folds them in log order, so a later clear takes out an earlier value whichever id set it.
- */
-export function editTargetPatches(
-  patches: readonly EditPatch[],
-  scanId: string,
-  editTargetIdOf: (targetId: string) => string | null,
-): EditPatch[] {
-  return patches.map((patch) => {
-    if (patch.scope !== 'object' || (patch.scanId && patch.scanId !== scanId)) return patch
-    const id = editTargetIdOf(patch.targetId)
-    return id && id !== patch.targetId ? { ...patch, targetId: id } : patch
-  })
-}
+/** Moved to src/shared/thing_tags.ts, where the server's inventory reads a scan's patches through it too. */
+export { editTargetPatches } from '../shared/thing_tags.ts'
 
 /**
  * The nodes hidden with an object: its edit target, and in the optimized-GLB shape the labelled node above the LOD too,
