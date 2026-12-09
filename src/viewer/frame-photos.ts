@@ -25,6 +25,12 @@ export const FRUSTUM_DEPTH_M = 0.25
 export const PHOTO_PLANE_LIMIT = 40
 /** Width of a photo plane's texture, pixels: enough to recognise a room, small enough for a tablet's memory. */
 export const PHOTO_TEXTURE_WIDTH = 256
+/**
+ * The Three.js layer the frustums' pick targets are on. A raycaster tests layer 0 unless told otherwise, so the editor's
+ * other picks (Add object, both measure tools, object selection) never land on these invisible far planes; `pick` below
+ * is the one raycast that looks at this layer. A camera draws layer 0 only, and the targets draw nothing anyway.
+ */
+export const FRAME_PICK_LAYER = 1
 
 const FRUSTUM_COLOR = 0xffd54f
 const SELECTED_COLOR = 0x4fc3f7
@@ -109,6 +115,7 @@ function pickMesh(frames: readonly FrameObservation[]): THREE.Mesh {
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false, transparent: true, opacity: 0 })
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'frame pick targets'
+  mesh.layers.set(FRAME_PICK_LAYER)
   return mesh
 }
 
@@ -231,7 +238,10 @@ export function buildFrameLayers(
     photos,
     pick(raycaster) {
       if (!raycastable(targets)) return null
+      const mask = raycaster.layers.mask
+      raycaster.layers.set(FRAME_PICK_LAYER)
       const hit = raycaster.intersectObject(targets, false)[0]
+      raycaster.layers.mask = mask
       if (!hit || hit.faceIndex === undefined || hit.faceIndex === null) return null
       const frame = frames[Math.floor(hit.faceIndex / 2)]
       return frame ? { frame, distance: hit.distance } : null
