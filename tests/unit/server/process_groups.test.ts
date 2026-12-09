@@ -11,7 +11,7 @@
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 import { whichPath } from '../../../server/exec_probe.ts'
-import { runWithDeadline } from '../../../server/run_with_deadline.ts'
+import { runWithDeadline, within } from '../../../server/run_with_deadline.ts'
 import {
   elapsedOf,
   REPO_WORKER,
@@ -76,6 +76,23 @@ test('at its deadline a worker in a group of its own is killed with its child, a
   const child = Number(new TextDecoder().decode(out.stdout).trim())
   assert(Number.isSafeInteger(child) && child > 0, `the worker's output came back: ${JSON.stringify(new TextDecoder().decode(out.stdout))}`)
   assert(await gone(child), `the worker's child ${child} was left running`)
+})
+
+// A worker can end in the time it takes to write its group's record. The server's runs read its exit and its output from
+// the pipes, so those must already be watched when spawnCommand returns: a pipe first read after it has closed is never
+// seen to end, and the job then waits for its deadline (the floor-plan jobs in floor_plan_server.test.ts did, on Linux).
+test('a worker that ends while its group is being recorded is seen to end at once, with what it wrote', { skip }, async () => {
+  const dir = await makeTempDir({ prefix: 'process-groups-' })
+  const server = await spawnCommand(process.execPath, { args: [SERVER, dir, 'fast', '5'], stdin: 'null', stdout: 'piped' })
+  try {
+    const line = await within(firstLine(server.stdout), 30_000, null)
+    assert(line !== null, 'the stand-in server never reported its runs')
+    const ran = { code: 3, timeoutReason: null, stdout: 'out', stderr: 'err' }
+    assertEquals(JSON.parse(line), [ran, ran, ran, ran, ran])
+  } finally {
+    server.kill('SIGKILL')
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('stopProcessGroups stops each running group, and nothing started without one', { skip }, async () => {

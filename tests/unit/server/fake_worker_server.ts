@@ -12,9 +12,13 @@
  *   node tests/unit/server/fake_worker_server.ts <record dir> splat-detect|sensenova <options json> <started file>
  *     The runner itself, given those options, whose stand-in worker writes `started` once it runs (fake_worker.ts,
  *     `hangingWorkerScript`). Prints what it wrote.
+ *   node tests/unit/server/fake_worker_server.ts <record dir> fast <count>
+ *     `count` workers that end at once, each run as the floor-plan job runs its worker (`REPO_WORKER` under
+ *     `runWithDeadline`, a 2 s deadline). Prints what each run returned, as one line of JSON, and exits.
  *
  * Not a test file: `npm run test:server` runs only `*.test.ts`.
  */
+import { runWithDeadline } from '../../../server/run_with_deadline.ts'
 import { REPO_WORKER, spawnCommand, stopProcessGroupsOnExit } from '../../../server/subprocess.ts'
 import { runSenseNovaVision } from '../../../server/sensenova_vision.ts'
 import { runSplatDetect } from '../../../server/splat/splat_detect.ts'
@@ -55,6 +59,20 @@ if (mode === 'splat-detect' || mode === 'sensenova') {
   // Not awaited: the stand-in runs until it is stopped.
   void (mode === 'splat-detect' ? runSplatDetect(JSON.parse(options!)) : runSenseNovaVision(JSON.parse(options!)))
   process.stdout.write(`${await whenWritten(started!)}\n`)
+} else if (mode === 'fast') {
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).trim()
+  const runs = []
+  for (let i = 0; i < Number(rest[0]); i++) {
+    const out = await runWithDeadline('/bin/sh', {
+      ...REPO_WORKER,
+      args: ['-c', 'echo out; echo err >&2; exit 3'],
+      stdout: 'piped',
+      stderr: 'piped',
+    }, 2_000, 500)
+    runs.push({ code: out.code, timeoutReason: out.timeoutReason, stdout: text(out.stdout), stderr: text(out.stderr) })
+  }
+  process.stdout.write(`${JSON.stringify(runs)}\n`)
+  process.exit(0)
 } else if (mode === 'python') {
   const worker = await spawnCommand(rest[0]!, {
     ...REPO_WORKER,
