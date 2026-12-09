@@ -3,7 +3,7 @@
  * them): every surface uses the one night-space background, every size is
  * where the manifest, the HTML and the native projects expect it, the store
  * images carry no alpha channel, and each build that needs telling apart wears
- * its own badge (scripts/icon-source/badges.mjs).
+ * its own badge (scripts/icon-source/badges.mjs), centred top to bottom.
  *
  * Run: npm run test:app-icons
  */
@@ -12,6 +12,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Jimp } from 'jimp'
+import { BADGES } from '../../../scripts/icon-source/badges.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const BACKGROUND = '#041620'
@@ -144,17 +146,19 @@ function launcherFiles(res: string): Array<[string, number]> {
   ]
 }
 
+/** The launcher icon sets that wear a badge: Scan 8W's, Scan WebXR's and Scan for Quest's. */
+const BADGED_LAUNCHERS = ['mobile/android/app/src/runtime-8thwall/res', 'mobile/android/app/src/runtime-webxr/res', 'meta/app/src/main/res']
+
 test('the 8th Wall, WebXR-only and Quest apps each wear a badged launcher icon, in every size the Android app has', () => {
-  const sets = ['mobile/android/app/src/runtime-8thwall/res', 'mobile/android/app/src/runtime-webxr/res', 'meta/app/src/main/res']
-  for (const res of sets) {
+  for (const res of BADGED_LAUNCHERS) {
     for (const [path, size] of launcherFiles(res)) {
       const info = pngInfo(path)
       assert.deepEqual([info.width, info.height], [size, size], path)
       assert.ok(!bytes(path).equals(bytes(path.replace(res, ANDROID_RES))), `${path} is the plain icon: run npm run gen-icons`)
     }
   }
-  const foregrounds = sets.map((res) => bytes(`${res}/mipmap-xxxhdpi/ic_launcher_foreground.png`).toString('base64'))
-  assert.equal(new Set(foregrounds).size, sets.length, 'each of the three has its own badge')
+  const foregrounds = BADGED_LAUNCHERS.map((res) => bytes(`${res}/mipmap-xxxhdpi/ic_launcher_foreground.png`).toString('base64'))
+  assert.equal(new Set(foregrounds).size, BADGED_LAUNCHERS.length, 'each of the three has its own badge')
 })
 
 test('the Quest app and the XR probe name their icons and take the adaptive background from the Android app', () => {
@@ -180,6 +184,48 @@ test('the installed web app and the desktop app have badged icons of their own',
   const source = pngInfo('desktop/app-icon.png')
   assert.deepEqual([source.width, source.height], [1024, 1024])
   assert.equal(JSON.parse(read('desktop/package.json')).scripts.icons, 'tauri icon app-icon.png --output src-tauri/icons')
+})
+
+/**
+ * The first and last rows of an icon where its artwork shows: rows with an opaque pixel well away from the background
+ * colour (|dR| + |dG| + |dB| > 96). Transparent corners and edges do not count, and neither does the outline round a
+ * badge's pill, which is drawn in the background colour, so the pill's foot is its fill's.
+ */
+async function artworkRows(path: string) {
+  const { width, height, data } = (await Jimp.read(join(ROOT, path))).bitmap
+  const [red, green, blue] = [1, 3, 5].map((at) => parseInt(BACKGROUND.slice(at, at + 2), 16))
+  const shows = (y: number) => {
+    for (let i = y * width * 4; i < (y + 1) * width * 4; i += 4) {
+      const distance = Math.abs(data[i] - red) + Math.abs(data[i + 1] - green) + Math.abs(data[i + 2] - blue)
+      if (data[i + 3] === 255 && distance > 96) return true
+    }
+    return false
+  }
+  let first = 0
+  while (first < height && !shows(first)) first++
+  let last = height - 1
+  while (last > first && !shows(last)) last--
+  return { first, last, side: height }
+}
+
+test("every badged icon is centred top to bottom as it shows: the reticle's top as far from the top edge as the pill's foot from the bottom", async () => {
+  const icons = [
+    'public/icon-web-192.png', 'public/icon-web-512.png', 'public/icon-maskable-512.png', 'public/apple-touch-icon.png',
+    'desktop/app-icon.png',
+    ...BADGED_LAUNCHERS.flatMap((res) => launcherFiles(res).map(([path]) => path)),
+    ...Object.keys(FOREGROUND).map((density) => `android-xr/probe/src/main/res/mipmap-${density}/ic_launcher_foreground.png`),
+    ...Object.keys(BADGES).map((badge) => `docs/images/builds/${badge}.png`),
+  ]
+  for (const path of icons) {
+    const { first, last, side } = await artworkRows(path)
+    assert.ok(first < side, `${path} shows nothing but the background`)
+    // The space above the artwork and the space below it may differ by 1% of the side, or by a pixel on the smallest
+    // icons, as each edge falls on a whole pixel.
+    const above = first
+    const below = side - 1 - last
+    assert.ok(Math.abs(above - below) <= Math.max(1, side * 0.01),
+      `${path}: ${above} px above the artwork and ${below} px below it, on a side of ${side} px: run npm run gen-icons`)
+  }
 })
 
 test('the gen-icons script runs the generator that writes these files', () => {

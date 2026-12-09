@@ -10,6 +10,18 @@
  * (scripts/icon-source/badges.mjs), so builds on one home screen can be told
  * apart. README.md, "Builds", names each of them.
  *
+ * The builds made in other repositories wear badges from the same design, and
+ * their icons are copies kept there. `others <dir>` writes those copies into
+ * <dir>, each the size, opacity and inset of the file it replaces:
+ *
+ *   node scripts/generate-icons.mjs others <dir>
+ *
+ *   scan.png                   companion-unity Assets/Build/Icons/scan.png, "Scan Unity"
+ *   scan-sessions.png          companion-unity Assets/Build/Icons/scan-sessions.png, "Scan Sessions"
+ *   app-icon-192.png           Companion-Scan-Meta webxr-ar-ai/public/app-icon-192.png, "Scan Mapper"
+ *   app-icon-512.png           Companion-Scan-Meta webxr-ar-ai/public/app-icon-512.png
+ *   app-icon-maskable-512.png  Companion-Scan-Meta webxr-ar-ai/public/app-icon-maskable-512.png
+ *
  * The source is scripts/icon-source/scan-reticle.svg. The background is the night-space
  * colour the app already uses (--background, theme_color, the Capacitor
  * backgroundColor). Chromium draws each image through Playwright, which is
@@ -19,7 +31,7 @@
  * re-encoded as RGB PNG here, because the browser only writes RGBA.
  */
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync, inflateSync, crc32 } from 'node:zlib'
 import { chromium } from '@playwright/test'
@@ -108,6 +120,18 @@ const README_ICONS = ['scan', ...Object.keys(BADGES)].map((name) => ({
   rounded: true,
   badge: name === 'scan' ? undefined : name,
 }))
+
+// The other repositories' copies, written to `dir` (see the top of this file). Each comes out opaque, as RGB, like
+// the file it replaces there.
+const others = (dir) => [
+  // companion-unity: "Scan Unity", the Unity build for every device, and "Scan Sessions", its macOS build.
+  { out: resolve(dir, 'scan.png'), width: 1024, height: 1024, mark: 0.82, badge: 'unity' },
+  { out: resolve(dir, 'scan-sessions.png'), width: 1024, height: 1024, mark: 0.82, badge: 'sessions' },
+  // Companion-Scan-Meta: "Scan Mapper", the Quest app. Its maskable icon is inset like public/icon-maskable-512.png.
+  { out: resolve(dir, 'app-icon-192.png'), width: 192, height: 192, mark: 0.82, badge: 'mapper' },
+  { out: resolve(dir, 'app-icon-512.png'), width: 512, height: 512, mark: 0.82, badge: 'mapper' },
+  { out: resolve(dir, 'app-icon-maskable-512.png'), width: 512, height: 512, mark: 0.55, badge: 'mapper' },
+]
 
 // Launch images, portrait and landscape, one per density bucket Capacitor writes.
 const SPLASH = [
@@ -260,7 +284,12 @@ function toRgbPng(png) {
   ])
 }
 
-const targets = [...WEB, ...DESKTOP, ...IOS, ...ANDROID, ...ANDROID_VARIANTS, ...HEADSETS, ...README_ICONS, ...SPLASH]
+// No argument: this repository's icons. `others <dir>`: the other repositories' copies.
+const [which, dir] = process.argv.slice(2)
+if (which !== undefined && !(which === 'others' && dir)) throw new Error('usage: node scripts/generate-icons.mjs [others <dir>]')
+const targets = which === 'others'
+  ? others(dir)
+  : [...WEB, ...DESKTOP, ...IOS, ...ANDROID, ...ANDROID_VARIANTS, ...HEADSETS, ...README_ICONS, ...SPLASH]
 const inner = markInner()
 let browser
 try {
@@ -273,7 +302,7 @@ try {
   for (const target of targets) {
     let png = await renderPng(page, target, inner)
     if (target.rgb) png = toRgbPng(png)
-    const file = join(ROOT, target.out)
+    const file = resolve(ROOT, target.out)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, png)
     console.log(`${target.out}  ${target.width}x${target.height}`)
@@ -281,7 +310,7 @@ try {
 } finally {
   await browser.close()
 }
-for (const [res, files] of Object.entries(COPIES)) {
+for (const [res, files] of which === 'others' ? [] : Object.entries(COPIES)) {
   for (const file of files) {
     const copy = join(ROOT, res, file)
     mkdirSync(dirname(copy), { recursive: true })
