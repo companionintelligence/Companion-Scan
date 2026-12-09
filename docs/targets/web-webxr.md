@@ -155,13 +155,13 @@ refuses the session.
 
 ## Known gaps
 
-- Nothing past a session start has run on an Android device, and nothing has run on a Quest.
+- No Android phone has run a scan on it, and nothing has run on a Quest. One Android tablet has.
 - Whether the Quest Browser draws the page's overlay inside the session is not confirmed
   (Procedure 6).
 - Android Chrome with WebXR now starts on it at `/` (owner decision D11, changed 2026-12-07).
-  No phone has run that path, the session's camera picture included: its row order is read from the
-  specification, not measured (Checklist B step 7). In a WebXR session the live video the editor
-  watches carries no camera picture.
+  One tablet has run that path (DEVICE_TESTING.md, 2026-12-08) and no phone: the session's camera
+  picture came out upright in landscape, and portrait is unchecked (Checklist B step 7). In a WebXR
+  session the live video the editor watches carries no camera picture.
 - The companion camera stream and the session can contend for the camera. On a Lume Pad 2
   (ARCore, Chrome 151) the video froze while it still reported data; a capture is refused in that
   case (`src/ar/webxr.ts`).

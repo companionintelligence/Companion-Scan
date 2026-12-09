@@ -110,7 +110,7 @@ below.
 | 4 | Capture, auto-capture, ☁ streaming, export | Same expectations as Checklist A steps 5–9 |
 | 5 | Note the 🥽 runtime toggle | In WebXR mode it links to the 8th Wall scanner (`?ar=8thwall`); in the 8th Wall scanner it only appears when `immersive-ar` is genuinely supported |
 | 6 | Open `/` with no `ar`, with `?debug=remote`, and tap **Start AR** | The page starts on WebXR (`✓ WebXR ready`), and the `[webxr] session:` line lists `camera-access` among what was granted |
-| 7 | Hold the phone upright with readable text in view, capture, and open the uploaded keyframe picture | The picture is upright and not mirrored, and a detection's pin lands on the object it names. **Not yet checked on a phone:** the picture's row order is taken from the spec (`src/ar/webxr-camera-image.ts`), not measured |
+| 7 | Hold the phone upright with readable text in view, capture, and open the uploaded keyframe picture | The picture is upright and not mirrored, and a detection's pin lands on the object it names. Upright on a tablet in landscape on 2026-12-08 ([that run](#browser-ar-on-an-android-tablet-2026-12-08)). **Not yet checked on a phone, or in portrait** |
 | 8 | On a phone or browser that grants no `camera-access`, open `/` and tap **Start AR** | The page moves to 8th Wall, and the console says the first AR runtime did not start. Under `?ar=webxr` it stays on WebXR, with the companion camera |
 
 ### B2 — calibration anchor decal (WebXR renderer verification)
@@ -625,6 +625,26 @@ taken in low light, and the frames it dropped were motion-blurred. Its crash-rec
 was gone after the solve, and iOS logged a disk-writes report for the app (no action taken).
 
 Not checked: *View*, *Share*, a pause in the background, heat over a longer solve, and a phone with less memory.
+
+## Browser AR on an Android tablet, 2026-12-08
+
+The scanner at `/` on a Galaxy Tab S8 Ultra (Android 16, Chrome 158, ARCore 1.57), served over USB from the one-client build (#362),
+first without the fixes below and then with them. It started on WebXR and was granted `camera-access`. No real model took part: the test computer was too busy to answer
+within the server's 55 s, so the tags came from a stand-in that names every picture "test tag".
+
+- *Send camera frames?* did not show in the AR session, and the page behind it took no taps: this browser did not draw a
+  modal dialog over the DOM overlay. During a session the dialog is now drawn in the page. Checked on the tablet.
+- A teal sheet built up over the camera in the Place setup, which draws a floor grid. The likely cause is that the AR
+  canvas was not cleared between frames, and it is now. **Not checked on the tablet since:** the later runs skipped the
+  Place setup.
+- The camera picture came out upright with the tablet in landscape: six frames of 1730 x 1080, with the principal point
+  in the middle.
+- One slow sweep saved 1,587 surface points. An earlier walk round the room saved 1.
+- Tags appeared, and most sat at the 2 m default. The app uses its live hit test only if the tablet has held still since
+  the picture; otherwise it needs a saved surface point near the tag, and without one it uses 2 m. A later sighting does
+  not move such a tag. This code is the same as on `main`.
+
+Not checked: an Android phone, portrait, tags from a real model, Export, and the same walk on 8th Wall to compare.
 
 ## Results matrix
 

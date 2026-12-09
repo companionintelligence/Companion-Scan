@@ -8,7 +8,8 @@
  * render target of its own size and read back, with the frame's own target put back after.
  *
  * Row order: the picture is read as GL textures are drawn, bottom row first, and turned over. That is the order the spec's
- * "aligned with the view" implies and the one three.js assumes; it has not been checked on a phone (DEVICE_TESTING.md).
+ * "aligned with the view" implies and the one three.js assumes. It gave an upright picture on Android Chrome 158, on a
+ * tablet in landscape; no phone, and portrait, are unchecked (DEVICE_TESTING.md).
  */
 import * as THREE from 'three'
 
