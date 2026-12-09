@@ -101,11 +101,11 @@ holds each row this repository sets to its file.
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
 | Start screen, in the browser and the phone apps | Companion Scan | `#start-title` in `index.html`, under the line "Companion Intelligence" |
 | Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
-| Product video, title card | CI-Spatial | `app.name` and the `title` scene's `title` in `video/storyboard.json` |
+| Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |
 | This repository | Companion-Scan | GitHub, which still redirects links that use the repository's earlier name |
 
-What the editor's tab and the product video should say is the owners' decision
+What the editor's tab should say is the owners' decision
 (X-02 of the 2026-12-02 iOS review). The package names, the glTF `generator` tag, the geocoder's
 `User-Agent` and the public site's Cloudflare project still say `ci-spatial`, after the repository's
 earlier name, and the gimbal subsystem's backend still reads `CI_SPATIAL_URL`;
@@ -908,11 +908,13 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | Request on one world (`/worlds/<slug>…`) | What it needs |
 |---|---|
 | `GET` of the record, `/patches`, `/comments`, `/jobs` | Nothing, even with sign-in on. The record holds the world's name, location, scans, Things and comments. Its share tokens are blanked for a caller with no token. |
-| `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
+| `GET /frames/:scanId`, `GET /inventory`, `GET /export.glb` | A viewer token or higher |
 | `POST /comments` | A commenter token or higher |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
 | `POST /members` (an agent key) | An editor token or higher |
 | `POST /members/:memberId/revoke` | The owner token, also without strict mode |
+
+The photos those routes name are keyframes, served by `GET /sessions/:id/keyframes/:file` behind the session gate. Where the gate is on, that route also opens with a viewer token or higher of a world that lists a scan of that session, so a person a Place was shared with sees its photos without signing in. A token of another world opens none of them, and it opens no other session route, nor the measured depth map beside a photo.
 
 So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
 

@@ -204,33 +204,42 @@ export class SceneEditor {
    *  @param ndy  -1…1 vertical (top = +1)
    *  @param excluded  a subtree the pick ignores, the transform gizmo's helper
    */
-  pick(ndx: number, ndy: number, camera: THREE.Camera, excluded: THREE.Object3D | null = null): THREE.Object3D | null {
+  pick(ndx: number, ndy: number, camera: THREE.Camera, excluded: PickExclusions = null): THREE.Object3D | null {
+    const hit = this.hitAt(ndx, ndy, camera, excluded)
+    if (!hit) { this._clearSelection(); return null }
+    this._selectObject(hit.target)
+    return hit.target
+  }
+
+  /**
+   * The edit target under the pointer and how far along the ray it was hit, without selecting it: what pick() would
+   * select. A caller that has something else under the pointer too (a photo's frustum) compares the distances.
+   */
+  hitAt(ndx: number, ndy: number, camera: THREE.Camera, excluded: PickExclusions = null): { target: THREE.Object3D; distance: number } | null {
     if (!this._scene) return null
     this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
     const hits = this._raycaster.intersectObjects(this._scene.children, true)
       .filter(h => h.object instanceof THREE.Mesh || h.object instanceof THREE.Points)
+    const skipped = excluded === null ? [] : Array.isArray(excluded) ? excluded : [excluded]
 
     // Hits arrive nearest first. A point cloud or the gizmo in front must not hide the object
     // behind it, so an unlabelled point is passed through, and so is anything under `excluded`
-    // (the gizmo helper). The first hit that resolves to an edit target wins. Any other
+    // (the gizmo helper, the photos' frustums). The first hit that resolves to an edit target wins. Any other
     // unlabelled mesh is solid and still stops the pick, as it always has, so a wall never
     // selects an object behind it. The selection clears when nothing resolves. The raycaster
     // ignores `visible`, so a hidden object (or anything under a hidden node) is skipped here:
     // it is not drawn, so it neither resolves nor blocks what is behind it. The room's planes and meshes from the AR
     // runtime are drawn see-through around the objects, so they pass a pick through too: a click on a couch inside the
     // room reaches it through the wall plane in front of the camera.
-    let picked: THREE.Object3D | null = null
     for (const hit of hits) {
       if (!objectRenderable(hit.object)) continue
-      if (excluded && isWithin(hit.object, excluded)) continue
+      if (skipped.some((root) => isWithin(hit.object, root))) continue
       if (isSceneStructure(hit.object)) continue
-      picked = this._editTargetFor(hit.object)
-      if (picked) break
-      if (!(hit.object instanceof THREE.Points)) break
+      const target = this._editTargetFor(hit.object)
+      if (target) return { target, distance: hit.distance }
+      if (!(hit.object instanceof THREE.Points)) return null
     }
-    if (!picked) { this._clearSelection(); return null }
-    this._selectObject(picked)
-    return picked
+    return null
   }
 
   /**
@@ -718,6 +727,9 @@ export function objectRenderable(obj: THREE.Object3D): boolean {
   }
   return true
 }
+
+/** What a pick passes through: one node or several, each with everything under it. */
+export type PickExclusions = THREE.Object3D | readonly THREE.Object3D[] | null
 
 /** True when `obj` is `root` or sits beneath it. */
 function isWithin(obj: THREE.Object3D, root: THREE.Object3D): boolean {

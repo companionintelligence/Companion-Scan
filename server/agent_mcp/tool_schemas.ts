@@ -75,9 +75,13 @@ export const describePlaceOutput = {
 
 const placeObject = z.object({
   id: z.string().describe('The object\'s id, the same on every request.'),
-  label: z.string(),
+  label: z.string().describe('What it is called: a person\'s name for it when they gave one, else the label it is filed under.'),
+  labelSource: z.enum(['person', 'scan']).optional().describe('Whose `label` is.'),
+  kind: z.string().optional().describe('The label it is filed under, the same after a person renames it: counts and seats go by it.'),
   name: z.string().optional(),
-  category: z.string(),
+  category: z.string().describe('Its Companion Memory category when one is known, else the editor\'s room word, else "object".'),
+  categorySource: z.enum(['person', 'scan', 'suggested']).optional().describe('Whose `category` is: a person\'s, the scan\'s, or one its name suggests.'),
+  sceneCategory: z.string().optional().describe('The editor\'s room word for it (furniture, lighting, decor, plant…).'),
   sightings: z.number().int(),
   observations: z.array(z.string()).describe('Its sightings\' ids (thing observations), oldest first: the evidence its figures cite.'),
   scanIds: z.array(z.string()),

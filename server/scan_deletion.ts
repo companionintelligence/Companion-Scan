@@ -13,6 +13,7 @@
  *   - what the splat and person jobs wrote (the suffixes main.ts serves as splat artifacts) and a person scan's `.4d/` folder;
  *   - what panoptic-lift wrote: `.panoptic.detections.json` and `.panoptic-lift.manifest.json`;
  *   - the RoomPlan room the iOS app sent with it, `.roomplan.json` (server/room_plan.ts);
+ *   - its detections' photo crops, the `.crops/` folder the upload wrote (server/scan_crops.ts): cut from its camera frames;
  *   - its interactive assets' `.interactive/` folder: the GLBs and delivery reports, and the PhysAg3D case folders that hold
  *     a copy of the keyframe each was made from (server/physag3d/asset_files.ts); a case folder under PHYSAG3D_RUNS_DIR goes
  *     with the session whose frame it copied (`removeSessionCopies`);
@@ -43,6 +44,7 @@
  */
 import { INTERACTIVE_ASSET_DIR_SUFFIX } from './physag3d/asset_files.ts'
 import { within } from './run_with_deadline.ts'
+import { CROPS_DIR_SUFFIX } from './scan_crops.ts'
 import { safeSlug, scanIdFor } from './scan_id.ts'
 import {
   holdDeletion,
@@ -211,6 +213,7 @@ export async function removeScanFiles(opts: {
   const derivedFolders = [
     `${scansDir}/${base}.4d`,
     `${scansDir}/${base}${INTERACTIVE_ASSET_DIR_SUFFIX}`,
+    `${scansDir}/${base}${CROPS_DIR_SUFFIX}`,
     ...(opts.senseNovaJobIds ?? []).map((jobId) => `${scansDir}/${SENSENOVA_DIR}/${safeSlug(jobId)}`),
   ]
   for (const path of derivedFolders) count(await removeEntry(path, true), () => (result.derived += 1))
@@ -463,7 +466,8 @@ export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now
       let outcome: Outcome | null = null
       if (
         entry.isDirectory &&
-        (entry.name.endsWith('.4d') || entry.name.endsWith(INTERACTIVE_ASSET_DIR_SUFFIX) || entry.name === SENSENOVA_DIR)
+        (entry.name.endsWith('.4d') || entry.name.endsWith(INTERACTIVE_ASSET_DIR_SUFFIX) || entry.name.endsWith(CROPS_DIR_SUFFIX) ||
+          entry.name === SENSENOVA_DIR)
       ) {
         outcome = await removeEntry(`${deps.scansDir}/${entry.name}`, true)
       } else if (entry.isFile && entry.name.endsWith(`.glb${PART_SUFFIX}`)) {

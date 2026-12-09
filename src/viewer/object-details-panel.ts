@@ -90,7 +90,7 @@ function inputMarkup(input: DetailsInputId): string {
     case 'condition':
       return `<select ${common.replace('ci-input', 'ci-select')}><option value="">Not known</option>${OBJECT_CONDITIONS.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(CONDITION_LABELS[c] ?? c)}</option>`).join('')}</select>`
     case 'category':
-      return `<input ${common} type="text" maxlength="80" list="details-category-options" placeholder="furniture, electronics…" />`
+      return `<input ${common} type="text" maxlength="80" list="details-category-options" placeholder="Furniture, Electronics…" />`
     case 'colors':
       return `<input ${common} type="text" placeholder="grey, black" />`
     case 'materials':

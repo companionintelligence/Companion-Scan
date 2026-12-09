@@ -53,7 +53,7 @@ env:
 jobs:
   build:
     name: Build and smoke-test
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     outputs:
       tags: ${{ steps.meta.outputs.tags }}
     steps:
@@ -142,7 +142,7 @@ jobs:
     name: Publish to GHCR
     needs: build
     if: inputs.publish
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write

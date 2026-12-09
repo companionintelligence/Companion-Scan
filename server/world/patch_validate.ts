@@ -96,7 +96,7 @@ export function patchProblem(
 export const MAX_DESCRIPTION_CHARS = 500
 
 /** Where a person may say a hand-made object was placed from (EditPatchCreate.placedFrom). */
-const PLACED_FROM: ReadonlySet<string> = new Set(['editor-3d', 'editor-map', 'scanner'])
+const PLACED_FROM: ReadonlySet<string> = new Set(['editor-3d', 'editor-map', 'scanner', 'editor-photo'])
 
 /** The id part of a hand-made object's targetId (`<scanId>:user-<id>`): letters, digits, `_` and `-`, at most 64. */
 const USER_OBJECT_ID = /^[A-Za-z0-9_-]{1,64}$/

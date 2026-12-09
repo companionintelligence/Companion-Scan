@@ -1,0 +1,449 @@
+/**
+ * The editor's Photos tab and photo viewer (wave 25, tickets 0003 and 0004): a scan's keyframe photos are listed with
+ * the things each one shows, a thing is marked where it lands on the photo, and a tag edited on the photo is one
+ * EditPatch that every view of the tag then shows: the photo, the 3D label and the Items list, and again after a reload.
+ *
+ * The backend is mocked with page.route, as tests/mock-spatial-editor.spec.ts does, so this runs against the Vite dev
+ * server alone and writes nothing anywhere. The Place has one scan: a GLB with one labelled node, "chair", 1.5 m in
+ * front of the scan's one keyframe, whose camera stands at (0, 0.5, 0) looking down -Z. Every patch the editor posts
+ * is recorded, and the mock answers with the updated world, as the server does.
+ *
+ * Run: node scripts/test-box.mjs tests/mock-photo-tags.spec.ts --workers=1 --retries=0
+ */
+import { test, expect, type Page, type Route } from '@playwright/test'
+
+const WORLD_SLUG = 'default'
+const WORLD_ID = 'world-default'
+const SCAN_ID = 'photo-scan'
+const SESSION_ID = 'sess-photo'
+const GLB_PATH = '/scans/photo-scan.glb'
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
+const STAMP = '2026-12-08T10:00:00.000Z'
+const CHAIR_ID = 'chair_001'
+/** The id the editor writes the chair's edits against: its LOD's, the same id a 3D-view edit names. */
+const TARGET_ID = `${SCAN_ID}:chair:lod`
+
+/** A 2 × 2 grey PNG: the browser sniffs the type, so it stands in for the keyframe JPEG. */
+const PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNcuXIlAwMDEwMDAwMDAwATRQIRDRJWYQAAAABJRU5ErkJggg==', 'base64')
+
+/** One frame: a 480 × 640 portrait photo, camera at (0, 0.5, 0), unturned, so -Z is straight ahead. */
+const FRAME = {
+  frameId: `${SESSION_ID}-00000`,
+  scanId: SCAN_ID,
+  rgbUrl: `/sessions/${SESSION_ID}/keyframes/kf-00000.jpg`,
+  timestamp: 1000,
+  pose: { position: { x: 0, y: 0.5, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+  posed: true,
+  epoch: 0,
+  intrinsics: { width: 480, height: 640, fovYDeg: 60, fx: 554, fy: 554, cx: 240, cy: 320 },
+  frustum: { nearM: 0.05, farM: 8, fovYDeg: 60, aspect: 0.75 },
+}
+
+const LAYER_INDEX = [
+  { id: 'layer-mesh', type: 'mesh', label: 'Meshes', visibleByDefault: true, encodedInGlb: true, source: 'glb', count: null },
+  { id: 'layer-cameraPath', type: 'cameraPath', label: 'Camera path', visibleByDefault: true, encodedInGlb: false, source: 'derived', count: 1 },
+  { id: 'layer-cameraFrustums', type: 'cameraFrustums', label: 'Camera frustums', visibleByDefault: true, encodedInGlb: false, source: 'derived', count: 1 },
+  { id: 'layer-rgbFrames', type: 'rgbFrames', label: 'RGB frames', visibleByDefault: false, encodedInGlb: false, source: 'derived', count: 1 },
+]
+
+interface MockState {
+  patches: Array<Record<string, unknown>>
+  posted: Array<Record<string, unknown>>
+}
+
+/**
+ * Two unlabelled walls of scanned mesh facing the camera, for tagging from the photo: one 3 m ahead on the right
+ * (x 0.3 to 2), one 7 m ahead on the left (x -3 to -0.3), each from y -1 to 3. Two triangles each, wound to face +Z.
+ */
+const BACKDROP = [
+  { name: 'backdrop-near', z: -3, x0: 0.3, x1: 2 },
+  { name: 'backdrop-far', z: -7, x0: -3, x1: -0.3 },
+]
+
+/**
+ * A binary glTF with one triangle in a node "chair" at (0, 0.5, -1.5), labelled as a detection is, with `extras` added;
+ * with `backdrop`, the BACKDROP walls as well.
+ */
+function chairGlb(extras: Record<string, unknown> = {}, backdrop = false): Buffer {
+  const meshes: Array<{ name: string; vertices: number[]; translation: number[]; extras?: Record<string, unknown> }> = [
+    { name: 'chair', vertices: [-0.2, -0.2, 0, 0.2, -0.2, 0, 0, 0.2, 0], translation: [0, 0.5, -1.5], extras: { label: 'chair', objectId: CHAIR_ID, confidence: 0.9, ...extras } },
+    ...(backdrop ? BACKDROP.map(({ name, z, x0, x1 }) => ({
+      name,
+      vertices: [x0, -1, 0, x1, -1, 0, x1, 3, 0, x0, -1, 0, x1, 3, 0, x0, 3, 0],
+      translation: [0, 0, z],
+    })) : []),
+  ]
+  const chunks = meshes.map((mesh) => Buffer.from(new Float32Array(mesh.vertices).buffer))
+  const positions = Buffer.concat(chunks)
+  let offset = 0
+  const views = chunks.map((chunk) => {
+    const view = { buffer: 0, byteOffset: offset, byteLength: chunk.length }
+    offset += chunk.length
+    return view
+  })
+  const bounds = (vertices: number[], axis: number) => vertices.filter((_, i) => i % 3 === axis)
+  let json = Buffer.from(JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: meshes.map((_, i) => i) }],
+    nodes: meshes.map((mesh, i) => ({ name: mesh.name, mesh: i, translation: mesh.translation, ...(mesh.extras ? { extras: mesh.extras } : {}) })),
+    meshes: meshes.map((_, i) => ({ primitives: [{ attributes: { POSITION: i } }] })),
+    accessors: meshes.map((mesh, i) => ({
+      bufferView: i,
+      componentType: 5126,
+      count: mesh.vertices.length / 3,
+      type: 'VEC3',
+      min: [0, 1, 2].map((axis) => Math.min(...bounds(mesh.vertices, axis))),
+      max: [0, 1, 2].map((axis) => Math.max(...bounds(mesh.vertices, axis))),
+    })),
+    bufferViews: views,
+    buffers: [{ byteLength: positions.length }],
+  }))
+  json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)])
+  const header = Buffer.alloc(12)
+  header.write('glTF', 0)
+  header.writeUInt32LE(2, 4)
+  header.writeUInt32LE(12 + 8 + json.length + 8 + positions.length, 8)
+  const jsonHeader = Buffer.alloc(8)
+  jsonHeader.writeUInt32LE(json.length, 0)
+  jsonHeader.write('JSON', 4)
+  const binHeader = Buffer.alloc(8)
+  binHeader.writeUInt32LE(positions.length, 0)
+  binHeader.write('BIN\0', 4)
+  return Buffer.concat([header, jsonHeader, json, binHeader, positions])
+}
+
+function worldFixture(state: MockState): Record<string, unknown> {
+  return {
+    worldId: WORLD_ID,
+    name: 'Photo Place',
+    shareSlug: WORLD_SLUG,
+    projectId: null,
+    originGeoPose: GEO,
+    localFrame: { type: 'ENU_Y_UP', origin: GEO, units: 'meters', axes: { x: 'east', y: 'up', z: 'north' } },
+    scans: [{
+      scanId: SCAN_ID,
+      projectId: null,
+      sessionId: SESSION_ID,
+      filename: 'photo-scan.glb',
+      name: 'Desk scan',
+      glbUrl: GLB_PATH,
+      geoPose: GEO,
+      localToWorld: IDENTITY,
+      accuracyM: null,
+      geoDistanceM: null,
+      capturedAt: STAMP,
+      pointCount: null,
+      detectionCount: 1,
+      layerIndex: LAYER_INDEX,
+      frameSetUrl: `/worlds/${WORLD_SLUG}/frames/${SCAN_ID}`,
+      status: 'ready',
+    }],
+    things: [],
+    thingObservations: [],
+    members: [],
+    comments: [],
+    jobs: [],
+    editPatches: state.patches,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  }
+}
+
+/** A frame like FRAME, `index` in the session, with its camera at `at`, unturned (looking down -Z). */
+function frameAt(index: number, at: { x: number; y: number; z: number }): typeof FRAME {
+  const kf = `kf-${String(index).padStart(5, '0')}.jpg`
+  return { ...FRAME, frameId: `${SESSION_ID}-${String(index).padStart(5, '0')}`, rgbUrl: `/sessions/${SESSION_ID}/keyframes/${kf}`, timestamp: 1000 + index, pose: { ...FRAME.pose, position: at } }
+}
+
+/** The mocked Place. `state` carries over between page loads, as the server's world file does. */
+async function mockPlace(
+  page: Page,
+  state: MockState,
+  frames: Array<typeof FRAME> = [FRAME],
+  chairExtras: Record<string, unknown> = {},
+  backdrop = false,
+): Promise<void> {
+  const glb = chairGlb(chairExtras, backdrop)
+  const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  await page.route(/\/projects(\?.*)?$/, (route) => json(route, []))
+  await page.route(/\/project-locations(\?.*)?$/, (route) => json(route, []))
+  // Playwright matches the most recently registered route first, so the catch-alls go first.
+  await page.route(/\/scans\//, (route) => route.fulfill({ status: 404, body: 'not in this mock' }))
+  await page.route(/\/scans\/photo-scan\.glb(\?.*)?$/, (route) => route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: glb }))
+  await page.route(/\/sessions\/sess-photo\/keyframes\/kf-\d{5}\.jpg(\?.*)?$/, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PHOTO }))
+  await page.route(/\/worlds\/default\/frames\/photo-scan(\?.*)?$/, (route) => json(route, { scanId: SCAN_ID, sessionId: SESSION_ID, count: frames.length, frames }))
+  await page.route(/\/worlds\/default\/share(\?.*)?$/, (route) => json(route, { worldId: WORLD_ID, shareSlug: WORLD_SLUG, links: {} }))
+  await page.route(/\/worlds\/default\/jobs(\?.*)?$/, (route) => json(route, []))
+  await page.route(/\/worlds\/default\/comments(\?.*)?$/, (route) => json(route, []))
+  await page.route(/\/worlds\/default\/patches(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'POST') return json(route, state.patches)
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    state.posted.push(body)
+    const patch = { ...body, patchId: `patch-${state.patches.length + 1}`, worldId: WORLD_ID, createdAt: new Date().toISOString() }
+    state.patches.push(patch)
+    return json(route, { ok: true, patch, world: worldFixture(state) })
+  })
+  await page.route(/\/worlds\/default(\?.*)?$/, (route) => json(route, worldFixture(state)))
+}
+
+/** Load the editor, open the Photos tab, and open the scan's one photo. */
+async function openPhoto(page: Page): Promise<void> {
+  await page.goto('/viewer.html?world=default&mock=editor')
+  await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
+  await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+  await page.click('#tab-btn-photos')
+  const card = page.locator('.photo-card')
+  await expect(card).toHaveCount(1, { timeout: 30_000 })
+  await card.click()
+  await expect(page.locator('#photo-viewer')).toBeVisible()
+}
+
+test.describe('photo tags', () => {
+  // The service worker would answer the page's POSTs itself, out of reach of page.route.
+  test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  test.describe.configure({ mode: 'serial' })
+  test.setTimeout(120_000)
+
+  test('the Photos tab lists the photo with the thing it shows, marked where it lands', async ({ page }) => {
+    await mockPlace(page, { patches: [], posted: [] })
+    await openPhoto(page)
+    await expect(page.locator('.photo-card')).toContainText('chair')
+    await expect(page.locator('#photos-summary')).toHaveText('1 of 1 photo')
+    // Straight ahead of the camera: the principal point, (240, 320) of 480 × 640, so the middle of the photo.
+    const marker = page.locator('.pv-marker', { hasText: 'chair' })
+    await expect(marker).toBeVisible()
+    await expect(marker).toHaveAttribute('style', /left: 50%; top: 50%/)
+    await expect(page.locator('.pv-meta')).toContainText('480×640')
+    // No category yet: the one its name implies is offered, marked as a suggestion.
+    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture?')
+  })
+
+  test('a category set on the photo is one patch, and the photo shows it after a reload', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    await mockPlace(page, state)
+    await openPhoto(page)
+    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    const suggested = page.locator('.pv-chips .tag-chip.suggested')
+    await expect(suggested).toHaveText('Furniture')
+    await suggested.click()
+    await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
+    expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, scope: 'object', scanId: SCAN_ID, facts: { category: 'Furniture' } })
+    expect(state.posted[0]).not.toHaveProperty('label')
+    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture')
+    await expect(page.locator('.pv-status')).toHaveText('Category saved')
+
+    // A new page reads the tag back from the patch log alone.
+    await page.reload()
+    await openPhoto(page)
+    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture', { timeout: 30_000 })
+  })
+
+  test('a quick tag on the photo renames the thing in the 3D view and the Items list too', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    await mockPlace(page, state)
+    await openPhoto(page)
+    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await page.locator('.pv-chips .tag-chip', { hasText: /^table$/ }).click()
+    await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
+    expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, label: 'table' })
+    // The photo, the 3D label and the Items list all read the same patch.
+    await expect(page.locator('.pv-marker', { hasText: 'table' })).toBeVisible()
+    await expect(page.locator('.label3d', { hasText: 'table' }).first()).toBeAttached()
+    await page.click('#tab-btn-scans')
+    await expect(page.locator('#items-list')).toContainText('table')
+  })
+
+  test('Photos of this narrows the Photos tab to the photos that show the thing', async ({ page }) => {
+    await mockPlace(page, { patches: [], posted: [] })
+    await openPhoto(page)
+    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await page.getByRole('button', { name: 'Photos of this' }).click()
+    await expect(page.locator('.photo-focus-chip')).toHaveText('Photos of “chair” ×')
+    await expect(page.locator('.photo-card')).toHaveCount(1)
+    await page.locator('.photo-focus-chip').click()
+    await expect(page.locator('#photos-summary')).toHaveText('1 of 1 photo')
+  })
+
+  /**
+   * A frustum's far plane and an object under the same pixel: the nearer takes the click. The camera stands at
+   * (0, 0.5, -0.5) looking down -Z. A metre away the chair is drawn as its mid-distance stand-in (createMediumPolyAsset),
+   * whose seat is a 0.5 m box 0.4 m above the chair's node, so the click aims at the seat's centre (0, 0.9, -1.5). The
+   * ray through it meets the seat first and then, at z = -1.95, the far plane of a photo taken from (0, 1.08, -1.7). A
+   * third photo looks the same way from 0.6 m to the side, with nothing in front of its far plane. Pixels come from the
+   * editor's own camera (`viewPixelOf`), not from screen guesses.
+   */
+  test('a click on an object with a photo\'s far plane behind it selects the object; a far plane alone opens its photo', async ({ page }) => {
+    type Hooks = { __editorTest: {
+      lookFrom: (scanId: string, from: [number, number, number], to: [number, number, number]) => boolean
+      viewPixelOf: (scanId: string, x: number, y: number, z: number) => { x: number; y: number } | null
+    } }
+    const behind = frameAt(1, { x: 0, y: 1.08, z: -1.7 })
+    const aside = frameAt(2, { x: 0.6, y: 0.5, z: -1.7 })
+    await mockPlace(page, { patches: [], posted: [] }, [FRAME, behind, aside])
+    await page.goto('/viewer.html?world=default&mock=editor')
+    await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
+    await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+    // The photos (and so their frustums) are in: the Photos tab lists all three.
+    await page.click('#tab-btn-photos')
+    await expect(page.locator('.photo-card')).toHaveCount(3, { timeout: 30_000 })
+    await page.click('#tab-btn-scans')
+
+    const pixel = (x: number, y: number, z: number) =>
+      page.evaluate(([scanId, px, py, pz]) => (window as unknown as Hooks).__editorTest.viewPixelOf(scanId as string, px as number, py as number, pz as number), [SCAN_ID, x, y, z] as const)
+    expect(await page.evaluate(([scanId]) => (window as unknown as Hooks).__editorTest.lookFrom(scanId!, [0, 0.5, -0.5], [0, 0.5, -3]), [SCAN_ID])).toBe(true)
+
+    // The seat's centre: the far plane of the photo behind the chair is on the same line, further away.
+    const chair = await pixel(0, 0.9, -1.5)
+    expect(chair).not.toBeNull()
+    await page.mouse.click(chair!.x, chair!.y)
+    await expect(page.locator('#edit-obj-name')).toHaveText('chair')
+    await expect(page.locator('#photo-viewer')).toBeHidden()
+
+    // The far plane's centre of the photo to the side: nothing in front of it, so its photo opens.
+    const farPlane = await pixel(0.6, 0.5, -1.95)
+    expect(farPlane).not.toBeNull()
+    await page.mouse.click(farPlane!.x, farPlane!.y)
+    await expect(page.locator('#photo-viewer')).toBeVisible()
+    await expect(page.locator('.pv-title')).toContainText('Photo #2')
+  })
+
+  test('an edit made with the Photos tab closed leaves its list alone, and opening the tab shows the edit', async ({ page }) => {
+    await mockPlace(page, { patches: [], posted: [] })
+    await openPhoto(page)
+    await page.locator('#photo-viewer').getByRole('button', { name: /close/i }).click()
+    await expect(page.locator('#photo-viewer')).toBeHidden()
+    // Mark the drawn card, so a redraw (a new card) shows.
+    await page.locator('.photo-card').evaluate((card) => { (card as HTMLElement).dataset['probe'] = 'kept' })
+    await page.click('#tab-btn-scans')
+
+    const selected = await page.evaluate((scanId) => (window as unknown as {
+      __editorTest: { selectFirstLod: (scanId: string) => { name: string } | null }
+    }).__editorTest.selectFirstLod(scanId), SCAN_ID)
+    expect(selected).not.toBeNull()
+    await page.fill('#edit-obj-rename', 'Office chair')
+    await page.click('#edit-rename-btn')
+    await expect(page.locator('#edit-obj-name')).toHaveText('Office chair')
+    // The closed tab's list was not drawn again.
+    await expect(page.locator('.photo-card')).toHaveAttribute('data-probe', 'kept')
+
+    await page.click('#tab-btn-photos')
+    await expect(page.locator('.photo-card')).not.toHaveAttribute('data-probe', 'kept')
+    await expect(page.locator('.photo-card')).toContainText('Office chair')
+  })
+
+  test('the photo says whose category it is, and only a person\'s can be taken back out', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    // The scan itself filed the chair as Furniture (a fact with no source is the vision model's).
+    await mockPlace(page, state, [FRAME], { facts: { category: 'Furniture' } })
+    await openPhoto(page)
+    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    const source = page.locator('.pv-category-source')
+    const categories = page.getByLabel('Companion Memory category', { exact: true })
+    const takeBack = page.locator('.tag-chip', { hasText: 'Scan’s category' })
+    await expect(source).toHaveText('From the scan')
+    await expect(categories.locator('.tag-chip.active')).toHaveText('Furniture')
+    await expect(takeBack).toHaveCount(0)
+
+    await categories.locator('.tag-chip', { hasText: /^Office$/ }).click()
+    await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
+    await expect(source).toHaveText('Set by a person')
+    await expect(categories.locator('.tag-chip.active')).toHaveText('Office')
+
+    await takeBack.click()
+    await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(2)
+    expect(state.posted[1]).toMatchObject({ targetId: TARGET_ID, facts: { category: null } })
+    await expect(source).toHaveText('From the scan')
+    await expect(categories.locator('.tag-chip.active')).toHaveText('Furniture')
+    await expect(takeBack).toHaveCount(0)
+  })
+
+  test('a click on the photo where nothing is tagged adds a tag where its ray meets the scan\'s mesh', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    await mockPlace(page, state, [FRAME], {}, true)
+    await openPhoto(page)
+    // Pixel (420, 100) of 480 × 640: right of and above the chair, so its ray (camera at (0, 0.5, 0), fx = fy = 554)
+    // runs clear of the chair and meets the near wall, 3 m ahead, at x = 3·180/554, y = 0.5 + 3·220/554.
+    const photo = page.locator('.pv-stage img')
+    const box = (await photo.boundingBox())!
+    await photo.click({ position: { x: (420 / 480) * box.width, y: (100 / 640) * box.height } })
+    const along = Math.hypot(180 / 554, 220 / 554, 1)
+    // The spot is marked, with its distance, while its name is asked.
+    await expect(page.locator('#add-object-prompt')).toBeVisible()
+    await expect(page.locator('#add-object-title')).toContainText(`${(3 * along).toFixed(2)} m from the camera of photo #0 in Desk scan`)
+    await expect(page.locator('.pv-pending')).toHaveText(`New tag · ${(3 * along).toFixed(2)} m`)
+    expect(state.posted).toHaveLength(0)
+
+    await page.fill('#add-object-label', 'lamp')
+    await page.press('#add-object-label', 'Enter')
+    await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
+    const posted = state.posted[0] as { targetId: string; scope: string; scanId: string; label: string; create: unknown; transform: { position: { x: number; y: number; z: number } } }
+    expect(posted).toMatchObject({ scope: 'object', scanId: SCAN_ID, label: 'lamp', create: { kind: 'object', origin: 'user', placedFrom: 'editor-photo' } })
+    expect(posted.targetId).toMatch(new RegExp(`^${SCAN_ID}:user-[A-Za-z0-9_-]+$`))
+    expect(posted.transform.position.x).toBeCloseTo((3 * 180) / 554, 1)
+    expect(posted.transform.position.y).toBeCloseTo(0.5 + (3 * 220) / 554, 1)
+    expect(posted.transform.position.z).toBeCloseTo(-3, 3)
+
+    // The new tag is marked on the photo where it was clicked, and its editor is open.
+    await expect(page.locator('.pv-pending')).toHaveCount(0)
+    await expect(page.locator('.pv-note')).toHaveText('Added lamp.')
+    const lamp = page.locator('.pv-marker', { hasText: 'lamp' })
+    await expect(lamp).toHaveClass(/active/)
+    const at = (await lamp.getAttribute('style')) ?? ''
+    expect(Number(/left: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(87.5, 0)
+    expect(Number(/top: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(15.6, 0)
+    await expect(page.locator('.pv-editor')).toBeVisible()
+  })
+
+  test('a click on the photo whose ray meets no mesh within 6 m adds nothing, and says why', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    await mockPlace(page, state, [FRAME], {}, true)
+    await openPhoto(page)
+    // Pixel (60, 100): left of the chair, past the near wall's edge, onto the far wall 7 m ahead (about 7.9 m along).
+    const photo = page.locator('.pv-stage img')
+    const box = (await photo.boundingBox())!
+    await photo.click({ position: { x: (60 / 480) * box.width, y: (100 / 640) * box.height } })
+    await expect(page.locator('.pv-note')).toContainText('within 6 m of the camera')
+    await expect(page.locator('#add-object-prompt')).toBeHidden()
+    await expect(page.locator('.pv-pending')).toHaveCount(0)
+    // Nothing is posted: a tag is never put at a guessed distance.
+    await page.waitForTimeout(500)
+    expect(state.posted).toHaveLength(0)
+  })
+
+  test('Fill with AI describes the scanner\'s crop: the file beside the scan, or the data URL an older scan carries', async ({ page }) => {
+    // Bytes that start like a JPEG and say where they came from: the editor sends the picture as it got it.
+    const jpegSaying = (words: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(words)])
+    const asked: string[] = []
+    const crops: string[] = []
+    const describeWith = async (chairExtras: Record<string, unknown>) => {
+      await mockPlace(page, { patches: [], posted: [] }, [FRAME], chairExtras)
+      // After mockPlace, whose catch-all answers 404 for anything else under /scans/.
+      await page.route(/\/scans\/photo-scan\.crops\/chair_001\.jpg(\?.*)?$/, (route) => {
+        crops.push(new URL(route.request().url()).pathname)
+        return route.fulfill({ status: 200, contentType: 'image/jpeg', body: jpegSaying('CROP-FROM-FILE') })
+      })
+      await page.route(/\/infer(\?.*)?$/, (route) => {
+        asked.push(route.request().postDataBuffer()?.toString('latin1') ?? '')
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ label: 'chair', bbox: [0, 0, 1, 1], confidence: 0.8, description: 'a wooden chair' }]) })
+      })
+      await openPhoto(page)
+      await page.locator('.pv-marker', { hasText: 'chair' }).click()
+      await page.locator('.pv-editor').getByRole('button', { name: 'Select in 3D' }).click()
+      await page.click('#tab-btn-edit')
+      await page.click('#details-fill-ai')
+      await expect(page.locator('#details-status')).toContainText('from the vision model')
+    }
+
+    await describeWith({ thumbnailUrl: 'photo-scan.crops/chair_001.jpg' })
+    expect(crops).toEqual(['/scans/photo-scan.crops/chair_001.jpg'])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatch(/name="image"; filename="object.jpg"\r\nContent-Type: image\/jpeg\r\n\r\n\xff\xd8\xffCROP-FROM-FILE\r\n/)
+
+    await describeWith({ thumbnailDataUrl: `data:image/jpeg;base64,${jpegSaying('CROP-FROM-DATA-URL').toString('base64')}` })
+    expect(crops).toHaveLength(1)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toMatch(/\r\n\r\n\xff\xd8\xffCROP-FROM-DATA-URL\r\n/)
+  })
+})

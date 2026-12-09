@@ -50,6 +50,7 @@ import { apiUrl } from '../shared/api-base.ts'
 // One colour per label, shared with the scanner's lists and the mock CV palette (F-44).
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
+import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
 import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
 import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
 import { floorYOfScene, sceneGraphForSidecar, sceneMeshesGroup, scenePlanesGroup } from './scene-gltf.ts'
@@ -282,6 +283,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   // export look like two exports.
   const capturedAt = new Date().toISOString()
 
+  // The file's name, here and not at the end: each crop's reference in the GLB is written under it (cropReference).
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const filename = `${filenamePrefix}-${ts}.glb`
+
   /**
    * Stamped onto every node the exporter writes. `scanId` is deliberately
    * absent — the client cannot know it; the server adds it during the optimize
@@ -418,6 +423,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   // ── 4. Detected objects as labelled, metadata-rich boxes ─────────────────────
   // Each box's objectId, in the order of `boxes`: the sidecar names every entry by the node it describes.
   const objectIds: string[] = []
+  // Each box's photo crop, by objectId: a file of the upload, never a data URL in the GLB (wave 25, ticket 0008).
+  const crops = new Map<string, Uint8Array>()
   if (boxes.length > 0) {
     const detectionsGroup = new THREE.Group()
     detectionsGroup.name = 'detections'
@@ -473,6 +480,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       const objectId = `${safeName}_${String(objIndex).padStart(3, '0')}`
       mesh.name = objectId
       objectIds.push(objectId)
+      const crop = det.thumbnailDataUrl ? jpegOfDataUrl(det.thumbnailDataUrl) : null
+      if (crop) crops.set(objectId, crop)
 
       mesh.add(new THREE.Mesh(boxGeo.clone(),
         new THREE.MeshBasicMaterial({ color: labelDisplayHex(det.label), wireframe: true, transparent: true, opacity: 0.8 })))
@@ -487,7 +496,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
         floorName,
         confidence:         det.confidence,
         description:        det.description,
-        thumbnailDataUrl:   det.thumbnailDataUrl ?? null,
+        // The crop is a file beside the scan, sent with the upload (uploadToServer): a path relative to this GLB, which
+        // the server rewrites to the name it stores the scan under (server/scan_crops.ts). Readers still take the
+        // `thumbnailDataUrl` every GLB before this one carries.
+        thumbnailUrl:       crop ? cropReference(filename, objectId) : null,
         captureTimestamp:   det.captureTimestamp,
         worldPos:           det.worldPos,
         worldRot:           det.worldRot,
@@ -561,8 +573,6 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     )
   })
 
-  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const filename = `${filenamePrefix}-${ts}.glb`
   const savedLocally = download ? triggerDownload(buffer, filename) : false
   console.log(
     `[export] GLB: ${(buffer.byteLength / 1024).toFixed(0)} KB,`,
@@ -572,11 +582,24 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   let uploadedFilename: string | undefined
   let uploadOutcome: UploadOutcome = 'skipped'
   if (upload) {
-    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, sidecarScene, autoSaved, capturedAt, serverSessionId)
+    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId)
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
   }
   return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally }
+}
+
+/** The bytes of a JPEG data URL (`data:image/jpeg;base64,…`), or null for any other kind of picture or a broken one. */
+export function jpegOfDataUrl(dataUrl: string): Uint8Array | null {
+  const match = /^data:image\/jpe?g;base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl)
+  if (!match) return null
+  try {
+    const binary = atob(match[1]!.replace(/\s/g, ''))
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? bytes : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -595,6 +618,8 @@ async function uploadToServer(
   boxes: StoredDetection[],
   /** Each box's GLB node name and objectId, in the order of `boxes`. */
   objectIds: string[],
+  /** Each box's photo crop (a JPEG), by objectId: each is its own part, `crop:<objectId>`, of the same body. */
+  crops: ReadonlyMap<string, Uint8Array>,
   /** The scene the GLB's planes and meshes were built from, as the sidecar carries it, or null for none. */
   sceneGraph: SceneGraphSummary | null,
   autoSaved: boolean,
@@ -687,6 +712,10 @@ async function uploadToServer(
     form.append('file', new Blob([buffer], { type: 'model/gltf-binary' }), filename)
     form.append('metadata', metadata)
     if (data.roomPlan) form.append(ROOM_PLAN_PART, JSON.stringify(data.roomPlan))
+    // In the one body, so the offline queue (public/sw.js), which stores the body whole, keeps the crops with the scan.
+    for (const [objectId, crop] of crops) {
+      form.append(`${CROP_FIELD_PREFIX}${objectId}`, new Blob([crop as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }), `${objectId}.jpg`)
+    }
     const resp = await fetch(apiUrl('/upload-scan'), { method: 'POST', body: form })
     // Queued offline is a 2xx, so the success branch below used to run and
     // destructure a `filename` the queued response does not carry — yielding

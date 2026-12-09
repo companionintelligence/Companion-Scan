@@ -27,6 +27,8 @@ const COUNT = Number(process.env.COUNT ?? Infinity)
  * world (scripts/video-stage.mjs does) name them instead.
  */
 const HOMES = (process.env.HOMES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+/** The Place the uploads go into. Without it they go to the default world. */
+const PROJECT_ID = process.env.PROJECT_ID
 
 if (!existsSync(join(homesDir, 'index.json'))) {
   console.error('[seed] test-data missing — run: npm run gen:test-data')
@@ -57,7 +59,9 @@ for (const entry of selected) {
   const form = new FormData()
   const glb = readFileSync(join(homesDir, entry.file))
   form.append('file', new Blob([glb], { type: 'model/gltf-binary' }), entry.file)
-  form.append('metadata', readFileSync(join(homesDir, entry.meta), 'utf8'))
+  const metadata = readFileSync(join(homesDir, entry.meta), 'utf8')
+  // The server files a scan under the Place its metadata names.
+  form.append('metadata', PROJECT_ID ? JSON.stringify({ ...JSON.parse(metadata), projectId: PROJECT_ID }) : metadata)
   const resp = await fetch(`${SERVER}/upload-scan`, { method: 'POST', body: form })
   if (resp.ok) {
     const body = await resp.json()

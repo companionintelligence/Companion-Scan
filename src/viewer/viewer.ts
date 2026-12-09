@@ -22,6 +22,7 @@ import {
   editTargetPatches,
   isEmptyObjectFields,
   isUserObject,
+  nodeFacts,
   objectFieldsBody,
   objectHidden,
   objectNodesOf,
@@ -35,7 +36,7 @@ import { describeObject } from './object-details'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
 import { readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
-import { AddObjectTool, rayOnScanFloor } from './add-object-tool'
+import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
 import { LABEL_CHOICES } from './xr-world-model'
@@ -74,6 +75,7 @@ import {
 import { showPointCloudLasLinks } from './point-cloud-las-links'
 import {
   buildThingObservationIndex,
+  patchesForScan as sharedPatchesForScan,
   resolveThingTagsForScan,
   userObjectsForScan,
   userObjectTargetId,
@@ -160,6 +162,10 @@ import { findSolvedSplat, readSolvedSplat, solvedSplatCamera, solvedSplatIdFrom,
 import { createMacSplatPanel } from './mac-splat-panel.ts'
 import { isMacDesktopShell, tauriCore } from './mac-splat-solve.ts'
 import { createPhoneServerPanel } from './phone-server.ts'
+import { buildFrameLayers, frameViewpoint, type FrameLayers } from './frame-photos.ts'
+import { createPhotoInventory, type PhotoObject } from './photo-inventory.ts'
+import { framePinhole, frameRay } from '../shared/frame-projection.ts'
+import { cropPathOf } from '../shared/scan-crops.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -372,6 +378,8 @@ let detectionBoundsObjects: THREE.Object3D[] = []
  * frustums; the Layers rows say "no frames" instead of a made-up trail (F-21).
  */
 const scanFrames = new Map<string, 'none' | 'failed' | number>()
+/** Each scan's frustums and photos (./frame-photos.ts), for a click on a photo and the open photo's highlight. */
+const scanFrameLayers = new Map<string, FrameLayers>()
 let world: WorldProject | null = null
 // Bumped by every Place switch. A world load or refresh that resolves after a newer one
 // started checks this and returns, so it cannot write into the Place now on screen.
@@ -599,7 +607,20 @@ function initRenderer(): void {
     }
     // Measure mode swallows clicks before selection
     if (measure.handleClick(ndx, ndy, camera)) return
-    const obj = editor.pick(ndx, ndy, camera, transformControls?.getHelper() ?? null)
+    // A click on a photo's frustum opens the photo (./photo-inventory.ts), unless an object is nearer along the ray:
+    // the frustums are on by default and every photo has one, so a far plane behind an object must not take its click.
+    // The frustums themselves never stop a pick.
+    const gizmo = transformControls?.getHelper() ?? null
+    const passThrough = [...(gizmo ? [gizmo] : []), ...[...scanFrameLayers.values()].flatMap((layers) => [layers.frustums, layers.photos])]
+    const photo = photoHitAt(ndx, ndy)
+    if (photo) {
+      const object = editor.hitAt(ndx, ndy, camera, passThrough)
+      if (!object || photo.distance < object.distance) {
+        photoInventory.show(photo.scanId, photo.frameId)
+        return
+      }
+    }
+    const obj = editor.pick(ndx, ndy, camera, passThrough)
     if (obj) {
       selectEditableObject(obj)
     } else {
@@ -690,6 +711,9 @@ function initWorldScene(): void {
   // Loads queued for the Place being replaced must not run behind the new scene's loads.
   scanLoadChains.clear()
   scanFrames.clear()
+  for (const layers of scanFrameLayers.values()) layers.dispose()
+  scanFrameLayers.clear()
+  photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits, so anything still
   // unsaved here was dropped on purpose. The Edit panel says so until the next save.
   if (editSaves.pendingCount > 0) droppedEdits = editSaves.pendingCount
@@ -2070,12 +2094,9 @@ function assignStableObjectIds(root: THREE.Object3D, scanId: string): void {
   walk(root, '0')
 }
 
-/**
- * The world's patches as this scan replays them: a patch that named the scan by its file name is this scan's too, so
- * thing_tags (which compares scan ids) reads it as one.
- */
+/** The world's patches as this scan replays them (patchesForScan in src/shared/thing_tags.ts). */
 function patchesForScan(scan: ScanManifest): EditPatch[] {
-  return (world?.editPatches ?? []).map((patch) => (patch.scanId === scan.filename ? { ...patch, scanId: scan.scanId } : patch))
+  return sharedPatchesForScan(world?.editPatches ?? [], scan)
 }
 
 /**
@@ -2268,11 +2289,8 @@ async function addFrameObservationLayers(
   }
   scanFrames.set(scan.scanId, frames.length)
 
-  const frameGroup = new THREE.Group()
-  frameGroup.name = `${scan.name} frame observations`
-  frameGroup.userData['scanId'] = scan.scanId
-  frameGroup.userData['layerType'] = 'cameraFrustums'
-
+  // The camera path through every frame, then each frame's frustum from its own pinhole with its photo on the far
+  // plane (./frame-photos.ts, wave 25 ticket 0003).
   const points = frames
     .map(frame => new THREE.Vector3(frame.pose.position.x, frame.pose.position.y, frame.pose.position.z))
 
@@ -2288,46 +2306,20 @@ async function addFrameObservationLayers(
     addLayerNode(layers, 'cameraPath', path)
   }
 
-  const stride = Math.max(1, Math.ceil(frames.length / 48))
-  for (let i = 0; i < frames.length; i += stride) {
-    const frame = frames[i]!
-    const frustum = createCameraFrustumMesh(0.18, 0.32)
-    frustum.name = `${scan.name} frustum ${i}`
-    frustum.position.set(frame.pose.position.x, frame.pose.position.y, frame.pose.position.z)
-    frustum.quaternion.set(frame.pose.rotation.x, frame.pose.rotation.y, frame.pose.rotation.z, frame.pose.rotation.w)
-    frustum.userData['scanId'] = scan.scanId
-    frustum.userData['layerType'] = 'cameraFrustums'
-    frameGroup.add(frustum)
+  // A frame set that arrives after its scan was unloaded (a Place switch) belongs to nothing on screen.
+  if (loadedScans.get(scan.scanId)?.root !== root) return
+  const frameLayers = buildFrameLayers(scan.name, frames, (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'))
+  if (frameLayers) {
+    scanFrameLayers.get(scan.scanId)?.dispose()
+    scanFrameLayers.set(scan.scanId, frameLayers)
+    for (const [group, type] of [[frameLayers.frustums, 'cameraFrustums'], [frameLayers.photos, 'rgbFrames']] as const) {
+      group.userData['scanId'] = scan.scanId
+      group.userData['layerType'] = type
+      root.add(group)
+      addLayerNode(layers, type, group)
+    }
   }
-  root.add(frameGroup)
-  addLayerNode(layers, 'cameraFrustums', frameGroup)
-
-  const rgbGroup = new THREE.Group()
-  rgbGroup.name = `${scan.name} RGB frames`
-  rgbGroup.userData['scanId'] = scan.scanId
-  rgbGroup.userData['layerType'] = 'rgbFrames'
-  const textureLoader = new THREE.TextureLoader()
-  const thumbStride = Math.max(1, Math.ceil(frames.length / 12))
-  for (let i = 0; i < frames.length; i += thumbStride) {
-    const frame = frames[i]!
-    // A texture loads by itself, so in a shell its URL carries a URL token, one for the folder of frames.
-    const texture = textureLoader.load(await signedMediaUrl(frame.rgbUrl, accessToken, 'folder'))
-    texture.colorSpace = THREE.SRGBColorSpace
-    const aspect = frame.intrinsics.width / Math.max(1, frame.intrinsics.height)
-    const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.28 * aspect, 0.28),
-      new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, opacity: 0.86 }),
-    )
-    plane.name = `${scan.name} RGB frame ${i}`
-    plane.position.set(frame.pose.position.x, frame.pose.position.y, frame.pose.position.z)
-    plane.quaternion.set(frame.pose.rotation.x, frame.pose.rotation.y, frame.pose.rotation.z, frame.pose.rotation.w)
-    plane.translateZ(-0.18)
-    plane.userData['scanId'] = scan.scanId
-    plane.userData['layerType'] = 'rgbFrames'
-    rgbGroup.add(plane)
-  }
-  root.add(rgbGroup)
-  addLayerNode(layers, 'rgbFrames', rgbGroup)
+  photoInventory.refresh()
 
   applyLayerVisibility()
   renderLayerPanel()
@@ -2607,6 +2599,7 @@ function selectScan(scanId: string, focus: boolean, openEdit = true): void {
   document.querySelectorAll('.scan-item').forEach(el => el.classList.remove('active'))
   scanItems.get(scanId)?.classList.add('active')
   selectedScanId = scanId
+  renderPhotosIfShown()
 
   if (loaded?.loaded) {
     selectedTransformTarget = loaded.root
@@ -3795,6 +3788,11 @@ function renderSplatList(): void {
 function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
+  // With the Photos tab open, a thing picked in 3D narrows it to the photos that show that thing.
+  if (scan && photosTabOpen()) {
+    const label = typeof obj.userData['label'] === 'string' ? obj.userData['label'] : obj.name
+    photoInventory.focusObject(scan.manifest.scanId, { id: stableObjectId(obj), label })
+  }
   selectedTransformTarget = obj
   // editor.pick() already syncs editor.selectedObject for the click-to-pick caller, but
   // the background-reload reattach below calls this directly without a raycast — and
@@ -3832,6 +3830,7 @@ function detachTransformTarget(): void {
 function clearSelection(): void {
   selectedTransformTarget = null
   selectedScanId = null
+  renderPhotosIfShown()
   macSplatPanel?.render()
   editor.clearSelection()
   detachTransformTarget()
@@ -4012,6 +4011,7 @@ if (TEST_HOOKS_ENABLED) {
       mapPixelOf: (scanId: string, objectId: string) => { x: number; y: number } | null
       mapPixelOfPoint: (u: number, v: number) => { x: number; y: number } | null
       viewPixelOf: (scanId: string, x: number, y: number, z: number) => { x: number; y: number } | null
+      lookFrom: (scanId: string, from: [number, number, number], to: [number, number, number]) => boolean
     }
   }).__editorTest = {
     // Selects an object by its id through the map's own selection path.
@@ -4057,6 +4057,17 @@ if (TEST_HOOKS_ENABLED) {
       const at = mapPanel.pixelOf({ u, v })
       const rect = document.getElementById('schematic-map-canvas')?.getBoundingClientRect()
       return at && rect ? { x: rect.left + at.x, y: rect.top + at.y } : null
+    },
+    // Puts the 3D camera at `from` looking at `to`, both points in a scan's frame, as a person orbiting there would.
+    lookFrom(scanId: string, from: [number, number, number], to: [number, number, number]) {
+      const loaded = loadedScans.get(scanId)
+      if (!loaded?.loaded) return false
+      levelCamera()
+      camera.position.copy(loaded.root.localToWorld(new THREE.Vector3(...from)))
+      controls.target.copy(loaded.root.localToWorld(new THREE.Vector3(...to)))
+      controls.update()
+      camera.updateMatrixWorld()
+      return true
     },
     // Where a point of a scan (its frame) is drawn in the 3D view, in page pixels.
     viewPixelOf(scanId: string, x: number, y: number, z: number) {
@@ -4204,6 +4215,7 @@ function objectEdited(obj: THREE.Object3D): void {
   renderItemsPanel()
   renderThingsPanel()
   mapPanel.refresh()
+  photoInventory.refresh()
 }
 
 /**
@@ -4329,18 +4341,26 @@ function newObjectSuggestions(): string[] {
  * and saves a create patch (EditPatch.create: `targetId` `<scanId>:user-<uuid>`, `transform.position` in the scan
  * frame). Replay draws it again from that patch on every load. A server that refuses it for good takes the marker back
  * out and says why; a save that only failed stays pending and is sent again with the next save.
+ *
+ * Resolves what happened, as the HUD says it, and the new object's id; null when nothing was added (the person
+ * cancelled, or the Place or scan changed while the form was open). `where` finishes the form's title.
  */
-async function addUserObject(scanId: string, position: Vec3, placedFrom: 'editor-3d' | 'editor-map'): Promise<void> {
+async function addUserObject(
+  scanId: string,
+  position: Vec3,
+  placedFrom: 'editor-3d' | 'editor-map' | 'editor-photo',
+  where?: string,
+): Promise<{ message: string; objectId: string | null } | null> {
   const asked = loadedScans.get(scanId)
-  if (!asked?.loaded || !world) return
+  if (!asked?.loaded || !world) return null
   const gen = worldGen
   const label = await promptObjectLabel({
-    where: `in ${asked.manifest.name || asked.manifest.filename}`,
+    where: where ?? `in ${asked.manifest.name || asked.manifest.filename}`,
     suggestions: newObjectSuggestions(),
   })
   // The scan may have been loaded again (its full GLB after the preview) while the form was open.
   const loaded = loadedScans.get(scanId)
-  if (!label || gen !== worldGen || !loaded?.loaded) return
+  if (!label || gen !== worldGen || !loaded?.loaded) return null
   const targetId = userObjectTargetId(scanId, newObjectId())
   const marker = createUserObjectMarker({ targetId, scanId, label, position, placedFrom, patchId: '', createdAt: new Date().toISOString() })
   loaded.root.add(marker)
@@ -4363,15 +4383,22 @@ async function addUserObject(scanId: string, position: Vec3, placedFrom: 'editor
       throw error
     }
   })
-  if (gen !== worldGen) return
+  if (gen !== worldGen) return null
+  let message: string
   if (saved) {
-    updateHudInfo(`Added ${label}.`)
+    message = `Added ${label}.`
   } else if (isPermanentEditError(failure)) {
     removeNewObject(loaded, marker)
     // The refused create is not sent again, and it no longer counts as an unsaved change: the object is gone.
     void editSaves.save(key, async () => {})
-    updateHudInfo(`The server did not take the new object: ${errorMessage(failure)}`)
+    message = `The server did not take the new object: ${errorMessage(failure)}`
+    updateHudInfo(message)
+    return { message, objectId: null }
+  } else {
+    message = `${label} is added here but not saved yet: it is sent again with the next save.`
   }
+  updateHudInfo(message)
+  return { message, objectId: stableObjectId(marker) }
 }
 
 /** True when `obj` is `root` or under it. */
@@ -4398,6 +4425,7 @@ function adoptNewObject(loaded: LoadedScan, node: THREE.Mesh): void {
   renderItemsPanel()
   renderThingsPanel()
   mapPanel.refresh()
+  photoInventory.refresh()
 }
 
 /** Takes an object added in this session back out of the scene and of everything adoptNewObject put it in. */
@@ -4416,13 +4444,26 @@ function removeNewObject(loaded: LoadedScan, node: THREE.Object3D): void {
   renderItemsPanel()
   renderThingsPanel()
   mapPanel.refresh()
+  photoInventory.refresh()
 }
 
 /**
  * Fill with AI's picture of an object: the crop the scanner kept with it, else a render of what was scanned around it in
  * the 3D view. Null when there is neither.
+ *
+ * The crop is a file beside the scan, which the node's `thumbnailUrl` references (src/shared/scan-crops.ts); a scan
+ * uploaded before that carries it as a data URL, `thumbnailDataUrl`, which is still read.
  */
 async function objectPicture(obj: THREE.Object3D): Promise<Blob | null> {
+  const cropPath = cropPathOf(obj.userData['thumbnailUrl'])
+  if (cropPath) {
+    try {
+      const response = await fetch(withAccessToken(cropPath))
+      if (response.ok) return await response.blob()
+    } catch {
+      // Not reachable: the data URL, if the node has one, else a render.
+    }
+  }
   const thumbnail = obj.userData['thumbnailDataUrl']
   if (typeof thumbnail === 'string' && thumbnail.startsWith('data:image/')) {
     try {
@@ -6144,6 +6185,8 @@ function switchSidebarTab(name: string): void {
   }
   if (name === 'scans' || name === 'things') renderItemsPanel()
   if (name === 'things') renderThingsPanel()
+  if (name === 'photos') photoInventory.render()
+  else photoInventory.clearFocus()
   if (name === 'world') renderProjectHierarchyEditor()
 }
 
@@ -6801,6 +6844,126 @@ async function showSolvedSplat(id: string): Promise<void> {
   } finally {
     showLoading(false)
   }
+}
+
+// ─── Photos: the keyframes a scan was captured from, and the tags on them (wave 25) ─────────────────────
+
+const VIEWER_FOV_DEG = 60
+
+/** The objects of a loaded scan as the photos show them: each object node, its resolved label and category fact. */
+function photoObjects(scanId: string): PhotoObject[] {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded?.loaded) return []
+  const objects: PhotoObject[] = []
+  for (const node of objectNodesOf(loaded.root)) {
+    if (objectHidden(node)) continue
+    const label = typeof node.userData['label'] === 'string' ? node.userData['label'].trim() : ''
+    if (!label) continue
+    const { facts, sources } = nodeFacts(node)
+    const category = typeof facts.category === 'string' && facts.category ? facts.category : null
+    objects.push({ node, id: stableObjectId(node), label, category, categorySource: category ? sources.category ?? null : null })
+  }
+  return objects
+}
+
+const photoInventory = createPhotoInventory({
+  scans: () => [...scanFrameLayers].flatMap(([scanId, layers]) => {
+    const loaded = loadedScans.get(scanId)
+    if (!loaded?.loaded || !scanRendered(loaded)) return []
+    return [{ scanId, name: loaded.manifest.name || loaded.manifest.filename, root: loaded.root, frames: layers.frames }]
+  }),
+  listedScanId: () => selectedScanId,
+  listShown: photosTabOpen,
+  objects: photoObjects,
+  // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
+  photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
+  save: (node, fields) => saveObjectFields(node, fields),
+  selectObject: (node) => selectEditableObject(node),
+  viewFrom(scanId, frame) {
+    const loaded = loadedScans.get(scanId)
+    if (!loaded) return
+    const view = frameViewpoint(frame, loaded.root)
+    const pinhole = framePinhole(frame)
+    camera.position.copy(view.position)
+    // The photo's own roll: the orbit controls aim the camera with lookAt about camera.up, so up is the photo's up
+    // until the next drag, which levels the horizon again (levelCamera).
+    camera.up.set(0, 1, 0).applyQuaternion(view.quaternion)
+    camera.quaternion.copy(view.quaternion)
+    // The photo's own vertical field of view, so its frustum's far plane fills the view from top to bottom.
+    if (pinhole) camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(pinhole.height / 2 / pinhole.fy))
+    camera.updateProjectionMatrix()
+    controls.target.copy(view.target)
+    controls.update()
+    renderer.domElement.addEventListener('pointerdown', levelCamera, { once: true })
+  },
+  frameShown(scanId, frameId) {
+    for (const [id, layers] of scanFrameLayers) layers.select(id === scanId ? frameId : null)
+    if (!frameId) {
+      levelCamera()
+      if (camera.fov !== VIEWER_FOV_DEG) {
+        camera.fov = VIEWER_FOV_DEG
+        camera.updateProjectionMatrix()
+      }
+    }
+  },
+  photoOpacity(value) {
+    for (const layers of scanFrameLayers.values()) {
+      const material = layers.selectedPhoto()?.material as THREE.MeshBasicMaterial | undefined
+      if (material) material.opacity = value
+    }
+  },
+  pointAt(scanId, frame, u, v) {
+    const loaded = loadedScans.get(scanId)
+    if (!loaded?.loaded) return { problem: 'This scan is not loaded, so there is nothing to place a tag on.' }
+    const ray = frameRay(frame, u, v)
+    if (!ray) return { problem: 'This photo has no camera pose, so where it points is not known.' }
+    const layers = scanFrameLayers.get(scanId)
+    const gizmo = transformControls?.getHelper() ?? null
+    const hit = scanMeshAlong(loaded.root, ray, [...(gizmo ? [gizmo] : []), ...(layers ? [layers.frustums, layers.photos] : [])])
+    if (!hit) {
+      return {
+        problem: `Nothing of this scan's mesh is within ${PHOTO_TAG_MAX_M} m of the camera there, so no tag was placed. ` +
+          'Click on a surface the scan has.',
+      }
+    }
+    return { position: { x: hit.point.x, y: hit.point.y, z: hit.point.z }, distanceM: hit.distanceM }
+  },
+  addTag: (scanId, position, where) => addUserObject(scanId, position, 'editor-photo', where),
+}, {
+  list: document.getElementById('photos-list')!,
+  summary: document.getElementById('photos-summary')!,
+  filter: document.getElementById('photos-filter') as HTMLInputElement,
+  viewer: document.getElementById('photo-viewer')!,
+})
+
+/** Back to the orbit controls' own up (+Y), after looking out of a photo with its roll. */
+function levelCamera(): void {
+  if (camera.up.x === 0 && camera.up.y === 1 && camera.up.z === 0) return
+  camera.up.set(0, 1, 0)
+  controls.update()
+}
+
+/** Whether the Photos tab is the open one. */
+function photosTabOpen(): boolean {
+  return document.getElementById('tab-photos')?.classList.contains('active') === true
+}
+
+/** The Photos list follows the selected scan; drawn again only while its tab is open (a long list is not free). */
+function renderPhotosIfShown(): void {
+  if (photosTabOpen()) photoInventory.render()
+}
+
+/** The photo whose frustum's far plane is nearest under the pointer, and how far along the ray it is; null for none. */
+function photoHitAt(ndx: number, ndy: number): { scanId: string; frameId: string; distance: number } | null {
+  if (scanFrameLayers.size === 0) return null
+  const raycaster = new THREE.Raycaster()
+  raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
+  let best: { scanId: string; frameId: string; distance: number } | null = null
+  for (const [scanId, layers] of scanFrameLayers) {
+    const hit = layers.pick(raycaster)
+    if (hit && (!best || hit.distance < best.distance)) best = { scanId, frameId: hit.frame.frameId, distance: hit.distance }
+  }
+  return best
 }
 
 // ─── Boot ────────────────────────────────────────────────────────────────────

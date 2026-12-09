@@ -48,7 +48,7 @@ concurrency:
 jobs:
   server-test:
     name: server type-check + test
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -75,7 +75,7 @@ jobs:
 
   detection-gate:
     name: detection regression gate (mock engine + path filter)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

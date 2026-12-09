@@ -264,11 +264,11 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('list_objects', {
     title: 'List objects',
-    description: 'The objects found in a Place, one entry per object after repeat sightings were merged: label, the vision model\'s short name, colours, materials, estimated size in metres, where it was last seen, and the ids of its sightings. Filter by label, category, material or colour (case-insensitive, partial match), e.g. material "wood" or label "chair".',
+    description: 'The objects found in a Place, one entry per object after repeat sightings were merged: label (a person\'s name for it when they gave one; `kind` is what it is), its Companion Memory category, the vision model\'s short name, colours, materials, estimated size in metres, where it was last seen, and the ids of its sightings. Filter by label, category, material or colour (case-insensitive, partial match), e.g. material "wood" or label "chair".',
     inputSchema: {
       place: placeArg,
       label: z.string().optional().describe('Object label or name, e.g. "chair", "sofa", "lamp".'),
-      category: z.string().optional().describe('Category, e.g. "furniture", "electronics", "lighting", "decor", "plant".'),
+      category: z.string().optional().describe('Category: a Companion Memory one such as "Furniture", "Electronics", "Appliances", or a room word such as "lighting", "decor", "plant".'),
       material: z.string().optional().describe('Material, e.g. "wood", "fabric", "metal", "glass", "plastic".'),
       color: z.string().optional().describe('Colour, e.g. "red", "white", "brown".'),
       limit: z.number().int().min(1).max(500).optional().describe('Most objects to return (default 200).'),

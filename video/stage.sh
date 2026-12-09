@@ -18,16 +18,13 @@
 #   1. `COUNT=3` seeds a PREFIX of test-data/homes/index.json, which is ordered
 #      archetype-major with A/B/C variants — so the World Editor filmed
 #      "Studio Apartment A", "Studio Apartment B" and "Studio Apartment C", three
-#      ±12% rescalings of one room. The World Editor's entire claim is that
-#      separate scans of separate rooms assemble into one world; a scan list of
-#      three same-named rooms argues the opposite. seed-test-homes.mjs grew a
-#      HOMES selector for exactly this, and its own comment names
-#      scripts/video-stage.mjs as the caller that uses it.
-#   2. Seeded homes are 0.0011 deg of latitude — about 122 m — apart, so "3 scans
-#      loaded" filmed ONE room with the other two off-camera, and flung their
-#      semantic labels into the top-right corner on top of #inspector-panel,
-#      covering the Room and Floor readouts. video-stage.mjs re-places the homes
-#      ~8.8 m apart before seeding so all three are genuinely in frame.
+#      ±12% rescalings of one room, under a line about separate rooms.
+#      seed-test-homes.mjs grew a HOMES selector for exactly this, and its own
+#      comment names scripts/video-stage.mjs as the caller that uses it.
+#   2. It seeds into the default world with the generator's names and made-up
+#      street addresses. video-stage.mjs creates the Place "Demo home", names the
+#      rooms plainly and strips the address and position before seeding, and the
+#      shots expect exactly that.
 #   3. Nothing waited for the background optimize jobs, so the World Editor shots
 #      could film a half-loaded world. video-stage.mjs blocks on /jobs until every
 #      optimize-scan is done, and fails loudly if one errors.
@@ -75,10 +72,10 @@ stage_up() {
   # boot (the script rmSync's it), and the loser films an empty World Editor.
   STAGE_DATA="$(mktemp -d -t ci-video-scan)"
 
-  # video-stage.mjs generates the fixtures, places the homes adjacent, starts the
-  # API on isolated dirs, seeds one home per archetype, waits for every optimize
-  # job to finish, then runs Vite in the foreground. It blocks, so background it
-  # and poll.
+  # video-stage.mjs generates the fixtures, names the rooms, starts the API on
+  # isolated dirs, seeds them into the Place "Demo home", waits for every
+  # optimize job to finish, then runs Vite in the foreground. It blocks, so
+  # background it and poll.
   ( cd "$REPO_ROOT" \
       && VIDEO_PORT="$STAGE_PORT" \
          VIDEO_API_PORT="$API_PORT" \
