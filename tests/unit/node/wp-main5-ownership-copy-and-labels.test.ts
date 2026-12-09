@@ -20,7 +20,7 @@ test('source shape: MAIN5-3: detections are upserted only for a pending capture 
   const main = read('src/main.ts')
   const lookup = main.indexOf('const pendingRecord = store.getCapture(pendingCaptureId)')
   const guard = main.indexOf('if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {')
-  const upsert = main.indexOf('await store.upsert(merged, thumbMap)', guard)
+  const upsert = main.indexOf('await store.upsert(merged, thumbMap, folded)', guard)
   assert.ok(lookup > 0 && guard > lookup, 'the record is looked up, then checked')
   assert.ok(upsert > guard, 'the upsert sits inside the ownership check')
   assert.doesNotMatch(main, /if \(store\.getCapture\(pendingCaptureId\)\) \{/, 'the existence-only check is gone')

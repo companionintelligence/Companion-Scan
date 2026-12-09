@@ -691,8 +691,16 @@ export class DetectionStore {
    * With no run started (AR has not begun) there is no previous run to protect, and an unstamped detection
    * is written under its key as it always was. Nothing calls it then: a capture needs a pose, and a pose
    * needs the AR runtime that starts the run.
+   *
+   * `folded` is the merge's (mergeWithTargets): records another took in. They are removed in the same write, and
+   * each capture that named one names the record that took it in. No removal listener hears of it, because no
+   * person deleted anything.
    */
-  async upsert(incoming: Map<string, WorldDetection>, thumbnails: Map<string, string>): Promise<boolean> {
+  async upsert(
+    incoming: Map<string, WorldDetection>,
+    thumbnails: Map<string, string>,
+    folded: ReadonlyMap<string, string> = new Map(),
+  ): Promise<boolean> {
     // Superseded: the scan's record and frames belong to the tab that moved it. No live
     // session means the scan was erased while this capture was still being analysed. Its
     // detections belong to that scan: drop them rather than show them or save them under a new one.
@@ -720,8 +728,36 @@ export class DetectionStore {
     if (foreign > 0) {
       console.warn(`[store] upsert was handed ${foreign} detection${foreign === 1 ? '' : 's'} stamped by another AR run; kept as that run's, not claimed for this one`)
     }
+    const renamed = this.takeOutFolded(folded)
     this.notify()
-    return this.persist()
+    const saved = await this.persist()
+    for (const { record, before } of renamed) {
+      // A capture row another tab owns is not written over: that record keeps naming the key, as the row does.
+      if (!(await this.persistCapture(record))) record.detectionKeys = before
+    }
+    return saved
+  }
+
+  /**
+   * Remove the records a merge folded into others, and point the live session's captures of their run at the records
+   * that took them in. Returns the captures changed, each with the keys it had.
+   */
+  private takeOutFolded(folded: ReadonlyMap<string, string>): Array<{ record: CaptureRecord; before: string[] }> {
+    const renamed = new Map<CaptureRecord, string[]>()
+    for (const [gone, into] of folded) {
+      const det = this._detections.get(gone)
+      if (!det) continue
+      this._detections.delete(gone)
+      this._selected.delete(gone)
+      const now = det.arRunId === undefined ? into : this.keyOfRun(into, det.arRunId)
+      for (const record of this._captures.values()) {
+        if (record.sessionId !== this._sessionId || record.arRunId !== det.arRunId) continue
+        if (!record.detectionKeys.includes(gone)) continue
+        if (!renamed.has(record)) renamed.set(record, record.detectionKeys)
+        record.detectionKeys = [...new Set(record.detectionKeys.map((key) => (key === gone ? now : key)))]
+      }
+    }
+    return [...renamed].map(([record, before]) => ({ record, before }))
   }
 
   /**

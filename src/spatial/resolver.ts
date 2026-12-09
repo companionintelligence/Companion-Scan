@@ -16,7 +16,8 @@
  *   4. Normalise the model's words about the object (`attributes`) into `facts` (src/shared/object-facts.ts),
  *      each with the source 'vision'; an adopted scene object adds what the runtime measured (source 'measured')
  *   5. Deduplicate (mergeDetections): a later sighting of the same object updates the record it matches instead of
- *      adding one, and never replaces what a person set (label, description, facts)
+ *      adding one, and never replaces what a person set (label, description, facts). One that found a surface takes
+ *      the place of the 'fallback' position it matches
  *
  * For the WebXR provider, hitTest() is synchronous but returns null —
  * the caller must pass an async hitTestFn override in that case.
@@ -77,6 +78,9 @@ const FALLBACK_DEPTH_M = 2.0
  */
 const MAX_HIT_DISTANCE_M = MAX_DEPTH_M
 
+/** Nearest a hit-test result may be to the camera and still be believed, in metres. */
+const MIN_HIT_DISTANCE_M = 0.3
+
 export interface ViewSize {
   width: number
   height: number
@@ -110,6 +114,12 @@ export interface WorldDetection extends RawDetection {
   sceneObjectId?: string
   /** A measured box (scene volume or mesh) or an estimate from the 2D box at the hit distance. */
   obb?: ObjectBox
+  /**
+   * Only while `placement` is 'fallback': where the camera was. `worldPos` is 2 m from here along the ray the object
+   * was seen on (straight ahead for a capture with no camera model), a depth nothing measured, so a later sighting on a
+   * surface is matched to that line (mergeDetections). Stays on the device: the export does not carry it.
+   */
+  seenFrom?: Vec3
 }
 
 /** Async hit-test override for WebXR (which needs a frame context) */
@@ -568,6 +578,7 @@ export async function resolveDetections(
     let hitPos: { x: number; y: number; z: number } | null = null
     let hitRot = { x: 0, y: 0, z: 0, w: 1 }
     let placement: ObjectPlacement | undefined
+    let seenFrom: Vec3 | undefined
     let onScene: ScenePlacement | null = null
     /** Tier 0's estimate on a scene of planes alone, kept until tiers 1 to 3 have missed (sceneEstimateWaits). */
     let sceneEstimate: ScenePlacement | null = null
@@ -601,7 +612,7 @@ export async function resolveDetections(
           dist = 1.0
         }
       }
-      if (dist >= 0.3 && dist <= MAX_HIT_DISTANCE_M) {
+      if (dist >= MIN_HIT_DISTANCE_M && dist <= MAX_HIT_DISTANCE_M) {
         if (isFiniteVec3(syncHit.position)) {
           hitPos = syncHit.position
           hitRot = ensureValidRotation(syncHit.rotation)
@@ -610,7 +621,7 @@ export async function resolveDetections(
         } else {
           console.warn('[resolver] Centroid hitTest rejected: non-finite position', JSON.stringify(syncHit.position))
         }
-      } else if (dist < 0.3) {
+      } else if (dist < MIN_HIT_DISTANCE_M) {
         console.warn(`[resolver] Centroid hitTest rejected: too close to camera (${dist.toFixed(3)}m)`)
       } else {
         console.warn(`[resolver] Centroid hitTest rejected: implausibly far (${dist.toFixed(2)}m > ${MAX_HIT_DISTANCE_M}m) — falling through`)
@@ -631,7 +642,7 @@ export async function resolveDetections(
             dist = 1.0
           }
         }
-        if (dist >= 0.3 && dist <= MAX_HIT_DISTANCE_M) {
+        if (dist >= MIN_HIT_DISTANCE_M && dist <= MAX_HIT_DISTANCE_M) {
           if (isFiniteVec3(asyncHit.position)) {
             hitPos = asyncHit.position
             hitRot = ensureValidRotation(asyncHit.rotation)
@@ -640,7 +651,7 @@ export async function resolveDetections(
           } else {
             console.warn('[resolver] Async hitTest rejected: non-finite position', JSON.stringify(asyncHit.position))
           }
-        } else if (dist < 0.3) {
+        } else if (dist < MIN_HIT_DISTANCE_M) {
           console.warn(`[resolver] Async hitTest rejected: too close to camera (${dist.toFixed(3)}m)`)
         } else {
           console.warn(`[resolver] Async hitTest rejected: implausibly far (${dist.toFixed(2)}m > ${MAX_HIT_DISTANCE_M}m) — falling through`)
@@ -689,6 +700,8 @@ export async function resolveDetections(
         hitPos = candidate
         hitRot = ensureValidRotation(opts.cameraPose?.rotation ?? opts.captureCamera.quaternion)
         placement = 'fallback'
+        const eye = opts.captureCamera.position
+        seenFrom = { x: eye.x, y: eye.y, z: eye.z }
         console.warn(`[resolver] Hit test miss for "${det.label}" — using bbox ray fallback:`, JSON.stringify(hitPos))
       } else {
         console.warn(`[resolver] Hit test miss for "${det.label}" — bbox ray fallback produced a non-finite position`)
@@ -708,6 +721,7 @@ export async function resolveDetections(
         hitPos = candidate
         hitRot = ensureValidRotation(q)
         placement = 'fallback'
+        seenFrom = { x: p.x, y: p.y, z: p.z }
         console.warn(`[resolver] Hit test miss for "${det.label}" — using fallback position in front of camera:`, JSON.stringify(hitPos))
       } else {
         console.warn(`[resolver] Hit test miss for "${det.label}" — camera-relative fallback produced a non-finite position`)
@@ -759,6 +773,7 @@ export async function resolveDetections(
       labelSource: 'vision',
       origin: 'vision',
       ...(placement ? { placement } : {}),
+      ...(seenFrom ? { seenFrom } : {}),
       ...(onScene?.sceneObjectId ? { sceneObjectId: onScene.sceneObjectId } : {}),
       ...(onScene?.obb ? { obb: onScene.obb } : {}),
       ...(facts ? { facts: facts.facts, factSources: facts.sources } : {}),
@@ -813,6 +828,13 @@ export function insideMeasuredBox(p: Vec3, box: ObjectBox | null | undefined): b
  *   2. their match labels (matchLabelOf) are the same and one lies inside the other's measured box, give or take
  *      BOX_MATCH_MARGIN_M (the sighting inside the record's box, or the record inside the box the sighting was adopted onto);
  *   3. their match labels are the same and it is within DEDUP_RADIUS_M: the nearest such record.
+ * A 'fallback' position is a bearing with a made-up depth, so a sighting that found a surface passes over such records
+ * in 2 and 3, and also
+ *   4. takes in those of its match label that it is another look at (defaultsSeenAgain): it lies within DEDUP_RADIUS_M
+ *      of the line the object was seen on (`seenFrom` through `worldPos`), or that line runs through the measured box it
+ *      was adopted onto. With no record from 1 to 3, one of them is the record updated, and moves to the surface. The
+ *      others are folded into the record updated and are no longer in the result, except one a person wrote on and one
+ *      seen in the same photo, which is another object.
  * An update raises the confidence to the higher of the two, appends the observation, and merges the facts by source
  * (mergeFacts: a person's over a measurement over the model's, and at equal rank the more confident sighting's). It
  * never changes the label, never replaces a description a person wrote, and never moves a tag a person placed.
@@ -836,62 +858,152 @@ export function mergeTargets(existing: Map<string, WorldDetection>, incoming: Wo
   return mergeWithTargets(existing, incoming).targets
 }
 
-function mergeWithTargets(
+/** What one capture does to the records: mergeDetections' result, with where each sighting went and what was folded. */
+export interface DetectionMerge {
+  merged: Map<string, WorldDetection>
+  /** The key each incoming detection landed under, in order (mergeTargets). */
+  targets: string[]
+  /** Each record folded into another, by its key, and the key of the one that took it in (DetectionStore.upsert). */
+  folded: Map<string, string>
+}
+
+export function mergeWithTargets(
   existing: Map<string, WorldDetection>,
   incoming: WorldDetection[],
-): { merged: Map<string, WorldDetection>; targets: string[] } {
+): DetectionMerge {
   const merged = new Map(existing)
   const targets: string[] = []
+  const folded = new Map<string, string>()
 
   for (const det of incoming) {
-    const key = findMatchingKey(merged, det)
+    const surface = foundSurface(det)
+    const defaults = surface ? defaultsSeenAgain(merged, det) : []
+    const key = findMatchingKey(merged, det, surface) ?? defaults[0] ?? null
     if (key) {
-      merged.set(key, mergeSighting(merged.get(key)!, det))
+      let record = mergeSighting(merged.get(key)!, det)
+      for (const other of defaults) {
+        const extra = merged.get(other)!
+        if (other === key || reviewedByUser(extra) || sharePhoto(record, extra)) continue
+        record = withSightings(record, extra, extra.observations ?? [])
+        merged.delete(other)
+        folded.set(other, key)
+      }
+      merged.set(key, record)
       targets.push(key)
     } else {
       // New unique detection — key by label + position bucket. A record that did not match can still hold that key
-      // (one whose label a person changed before `aiLabel` was kept); it is stepped over, never overwritten.
-      const newKey = freeKey(merged, `${det.label}:${bucket(det.worldPos)}`)
+      // (one whose label a person changed before `aiLabel` was kept); it is stepped over, never overwritten. A key
+      // folded away just now is stepped over too, so `folded` never names a record that is still there.
+      const newKey = freeKey(`${det.label}:${bucket(det.worldPos)}`, (k) => merged.has(k) || folded.has(k))
       merged.set(newKey, det)
       targets.push(newKey)
     }
   }
 
-  return { merged, targets }
+  return { merged, targets, folded }
 }
 
-/** `key`, or `key#2`, `key#3`... past each one `map` already holds. */
-function freeKey(map: Map<string, unknown>, key: string): string {
-  if (!map.has(key)) return key
+/** `key`, or `key#2`, `key#3`... past each one that is `taken`. */
+function freeKey(key: string, taken: (key: string) => boolean): string {
+  if (!taken(key)) return key
   for (let n = 2; ; n++) {
     const candidate = `${key}#${n}`
-    if (!map.has(candidate)) return candidate
+    if (!taken(candidate)) return candidate
   }
 }
 
-/** One record updated by a later sighting of its object. See mergeDetections for what changes and what never does. */
-function mergeSighting(prev: WorldDetection, det: WorldDetection): WorldDetection {
+/** Whether a position is the 2 m default: nothing found where along the capture ray the object is. */
+function isDefaultPlaced(det: Pick<WorldDetection, 'placement' | 'origin'>): boolean {
+  return det.placement === 'fallback' && det.origin !== 'user'
+}
+
+/** Whether a sighting found where its object is, by any tier but the 2 m default. */
+function foundSurface(det: Pick<WorldDetection, 'placement'>): boolean {
+  return det.placement !== undefined && det.placement !== 'fallback' && det.placement !== 'manual'
+}
+
+/** Whether two records were seen in one photo. */
+function sharePhoto(a: WorldDetection, b: WorldDetection): boolean {
+  const photos = new Set((a.observations ?? []).map((o) => o.captureTimestamp))
+  return (b.observations ?? []).some((o) => photos.has(o.captureTimestamp))
+}
+
+/**
+ * The 2 m default records that `det`, a sighting that found a surface, is another look at (rule 4 of mergeDetections),
+ * best first: one a person wrote on, then the nearest to it, by the position or by the line the object was seen on.
+ */
+function defaultsSeenAgain(map: Map<string, WorldDetection>, det: WorldDetection): string[] {
+  const label = matchLabelOf(det)
+  const found: Array<{ key: string; reviewed: boolean; off: number }> = []
+  for (const [key, record] of map) {
+    if (!isDefaultPlaced(record) || matchLabelOf(record) !== label || sharePhoto(record, det)) continue
+    const { seenFrom, worldPos } = record
+    const off = Math.min(dist(worldPos, det.worldPos), seenFrom ? distanceFromSightLine(det.worldPos, seenFrom, worldPos) : Infinity)
+    const boxed = insideMeasuredBox(worldPos, det.obb) || (!!seenFrom && sightLineCrossesBox(seenFrom, worldPos, det.obb))
+    if (off < DEDUP_RADIUS_M || boxed) found.push({ key, reviewed: reviewedByUser(record), off })
+  }
+  return found.sort((a, b) => Number(b.reviewed) - Number(a.reviewed) || a.off - b.off).map((f) => f.key)
+}
+
+/**
+ * How far `p` is from the ray that leaves `from` through `through`, in metres, over the stretch of it a hit test is
+ * believed on. Infinity for a point nearer the camera than that, further, or behind it.
+ */
+function distanceFromSightLine(p: Vec3, from: Vec3, through: Vec3): number {
+  const direction = new THREE.Vector3(through.x - from.x, through.y - from.y, through.z - from.z).normalize()
+  const toPoint = new THREE.Vector3(p.x - from.x, p.y - from.y, p.z - from.z)
+  const along = toPoint.dot(direction)
+  if (!(along >= MIN_HIT_DISTANCE_M && along <= MAX_HIT_DISTANCE_M)) return Infinity
+  return toPoint.addScaledVector(direction, -along).length()
+}
+
+/** Whether that ray runs through a box the runtime measured, grown by BOX_MATCH_MARGIN_M, as far as a hit is believed. */
+function sightLineCrossesBox(from: Vec3, through: Vec3, box: ObjectBox | null | undefined): boolean {
+  if (!box || !isMeasuredBox(box)) return false
+  const origin = inBoxAxes(from, box)
+  const towards = inBoxAxes(through, box)
+  if (!origin || !towards) return false
+  const half = new THREE.Vector3(box.size.x, box.size.y, box.size.z).multiplyScalar(0.5).addScalar(BOX_MATCH_MARGIN_M)
+  const ray = new THREE.Ray(origin, towards.sub(origin).normalize())
+  const entry = ray.intersectBox(new THREE.Box3(half.clone().negate(), half), new THREE.Vector3())
+  return !!entry && entry.distanceTo(origin) <= MAX_HIT_DISTANCE_M
+}
+
+/**
+ * One record updated by a later sighting of its object, or by another record of it: the higher confidence, `sightings`
+ * appended to its own, the description and facts merged. Its label, position and box stay.
+ */
+function withSightings(prev: WorldDetection, det: WorldDetection, sightings: DetectionObservation[]): WorldDetection {
   const moreConfident = det.confidence > prev.confidence
   const next: WorldDetection = {
     ...prev,
     confidence: Math.max(prev.confidence, det.confidence),
     description: mergedDescription(prev, det, moreConfident),
-    observations: appendObservation(prev.observations, observationFromWorldDetection(det)),
-    lastSeenAt: Math.max(prev.lastSeenAt ?? prev.captureTimestamp, det.captureTimestamp),
+    observations: sightings.reduce(appendObservation, prev.observations),
+    lastSeenAt: Math.max(prev.lastSeenAt ?? prev.captureTimestamp, det.lastSeenAt ?? det.captureTimestamp),
   }
   const facts = mergeFacts(factsWithSourcesOf(prev), factsWithSourcesOf(det), moreConfident)
   if (!isFactsEmpty(facts.facts)) {
     next.facts = facts.facts
     next.factSources = facts.sources
   }
-  // A record with no measured box takes the one a later sighting was adopted onto: the runtime's measurement of the
-  // object is a better account of where it is than a hit on its surface. A tag a person placed stays where they put it.
-  if (!isMeasuredBox(prev.obb) && isMeasuredBox(det.obb) && prev.origin !== 'user') {
-    next.obb = det.obb
+  return next
+}
+
+/** One record updated by a later sighting of its object. See mergeDetections for what changes and what never does. */
+function mergeSighting(prev: WorldDetection, det: WorldDetection): WorldDetection {
+  const next = withSightings(prev, det, [observationFromWorldDetection(det)])
+  // The sighting's place is the better one in two cases: the record's is the 2 m default and this one found a surface;
+  // or the record has no measured box and this one was adopted onto one, the runtime's measurement of the object being
+  // a better account of where it is than a hit on its surface. A tag a person placed stays where they put it.
+  const better = (isDefaultPlaced(prev) && foundSurface(det)) || (!isMeasuredBox(prev.obb) && isMeasuredBox(det.obb))
+  if (better && prev.origin !== 'user') {
     next.worldPos = det.worldPos
     next.worldRot = det.worldRot
     if (det.placement) next.placement = det.placement
     if (det.sceneObjectId) next.sceneObjectId = det.sceneObjectId
+    if (det.obb) next.obb = det.obb
+    delete next.seenFrom
   }
   return next
 }
@@ -976,11 +1088,12 @@ function appendObservation(
 }
 
 /**
- * The record `det` is a later sighting of, by the three rules mergeDetections lists, or null. Among records that match
- * by label, one that shares a measured box with the sighting (either holds the other) wins over one that is only near
- * it, and the nearest wins among each; not just the first one iterated.
+ * The record `det` is a later sighting of, by the first three rules mergeDetections lists, or null. Among records that
+ * match by label, one that shares a measured box with the sighting (either holds the other) wins over one that is only
+ * near it, and the nearest wins among each; not just the first one iterated. `skipDefaults` leaves out the records at
+ * the 2 m default, which a sighting on a surface matches by rule 4 instead.
  */
-function findMatchingKey(map: Map<string, WorldDetection>, det: WorldDetection): string | null {
+function findMatchingKey(map: Map<string, WorldDetection>, det: WorldDetection, skipDefaults: boolean): string | null {
   if (det.sceneObjectId && isAdoption(det)) {
     for (const [key, existing] of map) {
       if (existing.sceneObjectId === det.sceneObjectId && (existing.origin === 'scene' || isAdoption(existing))) return key
@@ -992,7 +1105,7 @@ function findMatchingKey(map: Map<string, WorldDetection>, det: WorldDetection):
   let boxKey: string | null = null
   let boxDist = Infinity
   for (const [key, existing] of map) {
-    if (matchLabelOf(existing) !== label) continue
+    if (matchLabelOf(existing) !== label || (skipDefaults && isDefaultPlaced(existing))) continue
     const d = dist(existing.worldPos, det.worldPos)
     if (d < nearDist) {
       nearDist = d
@@ -1007,14 +1120,21 @@ function findMatchingKey(map: Map<string, WorldDetection>, det: WorldDetection):
   return boxKey ?? nearKey
 }
 
+/** `p` from the box's centre, in the box's own axes. Null for a point or a box that is not usable. */
+function inBoxAxes(p: Vec3, box: ObjectBox): THREE.Vector3 | null {
+  const { center, rotation, size } = box
+  if (!isFiniteVec3(p) || !isFiniteVec3(center) || !isFiniteVec3(size)) return null
+  const q = new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w)
+  if (!Number.isFinite(q.lengthSq()) || q.lengthSq() < 1e-6) return null
+  q.normalize().invert()
+  return new THREE.Vector3(p.x - center.x, p.y - center.y, p.z - center.z).applyQuaternion(q)
+}
+
 /** Whether `p` lies inside `box`, grown by `margin` on every side, in the box's own axes. */
 function insideBox(p: Vec3, box: ObjectBox, margin: number): boolean {
-  const { center, rotation, size } = box
-  if (!isFiniteVec3(p) || !isFiniteVec3(center) || !isFiniteVec3(size)) return false
-  const q = new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w)
-  if (!Number.isFinite(q.lengthSq()) || q.lengthSq() < 1e-6) return false
-  q.normalize().invert()
-  const local = new THREE.Vector3(p.x - center.x, p.y - center.y, p.z - center.z).applyQuaternion(q)
+  const local = inBoxAxes(p, box)
+  if (!local) return false
+  const { size } = box
   return Math.abs(local.x) <= size.x / 2 + margin
     && Math.abs(local.y) <= size.y / 2 + margin
     && Math.abs(local.z) <= size.z / 2 + margin
