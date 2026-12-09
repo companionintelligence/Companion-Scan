@@ -313,7 +313,9 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // via session.updateRenderState() internally — no separate call needed here.
     const renderer = new THREE.WebGLRenderer({ context: gl, canvas })
     this.renderer = renderer
-    renderer.autoClear = false // never blank the camera passthrough
+    // Cleared to nothing each frame, so the camera shows through wherever nothing is drawn. Without the clear, the floor
+    // grid of every frame piled up until it covered the room (seen on an Android tablet).
+    renderer.setClearColor(0x000000, 0)
     renderer.xr.enabled = true
     // Three.js's WebXRManager requests its own reference space internally as
     // part of setSession() — separately from this.refSpace below, which

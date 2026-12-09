@@ -73,6 +73,9 @@ const CSS = `
 .cs-btn.cs-btn-danger { background: #c93a40; border-color: #ff8a8f; color: #fff; }
 .ftue-control { margin-top: 6px; }
 .ftue-row .cs-server-form { margin-top: 10px; }
+/* Drawn in the page, over an AR session (overArSession below). */
+.cs-shade { position: fixed; inset: 0; z-index: 2147483646; background: rgba(4,22,32,.72); }
+.cs-dialog.cs-in-page { position: fixed; left: 0; right: 0; z-index: 2147483647; }
 `
 
 /** Adds the shell UI styles to the page once. */
@@ -120,7 +123,27 @@ export function openShellDialog(title: string, body: Node[], doc: Document = doc
   dialog.addEventListener('close', () => dialog.remove())
   doc.body.append(dialog)
   // Every WebView the shells ship has showModal(); the fallback only keeps an old one usable.
-  if (typeof dialog.showModal === 'function') dialog.showModal()
+  if (overArSession(doc)) showInPage(dialog, doc)
+  else if (typeof dialog.showModal === 'function') dialog.showModal()
   else dialog.setAttribute('open', '')
   return dialog
+}
+
+/**
+ * A WebXR AR session with a DOM overlay shows the page's body over the camera, and on an Android tablet's Chrome nothing
+ * in the top layer above it: a modal dialog was open, made the rest of the page inert and was never seen. The body is
+ * the document's full-screen element for as long as the session is (src/ar/webxr.ts asks for it as the overlay).
+ */
+const overArSession = (doc: Document): boolean => !!doc.body && doc.fullscreenElement === doc.body
+
+/** The dialog as part of the page, over a shade that takes the taps meant for what is behind it. */
+function showInPage(dialog: HTMLDialogElement, doc: Document): void {
+  const shade = doc.createElement('div')
+  shade.className = 'cs-shade'
+  dialog.classList.add('cs-in-page')
+  // A tap on either is not also a tap on the room.
+  for (const element of [shade, dialog]) element.addEventListener('beforexrselect', (event) => event.preventDefault())
+  dialog.addEventListener('close', () => shade.remove())
+  dialog.before(shade)
+  dialog.setAttribute('open', '')
 }

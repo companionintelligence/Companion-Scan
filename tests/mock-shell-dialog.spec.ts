@@ -32,6 +32,21 @@ test('a dialog opens in the middle of the screen', async ({ page }) => {
   expect(box.y + box.height / 2).toBeCloseTo(HEIGHT / 2, 0)
 })
 
+test('over a WebXR AR session it is drawn in the page, with a shade, not in the top layer', async ({ page }) => {
+  // The session's DOM overlay makes the body the full-screen element, which headless Chromium has no session to do.
+  await page.addInitScript(() => {
+    Object.defineProperty(Document.prototype, 'fullscreenElement', { configurable: true, get(this: Document) { return this.body } })
+  })
+  const box = await dialogBox(page)
+  expect(box.x + box.width / 2).toBeCloseTo(WIDTH / 2, 0)
+  expect(box.y + box.height / 2).toBeCloseTo(HEIGHT / 2, 0)
+  const dialog = page.getByRole('dialog', { name: 'Scan server' })
+  expect(await dialog.evaluate((d) => d.matches(':modal'))).toBe(false)
+  await expect(page.locator('.cs-shade')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('.cs-shade, dialog.cs-dialog')).toHaveCount(0)
+})
+
 test('with a keyboard over the lower screen, it opens in the middle of what is left', async ({ page }) => {
   const visible = 560
   await page.addInitScript((height) => {
