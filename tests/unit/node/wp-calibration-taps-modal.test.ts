@@ -72,7 +72,7 @@ class FakeElement {
   className = ''
   value = ''
   dataset: Record<string, string> = {}
-  style: Record<string, string> = {}
+  style: Record<string, string> = Object.defineProperty({} as Record<string, string>, 'setProperty', { enumerable: false, value(this: Record<string, string>, name: string, value: string) { this[name] = value } })
   listeners = new Map<string, Listener[]>()
   items: FakeElement[] = []
   readonly classList = {
@@ -652,7 +652,7 @@ test('the ring is shown while a burst runs, warns when its hits scatter, and is 
   assert.equal(flow.el(HOLD).hidden, false)
   assert.equal(flow.el(HOLD).dataset['state'], 'steady')
   report({ elapsedMs: 225, windowMs: 450, frames: 7, hits: 7, spreadM: 0.01 })
-  assert.match(flow.el(HOLD).style['background']!, / 180deg, /)
+  assert.equal(flow.el(HOLD).style['--hold-deg'], '180deg')
   report({ elapsedMs: 300, windowMs: 450, frames: 9, hits: 9, spreadM: TAP_SPREAD_MAX_M * 2 })
   assert.equal(flow.el(HOLD).dataset['state'], 'unsteady')
 

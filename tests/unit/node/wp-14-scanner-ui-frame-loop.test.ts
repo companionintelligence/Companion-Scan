@@ -111,7 +111,10 @@ class El {
   className = ''
   textContent = ''
   dataset: Record<string, string> = {}
-  style: Record<string, string> = {}
+  // Placement is passed as CSS custom properties (the stylesheet consumes them); a fake keeps them by name.
+  style: Record<string, unknown> & { setProperty(name: string, value: string): void } = {
+    setProperty(name: string, value: string) { this[name] = value },
+  }
   children: El[] = []
   parent: El | null = null
   private _id = ''
@@ -181,10 +184,11 @@ test('frame(): on a runtime with no pipeline module, the overlay places a pin fr
   const overlay = new AROverlay(store, false, provider as never)
   store.startArRun('run-A')
   await store.upsert(new Map([['lamp:0.0,0.0,-2.0', lampAhead() as never]]), new Map())
-  assert.match(pins()[0]?.style['cssText'] ?? '', /display:none/, 'a pin is built hidden')
-  assert.equal(pins()[0]?.style['display'], undefined, 'and nothing has placed it yet')
+  assert.equal(pins()[0]?.classList.contains('is-hidden'), true, 'a pin is built hidden')
+  assert.equal(pins()[0]?.style['--ar-pin-x'], undefined, 'and nothing has placed it yet')
   overlay.frame(10_000)
-  assert.equal(pins()[0]?.style['display'], 'block', 'the frame loop placed it')
+  assert.equal(pins()[0]?.classList.contains('is-hidden'), false, 'the frame loop placed it, and showed it')
+  assert.ok(pins()[0]?.style['--ar-pin-x'] !== undefined && pins()[0]?.style['--ar-pin-y'] !== undefined, 'at a position it set')
   assert.match(pins()[0]?.querySelector('.ar-pin-dist')?.textContent ?? '', /2\.0 m/, 'with its live distance')
 })
 

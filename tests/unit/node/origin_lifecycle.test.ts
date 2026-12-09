@@ -258,13 +258,28 @@ function needleOver(document: { getElementById(id: string): FakeNode | null }): 
   return new Function('document', `${source}\nreturn setFrameHeadingNeedle`)(document) as (bearingDeg: number | null) => void
 }
 
-interface FakeNode { style: Record<string, string>; textContent: string }
+interface FakeNode {
+  style: { setProperty(name: string, value: string): void } & Record<string, unknown>
+  classList: { add(name: string): void; remove(name: string): void; contains(name: string): boolean }
+  textContent: string
+}
+
+/** A HUD node that starts hidden (the `is-hidden` class, as index.html leaves it), with a class list and custom properties of its own. */
+function hiddenNode(): FakeNode {
+  const classes = new Set(['is-hidden'])
+  const style: FakeNode['style'] = { setProperty(name: string, value: string) { style[name] = value } }
+  return {
+    style,
+    classList: { add: (name) => { classes.add(name) }, remove: (name) => { classes.delete(name) }, contains: (name) => classes.has(name) },
+    textContent: '',
+  }
+}
 
 /** The two HUD nodes as index.html leaves them: hidden, until a frame heading is shown. */
 function hud() {
   const nodes: Record<string, FakeNode> = {
-    'compass-frame-needle': { style: { display: 'none', transform: '' }, textContent: '' },
-    'geo-frame': { style: { display: 'none' }, textContent: '' },
+    'compass-frame-needle': hiddenNode(),
+    'geo-frame': hiddenNode(),
   }
   return { nodes, needle: needleOver({ getElementById: (id: string) => nodes[id] ?? null }) }
 }
@@ -272,9 +287,9 @@ function hud() {
 test('the frame-heading needle turns clockwise by the bearing, as the device needle does, and says it in degrees', () => {
   const { nodes, needle } = hud()
   needle(235)
-  assert.equal(nodes['compass-frame-needle']!.style['display'], '')
-  assert.equal(nodes['compass-frame-needle']!.style['transform'], 'rotate(235deg)')
-  assert.equal(nodes['geo-frame']!.style['display'], '')
+  assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), false)
+  assert.equal(nodes['compass-frame-needle']!.style['--needle-rotate'], '235deg')
+  assert.equal(nodes['geo-frame']!.classList.contains('is-hidden'), false)
   assert.equal(nodes['geo-frame']!.textContent, 'frame heading 235°')
 })
 
@@ -282,10 +297,10 @@ test('the frame-heading needle is hidden by no bearing, and shown again by the n
   const { nodes, needle } = hud()
   needle(10)
   needle(null)
-  assert.equal(nodes['compass-frame-needle']!.style['display'], 'none')
-  assert.equal(nodes['geo-frame']!.style['display'], 'none')
+  assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), true)
+  assert.equal(nodes['geo-frame']!.classList.contains('is-hidden'), true)
   needle(95)
-  assert.equal(nodes['compass-frame-needle']!.style['display'], '')
+  assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), false)
   assert.equal(nodes['geo-frame']!.textContent, 'frame heading 95°')
 })
 

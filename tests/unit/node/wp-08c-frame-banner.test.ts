@@ -518,8 +518,9 @@ test('source shape: the editor draws the layer from its scan list, refresh and l
   assert.match(html, /<div id="frame-banner" class="frame-banner" role="status" hidden><\/div>/, 'the banner is a status: a screen reader is told when it changes')
   // A scan of a previous reference is set apart by its heading and a quieter name. The whole row is not dimmed: that left the chip and
   // the meta text below the contrast a small text needs, and overrode the timeline's own dimming of a scan outside the window.
-  assert.doesNotMatch(html, /\.scan-item\.scan-previous-reference\s*\{[^}]*opacity/, 'no row opacity for a previous-reference scan')
-  assert.match(html, /\.scan-item\.scan-previous-reference \.scan-name \{ color: rgba\(255,255,255,0\.7\); \}/, 'its name is quieter')
+  const viewerCss = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
+  assert.doesNotMatch(viewerCss, /\.page-viewer \.scan-item\.scan-previous-reference\s*\{[^}]*opacity/, 'no row opacity for a previous-reference scan')
+  assert.match(viewerCss, /\.page-viewer \.scan-item\.scan-previous-reference \.scan-name \{ color: rgba\(255,255,255,0\.7\); \}/, 'its name is quieter')
 
   const places = readFileSync(join(ROOT, 'src/viewer/places.ts'), 'utf8')
   assert.equal(places.split('sendUnlessReferencesDiffer(').length - 1, 2, 'the merge and the assign')

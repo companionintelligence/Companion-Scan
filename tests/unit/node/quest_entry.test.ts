@@ -150,5 +150,6 @@ test('the page is a Vite entry, writes the status as text, and keeps pinch-zoom'
   assert.match(read('vite.config.ts'), /quest: path\.resolve\(process\.cwd\(\), 'quest\.html'\)/)
   assert.doesNotMatch(SCRIPT, /innerHTML/, 'nothing it shows is parsed as markup')
   assert.match(HTML, /<meta name="viewport" content="width=device-width, initial-scale=1\.0, viewport-fit=cover" \/>/)
-  assert.match(HTML, /html, body \{[^}]*touch-action: manipulation/)
+  assert.match(HTML, /<link rel="stylesheet" href="\/styles\/app\.css">/, 'the styling is the shared stylesheet, not inline')
+  assert.match(read('public/styles/app.css'), /html:has\(:where\(\.page-quest\)\), \.page-quest \{[^}]*touch-action: manipulation/)
 })

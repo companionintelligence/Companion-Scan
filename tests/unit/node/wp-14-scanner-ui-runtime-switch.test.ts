@@ -57,7 +57,7 @@ test('source shape: the scanner points the switch through runtimeSwitchHref in b
 
 test('a build that forces WebXR (the WebXR-only APK) hides the switch: its bundle has no 8th Wall to switch to', () => {
   const main = read('src/main.ts')
-  assert.match(main, /const buildRuntime = buildForcedRuntime\(import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+const forcedMode = pageForcedRuntime\(searchParams\.get\('ar'\), import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+if \(buildRuntime === 'webxr'\) \{\n\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.style\.display = 'none'\n\s+\}/,
+  assert.match(main, /const buildRuntime = buildForcedRuntime\(import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+const forcedMode = pageForcedRuntime\(searchParams\.get\('ar'\), import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+if \(buildRuntime === 'webxr'\) \{\n\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.classList\.add\('is-hidden'\)\n\s+\}/,
     'hidden before the runtime is chosen, so a device with no WebXR, which returns early, never shows it either')
   assert.match(main, /if \(nativeActive \|\| buildRuntime === 'webxr'\) \{\n(?:\s+\/\/[^\n]*\n)*\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.style\.display = 'none'\n\s+\} else \{\n\s+updateXrModeLink\(use8thWall, use8thWall \? immersiveArAdvertised : engineInBundle\(desktopApp, buildRuntime\)\)/,
     'and kept hidden once WebXR has started, where updateXrModeLink would offer the way back to 8th Wall')

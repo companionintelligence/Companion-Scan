@@ -22,6 +22,9 @@ import type { IconName } from '../../../src/ui/icons.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const html = read('index.html')
+/** The scan page's rules: the one stylesheet, up to the viewer's section. Every rule is scoped under .page-scan. */
+const cssAll = read('public/styles/app.css')
+const css = cssAll.slice(0, cssAll.indexOf(' * VIEWER PAGE'))
 const panel = read('src/ui/panel.ts')
 
 /** The capture bar's markup, from its opening tag up to the More sheet that follows it. */
@@ -107,12 +110,12 @@ test('the rail names and tooltips keep their wording, with the caption words add
 test('the captions are styled once, at 12 px on one line, inside controls a thumb can hit', () => {
   assert.doesNotMatch(bar + rail, /-caption"[^>]*style=/, 'no caption carries its own inline style')
   for (const selector of ['#scanner-action-rail \\.rail-caption', '#scan-bar \\.bar-caption']) {
-    const caption = html.match(new RegExp(selector + ' \\{([^}]*)\\}'))
+    const caption = css.match(new RegExp('\\.page-scan ' + selector + ' \\{([^}]*)\\}'))
     assert.ok(caption, selector + ' has its rule in the stylesheet block')
     assert.match(caption[1] ?? '', /font-size:\s*12px;/)
     assert.match(caption[1] ?? '', /white-space:\s*nowrap;/, 'one line, no wrapping')
   }
-  const sheetControls = html.match(/#scanner-action-rail > button,\s*#scanner-action-rail > a \{([^}]*)\}/)
+  const sheetControls = css.match(/\.page-scan #scanner-action-rail > button,\s*\.page-scan #scanner-action-rail > a \{([^}]*)\}/)
   assert.ok(sheetControls, 'the sheet controls have their own rule')
   assert.equal(declaration(sheetControls[1] ?? '', 'height'), '68px')
   const barControls = ruleBody('#scan-bar > :not(#capture-btn)')
@@ -125,16 +128,16 @@ test('the captions are styled once, at 12 px on one line, inside controls a thum
 test('the More sheet is closed until asked for, and the bar keeps five columns', () => {
   const sheet = ruleBody('#scanner-action-rail')
   assert.equal(declaration(sheet, 'display'), 'none')
-  assert.match(html, /#scanner-action-rail\.open \{ display: grid; \}/)
+  assert.match(css, /\.page-scan #scanner-action-rail\.open \{ display: grid; \}/)
   assert.equal(declaration(ruleBody('#scan-bar'), 'grid-template-columns'), '1fr 1fr auto 1fr 1fr')
-  assert.doesNotMatch(html, /@media \(max-width: 380px\) \{[\s\S]{0,200}-caption/, 'narrow phones keep every word')
+  assert.doesNotMatch(css, /@media \(max-width: 380px\) \{[\s\S]{0,200}-caption/, 'narrow phones keep every word')
 })
 
 /** The declarations in the stylesheet rule whose selector is exactly `selector`. */
 function ruleBody(selector: string): string {
-  const start = html.indexOf(selector + ' {')
-  assert.ok(start >= 0, selector + ' has its own rule in the stylesheet')
-  return html.slice(start, html.indexOf('}', start))
+  const start = css.indexOf('.page-scan ' + selector + ' {')
+  assert.ok(start >= 0, selector + ' has its own rule in the scan page stylesheet')
+  return css.slice(start, css.indexOf('}', start))
 }
 
 /** The value one rule body sets for `property`, or undefined when it does not set it. */
@@ -154,7 +157,7 @@ test('the Person control is the same glass circle as its rail siblings, and its 
   assert.equal(declaration(count, 'top'), '-4px')
   assert.equal(declaration(count, 'right'), '-4px')
   assert.equal(declaration(count, 'display'), 'none', 'the count stays hidden until the control is recording')
-  assert.ok(html.includes('#person-capture-btn.active #person-capture-count {'), 'the count shows while the control is recording')
+  assert.ok(css.includes('.page-scan #person-capture-btn.active #person-capture-count {'), 'the count shows while the control is recording')
   assert.match(rail, /<span id="person-capture-count"><\/span>/, 'the count hook is kept')
 })
 

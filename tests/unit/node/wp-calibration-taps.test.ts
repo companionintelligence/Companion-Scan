@@ -153,7 +153,7 @@ const floorAt = (y: number): GroundReading => ({ y, locked: true, inlierCount: 4
 
 /** One thing the ring was told: the element hidden or shown, its state set, its fill set. */
 interface RingEvent {
-  key: 'hidden' | 'state' | 'background'
+  key: 'hidden' | 'state' | 'fill'
   value: unknown
 }
 
@@ -167,10 +167,10 @@ function ringTarget(): HoldRingTarget & { events: RingEvent[] } {
       return true
     },
   })
-  const style = new Proxy({ background: '' }, {
+  const style = new Proxy({ setProperty(name: string, value: string) { (style as Record<string, string>)[name] = value } } as Record<string, unknown>, {
     set(object, key, value) {
       ;(object as Record<string | symbol, unknown>)[key] = value
-      if (key === 'background') events.push({ key: 'background', value })
+      if (key === '--hold-deg') events.push({ key: 'fill', value })
       return true
     },
   })
@@ -431,10 +431,10 @@ test('ring: painted as a conic gradient filled to the fraction, with its state; 
   paintHoldRing(target, { fraction: 0.5, steady: true })
   assert.equal(target.hidden, false)
   assert.equal(target.dataset['state'], 'steady')
-  assert.match(target.style.background, /^conic-gradient\(var\(--hold-ring, #72ddd4\) 180deg, rgba\(114, 221, 212, 0\.18\) 0\)$/)
+  assert.equal((target.style as unknown as Record<string, string>)['--hold-deg'], '180deg')
   paintHoldRing(target, { fraction: 1, steady: false })
   assert.equal(target.dataset['state'], 'unsteady')
-  assert.match(target.style.background, / 360deg, /)
+  assert.equal((target.style as unknown as Record<string, string>)['--hold-deg'], '360deg')
   paintHoldRing(target, null)
   assert.equal(target.hidden, true)
 })
@@ -747,7 +747,7 @@ test('the words of a tap used anyway: the range and the scatter it was let past,
 test('the ring fills as frames arrive, warns when they scatter, and is hidden when the tap is done, taken or refused', async () => {
   const steady = sampledFlow(fakeProvider({ frames: burstAt(TRUTH, 0.003, 51) }))
   accepted(await read(steady))
-  const fills = steady.ring.events.filter((e) => e.key === 'background').map((e) => e.value)
+  const fills = steady.ring.events.filter((e) => e.key === 'fill').map((e) => e.value)
   assert.equal(fills.length, 12, 'painted for each frame')
   assert.ok(new Set(fills).size > 5, 'and it advanced')
   assert.ok(steady.ring.events.every((e) => !(e.key === 'state' && e.value === 'unsteady')))
@@ -760,7 +760,7 @@ test('the ring fills as frames arrive, warns when they scatter, and is hidden wh
 })
 
 test('a ring that cannot be drawn costs the tap nothing', async () => {
-  for (const ring of [() => null, () => { throw new Error('no element') }, () => ({ get hidden() { return true }, set hidden(_: boolean | string) { throw new Error('read only') }, dataset: {}, style: { background: '' } })]) {
+  for (const ring of [() => null, () => { throw new Error('no element') }, () => ({ get hidden() { return true }, set hidden(_: boolean | string) { throw new Error('read only') }, dataset: {}, style: { setProperty() { throw new Error('read only') } } })]) {
     const taps = createCalibrationTaps({
       sampler: calibrationTapSampler({ provider: fakeProvider({ frames: burstAt(TRUTH, 0.005, 53) }).provider, ground: noFloor }),
       provider: {},

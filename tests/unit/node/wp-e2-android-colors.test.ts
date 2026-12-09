@@ -30,7 +30,10 @@ function definedColors(): Map<string, string> {
 test('colorPrimaryDark is the manifest theme colour and AppTheme maps it; colorAccent is --aqua-light; the page gradient starts at colorPrimary', () => {
   const defined = definedColors()
   const manifest = JSON.parse(readFileSync(new URL('../../../public/manifest.json', import.meta.url), 'utf8')) as { theme_color?: string }
-  const index = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8').toLowerCase()
+  // The scan page's styles (index.html links the one stylesheet): everything before the viewer's section.
+  const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8').toLowerCase()
+  const index = css.slice(0, css.indexOf(' * viewer page'))
+  assert.ok(index.includes('html:has(> body.page-scan)'), 'the scan page tokens are scoped to the scan page')
   assert.ok(defined.has('colorPrimaryDark'), 'colorPrimaryDark is defined in values/')
   // AppCompat paints the status bar with the theme's colorPrimaryDark, so AppTheme must map that name to it.
   // The launch activity does not use AppTheme: MainActivity uses AppTheme.NoActionBarLaunch (AndroidManifest.xml),
@@ -43,7 +46,7 @@ test('colorPrimaryDark is the manifest theme colour and AppTheme maps it; colorA
   assert.ok(manifest.theme_color, 'the manifest names a theme colour')
   assert.equal(defined.get('colorPrimaryDark'), manifest.theme_color.toLowerCase())
   assert.ok(defined.has('colorAccent'), 'colorAccent is defined in values/')
-  assert.ok(index.includes(`--aqua-light: ${defined.get('colorAccent')}`), 'colorAccent is --aqua-light in index.html')
+  assert.ok(index.includes(`--aqua-light: ${defined.get('colorAccent')}`), 'colorAccent is --aqua-light in the scan page styles')
   assert.ok(defined.has('colorPrimary'), 'colorPrimary is defined in values/')
   assert.equal(defined.get('colorPrimary'), '#072433', 'colorPrimary is the top colour of the page gradient')
   assert.ok(index.includes('#072433 0%'), 'the page background gradient starts at colorPrimary, #072433')

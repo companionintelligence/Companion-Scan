@@ -155,6 +155,6 @@ test('the scanner marks the person button off, with the reason, while the native
   const failed = main.slice(main.indexOf('    provider.onSessionFailed((failure) => {'), started)
   assert.match(failed, /arStopped = true\n\s+autoCapture\.paused = true\n(\s+\/\/.*\n)*\s+if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n/)
   // And it looks off: the More sheet dims a control marked aria-disabled.
-  const html = readFileSync(join(ROOT, 'index.html'), 'utf8')
-  assert.match(html, /#scanner-action-rail > \[aria-disabled='true'\] \{ opacity: 0\.45; cursor: not-allowed; \}/)
+  const html = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
+  assert.match(html, /.page-scan #scanner-action-rail > \[aria-disabled='true'\] \{ opacity: 0\.45; cursor: not-allowed; \}/)
 })

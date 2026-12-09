@@ -222,12 +222,13 @@ test('a photo nobody wants any more is not shown, and its blob is released; so i
 })
 
 test('the crosshair is placed from where the picture sits in its figure', () => {
-  const cross = { style: { left: '', top: '' } }
+  const props: Record<string, string> = {}
+  const cross = { style: { setProperty: (name: string, value: string) => { props[name] = value } } }
   const expected = referenceCrosshairPixels({ x: 0.25, y: 0.5 }, { width: 200, height: 100 })
   placeReferenceCrosshair(cross, { clientWidth: 200, clientHeight: 100 }, { x: 0.25, y: 0.5 })
-  assert.deepEqual(cross.style, { left: `${expected.left}px`, top: `${expected.top}px` }, 'a picture that fills its figure')
+  assert.deepEqual(props, { '--ar-cross-x': `${expected.left}px`, '--ar-cross-y': `${expected.top}px` }, 'a picture that fills its figure')
   placeReferenceCrosshair(cross, { clientWidth: 200, clientHeight: 100, offsetLeft: 30, offsetTop: 4 }, { x: 0.25, y: 0.5 })
-  assert.deepEqual(cross.style, { left: `${expected.left + 30}px`, top: `${expected.top + 4}px` }, 'a picture centred in a wider figure')
+  assert.deepEqual(props, { '--ar-cross-x': `${expected.left + 30}px`, '--ar-cross-y': `${expected.top + 4}px` }, 'a picture centred in a wider figure')
 })
 
 test('both panels load through it and keep their own words', () => {
