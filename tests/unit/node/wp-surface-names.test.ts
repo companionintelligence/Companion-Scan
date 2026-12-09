@@ -105,8 +105,8 @@ test("the README's table of names says what each file of this repository sets, a
   const index = read('index.html')
   const storyboardFile = 'video/storyboard.json'
   const storyboard = JSON.parse(read(storyboardFile))
-  const titleCard = storyboard.scenes.find((scene: { id: string }) => scene.id === 'title')
-  assert.ok(titleCard, `${storyboardFile} has the product video's title card, the scene with the id "title"`)
+  // The film opens on a room and has no title card, so a caption is what puts the name on screen.
+  assert.ok(storyboard.scenes.some((scene: { caption?: string }) => scene.caption?.includes(storyboard.app.name)), `${storyboardFile}: a caption says "${storyboard.app.name}", the film's name for the app`)
 
   // For each row: the names its files set, and those files, which are the ones its "Set in" cell names.
   const expected: Record<string, { shows: string[]; setIn: string[] }> = {
@@ -121,7 +121,7 @@ test("the README's table of names says what each file of this repository sets, a
     'Web app, installed from the browser': { shows: [manifest.name, manifest.short_name, ...webPages.map(appleTitle)], setIn: [webManifest, ...webPages] },
     'Start screen, in the browser and the phone apps': { shows: [captured(index, /<div id="start-title">([^<]*)<\/div>/, 'the start screen\'s #start-title')], setIn: ['index.html'] },
     'Editor, browser tab': { shows: [html('viewer.html')], setIn: ['viewer.html', 'src/viewer/viewer.ts'] },
-    'Product video, title card': { shows: [storyboard.app.name, titleCard.title], setIn: [storyboardFile] },
+    'Product video': { shows: [storyboard.app.name], setIn: [storyboardFile] },
     'This repository': { shows: [REPO_NAME], setIn: [] },
   }
   for (const [surface, { shows, setIn }] of Object.entries(expected)) {
@@ -182,11 +182,10 @@ const OLD_NAME = /CI-Spatial(?![\w-])/
  * Lines that may say CI-Spatial, by doc. Each entry is a phrase the kept line contains. Most record what the repository
  * was called when they were written: the naming decision of foundation-updates/0009 and 0011, and the atlas's account of
  * that wave and of its own first read. The rest name what still has the old name: the folder of a clone made before the
- * rename, which ci-local's --repo matches in its workspace, and the product video's title card.
+ * rename, which ci-local's --repo matches in its workspace.
  */
 const HISTORY: Record<string, string[]> = {
   'README.md': [
-    '| Product video, title card | CI-Spatial |',
     'CI-Spatial if you cloned it before the rename',
   ],
   'docs/operations/CI.md': [

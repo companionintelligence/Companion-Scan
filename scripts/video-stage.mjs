@@ -8,26 +8,15 @@
  * so an unattended runner can start it, poll `/health`, capture, and kill it:
  *
  *   1. generates the synthetic test homes (scripts/generate-test-homes.mjs)
- *   2. places the first VIDEO_SCANS of them ADJACENT (see below)
+ *   2. gives the rooms it will film plain names and no address or position
  *   3. starts the API server (node server/main.ts) on isolated data dirs, waits for /health
- *   4. seeds those homes into world "default" and waits for the optimize jobs
+ *   4. creates the Place "Demo home", seeds the rooms into it and waits for the optimize jobs
  *   5. runs Vite in the foreground; SIGINT/SIGTERM tears the API down too
  *
- * ── Why step 2 exists ────────────────────────────────────────────────────────
- * src/shared/test-homes.ts offsets every generated home by 0.0011 deg of
- * latitude — about 122 m. Three six-metre rooms spread over a quarter of a
- * kilometre is what used to fill the World Editor shots with black, and what
- * flung the two off-camera rooms' semantic labels into the top-right corner of
- * the frame, on top of #inspector-panel. Nothing about the product is faked by
- * moving them: the geo pose is fixture data, the viewer's geo->local assembly is
- * untouched, and "every room you scan lands in one 3D world" is then literally
- * what the viewport shows. video/README.md calls this out as the better of the
- * two framing fixes.
- *
- * The rooms are laid out WEST of the auto-selected scan (the newest upload, i.e.
- * the last one seeded). #btn-reset-camera frames that scan, and its neighbours
- * then sit up-and-left inside the canvas. Stepping them east or south instead
- * puts them behind the camera and out of frame — measured, not guessed.
+ * The rooms are not aligned with each other, as three real phone scans without a Place
+ * frame would not be, so the editor puts them on its grid where they overlap. A shot of
+ * the 3D view therefore shows one room at a time (the scan list's checkboxes), and no
+ * shot implies that the product lines rooms up on its own.
  *
  * ── Why the API is on its own port ───────────────────────────────────────────
  * vite.config.ts proxies /infer, /worlds, /scans, /jobs, … to API_TARGET, so the
@@ -92,7 +81,7 @@ console.log('[stage] generating test homes')
 await run('node', ['scripts/generate-test-homes.mjs'])
 await run('node', ['scripts/generate-cv-images.mjs'])
 
-// ── 2. place them adjacent ───────────────────────────────────────────────────
+// ── 2. choose and name the rooms ─────────────────────────────────────────────
 /** GLB basenames, in seed order — chosen in step 2, consumed in step 4. */
 let stagedHomes = []
 {
@@ -103,10 +92,9 @@ let stagedHomes = []
   // index.json is ordered archetype-major with variants A/B/C, so `slice(0, 3)`
   // handed the World Editor "Studio Apartment A", "Studio Apartment B" and
   // "Studio Apartment C" — three ±12% rescalings of one room, with near-identical
-  // furniture. The whole claim of the World Editor is that separate scans of
-  // separate rooms assemble into one world; a scan list of three same-named
-  // rooms argues the opposite, and reads like the seeder ran three times by
-  // mistake.
+  // furniture. The film says separate rooms go into one Place; a scan list of
+  // three same-named rooms argues the opposite, and reads like the seeder ran
+  // three times by mistake.
   //
   // Deduping on `entry.slug` does NOT fix that, although it reads as if it
   // should: the slug carries the VARIANT as well as the archetype ("studio-a",
@@ -117,13 +105,12 @@ let stagedHomes = []
   // trailing one-letter variant removed.
   const archetypeOf = (entry) => entry.slug.replace(/-[a-z]$/, '')
 
-  // The storyboard's line over these shots is "Every room you scan lands in one
-  // 3D world", so the seeded homes are rooms of one house — a living room, a
-  // kitchen and a home office. Deduping by archetype alone would take the first
-  // three archetypes in the file (a studio apartment, a one-bedroom and a living
-  // room), which mixes whole dwellings with rooms inside one and argues for a
-  // neighbourhood rather than a home. Still fixture data, still deterministic,
-  // but now shaped like the claim the narration makes.
+  // The storyboard's line over these shots is "Room by room, into one Place", so
+  // the seeded homes are rooms of one house: a living room, a kitchen and a home
+  // office. Deduping by archetype alone would take the first three archetypes in
+  // the file (a studio apartment, a one-bedroom and a living room), which mixes
+  // whole dwellings with rooms inside one and argues for a neighbourhood rather
+  // than a home. Still fixture data, still deterministic.
   const PREFERRED = ['living-room', 'kitchen', 'office']
 
   const firstOfArchetype = new Map()
@@ -145,24 +132,19 @@ let stagedHomes = []
   for (const entry of firstOfArchetype.values()) take(entry)
   // Last resort only: fewer archetypes exist than SCAN_COUNT wants.
   for (const entry of all) take(entry)
-  // ~8.8 m of longitude per step at this latitude: three rooms in a row, not
-  // three addresses in a neighbourhood.
-  const STEP_LNG = 0.0001
-  const first = JSON.parse(readFileSync(join(homesDir, index[0].meta), 'utf8'))
-  const baseLat = first.geoLat
-  const baseLng = first.geoLng
-  index.forEach((entry, i) => {
+  // The film's scan list reads like a home, not like a test set: "Kitchen", not "Kitchen A".
+  // The generator's made-up street address and position would otherwise be on screen.
+  const ROOM_NAMES = { 'living-room': 'Living room', kitchen: 'Kitchen', office: 'Office' }
+  const names = index.map((entry) => {
     const file = join(homesDir, entry.meta)
     const meta = JSON.parse(readFileSync(file, 'utf8'))
-    meta.geoLat = baseLat
-    meta.geoLng = Math.round((baseLng + i * STEP_LNG) * 1e6) / 1e6
+    meta.scanName = ROOM_NAMES[archetypeOf(entry)] ?? meta.scanName
+    for (const key of ['geoLat', 'geoLng', 'geoBearing', 'geoAddress', 'geoFixedAt']) delete meta[key]
     writeFileSync(file, JSON.stringify(meta, null, 2))
+    return meta.scanName
   })
   stagedHomes = index.map((entry) => entry.file.replace(/\.glb$/, ''))
-  console.log(
-    `[stage] ${index.length} homes placed ${Math.round(STEP_LNG * 111_320 * Math.cos(baseLat * Math.PI / 180))} m apart`
-    + `: ${index.map((e) => e.name).join(', ')}`,
-  )
+  console.log(`[stage] rooms: ${names.join(', ')}`)
 }
 
 // ── 3. API ───────────────────────────────────────────────────────────────────
@@ -179,13 +161,27 @@ background(process.execPath, ['server/main.ts'], {
   SCANS_DIR: join(DATA, 'scans'),
   WORLDS_DIR: join(DATA, 'worlds'),
   SUMMARIES_DIR: join(DATA, 'summaries'),
+  // Without this the Place the stage creates lands in the checkout's own ./projects.json.
+  PROJECTS_FILE: join(DATA, 'projects.json'),
 })
 await waitFor(`${api}/health`, 'API server')
 
 // ── 4. seed ──────────────────────────────────────────────────────────────────
-console.log(`[stage] seeding ${SCAN_COUNT} homes`)
+// One Place holds the rooms. Its name is on screen, so a viewer can tell the rooms are made up
+// without a banner. /viewer.html with no parameters opens the Place of the newest scan, so no
+// shot has to know the generated Place id.
+const place = await fetch(`${api}/projects`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ name: 'Demo home' }),
+}).then(async (r) => {
+  if (!r.ok) throw new Error(`could not create the Place: HTTP ${r.status} ${await r.text()}`)
+  return r.json()
+})
+
+console.log(`[stage] seeding ${SCAN_COUNT} homes into "${place.name}"`)
 await run('node', ['scripts/seed-test-homes.mjs'], {
-  env: { ...process.env, SERVER_URL: api, COUNT: String(SCAN_COUNT), HOMES: stagedHomes.join(',') },
+  env: { ...process.env, SERVER_URL: api, COUNT: String(SCAN_COUNT), HOMES: stagedHomes.join(','), PROJECT_ID: place.projectId },
 })
 // Every viewer shot waits on "Ready - optimized", which is only set once the
 // full-quality GLB is in the scene. Block here so a capture cannot start against
