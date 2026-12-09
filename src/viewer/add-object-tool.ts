@@ -109,3 +109,48 @@ function within(obj: THREE.Object3D, root: THREE.Object3D): boolean {
   }
   return false
 }
+
+/** How far from a photo's camera a tag placed by pointing at the photo may land (wave 25, ticket 0007). */
+export const PHOTO_TAG_MAX_M = 6
+
+/** Where a ray from a photo's camera met its scan's mesh: the point in the scan frame, and how far it is from the camera. */
+export interface ScanMeshHit {
+  point: THREE.Vector3
+  distanceM: number
+  object: THREE.Object3D
+}
+
+/**
+ * Where a ray in a scan's own frame (a photo's camera ray, `frameRay` in src/shared/frame-projection.ts) first meets a
+ * drawn mesh of that scan: the scan is `root`, whose placement takes the ray into the scene. Only meshes under `root`
+ * count, so a scan placed over another is not tagged through it; points do not (a sparse cloud would put the tag on
+ * whichever point the ray happens to graze), and neither do `excluded` (the photos' own frustums and planes, the gizmo)
+ * or a hidden node. Unlike `surfaceAt`, a wall or a ceiling takes the tag: the photo's camera stood in the room, so the
+ * first surface along its ray is the one it saw.
+ *
+ * Null when that first mesh is further than `maxM` from the camera, or there is none: the caller refuses rather than
+ * guessing a distance.
+ */
+export function scanMeshAlong(
+  root: THREE.Object3D,
+  ray: { origin: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } },
+  excluded: readonly THREE.Object3D[] = [],
+  maxM = PHOTO_TAG_MAX_M,
+): ScanMeshHit | null {
+  root.updateMatrixWorld(true)
+  const origin = new THREE.Vector3(ray.origin.x, ray.origin.y, ray.origin.z)
+  const raycaster = new THREE.Raycaster(
+    origin.clone().applyMatrix4(root.matrixWorld),
+    new THREE.Vector3(ray.direction.x, ray.direction.y, ray.direction.z).transformDirection(root.matrixWorld),
+  )
+  for (const hit of raycaster.intersectObject(root, true)) {
+    const object = hit.object
+    if (!(object instanceof THREE.Mesh)) continue
+    if (!objectRenderable(object) || object.name.startsWith('measure-')) continue
+    if (excluded.some((skip) => within(object, skip))) continue
+    const point = root.worldToLocal(hit.point.clone())
+    const distanceM = point.distanceTo(origin)
+    return distanceM <= maxM ? { point, distanceM, object } : null
+  }
+  return null
+}

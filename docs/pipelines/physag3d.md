@@ -52,9 +52,10 @@ POST /worlds/<slug>/jobs
 | `payload.keyframe` | yes | The file name of one of that session's keyframes, `kf-NNNNN.jpg`, as `GET /sessions/:id/keyframes/:file` serves it |
 | `payload.thingId` | no | A Thing in this Place. Recorded on the artifacts and used in their labels; it does not change what is sent |
 
-**Why a keyframe.** It is the simplest image of a Thing the server holds as a file of its own, and the largest. A
-detection's photo crop reaches the server only inside the scan's GLB, as a data URL of at most 256 px in a node's extras
-(`src/export/gltf.ts`, `captureDetectionThumbnail`), and nothing on the server reads it out. Both names are shape-checked
+**Why a keyframe.** It is the largest image of a Thing the server holds as a file of its own. A detection's photo
+crop is at most 256 px (`captureDetectionThumbnail`). Since wave 25's ticket 0008 a new scan's crops are files too,
+`<scan>.crops/<objectId>.jpg` (`server/scan_crops.ts`); a scan uploaded before that has its crops only inside its GLB,
+as data URLs in the nodes' extras, which nothing on the server reads out. Both names are shape-checked
 the way the keyframe route checks them, so neither can name a path outside the session folder. A request that breaks a
 rule fails when the job queue reaches it, with a message that says which rule.
 

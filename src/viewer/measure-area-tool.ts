@@ -52,9 +52,10 @@ export interface ObjectEdits {
 const NO_EDITS: ObjectEdits = { editPatches: () => [], isUnsaved: () => false }
 
 // Meshes and point clouds the editor draws over a scan that are not its captured surface. The names are set by
-// buildPanopticMarkers (./panoptic-layer.ts) and showGhost (./register-proposal.ts), the layer by viewer.ts.
+// buildPanopticMarkers (./panoptic-layer.ts) and showGhost (./register-proposal.ts), the layers by viewer.ts: the photo
+// planes, and the frustums, which hold the selected photo's plane (./frame-photos.ts).
 const OVERLAY_NAMES = new Set(['panoptic-placed-objects', 'alignment check preview'])
-const OVERLAY_LAYERS = new Set(['rgbFrames'])
+const OVERLAY_LAYERS = new Set(['rgbFrames', 'cameraFrustums'])
 
 export interface PickedPoint {
   position: THREE.Vector3

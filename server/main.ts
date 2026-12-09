@@ -48,6 +48,7 @@
  * GET  /sessions/:id/clip/:file   the durable person clip (ranged; at most 8 MiB per 206, follow Content-Range)
  * GET  /sessions/:id/pose-track.json  camera track recorded beside a person clip
  * GET  /scans/:base.4d/:frame     one timestep of a 4D person sequence
+ * GET  /scans/:base.crops/:objectId.jpg  one detection's photo crop, stored by the upload (server/scan_crops.ts)
  * GET  /rtc-signal         WebSocket upgrade — signalling relay (preview pair + take rooms)
  * GET  /events             WebSocket upgrade — server event broadcast (scans/jobs)
  *
@@ -55,14 +56,15 @@
  *   GET  /health                         → { status, model, mode, engineLoadState, … } (open on every install)
  *   GET  /scan-locations, /project-locations  → map pins for the scans and the Places
  *   GET  /sessions                       → the capture sessions on this server
- *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG, or the measured depth PNG beside it
+ *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG, or the measured depth PNG beside it (behind sign-in: a
+ *                                          session; a JPEG also opens with a token of a Place it is a photo of)
  *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json,
  *        pose-refine.manifest.json, pose-refine.poses.json  → a session's reconstruction files
  *   GET  /scans/<base>.<suffix>          → a scan's sidecars (SPLAT_ARTIFACT_MIME: splat, 4D, panoptic-lift and floor-plan files, and
  *                                          the RoomPlan room the iOS app sent with the scan)
  *   GET  /projects/:id/world             → a Place's world
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
- *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /export.glb; POST /patches,
+ *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /inventory, /export.glb; POST /patches,
  *        /patches/revert, /comments, /jobs  → one world (404 for a world with no file, except default and a Place's)
  *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
@@ -86,7 +88,7 @@ import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
 import { startWsHeartbeat } from './ws_heartbeat.ts'
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { REPO_ROOT } from './repo-root.ts'
 import { DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom } from './inference.ts'
@@ -276,6 +278,7 @@ import {
   portalConfigProblem,
   registerPortalAuth,
   requireScanSession,
+  scanSessionFor,
   sessionClaimsFor,
   setFallbackSessionSecret,
   signInEnabled,
@@ -322,6 +325,7 @@ import { storeUploadedScan } from './world/scan_store.ts'
 import { ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
+import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
@@ -353,6 +357,7 @@ import {
   runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike, type ScanDetectionInput,
 } from './thing_match.ts'
 import { readSidecarDetections } from './world/sidecar_detections.ts'
+import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv } from './inventory.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
@@ -857,8 +862,17 @@ const scanAuthCfg = portalAuthConfig()
 const FDANYONE_TOKEN = process.env.FDANYONE_TOKEN ?? ''
 // Whether the guard below goes in. The start-up warning for an API other machines can reach reads it too (serve, below).
 const SESSION_GUARD_ON = scanAuthCfg.enabled || process.env.SCAN_REQUIRE_AUTH === '1'
+// A keyframe photo makes its own check (keyframeDenial, at its route): a Companion session, as the guard asks, or a token
+// of a Place whose scans it belongs to, so a person a Place was shared with sees the photos its frames and inventory
+// name. The measured depth map beside it stays behind the guard.
+const KEYFRAME_PATH = /^\/sessions\/[^/]+\/keyframes\/([^/]+)$/
+const isKeyframeFetch = (c: Context): boolean => {
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return false
+  const file = KEYFRAME_PATH.exec(c.req.path)?.[1]
+  return file !== undefined && KEYFRAME_FILE_RE.test(file)
+}
 if (SESSION_GUARD_ON) {
-  const sessionGuard = requireScanSession(scanAuthCfg, (c) => isPersonClipFetch(c, FDANYONE_TOKEN))
+  const sessionGuard = requireScanSession(scanAuthCfg, (c) => isPersonClipFetch(c, FDANYONE_TOKEN) || isKeyframeFetch(c))
   for (const path of SESSION_GUARDED_PATHS) {
     app.use(path, sessionGuard)
     app.use(`${path}/*`, sessionGuard)
@@ -1207,6 +1221,13 @@ app.post('/upload-scan', async (c) => {
     const room = uploadedRoomPlan(roomRaw)
     const roomPlanRejected = room && 'rejected' in room ? room.rejected : null
 
+    // The detections' photo crops, each its own `crop:<objectId>` part, stored as `<name>.crops/<objectId>.jpg`; the
+    // GLB's references to them are written under the name the scan gets (server/scan_crops.ts). A refused crop never
+    // refuses the scan.
+    const { crops, refused: cropsRefused } = await cropsOfForm(form)
+    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${cropsRefused.slice(0, 5).join('; ')}`)
+    const cropIds = new Set(crops.keys())
+
     // A millisecond timestamp does NOT guarantee uniqueness, so the name is claimed atomically and disambiguated on a
     // real collision. The sidecar is stored before the .glb can be listed, and the .glb appears whole: a read of the
     // world in between would otherwise build the scan's row without its calibration (server/world/scan_store.ts).
@@ -1214,11 +1235,12 @@ app.post('/upload-scan', async (c) => {
       dir: SCANS_DIR,
       ts: Date.now(),
       safeName,
-      bytes: new Uint8Array(buffer),
+      bytes: (stored) => glbWithCropsAt(new Uint8Array(buffer), stored, cropIds),
+      crops,
       sidecar: sanitised?.metadata ?? null,
       room: room && 'text' in room ? room.text : null,
     })
-    console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB)`)
+    console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
     const roomPlanFile = room && 'text' in room ? filename.replace(/\.glb$/, ROOM_PLAN_SUFFIX) : null
@@ -1790,12 +1812,63 @@ app.delete('/sessions/:id', async (c) => {
   return c.json(reply.body, reply.status)
 })
 
+
+/** Every world on disk, for a check that has to find which of them a token opens. */
+async function worldsOnDisk(): Promise<WorldProject[]> {
+  const worlds: WorldProject[] = []
+  try {
+    for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      try {
+        const world = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${entry.name}`, 'utf8')) as WorldProject
+        if (Array.isArray(world.scans)) worlds.push(world)
+      } catch { /* one broken world */ }
+    }
+  } catch { /* no worlds directory yet */ }
+  return worlds
+}
+
+/**
+ * Who may see a session's keyframes (wave 25, ticket 0009). On an open install, anyone, as every world read there.
+ * Otherwise a Companion session (the session guard's rule for every /sessions route), or a viewer token, or better, of a
+ * Place that lists a scan of this session: the photos `GET /worlds/:slug/frames` and `/inventory` name are readable
+ * with the token those routes took. A token of another Place is a 403. A token no Place knows is no credential, so it is
+ * the guard's 401. The guard lets the request through to here (isKeyframeFetch) so that this check, not the guard's,
+ * decides.
+ */
+async function keyframeDenial(c: Context, sessionId: string): Promise<Response | null> {
+  // Keyframes are behind a credential where the session guard is (SESSION_GUARD_ON). With WORLD_STRICT_AUTH=1 alone the
+  // session and scan routes stay open (README.md, "Strict world authorisation"), and so do these: a scan's GLB is as open
+  // as its photos.
+  if (!SESSION_GUARD_ON) return null
+  if (await scanSessionFor(c, scanAuthCfg)) return null
+  const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
+  let known = false
+  if (tokens.length > 0) {
+    for (const world of await worldsOnDisk()) {
+      // Member tokens only: a session was checked above.
+      const caller = await worldCallerFor(world, tokens, async () => false)
+      if (!caller.member) continue
+      known = true
+      if (world.scans.some((scan) => scan?.sessionId === sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
+    }
+  }
+  return known
+    ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
+    : c.json({ error: 'Sign in with your Companion Account, or open this photo from its Place with the Place\'s link.' }, 401)
+}
+
 app.get('/sessions/:id/keyframes/:file', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   const file = c.req.param('file')
   // A frame, or the measured depth map that came with it (server/keyframe_sensor_depth.ts). The phone's grid is not served.
   const isDepth = SENSOR_DEPTH_FILE_RE.test(file)
   if (!dir || !(isDepth || KEYFRAME_FILE_RE.test(file))) return c.json({ error: 'Invalid keyframe path' }, 400)
+  // A depth map passed the session guard already; a photo skipped it and is checked here.
+  if (!isDepth) {
+    const denied = await keyframeDenial(c, c.req.param('id'))
+    if (denied) return denied
+  }
   try {
     const data = await readBytes(`${dir}/${file}`)
     return new Response(data, {
@@ -1872,19 +1945,22 @@ const CLIP_FILE_MIME: Record<string, string> = {
 // GET /scans/:base.4d/:frame — one timestep of a 4D person sequence.
 // GET /scans/:base.interactive/:file — one interactive asset's GLB or delivery
 // report (`<jobId>.glb`, `<jobId>.delivery.json`; server/physag3d/physag3d.ts).
+// GET /scans/:base.crops/:objectId.jpg — one detection's photo crop, which the
+// upload stored beside its scan (server/scan_crops.ts).
 //
 // The only artifact route with a path segment beyond the flat SCANS_DIR. A
 // sequence is hundreds of files, and the flat suffix-allowlist route this repo
 // otherwise uses would need a per-frame regex; a directory also keeps
 // `GET /scans`'s sweep from walking them, and keeps an asset's GLB from being
 // listed as a scan. Same traversal guard as every other artifact route, applied
-// to both segments. One route for both folders because a second one registered
-// after this would never run: this one answers 404 for any other base.
+// to both segments. One route for all three folders because a second one
+// registered after this would never run: this one answers 404 for any other base.
 app.get('/scans/:base/:frame', async (c) => {
   const base = c.req.param('base')
   const frame = c.req.param('frame')
   const sequence = base.endsWith('.4d')
-  if (!sequence && !base.endsWith(INTERACTIVE_ASSET_DIR_SUFFIX)) return c.json({ error: 'Not found' }, 404)
+  const crop = base.endsWith(CROPS_DIR_SUFFIX)
+  if (!sequence && !crop && !base.endsWith(INTERACTIVE_ASSET_DIR_SUFFIX)) return c.json({ error: 'Not found' }, 404)
   for (const part of [base, frame]) {
     if (part.includes('/') || part.includes('\\') || part.startsWith('.') || part.includes('..')) {
       return c.json({ error: 'Invalid path' }, 400)
@@ -1893,8 +1969,9 @@ app.get('/scans/:base/:frame', async (c) => {
   // Allowlist the frame shape rather than sanitising it — the writer is the
   // subsystem and the names are fully determined. An asset folder serves the
   // two files a job lands and nothing else, so its case folder is never served.
-  const contentType = sequence ? 'application/octet-stream' : interactiveAssetFileMime(frame)
+  const contentType = sequence ? 'application/octet-stream' : crop ? 'image/jpeg' : interactiveAssetFileMime(frame)
   if (sequence && !/^frame-\d{5}\.(sog|ply)$/.test(frame)) return c.json({ error: 'Invalid frame path' }, 400)
+  if (crop && !isCropFileName(frame)) return c.json({ error: 'Invalid crop path' }, 400)
   if (!contentType) return c.json({ error: 'Invalid asset path' }, 400)
 
   try {
@@ -7491,6 +7568,36 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
     count: frames.length,
     frames,
   })
+})
+
+// The Place's physical inventory (server/inventory.ts): one row per thing, with the name and Companion Memory category a
+// person set in the editor (else the scan's), where it is, and the keyframes that show it. `?format=csv` gives a
+// spreadsheet. It reads each scan's sidecar and keyframe log and writes nothing. A row names photos by the keyframe
+// route, so it is scan data: a viewer's token, as for the frames route above.
+app.get('/worlds/:slug/inventory', async (c) => {
+  const slug = c.req.param('slug')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'viewer')
+  if (denied) return denied
+  const scans = await Promise.all(world.scans.map(async (scan) => ({
+    scan,
+    detections: readSidecarDetections((await readScanSidecar(scan.filename))?.['detections']),
+    frames: await frameObservationsForScan(scan, 2000),
+  })))
+  const rows = buildInventory(world, scans)
+  const headers = { 'Cache-Control': 'private, no-store' }
+  if (c.req.query('format') === 'csv') {
+    // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
+    return new Response(inventoryCsv(rows, clientBaseUrl(c)), {
+      headers: {
+        ...headers,
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${safeSlug(slug)}-inventory.csv"`,
+      },
+    })
+  }
+  return c.json({ schemaVersion: INVENTORY_SCHEMA_VERSION, worldId: world.worldId, count: rows.length, rows }, 200, headers)
 })
 
 // The file the export-world job built: every scan's decoded geometry, each detection's photo crop and

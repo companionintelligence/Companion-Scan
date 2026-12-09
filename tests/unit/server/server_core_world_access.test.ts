@@ -25,6 +25,7 @@ import {
   TEST_SESSION_SECRET,
   waitForJob,
   worldTokens,
+  writeWorldLike,
 } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
 import * as fs from 'node:fs/promises'
@@ -88,7 +89,7 @@ test('world access, an install open by design', async (t) => {
 
     await t.test('F-03: a world that has no file is a 404 on every route, and none is written', async () => {
       const before = await worldFiles(server)
-      for (const path of ['', '/patches', '/comments', '/jobs', '/share', '/frames/scan-x', '/export.glb']) {
+      for (const path of ['', '/patches', '/comments', '/jobs', '/share', '/frames/scan-x', '/inventory', '/export.glb']) {
         const reply = await server.get(`/worlds/never-made${path}`)
         assertEquals(reply.status, 404, why(`GET /worlds/never-made${path}`))
       }
@@ -207,6 +208,14 @@ test('world access, sign-in on (strict world auth)', async (t) => {
       assertEquals((await server.post('/worlds/default/patches', note, { bearer: session })).status, 401, why('session alone, a write'))
       assertEquals((await server.post('/worlds/default/patches', note, { token: tokens.editor, bearer: session })).status, 200, why('editor token beside the session'))
       assertEquals((await server.get('/worlds/default/frames/scan-x', { bearer: session })).status, 401, why('frames need a viewer token'))
+      // The inventory names keyframes, so it is scan data like the frames (server/inventory.ts).
+      assertEquals((await server.get('/worlds/default/inventory', { bearer: session })).status, 401, why('the inventory needs a viewer token'))
+      const inventory = await server.get('/worlds/default/inventory', { token: tokens.viewer })
+      assertEquals(inventory.status, 200, why('the inventory, viewer token'))
+      assertEquals(inventory.json<{ schemaVersion: number; rows: unknown[] }>().rows, [])
+      const csv = await server.get('/worlds/default/inventory?format=csv', { token: tokens.viewer })
+      assertEquals([csv.status, csv.headers.get('content-type'), csv.headers.get('cache-control')], [200, 'text/csv; charset=utf-8', 'private, no-store'])
+      assertEquals(csv.text.split('\r\n')[0]!.slice(0, 15), 'label,category,', 'one header line and no rows')
       assertEquals((await server.get('/worlds/default', { bearer: 'not-a-token' })).status, 403)
     })
 
@@ -254,16 +263,66 @@ test('world access, sign-in on (strict world auth)', async (t) => {
       assertEquals((await server.request('DELETE', '/projects/proj-none')).status, 401, why('no session'))
       await changePlaceWithNoWorldToken(server, { bearer: session })
     })
+
+    // README.md ("Strict world authorisation"): the photos a Place's frames and inventory name (wave 25, ticket 0009).
+    await t.test('a keyframe opens with a session, or with a token of a Place it is a photo of, and with no other', async () => {
+      const { photos, other } = await placesWithPhotos(server)
+      const kf = `/sessions/${PHOTO_SESSION}/keyframes/kf-00000.jpg`
+      assertEquals((await server.get(kf)).status, 401, why('no credential'))
+      const bySession = await server.get(kf, { bearer: session })
+      assertEquals([bySession.status, bySession.headers.get('content-type')], [200, 'image/jpeg'], why('a session, as before'))
+      // A session in the URL counts for nothing (A-03, server/portal_auth.ts scanSessionFor): an <img> carries a URL token.
+      assertEquals((await server.get(kf, { token: session })).status, 401, why('a session as ?token='))
+      for (const role of ['viewer', 'commenter', 'editor', 'owner']) {
+        assertEquals((await server.get(kf, { token: photos[role]! })).status, 200, why(`the Place's ${role} token`))
+      }
+      assertEquals((await server.get(kf, { bearer: photos['viewer']! })).status, 200, why('the viewer token as Bearer'))
+      assertEquals((await server.get(kf, { token: other['viewer']! })).status, 403, why("another Place's token"))
+      assertEquals((await server.get(kf, { token: tokens.owner! })).status, 403, why("the default world's owner token: it lists no scan of this session"))
+      // A token no Place knows is no credential: the gate's 401, as for the 4D service's token (server_core_requests).
+      assertEquals((await server.get(kf, { token: 'not-a-token' })).status, 401, why('a made-up token'))
+      // A Place's token opens only its own sessions' photos.
+      assertEquals((await server.get(`/sessions/${OTHER_SESSION}/keyframes/kf-00000.jpg`, { token: photos['viewer']! })).status, 403, why('a session of another Place'))
+      // Only a keyframe's own name skips the guard: anything else under keyframes/ (a depth map, a stray file) still needs a session.
+      assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/keyframes/notes.txt`, { token: photos['viewer']! })).status, 401, why('not a keyframe'))
+      assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/keyframes/kf-00000.sensor-depth.png`, { token: photos['viewer']! })).status, 401, why('a depth map'))
+      // The rest of the session stays behind the guard: the exemption is the keyframe route's alone.
+      assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/pose-track.json`, { token: photos['viewer']! })).status, 401, why('pose track'))
+    })
   } finally {
     await server.stop()
   }
 })
+
+const PHOTO_SESSION = 'sess-kf-photos'
+const OTHER_SESSION = 'sess-kf-elsewhere'
+
+/**
+ * Two Places with a scan each, of two capture sessions that each have one keyframe: `photos` lists PHOTO_SESSION's scan
+ * and `other` OTHER_SESSION's. Their tokens.
+ */
+async function placesWithPhotos(server: RunningServer): Promise<{ photos: Record<string, string>; other: Record<string, string> }> {
+  const place = async (slug: string, sessionId: string) => {
+    const tokens = await writeWorldLike(server, slug)
+    const file = `${server.worldsDir}/${slug}.json`
+    const world = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>
+    world['scans'] = [{ scanId: `scan-${slug}`, filename: `${slug}.glb`, name: slug, sessionId, projectId: null }]
+    await fs.writeFile(file, JSON.stringify(world, null, 2))
+    await fs.mkdir(`${server.sessionsDir}/${sessionId}`, { recursive: true })
+    await fs.writeFile(`${server.sessionsDir}/${sessionId}/kf-00000.jpg`, new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))
+    return tokens
+  }
+  return { photos: await place('photos', PHOTO_SESSION), other: await place('elsewhere', OTHER_SESSION) }
+}
 
 // README.md ("Strict world authorisation"): with sign-in off there is no session guard, whatever this flag says.
 test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes, the Place and scan routes stay open', async () => {
   const server = await startServer({ WORLD_STRICT_AUTH: '1' })
   try {
     await changePlaceWithNoWorldToken(server, {})
+    // Its photos are as open as its GLBs: no guard, so no keyframe check.
+    await placesWithPhotos(server)
+    assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/keyframes/kf-00000.jpg`)).status, 200, server.log())
     assertEquals((await server.post('/worlds', { shareSlug: 'made-by-anyone' })).status, 201, server.log())
   } finally {
     await server.stop()

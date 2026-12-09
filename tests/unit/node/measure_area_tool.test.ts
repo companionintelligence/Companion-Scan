@@ -18,8 +18,9 @@ import {
   type ObjectEdits,
   type ScanLookup,
 } from '../../../src/viewer/measure-area-tool.ts'
+import { buildFrameLayers } from '../../../src/viewer/frame-photos.ts'
 import { buildPanopticMarkers } from '../../../src/viewer/panoptic-layer.ts'
-import type { EditPatch } from '../../../src/world/types.ts'
+import type { EditPatch, FrameObservation } from '../../../src/world/types.ts'
 
 const close = (actual: number, expected: number, tolerance = 1e-3): void => {
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${expected}, got ${actual}`)
@@ -329,7 +330,42 @@ test('the placed-object markers, the alignment preview and the RGB frames are pa
   // The names and the layer are the ones the editor sets.
   const source = (path: string): string => readFileSync(new URL(`../../../src/viewer/${path}`, import.meta.url), 'utf8')
   assert.match(source('register-proposal.ts'), /group\.name = 'alignment check preview'/)
-  assert.match(source('viewer.ts'), /userData\['layerType'\] = 'rgbFrames'/)
+  // viewer.ts files each scan's frame layers (./frame-photos.ts) under these two layer types.
+  assert.match(source('viewer.ts'), /\[\[frameLayers\.frustums, 'cameraFrustums'\], \[frameLayers\.photos, 'rgbFrames'\]\] as const\) \{\n\s+group\.userData\['scanId'\] = scan\.scanId\n\s+group\.userData\['layerType'\] = type/)
+})
+
+test('a photo frustum over the floor is passed through: its pick targets are on their own layer, the selected photo is an overlay', () => {
+  // One photo taken 1 m up, looking straight down: its frustum's far plane, and the selected photo on it, are 0.75 m up.
+  const frame: FrameObservation = {
+    frameId: 'kf-00000',
+    scanId: 'a',
+    rgbUrl: '/sessions/s/keyframes/kf-00000.jpg',
+    timestamp: 0,
+    pose: { position: { x: 0, y: 1, z: 0 }, rotation: (() => { const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)); return { x: q.x, y: q.y, z: q.z, w: q.w } })() },
+    intrinsics: { width: 720, height: 1280, fovYDeg: 67.7, fx: 956.9, fy: 953.9, cx: 363.7, cy: 654.9 },
+    frustum: { nearM: 0.05, farM: 10, fovYDeg: 67.7, aspect: 720 / 1280 },
+  }
+  const layers = buildFrameLayers('a', [frame], async (rgbUrl) => rgbUrl)
+  assert.ok(layers, 'the frame is drawable')
+  // As viewer.ts files them.
+  layers.frustums.userData['layerType'] = 'cameraFrustums'
+  layers.photos.userData['layerType'] = 'rgbFrames'
+  layers.select(frame.frameId)
+  assert.ok(layers.selectedPhoto(), 'the selected photo is drawn')
+  const scene = sceneWith(scanRoot('a', floorMesh(), layers.frustums, layers.photos))
+
+  // Any raycaster tests layer 0 only, so the editor's other picks never meet the invisible targets; the photo pick does.
+  const raycaster = new THREE.Raycaster()
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
+  const names = raycaster.intersectObjects(scene.children, true).map((hit) => hit.object.name)
+  assert.ok(!names.includes('frame pick targets'), names.join('|'))
+  assert.equal(layers.pick(raycaster)?.frame.frameId, frame.frameId)
+  assert.equal(raycaster.layers.mask, new THREE.Layers().mask, 'the pick leaves the raycaster on its own layers')
+
+  const tool = toolOn(scene)
+  assert.equal(tool.handleClick(at(0, 0)), 'added')
+  close(tool.points[0]!.position.y, 0)
+  layers.dispose()
 })
 
 // ─── The page ────────────────────────────────────────────────────────────────

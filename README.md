@@ -908,11 +908,13 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | Request on one world (`/worlds/<slug>…`) | What it needs |
 |---|---|
 | `GET` of the record, `/patches`, `/comments`, `/jobs` | Nothing, even with sign-in on. The record holds the world's name, location, scans, Things and comments. Its share tokens are blanked for a caller with no token. |
-| `GET /frames/:scanId`, `GET /export.glb` | A viewer token or higher |
+| `GET /frames/:scanId`, `GET /inventory`, `GET /export.glb` | A viewer token or higher |
 | `POST /comments` | A commenter token or higher |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /jobs` | An editor token or higher |
 | `POST /members` (an agent key) | An editor token or higher |
 | `POST /members/:memberId/revoke` | The owner token, also without strict mode |
+
+The photos those routes name are keyframes, served by `GET /sessions/:id/keyframes/:file` behind the session gate. Where the gate is on, that route also opens with a viewer token or higher of a world that lists a scan of that session, so a person a Place was shared with sees its photos without signing in. A token of another world opens none of them, and it opens no other session route, nor the measured depth map beside a photo.
 
 So a signed-in person who opened the editor with no world token can read the world, and the world's patch, comment and job routes refuse their writes. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor with the default world's owner link. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`.
 

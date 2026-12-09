@@ -151,7 +151,14 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   objects twice, and the answer says so. A sighting placed by guess (`placement: 'fallback'`) is counted apart, and
   people and hands are left out, after the Understand step too, though its stored Things keep them: a stored Thing seen
   only by guess is no object, and one also seen measured is where it was measured. A placed scan added since the stored
-  Things were last matched is named in the notes, since its objects are not counted until they are.
+  Things were last matched is named in the notes, since its objects are not counted until they are. The rows are the
+  Place's inventory (`server/inventory.ts`, the rows `GET /worlds/:slug/inventory` serves), laid over those Things, so
+  the editor's edits hold. `label` is a person's name for an object when they gave one (`labelSource: 'person'`), and
+  `kind` is what it is filed under. `category` is Companion Memory's (a person's, the scan's, or one its name suggests,
+  per `categorySource`), and `sceneCategory` is the editor's room word. A fact a person set has the basis `user`. An
+  object a person deleted is not listed; one they placed by hand is, where they put it, citing no sighting. Counts and
+  seats go by `kind`. The label filter matches the label, the kind or the vision model's name, and the category filter
+  matches either category.
 - **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
   scan and GLB node, so they are the same on every request; the matcher's own are random.
 - **Where an object is** is where it was last seen: the newest sighting's position, which is also the figure's evidence.

@@ -11,7 +11,7 @@
  * So the order here is the reverse of what a reader needs to never see a half-made scan:
  *
  *   1. claim the name with a `<name>.glb.part` file (exclusive create, so two uploads cannot take one name),
- *   2. write the bytes into it,
+ *   2. write the bytes into it, and the scan's crops beside it (`<name>.crops/`, server/scan_crops.ts),
  *   3. write the sidecar to a temporary name and rename it into place, and the RoomPlan room the same way when the upload
  *      carried one (`<name>.roomplan.json`, server/room_plan.ts),
  *   4. rename the `.part` to `.glb`.
@@ -29,6 +29,7 @@
 import * as fs from 'node:fs/promises'
 import { isNotFound, isAlreadyExists } from '../fs_util.ts'
 import { ROOM_PLAN_SUFFIX } from '../room_plan.ts'
+import { cropsDirOf, isCropFileName } from '../scan_crops.ts'
 import type { FileHandle } from 'node:fs/promises'
 
 export const PART_SUFFIX = '.part'
@@ -42,7 +43,13 @@ export interface StoreRequest {
   ts: number
   /** The name the sender gave the file, already made safe, with or without `.glb`. */
   safeName: string
-  bytes: Uint8Array
+  /**
+   * The file's bytes, or how to make them from the name it is stored under, once that is claimed: a GLB whose crops
+   * are referenced by the scan's name (server/scan_crops.ts `glbWithCropsAt`).
+   */
+  bytes: Uint8Array | ((filename: string) => Uint8Array)
+  /** The scan's crops, by objectId, written to `<name>.crops/<objectId>.jpg` before the `.glb` appears. */
+  crops?: ReadonlyMap<string, Uint8Array>
   /** The text of the sidecar, or null when the upload carried none. */
   sidecar: string | null
   /** The text of the RoomPlan room to keep beside the scan (server/room_plan.ts), or null or absent when there is none. */
@@ -82,7 +89,7 @@ export async function writeAll(handle: ByteSink, bytes: Uint8Array): Promise<voi
 
 /** Stores the scan and returns the file name it was given: `<ts>_<name>.glb`, or with a suffix when that name was taken. */
 export async function storeUploadedScan(request: StoreRequest): Promise<string> {
-  const { dir, ts, bytes, sidecar, observe } = request
+  const { dir, ts, sidecar, observe } = request
   const room = request.room ?? null
   const stem = request.safeName.replace(/\.glb$/, '')
 
@@ -115,6 +122,8 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
   const final = `${dir}/${filename}`
   const part = `${final}${PART_SUFFIX}`
   const sidecarPath = final.replace(/\.glb$/, '.json')
+  const cropsDir = `${dir}/${cropsDirOf(filename)}`
+  let cropsStored = false
   const sidecarTemp = `${sidecarPath}.${crypto.randomUUID()}.tmp`
   const roomPath = final.replace(/\.glb$/, ROOM_PLAN_SUFFIX)
   const roomTemp = `${roomPath}.${crypto.randomUUID()}.tmp`
@@ -130,11 +139,19 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
   try {
     await observe?.('claimed')
     try {
-      await writeAll(claimedFile, bytes)
+      await writeAll(claimedFile, typeof request.bytes === 'function' ? request.bytes(filename) : request.bytes)
     } finally {
       await closeClaim()
     }
     await observe?.('bytes-written')
+    if (request.crops && request.crops.size > 0) {
+      cropsStored = true
+      await fs.mkdir(cropsDir, { recursive: true })
+      for (const [objectId, crop] of request.crops) {
+        // Named by objectId only: a name that could leave the folder is never written.
+        if (isCropFileName(`${objectId}.jpg`)) await fs.writeFile(`${cropsDir}/${objectId}.jpg`, crop)
+      }
+    }
     if (sidecar !== null) {
       await fs.writeFile(sidecarTemp, sidecar)
       await fs.rename(sidecarTemp, sidecarPath)
@@ -159,6 +176,7 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
       if (sidecarStored) await removeQuietly(sidecarPath)
       await removeQuietly(roomTemp)
       if (roomStored) await removeQuietly(roomPath)
+      if (cropsStored) await fs.rm(cropsDir, { recursive: true, force: true }).catch(() => {})
     }
     throw error
   }

@@ -14,6 +14,7 @@
  * Pure: plain values in and out, and a fetcher handed in for the describe call, so node can test all of it.
  */
 import type { RawObjectFacts } from '../inference/prompt.ts'
+import { THING_CATEGORIES } from '../shared/thing-categories.ts'
 import {
   cleanFactsPatch,
   factSourceLabel,
@@ -65,11 +66,11 @@ export const DETAILS_FIELDS: readonly DetailsFieldDef[] = [
   { id: 'value', label: 'Value', inputs: ['value', 'currency'], facts: ['estimatedValue', 'currency'] },
 ]
 
-/** The broad categories Memory's own examples use, offered as suggestions (the field takes any word). */
-export const CATEGORY_SUGGESTIONS: readonly string[] = [
-  'furniture', 'electronics', 'appliance', 'lighting', 'fixture', 'decor', 'plant', 'kitchenware', 'tools', 'books',
-  'clothing', 'toys', 'sports', 'storage',
-]
+/**
+ * Companion Memory's things categories, offered as suggestions (the field takes any word): the same list the photo
+ * viewer's quick tags offer (src/shared/thing-categories.ts, wave 25 ticket 0001).
+ */
+export const CATEGORY_SUGGESTIONS: readonly string[] = THING_CATEGORIES
 
 /** The fact an input writes (the description writes none). */
 const INPUT_FACT: Partial<Record<DetailsInputId, ObjectFactKey>> = {
