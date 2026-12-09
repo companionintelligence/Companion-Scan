@@ -286,6 +286,9 @@ test.describe('3D Viewer page', () => {
     await page.goto(`${BASE_URL}/viewer.html`, { waitUntil: 'domcontentloaded' })
     // Wait for the list to resolve (scan list is fetched on load)
     await page.waitForTimeout(1500)
+    // A phone opens the editor with its panels closed (src/viewer/editor-layout.ts), so open the list's panel first.
+    const reopen = page.locator('#sidebar-reopen-tab')
+    if (await reopen.isVisible()) await reopen.click()
     const scanList = page.locator('#scan-list')
     await expect(scanList).toBeVisible()
   })
