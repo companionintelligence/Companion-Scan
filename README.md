@@ -101,11 +101,11 @@ holds each row this repository sets to its file.
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
 | Start screen, in the browser and the phone apps | Spatial Memory | `#start-title` in `index.html`, under the line "Companion Intelligence" |
 | Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
-| Product video, title card | CI-Spatial | `app.name` and the `title` scene's `title` in `video/storyboard.json` |
+| Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |
 | This repository | Companion-Scan | GitHub, which still redirects links that use the repository's earlier name |
 
-What the start screen, the editor's tab and the product video should say is the owners' decision
+What the start screen and the editor's tab should say is the owners' decision
 (X-02 of the 2026-12-02 iOS review). The package names, the glTF `generator` tag, the geocoder's
 `User-Agent` and the public site's Cloudflare project still say `ci-spatial`, after the repository's
 earlier name, and the gimbal subsystem's backend still reads `CI_SPATIAL_URL`;
