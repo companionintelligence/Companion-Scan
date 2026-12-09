@@ -58,7 +58,7 @@ import { engineExpected, engineInBundle, type XR8Load } from './ar/engine-state'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
-import { bucket, resolveDetections, mergeDetections, mergeTargets } from './spatial/resolver'
+import { bucket, resolveDetections, mergeWithTargets } from './spatial/resolver'
 import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-objects'
 import { manualTagDetection, manualTagKey } from './scene/manual-tag'
 import { onAddManualTag } from './shared/scan-events'
@@ -1289,12 +1289,12 @@ async function main() {
         // look like a list of duplicate images rather than a list of objects.
         const crops: string[] = []
         for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
-        // Keyed by the record each object lands in (mergeTargets): its own new key, or the record it updates (an object
-        // of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name that
-        // record. Worked out with no await before the merge below, so both see the same detections.
+        // Keyed by the record each object lands in (the merge's `targets`): its own new key, or the record it updates (an
+        // object of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name
+        // that record. No await between the merge and the upsert below, so the upsert writes over what the merge saw.
         const thumbMap = new Map<string, string>()
         const captureKeys = new Set<string>()
-        const targets = mergeTargets(store.currentRunDetections(), worldDets)
+        const { merged, targets, folded } = mergeWithTargets(store.currentRunDetections(), worldDets)
         worldDets.forEach((wd, i) => {
           const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
           captureKeys.add(key)
@@ -1308,8 +1308,7 @@ async function main() {
         // of them into whichever scan is live now.
         const pendingRecord = store.getCapture(pendingCaptureId)
         if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {
-          const merged = mergeDetections(store.currentRunDetections(), worldDets)
-          await store.upsert(merged, thumbMap)
+          await store.upsert(merged, thumbMap, folded)
         }
 
         // While auto-capture runs, the objects count and the status line say what was found; a card after every photo

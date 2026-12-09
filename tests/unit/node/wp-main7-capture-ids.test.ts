@@ -239,7 +239,7 @@ test('source shape: MAIN7-1: every write that follows an analysis checks that it
     const at = main.indexOf(write, docStart)
     assert.ok(at > analysed, 'guarded after the analysis: ' + write)
   }
-  const upsert = main.indexOf('await store.upsert(merged, thumbMap)', docStart)
+  const upsert = main.indexOf('await store.upsert(merged, thumbMap, folded)', docStart)
   assert.ok(upsert > main.indexOf('if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {', docStart), 'the upsert sits inside its check')
 })
 

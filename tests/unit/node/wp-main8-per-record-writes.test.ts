@@ -183,7 +183,7 @@ test('source shape: MAIN8-1: the per-record check has no live-session condition,
   assert.equal(main.split('isSameCapture(').length - 1, 1, 'isSameCapture is used only by the upsert')
   assert.match(
     main,
-    /if \(isSameCapture\(pendingRecord, storedCapture, store\.sessionId\)\) \{\s*const merged = mergeDetections\(store\.currentRunDetections\(\), worldDets\)\s*await store\.upsert\(merged, thumbMap\)/,
+    /if \(isSameCapture\(pendingRecord, storedCapture, store\.sessionId\)\) \{\s*await store\.upsert\(merged, thumbMap, folded\)/,
     'the upsert keeps its live-session check',
   )
 })

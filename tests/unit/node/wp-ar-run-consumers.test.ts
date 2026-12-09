@@ -325,8 +325,8 @@ test('source shape: main.ts starts the run once AR is running, merges into the r
   assert.equal(main.split('store.startArRun(').length - 1, 1, 'one place starts the run')
   assert.match(main.slice(started, run), /disableCaptureControls\('AR did not start/, 'and after the start-failure path has returned, so a failed start has no run')
 
-  assert.match(main, /const merged = mergeDetections\(store\.currentRunDetections\(\), worldDets\)/, 'a new detection is merged into this run\'s, never into an earlier run\'s')
-  assert.doesNotMatch(main, /mergeDetections\(store\.detections/)
+  assert.match(main, /const \{ merged, targets, folded \} = mergeWithTargets\(store\.currentRunDetections\(\), worldDets\)/, 'a new detection is merged into this run\'s, never into an earlier run\'s')
+  assert.doesNotMatch(main, /merge(?:Detections|WithTargets|Targets)\(store\.detections/)
   assert.match(
     main,
     /const resumed = await store\.resumeLatestSession\(readScanEndedAt\(\)\)\n  if \(resumed > 0\) \{\n(?:\s+\/\/.*\n)*\s+overlay\.setStatus\(previousRunNotice\(store\.previousRunCount\(\)\)\)\n  \}/,

@@ -208,6 +208,7 @@ function adoptSighting(det: WorldDetection, volume: SceneVolume, now: number): W
     obb: volumeBox(volume, rotation),
     lastSeenAt: now,
   }
+  delete next.seenFrom
   if (!isFactsEmpty(facts.facts)) {
     next.facts = facts.facts
     next.factSources = facts.sources

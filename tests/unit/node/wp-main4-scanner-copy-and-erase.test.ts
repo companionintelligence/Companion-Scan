@@ -84,12 +84,17 @@ test('source shape: MAIN4-4: the erase takes its captures out of memory before i
   )
   const resolved = main.indexOf('await capture.captureDetectionThumbnail(blob, wd.bbox)')
   const guard = main.indexOf('if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {')
-  const upsert = main.indexOf('await store.upsert(merged, thumbMap)')
+  const upsert = main.indexOf('await store.upsert(merged, thumbMap, folded)')
+  const merge = main.indexOf('const { merged, targets, folded } = mergeWithTargets(store.currentRunDetections(), worldDets)')
   assert.ok(resolved > 0 && guard > resolved, 'the check runs after the detections are resolved')
   assert.ok(upsert > guard, 'the upsert sits inside the check')
   assert.ok(
-    main.slice(guard, upsert).includes('const merged = mergeDetections(store.currentRunDetections(), worldDets)'),
-    'the merge sits inside the same check, and merges into this run\'s detections (WP-02)',
+    merge > resolved && merge < guard,
+    'the merge merges into this run\'s detections (WP-02), after the detections are resolved and before the check',
+  )
+  assert.ok(
+    !/\bawait\b/.test(main.slice(merge, upsert)),
+    'no await between the merge and the upsert, so the upsert writes over the detections the merge saw',
   )
   assert.match(
     main.slice(resolved, guard),
