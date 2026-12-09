@@ -584,10 +584,17 @@ Fixed with this web client, after the runs in the table:
 - Where a phone has no live capture (Scan WebXR on a phone without WebXR), the note "This phone cannot capture live;
   this one does." was drawn under all the cards. It now names the card it means.
 
-For these fixes `npm run verify` passed again, and Chromium ran again on a heavily loaded Mac: some tests timed out in
-the full run and passed when their specs ran again. `mock-editor-homes.spec.ts` looks for scan ids of an older form;
-with the test corrected, which is not part of this change, all six of its tests pass. WebKit and the UI-flow run were
-not repeated.
+For these fixes `npm run verify` passed again. With `main` merged in (#360, and #361, which corrected
+`mock-editor-homes.spec.ts`), both browser suites ran again on 2026-12-08 on a heavily loaded Mac:
+
+- Chromium: 285 passed, 16 skipped, 2 failed, 3 passed on a retry and 7 did not run. The 7 and one of the failures
+  passed when their specs ran again. The other, `mock-scan-load-dedup.spec.ts`, also failed on `main` on that Mac, a
+  timing failure under load.
+- WebKit: 345 passed, 22 skipped and 1 failed, a viewer test in `ar-scan.spec.ts` that also failed on `main`: since
+  #360 a phone opens the editor with its panels closed. With this change the test opens the panel first, and it passes
+  on both Safari profiles.
+
+The UI-flow run was not repeated.
 
 Fixed in [Companion-Scan#360](https://github.com/companionintelligence/Companion-Scan/pull/360), not in this change:
 
@@ -600,6 +607,24 @@ Fixed in [Companion-Scan#360](https://github.com/companionintelligence/Companion
 Not fixed:
 
 - Android Chrome without ARCore moves to 8th Wall only after its install bar is dismissed.
+
+## The splat solve on an iPhone, 2026-12-08
+
+*Make a splat on this iPhone* on hardware: an iPhone 17 Pro Max. The run of 2026-12-08 used a development build of
+2026-12-07 with this change's splat code. The phone also held two splats made on 2026-11-29 with an earlier build.
+The numbers are from the app's own logs.
+
+| Date | Quality | Frames used / taken | Iterations | Gaussians | Solve time | Peak memory |
+|---|---|---|---|---|---|---|
+| 2026-11-29 | Standard | 133 / 202 | 950 | 306,000 | 35 s | 0.8 GB |
+| 2026-11-29 | High | 86 / 132 | 3,000 | 150,000 | 80 s | 0.9 GB |
+| 2026-12-08 | High | 227 / 348 | 3,300 | 121,000 | 112 s | 1.6 GB |
+
+No run crashed or left the thermal state *nominal*, and each wrote a PLY and an SPZ. The capture of 2026-12-08 was
+taken in low light, and the frames it dropped were motion-blurred. Its crash-recovery copy of the frames, about 1.6 GB,
+was gone after the solve, and iOS logged a disk-writes report for the app (no action taken).
+
+Not checked: *View*, *Share*, a pause in the background, heat over a longer solve, and a phone with less memory.
 
 ## Results matrix
 

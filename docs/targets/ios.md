@@ -129,10 +129,11 @@ is [mobile/README.md](../../mobile/README.md).
   session in the Keychain, the state, the URL tokens) has run on neither the Simulator nor a phone:
   rows S1 to S4 of [Checklist D](../testing/DEVICE_TESTING.md#d-sign-in--the-companion-session-on-the-iphone)
   are its check.
-- **Splat solve: compiled, not run on a phone.** On 2026-11-29 the app with the splat solve compiled
+- **Splat solve: run on one iPhone.** On 2026-11-29 the app with the splat solve compiled
   for devices and the Simulator, unsigned, with Xcode 27.2; no CI run has built it. A solve of a
   synthetic capture ran on a Mac's GPU
-  ([mobile/README.md](../../mobile/README.md#splats-on-the-iphone)).
+  ([mobile/README.md](../../mobile/README.md#splats-on-the-iphone)). An iPhone 17 Pro Max has made
+  splats from its camera ([DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#the-splat-solve-on-an-iphone-2026-12-08)).
 - **Releases: none.** [`ios-release.yml`](../../.github/workflows/ios-release.yml), run by hand,
   archives the app unsigned, and with the owner's certificate, profile and API key signs it and
   uploads it to App Store Connect, only on request
@@ -224,7 +225,8 @@ From [mobile/README.md](../../mobile/README.md#not-done):
 
 - `ScanAR` on a device: a development-signed build exists, and Checklist D has not run on it.
   A distribution build for TestFlight has not been made.
-- The splat solve has not run on a phone, and no build with its memory entitlement has been signed.
+- The splat solve has run only on an iPhone 17 Pro Max, in development builds; *View* and *Share*
+  are not recorded, and no distribution build with its memory entitlement has been signed.
   No server route stores a splat, so it stays on the phone unless the person shares it.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
