@@ -204,6 +204,28 @@ test('FN-064: each drawer collapses and reopens, keeping aria-expanded and its c
   assertEquals(events, ['resize', 'resize', 'resize'])
 })
 
+test('on a phone both drawers start closed, with the buttons saying so; a wider window keeps them open', async () => {
+  const { wireDrawerCollapse, SHEET_LAYOUT_QUERY } = await import('../../../src/viewer/editor-layout.ts')
+  for (const phone of [true, false]) {
+    const [sidebar, collapse, reopen] = ['sidebar', 'sidebar-collapse-btn', 'sidebar-reopen-tab'].map((id) => new FakeElement(id))
+    const [details, detailsCollapse, detailsReopen] = ['details-drawer', 'details-collapse-btn', 'details-reopen-tab'].map((id) => new FakeElement(id))
+    const win = {
+      setTimeout: ((): number => 0) as unknown as Window['setTimeout'],
+      dispatchEvent: () => true,
+      matchMedia: ((query: string) => ({ matches: phone && query === SHEET_LAYOUT_QUERY })) as unknown as Window['matchMedia'],
+    }
+    wireDrawerCollapse(fakeDocument([sidebar!, collapse!, reopen!, details!, detailsCollapse!, detailsReopen!]) as unknown as Document, win)
+    assertEquals([sidebar!.classList.contains('collapsed'), details!.classList.contains('collapsed')], [phone, phone])
+    if (!phone) continue
+    assertEquals([collapse!.textContent, detailsCollapse!.textContent], ['▶', '◀'])
+    assertEquals([reopen!.getAttribute('aria-expanded'), detailsReopen!.getAttribute('aria-expanded')], ['false', 'false'])
+    detailsReopen!.click()
+    assert(!details!.classList.contains('collapsed') && sidebar!.classList.contains('collapsed'), 'one tap opens one sheet')
+  }
+  const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
+  assert(html.includes(`@media ${SHEET_LAYOUT_QUERY}`), 'the width the sheets begin at is the one viewer.html uses')
+})
+
 test('FN-064: viewer.html has no inline script left, and viewer.ts arranges the layout before anything else', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
   assertEquals([...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]), ['<script type="module" src="/src/viewer/viewer.ts">'])

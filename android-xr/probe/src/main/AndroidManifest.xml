@@ -24,7 +24,8 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Scan Probe"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@style/Theme.ScanProbe">
 
         <!-- Home Space, a panel beside other apps. A capture needs the device pose, which ARCore for Jetpack XR gives in
              either space; Full Space would only matter for spatial UI. -->

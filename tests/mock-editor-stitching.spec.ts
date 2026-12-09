@@ -208,7 +208,8 @@ test.describe('editor stitching tools', () => {
     const undone = await stitchState(page)
     for (let i = 0; i < 16; i++) expect(undone!.matrix[i]).toBeCloseTo(saved.localToWorld[i]!, 6)
     const finalPatches = await (await request.get('/worlds/default/patches')).json() as EditPatch[]
-    const undoRecord = finalPatches.at(-1)
+    // This scan's last patch, not the log's: other specs save into the same world while this one runs.
+    const undoRecord = finalPatches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(undoRecord?.revertsPatchId).toBe(resetPatch?.patchId)
 
     // Leave the scan where it was first placed, for the next run.

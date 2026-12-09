@@ -9,11 +9,19 @@
  * is scoped to a `cs-` class, so nothing here can restyle the page around it.
  */
 
+import { publishVisibleViewport } from './keyboard.ts'
+
 const STYLE_ID = 'cs-shell-ui-styles'
 
+// A page may reset every margin (viewer.html does), which takes away the centring a browser gives a modal dialog, so
+// it is set here. The dialog sits in what is left of the screen: below the status bar, and above the home indicator or
+// the on-screen keyboard (--vv-top and --vv-h, ./keyboard.ts).
 const CSS = `
 .cs-dialog {
-  width: min(560px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px));
+  margin: auto; width: min(560px, calc(100vw - 32px));
+  top: max(var(--vv-top, 0px), env(safe-area-inset-top, 0px));
+  bottom: max(calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%)), env(safe-area-inset-bottom, 0px));
+  max-height: min(720px, calc(var(--vv-h, 100vh) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   padding: 0; border: 1px solid rgba(114,221,212,.32); border-radius: 14px;
   background: var(--card, #0c323c); color: var(--primary, #c5e8dc);
   box-shadow: 0 18px 48px rgba(0,0,0,.45); font: inherit; overflow: hidden;
@@ -56,7 +64,7 @@ const CSS = `
 }
 /* A question as a bottom sheet (./ask-sheet.ts): large stacked buttons under the thumb. */
 .cs-dialog.cs-sheet {
-  margin: auto auto 0; width: min(560px, 100vw); max-width: 100vw; max-height: 85vh; max-height: 85dvh;
+  margin: auto auto 0; top: 0; bottom: 0; width: min(560px, 100vw); max-width: 100vw; max-height: 85vh; max-height: 85dvh;
   border-radius: 22px 22px 0 0; border-bottom: 0;
 }
 .cs-sheet .cs-dialog-body { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
@@ -84,6 +92,7 @@ let dialogCount = 0
  */
 export function openShellDialog(title: string, body: Node[], doc: Document = document): HTMLDialogElement {
   ensureShellStyles(doc)
+  if (doc.defaultView) publishVisibleViewport(doc.defaultView, doc)
   dialogCount += 1
   const titleId = `cs-dialog-title-${dialogCount}`
   const dialog = doc.createElement('dialog')

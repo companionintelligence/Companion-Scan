@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The glasses' display is see-through: black adds no light, so it is clear, and only lit pixels can be read. The
+         platform's default light theme drew dark text on a white panel, which came out as the room showing through. -->
+    <style name="Theme.ScanProbe" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <!-- What a plain TextView draws with; Material's dark theme leaves it at 70% white. -->
+        <item name="android:textColorSecondary">@android:color/white</item>
+    </style>
+</resources>

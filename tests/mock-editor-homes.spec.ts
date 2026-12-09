@@ -27,6 +27,9 @@ test.describe('editor with test-home data', () => {
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
+  // The names the server stored this run's seed uploads under, in index order.
+  const seeded: string[] = []
+
   test.beforeAll(async ({ request }) => {
     const index = JSON.parse(readFileSync(join(HOMES_DIR, 'index.json'), 'utf8')) as
       Array<{ file: string; meta: string }>
@@ -42,6 +45,7 @@ test.describe('editor with test-home data', () => {
         },
       })
       expect(resp.ok(), `seed upload ${entry.file}`).toBeTruthy()
+      seeded.push((await resp.json() as { filename: string }).filename)
     }
   })
 
@@ -136,22 +140,14 @@ test.describe('editor with test-home data', () => {
     )
   }
 
-  // "default" is a world shared with every other chromium-mock spec, so identify a
-  // scan by this fixture's own deterministic scanId prefix — generate-test-homes.mjs
-  // bakes `sessionId: session-test-home-${NN}` into each home's fixture metadata, and
-  // the server derives the scanId from that on upload — rather than by DOM position:
-  // .scan-item's order can shift while a sibling spec's own beforeAll concurrently
-  // uploads into the same world.
-  const TEST_HOME_SCAN = '.scan-item[data-scan-id^="scan-session-test-home-"]'
-
   /**
-   * Wait for a test-home scan that has actually finished loading client-side, and
-   * return its scan item — the two halves both matter.
+   * Wait for the first home this run seeded to finish loading client-side, and
+   * return its scan item.
    *
-   * Scoping to `TEST_HOME_SCAN` alone isn't enough: this world is shared, and it
-   * accumulates scans across runs, so the first test-home item in DOM order may be a
-   * previous run's entry whose GLB is gone. Requiring `Ready` alone isn't enough
-   * either: that matches any scan in the world, including another spec's.
+   * "default" is a world shared with every other chromium-mock spec, and it
+   * accumulates scans across runs, so the item is found by the file name this run's
+   * own upload was given, not by DOM position. The scanId follows that name
+   * (server/scan_id.ts), not the fixture's sessionId.
    *
    * The capital-R `/Ready/` is load-bearing and case-sensitive. The chip has two text
    * sources — `buildScanItem()` renders the *server* manifest status (lowercase
@@ -162,9 +158,8 @@ test.describe('editor with test-home data', () => {
    */
   async function waitForTestHomeReady(page: Page) {
     const item = page
-      .locator(TEST_HOME_SCAN)
+      .locator(`.scan-item[data-filename="${seeded[0]}"]`)
       .filter({ has: page.locator('.scan-status', { hasText: /Ready/ }) })
-      .first()
     await expect(item).toBeVisible({ timeout: 60_000 })
     return item
   }
@@ -252,11 +247,8 @@ test.describe('editor with test-home data', () => {
 
     const pickedAfter = await selectFirstLod(page, scanId!)
     expect(pickedAfter?.objectId).toBe(picked!.objectId)
-    // Same scan *generation*, not just the same scanId — see the hook's comment in
-    // viewer.ts. If a re-seeded world holds several scans under one scanId, a reload
-    // can bind to a different root, and comparing positions across the two is
-    // meaningless. Assert it here so that shows up as itself rather than as a
-    // baffling position mismatch below.
+    // The same upload, not just the same scanId: positions compared across two roots
+    // would mean nothing, so a mix-up should fail here and not in the checks below.
     expect(pickedAfter?.filename).toBe(picked!.filename)
 
     const after = await readWorldTransform(page)

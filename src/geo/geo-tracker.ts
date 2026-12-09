@@ -231,7 +231,9 @@ export class GeoTracker {
 
   /**
    * Start GPS watching and orientation listening.
-   * Resolves with the first available fix (may take a few seconds outdoors).
+   * Resolves when the platform first answers: with the fix, or with null when it reports an error. A permission
+   * prompt waits as long as the person does, so no timer of this page runs against it. A fix this tab already
+   * holds is the exception: it stands in after 8 s of silence.
    * If geolocation is unavailable, resolves immediately with null.
    */
   async start(): Promise<GeoFix | null> {
@@ -255,28 +257,32 @@ export class GeoTracker {
       }
 
       let resolved = false
+      const answer = (fix: GeoFix | null) => {
+        if (!resolved) {
+          resolved = true
+          resolve(fix)
+        }
+      }
+      const held = this._fix
 
       this._watchId = navigator.geolocation.watchPosition(
         (pos) => {
           const fix = this._applyPosition(pos)
-          if (!resolved) {
-            resolved = true
-            resolve(fix)
-          }
+          answer(fix)
           // Non-blocking address lookup
           void this._geocode(fix)
         },
         (err) => {
           console.warn('[geo] Geolocation error:', err.message)
-          if (!resolved) { resolved = true; resolve(null) }
+          answer(null)
         },
+        // This `timeout` counts from the permission, not from the prompt.
         { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 },
       )
 
-      // Timeout in case GPS never fires
-      setTimeout(() => {
-        if (!resolved) { resolved = true; resolve(this._fix) }
-      }, 8_000)
+      // Only a fix held from before can be given while the platform is silent. Without one, "no fix" here would
+      // be this page's guess, and the caller draws it once.
+      if (held) setTimeout(() => answer(this._fix), 8_000)
     })
   }
 
