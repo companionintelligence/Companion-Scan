@@ -1,5 +1,6 @@
 /**
- * The offline upload queue for a page that has no service worker: the phone and desktop apps (F-15).
+ * The offline upload queue for a page that has no service worker: the phone and desktop apps (F-15), and
+ * the scanner the desktop app serves to phones.
  *
  * The apps are built with VITE_DISABLE_PWA (scripts/native/build-web.mjs), and could not use a worker
  * anyway: their page is on the app's own origin and the Scan server is on another, and a worker sees

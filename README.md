@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
-<p align="center"><a href="docs/README.md">Documentation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
+<p align="center"><a href="docs/README.md">Documentation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
   <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
@@ -35,23 +35,25 @@ Android ARCore app wear the scanner reticle alone, and every other app adds a ba
 |---|---|---|---|---|---|
 | <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
 | <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
-| <img src="docs/images/builds/8thwall.png" width="44" alt="Scan 8W icon"> | **Scan 8W** | Android phones and tablets | 8th Wall, never ARCore | `npm run build:8thwall` in `mobile/`, then Gradle | [android-8thwall.md](docs/targets/android-8thwall.md) |
+| <img src="docs/images/builds/8thwall.png" width="44" alt="Scan 8W icon"> | **Scan 8W** | Android 7 or later, old phones without ARCore included | 8th Wall, never ARCore | `npm run build:8thwall` in `mobile/`, then Gradle | [android-8thwall.md](docs/targets/android-8thwall.md) |
 | <img src="docs/images/builds/webxr.png" width="44" alt="Scan WebXR icon"> | **Scan WebXR** | XREAL Aura, PICO | WebXR only | `npm run build:webxr` in `mobile/`, then Gradle | [android-webxr.md](docs/targets/android-webxr.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for iPhone and iPad | iPhone, iPad | ARKit | `tools/build.sh scan ios <out>`, then `tools/xcode-build.sh` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for Android | Android phones and tablets | ARCore | `tools/build.sh scan android <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for Quest | Quest 3 | OpenXR and the passthrough camera | `tools/build.sh scan quest3 <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for Aura | XREAL Aura | OpenXR | `tools/build.sh scan aura <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
-| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for PICO | PICO 4 Pro | Poses only, no camera frames | `tools/build.sh scan pico4pro <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
+| <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for PICO | PICO 4, PICO 4 Pro | Poses only, no camera frames | `tools/build.sh scan pico4pro <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
 | <img src="docs/images/builds/quest.png" width="44" alt="Scan for Quest icon"> | **Scan for Quest** | Quest 3, 3S | Native, on the Meta Spatial SDK | `./gradlew assembleDebug` in `meta/` | [meta-quest.md](docs/targets/meta-quest.md) |
 | <img src="docs/images/builds/mapper.png" width="44" alt="Scan Mapper icon"> | **Scan Mapper** | Quest 3 | A WebXR page in an app wrapper | `quest/build.sh <out>` in Companion-Scan-Meta, after the site is deployed | [Companion-Scan-Meta](https://github.com/companionintelligence/Companion-Scan-Meta#readme) |
-| <img src="docs/images/builds/web.png" width="44" alt="Scan Web icon"> | **Scan Web** | Phone and headset browsers | 8th Wall or WebXR | `npm run build` | [web-8thwall.md](docs/targets/web-8thwall.md), [web-webxr.md](docs/targets/web-webxr.md) |
-| <img src="docs/images/builds/editor.png" width="44" alt="Scan Editor icon"> | **Scan Editor** | Windows, macOS, Linux | Does not capture | `npm run build` in `desktop/` | [desktop/README.md](desktop/README.md) |
+| <img src="docs/images/builds/web.png" width="44" alt="Scan Web icon"> | **Scan Web** | Phone and headset browsers | WebXR where the browser has AR passthrough, else 8th Wall | `npm run build` | [web-8thwall.md](docs/targets/web-8thwall.md), [web-webxr.md](docs/targets/web-webxr.md) |
+| <img src="docs/images/builds/editor.png" width="44" alt="Scan Editor icon"> | **Scan Editor** | Windows, macOS, Linux | Does not capture; serves Scan Web to phones | `npm run build` in `desktop/` | [desktop/README.md](desktop/README.md) |
 | <img src="docs/images/builds/sessions.png" width="44" alt="Scan Sessions icon"> | **Scan Sessions** | macOS | Does not capture: shows sessions | `tools/build.sh scan macos <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
 | <img src="docs/images/builds/probe.png" width="44" alt="Scan Probe icon"> | **Scan Probe** | XREAL Aura | A diagnostic recording, uploads nothing | `./gradlew :probe:assembleDebug` in `android-xr/` | [android-xr/README.md](android-xr/README.md) |
-|  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
+|  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans; the container serves Scan Web over HTTPS | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
 
 The three Android app builds (Scan, Scan 8W and Scan WebXR) share one app ID, so each replaces the
-others on a device. What each target has run on hardware is [below](#device-targets).
+others on a device. PICO Space Pro has no build of its own yet: reading its camera needs PICO's new
+Unity SDK, which companion-unity does not install. The PICO build has not run on a headset. What each
+target has run on hardware is [below](#device-targets).
 
 ---
 
@@ -63,14 +65,17 @@ counts as verified only when someone ran it on the hardware and read the output 
 
 | Target | Status | Page |
 |---|---|---|
-| **Web, 8th Wall**: iPhone and iPad Safari | In code. The iPhone 15 and desktop Safari Playwright profiles pass on `npm run test:box`'s servers (`TEST_BOX_PROJECTS`). No run on an iPhone or iPad is recorded. | [web-8thwall.md](docs/targets/web-8thwall.md) |
-| **Web, WebXR**: Android Chrome with ARCore, Meta Quest Browser | In code. On Android one session start was seen, and tracking was not reached. Quest support is documented, not verified. | [web-webxr.md](docs/targets/web-webxr.md) |
-| **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests; Mobile Build last ran on `main` at `bd80f58` (run 45330560945). It starts on an Android 16 emulator, which has no ARCore. Not run on a device: [Checklist E](docs/testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](docs/targets/android-arcore.md) |
-| **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25, and by Mobile Build's 8th Wall job on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. No device run is recorded. It shares the app id, so it replaces the ARCore build on a device. |
-| **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Built at `9872ccb` on 2026-11-25, with no 8th Wall engine. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. It shares the app id too. | [android-webxr.md](docs/targets/android-webxr.md) | [android-8thwall.md](docs/targets/android-8thwall.md) |
-| **Meta Quest app**: a native headset app on the Meta Spatial SDK (`meta/`) | Built locally at `81e437c`, and by the Quest Build workflow on `main` after wave 14 (run 45327834865), whose 108 JVM unit tests pass. It signs in with `shell=quest`. Not run on a headset. | [meta-quest.md](docs/targets/meta-quest.md) |
-| **iOS app**: the Capacitor shell with ARKit through `ScanAR` | In code, drawn in RealityKit's `ARView` (ADR 0012), with a geo view on ARKit geo tracking (ADR 0017). Built for a device and the Simulator at `9872ccb` on 2026-11-25; Mobile Build's Simulator job last ran on `main` at `bd80f58`. Installed on one iPhone; no row of Checklist D has run on it. | [ios.md](docs/targets/ios.md) |
-| **Desktop app**: the editor and viewer, for Windows, macOS and Linux | In code. It cannot capture. On a Mac with Apple silicon it can train a splat of a captured scan itself (*Solve on this Mac*), tried only on a synthetic capture. The universal macOS app built at `9872ccb` on 2026-11-25 and has not been opened on a Mac. Sign-in has not run against a real Portal. | [desktop/README.md](desktop/README.md) |
+| **Web, 8th Wall**: iPhone and iPad Safari | In code. The iPhone 15 and desktop Safari Playwright profiles pass on `npm run test:box`'s servers (`TEST_BOX_PROJECTS`), again on 2026-12-08. No run on an iPhone or iPad is recorded. | [web-8thwall.md](docs/targets/web-8thwall.md) |
+| **Web, WebXR**: Android Chrome with ARCore, Meta Quest Browser | In code. These browsers start on WebXR at `/`, with 8th Wall behind it. On Android one session start was seen, and tracking was not reached. On 2026-12-07/08 an emulated Quest 3 ran a scene-mode capture, and Android Chrome without ARCore moved to 8th Wall once its install bar was dismissed. Quest support is documented, not verified. | [web-webxr.md](docs/targets/web-webxr.md) |
+| **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests; Mobile Build last ran on `main` at `bd80f58` (run 45330560945). It starts on an Android 16 emulator, which has no ARCore; on 2026-12-07/08, with the one web client, it fell back to 8th Wall on an emulator and 24 JVM tests passed. Not run on a device: [Checklist E](docs/testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](docs/targets/android-arcore.md) |
+| **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25, and by Mobile Build's 8th Wall job on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. On 2026-12-07 the 8th Wall camera and tracking started inside it on an Android 14 emulator, and on 2026-12-07/08 a test build saved a capture to a local server. No device run is recorded. It shares the app id, so it replaces the ARCore build on a device. | [android-8thwall.md](docs/targets/android-8thwall.md) |
+| **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Built at `9872ccb` on 2026-11-25, with no 8th Wall engine. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. On an emulator it offers no live capture (2026-12-07/08). It shares the app id too. | [android-webxr.md](docs/targets/android-webxr.md) |
+| **Meta Quest app**: a native headset app on the Meta Spatial SDK (`meta/`) | Built locally at `81e437c`, and by the Quest Build workflow on `main` after wave 14 (run 45327834865), whose 108 JVM unit tests pass, and passed again on 2026-12-07/08 (one on a rerun). It signs in with `shell=quest`. Not run on a headset. | [meta-quest.md](docs/targets/meta-quest.md) |
+| **iOS app**: the Capacitor shell with ARKit through `ScanAR` | In code, drawn in RealityKit's `ARView` (ADR 0012), with a geo view on ARKit geo tracking (ADR 0017). Built for a device and the Simulator at `9872ccb` on 2026-11-25; Mobile Build's Simulator job last ran on `main` at `bd80f58`. Installed on one iPhone; no row of Checklist D has run on it. In the iOS Simulator it captured on 8th Wall and saved (2026-12-07/08). | [ios.md](docs/targets/ios.md) |
+| **Desktop app**: the editor and viewer, for Windows, macOS and Linux | In code. Its window cannot capture; it can serve the web scanner to phones on its network, which no phone has opened yet. On a Mac with Apple silicon it can train a splat of a captured scan itself (*Solve on this Mac*), tried only on a synthetic capture. The universal macOS app built at `9872ccb` on 2026-11-25. A test copy with the one web client ran on a Mac on 2026-12-07/08 against a local server, and its phone sharing answered over loopback only. Sign-in has not run against a real Portal. | [desktop/README.md](desktop/README.md) |
+
+What simulators, emulators and test harnesses showed on 2026-12-07/08, for these and for the Unity, Mapper and
+Probe builds, is in [DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08).
 
 The desktop and Android apps are published only as GitHub pre-releases, and no app is in an app
 store. How they are built and released: [docs/targets/README.md](docs/targets/README.md#releases).
@@ -203,16 +208,329 @@ full documentation index see [docs/README.md](docs/README.md).
 
 ---
 
-## Screenshots
+## Screens
+
+Captured on 2026-12-07 and 2026-12-08 in simulators, emulators, headless browsers and test harnesses. None is
+from a physical phone or headset. The camera pictures are each simulator's own test scene, or blank, and the
+object labels come from the server's mock engine, so neither says anything about capture or recognition quality.
+The pictures of the phone editor, the floor map and Scan WebXR's start screen were taken before the fixes made to
+those screens on 2026-12-08.
+
+[Phone apps](#phone-apps) · [Scan Web](#scan-web) · [Scan Editor](#scan-editor) ·
+[Scan Sessions](#scan-sessions) · [Headsets](#headsets)
+
+### Phone apps
+
+Scan for iPhone, Scan for Android and Scan 8W share these screens. The Android ones are from a test build of
+Scan 8W on an emulator, and the iPhone ones from the iOS app in the Simulator. Neither has ARCore or ARKit, so
+both ran on 8th Wall. The native ARKit and ARCore camera views, and the iPhone's geo view, are not pictured.
 
 <table>
   <tr>
-    <td valign="top"><img src="docs/product/ui-manual/start-screen.png" alt="Companion Scan start screen" width="420"><p align="center">Companion Scan start screen</p></td>
-    <td valign="top"><img src="docs/product/ui-manual/scanner-hud-action-rail.png" alt="Mobile capture HUD" width="420"><p align="center">Mobile capture HUD</p></td>
-    <td valign="top"><img src="docs/product/ui-manual/viewer-overview.png" alt="Spatial editor overview" width="420"><p align="center">Spatial editor overview</p></td>
+    <td valign="top" align="center"><img src="docs/images/screens/gif/android-new-place.gif" width="240" alt="A new Place, then its world frame (Android)"><br><sub>A new Place, then its world frame (Android)</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/gif/android-live-labels.gif" width="240" alt="Labels while walking (Android)"><br><sub>Labels while walking (Android)</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/gif/iphone-capture-and-save.gif" width="240" alt="Capture, settings and save (iPhone)"><br><sub>Capture, settings and save (iPhone)</sub></td>
   </tr>
 </table>
 
+**First run**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/01-onboarding-camera.jpg" width="190" alt="Camera and motion"><br><sub>Camera and motion</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/02-onboarding-server.jpg" width="190" alt="How to move, and what the server says"><br><sub>How to move, and what the server says</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/03-server-needs-https.jpg" width="190" alt="Adding a server: plain http is refused"><br><sub>Adding a server: plain http is refused</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/04-start.jpg" width="190" alt="Start: what you are capturing, and how"><br><sub>Start: what you are capturing, and how</sub></td>
+  </tr>
+</table>
+
+**Choosing a Place**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/05-street-address-consent.jpg" width="190" alt="Asked once: look up the street address?"><br><sub>Asked once: look up the street address?</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/06-new-place.jpg" width="190" alt="New Place"><br><sub>New Place</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/07-places-nearby.jpg" width="190" alt="Places nearby"><br><sub>Places nearby</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/08-place-selected.jpg" width="190" alt="A Place chosen"><br><sub>A Place chosen</sub></td>
+  </tr>
+</table>
+
+**Scanning**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/09-alignment.jpg" width="190" alt="Setting the Place's world frame"><br><sub>Setting the Place's world frame</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/10-capturing.jpg" width="190" alt="Capturing, with automatic photos"><br><sub>Capturing, with automatic photos</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/11-more.jpg" width="190" alt="More"><br><sub>More</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/12-send-frames-consent.jpg" width="190" alt="Asked before camera frames leave the phone"><br><sub>Asked before camera frames leave the phone</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/13-live-labels.jpg" width="190" alt="What it finds, labelled in place"><br><sub>What it finds, labelled in place</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/20-stop.jpg" width="190" alt="Stop: save, or keep scanning"><br><sub>Stop: save, or keep scanning</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/21-saved.jpg" width="190" alt="Saved to your server"><br><sub>Saved to your server</sub></td>
+  </tr>
+</table>
+
+**Objects, export and settings**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/14-objects.jpg" width="190" alt="Objects"><br><sub>Objects</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/15-export.jpg" width="190" alt="Export and server processing"><br><sub>Export and server processing</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/16-low-quality-confirm.jpg" width="190" alt="A thin scan asks before exporting"><br><sub>A thin scan asks before exporting</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/17-exported.jpg" width="190" alt="Exported: view in 3D, or download the GLB"><br><sub>Exported: view in 3D, or download the GLB</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/18-settings.jpg" width="190" alt="Settings"><br><sub>Settings</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/19-past-scans.jpg" width="190" alt="Past scans"><br><sub>Past scans</sub></td>
+  </tr>
+</table>
+
+**The editor on a phone**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/22-editor-on-phone.jpg" width="190" alt="The 3D view"><br><sub>The 3D view</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/23-editor-scan-list.jpg" width="190" alt="Its scan list"><br><sub>Its scan list</sub></td>
+  </tr>
+</table>
+
+**Other states**, from [docs/ui-flow/](docs/ui-flow/README.md): headless Chromium with a scripted 8th Wall mock
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/04-place-picker-nearby-empty.png" width="190" alt="No location fix"><br><sub>No location fix</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/07-place-picker-areas.png" width="190" alt="Areas inside a Place"><br><sub>Areas inside a Place</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/13-capture-dialog.png" width="190" alt="Latest scan"><br><sub>Latest scan</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/18-export-server-rejected.png" width="190" alt="The server refused: kept on the phone"><br><sub>The server refused: kept on the phone</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/19-export-queued-offline.png" width="190" alt="Offline: queued to sync"><br><sub>Offline: queued to sync</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/20-export-cancelled.png" width="190" alt="Export cancelled"><br><sub>Export cancelled</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/21-permission-denied-banner.png" width="190" alt="Motion access denied"><br><sub>Motion access denied</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/22-video-upload.png" width="190" alt="A walkthrough video uploaded"><br><sub>A walkthrough video uploaded</sub></td>
+  </tr>
+</table>
+
+**Scan WebXR**, on a phone that has no WebXR
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/phone/24-webxr-only-no-arcore.jpg" width="190" alt="No live capture; it points to /webxr.html"><br><sub>No live capture; it points to <code>/webxr.html</code></sub></td>
+  </tr>
+</table>
+
+### Scan Web
+
+Once a capture starts, the browser shows the phone screens above. These are the browser's own, from headless
+Chromium, with Chrome on an Android emulator for the two fallback screens.
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/web/01-start-phone.jpg" width="190" alt="Start, phone browser"><br><sub>Start, phone browser</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/04-chrome-install-bar.jpg" width="190" alt="Android Chrome without ARCore offers to install it"><br><sub>Android Chrome without ARCore offers to install it</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/05-chrome-8thwall.jpg" width="190" alt="With that bar dismissed, 8th Wall captures"><br><sub>With that bar dismissed, 8th Wall captures</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/06-editor-phone.jpg" width="190" alt="The editor in a phone browser"><br><sub>The editor in a phone browser</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/web/03-webxr-unsupported.jpg" width="190" alt="/webxr.html without immersive AR"><br><sub><code>/webxr.html</code> without immersive AR</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/07-places-around.jpg" width="190" alt="/locar-viewer.html: Places around you"><br><sub><code>/locar-viewer.html</code>: Places around you</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/08-camera-check.jpg" width="190" alt="/camera-check.html"><br><sub><code>/camera-check.html</code></sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/09-compass-bench.jpg" width="190" alt="/compass-bench.html"><br><sub><code>/compass-bench.html</code></sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/web/02-start-desktop.jpg" width="400" alt="Start, desktop browser"><br><sub>Start, desktop browser</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/web/10-agents.jpg" width="400" alt="/agents.html: connect an AI agent (the key is blurred)"><br><sub><code>/agents.html</code>: connect an AI agent (the key is blurred)</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/web/11-smoke-test.jpg" width="400" alt="/smoke.html: a check before testing AR on a phone"><br><sub><code>/smoke.html</code>: a check before testing AR on a phone</sub></td>
+  </tr>
+</table>
+
+### Scan Editor
+
+The desktop app shows the web editor in its own window and adds a menu for phones. The first four pictures are
+the macOS app itself, connected to a local server; the rest are the same editor served to headless Chromium
+with two demo rooms. The animation steps through that editor.
+
+<p align="center"><img src="docs/images/screens/gif/editor-orbit.gif" width="640" alt="Orbiting a Place in the editor"></p>
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/01-app.jpg" width="640" alt="The app, connected to a Scan server"><br><sub>The app, connected to a Scan server</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/02-navigate-menu.jpg" width="240" alt="Navigate"><br><sub>Navigate</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/03-scan-with-a-phone.jpg" width="240" alt="Scan with a phone: a QR code for this Place"><br><sub>Scan with a phone: a QR code for this Place</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/04-phone-sharing-on.jpg" width="240" alt="Phone on this network, on (address blanked)"><br><sub>Phone on this network, on (address blanked)</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/05-editor-rooms.jpg" width="400" alt="A Place with two rooms"><br><sub>A Place with two rooms</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/11-project-tab.jpg" width="400" alt="Project: hierarchy and guided processing"><br><sub>Project: hierarchy and guided processing</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/06-things.jpg" width="400" alt="Things: search and relabel"><br><sub>Things: search and relabel</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/07-layers.jpg" width="400" alt="Layers and processing"><br><sub>Layers and processing</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/12-splat-tools.jpg" width="400" alt="Splat tools"><br><sub>Splat tools</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/08-edit.jpg" width="400" alt="Edit: move, rotate and place precisely"><br><sub>Edit: move, rotate and place precisely</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/13-measure.jpg" width="400" alt="Measuring a distance"><br><sub>Measuring a distance</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/14-floor-map.jpg" width="400" alt="The room from above"><br><sub>The room from above</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/09-view-menu.jpg" width="400" alt="View"><br><sub>View</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/10-share-menu.jpg" width="400" alt="Share"><br><sub>Share</sub></td>
+  </tr>
+</table>
+
+### Scan Sessions
+
+The macOS viewer is one panel: the sessions on your Scan server, keyframes of the selected one, and Refresh,
+Previous and Next. This picture is from the Unity editor's test runner, drawn by the app's own camera against a
+local server. It was taken while companion-unity drew this panel mirrored, and is flipped back here; builds
+from [companion-unity#68](https://github.com/companionintelligence/companion-unity/pull/68) on draw it the right way round.
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/sessions/01-sessions.jpg" width="520" alt="The sessions on a local server, with keyframes of the selected one"><br><sub>The sessions on a local server, with keyframes of the selected one</sub></td>
+  </tr>
+</table>
+
+### Headsets
+
+None of these is a picture from inside a headset.
+
+#### Scan Web in a headset browser
+
+An emulated Quest 3 (IWER) in headless Chromium.
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/headset/01-webxr-capture-emulated.jpg" width="400" alt="Capturing, with the panel drawn in the room"><br><sub>Capturing, with the panel drawn in the room</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/headset/02-headset-editor.jpg" width="400" alt="/xr-world.html: the headset editor"><br><sub><code>/xr-world.html</code>: the headset editor</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/headset/03-headset-editor-in-vr.jpg" width="400" alt="The headset editor in VR"><br><sub>The headset editor in VR</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/headset/04-quest-page-unsupported.jpg" width="400" alt="/quest.html in a browser without immersive AR"><br><sub><code>/quest.html</code> in a browser without immersive AR</sub></td>
+  </tr>
+</table>
+
+#### Scan for Quest
+
+The app has one panel. This is drawn by the app's own panel views on an Android phone emulator, with the text
+they start with.
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/headset/05-quest-app-panel.jpg" width="360" alt="Server, capture, on-device vision and splat"><br><sub>Server, capture, on-device vision and splat</sub></td>
+  </tr>
+</table>
+
+#### Scan Unity
+
+From the Unity editor's screenshot tests at each device's resolution. No camera runs there, so what would be
+the room is blank, and the server address and sign-in code are placeholders.
+
+<p align="center"><img src="docs/images/screens/gif/unity-tagging.gif" width="240" alt="Tagging an object in Scan Unity"></p>
+
+**Phone**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/01-phone-ready.jpg" width="190" alt="Ready"><br><sub>Ready</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/02-phone-recording.jpg" width="190" alt="Recording"><br><sub>Recording</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/03-status.jpg" width="190" alt="Scan status"><br><sub>Scan status</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/04-consent.jpg" width="190" alt="Asked before anything is sent"><br><sub>Asked before anything is sent</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/05-settings.jpg" width="190" alt="Settings"><br><sub>Settings</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/06-sign-in.jpg" width="190" alt="Sign in with a code"><br><sub>Sign in with a code</sub></td>
+  </tr>
+</table>
+
+**Tags**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/07-tag.jpg" width="190" alt="A tag"><br><sub>A tag</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/08-tag-type.jpg" width="190" alt="What is it?"><br><sub>What is it?</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/09-tag-furniture.jpg" width="190" alt="Furniture"><br><sub>Furniture</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/10-tag-add-field.jpg" width="190" alt="Add a field"><br><sub>Add a field</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/11-tag-colour.jpg" width="190" alt="Colour"><br><sub>Colour</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/12-tag-filled.jpg" width="190" alt="Filled in"><br><sub>Filled in</sub></td>
+  </tr>
+</table>
+
+**Quest, XREAL Aura and tablet layouts**
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/13-quest-ready.jpg" width="260" alt="Quest: ready"><br><sub>Quest: ready</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/14-quest-recording.jpg" width="260" alt="Quest: recording"><br><sub>Quest: recording</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/15-quest-consent.jpg" width="260" alt="Quest: consent"><br><sub>Quest: consent</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/16-quest-placing-a-tag.jpg" width="260" alt="Quest: placing a tag"><br><sub>Quest: placing a tag</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/17-aura-ready.jpg" width="260" alt="Aura: ready"><br><sub>Aura: ready</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/unity/18-tablet-tag.jpg" width="260" alt="Tablet: a tag"><br><sub>Tablet: a tag</sub></td>
+  </tr>
+</table>
+
+#### Scan Mapper
+
+The Mapper is a web page in an app wrapper, from [Companion-Scan-Meta](https://github.com/companionintelligence/Companion-Scan-Meta#readme).
+These are its pages from a local copy, with an emulated Quest 3 (IWER) in headless Chrome; the account, the
+Memory server and the home are the test suite's stand-ins.
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/01-sign-in.jpg" width="190" alt="Sign in, or capture without"><br><sub>Sign in, or capture without</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/02-found-memory.jpg" width="190" alt="Your Memory server, found but not yet contacted"><br><sub>Your Memory server, found but not yet contacted</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/03-using-memory.jpg" width="190" alt="In use"><br><sub>In use</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/04-phone-width.jpg" width="190" alt="On a phone: it says to open it on a Quest"><br><sub>On a phone: it says to open it on a Quest</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/05-in-headset.jpg" width="640" alt="In the emulated headset, with the panel on the left controller"><br><sub>In the emulated headset, with the panel on the left controller</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/06-viewer-empty.jpg" width="400" alt="/viewer.html: the desktop viewer"><br><sub><code>/viewer.html</code>: the desktop viewer</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/07-viewer-home.jpg" width="400" alt="A sample home loaded"><br><sub>A sample home loaded</sub></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/mapper/08-viewer-pin.jpg" width="400" alt="Editing a pin"><br><sub>Editing a pin</sub></td>
+  </tr>
+</table>
+
+#### Scan Probe
+
+On the Android XR emulator's see-through display. It tracked the head, and that emulator offers no rear camera,
+so it recorded no frames.
+
+<table>
+  <tr>
+    <td valign="top" align="center"><img src="docs/images/screens/headset/06-probe-on-android-xr.jpg" width="640" alt="The probe's report"><br><sub>The probe's report</sub></td>
+  </tr>
+</table>
 
 ## How it fits together
 
@@ -714,7 +1032,7 @@ So a signed-in person who opened the editor with no world token can read the wor
 │                                #     lingbot_map_glb, pipeline_detection_graph, resolver
 │
 ├── mobile/                    # Capacitor 8 shell: the Android and iOS apps (ScanAR plugin)
-├── desktop/                   # Tauri 2 desktop app: the editor and viewer, no capture
+├── desktop/                   # Tauri 2 desktop app: the editor and viewer; serves the scanner to phones
 ├── deploy/                    # systemd units, launchd agents + env template for a persistent deployment
 ├── docs/                      # adr/, factory/ (ticket waves + the atlas), operations/, pipelines/,
 │                               #   product/, targets/ (one page per device target), testing/

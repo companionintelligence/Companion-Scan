@@ -76,7 +76,8 @@ const mainRs = await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8
 test('the Rust crates are pinned to published versions, tauri-build to the one Cargo.lock holds', async () => {
   const lock = await readFile(path.join(here, '../src-tauri/Cargo.lock'), 'utf8');
   const locked = (name) => lock.match(new RegExp(`name = "${name}"\r?\nversion = "([^"]+)"`))?.[1];
-  for (const name of ['tauri', 'tauri-build', 'tauri-plugin-deep-link', 'tauri-plugin-opener', 'tauri-plugin-single-instance', 'serde', 'libc', 'rfd']) {
+  for (const name of ['tauri', 'tauri-build', 'tauri-plugin-deep-link', 'tauri-plugin-opener', 'tauri-plugin-single-instance', 'serde', 'libc', 'rfd',
+    'hyper', 'hyper-util', 'hyper-rustls', 'tokio-rustls', 'tokio', 'http-body-util', 'rcgen', 'if-addrs', 'gethostname']) {
     const pinned = cargoToml.match(new RegExp(`^${name} = (?:\{ version = )?"=([^"]+)"`, 'm'))?.[1];
     assert.ok(pinned, `${name} is pinned with =`);
     assert.equal(locked(name), pinned, `${name}: Cargo.toml and Cargo.lock agree`);
@@ -114,7 +115,7 @@ test('the macOS app builds its splat solver and carries it with the two resource
   assert.ok(xcodebuildArguments().includes('CLANG_ENABLE_CODE_COVERAGE=NO'), 'not an instrumented build');
   // Windows and Linux builds read tauri.conf.json alone.
   assert.equal(config.bundle.externalBin, undefined);
-  assert.equal(config.bundle.resources, undefined);
+  assert.deepEqual(config.bundle.resources, { '../served-web/': 'web/' }, 'the scanner served to phones, and nothing else');
   assert.deepEqual(config.app.security.capabilities, ['default']);
 });
 
@@ -137,4 +138,28 @@ test('the commands are macOS only, and start only the bundled solver', () => {
   assert.equal(solveRs.match(/Command::new\(/g).length, 2, 'the check and the solve');
   assert.equal(solveRs.match(/Command::new\(path\)/g).length, 2, 'both run solver_path()\'s program');
   assert.match(cargoToml, /\[target\.'cfg\(target_os = "macos"\)'\.dependencies\]\r?\nlibc = "=[^"]+"\r?\nrfd =/);
+});
+
+// ── The scanner served to phones (every platform) ──
+
+const phoneRs = await readFile(path.join(here, '../src-tauri/src/phone_server.rs'), 'utf8');
+
+test('the app can start, stop and ask about its phone server, and nothing about it is off the app\'s own pages', () => {
+  const commands = ['phone_server_start', 'phone_server_stop', 'phone_server_status'];
+  assert.deepEqual([...buildRs.matchAll(/"(phone_server_[a-z]+)"/g)].map((m) => m[1]), commands);
+  assert.deepEqual(capabilities.permissions.filter((p) => typeof p === 'string' && p.startsWith('allow-')), commands.map((name) => `allow-${name.replaceAll('_', '-')}`));
+  assert.equal(capabilities.remote, undefined, "the app's own pages only");
+  // Both registrations name them: a builder takes one invoke_handler.
+  for (const [file, source] of [['main.rs', mainRs], ['splat_solve.rs', solveRs]]) {
+    const handled = source.slice(source.indexOf('generate_handler!['), source.indexOf('])', source.indexOf('generate_handler![')));
+    for (const name of commands) assert.match(handled, new RegExp(`\\b${name}\\b`), `${file} handles ${name}`);
+  }
+  assert.match(mainRs, /\.manage\(phone_server::PhoneServer::default\(\)\)/);
+});
+
+test('the phone server is off until asked, speaks only TLS, and adds no sign-in of its own', () => {
+  assert.doesNotMatch(mainRs, /phone_server::start\(|phone_server_start\(app/, 'nothing starts it at launch');
+  assert.doesNotMatch(phoneRs, /Command::new\(/, 'it runs no program');
+  assert.doesNotMatch(phoneRs, /AUTHORIZATION|header::COOKIE/, 'it adds no credential: a phone has only what its link gives it');
+  assert.match(phoneRs, /headers\.remove\(name\);\n    }\n    if websocket/, 'the phone\'s Origin and forwarding claims are dropped');
 });

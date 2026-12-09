@@ -108,7 +108,10 @@ below.
 | 2 | Tap **Start AR** → grant camera | Native `immersive-ar` session starts; HUD (dom-overlay) stays visible over the camera |
 | 3 | Sweep the camera slowly across surfaces | Point count grows from hit-test samples (slower than SLAM — expected) |
 | 4 | Capture, auto-capture, ☁ streaming, export | Same expectations as Checklist A steps 5–9 |
-| 5 | Note the 🥽 runtime toggle | In WebXR mode it links back to the 8th Wall scanner; in the 8th Wall scanner it only appears when `immersive-ar` is genuinely supported |
+| 5 | Note the 🥽 runtime toggle | In WebXR mode it links to the 8th Wall scanner (`?ar=8thwall`); in the 8th Wall scanner it only appears when `immersive-ar` is genuinely supported |
+| 6 | Open `/` with no `ar`, with `?debug=remote`, and tap **Start AR** | The page starts on WebXR (`✓ WebXR ready`), and the `[webxr] session:` line lists `camera-access` among what was granted |
+| 7 | Hold the phone upright with readable text in view, capture, and open the uploaded keyframe picture | The picture is upright and not mirrored, and a detection's pin lands on the object it names. **Not yet checked on a phone:** the picture's row order is taken from the spec (`src/ar/webxr-camera-image.ts`), not measured |
+| 8 | On a phone or browser that grants no `camera-access`, open `/` and tap **Start AR** | The page moves to 8th Wall, and the console says the first AR runtime did not start. Under `?ar=webxr` it stays on WebXR, with the companion camera |
 
 ### B2 — calibration anchor decal (WebXR renderer verification)
 
@@ -518,7 +521,7 @@ the walls, the floor, one table and one couch. Put the Quest on the tailnet. Loa
 | 7 | Stand 2 m from the Space Setup table and press **Capture**, then the couch | Each detection is placed by the scene tier: a table or desk label on the table takes the table's measured box, a sofa or couch label the couch's. In the editor later, those objects sit on the furniture with their size and are not placeholders. Write down where the others landed |
 | 8 | Press **Add tag**, press **Next** until the label reads `lamp`, aim the ray at the floor and pull the trigger | A dot follows the ray on the room and the card reads `Aiming at: floor`. The trigger places the tag: the card says `Placed: lamp`, and the scan gains a user object there. A trigger on the card presses its buttons and never places a tag. With a controller, a thumbstick flick up or down also steps the label. **Done** goes back |
 | 9 | Press **Export** | The page's own export runs, as **Export GLB** would. Upload the scan and open it in the editor: the floor and walls are there as planes, the furniture as scene objects |
-| 10 | Survey, in a new tab: `/quest.html?debug=remote&xrdepth=on&xrcam=on`, then steps 2 and 3 | The `[webxr] session:` line lists `depth-sensing` and `camera-access` among what was asked for, and the depth usage and format when depth was granted. Write down the granted list. These two flags change nothing else the scanner does |
+| 10 | Survey, in a new tab: `/quest.html?debug=remote&xrdepth=on&xrcam=on`, then steps 2 and 3 | The `[webxr] session:` line lists `depth-sensing` and `camera-access` among what was asked for, and the depth usage and format when depth was granted. Write down the granted list. Depth changes nothing else the scanner does. A granted `camera-access` does: captures then come from the session's own camera picture, and the companion camera is not opened |
 
 Record in the results: the headset (Quest 3 or 3S), Horizon OS and Quest Browser versions, the granted feature list of
 step 3, every raw label of step 4, and steps 6 to 9 as pass or fail with what was seen. Nothing in this checklist has run
@@ -542,6 +545,61 @@ unset in `~/.config/cscan/env`, so that sessions are signed with the key the ser
 Not run on a Mac yet. In the tests, `tests/unit/server/session_secret.test.ts` restarts a real server and a token from
 before the restart is still accepted after it, and `tests/unit/node/wp-launchd-services.test.ts` checks the agents and
 the installer against stand-in programs; neither loads an agent.
+
+## Simulator and emulator run, 2026-12-07 and 2026-12-08
+
+What ran with no physical phone or headset: the test suites, simulators, emulators and harnesses, on this repository
+with the one web client, on companion-unity `caa0fe4` and on Companion-Scan-Meta `8de7e42`. None of it fills a row of
+the checklists above or of the results matrix below, which are for hardware. The screens it showed are pictured in the
+[README](../../README.md#screens).
+
+| What | Where it ran | Result |
+|---|---|---|
+| Web client and server | `npm run verify` | Passed |
+| Web client and server, in browsers | `npm run test:box` and the UI-flow run | Chromium: 291 passed, 16 skipped, 2 did not run, 2 failed (`mock-scan-load-dedup.spec.ts`, a timing failure under load; `mock-editor-homes.spec.ts`, which fails on `main` too). WebKit, as iPhone 15 and desktop Safari: 345 passed, 22 skipped, 1 passed on a retry. UI flow: 27 of 27 |
+| Server container | Docker, on this Mac | `/smoke.html` over HTTPS: no failures, two warnings |
+| Scan Web on a phone | Chrome on an Android emulator without ARCore | Chrome offers to install ARCore. With that bar dismissed, 8th Wall captures |
+| Scan Web in a headset browser | An emulated Quest 3 (IWER) in headless Chromium | A scene-mode capture ran and the headset editor opened |
+| Scan 8W | Android emulator, a test build | A capture saved to the local container and opened in 3D |
+| Scan for Android | The same emulator, which has no ARCore | Fell back to 8th Wall. JVM tests: 24 of 24; `mobile/` Node tests: 4 of 4 |
+| Scan WebXR | The same emulator | No live capture, as that WebView has no WebXR; it points to `/webxr.html` |
+| Scan for iPhone | iOS Simulator, iPhone 17 Pro, no ARKit | Captured on 8th Wall and saved to the local server. SplatKit tests: 28, 3 of them skipped |
+| Scan Editor | A test copy of the macOS app, against the local container | The editor loads, and the Navigate menu and the phone QR code work. *Phone on this network* answered over loopback (`/`, `/health`, `/editor` 200; a foreign `Host` 421; a foreign `Origin` 403). Its network addresses did not answer while a macOS prompt was open and unanswered, so no phone has reached it. It now skips a port that another program already answers on, a fault found here and fixed, unit-tested only. `cargo test`: 17 of 17; Node tests: 13 of 13 |
+| Scan for Quest | JVM tests, and a panel harness on a phone emulator | 108 JVM tests (one timed out under load and passed on a rerun). The app has not run on a headset |
+| Scan Probe | Android XR emulator | 710 head poses at 47 Hz, all tracked, clock drift −2.67 µs, no camera frames: that emulator offers no rear camera. JVM tests: 49 of 49 |
+| Scan Unity | Unity 6000.6.10f1 test runner | EditMode: 3044 passed, 1 skipped. PlayMode: 297 passed, 1 skipped, 1 failed (`QuestRigTouchTests.AnXrHandsFingertip_PressesAButton_AndIsPreferred`). With the line [companion-unity#66](https://github.com/companionintelligence/companion-unity/pull/66) changed in `WorldPanel` put back, all 14 tests of that class pass. [companion-unity#68](https://github.com/companionintelligence/companion-unity/pull/68) has since put it back |
+| Scan Sessions | Unity test runner, against the local container | Lists the sessions and their keyframes, drawn mirrored (companion-unity#66; fixed since in companion-unity#68) |
+| Scan Mapper | Installed Chrome with an emulated Quest 3 | vitest: 601 of 601; Playwright: 113 of 113. Playwright's own Chromium made no WebGL context on this Mac |
+| PICO 4 and PICO Space Pro | Nothing | No hardware here, and no PICO Emulator was downloaded |
+
+Faults seen on screens in this run, and where each stands.
+
+Fixed with this web client, after the runs in the table:
+
+- The editor's header sat under the Dynamic Island. Seen clear of it on an iOS Simulator, iPhone 17 Pro Max.
+- On a phone, the editor's collapsed toolbar overlapped a status card. Seen fixed in a browser at a phone's size.
+- The editor's floor map cut its own title short. Seen fixed in a desktop browser.
+- On an iPhone with no server set, a capture said "Capture failed • Try again". It now says that no Scan server is
+  set. Unit-tested, not seen on screen.
+- Where a phone has no live capture (Scan WebXR on a phone without WebXR), the note "This phone cannot capture live;
+  this one does." was drawn under all the cards. It now names the card it means.
+
+For these fixes `npm run verify` passed again, and Chromium ran again on a heavily loaded Mac: some tests timed out in
+the full run and passed when their specs ran again. `mock-editor-homes.spec.ts` looks for scan ids of an older form;
+with the test corrected, which is not part of this change, all six of its tests pass. WebKit and the UI-flow run were
+not repeated.
+
+Fixed in [Companion-Scan#360](https://github.com/companionintelligence/Companion-Scan/pull/360), not in this change:
+
+- The app's dialogs open at the top left, under an iPhone's status bar (`.cs-dialog` sets no `margin: auto`). On the
+  Scan server dialog a tap did not reach the close button there.
+- On a phone, the editor's bottom sheet covers the scene.
+- The Place sheet keeps "Location unavailable" when the location prompt is answered after 8 s.
+- Scan Probe's text is very faint on the see-through display.
+
+Not fixed:
+
+- Android Chrome without ARCore moves to 8th Wall only after its install bar is dismissed.
 
 ## Results matrix
 
@@ -1350,17 +1408,17 @@ or `runtime-refused` when it failed); and the error name of every anchor or pers
 browser refuses (the build treats a refusal as "no" and keeps no name). Until WP-17b adds it, steps 7
 to 13 cannot be run. Where the build's names differ from the ones below, the build's own
 names win and this page is changed to match. The other features a Quest may grant
-(`plane-detection`, `depth-sensing`, `light-estimation`, `camera-access`) are not asked for by the
+(`plane-detection`, `depth-sensing`, `light-estimation`) are not asked for by the
 build in phone mode, the mode this procedure runs (`/webxr.html`), so no run of it can say whether
-they are granted. Scene mode (`/quest.html`, Checklist F) is the switch that asks: `plane-detection`
-and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` and `camera-access` under
-`?xrcam=on`, never `light-estimation`, and its `[webxr] session:` line says what was granted. That
-survey is Checklist F's, not this procedure's.
+they are granted. Phone mode does ask for `camera-access`. Scene mode (`/quest.html`, Checklist F) is
+the switch that asks for the rest: `plane-detection` and `mesh-detection` always, `depth-sensing`
+under `?xrdepth=on` and `camera-access` under `?xrcam=on`, never `light-estimation`, and its
+`[webxr] session:` line says what was granted. That survey is Checklist F's, not this procedure's.
 
 | Step | Action | Write down | Pass when |
 |---|---|---|---|
 | 1 | Features, at the desk and before AR. In the page's console run `[typeof self.XRAnchor, typeof self.XRAnchor?.prototype.requestPersistentHandle, typeof self.XRSession?.prototype.restorePersistentAnchor]`. Do not tap **Start AR** yet | The three answers | The phone answers `function`, `undefined`, `undefined` and the headset `function`, `function`, `function`: the build assumes only a Quest can keep an anchor. Anything else is a finding: write it up before going on |
-| 2 | Unplug. Stand on a taped mark A, facing the marked direction, tap **Start AR** (`#start-ar-btn`) there, grant the camera and choose a scratch Place if the app asks. Leave the calibration card open through step 5 (step 7 is where you calibrate): its `Tracking` line is on screen only while it is. Do not move until the pose readout shows a pose: that first pose is the one `Δ` is read from. Then hold still for 60 s | Every `frame discontinuity` line; `Δ` at the end of the 60 s; any prompt beyond the camera; the features the session granted (the `[webxr] session:` line's `granted` list: the build asks for `hit-test`, `dom-overlay`, `local-floor` and `anchors`) | No line in the 60 s. A line here is the epoch rule firing on nothing: write down its `cause` and size. `anchors` is among the granted features on both; anything else is a finding |
+| 2 | Unplug. Stand on a taped mark A, facing the marked direction, tap **Start AR** (`#start-ar-btn`) there, grant the camera and choose a scratch Place if the app asks. Leave the calibration card open through step 5 (step 7 is where you calibrate): its `Tracking` line is on screen only while it is. Do not move until the pose readout shows a pose: that first pose is the one `Δ` is read from. Then hold still for 60 s | Every `frame discontinuity` line; `Δ` at the end of the 60 s; any prompt beyond the camera; the features the session granted (the `[webxr] session:` line's `granted` list: the build asks for `hit-test`, `dom-overlay`, `local-floor`, `anchors` and `camera-access`) | No line in the 60 s. A line here is the epoch rule firing on nothing: write down its `cause` and size. `anchors` is among the granted features on both; anything else is a finding |
 | 3 | Losses, on A, facing the marked direction. Phone: for each loss read `Δ` (all of it) and write it down, then cover the camera with a hand for 3 s, then 10 s, then 30 s, twice each with 20 s of normal tracking between; then switch to another app for 10 s and come back. After each, hold the phone where it was (a stand is better than a hand), wait until the card's tracking line reads `Tracking NORMAL`, and read `Δ` again. Quest: the same with the headset off for 10 s, and again for as long as it takes to go to sleep, put back on at A facing the same way | For each loss: its lines in order (status, `cause`, `degradedMs` or `hiddenMs`, whether a `reset` had a `transform`); `Δ` before and after; and the change, which is the distance between the two readings' x, y and z and the difference of their yaws. If the session ends instead of resuming, write that down as the result, close the tab and start AR on A again for the next loss | Every loss leaves at least one line, or the change is within 10 cm and 5°. These are this step's own figures (adopted: Procedure 1's targets for a whole walk, used here for one loss). A loss that leaves no line and a larger change is invisible to the one-scan-one-frame rule on that runtime: **fail**; write down how long it lasted |
 | 4 | Close the tab and open the page again, so that `Δ` starts again: stand on A facing the marked direction and tap **Start AR** there. Walk 10 minutes through three rooms, back to A with the same facing every 2 to 3 minutes, holding the phone as for a scan | `Δ` distance and yaw at each return; the lines by `cause` for the whole walk; how many were `reset`, and how many of those had a `transform` | Record only: Procedure 1 judges `Δ` (targets of 10 cm and 5°, not thresholds), and the counts are the result. No `reset` line at all is a result, not a fault: say so |
 | 5 | Quest only: standing on A, read `Δ`, long-press the Meta button to recenter, and read `Δ` again | The `reset` line and whether `transform` was there; `Δ` before and after; where the `anchors` entry sits before and after, against the physical mark *(after WP-17b)* | Record only: there is no figure to adopt a pass line from |
@@ -1376,8 +1434,9 @@ survey is Checklist F's, not this procedure's.
 If the page's overlay cannot be seen inside the headset's session (that the Quest Browser draws it
 there is not confirmed), write that down: on the headset every `Δ` reading is then missing, steps 7
 to 13 cannot be done (they need the page's buttons), and the lines of steps 2 to 5 are all there is.
-The table, with Procedures 2 and 3 run on the same phone through `webxr.html` and through 8th Wall,
-is what owner decision D11 (whether Android Chrome defaults to WebXR) needs. A fail in step 3 says
+The table, with Procedures 2 and 3 run on the same phone through `webxr.html` and through
+`?ar=8thwall`, is the measurement behind owner decision D11: Android Chrome now starts on WebXR where
+it has it, and a bad result here would be a reason to change that back. A fail in step 3 says
 what the one-scan-one-frame rule cannot see on that runtime, not that the runtime is broken.
 
 #### Results — Procedure 6
@@ -1418,8 +1477,9 @@ face and between 0.3 m and 10 m away, a scale check at 3%, 8 frames a second, an
 and the pose. This procedure measures what those assume. No constant changes until it has: a number that looks wrong is a finding to
 send, not a reason to retune. What it cannot yet measure is at the end.
 
-**Which runtimes.** The reader needs the camera's pixels. The 8th Wall path (iPhone Safari, Android Chrome) hands the page
-one frame per engine tick. WebXR (`webxr.html`) hands it none: there the kit writes one line of each kind it was asked for, with `un` `webxr-no-camera-access`,
+**Which runtimes.** The reader needs the camera's pixels. The 8th Wall path (iPhone Safari, or `?ar=8thwall` on Android Chrome) hands the page
+one frame per engine tick. A WebXR session granted `camera-access` hands it the session's own camera picture; one without
+it hands none, and there the kit writes one line of each kind it was asked for, with `un` `webxr-no-camera-access`,
 and those lines are the whole result for that path. Nor do the native shells (ScanAR): there the lines say `rt` `native` and `un` `no-frame-feed`. Run each once to see them; do everything else on the 8th Wall path.
 
 #### The instruments

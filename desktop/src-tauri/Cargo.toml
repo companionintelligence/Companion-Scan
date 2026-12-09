@@ -18,6 +18,17 @@ tauri-plugin-opener = "=2.7.3"
 tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 # Serialize and the JSON of "Solve on this Mac" (src/splat_input.rs), checked by the tests on every system.
 serde = { version = "=1.0.229", features = ["derive"] }
+# The scanner served to phones over HTTPS (src/phone_server.rs): the server, the requests it passes to the Scan server,
+# its self-signed certificate and this computer's names and addresses. TLS is rustls with ring on every system.
+hyper = { version = "=1.12.0", features = ["client", "server", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { version = "=0.27.10", default-features = false, features = ["http1", "native-tokio", "ring", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+http-body-util = "=0.1.5"
+rcgen = "=0.14.12"
+if-addrs = "=0.16.0"
+gethostname = "=1.1.0"
 
 # "Solve on this Mac" (src/splat_solve.rs): stopping the solver, and the system's save panel.
 [target.'cfg(target_os = "macos")'.dependencies]

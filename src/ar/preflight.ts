@@ -133,7 +133,7 @@ export interface PreflightVerdict {
 // name typed here could be right for both. Nothing in this file knows the
 // subject, so nothing in this file may name a control. Two other things
 // already do that job properly — the cards themselves, and `noteFor()`'s
-// "This phone cannot capture live; this one does." — and on the one path where
+// "This phone cannot capture live; “…” works here." — and on the one path where
 // they are absent (the permission banner, shown when the start screen has
 // already been torn down) there is no control on screen to name either. What
 // is left here is the part that survives both: what these paths ARE.
@@ -332,6 +332,30 @@ export interface FirstFrameObservation {
   elapsedMs: number
   /** Grace window before any negative judgement. Defaults to the 5 s pose timer. */
   timeoutMs?: number
+}
+
+
+/** What `startFailureVerdict()` says of a refused camera, which is the one failure here that a person can do something about. */
+const CAMERA_REFUSED = new Error('camera permission denied')
+
+/** Whether the page would tell the person their camera is refused for this failure. */
+function refusedCamera(failure: unknown): boolean {
+  return startFailureVerdict(failure).headline === startFailureVerdict(CAMERA_REFUSED).headline
+}
+
+/**
+ * The failure the page is handed when a runtime cannot start and the one that took over cannot either (the native session
+ * and then the web runtime, ./native.ts; WebXR and then 8th Wall, ./fallback-provider.ts). The first runtime's failure is
+ * the one reported (a WebView's web runtimes mostly say "WebXR not supported", which is true and is not why the person is
+ * stuck), unless the second was refused the camera and the first was not: a refused camera is what the person can fix, so
+ * it is never hidden behind the other. The failure not reported is the new error's `cause`, and the page's log has both.
+ */
+export function reportedStartFailure(first: unknown, second: unknown): Error {
+  const chosen = refusedCamera(second) && !refusedCamera(first) ? second : first
+  const other = chosen === first ? second : first
+  const error = new Error(chosen instanceof Error ? chosen.message : String(chosen), { cause: other })
+  if (chosen instanceof Error) error.name = chosen.name
+  return error
 }
 
 /**

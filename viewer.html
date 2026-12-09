@@ -192,7 +192,7 @@
       /* Lives outside the clipped sidebar so a collapsed drawer always has a way back. */
       #sidebar-reopen-tab {
         position: fixed;
-        top: 56px;
+        top: calc(56px + env(safe-area-inset-top, 0px));
         left: 0;
         z-index: 30;
         display: none;
@@ -897,6 +897,10 @@
       .scanner-share-head span { font-size: 11px; font-weight: 800; color: var(--ci-mint); }
       .scanner-share-head small { font-size: 9px; font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
       .scanner-share .world-link-actions { justify-content: flex-start; }
+      /* The desktop app's phone server: its addresses can be typed into a phone, so they are selectable. */
+      .phone-server-url { font: 600 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ci-muted); word-break: break-all; user-select: text; }
+      .phone-server-note { font-size: 9px; font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
+      .phone-server-error { color: #ffb4a8; }
 
       /* Share QR. The plate is fixed light with dark modules and does NOT flip
          with the theme — decoders expect that contrast, and the CI palette here
@@ -1549,10 +1553,11 @@
 
       /* ── Workspace ergonomics ────────────────────────────────────────── */
       /* Keep controls on the 44 px touch-target rhythm used across CI. */
+      /* The page covers the whole screen (viewport-fit=cover), so the toolbar keeps clear of the status bar itself. */
       #top-toolbar {
-        height: 56px;
+        height: calc(56px + env(safe-area-inset-top, 0px));
         gap: 10px;
-        padding: 0 16px;
+        padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
         background: rgba(4, 22, 32, 0.92);
       }
 
@@ -2314,8 +2319,8 @@
 
       @media (max-width: 720px) {
         #top-toolbar {
-          height: 56px;
-          padding: 0 10px;
+          height: calc(56px + env(safe-area-inset-top, 0px));
+          padding: env(safe-area-inset-top, 0px) 10px 0;
           gap: 6px;
           scroll-padding-inline: 10px;
         }
@@ -2337,9 +2342,9 @@
         #share-menu > summary::after { content:'↗'; margin:0; font-size:14px; }
         #workspace-menu > summary { min-width:44px; width:44px; justify-content:center; padding:0; font-size:0; }
         #workspace-menu > summary::after { content:'☰'; margin:0; font-size:14px; }
-        .view-menu-panel { position: fixed; top: 64px; right: 10px; width: min(270px, calc(100vw - 20px)); }
-        .share-menu-panel { position: fixed; top:64px; left:10px; width:min(300px, calc(100vw - 20px)); }
-        .workspace-menu-panel { position:fixed; top:64px; right:10px; width:min(260px, calc(100vw - 20px)); }
+        .view-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(270px, calc(100vw - 20px)); }
+        .share-menu-panel { position: fixed; top:calc(64px + env(safe-area-inset-top, 0px)); left:10px; width:min(300px, calc(100vw - 20px)); }
+        .workspace-menu-panel { position:fixed; top:calc(64px + env(safe-area-inset-top, 0px)); right:10px; width:min(260px, calc(100vw - 20px)); }
 
         .mode-btn span {
           position: absolute;
@@ -2507,7 +2512,7 @@
         .view-menu-panel,
         .share-menu-panel,
         .workspace-menu-panel {
-          max-height: calc(100dvh - 76px);
+          max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
           overflow-y: auto;
         }
 
@@ -2522,7 +2527,7 @@
           overflow-x: auto;
         }
 
-        #world-hud { bottom: 68px; }
+        #world-hud { bottom: 124px; }
 
         #main-area:has(> #sidebar:not(.collapsed)) #hud-controls,
         #main-area:has(> #details-drawer:not(.collapsed)) #hud-controls {
@@ -2585,7 +2590,7 @@
         position: absolute;
         top: 10px;
         left: 10px;
-        width: min(46%, 540px);
+        width: max(min(46%, 540px), min(360px, calc(100% - 20px)));
         height: min(64%, 500px);
         z-index: 1000002;
         display: flex;
@@ -2597,8 +2602,8 @@
         box-shadow: 0 8px 32px rgba(0,0,0,0.6);
       }
       .schematic-map-panel[hidden] { display: none; }
-      .schematic-map-header { display: flex; align-items: center; gap: 5px; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-      .schematic-map-title { flex: 1 1 auto; min-width: 0; color: var(--ci-paper); font-size: 12px; font-weight: 800; white-space: nowrap; }
+      .schematic-map-header { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+      .schematic-map-title { flex: 1 0 auto; color: var(--ci-paper); font-size: 12px; font-weight: 800; white-space: nowrap; }
       .schematic-map-scope { min-height: 26px; padding: 0 26px 0 8px; font-size: 10px; background-position: right 6px center; }
       .schematic-map-header .job-btn { padding: 4px 7px; }
       .schematic-map-header .job-btn.active { background: rgba(114,221,212,0.32); color: #fff; }
@@ -2753,6 +2758,7 @@
               <a href="/" id="scan-place-link" class="workspace-menu-link"><span>Scan a Place</span><small>Start a camera scan or upload media.</small></a>
               <a href="/webxr.html" id="webxr-link" class="workspace-menu-link"><span>WebXR scanner</span><small>Open the browser-based WebXR scan view.</small></a>
               <div id="scanner-share-host"></div>
+              <div id="phone-server-host"></div>
               <div class="workspace-menu-divider" aria-hidden="true"></div>
               <a id="account-chip" href="/authenticate/oidc?redirect=/editor" title="Connect your Companion Intelligence Portal account">Connect account</a>
             </div>

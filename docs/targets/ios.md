@@ -138,6 +138,9 @@ is [mobile/README.md](../../mobile/README.md).
   uploads it to App Store Connect, only on request
   ([mobile/README.md](../../mobile/README.md#publishing)). It has not run, and nothing has gone to
   the App Store or TestFlight.
+- **Simulator run, 2026-12-07/08.** In the iOS Simulator (iPhone 17 Pro), which gives no ARKit
+  session, the app started on 8th Wall, captured and saved to a local Scan server. SplatKit's 28 tests
+  ran, 3 of them skipped ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Entry points and files
 

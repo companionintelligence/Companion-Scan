@@ -34,7 +34,7 @@ export type XR8Load = 'ready' | 'failed' | 'timeout' | 'absent'
  *
  * It is the decision index.html makes before main() runs, when it chooses whether to request
  * xr.js: no request when the page is forced into WebXR (`?ar=webxr`), and none in the desktop app
- * (Tauri gives every page `__TAURI_INTERNALS__`, and the desktop bundle leaves the engine out).
+ * (Tauri gives every page `__TAURI_INTERNALS__`, and the desktop app's own bundle leaves the engine out).
  * tests/unit/node/desktop_engine_state.test.ts checks that the two still agree.
  *
  * `forcedMode` is the page's `ar` query value, and `desktopShell` is isDesktopShell().
@@ -44,13 +44,22 @@ export function engineExpected(forcedMode: string | null, desktopShell: boolean)
 }
 
 /**
- * Whether this bundle carries the 8th Wall engine at all. The desktop app's bundle leaves it out, and so does a
- * build that forces WebXR (`VITE_AR_RUNTIME=webxr`, the WebXR-only APK): scripts/native/build-web.mjs deletes the
- * engine's files from both, and neither ever runs it. The Legal notices view names the engine only where this is
- * true, as THIRD-PARTY-NOTICES.txt does.
+ * Whether this page's bundle carries the 8th Wall engine, so the page can run it. The desktop app's own bundle
+ * leaves it out, and so does a build that forces WebXR (`VITE_AR_RUNTIME=webxr`, the WebXR-only APK):
+ * scripts/native/build-web.mjs deletes the engine's files from both, and neither ever runs it. (The scanner the
+ * desktop app serves to phones is another bundle, which carries it.)
  *
  * `buildRuntime` is the build's forced runtime, buildForcedRuntime(import.meta.env.VITE_AR_RUNTIME).
  */
 export function engineInBundle(desktopShell: boolean, buildRuntime: string | null): boolean {
   return !desktopShell && buildRuntime !== 'webxr'
+}
+
+/**
+ * Whether the build ships the engine at all, so its Legal notices must name it: every build but one that forces
+ * WebXR. The desktop app runs no AR, but carries the engine in the scanner it serves to phones
+ * (desktop/src-tauri/src/phone_server.rs). The notices files follow the same rule (build-web.mjs, shipsEngine).
+ */
+export function engineShipped(buildRuntime: string | null): boolean {
+  return buildRuntime !== 'webxr'
 }

@@ -20,6 +20,21 @@ starts on the 8th Wall engine and never on the phone's ARCore session.
 - Everything else is the default shell: the same `applicationId`, `com.companionintelligence.scan`,
   the same Scan server setting, sign-in, permissions and notices.
 
+## Old phones
+
+This is the build for a phone ARCore does not run on, which is many old Android phones: 8th Wall
+tracks with the camera and motion sensors inside the app's own WebView.
+
+- **Android 7.0 or later**, 32-bit and 64-bit.
+- **Android System WebView 111 or later**, the oldest the web bundle is built for. With an older
+  one the app shows a page that says to update it (`mobile/webview-update.html`, through
+  `android.minWebViewVersion` and `server.errorPath` in `capacitor.config.ts`) instead of a blank
+  screen. A phone with the Play Store can update that far: even Android 7 receives Chrome up to 119.
+- **A fixed-focus camera is enough**: the manifest does not require autofocus.
+- The other two Android builds have the same minimums.
+- **iPhones**: the iOS app needs iOS 18, for its on-device splat solve, so an older iPhone scans
+  with the web scanner in Safari ([web-8thwall.md](web-8thwall.md)), iOS 16.4 or later.
+
 ## Status
 
 - **A build switch and its unit test only.** The switch came with
@@ -35,10 +50,16 @@ starts on the 8th Wall engine and never on the phone's ARCore session.
   default, native-first APK.
 - **Built and started at `9872ccb`.** On 2026-11-25 this build was made on a Mac and started on an
   Android 16 emulator ([Builds of 9872ccb](README.md#builds-of-9872ccb-2026-11-25)).
-- **Not run on a device.** The 8th Wall path has not run inside the shell on any build
-  ([mobile/README.md](../../mobile/README.md#gates)). The one 8th Wall device result is in Android
-  Chrome, not in the shell: on an XREAL Beam Pro, about 2 starts in 8 reach video
-  ([AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md#xreal-beam-pro)).
+- **8th Wall ran inside the app on an emulator.** On 2026-12-07 a debug APK of this build ran on an
+  Android 14 emulator (WebView 113): the engine loaded, the camera reached video on the emulator's
+  virtual room, tracking read NORMAL with a first pose, and a camera frame was captured. With the
+  WebView floor raised past that WebView, the app showed the update page.
+- **Not run on a device.** The one 8th Wall device result is in Android Chrome, not in the shell:
+  on an XREAL Beam Pro, about 2 starts in 8 reach video
+  ([AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md#xreal-beam-pro)). No old phone has
+  run it.
+- **Emulator run, 2026-12-07/08.** A test build saved a capture to a local server container and opened
+  it in 3D ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Entry points and files
 
@@ -95,7 +116,8 @@ Without a device: `npm run test:native-ar` runs `native_ar_runtime_select.test.t
 
 ## Known gaps
 
-- Native Release does not build this APK, and no install or run of it is recorded.
+- Native Release does not build this APK, and no install or run of it on a physical device is
+  recorded.
 - The two Android builds replace each other on a device, so comparing ARCore and 8th Wall on one
   phone means reinstalling.
 - The XR Engine licence sign-off that gates any store build applies here as in the default build

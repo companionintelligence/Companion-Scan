@@ -26,9 +26,10 @@ import {
   modulesForNotices,
   onDeviceRuntimeIn,
   parseBuildArgs,
+  shipsEngine,
   viteVariablesInEnvFiles,
 } from '../../../scripts/native/build-web.mjs'
-import { engineInBundle } from '../../../src/ar/engine-state.ts'
+import { engineInBundle, engineShipped } from '../../../src/ar/engine-state.ts'
 import { ENGINE_SHA256 } from '../../../scripts/native/check-xr-engine.mjs'
 import { bundleNotices } from '../../../scripts/native/third-party-notices.mjs'
 
@@ -42,7 +43,15 @@ function scratch(files: Record<string, string>): string {
 }
 
 test('each shell builds into its own folder, never the web build in dist/', () => {
-  assert.deepEqual(OUT_DIRS, { desktop: 'desktop/dist', mobile: 'mobile/www' })
+  assert.deepEqual(OUT_DIRS, { desktop: 'desktop/dist', mobile: 'mobile/www', served: 'desktop/served-web' })
+})
+
+test('a desktop build also makes the scanner the app serves to phones, which names no server of its own', () => {
+  const build = readFileSync(join(ROOT, 'scripts/native/build-web.mjs'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(build, /if \(options\.shell === 'desktop'\) buildShellWeb\('served'\)/)
+  assert.match(build, /\.\.\.\(shell === 'served' \? \{ VITE_API_BASE: '' \} : \{\}\),/, 'its pages ask the app that served them')
+  const config = JSON.parse(readFileSync(join(ROOT, 'desktop/src-tauri/tauri.conf.json'), 'utf8'))
+  assert.deepEqual(config.bundle.resources, { '../served-web/': 'web/' }, 'the app carries it as web/')
 })
 
 test('a .env file that sets a VITE_ variable is found, so a native build can refuse it', () => {
@@ -64,7 +73,7 @@ test('no app bundle may hold the on-device model weights, whose licence is unche
   assert.match(NATIVE_EXCLUDED.models, /LFM2\.5-VL/)
   const dir = scratch({ 'index.html': '', 'models/LFM2.5-VL-1.6B-ONNX/onnx/model.onnx': '', 'test-fixtures/room.jpg': '' })
   try {
-    for (const shell of ['desktop', 'mobile'] as const) {
+    for (const shell of ['desktop', 'mobile', 'served'] as const) {
       assert.deepEqual(forbiddenInBundle(dir, shell), ['models', 'test-fixtures'], shell)
     }
   } finally {
@@ -96,7 +105,7 @@ test('no app bundle carries the on-device inference runtime, which runs only on 
   })
   try {
     assert.deepEqual(onDeviceRuntimeIn(dir), runtime)
-    for (const shell of ['desktop', 'mobile'] as const) assert.deepEqual(forbiddenInBundle(dir, shell), runtime, shell)
+    for (const shell of ['desktop', 'mobile', 'served'] as const) assert.deepEqual(forbiddenInBundle(dir, shell), runtime, shell)
     assert.deepEqual(forbiddenInBundle(dir, 'mobile', 'webxr'), runtime, 'nor the WebXR-only build')
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -190,7 +199,7 @@ test('the build stops on a file that a page or a script of the bundle names and 
   assert.ok(body.indexOf('missingReferences(outDir)') < body.indexOf('bundleNotices('))
 })
 
-test('the desktop bundle may not hold the AR engine; neither bundle may hold the PWA files', () => {
+test("the desktop app's own bundle may not hold the AR engine; no bundle may hold the PWA files", () => {
   const dir = scratch({
     'index.html': '', 'viewer.html': '', 'xr.js': '', 'xr-slam.js': '', 'resources/media-worker.js': '', 'sw.js': '',
   })
@@ -199,6 +208,7 @@ test('the desktop bundle may not hold the AR engine; neither bundle may hold the
     assert.deepEqual(PWA_FILES, ['sw.js', 'manifest.json'])
     assert.deepEqual(forbiddenInBundle(dir, 'desktop'), ['sw.js', 'xr.js', 'xr-slam.js', 'resources'])
     assert.deepEqual(forbiddenInBundle(dir, 'mobile'), ['sw.js'], 'the Android app ships the engine, which it runs')
+    assert.deepEqual(forbiddenInBundle(dir, 'served'), ['sw.js'], 'and so does the scanner the desktop app serves to phones')
     assert.deepEqual(forbiddenInBundle(dir, 'mobile', '8thwall'), ['sw.js'], 'and so does its 8th Wall variant')
     assert.deepEqual(forbiddenInBundle(dir, 'mobile', 'webxr'), ['sw.js', 'xr.js', 'xr-slam.js', 'resources'],
       'the WebXR-only build may not hold the engine either')
@@ -207,16 +217,21 @@ test('the desktop bundle may not hold the AR engine; neither bundle may hold the
   }
 })
 
-test('which bundles carry the engine: the build script and the Legal notices view keep one rule', () => {
+test('which bundles carry the engine and which builds ship it: the build script and the pages keep one rule', () => {
   const cases = [
-    { shell: 'mobile', runtime: null, engine: true },
-    { shell: 'mobile', runtime: '8thwall', engine: true },
-    { shell: 'mobile', runtime: 'webxr', engine: false },
-    { shell: 'desktop', runtime: null, engine: false },
+    { shell: 'mobile', runtime: null, bundled: true, shipped: true },
+    { shell: 'mobile', runtime: '8thwall', bundled: true, shipped: true },
+    { shell: 'mobile', runtime: 'webxr', bundled: false, shipped: false },
+    // The desktop app's own pages never run it, but the app carries it in the scanner it serves to phones.
+    { shell: 'desktop', runtime: null, bundled: false, shipped: true },
+    { shell: 'served', runtime: null, bundled: true, shipped: true },
   ] as const
-  for (const { shell, runtime, engine } of cases) {
-    assert.equal(bundlesEngine(shell, runtime), engine, `${shell} ${runtime ?? 'default'}: the build`)
-    assert.equal(engineInBundle(shell === 'desktop', runtime), engine, `${shell} ${runtime ?? 'default'}: the app's Legal notices`)
+  for (const { shell, runtime, bundled, shipped } of cases) {
+    const name = `${shell} ${runtime ?? 'default'}`
+    assert.equal(bundlesEngine(shell, runtime), bundled, `${name}: the bundle`)
+    assert.equal(engineInBundle(shell === 'desktop', runtime), bundled, `${name}: the page`)
+    assert.equal(shipsEngine(shell, runtime), shipped, `${name}: the notices files`)
+    assert.equal(engineShipped(runtime), shipped, `${name}: the app's Legal notices`)
   }
 })
 
@@ -240,7 +255,7 @@ test("the mobile build stops on an XR Engine that is not Niantic's bytes, as a c
     assert.ok(body.indexOf('engineProblemsInBundle(outDir, shell, runtime)') < body.indexOf('bundleNotices('))
     // The runtime it checks for is the one the vite step bakes: the option, or else the environment's.
     assert.match(body, /const runtime = arRuntime \?\? process\.env\.VITE_AR_RUNTIME \?\? null/)
-    assert.match(body, /engineBundled: bundlesEngine\(shell, runtime\)/, 'the notices name the engine only where it is bundled')
+    assert.match(body, /engineBundled: shipsEngine\(shell, runtime\)/, 'the notices name the engine only where it is shipped')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

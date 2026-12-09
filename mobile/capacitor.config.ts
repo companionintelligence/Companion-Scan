@@ -19,6 +19,9 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     // HTTPS only: no cleartext to any host.
     cleartext: false,
+    // Shown instead of a blank screen: by Android when its WebView is older than android.minWebViewVersion,
+    // and by either platform when the app's own page fails to load. build-web.mjs copies it into www/.
+    errorPath: 'webview-update.html',
   },
   // Scan night-space background (--background in index.html, the theme colour).
   backgroundColor: '#041620',
@@ -34,6 +37,9 @@ const config: CapacitorConfig = {
     zoomEnabled: true,
     // HTTPS pages may not load HTTP subresources.
     allowMixedContent: false,
+    // The oldest Chrome the web build is written for (Vite's default build target). An old phone whose
+    // WebView was never updated is told to update it.
+    minWebViewVersion: 111,
   },
   plugins: {
     // No HTTP bridge: fetch and XHR go straight to the WebView, so the HTTPS-only rule holds.

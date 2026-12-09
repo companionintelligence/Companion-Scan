@@ -12,13 +12,14 @@
 // specifier.
 import { normalizeDetections, parseDetections } from './prompt.ts'
 import type { RawDetection } from './prompt'
-import { apiUrl } from '../shared/api-base.ts'
+import { apiBase, apiUrl, isNativeShell } from '../shared/api-base.ts'
 
 const MAX_ATTEMPTS = 3
 // Client deadline exceeds the server's 60s budget so the server 504 arrives first.
 const REQUEST_TIMEOUT_MS = 70_000
 
 export type InferServerErrorCode =
+  | 'no-server'
   | 'timeout'
   | 'unavailable'
   | 'model-loading'
@@ -78,6 +79,17 @@ function classifyHttpError(status: number, bodyText: string): { error: InferServ
 }
 
 export async function inferViaServer(imageBlob: Blob): Promise<RawDetection[]> {
+  try {
+    return await postForDetections(imageBlob)
+  } catch (error) {
+    // An app's pages come out of the app itself, so with no Scan server saved it was the app that was asked, and
+    // what came back says less than that. A shell run against a dev server gets its answer and never lands here.
+    if (isNativeShell() && !apiBase()) throw new InferServerError('No Scan server is set on this device', 'no-server')
+    throw error
+  }
+}
+
+async function postForDetections(imageBlob: Blob): Promise<RawDetection[]> {
   const form = new FormData()
   form.append('image', imageBlob, 'capture.jpg')
 

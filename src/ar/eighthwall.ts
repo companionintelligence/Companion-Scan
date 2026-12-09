@@ -1553,6 +1553,14 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
 }
 
 /**
+ * Fetch the SLAM chunk ahead of the start, where the page did not preload it with the engine (index.html, on a browser
+ * with WebXR). Asking again at start() is a no-op once it is there.
+ */
+export function preloadSlamChunk(): void {
+  void XR8.loadChunk('slam').catch((e: unknown) => console.warn('[8thwall] SLAM chunk preload failed:', e))
+}
+
+/**
  * Waits for the XR8 global to be available, then returns a provider instance.
  *
  * Bounded (FN-046), as `start()` is: an engine that never loads used to leave this waiting forever, so a caller could

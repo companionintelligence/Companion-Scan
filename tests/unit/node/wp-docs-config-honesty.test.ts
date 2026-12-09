@@ -56,7 +56,7 @@ function exampleValue(example: string, name: string): string | null {
 }
 
 /** Folders that hold dependencies, build output or dated history rather than the prose and code of the product. */
-const NOT_PRODUCT = new Set(['node_modules', '.git', 'dist', 'www', 'build', 'Pods', '.gradle', 'target', 'test-results', 'audits'])
+const NOT_PRODUCT = new Set(['node_modules', '.git', 'dist', 'served-web', 'www', 'build', 'Pods', '.gradle', 'target', 'test-results', 'audits'])
 
 /**
  * The text files, as paths from the repo root, in which the product says something to a person: its source,

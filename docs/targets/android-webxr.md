@@ -24,7 +24,7 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
 - **No ARCore session.** The scanner never starts one, but it still asks
   `ScanAR.capabilities()` once at start, so ARCore's availability check runs. The ARCore library
   stays in the APK, because the Android project is the default one.
-- **No 8th Wall engine.** The bundle leaves the engine out, as the desktop app's does
+- **No 8th Wall engine.** The bundle leaves the engine out, as the desktop app's window bundle does
   (`bundlesEngine`). So:
   - `index.html` asks for no `xr.js`. `vite.config.ts` writes
     `<meta name="scan-ar-runtime" content="webxr">` at the top of `<head>`, and the loader reads it.
@@ -78,6 +78,8 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
     build, and holds it to `engineExpected`.
   - `wp-14-scanner-ui-runtime-switch.test.ts`: the hidden switch.
   - `legal_notices.test.ts` and `third_party_notices.test.ts`: the notices.
+- **Emulator run, 2026-12-07/08.** On an Android emulator, whose WebView has no WebXR, the app offered
+  no live capture and pointed to `/webxr.html` ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
 ## Entry points and files
 

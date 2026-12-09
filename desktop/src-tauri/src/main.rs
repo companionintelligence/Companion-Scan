@@ -1,10 +1,12 @@
 // Companion Scan desktop shell: the bundled Scan web app (../../src) in a Tauri window. The window
-// opens the editor and viewer (viewer.html); there is no AR capture on the desktop.
+// opens the editor and viewer (viewer.html); there is no AR capture on the desktop itself, which serves the
+// scanner to phones instead (src/phone_server.rs).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::{Manager, Runtime, Url};
 
+mod phone_server;
 // "Solve on this Mac": macOS only. The checks on what it takes from the page also compile into the tests everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod splat_input;
@@ -62,6 +64,8 @@ fn main() {
         // Opens the Scan server's sign-in page in the system browser (window.__TAURI__.opener).
         .plugin(tauri_plugin_opener::init())
         .plugin(external_links())
+        // Off until the editor starts it (src/viewer/phone-server.ts).
+        .manage(phone_server::PhoneServer::default())
         .setup(|_app| {
             // A solve's frames left by a crash, or a quit during one, go at the next launch.
             #[cfg(target_os = "macos")]
@@ -76,9 +80,14 @@ fn main() {
             }
             Ok(())
         });
-    // Windows and Linux run as before.
+    // A builder takes one invoke_handler: on macOS splat_solve::register names these beside its own.
     #[cfg(not(target_os = "macos"))]
     builder
+        .invoke_handler(tauri::generate_handler![
+            phone_server::phone_server_start,
+            phone_server::phone_server_stop,
+            phone_server::phone_server_status
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Companion Scan");
     #[cfg(target_os = "macos")]

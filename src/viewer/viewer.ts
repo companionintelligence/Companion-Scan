@@ -133,7 +133,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiCredentials, apiUrl } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
@@ -159,6 +159,7 @@ import { scanARPlugin } from '../ar/native-bridge.ts'
 import { findSolvedSplat, readSolvedSplat, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSummary } from './solved-splat.ts'
 import { createMacSplatPanel } from './mac-splat-panel.ts'
 import { isMacDesktopShell, tauriCore } from './mac-splat-solve.ts'
+import { createPhoneServerPanel } from './phone-server.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -380,6 +381,8 @@ let selectedScanId: string | null = null
 let isTransformDragging = false
 /** "On this Mac" in the Splat tools, in the macOS desktop app only (./mac-splat-panel.ts). */
 let macSplatPanel: ReturnType<typeof createMacSplatPanel> | null = null
+/** "Phone on this network" in the Navigate menu, in the desktop app only (./phone-server.ts). */
+let phoneServer: ReturnType<typeof createPhoneServerPanel> | null = null
 /** The splat each scan solved on this Mac, drawn under the scan's root. */
 const macSplats = new Map<string, LoadedSplat>()
 const macSplatLoads = new Map<string, Promise<void>>()
@@ -5077,6 +5080,21 @@ function closeShareQrCodes(): void {
   for (const close of shareQrClosers) close()
 }
 
+// The desktop app alone has Tauri's API, and its Navigate menu a place for the phone server.
+{
+  const core = tauriCore()
+  const host = document.getElementById('phone-server-host')
+  if (core && host) {
+    phoneServer = createPhoneServerPanel({
+      core,
+      host,
+      server: apiBase,
+      qr: (url, caption) => buildQrDisclosure(url, SHARE_ROLE_LABELS['scanner'] ?? 'Scanner', 'Show QR', 240, caption ?? undefined),
+      copy: bindCopyLink,
+    })
+  }
+}
+
 /**
  * Empties the SHARE menu and the Navigate menu's phone-scan link. A Place switch calls this, so the last Place's
  * bearer-token links do not stay up. The SHARE entries are reset, not rewritten: share-menu.ts holds their listeners.
@@ -5112,7 +5130,7 @@ function bindCopyLink(button: HTMLButtonElement, url: string): void {
  * credential on screen. `WorldMember.expiresAt` exists but nothing mints
  * short-lived members yet, so the click gate is the whole mitigation today.
  */
-function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, size = 200): {
+function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, size = 200, caption?: string): {
   button: HTMLButtonElement
   panel: HTMLDivElement
 } {
@@ -5145,7 +5163,7 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
     try {
       panel.innerHTML = `
         <div class="qr-plate">${qrCodeSvg(url, { size, label: `${roleLabel} link` })}</div>
-        <div class="qr-caption">Anyone who scans this gets <b>${escHtml(roleLabel)}</b> access to this place. Links do not expire and cannot be revoked.</div>
+        <div class="qr-caption">${caption !== undefined ? escHtml(caption) : `Anyone who scans this gets <b>${escHtml(roleLabel)}</b> access to this place. Links do not expire and cannot be revoked.`}</div>
       `
     } catch (error) {
       panel.innerHTML = `<div class="layer-meta">QR unavailable: ${escHtml(errorMessage(error))}</div>`
@@ -5191,6 +5209,8 @@ function renderScannerShare(scannerUrl: string | undefined): void {
   if (!target) return
   target.replaceChildren()
   shareQrClosers.length = 0
+  // After the closers are reset, so the phone server's own code registers with them again.
+  phoneServer?.setScannerLink(scannerUrl)
   if (!scannerUrl) return
   const block = document.createElement('div')
   block.className = 'scanner-share'

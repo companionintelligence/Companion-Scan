@@ -84,6 +84,7 @@
  */
 import { serve } from '@hono/node-server'
 import { createNodeWebSocket } from '@hono/node-ws'
+import { createServer as createHttpsServer } from 'node:https'
 import { startWsHeartbeat } from './ws_heartbeat.ts'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -281,6 +282,7 @@ import {
 } from './portal_auth.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { LISTEN_HOST_ENV, listeningLine, openListenWarning, resolveListenHost } from './listen_host.ts'
+import { httpsCredentials, httpsListeningLines, httpsSettings, isOwnHttpsPage } from './https_listen.ts'
 import {
   type ForwardedRequestLike,
   forwardedView,
@@ -422,6 +424,13 @@ if (LISTEN.host === null) {
   process.exit(1)
 }
 const LISTEN_HOST = LISTEN.host
+// HTTPS beside it for phones, when HTTPS_PORT asks (server/https_listen.ts; the Docker image does). A setting that
+// cannot be read stops the server here, as a bad LISTEN_HOST does.
+const HTTPS = httpsSettings((name) => process.env[name])
+if (HTTPS.problem) {
+  console.error(`[server] ${HTTPS.problem}`)
+  process.exit(1)
+}
 // Vite dev-server port. Same variable name and default as vite.config.ts's read of
 // process.env.VITE_PORT — deliberately parallel one-liners (see docs/foundation-updates/0002
 // for the hostname precedent this follows), not a shared module.
@@ -816,12 +825,12 @@ if (TRUSTED_PROXIES.ranges.length > 0) {
 const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
 app.use(
   cors({
-    origin: (origin) => {
+    origin: (origin, c) => {
       if (process.env.DEBUG_CORS === '1') {
         console.log(`[server] CORS check: origin=${origin}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
       }
       if (!origin) return ALLOWED_ORIGIN_PREFIX
-      if (isAllowedOrigin(origin)) {
+      if (isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) {
         return origin
       }
       console.warn(`[server] CORS rejected origin: ${origin}`)
@@ -8486,10 +8495,10 @@ console.log(`[server] CORS origin prefix: ${ALLOWED_ORIGIN_PREFIX}`)
  * a non-browser client (no Origin header at all) keeps working as before.
  */
 function rejectDisallowedWsOrigin(
-  c: { req: { header: (name: string) => string | undefined } },
+  c: { req: { header: (name: string) => string | undefined; url: string } },
 ): Response | null {
   const origin = c.req.header('origin')
-  if (!origin || isAllowedOrigin(origin)) return null
+  if (!origin || isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) return null
   console.warn(`[server] WebSocket upgrade rejected for origin: ${origin}`)
   return new Response('Forbidden origin', { status: 403 })
 }
@@ -8972,5 +8981,26 @@ const server = serve({
   if (signInWarning) console.warn(`[server] ${signInWarning}`)
 })
 injectWebSocket(server)
+if (HTTPS.settings) {
+  // A certificate that cannot be read or made leaves the plain port serving, with the reason in the log.
+  try {
+    const { cert, key, source } = await httpsCredentials(HTTPS.settings)
+    const secure = serve({
+      fetch: app.fetch,
+      hostname: LISTEN_HOST,
+      port: HTTPS.settings.port,
+      overrideGlobalObjects: false,
+      createServer: createHttpsServer,
+      serverOptions: { ...API_SERVER_OPTIONS, cert, key },
+    }, (info) => {
+      const open = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON) !== null
+      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open)) console.log(line)
+    })
+    secure.on('error', (err) => console.error(`[server] HTTPS listener: ${err.message}`))
+    injectWebSocket(secure)
+  } catch (err) {
+    console.error(`[server] HTTPS not started: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
 // Deno pinged idle WebSockets and closed the ones that stopped answering; ws does not (server/ws_heartbeat.ts).
 startWsHeartbeat(wss)

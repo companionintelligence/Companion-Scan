@@ -66,6 +66,9 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 | `ALLOWED_ORIGIN_PREFIX` | Origin accepted by CORS + used in share links; its host is also a name the API answers to (`server/host_check.ts`; `tests/unit/server/host_check_server.test.ts`), and it is the default 4D callback base (`tests/unit/server/ingest_stream_server.test.ts`) |
 | `PORT` | API server port (default 8000) |
 | `LISTEN_HOST` | Address the API server listens on (default `127.0.0.1`, this box only; see **Who can reach the API**, below) |
+| `HTTPS_PORT` | HTTPS beside `PORT`, for phones (unset: off; the Docker image sets `8443`; see **HTTPS for phones without Vite**, below) |
+| `TLS_CERT_FILE` / `TLS_KEY_FILE` | A certificate of your own for `HTTPS_PORT` (unset: a self-signed one, kept in `TLS_DIR`, default `./.runtime/tls`) |
+| `TLS_HOSTS` | Names and addresses the self-signed certificate must carry besides the machine's own |
 | `INFERENCE_MODE` | `ollama` \| `onnx` \| `mock` |
 | `OLLAMA_MODEL` | vision model tag (install candidates with `npm run setup:models`, pick with `npm run bench:models`) |
 | `OLLAMA_NO_THINK` | `auto` (default) \| `think-false` \| `prefill`: how a thinking model is kept from reasoning (see [Switching the vision model](#switching-the-vision-model)) |
@@ -80,6 +83,23 @@ All box-local config lives in `~/.config/cscan/env` (never in the repo):
 | `BRUSH_TRAIN_ITERS` / `BRUSH_SH_DEGREE` / `BRUSH_MAX_RES` | Brush training knobs (defaults `15000` / `2` / `1280`) |
 
 Apply config changes: `systemctl --user restart cscan-server cscan-web`.
+
+**HTTPS for phones without Vite.** The Docker image runs no Vite: the API server serves the scanner,
+the editor and the API itself, over HTTP on `8000` and over HTTPS on `8443`. A browser gives a page the
+camera and WebXR only over HTTPS, so phones use `8443`:
+
+```bash
+docker run -p 8000:8000 -p 8443:8443 -e TLS_HOSTS=192.168.1.20 \
+  -v cscan-scans:/app/scans -v cscan-worlds:/app/worlds -v cscan-tls:/app/.runtime/tls <image>
+```
+
+Then open `https://<this machine's address>:8443/` on the phone and accept the warning the first time.
+The certificate is self-signed and lasts a year; the volume keeps it, so the phone's exception holds
+across restarts. For one a browser trusts, set `TLS_CERT_FILE` and `TLS_KEY_FILE` and restart after
+renewing them. A page served on this port may open the server's WebSockets; the Host check
+(**Which names the API answers to**, below) applies to it as to the plain port. With sign-in off,
+anyone who reaches the port can read, change and delete every scan, and the start log says so. Tests:
+`tests/unit/server/https_listen.test.ts`, `tests/unit/server/https_server.test.ts`.
 
 **The detection service (optional).** `scripts/install-services.sh --with-gdino` also installs
 `cscan-gdino`: Grounding DINO behind `POST /detect` on `:8010`, run by `~/.venvs/cv-gpu/bin/python`

@@ -671,3 +671,45 @@ test('scale mode: a provider that names none, throws, or answers with something 
     await s.stop()
   }
 })
+
+test('a frame whose runtime gives its lens (WebXR camera access) is sent with it, in the uploaded pixels', async (t) => {
+  reset()
+  const p = stubProvider(true, 'NORMAL')
+  const plain = p.captureFrame
+  p.captureFrame = async () => ({ ...(await plain()), intrinsics: { fx: 3, fy: 3, cx: 2, cy: 2, width: 4, height: 4 } })
+  const s = new KeyframeStreamer(p as unknown as ARProvider, { minIntervalMs: 0, pollIntervalMs: 3_600_000, maxLongEdgePx: 2 })
+  t.after(() => s.stop())
+  await s.start()
+  await tick(s)
+  await settle()
+  const intrinsics = uploadedMeta[0]!['intrinsics'] as Record<string, unknown>
+  assert.deepEqual(
+    [intrinsics['width'], intrinsics['height'], intrinsics['fx'], intrinsics['fy'], intrinsics['cx'], intrinsics['cy'], intrinsics['perFrame']],
+    [2, 2, 1.5, 1.5, 1, 1, true],
+  )
+  assert.equal(intrinsics['sourceWidth'], 4)
+})
+
+test('a camera picture is kept at the native apps\' size, and a video frame at the web size', async (t) => {
+  const widthSent = async (lens: boolean): Promise<unknown> => {
+    reset()
+    const p = stubProvider(true, 'NORMAL')
+    p.captureFrame = async () => ({
+      pixels: new Uint8ClampedArray(2400 * 1200 * 4),
+      width: 2400,
+      height: 1200,
+      pose: p.getPose(),
+      timestamp: 1,
+      ...(lens ? { intrinsics: { fx: 1800, fy: 1800, cx: 1200, cy: 600, width: 2400, height: 1200 } } : {}),
+    })
+    const s = streamerFor(p)
+    t.after(() => s.stop())
+    await s.start()
+    await tick(s)
+    await settle()
+    await s.stop()
+    return (uploadedMeta[0]!['intrinsics'] as Record<string, unknown>)['width']
+  }
+  assert.equal(await widthSent(true), 1920)
+  assert.equal(await widthSent(false), 1280)
+})

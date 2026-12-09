@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Scan</title>
+    <!--
+      The app shows this instead of a blank screen (capacitor.config.ts: android.minWebViewVersion and
+      server.errorPath). It has to render in the old browser engine it is about: no script, no newer CSS.
+    -->
+    <style>
+      body { margin: 0; padding: 48px 24px; background: #041620; color: #e8f1f5; font: 18px/1.5 sans-serif; }
+      h1 { margin: 0 0 16px; font-size: 24px; }
+      p { margin: 0 0 16px; }
+    </style>
+  </head>
+  <body>
+    <h1>Scan could not start</h1>
+    <p>On Android, open the Play Store, update <strong>Android System WebView</strong> and <strong>Chrome</strong>, then
+      open Scan again. Scan needs version 111 or later.</p>
+    <p>On iPhone, close Scan and open it again.</p>
+  </body>
+</html>

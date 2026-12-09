@@ -585,7 +585,7 @@ test('start() asks for anchors as an optional feature, never a required one, and
   const asked = xr.requests[0]
   assert.equal(asked.mode, 'immersive-ar')
   assert.deepEqual(asked.options.requiredFeatures, ['hit-test'], 'anchors must not be able to stop a session from starting')
-  assert.deepEqual(asked.options.optionalFeatures, ['dom-overlay', 'local-floor', 'anchors'])
+  assert.deepEqual(asked.options.optionalFeatures, ['dom-overlay', 'local-floor', 'anchors', 'camera-access'])
   provider.stop()
 })
 

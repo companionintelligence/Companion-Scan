@@ -1,7 +1,7 @@
 /**
  * Wave 14, ticket 0003 (scanner-ui):
  *  - F-18 and FN-013: the scanner's runtime switch keeps the page's other query parameters
- *    (runtimeSwitchHref in src/ar/runtime-select.ts). The default runtime is unchanged.
+ *    (runtimeSwitchHref in src/ar/runtime-select.ts). Native still wins over both web runtimes.
  *  - FN-007: `?debug=geo` is a debug-flags token (src/shared/debug-flags.ts), so it combines with others.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-14-scanner-ui-runtime-switch.test.ts
@@ -21,6 +21,11 @@ test('switching to WebXR keeps every other parameter and sets ar=webxr last', ()
   assert.equal(runtimeSwitchHref('?ar=8thwall&world=w', 'webxr'), '/?world=w&ar=webxr', 'the switch wins over an ar the page had')
 })
 
+test('switching to 8th Wall names it, because the page would choose WebXR again by itself', () => {
+  assert.equal(runtimeSwitchHref('?debug=pose&ar=webxr', '8thwall'), '/?debug=pose&ar=8thwall')
+  assert.equal(runtimeSwitchHref('', '8thwall'), '/?ar=8thwall')
+})
+
 test('switching back drops ar, which is the default runtime, and keeps the rest', () => {
   assert.equal(runtimeSwitchHref('?ar=webxr&debug=pose%2Cremote', 'default'), '/?debug=pose%2Cremote')
   assert.equal(runtimeSwitchHref('?ar=webxr', 'default'), '/', 'what the switch always pointed at')
@@ -35,10 +40,10 @@ test('the switch carries the parameters as webxr.html does, so the two entries t
   assert.equal(runtimeSwitchHref(search, 'webxr'), viaPage)
 })
 
-test('F-18: the default runtime is unchanged — only a URL or a build picks WebXR or 8th Wall over native', () => {
+test('F-18: native stays the default — only a URL or a build picks WebXR or 8th Wall over it', () => {
   assert.equal(preferNativeRuntime({ forced: null, nativeSupported: true }), true)
   assert.equal(preferNativeRuntime({ forced: 'webxr', nativeSupported: true }), false)
-  assert.equal(buildForcedRuntime(undefined), null, 'a web build forces nothing, so 8th Wall stays first where xr.js loads')
+  assert.equal(buildForcedRuntime(undefined), null, 'a web build forces nothing, so the browser decides (webRuntimeOrder)')
 })
 
 test('source shape: the scanner points the switch through runtimeSwitchHref in both directions', () => {
@@ -46,7 +51,7 @@ test('source shape: the scanner points the switch through runtimeSwitchHref in b
   const start = main.indexOf('function updateXrModeLink(')
   const body = main.slice(start, main.indexOf('\n}\n', start))
   assert.match(body, /link\.href = runtimeSwitchHref\(location\.search, 'webxr'\)/)
-  assert.match(body, /link\.href = runtimeSwitchHref\(location\.search, 'default'\)/)
+  assert.match(body, /link\.href = runtimeSwitchHref\(location\.search, '8thwall'\)/)
   assert.doesNotMatch(body, /link\.href = '\//, 'no fixed href is left')
 })
 
@@ -54,7 +59,7 @@ test('a build that forces WebXR (the WebXR-only APK) hides the switch: its bundl
   const main = read('src/main.ts')
   assert.match(main, /const buildRuntime = buildForcedRuntime\(import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+const forcedMode = pageForcedRuntime\(searchParams\.get\('ar'\), import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+if \(buildRuntime === 'webxr'\) \{\n\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.style\.display = 'none'\n\s+\}/,
     'hidden before the runtime is chosen, so a device with no WebXR, which returns early, never shows it either')
-  assert.match(main, /if \(nativeActive \|\| buildRuntime === 'webxr'\) \{\n(?:\s+\/\/[^\n]*\n)*\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.style\.display = 'none'\n\s+\} else \{\n\s+updateXrModeLink\(use8thWall, webxrSupported\)/,
+  assert.match(main, /if \(nativeActive \|\| buildRuntime === 'webxr'\) \{\n(?:\s+\/\/[^\n]*\n)*\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.style\.display = 'none'\n\s+\} else \{\n\s+updateXrModeLink\(use8thWall, use8thWall \? immersiveArAdvertised : engineInBundle\(desktopApp, buildRuntime\)\)/,
     'and kept hidden once WebXR has started, where updateXrModeLink would offer the way back to 8th Wall')
 })
 

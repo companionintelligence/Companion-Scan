@@ -319,10 +319,10 @@ test('kinds read from ids and named in a notice as the worker names them', () =>
 
 // ── The install ──────────────────────────────────────────────────────────────────────────────────
 
-test('source shape: the scanner installs it in a native shell only, after registerPWA, and flushes only as the writer', () => {
+test('source shape: the scanner installs it only where no worker is (a native shell, or a build without the PWA), after registerPWA, and flushes only as the writer', () => {
   const main = read('src/main.ts')
   const pwa = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner })')
-  const install = main.indexOf('if (isNativeShell()) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })')
+  const install = main.indexOf('if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })')
   assert.ok(pwa > 0 && install > pwa)
   assert.equal(main.split('installPageUploadQueue(').length, 2, 'installed once')
 })

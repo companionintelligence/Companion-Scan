@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop window permissions for Companion Scan: the core APIs, the sign-in return link, and opening https pages in the system browser",
+  "description": "Default desktop window permissions for Companion Scan: the core APIs, the sign-in return link, opening https pages in the system browser, and serving the scanner to phones",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -9,6 +9,9 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://*" }]
-    }
+    },
+    "allow-phone-server-start",
+    "allow-phone-server-stop",
+    "allow-phone-server-status"
   ]
 }

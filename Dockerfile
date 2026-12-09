@@ -2,7 +2,8 @@
 #
 # Stage 1 builds the Vite static bundle (scanner + editor UI); stage 2 is the
 # API server on Node, which also serves that bundle via the STATIC_DIR
-# fall-through in server/main.ts — one container, one port (8000), UI + API.
+# fall-through in server/main.ts — one container, UI + API, on HTTP 8000 and on
+# HTTPS 8443 for phones, whose browsers give a page the camera only over HTTPS.
 
 # Stage 1 — build the static viewer bundle (vite)
 FROM node:26-alpine AS web
@@ -36,8 +37,9 @@ WORKDIR /app
 
 # ffmpeg powers the /ingest-video and /ingest-photos routes (server/main.ts
 # spawns `node scripts/ingest-*.mjs`, which shell out to ffmpeg/ffprobe).
+# openssl makes the self-signed certificate of the HTTPS port (server/https_listen.ts).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg \
+  && apt-get install -y --no-install-recommends ffmpeg openssl \
   && rm -rf /var/lib/apt/lists/*
 
 # The server's packages, from the lockfile, before the source: a source change
@@ -114,6 +116,12 @@ COPY --from=web /web/dist ./dist
 # sign-in on (docs/operations/DEPLOY.md).
 ENV LISTEN_HOST=0.0.0.0
 EXPOSE 8000
+
+# HTTPS for phones on the same network (server/https_listen.ts): docker run -p 8443:8443, then open
+# https://<this machine's address>:8443/. The certificate is self-signed unless TLS_CERT_FILE and TLS_KEY_FILE name one
+# of yours; keep it across restarts with -v cscan-tls:/app/.runtime/tls, and put the machine's address in TLS_HOSTS.
+ENV HTTPS_PORT=8443
+EXPOSE 8443
 
 # Node runs the TypeScript as it is, stripping its types: there is no build step.
 CMD ["node", "server/main.ts"]

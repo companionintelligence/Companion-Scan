@@ -33,8 +33,9 @@ import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { engineExpected } from '../../../src/ar/engine-state.ts'
+import { FallbackARProvider } from '../../../src/ar/fallback-provider.ts'
 import { NativeARProvider } from '../../../src/ar/native.ts'
-import { pageForcedRuntime } from '../../../src/ar/runtime-select.ts'
+import { pageForcedRuntime, webRuntimeOrder } from '../../../src/ar/runtime-select.ts'
 import { startFailureVerdict } from '../../../src/ar/preflight.ts'
 import { fakeCanvas, fakePlugin, providerOptions } from './support/fake-scan-ar.ts'
 
@@ -324,10 +325,11 @@ type LoaderScript = { src?: string; dataset: Record<string, string> }
 /**
  * index.html's engine loader, the plain script near the top of its <head>, run against stand-ins for the page it reads:
  * `search` is the address's query, `buildRuntime` the content of the scan-ar-runtime meta tag vite.config.ts writes for
- * a build that forces a runtime (null for no tag), and `window` the globals a shell gives the page before its scripts
- * (`__TAURI_INTERNALS__` in the desktop app, Capacitor's bridge in the phone apps). Returns the scripts it added.
+ * a build that forces a runtime (null for no tag), `window` the globals a shell gives the page before its scripts
+ * (`__TAURI_INTERNALS__` in the desktop app, Capacitor's bridge in the phone apps) and `navigator` the browser's, which
+ * has `xr` where it has WebXR. Returns the scripts it added.
  */
-function runLoader(search: string, buildRuntime: string | null, window: Record<string, unknown>): LoaderScript[] {
+function runLoader(search: string, buildRuntime: string | null, window: Record<string, unknown>, navigator: Record<string, unknown> = {}): LoaderScript[] {
   const html = read('index.html')
   const start = html.indexOf('      // AR engine selection:')
   assert.notEqual(start, -1, 'index.html has the engine loader')
@@ -341,7 +343,7 @@ function runLoader(search: string, buildRuntime: string | null, window: Record<s
     head: { appendChild: (element: LoaderScript) => { added.push(element) } },
     addEventListener: () => {},
   }
-  new Function('location', 'document', 'window', body)({ search }, document, window)
+  new Function('location', 'document', 'window', 'navigator', body)({ search }, document, window, navigator)
   return added
 }
 
@@ -363,6 +365,14 @@ test('the iOS app loads the engine for its fallback but does not preload the SLA
   assert.equal(app.dataset.state, 'loading', 'waitForXR8 still follows the download')
   assert.equal(engine('?ar=8thwall', null, ios)?.dataset.preloadChunks, 'slam', 'an iOS page forced to 8th Wall starts on it')
   assert.equal(engine('', '8thwall', ios)?.dataset.preloadChunks, 'slam', 'and so does an 8th Wall build')
+  // A browser with WebXR starts on it where it can, so the chunk waits there too (main.ts asks for it when it chooses 8th Wall).
+  const xr = (search: string, build: string | null) =>
+    runLoader(search, build, {}, { xr: {} }).find((element) => element.src === '/xr.js')
+  assert.ok(xr('', null), 'the engine is still there for a phone WebXR cannot serve')
+  assert.equal(xr('', null)?.dataset.preloadChunks, undefined, 'without the chunk')
+  assert.equal(xr('?ar=8thwall', null)?.dataset.preloadChunks, 'slam', 'a page forced to 8th Wall starts on it')
+  assert.equal(xr('', '8thwall')?.dataset.preloadChunks, 'slam', 'and so does an 8th Wall build')
+  assert.match(topLevelFunction(read('src/ar/eighthwall.ts').replace(/^export /gm, ''), 'preloadSlamChunk'), /loadChunk\('slam'\)/)
   // The provider loads the chunk when it starts, and xr.js reads data-preload-chunks for what to load before it is ready.
   assert.match(read('src/ar/eighthwall.ts'), /\n {4}await XR8\.loadChunk\('slam'\)\n/)
   assert.match(read('public/xr.js'), /getAttribute\("data-preload-chunks"\)/)
@@ -400,7 +410,27 @@ test('source shape: the meta tag index.html reads is the one vite.config.ts writ
 // ready, failed or timeout, and failed and timeout are strings that are true, which is what the function once tested.
 
 /** Read when a test runs, so a function main.ts lacks fails that test and not the whole file. */
-const webRuntimeSource = () => stripTypeScriptTypes(topLevelFunction(main, 'createWebRuntimeProvider'))
+const webRuntimeSource = () => stripTypeScriptTypes(['createEighthWallRuntime', 'createWebRuntimeProvider'].map((name) => topLevelFunction(main, name)).join('\n'))
+
+/** createWebRuntimeProvider and the factory it calls for 8th Wall, built from main.ts's text on stand-ins for the rest. */
+function buildWebRuntime(stands: {
+  waitForXR8: (timeoutMs: number) => Promise<Waited>
+  createEighthWallProvider: () => Promise<unknown>
+  createWebXRProvider: (options?: unknown) => Promise<unknown>
+  /** The browser has an immersive AR session. An app's WebView, where native sessions run, does not. */
+  immersive?: boolean
+  eighthWallLoaded?: () => boolean
+}): () => Promise<unknown> {
+  const build = new Function(
+    'waitForXR8', 'XR8_LOAD_TIMEOUT_MS', 'createEighthWallProvider', 'createWebXRProvider',
+    'isImmersiveARSupported', 'webRuntimeOrder', 'FallbackARProvider', 'eighthWallLoaded',
+    `${webRuntimeSource()}\nreturn createWebRuntimeProvider`,
+  )
+  return build(
+    stands.waitForXR8, 90_000, stands.createEighthWallProvider, stands.createWebXRProvider,
+    async () => stands.immersive ?? false, webRuntimeOrder, FallbackARProvider, stands.eighthWallLoaded ?? (() => false),
+  ) as () => Promise<unknown>
+}
 
 interface WebRuntimeRun {
   /** What it returned, or the error it threw. */
@@ -413,25 +443,21 @@ interface WebRuntimeRun {
 const EIGHTH_WALL = { runtime: '8th Wall provider' }
 const WEBXR = { runtime: 'WebXR provider' }
 
-async function webRuntime(waited: Waited, factories: { eighthWall?: () => Promise<unknown> } = {}): Promise<WebRuntimeRun> {
+async function webRuntime(waited: Waited, factories: { eighthWall?: () => Promise<unknown>, immersive?: boolean } = {}): Promise<WebRuntimeRun> {
   const made: string[] = []
   const waits: number[] = []
-  const build = new Function(
-    'waitForXR8', 'XR8_LOAD_TIMEOUT_MS', 'createEighthWallProvider', 'createWebXRProvider',
-    `${webRuntimeSource()}\nreturn createWebRuntimeProvider`,
-  )
-  const createWebRuntimeProvider = build(
-    async (timeoutMs: number) => { waits.push(timeoutMs); return waited },
-    90_000,
-    async () => {
+  const createWebRuntimeProvider = buildWebRuntime({
+    immersive: factories.immersive,
+    waitForXR8: async (timeoutMs: number) => { waits.push(timeoutMs); return waited },
+    createEighthWallProvider: async () => {
       made.push('8thwall')
       return factories.eighthWall ? factories.eighthWall() : EIGHTH_WALL
     },
-    async () => {
+    createWebXRProvider: async () => {
       made.push('webxr')
       return WEBXR
     },
-  ) as () => Promise<unknown>
+  })
   const quiet = console.warn
   console.warn = () => undefined
   try {
@@ -462,6 +488,14 @@ test('the web runtime a native session falls back to: an engine that loaded and 
   assert.deepEqual(run.made, ['8thwall', 'webxr'])
 })
 
+test('the web runtime a native session falls back to: WebXR first where the browser has an immersive session, with the engine neither waited for nor made', async () => {
+  const run = await webRuntime('ready', { immersive: true })
+  assert.ok(run.outcome instanceof FallbackARProvider, '8th Wall waits behind it')
+  assert.equal(run.outcome.runtime(), WEBXR)
+  assert.deepEqual(run.made, ['webxr'])
+  assert.deepEqual(run.waits, [])
+})
+
 test('a native session that cannot start on a page whose engine did not load reaches the error ladder: the real 8th Wall factory would wait for ever, and the start must not', async () => {
   // The real createEighthWallProvider, with the engine absent: it waits for an `xrloaded` that no failed or stalled load sends,
   // and has no bound of its own (src/ar/eighthwall.ts). A stand-in for a window that never fires it.
@@ -475,11 +509,11 @@ test('a native session that cannot start on a page whose engine did not load rea
       const nativeRefused = 'Camera permission was not granted, so AR cannot start.'
       plugin.startFails = nativeRefused
       const noWebXr = new Error('WebXR not supported on this device')
-      const build = new Function(
-        'waitForXR8', 'XR8_LOAD_TIMEOUT_MS', 'createEighthWallProvider', 'createWebXRProvider',
-        `${webRuntimeSource()}\nreturn createWebRuntimeProvider`,
-      )
-      const fallback = build(async () => waited, 90_000, createEighthWallProvider, async () => { throw noWebXr }) as () => Promise<never>
+      const fallback = buildWebRuntime({
+        waitForXR8: async () => waited,
+        createEighthWallProvider,
+        createWebXRProvider: async () => { throw noWebXr },
+      }) as () => Promise<never>
       const provider = new NativeARProvider(providerOptions(plugin, { fallback }))
       const quiet = console.warn
       console.warn = () => undefined
@@ -507,8 +541,8 @@ const probeLabelSource = () => stripTypeScriptTypes(topLevelFunction(main, 'prob
 class StandInWebXRProvider {}
 
 function probeLabel(provider: unknown, use8thWall: boolean): string {
-  const build = new Function('NativeARProvider', 'WebXRProvider', `${probeLabelSource()}\nreturn probeRuntimeLabel`)
-  return (build(NativeARProvider, StandInWebXRProvider) as (p: unknown, u: boolean) => string)(provider, use8thWall)
+  const build = new Function('NativeARProvider', 'WebXRProvider', 'FallbackARProvider', `${probeLabelSource()}\nreturn probeRuntimeLabel`)
+  return (build(NativeARProvider, StandInWebXRProvider, FallbackARProvider) as (p: unknown, u: boolean) => string)(provider, use8thWall)
 }
 
 async function nativeProvider(handOverTo: object | null): Promise<NativeARProvider> {
@@ -535,4 +569,19 @@ test('the probe line names the runtime that gives the taps: native while the nat
 test('the probe line for a page with no native layer is as it always was: 8thwall or webxr by the runtime chosen at the start', () => {
   assert.equal(probeLabel({}, true), '8thwall')
   assert.equal(probeLabel({}, false), 'webxr')
+})
+
+test('the probe line follows a WebXR session that 8th Wall took over from', async () => {
+  const eighthWall = { runtime: 'something that is not WebXR', start: async () => undefined }
+  const refusing = Object.assign(new StandInWebXRProvider(), { start: async () => { throw new Error('no camera picture') } })
+  const provider = new FallbackARProvider(refusing as never, async () => eighthWall as never)
+  assert.equal(probeLabel(provider, false), 'webxr', 'before the start, the first runtime is the one running')
+  const quiet = console.warn
+  console.warn = () => undefined
+  try {
+    await provider.start(fakeCanvas())
+  } finally {
+    console.warn = quiet
+  }
+  assert.equal(probeLabel(provider, false), '8thwall')
 })

@@ -1,10 +1,13 @@
 /**
- * WebXR immersive-ar fallback provider.
+ * WebXR immersive-ar provider.
  *
- * Used on Quest browser and devices where the 8th Wall binary is unavailable.
- * Camera images are captured via a companion getUserMedia() video stream since
- * raw XR camera access (camera-access feature) isn't widely supported yet.
- * Hit-testing uses the WebXR hit-test API.
+ * The first web runtime where the browser has an immersive AR session (./runtime-select.ts webRuntimeOrder): Chrome on
+ * Android over ARCore, headset browsers. Hit-testing uses the WebXR hit-test API.
+ *
+ * Camera images come from the session itself where the browser grants `camera-access` (./webxr-camera-image.ts): the
+ * picture the runtime tracks against, so it has the view's pose and its intrinsics. Where it is not granted (a headset
+ * browser, a browser without the module), they come from a companion getUserMedia() video stream, whose pictures are
+ * not matched to the pose. On a phone with 8th Wall to turn to, such a session is given up instead (`requireCameraImage`).
  *
  * The companion stream is watched for staleness, not just presence: on some
  * devices (observed on a Lume Pad 2 / ARCore / Chrome 151) the getUserMedia
@@ -28,8 +31,8 @@
  * on a controller's trigger or a hand's pinch. And the viewer pose and the view's projection are the eyes', not the
  * camera's that `getUserMedia` opens: with a measured camera model (./xr-camera-model.ts, `?camoffset=`, `?camfov=`)
  * a frame carries the camera's pose and field of view instead. With none, it keeps the eyes', and the panel says so.
- * Either way a captured image is the companion video's, so on a headset its aspect is the video's, and with a camera
- * model a point on it is already where the capture camera's ray goes (no window cover-crop).
+ * A headset's captured image is the companion video's unless the session handed over its own, so its aspect is the
+ * video's, and with a camera model a point on it is already where the capture camera's ray goes (no window cover-crop).
  *
  * Scene mode (`?xrscene=on`, which /quest.html sets; ./xr-session-features.ts) asks for the room the headset already
  * knows: `plane-detection` and `mesh-detection` (Quest Space Setup), with nothing required. What the browser grants is
@@ -64,11 +67,13 @@ import {
   withPoseAge,
   type PendingCapture,
 } from './provider-plumbing.ts'
-import { unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
+import { CameraFrameFeed, unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
+import { CameraImageReader } from './webxr-camera-image.ts'
+import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { XrSessionPanel, shouldShowSessionPanel } from './xr-session-panel.ts'
 import type { PanelCameraState } from './xr-panel-layout.ts'
 import { cameraPoseFromViewer, describeCameraModel, readCameraModel, type XrCameraModel } from './xr-camera-model.ts'
-import { describeGrantedFeatures, xrSessionInit, xrSessionModeFrom } from './xr-session-features.ts'
+import { cameraImageGranted, cameraImageRefused, describeGrantedFeatures, isHandheldSession, xrSessionInit, xrSessionModeFrom } from './xr-session-features.ts'
 import { createWebXRScene, type WebXRScene } from './xr-scene.ts'
 
 /** The page's localStorage, or null where reading it throws (a private window, some WebViews). */
@@ -137,7 +142,24 @@ const MAX_RECENT_HIT_POINTS = Math.ceil(
  */
 const SCENE_POINTS_PER_FRAME = 240
 
+export interface WebXRProviderOptions {
+  /**
+   * Asked at each start: whether another runtime can take the scan if this browser gives the page no camera picture in AR.
+   * Where it can, a handheld session without `camera-access` is ended and start() throws, because the companion stream's
+   * pictures do not match the tracked pose. Absent, or answering no, the session runs on the companion stream.
+   */
+  requireCameraImage?: () => boolean
+}
+
+/** What start() throws for a session given up for want of a camera picture. The page reports it only if nothing takes over. */
+export const NO_CAMERA_IMAGE_MESSAGE = 'This browser gives the page no camera picture in AR'
+
 export class WebXRProvider implements ARProvider, ImageHitTestContract {
+  private readonly options: WebXRProviderOptions
+  /** Set while a session granted `camera-access` runs: it reads that session's own camera picture. */
+  private cameraReader: CameraImageReader | null = null
+  /** The frame feed over those pictures. Costs nothing with nobody subscribed. */
+  private readonly cameraFeed = new CameraFrameFeed()
   private session: XRSession | null = null
   private refSpace: XRReferenceSpace | null = null
   private hitTestSources: XRHitTestSource[] = []
@@ -218,6 +240,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   /** Which reference space `refSpace` is: 'local-floor', or 'local' where the runtime has no floor. */
   private refSpaceType: 'local-floor' | 'local' | null = null
 
+  constructor(options: WebXRProviderOptions = {}) {
+    this.options = options
+  }
+
   async start(canvas: HTMLCanvasElement): Promise<void> {
     if (!navigator.xr) throw new Error('WebXR not available')
 
@@ -228,7 +254,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // first, and set up the companion camera stream after.
     //
     // What is asked for depends on the mode the address chose (./xr-session-features.ts). In phone mode `hit-test` is
-    // required and `dom-overlay`, `local-floor` and `anchors` are optional, as always: local-floor isn't implicitly
+    // required and `dom-overlay`, `local-floor`, `anchors` and `camera-access` are optional: local-floor isn't implicitly
     // granted on every runtime (ARCore-backed Chrome in particular), and requiring it made Three.js's own
     // reference-space request in renderer.xr.setSession() below throw NotSupportedError; optional, a runtime that
     // truly lacks floor-relative tracking works through the 'local' fallback. 'anchors' is optional on purpose: a
@@ -238,8 +264,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     const mode = xrSessionModeFrom(globalThis.location?.search ?? '')
     const init = xrSessionInit(mode, document.body)
     const session = await navigator.xr.requestSession('immersive-ar', init as XRSessionInit)
-    this.session = session
     console.log(`[webxr] session: ${describeGrantedFeatures(mode, init, session)}`)
+    // Before anything is built on the session: a phone that will photograph through another runtime if it has to.
+    if (isHandheldSession(session) && cameraImageRefused(session) && this.options.requireCameraImage?.()) {
+      await session.end().catch(() => {})
+      throw new Error(NO_CAMERA_IMAGE_MESSAGE)
+    }
+    this.session = session
     this.anchorTracker = createWebXRAnchors(session)
     // A new session is a new room frame: the last session's scene, kept for its export, gives way to this one's.
     this.sceneTracker?.dispose()
@@ -267,25 +298,12 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     }
   }
 
-  /** Everything after the XR session exists: the companion camera, the renderer and the frame loop. */
+  /** Everything after the XR session exists: the camera pictures, the renderer and the frame loop. */
   private async setUpSession(canvas: HTMLCanvasElement): Promise<void> {
-    // Set up a companion video stream for camera pixel data.
-    // XR camera-access is too sparsely supported to rely on.
-    // Camera denial is non-fatal: tracking/hit-testing still work, only
-    // frame capture is unavailable (headsets, emulated runtimes).
-    try {
-      this.videoStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      })
-      this.videoEl = document.createElement('video')
-      this.videoEl.srcObject = this.videoStream
-      this.videoEl.playsInline = true
-      this.videoEl.muted = true
-      await this.videoEl.play()
-    } catch (e) {
-      console.warn('[webxr] No camera stream — frame capture disabled:', e)
-    }
+    // The session's own camera picture where it was granted. The companion stream is not opened beside it: the two can
+    // contend for the camera.
+    const ownPicture = cameraImageGranted(this.liveSession())
+    if (!ownPicture) await this.openCompanionCamera()
     // The session can end while the camera prompt is open. See liveSession().
     this.liveSession()
 
@@ -315,6 +333,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     const session = this.liveSession()
     this.scene = new THREE.Scene()
     this.decalCamera = new THREE.PerspectiveCamera()
+    if (ownPicture) this.cameraReader = new CameraImageReader(renderer)
     this.cameraModel = readCameraModel(globalThis.location?.search ?? '', pageStorage())
     if (shouldShowSessionPanel(session, globalThis.location?.search ?? '')) {
       // The panel is an aid: a page that cannot build it still gets its session.
@@ -472,8 +491,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
         failCaptures(self.captureQueue, TRACKING_LOST_MESSAGE)
       }
 
-      // Resolve pending captureFrame() calls
-      if (self.captureQueue.length > 0 && self.videoEl && self.videoEl.readyState >= 2) {
+      // Resolve pending captureFrame() calls: from the session's own camera picture, or else the companion stream.
+      if (self.cameraReader) {
+        self.serveCameraImage(viewerPose, time)
+      } else if (self.captureQueue.length > 0 && self.videoEl && self.videoEl.readyState >= 2) {
         const stalled = frozenForMs(self._videoLiveness, time) >= VIDEO_STALL_THRESHOLD_MS
         if (stalled) {
           // readyState still says HAVE_CURRENT_DATA, but currentTime has been
@@ -539,6 +560,89 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
+   * The companion camera: a getUserMedia stream beside the session, for a browser that gives the page no camera picture
+   * in AR. A refusal is not fatal: tracking and hit tests still work, and only frame capture is unavailable (headsets,
+   * emulated runtimes).
+   */
+  private async openCompanionCamera(): Promise<void> {
+    try {
+      this.videoStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      })
+      this.videoEl = document.createElement('video')
+      this.videoEl.srcObject = this.videoStream
+      this.videoEl.playsInline = true
+      this.videoEl.muted = true
+      await this.videoEl.play()
+    } catch (e) {
+      console.warn('[webxr] No camera stream — frame capture disabled:', e)
+    }
+  }
+
+  /**
+   * One XR frame of the session's own camera picture: the pending captures are answered with it, and the frame feed is
+   * offered it. The picture lives for this frame only, and is read only when one of the two wants it. A frame that
+   * carries none leaves a capture waiting for the next.
+   */
+  private serveCameraImage(viewerPose: XRViewerPose | null | undefined, timeMs: number): void {
+    const wanted = this.captureQueue.length > 0
+    if (!wanted && !this.cameraFeed.active) return
+    // A phone has one view, and the picture is aligned with it: the view's pose and projection are the picture's.
+    const view = viewerPose?.views[0]
+    const camera = view?.camera
+    const reader = this.cameraReader
+    if (!viewerPose || !view || !camera || !reader || !this.renderer) return
+    const { width, height } = camera
+    const { position: p, orientation: q } = view.transform
+    const pose: Pose = { position: { x: p.x, y: p.y, z: p.z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } }
+    try {
+      let picture: Uint8ClampedArray | null = null
+      const read = (): Uint8ClampedArray | null => {
+        if (!picture) {
+          // Three asks the binding for the frame's texture before it calls this loop, and holds it for the frame.
+          // (@types/three types the argument as a three.js camera; it is the view's XRCamera.)
+          const xr = this.renderer?.xr as unknown as { getCameraTexture(camera: XRCamera): { sourceTexture: WebGLTexture | null } | undefined } | undefined
+          const texture = xr?.getCameraTexture(camera)?.sourceTexture
+          if (texture) picture = reader.read(texture, width, height)
+        }
+        return picture
+      }
+      if (this.cameraFeed.active) {
+        this.cameraFeed.offer({
+          timestampMs: timeMs,
+          repeatFrame: false,
+          pose,
+          poseCurrent: !viewerPose.emulatedPosition,
+          epoch: this._epochs.epoch,
+          trackingStatus: this._xrStatus,
+          projection: view.projectionMatrix,
+          pixelArray: { rows: height, cols: width, get pixels() { return read() } },
+        })
+      }
+      // An emulated position is the last one the runtime had, and this picture is of now: wait for a tracked frame. A
+      // loss that lasts fails the capture (_poseTooOldForCapture).
+      if (!wanted || viewerPose.emulatedPosition) return
+      const pixels = read()
+      if (!pixels) return
+      const lens = intrinsicsFromProjection(view.projectionMatrix, camera)
+      settleCaptures(this.captureQueue, {
+        pixels,
+        width,
+        height,
+        pose,
+        timestamp: timeMs,
+        epoch: this._epochs.epoch,
+        ...(intrinsicsProblem(lens) ? {} : { intrinsics: lens }),
+      })
+    } catch (e) {
+      // Never out of the frame loop. The captures waiting are told; the next frame is tried afresh.
+      console.warn('[webxr] the camera picture could not be read:', e)
+      failCaptures(this.captureQueue, 'Camera frame unavailable — restart the scan')
+    }
+  }
+
+  /**
    * The live XR session, or a throw once it has ended. stop() nulls `this.session`,
    * and the session can end while any await in setUpSession() is pending, so setup
    * checks after each await. A camera stream that arrived after the teardown is
@@ -558,6 +662,9 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this.xrPanel?.dispose()
     this.xrPanel = null
     this._headMounted = false
+    this.cameraReader?.dispose()
+    this.cameraReader = null
+    this.cameraFeed.reset()
     // No frame loop runs after teardown, so a capture still waiting would only
     // sit until its timer fired. Fail it now.
     failCaptures(this.captureQueue, 'AR session ended — restart the scan')
@@ -701,14 +808,16 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * No camera frames, and it says why. The session asks for `hit-test`, `dom-overlay`, `local-floor` and `anchors`, never
-   * `camera-access`, which is the only way a WebXR page is given the image the session tracks against (Chrome on Android, with
-   * its own consent; https://immersive-web.github.io/raw-camera-access/). The companion `getUserMedia` stream below is a
-   * different image, with intrinsics nothing here knows and no clock shared with the XR frames, so pairing it with a viewer
-   * pose would put the marker where the camera was. A flow that wants a marker reads the answer and offers taps.
+   * Camera frames from a running session that was granted `camera-access`: each is the image the session tracks against,
+   * with the pose and projection of the XR frame it came in, so nothing lags (`lagFrames` is 0 whatever is asked).
+   *
+   * Otherwise none, and it says why. The companion `getUserMedia` stream is a different image, with intrinsics nothing
+   * here knows and no clock shared with the XR frames, so pairing it with a viewer pose would put a marker where the
+   * camera was. A flow that wants a marker reads the answer and offers taps.
    */
-  onCameraFrame(_cb: (frame: CameraFrame) => void, _options: CameraFrameOptions): CameraFrameSubscription {
-    return unsupportedCameraFeed('webxr-no-camera-access')
+  onCameraFrame(cb: (frame: CameraFrame) => void, options: CameraFrameOptions): CameraFrameSubscription {
+    if (!this.cameraReader) return unsupportedCameraFeed('webxr-no-camera-access')
+    return this.cameraFeed.subscribe(cb, { ...options, lagFrames: 0 })
   }
 
   captureFrame(timeoutMs = 4000): Promise<RawFrame> {
@@ -1070,7 +1179,9 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * On a phone WebXR's projection describes the whole viewport (see `getCameraAspect()`), so a
+   * The session's own camera picture is aligned with the view, so a point on it is already where the view's ray goes.
+   *
+   * With the companion stream: on a phone WebXR's projection describes the whole viewport (see `getCameraAspect()`), so a
    * point on the captured frame is placed by the window cover-crop. That is the
    * mapping the resolver uses for a provider with no contract, kept here as this
    * provider's own.
@@ -1085,7 +1196,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     imageSize: ViewSize | undefined,
     viewportSize: ViewSize | undefined,
   ): { x: number; y: number } {
-    if (this._headMounted && this.cameraModel) return { x, y }
+    if (this.cameraReader || (this._headMounted && this.cameraModel)) return { x, y }
     return imagePointToViewportPoint(x, y, imageSize, viewportSize)
   }
 
@@ -1224,11 +1335,11 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   }
 }
 
-export async function createWebXRProvider(): Promise<WebXRProvider> {
+export async function createWebXRProvider(options: WebXRProviderOptions = {}): Promise<WebXRProvider> {
   if (!navigator.xr) throw new Error('WebXR not supported on this device')
   const supported = await navigator.xr.isSessionSupported('immersive-ar')
   if (!supported) throw new Error('immersive-ar session not supported')
-  return new WebXRProvider()
+  return new WebXRProvider(options)
 }
 
 /** True if this browser can run a native `immersive-ar` WebXR session. */

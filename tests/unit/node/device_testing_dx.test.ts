@@ -40,7 +40,7 @@ import {
   type AnchorCapability,
 } from '../../../src/ar/anchors.ts'
 import { formatPoseDelta, poseDelta } from '../../../src/capture/pose-delta.ts'
-import { describeGrantedFeatures, xrSessionInit, xrSessionModeFrom } from '../../../src/ar/xr-session-features.ts'
+import { describeGrantedFeatures, xrSessionInit, xrSessionModeFrom, CAMERA_ACCESS_FEATURE } from '../../../src/ar/xr-session-features.ts'
 import { cameraLine, panelButtons, panelLines, sceneLine, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
 import { LABEL_CHOICES } from '../../../src/viewer/xr-world-model.ts'
 import { PROBE_KEYS } from '../../../src/capture/probe-log.ts'
@@ -525,17 +525,19 @@ test('Procedure 6 says that steps 7 to 13 need a DX6 kit, and the build has none
     'the outcome of every persistence request (`store-full` or `runtime-refused` when it failed)',
     'the error name of every anchor or persistence request the browser refuses (the build treats a refusal as "no" and keeps no name)',
     'Until WP-17b adds it, steps 7 to 13 cannot be run',
-    '(`plane-detection`, `depth-sensing`, `light-estimation`, `camera-access`) are not asked for by the build in phone mode',
-    'Scene mode (`/quest.html`, Checklist F) is the switch that asks: `plane-detection` and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` and `camera-access` under `?xrcam=on`, never `light-estimation`',
+    '(`plane-detection`, `depth-sensing`, `light-estimation`) are not asked for by the build in phone mode',
+    'Phone mode does ask for `camera-access`',
+    'Scene mode (`/quest.html`, Checklist F) is the switch that asks for the rest: `plane-detection` and `mesh-detection` always, `depth-sensing` under `?xrdepth=on` and `camera-access` under `?xrcam=on`, never `light-estimation`',
   ]) assert.ok(kit.includes(need), `the paragraph no longer says: ${need}`)
   // Step 10 is the one that cannot be run without the kit's switch, and says so in its own row.
   assert.ok(stepCells(PROC6)[9]![1]!.includes('Many anchors, made with the kit\'s switch: one short scan each with 1, 5, 20 and 50 anchors'))
-  // The features the build asks for in phone mode are the four step 2 names, and none of the four the paragraph leaves out; scene mode
-  // asks for what the paragraph says it does, each flag adding its one feature.
+  // The features the build asks for in phone mode are the five step 2 names, and none of the three the paragraph leaves out; scene
+  // mode asks for what the paragraph says it does, each flag adding its one feature.
   const phone = xrSessionInit(xrSessionModeFrom('?ar=webxr'))
-  for (const left of ['plane-detection', 'depth-sensing', 'light-estimation', 'camera-access']) {
+  for (const left of ['plane-detection', 'depth-sensing', 'light-estimation']) {
     assert.ok(!phone.optionalFeatures.includes(left) && !phone.requiredFeatures.includes(left), `phone mode now asks for ${left}: the paragraph says it does not`)
   }
+  assert.ok(phone.optionalFeatures.includes('camera-access'))
   const scene = xrSessionInit(xrSessionModeFrom('?xrscene=on'))
   assert.ok(scene.optionalFeatures.includes('plane-detection') && scene.optionalFeatures.includes('mesh-detection'))
   assert.ok(!scene.optionalFeatures.includes('depth-sensing') && !scene.optionalFeatures.includes('camera-access'))
@@ -624,16 +626,16 @@ test('Procedure 6 steps that name a constant give the value the build has, and t
   const text = flat(section(PROC6))
   assert.ok(text.includes(`\`ANCHOR_REQUEST_TIMEOUT_MS\` (${ANCHOR_REQUEST_TIMEOUT_MS / 1000} s, adopted)`), 'the document and src/ar/anchors.ts disagree about the anchor request timeout')
   assert.ok(text.includes('over 2 s'), 'the 95th percentile line is judged against the same 2 s')
-  // Step 2 says the build asks for four features: they are the ones webxr.ts asks for in phone mode (the mode /webxr.html opens),
+  // Step 2 says the build asks for five features: they are the ones webxr.ts asks for in phone mode (the mode /webxr.html opens),
   // hit-test required and the rest optional, through the one init src/ar/xr-session-features.ts makes.
   const webxr = read('src/ar/webxr.ts')
   assert.match(webxr, /const mode = xrSessionModeFrom\(globalThis\.location\?\.search \?\? ''\)\n\s+const init = xrSessionInit\(mode, document\.body\)\n\s+const session = await navigator\.xr\.requestSession\('immersive-ar', init as XRSessionInit\)/)
   const phone = xrSessionInit(xrSessionModeFrom('?ar=webxr&debug=remote,pose,probe'), {} as Element)
   assert.deepEqual(phone.requiredFeatures, ['hit-test'])
-  assert.deepEqual(phone.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE])
+  assert.deepEqual(phone.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE, CAMERA_ACCESS_FEATURE])
   assert.ok(phone.domOverlay, 'with the overlay root')
   assert.equal(ANCHORS_FEATURE, 'anchors')
-  assert.ok(text.includes('the build asks for `hit-test`, `dom-overlay`, `local-floor` and `anchors`'))
+  assert.ok(text.includes('the build asks for `hit-test`, `dom-overlay`, `local-floor`, `anchors` and `camera-access`'))
   // "NOT_AVAILABLE means no viewer pose, LIMITED an emulated position": the one place the provider derives its status.
   assert.match(webxr, /!viewerPose \? 'NOT_AVAILABLE' : viewerPose\.emulatedPosition \? 'LIMITED' : 'NORMAL'/)
   assert.ok(text.includes('reading `NOT_AVAILABLE` means no viewer pose, and one reading `LIMITED` an emulated position'))

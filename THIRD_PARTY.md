@@ -66,7 +66,7 @@ These ship with the web app or the native apps, but no manifest above declares t
 
 | Component | Where it comes from | Licence |
 | --- | --- | --- |
-| Niantic Spatial XR Engine (8th Wall) | Vendored binary: `public/xr.js`, `xr-slam.js`, `xr-face.js` and `public/resources/` (@8thwall/engine-binary 1.0.0). In the web app and the Android and iOS apps, not the desktop app. | [XR Engine License Agreement](https://github.com/8thwall/engine/blob/main/LICENSE), proprietary and binary only. See [NOTICE.md](NOTICE.md). |
+| Niantic Spatial XR Engine (8th Wall) | Vendored binary: `public/xr.js`, `xr-slam.js`, `xr-face.js` and `public/resources/` (@8thwall/engine-binary 1.0.0). In the web app, the Android and iOS apps, and the desktop app, which carries it for the scanner it serves to phones. | [XR Engine License Agreement](https://github.com/8thwall/engine/blob/main/LICENSE), proprietary and binary only. See [NOTICE.md](NOTICE.md). |
 | Draco 3D decoder (Google) | `public/draco/`, copied from `three/examples/jsm/libs/draco/gltf` by `scripts/copy-draco.mjs` | Apache-2.0 |
 | onnxruntime-web WebAssembly runtime (Microsoft) | `public/ort/`, copied from `onnxruntime-web` by `scripts/copy-ort-wasm.mjs` | MIT |
 | QR Code generator library (Project Nayuki) | Vendored source: `src/third-party/qrcodegen/qrcodegen.ts` | MIT |
