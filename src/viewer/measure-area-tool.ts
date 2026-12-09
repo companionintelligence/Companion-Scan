@@ -307,11 +307,6 @@ export interface AreaMeasureHost extends ObjectEdits {
   testHooks: boolean
 }
 
-const LABEL_STYLE =
-  'position:absolute;transform:translate(-50%,-50%);padding:2px 7px;border-radius:6px;' +
-  'background:rgba(8,28,38,0.9);color:#b8fff7;font-size:11px;font-weight:700;' +
-  'pointer-events:none;z-index:60;white-space:nowrap;'
-
 const element = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const found = document.getElementById(id)
   if (!found) throw new Error(`area measure: #${id} is not in the page`)
@@ -370,7 +365,6 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
       const node = document.createElement('div')
       node.className = `measure-area-label measure-area-label-${kind}`
       node.textContent = text
-      node.style.cssText = LABEL_STYLE
       viewport.appendChild(node)
       labels.push({ node, at })
     }
@@ -392,9 +386,9 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
     const camera = host.getCamera()
     for (const { node, at } of labels) {
       const projected = at.clone().project(camera)
-      node.style.display = projected.z > 1 ? 'none' : 'block'
-      node.style.left = `${(projected.x * 0.5 + 0.5) * viewport.clientWidth}px`
-      node.style.top = `${(-projected.y * 0.5 + 0.5) * viewport.clientHeight}px`
+      node.classList.toggle('is-hidden', projected.z > 1)
+      node.style.setProperty('--label-x', `${(projected.x * 0.5 + 0.5) * viewport.clientWidth}px`)
+      node.style.setProperty('--label-y', `${(-projected.y * 0.5 + 0.5) * viewport.clientHeight}px`)
     }
   }
 

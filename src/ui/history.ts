@@ -89,16 +89,16 @@ export class SessionHistory {
   }
 
   private async _render(): Promise<void> {
-    this.body.innerHTML = '<p style="color:rgba(255,255,255,0.35);padding:20px 16px;font-size:13px;">Loading…</p>'
+    this.body.innerHTML = '<p class="ui-hist-loading">Loading…</p>'
 
     const sessions = await this.store.allSessions()
     this.body.innerHTML = ''
 
     if (sessions.length === 0) {
       this.body.innerHTML = `
-        <div style="padding:40px 16px;text-align:center;">
-          <div style="font-size:32px;opacity:0.25;margin-bottom:12px;">🗂</div>
-          <p style="color:rgba(255,255,255,0.6);font-size:13px;line-height:1.5;">
+        <div class="ui-hist-empty">
+          <div class="ui-hist-empty-icon">🗂</div>
+          <p class="ui-hist-empty-text">
             No saved sessions yet.<br>Scan a room to create one.
           </p>
         </div>`
@@ -115,7 +115,7 @@ export class SessionHistory {
   private _buildSessionCard(s: { sessionId: string; startedAt: number; count: number }): HTMLElement {
     const wrap = document.createElement('div')
     wrap.dataset['sessionId'] = s.sessionId
-    wrap.style.cssText = 'border-bottom:1px solid rgba(255,255,255,0.07);'
+    wrap.className = 'ui-hist-session'
 
     const date = new Date(s.startedAt)
     const isToday = date.toDateString() === new Date().toDateString()
@@ -125,31 +125,26 @@ export class SessionHistory {
 
     // ── Session header row ─────────────────────────────────────────────────
     const header = document.createElement('div')
-    header.style.cssText = `
-      display:flex;align-items:center;justify-content:space-between;
-      padding:12px 16px;cursor:pointer;transition:background 0.15s;
-    `
-    header.addEventListener('pointerenter', () => { header.style.background = 'rgba(255,255,255,0.04)' })
-    header.addEventListener('pointerleave', () => { header.style.background = '' })
+    header.className = 'ui-hist-header'
 
     const isExpanded = this.expandedSessions.has(s.sessionId)
 
     const left = document.createElement('div')
-    left.style.cssText = 'flex:1;min-width:0;'
+    left.className = 'ui-hist-left'
     left.innerHTML = `
-      <div style="color:#fff;font-size:14px;font-weight:600;margin-bottom:2px;display:flex;align-items:center;gap:6px;">
-        <span style="color:rgba(255,255,255,0.4);font-size:11px;transition:transform 0.2s;display:inline-block;transform:rotate(${isExpanded ? 90 : 0}deg)">▶</span>
+      <div class="ui-hist-date">
+        <span class="ui-hist-arrow${isExpanded ? ' is-expanded' : ''}">▶</span>
         ${dateStr}
       </div>
-      <div style="color:rgba(255,255,255,0.4);font-size:12px;">
+      <div class="ui-hist-count">
         ${s.count} object${s.count === 1 ? '' : 's'}
-        <span style="opacity:0.5;margin-left:6px;font-family:monospace;font-size:10px;">${s.sessionId.slice(-8)}</span>
+        <span class="ui-hist-id">${s.sessionId.slice(-8)}</span>
       </div>
     `
 
     // Actions: load + delete
     const actions = document.createElement('div')
-    actions.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;margin-left:8px;'
+    actions.className = 'ui-hist-actions'
 
     // Named for the item as well as the action, because the glyph is all a
     // screen reader would otherwise have to go on.
@@ -163,7 +158,7 @@ export class SessionHistory {
     loadBtn.className = 'ci-inline-btn ci-inline-btn--primary history-action'
     loadBtn.addEventListener('click', async (e) => {
       e.stopPropagation()
-      loadBtn.style.opacity = '0.5'
+      loadBtn.classList.add('is-busy')
       // Both read before the load replaces the store's session and detections. The count is the scan's own
       // objects (this run's): the ones an earlier run saved were never part of the scan being left.
       const before = this.store.sessionId
@@ -174,7 +169,7 @@ export class SessionHistory {
       } catch (err) {
         console.error('[history] load failed', err)
       } finally {
-        loadBtn.style.opacity = ''
+        loadBtn.classList.remove('is-busy')
       }
       // Reset whenever the store moved to another session, even when the load
       // then failed part way: the live scan must not outlive the session it showed.
@@ -185,7 +180,7 @@ export class SessionHistory {
         const note = document.createElement('p')
         note.dataset['loadError'] = ''
         note.setAttribute('role', 'alert')
-        note.style.cssText = 'margin:0;padding:0 16px 10px;font-size:12px;color:#ffb7b7;'
+        note.className = 'ui-hist-error'
         note.textContent = 'Could not load this session. Try again.'
         header.after(note)
         return
@@ -223,7 +218,7 @@ export class SessionHistory {
         const note = document.createElement('p')
         note.dataset['deleteError'] = ''
         note.setAttribute('role', 'alert')
-        note.style.cssText = 'margin:0;padding:0 16px 10px;font-size:12px;color:#ffb7b7;'
+        note.className = 'ui-hist-error'
         note.textContent = 'Could not delete this session. It is still here.'
         header.after(note)
         return
@@ -239,12 +234,7 @@ export class SessionHistory {
 
     // ── Detection list (expandable) ────────────────────────────────────────
     const detList = document.createElement('div')
-    detList.style.cssText = `
-      overflow:hidden;
-      max-height:${isExpanded ? '2000px' : '0'};
-      transition:max-height 0.3s ease;
-      background:rgba(0,0,0,0.2);
-    `
+    detList.className = `ui-hist-detlist${isExpanded ? ' is-expanded' : ''}`
 
     // Toggle expand on header click
     header.addEventListener('click', async () => {
@@ -253,13 +243,13 @@ export class SessionHistory {
 
       if (expanding) {
         this.expandedSessions.add(s.sessionId)
-        detList.style.maxHeight = '2000px'
-        if (arrow) arrow.style.transform = 'rotate(90deg)'
+        detList.classList.add('is-expanded')
+        arrow?.classList.add('is-expanded')
         if (detList.children.length === 0) await this._populateDetections(s.sessionId, detList)
       } else {
         this.expandedSessions.delete(s.sessionId)
-        detList.style.maxHeight = '0'
-        if (arrow) arrow.style.transform = 'rotate(0deg)'
+        detList.classList.remove('is-expanded')
+        arrow?.classList.remove('is-expanded')
       }
     })
 
@@ -278,7 +268,7 @@ export class SessionHistory {
     const sessions = await this.store.allSessions()  // just the summary
     const summary = sessions.find(s => s.sessionId === sessionId)
     if (!summary || summary.count === 0) {
-      container.innerHTML = `<p style="color:rgba(255,255,255,0.3);font-size:12px;padding:12px 24px;">No detections in this session.</p>`
+      container.innerHTML = `<p class="ui-hist-note">No detections in this session.</p>`
       return
     }
 
@@ -297,7 +287,7 @@ export class SessionHistory {
       // the active session id.
       const detections = await this.store.readSession(sessionId)
       if (!detections) {
-        container.innerHTML = `<p style="color:rgba(255,255,255,0.3);font-size:12px;padding:12px 24px;">Could not load session.</p>`
+        container.innerHTML = `<p class="ui-hist-note">Could not load session.</p>`
         return
       }
       this._renderDetectionRows(container, detections, sessionId, false)
@@ -312,7 +302,7 @@ export class SessionHistory {
   ): void {
     container.innerHTML = ''
     if (dets.size === 0) {
-      container.innerHTML = `<p style="color:rgba(255,255,255,0.3);font-size:12px;padding:12px 24px;">No detections.</p>`
+      container.innerHTML = `<p class="ui-hist-note">No detections.</p>`
       return
     }
 
@@ -329,33 +319,26 @@ export class SessionHistory {
   ): HTMLElement {
     const isSelected = isActive && this.store.selected.has(key)
     const row = document.createElement('div')
-    row.style.cssText = `
-      display:flex;align-items:center;gap:10px;
-      padding:8px 24px 8px 32px;
-      border-top:1px solid rgba(255,255,255,0.04);
-      transition:background 0.1s;
-      ${isSelected ? 'background:rgba(114,221,212,0.08);border-left:2px solid #72ddd4;' : ''}
-    `
-    row.addEventListener('pointerenter', () => { if (!isSelected) row.style.background = 'rgba(255,255,255,0.03)' })
-    row.addEventListener('pointerleave', () => { if (!isSelected) row.style.background = '' })
+    row.className = `ui-hist-row${isSelected ? ' is-selected' : ''}`
 
     const conf = Math.round(det.confidence * 100)
     const p = det.worldPos
 
     // Colour dot, in the colour the pin and the panel draw this label in (./category-color.ts)
     const dot = document.createElement('div')
-    dot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${categoryColor(det.label)};flex-shrink:0;`
+    dot.className = 'ui-hist-dot'
+    dot.style.setProperty('--ui-dot-color', categoryColor(det.label))
 
     // Info
     const info = document.createElement('div')
-    info.style.cssText = 'flex:1;min-width:0;'
+    info.className = 'ui-hist-info'
 
     const labelEl = document.createElement('div')
-    labelEl.style.cssText = 'color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;gap:4px;'
+    labelEl.className = 'ui-hist-label'
     labelEl.textContent = det.label
 
     const coordEl = document.createElement('div')
-    coordEl.style.cssText = 'color:rgba(255,255,255,0.3);font-size:10px;font-family:monospace;margin-top:1px;'
+    coordEl.className = 'ui-hist-coord'
     coordEl.textContent = `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ${detectionSourceNote(det) ?? `${conf}%`}`
     info.append(labelEl, coordEl)
 
@@ -363,8 +346,7 @@ export class SessionHistory {
     const factsText = detectionFactsLine(det)
     if (factsText) {
       const factsEl = document.createElement('div')
-      factsEl.className = 'detection-facts'
-      factsEl.style.cssText = 'color:rgba(255,255,255,0.55);font-size:11px;line-height:1.35;margin-top:2px;'
+      factsEl.className = 'detection-facts ui-hist-facts'
       factsEl.textContent = factsText
       info.append(factsEl)
     }
@@ -375,23 +357,22 @@ export class SessionHistory {
     if (!placedByThisRun) {
       const runEl = document.createElement('div')
       runEl.dataset['previousRun'] = ''
-      runEl.style.cssText = 'color:#ffcc80;font-size:10px;margin-top:2px;'
+      runEl.className = 'ui-hist-prev-run'
       runEl.textContent = PREVIOUS_RUN_LABEL
       info.append(runEl)
     }
 
     // Right-side actions: select toggle (active sessions only) + edit
     const btns = document.createElement('div')
-    btns.style.cssText = 'display:flex;gap:4px;flex-shrink:0;'
+    btns.className = 'ui-hist-btns'
 
     // Selection highlights an object in the AR view and in the panel list, and an earlier run's object is in neither.
     if (isActive && placedByThisRun) {
       const selBtn = document.createElement('button')
       selBtn.title = isSelected ? 'Deselect' : 'Select'
       selBtn.textContent = isSelected ? '☑' : '☐'
-      selBtn.className = 'ci-icon-btn ci-icon-btn--sm'
+      selBtn.className = `ci-icon-btn ci-icon-btn--sm ui-hist-sel${isSelected ? ' is-selected' : ''}`
       selBtn.setAttribute('aria-label', `${isSelected ? 'Deselect' : 'Select'} ${det.label}`)
-      selBtn.style.color = isSelected ? '#72ddd4' : 'rgba(255,255,255,0.5)'
       selBtn.addEventListener('click', () => {
         this.store.toggleSelect(key)
         // Re-render this row in place
@@ -413,7 +394,7 @@ export class SessionHistory {
         initial: { label: det.label, description: det.description },
         stored: { label: det.label, description: det.description, facts: det.facts },
         onSave: async (text) => {
-          editForm.style.display = 'none'
+          editForm.classList.remove('is-open')
           await this.store.updateDetection(key, text)
           labelEl.textContent = text.label
           // The row is drawn again from what was saved, so its facts line and its next edit start from it.
@@ -421,21 +402,20 @@ export class SessionHistory {
           if (saved) row.replaceWith(this._buildDetectionRow(key, saved, _sessionId, isActive))
         },
         onCancel: () => {
-          editForm.style.display = 'none'
+          editForm.classList.remove('is-open')
         },
         // A read-only page deletes nothing (MAIN10-5), so it offers no Delete.
         onDelete: this.readOnly ? undefined : async () => {
           if (!confirm(DELETE_TAG_CONFIRM)) return
-          editForm.style.display = 'none'
+          editForm.classList.remove('is-open')
           if (await this.store.removeDetection(key)) row.remove()
         },
       })
       const editForm = form.element
-      editForm.style.cssText = 'display:none;position:absolute;inset-x:24px;background:rgba(8,28,38,0.98);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px;z-index:1;margin-top:4px;'
-      row.style.position = 'relative'
+      editForm.classList.add('ui-hist-edit-form')
 
       editBtn.addEventListener('click', () => {
-        editForm.style.display = editForm.style.display === 'none' ? 'block' : 'none'
+        editForm.classList.toggle('is-open')
       })
 
       btns.appendChild(editBtn)

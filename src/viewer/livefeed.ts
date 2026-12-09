@@ -81,9 +81,9 @@ export class LiveFeed {
   show(): void {
     if (!this._container) return
     this._open = true
-    this._container.style.display = 'flex'
+    this._container.classList.remove('is-hidden')
     requestAnimationFrame(() => {
-      if (this._container) this._container.style.opacity = '1'
+      if (this._container) this._container.classList.add('is-open')
     })
   }
 
@@ -91,9 +91,9 @@ export class LiveFeed {
   hide(): void {
     if (!this._container) return
     this._open = false
-    this._container.style.opacity = '0'
+    this._container.classList.remove('is-open')
     setTimeout(() => {
-      if (this._container && !this._open) this._container.style.display = 'none'
+      if (this._container && !this._open) this._container.classList.add('is-hidden')
     }, 250)
   }
 
@@ -306,132 +306,33 @@ export class LiveFeed {
     const badge = document.getElementById('livefeed-status-badge')
     if (!badge) return
     badge.textContent = message
-    badge.style.color = state === 'live' ? '#4ade80'
-      : state === 'error' ? '#ef9a9a'
-      : 'rgba(255,255,255,0.45)'
+    badge.classList.toggle('is-live', state === 'live')
+    badge.classList.toggle('is-error', state === 'error')
     // Pulse dot
     const dot = document.getElementById('livefeed-dot')
     if (dot) {
-      dot.style.background = state === 'live' ? '#4ade80'
-        : state === 'error' ? '#ef9a9a' : 'rgba(255,255,255,0.3)'
-      dot.style.animation = state === 'live' ? 'livefeed-pulse 1.2s ease-in-out infinite' : 'none'
+      dot.classList.toggle('is-live', state === 'live')
+      dot.classList.toggle('is-error', state === 'error')
     }
   }
 
   // ── Panel builder ─────────────────────────────────────────────────────────
 
   private _buildPanel(): HTMLElement {
-    // Inject CSS once
-    if (!document.getElementById('livefeed-css')) {
-      const style = document.createElement('style')
-      style.id = 'livefeed-css'
-      style.textContent = `
-        #livefeed-panel {
-          position: absolute;
-          bottom: 52px;
-          right: 12px;
-          width: 288px;
-          background: rgba(8,10,18,0.96);
-          border: 1px solid rgba(255,255,255,0.12);
-          border-radius: 12px;
-          display: none;
-          flex-direction: column;
-          overflow: hidden;
-          box-shadow: 0 8px 40px rgba(0,0,0,0.7);
-          z-index: 200;
-          opacity: 0;
-          transition: opacity 0.2s ease;
-          touch-action: none;
-          user-select: none;
-        }
-        #livefeed-header {
-          display: flex; align-items: center; gap: 7px;
-          padding: 7px 10px;
-          border-bottom: 1px solid rgba(255,255,255,0.07);
-          cursor: grab; background: rgba(0,0,0,0.35);
-          flex-shrink: 0;
-        }
-        #livefeed-header:active { cursor: grabbing; }
-        #livefeed-dot {
-          width: 8px; height: 8px; border-radius: 50%;
-          background: rgba(255,255,255,0.3);
-          flex-shrink: 0;
-        }
-        #livefeed-status-badge {
-          font-size: 11px; color: rgba(255,255,255,0.45);
-          flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        #livefeed-close-btn {
-          background: transparent; border: none;
-          color: rgba(255,255,255,0.35); font-size: 14px; cursor: pointer;
-          padding: 2px 6px; border-radius: 4px; flex-shrink: 0;
-        }
-        #livefeed-close-btn:hover { color: #fff; }
-        #livefeed-video-wrap {
-          position: relative; background: #000; flex: 1;
-          min-height: 0;
-        }
-        #livefeed-video {
-          width: 100%; height: 162px;
-          object-fit: cover; display: block;
-          background: #000;
-        }
-        #livefeed-placeholder {
-          position: absolute; inset: 0;
-          display: flex; flex-direction: column;
-          align-items: center; justify-content: center;
-          gap: 8px;
-          font-size: 12px; color: rgba(255,255,255,0.28);
-          pointer-events: none;
-        }
-        #livefeed-room-row {
-          display: flex; align-items: center; gap: 6px;
-          padding: 6px 10px;
-          border-top: 1px solid rgba(255,255,255,0.07);
-          flex-shrink: 0;
-        }
-        #livefeed-room-label {
-          font-size: 10px; color: rgba(255,255,255,0.3);
-          white-space: nowrap;
-        }
-        #livefeed-room-input {
-          flex: 1; background: rgba(255,255,255,0.05);
-          border: 1px solid rgba(255,255,255,0.1); border-radius: 5px;
-          color: #fff; font-size: 11px; padding: 3px 7px; outline: none;
-        }
-        #livefeed-connect-btn {
-          background: rgba(114,221,212,0.15);
-          border: 1px solid rgba(114,221,212,0.35);
-          color: #72ddd4; font-size: 11px; font-weight: 600;
-          padding: 3px 10px; border-radius: 5px; cursor: pointer;
-          white-space: nowrap;
-        }
-        #livefeed-connect-btn:hover { background: rgba(114,221,212,0.25); }
-        #livefeed-connect-btn.live {
-          background: rgba(239,154,154,0.15);
-          border-color: rgba(239,154,154,0.35); color: #ef9a9a;
-        }
-        @keyframes livefeed-pulse {
-          0%, 100% { opacity: 1; }
-          50%       { opacity: 0.35; }
-        }
-      `
-      document.head.appendChild(style)
-    }
-
     const el = document.createElement('div')
     el.id = 'livefeed-panel'
+    el.className = 'viewer-livefeed-panel is-hidden'
     el.innerHTML = `
       <div id="livefeed-header">
         <div id="livefeed-dot"></div>
-        <span style="font-size:12px;font-weight:700;color:#fff;letter-spacing:.03em;">Live Feed</span>
+        <span class="viewer-livefeed-title">Live Feed</span>
         <span id="livefeed-status-badge">Idle</span>
         <button id="livefeed-close-btn">✕</button>
       </div>
       <div id="livefeed-video-wrap">
         <video id="livefeed-video" autoplay playsinline muted></video>
         <div id="livefeed-placeholder">
-          <span style="font-size:22px;">📡</span>
+          <span class="viewer-livefeed-icon">📡</span>
           Waiting for phone stream…
         </div>
       </div>
@@ -472,11 +373,11 @@ export class LiveFeed {
     const video = el.querySelector<HTMLVideoElement>('#livefeed-video')!
     video.addEventListener('play', () => {
       const ph = el.querySelector<HTMLElement>('#livefeed-placeholder')
-      if (ph) ph.style.display = 'none'
+      if (ph) ph.classList.add('is-hidden')
     })
     video.addEventListener('emptied', () => {
       const ph = el.querySelector<HTMLElement>('#livefeed-placeholder')
-      if (ph) ph.style.display = 'flex'
+      if (ph) ph.classList.remove('is-hidden')
     })
 
     // Drag to reposition
@@ -497,10 +398,9 @@ export class LiveFeed {
       let ny = oy + (cy - startY)
       nx = Math.max(0, Math.min(pw - ew, nx))
       ny = Math.max(0, Math.min(ph - eh, ny))
-      el.style.left   = `${nx}px`
-      el.style.bottom = 'auto'
-      el.style.right  = 'auto'
-      el.style.top    = `${ny}px`
+      el.style.setProperty('--livefeed-left', `${nx}px`)
+      el.style.setProperty('--livefeed-top', `${ny}px`)
+      el.classList.add('is-dragged')
     }
     header.addEventListener('mousedown', (e) => {
       startX = e.clientX; startY = e.clientY

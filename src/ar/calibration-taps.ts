@@ -230,7 +230,7 @@ export interface HoldRingTarget {
   /** `HTMLElement.hidden` is a boolean or one of two words, so the element's own type is what is asked for. */
   hidden: boolean | string
   dataset: Record<string, string | undefined>
-  style: { background: string }
+  style: { setProperty(name: string, value: string): void }
 }
 
 /**
@@ -244,7 +244,7 @@ export function paintHoldRing(target: HoldRingTarget, ring: HoldRing | null): vo
   }
   target.hidden = false
   target.dataset['state'] = ring.steady ? 'steady' : 'unsteady'
-  target.style.background = `conic-gradient(var(--hold-ring, #72ddd4) ${Math.round(ring.fraction * 360)}deg, rgba(114, 221, 212, 0.18) 0)`
+  target.style.setProperty('--hold-deg', `${Math.round(ring.fraction * 360)}deg`)
 }
 
 /** The part of an element the note about a tap that was used anyway is written on. */

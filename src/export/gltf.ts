@@ -766,7 +766,7 @@ function triggerDownload(buffer: ArrayBuffer, filename: string): boolean {
   a.href = url
   a.download = filename
   // Firefox ignores clicks on anchors that are not in the document.
-  a.style.display = 'none'
+  a.hidden = true
   document.body.appendChild(a)
   a.click()
   a.remove()

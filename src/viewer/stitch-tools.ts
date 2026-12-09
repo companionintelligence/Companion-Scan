@@ -554,7 +554,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
       button.type = 'button'
       button.className = 'stitch-swatch'
       button.dataset['tint'] = tint === null ? 'none' : String(tint)
-      if (tint !== null) button.style.background = hex(tint)
+      if (tint !== null) button.style.setProperty('--scan-tint', hex(tint))
       button.textContent = tint === null ? '×' : ''
       button.setAttribute('aria-label', tint === null ? 'No tint' : `Tint this scan ${hex(tint)}`)
       button.title = button.getAttribute('aria-label') ?? ''

@@ -216,36 +216,36 @@ const CONDITION_WORDS: Record<string, string> = {
 /** Build the form, hidden or shown as the caller styles `element`. */
 export function buildDetectionEditForm(options: DetectionEditFormOptions): DetectionEditForm {
   const element = document.createElement('div')
+  element.className = 'ui-edit-form'
   const conditionOptions = OBJECT_CONDITIONS.map((c) => `<option value="${c}">${CONDITION_WORDS[c] ?? c}</option>`).join('')
   // The label field stays the first <input> and the description the first <textarea>: callers and tests find them so.
   element.innerHTML = `
     <input type="text" placeholder="Label"
-      class="ci-field"
-      style="margin-bottom:5px;" />
+      class="ci-field ui-edit-label" />
     <textarea placeholder="Description" rows="2"
       class="ci-field ci-textarea"></textarea>
-    <div class="edit-facts" style="display:flex;flex-direction:column;gap:5px;margin-top:5px;">
+    <div class="edit-facts">
       <input type="text" placeholder="Name (what it is)" class="ci-field edit-name" aria-label="Name" />
       <input type="text" placeholder="Colours, comma separated" class="ci-field edit-colors" aria-label="Colours" />
       <input type="text" placeholder="Materials, comma separated" class="ci-field edit-materials" aria-label="Materials" />
-      <div style="display:flex;gap:4px;align-items:center;">
-        <input type="number" inputmode="decimal" min="0" step="any" placeholder="L" class="ci-field edit-length" aria-label="Length" style="min-width:0;flex:1;" />
-        <input type="number" inputmode="decimal" min="0" step="any" placeholder="W" class="ci-field edit-width" aria-label="Width" style="min-width:0;flex:1;" />
-        <input type="number" inputmode="decimal" min="0" step="any" placeholder="H" class="ci-field edit-height" aria-label="Height" style="min-width:0;flex:1;" />
-        <select class="ci-field edit-length-unit" aria-label="Length unit" style="width:auto;flex:0 0 auto;"><option value="cm">cm</option><option value="in">in</option></select>
+      <div class="ui-edit-row">
+        <input type="number" inputmode="decimal" min="0" step="any" placeholder="L" class="ci-field edit-length" aria-label="Length" />
+        <input type="number" inputmode="decimal" min="0" step="any" placeholder="W" class="ci-field edit-width" aria-label="Width" />
+        <input type="number" inputmode="decimal" min="0" step="any" placeholder="H" class="ci-field edit-height" aria-label="Height" />
+        <select class="ci-field edit-length-unit" aria-label="Length unit"><option value="cm">cm</option><option value="in">in</option></select>
       </div>
-      <div style="display:flex;gap:4px;align-items:center;">
-        <input type="number" inputmode="decimal" min="0" step="any" placeholder="Mass" class="ci-field edit-mass" aria-label="Mass" style="min-width:0;flex:1;" />
-        <select class="ci-field edit-mass-unit" aria-label="Mass unit" style="width:auto;flex:0 0 auto;"><option value="kg">kg</option><option value="lb">lb</option></select>
-        <select class="ci-field edit-condition" aria-label="Condition" style="min-width:0;flex:1;"><option value="">Condition</option>${conditionOptions}</select>
+      <div class="ui-edit-row">
+        <input type="number" inputmode="decimal" min="0" step="any" placeholder="Mass" class="ci-field edit-mass" aria-label="Mass" />
+        <select class="ci-field edit-mass-unit" aria-label="Mass unit"><option value="kg">kg</option><option value="lb">lb</option></select>
+        <select class="ci-field edit-condition" aria-label="Condition"><option value="">Condition</option>${conditionOptions}</select>
       </div>
     </div>
-    <p class="edit-error" role="alert" style="margin:5px 0 0;font-size:12px;line-height:1.4;color:#ffb7b7;"></p>
-    <div style="display:flex;gap:6px;margin-top:5px;">
-      <button class="edit-save ci-inline-btn ci-inline-btn--primary" style="flex:1;">Save</button>
-      <button class="edit-cancel ci-inline-btn ci-inline-btn--muted" style="flex:1;">Cancel</button>
+    <p class="edit-error" role="alert"></p>
+    <div class="ui-edit-actions">
+      <button class="edit-save ci-inline-btn ci-inline-btn--primary">Save</button>
+      <button class="edit-cancel ci-inline-btn ci-inline-btn--muted">Cancel</button>
     </div>
-    ${options.onDelete ? '<button class="edit-delete ci-inline-btn ci-inline-btn--danger" style="width:100%;margin-top:6px;">Delete tag</button>' : ''}
+    ${options.onDelete ? '<button class="edit-delete ci-inline-btn ci-inline-btn--danger">Delete tag</button>' : ''}
   `
   const labelInput = element.querySelector<HTMLInputElement>('input')!
   const descInput = element.querySelector<HTMLTextAreaElement>('textarea')!

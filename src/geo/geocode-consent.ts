@@ -53,10 +53,6 @@ export function saveGeocodeAnswer(storage: ConsentStorage | null, host: string, 
   writeConsent(storage, GEOCODE_CONSENT_KEY, { host, allowed })
 }
 
-const FONT = 'font:13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif'
-const CARD = `position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top, 0px));transform:translateX(-50%);z-index:950;width:min(340px,calc(100% - 32px));box-sizing:border-box;padding:12px 14px;border-radius:10px;${FONT};color:#fff;background:rgba(8,28,38,0.96);border:1px solid rgba(114,221,212,0.4);`
-const BUTTON = 'margin:8px 8px 0 0;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:700;cursor:pointer;'
-
 /** The part of a document the card needs. */
 export interface CardDocument {
   getElementById(id: string): unknown
@@ -77,15 +73,15 @@ export function askOnPage(doc: CardDocument | null | undefined, host: string): P
     card.id = GEOCODE_CONSENT_CARD_ID
     card.setAttribute('role', 'dialog')
     card.setAttribute('aria-labelledby', `${GEOCODE_CONSENT_CARD_ID}-title`)
-    card.style.cssText = CARD
+    card.className = 'geo-consent-card'
     const title = doc.createElement('div')
     title.id = `${GEOCODE_CONSENT_CARD_ID}-title`
-    title.style.cssText = 'font-weight:700;margin-bottom:4px;'
+    title.className = 'geo-consent-title'
     title.textContent = GEOCODE_CONSENT_TITLE
     const text = doc.createElement('div')
     text.textContent = geocodeConsentText(host)
     const note = doc.createElement('div')
-    note.style.cssText = 'margin-top:6px;color:rgba(239,240,240,0.7);font-size:12px;'
+    note.className = 'geo-consent-note'
     note.textContent = GEOCODE_CONSENT_NOTE
     const choose = (allowed: boolean): void => {
       card.remove()
@@ -94,12 +90,12 @@ export function askOnPage(doc: CardDocument | null | undefined, host: string): P
     }
     const yes = doc.createElement('button')
     yes.setAttribute('type', 'button')
-    yes.style.cssText = BUTTON
+    yes.className = 'geo-consent-btn'
     yes.textContent = GEOCODE_CONSENT_YES
     yes.addEventListener('click', () => choose(true))
     const no = doc.createElement('button')
     no.setAttribute('type', 'button')
-    no.style.cssText = BUTTON
+    no.className = 'geo-consent-btn'
     no.textContent = GEOCODE_CONSENT_NO
     no.addEventListener('click', () => choose(false))
     card.append(title, text, yes, no, note)

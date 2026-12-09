@@ -9,67 +9,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <meta name="theme-color" content="#041620" />
-    <style>
-      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-      :root {
-        color-scheme: dark;
-        /* CI-Common design tokens (dark set), as the Spatial Editor uses them. */
-        --background: #041620;
-        --card: #0c323c;
-        --panel-2: #102a36;
-        --paper: #eff0f0;
-        --muted: rgba(239,240,240,0.62);
-        --line: rgba(239,240,240,0.14);
-        --mint: #72ddd4;
-        --aqua: #00a9a7;
-        --warning: #fbbf24;
-        --font-sans: 'Manrope', system-ui, sans-serif;
-        --font-mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
-      }
-      html, body { background: var(--background); color: var(--paper); font-family: var(--font-sans); font-size: 15px; line-height: 1.5; }
-      /* No joined glyphs: Manrope turns the "--" of a command-line flag into a dash. */
-      body { min-height: 100vh; padding: 28px 16px 64px; font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; overflow-wrap: anywhere; }
-      /* minmax(0, 1fr): a wide command must scroll inside its box, not widen the page. */
-      main { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-      section, .snippet { min-width: 0; }
-      a { color: var(--mint); }
-      header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
-      header p { color: var(--muted); margin-top: 4px; max-width: 64ch; }
-      header .back { display: inline-block; margin-bottom: 10px; font-size: 13px; }
-      section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-      section h2 { font-size: 15px; font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
-      section h2 .step { color: var(--mint); font-variant-numeric: tabular-nums; }
-      .hint { color: var(--muted); font-size: 13px; }
-      .warn { color: var(--warning); font-size: 13px; }
-      .places { display: grid; gap: 6px; }
-      .place { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-      .place input { width: 16px; height: 16px; accent-color: var(--aqua); }
-      .place .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
-      .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-      .tabs button { border: 1px solid var(--line); background: var(--panel-2); color: var(--paper); border-radius: 999px; padding: 6px 14px; cursor: pointer; font-weight: 600; font-size: 13px; }
-      .tabs button[aria-selected="true"] { background: rgba(114,221,212,0.16); border-color: rgba(114,221,212,0.55); color: var(--mint); }
-      .tabs button .net { margin-left: 6px; color: var(--warning); font-weight: 700; }
-      ol.steps { padding-left: 20px; display: grid; gap: 4px; }
-      .snippet { position: relative; }
-      .snippet pre { max-width: 100%; background: #031018; border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre; overflow-wrap: normal; }
-      .snippet pre.masked { color: transparent; text-shadow: 0 0 7px rgba(239,240,240,0.55); user-select: none; }
-      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-      .btn { border: 1px solid rgba(114,221,212,0.5); background: rgba(114,221,212,0.12); color: var(--mint); border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 700; font-size: 13px; }
-      .btn.secondary { border-color: var(--line); background: var(--panel-2); color: var(--paper); }
-      .btn:disabled { opacity: 0.45; cursor: default; }
-      ul.notes { padding-left: 18px; display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
-      .where { font-size: 13px; color: var(--muted); }
-      .where strong { color: var(--paper); font-weight: 600; }
-      #test-result { font-size: 14px; display: grid; gap: 4px; }
-      #test-result .ok { color: #34d399; font-weight: 700; }
-      #test-result .bad { color: #ef7070; font-weight: 700; }
-      .questions { display: grid; gap: 6px; padding-left: 18px; }
-      code { font-family: var(--font-mono); font-size: 12.5px; background: #031018; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
-      button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-      @media (max-width: 560px) { body { padding: 18px 12px 48px; } header h1 { font-size: 22px; } }
-    </style>
+    <link rel="stylesheet" href="/styles/app.css">
   </head>
-  <body>
+  <body class="page-agents">
     <main>
       <header>
         <a class="back" id="back-to-editor" href="/editor">← Back to the Spatial Editor</a>

@@ -32,13 +32,13 @@ export interface PictureBox {
  * picture fills its figure, as the card's single photo does, that offset is 0.
  */
 export function placeReferenceCrosshair(
-  cross: { style: { left: string; top: string } },
+  cross: { style: { setProperty(name: string, value: string): void } },
   img: PictureBox,
   tapPoint: { x: number; y: number },
 ): void {
   const { left, top } = referenceCrosshairPixels(tapPoint, { width: img.clientWidth, height: img.clientHeight })
-  cross.style.left = `${(img.offsetLeft ?? 0) + left}px`
-  cross.style.top = `${(img.offsetTop ?? 0) + top}px`
+  cross.style.setProperty('--ar-cross-x', `${(img.offsetLeft ?? 0) + left}px`)
+  cross.style.setProperty('--ar-cross-y', `${(img.offsetTop ?? 0) + top}px`)
 }
 
 export interface LoadReferencePhotoOptions {

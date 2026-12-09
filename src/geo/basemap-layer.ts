@@ -170,10 +170,6 @@ interface Actions {
 // Top right: the corner both maps leave free. Leaflet's credit is bottom right, the drawer's own label is
 // top left, and the editor's zoom buttons are top left. z-index 900 is above Leaflet's panes (200 to 700)
 // and under its controls (1000).
-const FONT = 'font:11px/1.45 -apple-system,BlinkMacSystemFont,sans-serif'
-const PILL = `position:absolute;right:8px;top:8px;z-index:900;max-width:70%;box-sizing:border-box;padding:5px 9px;border-radius:6px;${FONT};color:rgba(239,240,240,0.88);background:rgba(8,28,38,0.88);border:1px solid rgba(255,255,255,0.14);`
-const CARD = `position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:900;width:min(300px,calc(100% - 20px));box-sizing:border-box;padding:10px 12px;border-radius:10px;${FONT};color:#fff;background:rgba(8,28,38,0.96);border:1px solid rgba(114,221,212,0.4);`
-const BUTTON = 'margin:6px 8px 0 0;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:700;cursor:pointer;'
 
 /**
  * The buttons a state offers. "Turn off" appears only where a yes was asked for, and then in every
@@ -197,7 +193,7 @@ function createStatusBox(map: LeafletMap, L: LeafletModule, doc: Document) {
   box.className = 'cs-basemap-status'
   box.setAttribute('role', 'status')
   box.setAttribute('aria-live', 'polite')
-  box.style.cssText = 'display:none;'
+  box.classList.add('geo-basemap-status')
   // Without this a press on the box is also a press on the map under it, and pans it.
   L.DomEvent?.disableClickPropagation(box)
   // That call stops presses, and marks the box so Leaflet skips a click on it, but Leaflet finds the mark
@@ -212,12 +208,12 @@ function createStatusBox(map: LeafletMap, L: LeafletModule, doc: Document) {
       const lines: HTMLElement[] = []
       const title = doc.createElement('div')
       title.textContent = headline
-      title.style.cssText = 'font-weight:700;'
+      title.className = 'geo-basemap-title'
       lines.push(title)
       if (detail) {
         const more = doc.createElement('div')
         more.textContent = detail
-        more.style.cssText = 'opacity:0.82;'
+        more.className = 'geo-basemap-more'
         lines.push(more)
       }
       const buttons = buttonsFor(status, actions, revocable)
@@ -227,13 +223,13 @@ function createStatusBox(map: LeafletMap, L: LeafletModule, doc: Document) {
           const button = doc.createElement('button')
           button.type = 'button'
           button.textContent = label
-          button.style.cssText = BUTTON
+          button.className = 'geo-basemap-btn'
           button.addEventListener('click', run)
           row.appendChild(button)
         }
         lines.push(row)
       }
-      box.style.cssText = status.state === 'needs-consent' ? CARD : PILL
+      box.className = `cs-basemap-status geo-basemap-status ${status.state === 'needs-consent' ? 'geo-basemap-status--card' : 'geo-basemap-status--pill'}`
       box.replaceChildren(...lines)
     },
     remove(): void {

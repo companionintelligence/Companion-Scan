@@ -42,11 +42,8 @@ function menuButton(doc: Document, id: string, title: string, detail: string, on
   const item = doc.createElement('button')
   item.type = 'button'
   item.id = id
-  item.className = 'workspace-menu-link'
-  item.style.textAlign = 'left'
-  item.style.cursor = 'pointer'
-  // A button takes the browser's font unless told otherwise.
-  item.style.fontFamily = 'inherit'
+  // A button takes the browser's font unless told otherwise (.workspace-menu-button sets it).
+  item.className = 'workspace-menu-link workspace-menu-button'
   const name = doc.createElement('span')
   name.textContent = title
   const small = doc.createElement('small')

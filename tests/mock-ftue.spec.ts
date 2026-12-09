@@ -16,7 +16,7 @@
  * The paths are named by role above and never by label, because since #223
  * they have no fixed label: renderCaptureChoice() writes each card from
  * resolveCapture()'s plan for the subject on screen, so #start-upload-card
- * reads "Film a walkthrough" for a room and "Photograph it" for an object.
+ * reads "Upload a Video Walkthrough" for a room and "Photograph it" for an object.
  * The copy assertions below ask that same resolver rather than restating it.
  *
  * Mobile iPhone-15 viewport, chromium-mock project.

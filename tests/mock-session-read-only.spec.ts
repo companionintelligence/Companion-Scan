@@ -3,7 +3,7 @@
  *
  * The first scanner page on an origin takes the writer lock (src/shared/scanner-lock.ts), and a later one opens
  * the store read-only and refuses every capture. Its notice used to go only to #status-text, which is painted
- * under #start-screen, so a tap on Walk the room, Film a walkthrough or Sweep from a tripod showed nothing. The
+ * under #start-screen, so a tap on Walk the room, Upload a Video Walkthrough or Sweep from a tripod showed nothing. The
  * start screen now carries the notice from the start, and every refused tap says it again.
  *
  * No other browser spec opens a second tab.

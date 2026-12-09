@@ -82,7 +82,7 @@ export class GeoMap {
   open(): void {
     if (!this._container) return
     this._open = true
-    this._container.style.display = 'flex'
+    this._container.classList.remove('is-hidden')
     // Trigger CSS transition
     requestAnimationFrame(() => {
       if (this._container) this._container.classList.add('geomap-open')
@@ -113,7 +113,7 @@ export class GeoMap {
     this._container.classList.remove('geomap-open')
     // Hide after transition
     setTimeout(() => {
-      if (this._container && !this._open) this._container.style.display = 'none'
+      if (this._container && !this._open) this._container.classList.add('is-hidden')
     }, 320)
   }
 
@@ -219,7 +219,7 @@ export class GeoMap {
     const countEl = document.getElementById('geomap-count')
     if (countEl) countEl.textContent = `${this._locations.length} project${this._locations.length === 1 ? '' : 's'}`
     if (!this._emptyEl) return
-    this._emptyEl.style.display = empty ? 'flex' : 'none'
+    this._emptyEl.classList.toggle('is-hidden', !empty)
     const msg = this._emptyEl.querySelector<HTMLElement>('[data-empty-message]')
     if (msg) msg.textContent = message
   }
@@ -227,106 +227,31 @@ export class GeoMap {
   private _buildDrawer(): HTMLElement {
     const el = document.createElement('div')
     el.id = 'geomap-drawer'
-    el.style.cssText = `
-      position: absolute;
-      top: 44px; right: 0; bottom: 0; left: 0;
-      height: auto;
-      background: #0a222e;
-      border-top: 1px solid rgba(255,255,255,0.12);
-      display: none;
-      flex-direction: column;
-      z-index: 2000000;
-      transform: translateY(102%);
-      transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
-    `
-
-    // Inject shared CSS once
-    if (!document.getElementById('geomap-styles')) {
-      const style = document.createElement('style')
-      style.id = 'geomap-styles'
-      style.textContent = `
-        #geomap-drawer.geomap-open { transform: translateY(0) !important; }
-        /* The blank canvas the pins sit on when no basemap is drawn: the drawer's own colour. */
-        #geomap-drawer .leaflet-container { background: #0a222e; }
-
-        .geomap-pin-wrapper { background: transparent !important; border: none !important; }
-
-        .geomap-pin {
-          width: 28px; height: 28px;
-          border-radius: 50% 50% 50% 0;
-          transform: rotate(-45deg);
-          border: 2px solid #fff;
-          display: flex; align-items: center; justify-content: center;
-          font-size: 11px; font-weight: 700; color: #fff;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.5);
-          position: relative;
-        }
-
-        .geomap-pin-active {
-          outline: 4px solid rgba(114,221,212,0.4);
-          outline-offset: 3px;
-        }
-
-        .geomap-bearing-arrow {
-          position: absolute;
-          top: -8px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: 0; height: 0;
-          border-left: 4px solid transparent;
-          border-right: 4px solid transparent;
-          border-bottom: 8px solid rgba(114,221,212,0.9);
-        }
-
-        .geomap-popup .leaflet-popup-content-wrapper {
-          background: rgba(8,28,38,0.97);
-          border: 1px solid rgba(255,255,255,0.12);
-          border-radius: 10px;
-          color: #fff;
-          font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-          font-size: 12px;
-          padding: 0;
-          box-shadow: 0 8px 32px rgba(0,0,0,0.7);
-        }
-        .geomap-popup .leaflet-popup-tip { background: rgba(8,28,38,0.97); }
-        .geomap-popup .leaflet-popup-content { margin: 0; }
-      `
-      document.head.appendChild(style)
-    }
+    el.className = 'viewer-geomap-drawer is-hidden'
 
     // Header bar
     const header = document.createElement('div')
-    header.style.cssText = `
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 14px; border-bottom: 1px solid rgba(255,255,255,0.07);
-      background: rgba(0,0,0,0.4); flex-shrink: 0;
-    `
+    header.className = 'viewer-geomap-header'
     header.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span style="font-size:14px;">🗺</span>
-        <span style="font-size:12px;font-weight:700;color:#fff;letter-spacing:0.03em;">Projects</span>
-        <span id="geomap-count" style="font-size:10px;color:rgba(255,255,255,0.35);"></span>
+      <div class="viewer-geomap-title-group">
+        <span class="viewer-geomap-icon">🗺</span>
+        <span class="viewer-geomap-title">Projects</span>
+        <span id="geomap-count" class="viewer-geomap-count"></span>
       </div>
-      <button id="geomap-close" style="background:transparent;border:none;color:rgba(255,255,255,0.4);font-size:16px;cursor:pointer;padding:2px 8px;border-radius:4px;">✕</button>
+      <button id="geomap-close" class="viewer-geomap-close">✕</button>
     `
 
     // Map container
     this._mapEl = document.createElement('div')
-    this._mapEl.style.cssText = 'flex:1;min-height:0;'
+    this._mapEl.className = 'viewer-geomap-map'
 
     this._emptyEl = document.createElement('div')
     this._emptyEl.id = 'geomap-empty'
-    this._emptyEl.style.cssText = `
-      position:absolute;left:0;right:0;top:41px;bottom:0;
-      display:flex;align-items:center;justify-content:center;flex-direction:column;
-      gap:8px;text-align:center;color:rgba(239,240,240,0.62);
-      background:linear-gradient(180deg, rgba(8,28,38,0.62), rgba(4,22,32,0.72));
-      pointer-events:none;z-index:401;font-size:12px;padding:18px;
-    `
+    this._emptyEl.className = 'viewer-geomap-empty'
     this._emptyEl.innerHTML = `
-      <div style="width:42px;height:42px;border-radius:50%;border:1px solid rgba(114,221,212,0.36);display:flex;align-items:center;justify-content:center;color:#72ddd4;">Map</div>
+      <div class="viewer-geomap-empty-badge">Map</div>
       <div data-empty-message>No located projects yet</div>
-      <div style="font-size:10px;color:rgba(239,240,240,0.36);max-width:240px;line-height:1.5;">Save a project location in the scanner to make it available here.</div>
+      <div class="viewer-geomap-empty-hint">Save a project location in the scanner to make it available here.</div>
     `
 
     el.appendChild(header)
@@ -359,12 +284,17 @@ function pinColor(projectId: string): string {
   return _projectColorCache.get(projectId)!
 }
 
+/** The pin palette is fixed, so a pin's colour is a class (viewer-geomap-swatch-N), not an inline style. */
+function swatchClass(color: string): string {
+  return `viewer-geomap-swatch-${Math.max(0, PIN_COLORS.indexOf(color))}`
+}
+
 function buildPinHtml(loc: ProjectLocationEntry, active: boolean): string {
   const color = pinColor(loc.projectId)
   const label = loc.name.slice(0, 2).toUpperCase()
   return `
-    <div class="geomap-pin ${active ? 'geomap-pin-active' : ''}" style="background:${color};">
-      <span style="transform:rotate(45deg);display:block;">${label}</span>
+    <div class="geomap-pin ${active ? 'geomap-pin-active' : ''} ${swatchClass(color)}">
+      <span class="viewer-geomap-pin-label">${label}</span>
     </div>
   `
 }
@@ -379,19 +309,19 @@ function buildPopupHtml(loc: ProjectLocationEntry): string {
   const mapUrl = `https://maps.google.com/maps?q=${loc.lat!.toFixed(6)},${loc.lng!.toFixed(6)}`
 
   return `
-    <div style="padding:12px 14px;min-width:180px;">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-        <div style="width:10px;height:10px;border-radius:50%;background:${color};flex-shrink:0;"></div>
-        <div style="font-weight:700;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;">${escHtml(name)}</div>
+    <div class="viewer-geomap-popup-body">
+      <div class="viewer-geomap-popup-head">
+        <div class="viewer-geomap-popup-dot ${swatchClass(color)}"></div>
+        <div class="viewer-geomap-popup-name">${escHtml(name)}</div>
       </div>
-      ${loc.address ? `<div style="font-size:11px;color:rgba(255,255,255,0.55);margin-bottom:6px;line-height:1.4;">${escHtml(loc.address)}</div>` : ''}
-      <div style="font-size:10px;color:rgba(255,255,255,0.35);line-height:1.7;font-family:monospace;">
+      ${loc.address ? `<div class="viewer-geomap-popup-address">${escHtml(loc.address)}</div>` : ''}
+      <div class="viewer-geomap-popup-coords">
         ${loc.lat!.toFixed(5)}°, ${loc.lng!.toFixed(5)}°<br>
         ${date ? `📅 ${date}<br>` : ''}
         ${loc.scanCount} scan${loc.scanCount === 1 ? '' : 's'}
       </div>
       <a href="${mapUrl}" target="_blank" rel="noopener noreferrer"
-         style="display:inline-block;margin-top:8px;font-size:10px;color:rgba(114,221,212,0.8);text-decoration:none;">
+         class="viewer-geomap-popup-link">
         View on maps ↗
       </a>
     </div>

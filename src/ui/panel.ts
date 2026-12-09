@@ -186,7 +186,7 @@ export class SidePanel {
     exportHint.dataset['tab'] = 'save'
     exportHint.hidden = true
     exportHint.textContent = '• Export unlocks after you scan an object'
-    exportHint.style.cssText = 'margin:0;font-size:12px;line-height:1.5;color:rgba(255,255,255,0.6);'
+    exportHint.className = 'ui-panel-hint'
     this.footer.appendChild(exportHint)
     // The resting label carries the box icon. The temporary outcome labels stay text only,
     // and the timers put the icon label back.
@@ -229,9 +229,9 @@ export class SidePanel {
     if (this.onProcess) {
       const processWrap = document.createElement('div')
       processWrap.dataset['tab'] = 'save'
-      processWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;'
+      processWrap.className = 'ui-panel-group'
       const label = document.createElement('div')
-      label.style.cssText = 'color:rgba(255,255,255,0.6);font-size:10px;text-transform:uppercase;letter-spacing:0.08em;padding:4px 0 2px;'
+      label.className = 'ui-panel-group-label'
       label.textContent = 'Server Processing'
       processWrap.appendChild(label)
       const actions: [string, IconName, string][] = [
@@ -287,7 +287,7 @@ export class SidePanel {
         note.dataset['clearError'] = ''
         note.dataset['tab'] = 'save'
         note.setAttribute('role', 'alert')
-        note.style.cssText = 'margin:0;font-size:12px;line-height:1.5;color:#ffb7b7;'
+        note.className = 'ui-panel-error'
         note.textContent = 'Could not erase this scan from this phone. Try again.'
         clearBtn.after(note)
       }
@@ -306,20 +306,20 @@ export class SidePanel {
     if (this.onInferMode) {
       const aiWrap = document.createElement('div')
       aiWrap.dataset['tab'] = 'settings'
-      aiWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;'
+      aiWrap.className = 'ui-panel-group'
 
       const aiLabel = document.createElement('div')
-      aiLabel.style.cssText = 'color:rgba(255,255,255,0.6);font-size:10px;text-transform:uppercase;letter-spacing:0.08em;padding:4px 0 2px;'
+      aiLabel.className = 'ui-panel-group-label'
       aiLabel.textContent = 'AI Engine'
       aiWrap.appendChild(aiLabel)
 
       const aiRow = document.createElement('div')
-      aiRow.style.cssText = 'display:flex;gap:4px;'
+      aiRow.className = 'ui-panel-ai-row'
 
       const mkToggle = (iconName: IconName, label: string, mode: InferMode): HTMLButtonElement => {
         const btn = document.createElement('button')
         btn.dataset['mode'] = mode
-        btn.className = 'ci-toolbar-pill'
+        btn.className = 'ci-toolbar-pill ui-panel-ai-btn'
         btn.innerHTML = iconLabel(iconName, label, { size: '14px' })
         btn.addEventListener('click', () => {
           this.onInferMode!(mode)
@@ -342,15 +342,13 @@ export class SidePanel {
       if (this.webGPUUnavailableReason) {
         this._aiWebGPUBtn.disabled = true
         this._aiWebGPUBtn.title = this.webGPUUnavailableReason
-        this._aiWebGPUBtn.style.opacity = '0.35'
-        this._aiWebGPUBtn.style.cursor = 'not-allowed'
       }
       aiRow.appendChild(this._aiWebGPUBtn)
       aiWrap.appendChild(aiRow)
 
       const aiNote = document.createElement('div')
       aiNote.id = 'ai-engine-note'
-      aiNote.style.cssText = 'font-size:10px;color:rgba(255,255,255,0.6);padding:2px 0;'
+      aiNote.className = 'ui-panel-ai-note'
       aiNote.textContent = this._aiNoteText(this._currentInferMode)
       aiWrap.appendChild(aiNote)
 
@@ -364,11 +362,11 @@ export class SidePanel {
       // src/inference/router.ts, not here.
       if (this.onProvisionModel) {
         const modelRow = document.createElement('div')
-        modelRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px;'
+        modelRow.className = 'ui-panel-model-row'
 
         const modelStatusText = document.createElement('div')
         modelStatusText.id = 'model-provision-status'
-        modelStatusText.style.cssText = 'font-size:10px;color:rgba(255,255,255,0.6);min-width:0;'
+        modelStatusText.className = 'ui-panel-model-status'
         modelStatusText.textContent = 'On-device model: checking…'
         this._modelStatusText = modelStatusText
 
@@ -437,15 +435,11 @@ export class SidePanel {
 
   private _setAIMode(mode: InferMode): void {
     this._currentInferMode = mode
-    const on  = 'background:rgba(255,255,255,0.92);color:#000;'
-    const off = 'background:rgba(255,255,255,0.07);color:rgba(255,255,255,0.55);'
     if (this._aiServerBtn) {
-      this._aiServerBtn.style.cssText += mode === 'server' ? on : off
-      this._aiServerBtn.setAttribute('data-active', String(mode === 'server'))
+            this._aiServerBtn.setAttribute('data-active', String(mode === 'server'))
     }
     if (this._aiWebGPUBtn) {
-      this._aiWebGPUBtn.style.cssText += mode === 'webgpu' ? on : off
-      this._aiWebGPUBtn.setAttribute('data-active', String(mode === 'webgpu'))
+            this._aiWebGPUBtn.setAttribute('data-active', String(mode === 'webgpu'))
     }
     const note = document.getElementById('ai-engine-note')
     if (note) note.textContent = this._aiNoteText(mode)
@@ -568,12 +562,12 @@ export class SidePanel {
       // Where someone who remembers objects looks for them: say where an earlier run's went.
       const earlier = this.store.previousRunCount()
       this.content.innerHTML = `
-        <div style="padding:24px 16px;text-align:center;">
-          <div style="margin-bottom:10px;opacity:0.3;">${icon('pin', { size: '32px' })}</div>
-          <p style="color:rgba(255,255,255,0.6);font-size:13px;line-height:1.5;">
+        <div class="ui-panel-empty">
+          <div class="ui-panel-empty-icon">${icon('pin', { size: '32px' })}</div>
+          <p class="ui-panel-empty-text">
             No objects yet.<br>Walk slowly, or tap the shutter.
           </p>${earlier > 0 ? `
-          <p data-previous-run-note style="color:rgba(255,255,255,0.6);font-size:12px;line-height:1.5;">
+          <p data-previous-run-note class="ui-panel-empty-note">
             ${previousRunPanelNote(earlier)}
           </p>` : ''}
         </div>`
@@ -617,20 +611,7 @@ export class SidePanel {
 
     const card = document.createElement('div')
     card.dataset['key'] = key
-    card.style.cssText = `
-      display:grid;grid-template-columns:auto 1fr auto;cursor:pointer;
-      gap:10px;padding:12px 14px;
-      border-bottom:1px solid rgba(255,255,255,0.06);
-      align-items:start;
-      transition:background 0.15s;
-      ${isSelected ? 'background:rgba(114,221,212,0.08);border-left:2px solid #72ddd4;padding-left:12px;' : ''}
-    `
-    card.addEventListener('pointerenter', () => {
-      if (!isSelected) card.style.background = 'rgba(255,255,255,0.04)'
-    })
-    card.addEventListener('pointerleave', () => {
-      if (!isSelected) card.style.background = ''
-    })
+    card.className = `ui-panel-card${isSelected ? ' is-selected' : ''}`
 
     // A tap anywhere on the card that is not a control shows the object on the camera view.
     card.addEventListener('click', (event) => {
@@ -644,34 +625,37 @@ export class SidePanel {
     imgWrap.type = 'button'
     imgWrap.setAttribute('aria-label', `${isSelected ? 'Deselect' : 'Select'} ${det.label}`)
     imgWrap.setAttribute('aria-pressed', String(isSelected))
-    imgWrap.style.cssText = 'width:52px;height:52px;border-radius:10px;overflow:hidden;flex-shrink:0;cursor:pointer;padding:0;border:0;background:transparent;'
+    imgWrap.className = 'ui-panel-thumb'
     if (det.thumbnailDataUrl) {
       const img = document.createElement('img')
       img.src = det.thumbnailDataUrl
-      img.style.cssText = 'width:100%;height:100%;object-fit:cover;'
+      img.className = 'ui-panel-thumb-img'
       imgWrap.appendChild(img)
     } else {
-      imgWrap.style.cssText += `background:${color}22;display:flex;align-items:center;justify-content:center;`
-      imgWrap.innerHTML = `<span style="width:12px;height:12px;border-radius:50%;background:${color};box-shadow:0 0 8px ${color};"></span>`
+      imgWrap.classList.add('ui-panel-thumb--swatch')
+      imgWrap.style.setProperty('--ui-color', color)
+      imgWrap.innerHTML = '<span class="ui-panel-swatch"></span>'
     }
     imgWrap.addEventListener('click', () => this.store.toggleSelect(key))
 
     // Label + description + edit controls
     const info = document.createElement('div')
-    info.style.cssText = 'min-width:0;'
+    info.className = 'ui-panel-info'
 
     const row1 = document.createElement('div')
-    row1.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:2px;flex-wrap:wrap;'
+    row1.className = 'ui-panel-row1'
 
     const dot = document.createElement('span')
-    dot.style.cssText = `width:7px;height:7px;border-radius:50%;background:${color};flex-shrink:0;`
+    dot.className = 'ui-panel-dot'
+    dot.style.setProperty('--ui-color', color)
 
     const labelEl = document.createElement('span')
-    labelEl.style.cssText = 'color:#fff;font-size:14px;font-weight:700;'
+    labelEl.className = 'ui-panel-label'
     labelEl.textContent = det.label
 
     const confEl = document.createElement('span')
-    confEl.style.cssText = `color:${categoryTextColor(det.label)};font-size:11px;`
+    confEl.className = 'ui-panel-conf'
+    confEl.style.setProperty('--ui-color', categoryTextColor(det.label))
     // A tag placed by hand or an object from the room setup has no model confidence to show: it says where it came from.
     confEl.textContent = detectionSourceNote(det) ?? `${conf}%`
 
@@ -686,14 +670,13 @@ export class SidePanel {
     row1.append(dot, labelEl, confEl)
 
     const desc = document.createElement('p')
-    desc.style.cssText = 'color:rgba(255,255,255,0.5);font-size:12px;line-height:1.4;margin:0 0 5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;'
+    desc.className = 'ui-panel-desc'
     desc.textContent = det.description
 
     // Its name, size, mass, colours and materials, as far as they are known (./detection-facts.ts).
     const factsText = detectionFactsLine(det)
     const factsEl = document.createElement('p')
-    factsEl.className = 'detection-facts'
-    factsEl.style.cssText = 'color:rgba(255,255,255,0.68);font-size:11px;line-height:1.4;margin:0 0 5px;'
+    factsEl.className = 'detection-facts ui-panel-facts'
     factsEl.textContent = factsText
 
     // Inline edit form: the one the history drawer uses too (./detection-edit-form.ts).
@@ -705,18 +688,18 @@ export class SidePanel {
         : { label: det.label, description: det.description },
       stored: { label: det.label, description: det.description, facts: det.facts },
       onSave: async (text) => {
-        editForm.style.display = 'none'
+        editForm.classList.remove('is-open')
         this._editing = null
         await this.store.updateDetection(key, text)
       },
       onCancel: () => {
-        editForm.style.display = 'none'
+        editForm.classList.remove('is-open')
         this._editing = null
       },
       // A read-only page deletes nothing (MAIN10-5), so it offers no Delete.
       onDelete: this.readOnly ? undefined : async () => {
         if (!confirm(DELETE_TAG_CONFIRM)) return
-        editForm.style.display = 'none'
+        editForm.classList.remove('is-open')
         this._editing = null
         await this.store.removeDetection(key)
       },
@@ -730,7 +713,8 @@ export class SidePanel {
     })
     const editForm = form.element
     const { labelInput, descInput } = form
-    editForm.style.cssText = `display:${draft ? 'block' : 'none'};margin-top:8px;`
+    editForm.classList.add('ui-panel-edit-form')
+    editForm.classList.toggle('is-open', draft !== null)
     labelInput.dataset['focusId'] = `${key}:label`
     descInput.dataset['focusId'] = `${key}:desc`
     form.saveBtn.dataset['focusId'] = `${key}:save`
@@ -745,8 +729,8 @@ export class SidePanel {
 
     editBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      const show = editForm.style.display === 'none'
-      editForm.style.display = show ? 'block' : 'none'
+      const show = !editForm.classList.contains('is-open')
+      editForm.classList.toggle('is-open', show)
       this._editing = show ? { startedAt: this.store.startedAt, key, ...form.values() } : null
       if (show) labelInput.focus()
     })

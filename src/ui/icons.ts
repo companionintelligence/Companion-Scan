@@ -138,5 +138,5 @@ export function icon(name: IconName, options: IconOptions = {}): string {
 
 /** `icon()` plus a label, laid out inline — the shape almost every button wants. */
 export function iconLabel(name: IconName, label: string, options: IconOptions = {}): string {
-  return `<span style="display:inline-flex;align-items:center;gap:7px;">${icon(name, options)}<span>${label}</span></span>`
+  return `<span class="ui-icon-label">${icon(name, options)}<span>${label}</span></span>`
 }

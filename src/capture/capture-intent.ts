@@ -262,12 +262,12 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
   },
   video: {
     room: {
-      title: 'Film a walkthrough',
+      title: 'Upload a Video Walkthrough',
       action: 'Film as you walk round the room, then hand it over.',
       result: 'The room in 3D — nothing catalogued, size is not measured.',
     },
     place: {
-      title: 'Film a walkthrough',
+      title: 'Upload a Video Walkthrough',
       action: 'Film as you walk from room to room, then hand it over.',
       result: 'The building in 3D — nothing catalogued, size is not measured.',
     },

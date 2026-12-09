@@ -141,20 +141,15 @@ export function mountAddTag(deps: AddTagDeps): AddTag | null {
     el.setAttribute('role', 'dialog')
     el.setAttribute('aria-label', 'Name this tag')
     // Placed from the top of what is visible, so the keyboard a typed name opens never covers it (src/ui/keyboard.ts).
-    el.style.cssText = [
-      'position:fixed', 'left:12px', 'right:12px', 'top:calc(var(--vv-top, 0px) + 64px)', 'z-index:60',
-      'max-height:calc(var(--vv-h, 100vh) - 80px)', 'overflow-y:auto', 'pointer-events:all',
-      'background:rgba(5,22,31,0.96)', 'border:1px solid rgba(114,221,212,0.35)', 'border-radius:14px', 'padding:12px',
-      'box-shadow:var(--ci-shadow)', 'color:var(--ci-text, #fff)',
-    ].join(';')
+    el.className = 'ui-tag-sheet'
     el.innerHTML = `
-      <div style="font-size:14px;font-weight:800;margin-bottom:8px;">What is it?</div>
-      <div class="tag-sheet-choices" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
-      <div style="display:flex;gap:6px;">
-        <input type="text" class="ci-field tag-sheet-input" placeholder="Or type a name" aria-label="Tag name" maxlength="${MAX_TAG_LABEL_CHARS}" style="flex:1;min-width:0;" />
+      <div class="ui-tag-sheet-title">What is it?</div>
+      <div class="tag-sheet-choices"></div>
+      <div class="ui-tag-sheet-row">
+        <input type="text" class="ci-field tag-sheet-input" placeholder="Or type a name" aria-label="Tag name" maxlength="${MAX_TAG_LABEL_CHARS}" />
         <button class="ci-inline-btn ci-inline-btn--primary tag-sheet-add">Add</button>
       </div>
-      <button class="ci-inline-btn ci-inline-btn--muted tag-sheet-cancel" style="width:100%;margin-top:8px;">Cancel</button>
+      <button class="ci-inline-btn ci-inline-btn--muted tag-sheet-cancel">Cancel</button>
     `
     const choices = el.querySelector<HTMLElement>('.tag-sheet-choices')!
     const input = el.querySelector<HTMLInputElement>('.tag-sheet-input')!

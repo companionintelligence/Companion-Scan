@@ -17,15 +17,15 @@ export function dragSheetToClose(handle: HTMLElement, sheet: HTMLElement, close:
   })
   handle.addEventListener('pointermove', (event) => {
     if (startY === null) return
-    sheet.style.transition = 'none'
-    sheet.style.transform = `translateY(${Math.max(0, event.clientY - startY)}px)`
+    sheet.classList.add('is-sheet-dragging')
+    sheet.style.setProperty('--ui-sheet-drag-y', `${Math.max(0, event.clientY - startY)}px`)
   })
   const release = (event: PointerEvent) => {
     if (startY === null) return
     const pulled = event.clientY - startY
     startY = null
-    sheet.style.transition = ''
-    sheet.style.transform = ''
+    sheet.classList.remove('is-sheet-dragging')
+    sheet.style.removeProperty('--ui-sheet-drag-y')
     if (event.type === 'pointerup' && pulled > CLOSE_AFTER_PX) close()
   }
   handle.addEventListener('pointerup', release)

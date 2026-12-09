@@ -225,7 +225,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     image.decoding = 'async'
     image.alt = `Photo ${frameNumber(frame.frameId) ?? ''}`
     void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
-    image.style.aspectRatio = `${frame.intrinsics.width} / ${frame.intrinsics.height}`
+    image.style.setProperty('--photo-ratio', `${frame.intrinsics.width} / ${frame.intrinsics.height}`)
     const caption = el('span', 'photo-card-caption', `#${frameNumber(frame.frameId) ?? '?'}`)
     const labels = el('span', 'photo-card-tags')
     const names = [...new Set(tags.map((tag) => tag.object.label))]
@@ -307,8 +307,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     for (const tag of tags) {
       const marker = el('button', 'pv-marker', tag.object.label)
       marker.type = 'button'
-      marker.style.left = `${(tag.pixel.u / frame.intrinsics.width) * 100}%`
-      marker.style.top = `${(tag.pixel.v / frame.intrinsics.height) * 100}%`
+      marker.style.setProperty('--pv-x', `${(tag.pixel.u / frame.intrinsics.width) * 100}%`)
+      marker.style.setProperty('--pv-y', `${(tag.pixel.v / frame.intrinsics.height) * 100}%`)
       marker.title = `${tag.object.label}, ${metres(tag.pixel.depthM)} from the camera`
       if (tag.object.id === open.objectId) marker.classList.add('active')
       marker.addEventListener('click', () => { open!.objectId = tag.object.id; renderViewer() })
@@ -316,8 +316,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     }
     if (open.pending) {
       const marker = el('span', 'pv-marker pv-pending', `New tag · ${metres(open.pending.distanceM)}`)
-      marker.style.left = `${(open.pending.u / frame.intrinsics.width) * 100}%`
-      marker.style.top = `${(open.pending.v / frame.intrinsics.height) * 100}%`
+      marker.style.setProperty('--pv-x', `${(open.pending.u / frame.intrinsics.width) * 100}%`)
+      marker.style.setProperty('--pv-y', `${(open.pending.v / frame.intrinsics.height) * 100}%`)
       marker.title = `The new tag lands here, ${metres(open.pending.distanceM)} from the camera`
       stage.append(marker)
     }
