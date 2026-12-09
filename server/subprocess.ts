@@ -253,6 +253,11 @@ function startChild(bin: string, opts: CommandOptions, fallbackOut: Stdio): Chil
 /**
  * Start `bin`, and resolve once it is running. Throws (rejects) when it cannot start.
  * stdout and stderr are inherited unless `opts` pipes them.
+ *
+ * It resolves before the child's exit or a byte of its output can be handled, so the caller can still read both: a
+ * child can end within a millisecond, and a pipe first read after it has closed is never seen to end (`output()` then
+ * waits forever, and `runWithDeadline` reports a timeout with no output). So the record of its group is written in the
+ * background, not awaited here, as `runCommand` starts reading its pipes before it waits for that record.
  */
 export async function spawnCommand(bin: string, opts: CommandOptions = {}): Promise<SpawnedCommand> {
   const child = startChild(bin, opts, 'inherit')
@@ -270,7 +275,7 @@ export async function spawnCommand(bin: string, opts: CommandOptions = {}): Prom
   })
   const spawned = new Spawned(child, opts.signal, wantsGroup(opts))
   if (opts.signal?.aborted) spawned.kill('SIGTERM')
-  await recordGroup(spawned, bin, opts.args ?? [])
+  void recordGroup(spawned, bin, opts.args ?? [])
   return spawned
 }
 

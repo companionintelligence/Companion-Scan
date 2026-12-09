@@ -24,7 +24,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -78,13 +78,22 @@ function isExempt(path: string): boolean {
   )
 }
 
+/**
+ * Whether `directory` is another checkout inside this one: a git worktree (Claude Code keeps them in .claude/worktrees/)
+ * or a clone, with a `.git` of its own. Its files are that checkout's, possibly of another branch, not this one's; the
+ * repository has no submodules.
+ */
+function isOtherCheckout(directory: string): boolean {
+  return existsSync(join(directory, '.git'))
+}
+
 /** Every text file under the repository root that the rules apply to. */
 function* textFiles(directory: string): Generator<string> {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const full = join(directory, entry.name)
     const path = relative(ROOT, full).split(sep).join('/')
     if (entry.isDirectory()) {
-      if (SKIPPED_DIRECTORIES.has(entry.name) || isExempt(`${path}/`)) continue
+      if (SKIPPED_DIRECTORIES.has(entry.name) || isExempt(`${path}/`) || isOtherCheckout(full)) continue
       yield* textFiles(full)
     } else if (entry.isFile()) {
       const dot = entry.name.lastIndexOf('.')
