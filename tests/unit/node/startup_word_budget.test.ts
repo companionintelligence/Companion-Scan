@@ -157,9 +157,10 @@ test('the scanner reads the screen a browser paints, not a different one', () =>
   const { chromeText } = readStaticCopy()
 
   // Everything static that IS on screen. Chrome rendered exactly this list on
-  // 2026-08-30 at 375x812, in this order.
+  // 2026-08-30 at 375x812, in this order. The two brand lines under the
+  // first were reworded on 2026-12-08.
   for (const shown of [
-    'Companion Intelligence', 'Spatial Memory', 'Private 4D Capture',
+    'Companion Intelligence', 'Companion Scan', 'Kept on your server',
     'What are you capturing?', 'Room', 'Building', 'Object', 'Person',
     'Place Scan Editor', 'Open and edit the places already scanned.',
   ]) {

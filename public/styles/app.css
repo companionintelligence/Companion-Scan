@@ -2027,7 +2027,8 @@ body.page-scan:has(#project-calibration) #scan-bar,
         align-items: center;
         text-align: center;
         gap: 7px;
-        max-width: 320px;
+        /* "Companion Scan" is 360px wide at the title's 46px top size. */
+        max-width: 380px;
       }
 
 /* The brand mark is the scanner reticle, the same SVG the app icon is drawn from. */

@@ -188,23 +188,27 @@ const CONTROLS: Record<CaptureMethod, CaptureControlId> = {
  * (measured — 0 of 29 candidate objects placed), and repeating that here keeps
  * the promise on the card identical to the one `upload-expectation.ts` makes
  * one tap later.
+ *
+ * 3D from a tripod, video or photos is said conditionally. A server with no
+ * reconstruction runner builds none, and a Companion Hub's container has only
+ * ffmpeg.
  */
 const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action: string, result: string }>> = {
   'live-native': {
     room: {
       title: 'Walk the room',
       action: 'Hold your phone up and walk slowly round the room.',
-      result: 'A 3D map at true size, with things placed as you go.',
+      result: 'A 3D map with things placed as you go.',
     },
     place: {
       title: 'Walk the building',
       action: 'Hold your phone up and walk from room to room.',
-      result: 'One 3D map of the whole building at true size, things placed.',
+      result: 'One 3D map of the whole building, things placed.',
     },
     object: {
       title: 'Walk around it',
       action: 'Circle it slowly, keeping all of it in frame.',
-      result: 'A 3D capture of the object at true size.',
+      result: 'A 3D capture of the object.',
     },
     person: {
       title: 'Record a person',
@@ -219,17 +223,17 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
     room: {
       title: 'Walk the room',
       action: 'Hold your phone up and walk slowly round the room.',
-      result: 'A 3D map at true size, with things placed as you go.',
+      result: 'A 3D map with things placed as you go.',
     },
     place: {
       title: 'Walk the building',
       action: 'Hold your phone up and walk from room to room.',
-      result: 'One 3D map of the whole building at true size, things placed.',
+      result: 'One 3D map of the whole building, things placed.',
     },
     object: {
       title: 'Walk around it',
       action: 'Circle it slowly, keeping all of it in frame.',
-      result: 'A 3D capture of the object at true size.',
+      result: 'A 3D capture of the object.',
     },
     person: {
       title: 'Record a person',
@@ -240,19 +244,19 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
   tripod: {
     room: {
       title: 'Sweep from a tripod',
-      action: 'Sweep, move the tripod, sweep again — 3 to 5 spots.',
-      result: 'The room rebuilt from every side. Size is not measured.',
+      action: 'Sweep, move the tripod, sweep again: 3 to 5 spots.',
+      result: 'The room rebuilt, if your server can. Size is not measured.',
     },
     place: {
       title: 'Sweep from a tripod',
       action: 'Sweep, carry the tripod to the next room, sweep again.',
-      result: 'Each room rebuilt from every side. Size is not measured.',
+      result: 'Rooms rebuilt if your server can. Size is not measured.',
     },
     // Not on any object or person ladder; present so the table is total.
     object: {
       title: 'Sweep from a tripod',
       action: 'Sweep from a tripod set down at 3 to 5 spots around it.',
-      result: 'The object rebuilt from every side. Size is not measured.',
+      result: 'The object rebuilt, if your server can. Size is not measured.',
     },
     person: {
       title: 'Sweep from a tripod',
@@ -264,44 +268,44 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
     room: {
       title: 'Film a walkthrough',
       action: 'Film as you walk round the room, then hand it over.',
-      result: 'The room in 3D — nothing catalogued, size is not measured.',
+      result: '3D if your server can build it. Nothing catalogued, size is not measured.',
     },
     place: {
       title: 'Film a walkthrough',
       action: 'Film as you walk from room to room, then hand it over.',
-      result: 'The building in 3D — nothing catalogued, size is not measured.',
+      result: '3D if your server can build it. Nothing catalogued, size is not measured.',
     },
     object: {
       title: 'Film it',
       action: 'Film a slow lap around it, then hand it over.',
-      result: 'The object in 3D. Size is not measured.',
+      result: '3D if your server can build it. Size is not measured.',
     },
     person: {
       title: 'Film the person',
       action: 'Film a slow lap while they hold still, then hand it over.',
-      result: 'A still 3D capture; they will not move, and size is not measured.',
+      result: 'A still 3D capture, if your server can. Size is not measured.',
     },
   },
   photos: {
     room: {
       title: 'Hand over photos',
       action: 'Photos taken all round the room, from several standing spots.',
-      result: 'The room in 3D — nothing catalogued, size is not measured.',
+      result: '3D if your server can build it. Nothing catalogued, size is not measured.',
     },
     place: {
       title: 'Hand over photos',
       action: 'Photos taken all through the building, several from each room.',
-      result: 'The building in 3D — nothing catalogued, size is not measured.',
+      result: '3D if your server can build it. Nothing catalogued, size is not measured.',
     },
     object: {
       title: 'Photograph it',
       action: 'Take 20 or more photos right around it, then hand them over.',
-      result: 'The object in 3D. Size is not measured.',
+      result: '3D if your server can build it. Size is not measured.',
     },
     person: {
       title: 'Hand over photos',
       action: 'Photos taken right around them while they hold still.',
-      result: 'A still 3D capture; they will not move, and size is not measured.',
+      result: 'A still 3D capture, if your server can. Size is not measured.',
     },
   },
 }

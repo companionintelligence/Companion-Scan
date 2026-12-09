@@ -34,8 +34,8 @@ export function unreadLine(unread: number): string {
 
 export function framesLine(tally: ScanTally): string {
   return tally.frames > 0
-    ? `${count(tally.frames, 'camera frame')} sent to your server for 3D.`
-    : 'No camera frames sent. For a 3D splat, turn on Stream under More before you walk.'
+    ? `${count(tally.frames, 'camera frame')} sent to your server.`
+    : 'No camera frames sent. If your server can build 3D, turn on Stream under More before you walk.'
 }
 
 export function rememberSavedScan(saved: SavedScan): void {
