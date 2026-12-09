@@ -1926,7 +1926,8 @@
         align-items: center;
         text-align: center;
         gap: 7px;
-        max-width: 320px;
+        /* "Companion Scan" is 360px wide at the title's 46px top size. */
+        max-width: 380px;
       }
 
       #start-brand-mark {
@@ -3136,8 +3137,8 @@
       <div id="start-brand">
         <div id="start-brand-mark"></div>
         <div id="start-eyebrow">Companion Intelligence</div>
-        <div id="start-title">Spatial Memory</div>
-        <div id="start-subtitle">Private 4D Capture</div>
+        <div id="start-title">Companion Scan</div>
+        <div id="start-subtitle">Kept on your server</div>
       </div>
 
       <!-- The one question. Everything below is worked out from the answer and
@@ -3164,11 +3165,11 @@
              attaches the handler at the top of its boot (section 0) and clears
              both there, so the not-pressable state lasts ~50ms in practice —
              and stays put if the bundle never loads at all. -->
-        <button id="start-ar-btn" class="start-path" data-recommended="true" aria-label="Walk the room — hold your phone up and walk slowly round the room. A 3D map at true size, with things placed as you go." disabled aria-busy="true">
+        <button id="start-ar-btn" class="start-path" data-recommended="true" aria-label="Walk the room — hold your phone up and walk slowly round the room. A 3D map with things placed as you go." disabled aria-busy="true">
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4"/><path d="M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 19.2a10.2 10.2 0 0 0 0-14.4"/></svg></span>
           <span class="start-path-copy">
             <span class="start-path-title">Walk the room</span>
-            <span class="start-path-sub">Walk slowly with the phone up · 3D map at true size</span>
+            <span class="start-path-sub">Walk slowly with the phone up · 3D map of the room</span>
             <span class="start-path-status" aria-live="polite">Preparing…</span>
           </span>
         </button>
@@ -3193,7 +3194,7 @@
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="1.8"/><path d="M8 5v14M16 5v14M3 9.7h5M3 14.3h5M16 9.7h5M16 14.3h5"/></svg></span>
           <span class="start-path-copy">
             <span id="upload-video-btn" class="start-path-title">Film a walkthrough</span>
-            <span class="start-path-sub">Film as you walk · 3D room, size not measured</span>
+            <span class="start-path-sub">Film as you walk · size not measured</span>
           </span>
         </button>
         <input id="upload-video-input" type="file" accept="video/*,image/jpeg,image/png,image/webp" multiple style="display:none;" />
@@ -3218,7 +3219,7 @@
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="7.6" y="3.4" width="8.8" height="5" rx="1.3"/><path d="M12 8.4v2.9M12 11.3 6.6 20.6M12 11.3l5.4 9.3M12 11.3v9.3M8.9 17.4h6.2"/></svg></span>
           <span class="start-path-copy">
             <span class="start-path-title">Sweep from a tripod</span>
-            <span class="start-path-sub">Sweep 3 to 5 spots · room rebuilt from every side</span>
+            <span class="start-path-sub">Sweep 3 to 5 spots · size not measured</span>
           </span>
         </button>
 

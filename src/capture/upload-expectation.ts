@@ -60,7 +60,7 @@ export interface UploadExpectation {
 }
 
 /** Shared across all three verdicts: the outcome does not depend on the device. */
-const BUILDS = 'A video or photo set rebuilds this room in 3D — its shape, its surfaces, its layout.'
+const BUILDS = 'If your server can build 3D, a video or photo set rebuilds this room: its shape, surfaces and layout.'
 const LIMIT = 'It cannot tell where things are standing inside it, so nothing gets catalogued: no furniture, no objects.'
 
 /**
@@ -102,4 +102,4 @@ export function uploadExpectationLine(scan: ScanCapability): string {
  * empty object list, which is the one moment the expectation set minutes
  * earlier is most likely to have been forgotten.
  */
-export const UPLOAD_RESULT_NOTE = 'Building the room in 3D — objects are not placed from an upload.'
+export const UPLOAD_RESULT_NOTE = '3D follows if your server can. Objects are not placed from an upload.'
