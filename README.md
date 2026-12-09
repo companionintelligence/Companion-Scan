@@ -29,7 +29,9 @@ Each build is named **Scan** plus what sets it apart from the other builds on th
 device in your hand already says which platform you are on, so the name leaves that out and this
 table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
 Android ARCore app wear the scanner reticle alone, and every other app adds a badge to it
-(`scripts/icon-source/badges.mjs`).
+(`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
+`node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
+Companion-Scan-Meta.
 
 | Icon | Name | Runs on | How it captures | Build | Docs |
 |---|---|---|---|---|---|

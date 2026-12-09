@@ -1,6 +1,6 @@
 /**
- * The badge that tells Companion Scan's builds apart on a home screen: the reticle, a little smaller and
- * higher, over a coloured pill with a short word. scripts/generate-icons.mjs draws the icons from this.
+ * The badge that tells Companion Scan's builds apart on a home screen: the reticle, a little smaller, over a
+ * coloured pill with a short word. scripts/generate-icons.mjs draws the icons from this.
  *
  * The letters are paths of our own, not a font, so an icon is the same on every machine that draws it.
  * README.md, "Builds", names each build and shows its icon.
@@ -47,10 +47,19 @@ const GLYPHS = {
 const STROKE = 2
 const SPACE = 1.2
 
-// The design, as shares of the icon's side: the reticle's outer ring, and the pill under it. The pill stays
-// inside the middle of the icon, so a round launcher mask does not cut it.
-const RING = { diameter: 0.7, centreY: 0.43 }
-const PILL = { width: 0.44, height: 0.17, top: 0.645, outline: 0.012 }
+// The design, as shares of the icon's side: the reticle's outer ring, and the pill over the ring's foot. Together they
+// are centred top to bottom as they show: the ring's top is as far from the top edge as the pill's foot is from the
+// bottom. The pill's outline is drawn in the colour behind it, so the foot that shows is the fill's, half an outline
+// inside the pill's edge. The pill stays inside the middle of the icon, so a round launcher mask does not cut it.
+const RING_DIAMETER = 0.7
+const PILL_HEIGHT = 0.17
+const PILL_OUTLINE = 0.012
+// How far the pill comes up over the ring's foot.
+const PILL_OVER_RING = 0.135
+const DESIGN_HEIGHT = RING_DIAMETER - PILL_OVER_RING + PILL_HEIGHT - PILL_OUTLINE / 2
+const MARGIN = (1 - DESIGN_HEIGHT) / 2
+const RING = { diameter: RING_DIAMETER, centreY: MARGIN + RING_DIAMETER / 2 }
+const PILL = { width: 0.44, height: PILL_HEIGHT, top: MARGIN + RING_DIAMETER - PILL_OVER_RING, outline: PILL_OUTLINE }
 // The outer ring of scan-reticle.svg: 164 of its units wide, centred on (100, 100).
 const SOURCE_RING = { diameter: 164, centre: 100 }
 
