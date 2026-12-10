@@ -18,6 +18,7 @@ import { categoryColor, categoryTextColor } from './category-color.ts'
 import { buildDetectionEditForm, type DetectionFactsText } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 import { dragSheetToClose } from './sheet-drag.ts'
+import { canKeepModels } from './kept-models.ts'
 
 export type PanelTab = 'objects' | 'save' | 'settings'
 
@@ -188,6 +189,15 @@ export class SidePanel {
     exportHint.textContent = '• Export unlocks after you scan an object'
     exportHint.className = 'ui-panel-hint'
     this.footer.appendChild(exportHint)
+    // A phone app with no Scan server finds no objects, and keeps the model when the walk stops (src/ui/kept-models.ts).
+    if (canKeepModels()) {
+      exportHint.className = 'ui-panel-hint needs-server'
+      const keptHint = document.createElement('p')
+      keptHint.dataset['tab'] = 'save'
+      keptHint.textContent = '• Your 3D model is saved on this phone when you stop'
+      keptHint.className = 'ui-panel-hint no-server-only'
+      this.footer.appendChild(keptHint)
+    }
     // The resting label carries the box icon. The temporary outcome labels stay text only,
     // and the timers put the icon label back.
     const exportGlbLabel = iconLabel('box', 'Export GLB', { size: '15px' })

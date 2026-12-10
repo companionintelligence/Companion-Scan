@@ -235,6 +235,8 @@ export interface ExportResult {
    * callers must not say "saved locally".
    */
   savedLocally: boolean
+  /** The file's bytes, for a phone app with no Scan server to keep (src/ui/kept-models.ts). */
+  glb: ArrayBuffer
 }
 
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
@@ -587,7 +589,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
   }
-  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally }
+  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, glb: buffer }
 }
 
 /** The bytes of a JPEG data URL (`data:image/jpeg;base64,…`), or null for any other kind of picture or a broken one. */

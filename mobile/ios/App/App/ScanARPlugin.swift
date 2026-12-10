@@ -89,6 +89,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         CAPPluginMethod(name: "listSplats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareSplat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureRoom", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "writeKeptFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "listKeptFiles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareKeptFiles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deleteKeptFiles", returnType: CAPPluginReturnPromise),
     ]
 
     /// Event cadence, in seconds. Pose is what the overlay needs each frame; the rest is coarser.

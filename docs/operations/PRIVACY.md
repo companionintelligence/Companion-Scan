@@ -53,7 +53,10 @@ backups and never sent anywhere. Nothing in the app deletes it; removing the app
 (`tests/unit/node/mobile_shell_config.test.ts` holds the first half, and whether that should change is an open item in
 section 10). The Android plugin can keep the pose and
 heading of one origin anchor in `scan-origin-anchor.json` in the app's files directory (`mobile/README.md`), which is left out of
-backup too; nothing in the scanner asks it to yet. The scanner has no analytics, advertising or crash-reporting library: none is in `package.json`, the
+backup too; nothing in the scanner asks it to yet. With no Scan server saved, the iOS app also keeps each walk's 3D model
+(`Documents/scans/<name>.glb`, and the room RoomPlan took beside it as JSON), left out of iCloud and device backups. It
+sends neither anywhere: they leave the phone only when the person shares one, and are deleted from the start screen's list
+or with the app (`mobile/ios/App/App/ScanARPlugin+Models.swift`). The scanner has no analytics, advertising or crash-reporting library: none is in `package.json`, the
 Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`,
 `mobile/ios/SplatKit/Package.swift`).
 

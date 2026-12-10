@@ -27,7 +27,8 @@
         The reasons below are for the on-device splat solve (mobile/ios/SplatKit) and the MLX it links
         statically, which ships no manifest of its own:
         - system boot time (35F9.1): MLX's metal-cpp binds NSProcessInfo.systemUptime;
-        - file timestamps (C617.1): sizes and dates of the splats and the unfinished capture in the app's folders;
+        - file timestamps (C617.1): sizes and dates of the splats, the unfinished capture and the scan models the app
+          kept, in the app's folders;
         - disk space (E174.1): whether there is room to save a capture before training.
     -->
     <key>NSPrivacyTracking</key>

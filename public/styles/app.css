@@ -2163,6 +2163,8 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 /* A phone app with no Scan server (src/ui/no-server.ts): what needs one is hidden, and one line offers to add it. */
 .scan-no-server .page-scan .needs-server { display: none !important; }
+.page-scan .no-server-only { display: none; }
+.scan-no-server .page-scan .no-server-only:not([hidden]) { display: block; }
 
 .page-scan .start-no-server {
         display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;

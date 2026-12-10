@@ -293,6 +293,14 @@ export interface NativeOriginAnchor {
   heading: number | null
 }
 
+/** A file the app keeps on the phone (ScanARPlugin+Models.swift): a scan's model, or the room beside it. */
+export interface NativeKeptFile {
+  name: string
+  bytes: number
+  /** ISO 8601. */
+  createdAt: string
+}
+
 /** The ScanAR plugin's methods and events, as Capacitor exposes them to the web app. */
 export interface ScanARPlugin {
   capabilities(): Promise<NativeARCapabilities>
@@ -345,6 +353,16 @@ export interface ScanARPlugin {
    * capabilities().roomPlan is true (ScanARPlugin+RoomPlan.swift). A prototype (R-18 of the 2026-12-02 iOS review).
    */
   captureRoom?(): Promise<{ room?: unknown; cancelled?: boolean }>
+  /**
+   * Keeps a model on the phone, one base64 part at a time, `index` from 0; the file is there under `name` once the `last`
+   * part is in (src/ui/kept-models.ts). iOS only, as the three below are.
+   */
+  writeKeptFile?(options: { name: string; data: string; index: number; last: boolean }): Promise<void>
+  /** The files kept on this phone. */
+  listKeptFiles?(): Promise<{ files: NativeKeptFile[] }>
+  /** Opens the system share sheet with the named files that exist. */
+  shareKeptFiles?(options: { names: string[] }): Promise<void>
+  deleteKeptFiles?(options: { names: string[] }): Promise<void>
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>

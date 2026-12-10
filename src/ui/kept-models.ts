@@ -1,0 +1,121 @@
+/**
+ * The 3D models a phone app keeps itself when it has no Scan server to send them to: the scan's GLB, and the room
+ * RoomPlan took as JSON beside it, written and shared by the ScanAR plugin (ScanARPlugin+Models.swift, iOS only). The
+ * start screen lists them, each with Share and Delete.
+ */
+import { scanARPlugin, type NativeKeptFile } from '../ar/native-bridge.ts'
+import { formatBytes } from '../inference/model-provisioning.ts'
+import type { RoomPlanRoom } from '../world/types.ts'
+import { askSheet } from './ask-sheet.ts'
+import { openShellDialog } from './shell-dialog.ts'
+
+/** The most of a file that crosses the bridge in one call. */
+export const PART_BYTES = 768 * 1024
+
+/** Whether this app can keep a model on the phone: the iOS app. */
+export function canKeepModels(): boolean {
+  return typeof scanARPlugin()?.writeKeptFile === 'function'
+}
+
+/** The room's file name beside a model's. */
+export const roomFileName = (model: string): string => model.replace(/\.glb$/, '.roomplan.json')
+
+/** Writes the model, and the room beside it when there is one. Rejects when either could not be written. */
+export async function keepModel(glb: ArrayBuffer, name: string, room: RoomPlanRoom | null): Promise<void> {
+  await keepFile(name, new Uint8Array(glb))
+  if (room) await keepFile(roomFileName(name), new TextEncoder().encode(JSON.stringify(room)))
+}
+
+async function keepFile(name: string, bytes: Uint8Array): Promise<void> {
+  const plugin = scanARPlugin()
+  if (!plugin?.writeKeptFile) throw new Error('This app cannot keep files on this phone.')
+  for (let from = 0, index = 0; ; from += PART_BYTES, index += 1) {
+    const last = from + PART_BYTES >= bytes.length
+    await plugin.writeKeptFile({ name, data: base64(bytes.subarray(from, from + PART_BYTES)), index, last })
+    if (last) return
+  }
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+
+/** The kept models, newest first. */
+export async function listKeptModels(): Promise<NativeKeptFile[]> {
+  const plugin = scanARPlugin()
+  if (!plugin?.listKeptFiles) return []
+  const { files } = await plugin.listKeptFiles()
+  return files.filter((file) => file.name.endsWith('.glb')).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+/** Opens the share sheet with a model, and its room when it has one. */
+export async function shareKeptModel(name: string): Promise<void> {
+  await scanARPlugin()?.shareKeptFiles?.({ names: [name, roomFileName(name)] })
+}
+
+async function deleteKeptModel(name: string): Promise<void> {
+  await scanARPlugin()?.deleteKeptFiles?.({ names: [name, roomFileName(name)] })
+}
+
+const savedOn = (createdAt: string): string =>
+  new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+
+/** The start screen's way to the kept models: shown once there is one. */
+export function mountKeptModels(doc: Document = document): void {
+  const button = doc.getElementById('kept-models-btn')
+  if (!button || !canKeepModels()) return
+  const refresh = async (): Promise<void> => {
+    const models = await listKeptModels()
+    button.hidden = models.length === 0
+    button.textContent = `3D models on this phone (${models.length})`
+  }
+  const failed = (error: unknown): void => console.warn('[kept models]', error)
+  button.addEventListener('click', () => void openKeptModels(() => void refresh().catch(failed), doc).catch(failed))
+  void refresh().catch(failed)
+}
+
+/** The list, with Share and Delete on each model. `changed` runs after one is deleted. */
+async function openKeptModels(changed: () => void, doc: Document): Promise<void> {
+  const models = await listKeptModels()
+  const intro = doc.createElement('p')
+  intro.textContent = 'Saved by walks with no Scan server. Share one to keep a copy somewhere else.'
+  const rows = models.map((model) => {
+    const row = doc.createElement('div')
+    row.className = 'cs-notice kept-model'
+    const label = doc.createElement('p')
+    label.textContent = `${savedOn(model.createdAt)} · ${formatBytes(model.bytes)}`
+    const actions = doc.createElement('div')
+    actions.className = 'cs-actions'
+    const share = doc.createElement('button')
+    share.type = 'button'
+    share.className = 'cs-btn cs-btn-primary'
+    share.textContent = 'Share'
+    share.addEventListener('click', () => {
+      void shareKeptModel(model.name).catch((error: unknown) => console.warn('[kept models] could not share', error))
+    })
+    const remove = doc.createElement('button')
+    remove.type = 'button'
+    remove.className = 'cs-btn cs-btn-quiet'
+    remove.textContent = 'Delete'
+    remove.addEventListener('click', () => {
+      void askSheet({
+        title: 'Delete this model?',
+        lines: ['This phone holds the only copy the app made. This cannot be undone.'],
+        confirm: 'Delete',
+        cancel: 'Keep it',
+        danger: true,
+      }, doc).then(async (yes) => {
+        if (!yes) return
+        await deleteKeptModel(model.name)
+        row.remove()
+        changed()
+      }).catch((error: unknown) => console.warn('[kept models] could not delete', error))
+    })
+    actions.append(share, remove)
+    row.append(label, actions)
+    return row
+  })
+  openShellDialog('3D models on this phone', [intro, ...rows], doc)
+}
