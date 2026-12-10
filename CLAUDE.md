@@ -181,9 +181,8 @@ This repository keeps its formal and executable specifications in `.agent-config
 | `world-hand-over` | quint | conformance | advisory |
 | `gimbal-correction-sign` | lemmascript | conformance | advisory |
 | `ble-link-state` | other | checked | advisory |
-| `place-link-staleness` | quint | checked | advisory |
 
-Planned: `duml-codec-round-trip` (dafny, SC-3), `events-capture-wire` (effect-schema, SC-4), `tracking-epoch-upload` (quint, X-3).
+Planned: `duml-codec-round-trip` (dafny, SC-3), `events-capture-wire` (effect-schema, SC-4), `tracking-epoch-upload` (quint, X-3), `place-link-staleness` (quint).
 
 The registry format, the verification policy and the toolchain recipes are in CI-Agent-Sync's [integrations/verification/](https://github.com/companionintelligence/CI-Agent-Sync/tree/main/integrations/verification). Its skills are in [skills/](https://github.com/companionintelligence/CI-Agent-Sync/tree/main/skills): `npx skills add companionintelligence/CI-Agent-Sync`.
 <!-- agent-sync:specs:end -->

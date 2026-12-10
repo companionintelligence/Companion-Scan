@@ -6,6 +6,10 @@
  * (npm run spec:links), and the planted bugs are the module instances at the end of the file, each of which the gate
  * requires to fail. The rule ADR 0018 names: no answer passes through a stale link.
  *
+ * This checkout currently contains the model and design documents, but not the implementation paths named below.
+ * Passing the model gate is not code-conformance evidence; the registry keeps this entry planned until implementation
+ * and trace-replay artefacts land here.
+ *
  * The model's words are the code's, so that each replay maps one to one:
  *
  *  - newGeneration(p) is applySpatialFrameWrite (server/wp-a-projects.ts) storing a new generation of Place p's frame

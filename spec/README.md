@@ -7,10 +7,11 @@ The registry is [`.agent-configs/specs.toml`](../.agent-configs/specs.toml): eac
 | --- | --- | --- |
 | `npm run spec:gimbal` | `gimbal-interlock` | Quint 0.34.0, its Rust evaluator v0.8.0 in `QUINT_HOME` |
 | `npm run spec:world` | `world-hand-over` | the same |
-| `npm run spec:links` | `place-link-staleness` | the same |
+| `npm run spec:links` | `place-link-staleness` | the same; planned model only, no source conformance in this checkout |
+| `npm run spec:tracking-epoch` | `tracking-epoch-upload` | Quint 0.34.0, its Rust evaluator v0.8.0 and Apalache 0.62.4 in `QUINT_HOME`, Java 21; model only, not code conformance |
 | `npm run spec:sign` | `gimbal-correction-sign` | LemmaScript 0.6.14, Dafny 4.11.0 (`DAFNY`, or `dafny` on PATH) |
 
-`--deep` (Apalache, for every Quint gate) also needs Java 21 and Apalache 0.62.4 in `QUINT_HOME`.
+`--deep` (Apalache, for the gimbal, world and links gates) also needs Java 21 and Apalache 0.62.4 in `QUINT_HOME`.
 
 ## Every platform
 

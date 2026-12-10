@@ -126,5 +126,10 @@ tests/fixtures/lingbot-map/*.mov
 # LLVM coverage profiles, written by instrumented builds
 *.profraw
 
+# Quint and Apalache local caches and generated ITF output
+.quint/
+_apalache-out/
+*.itf.json
+
 # Device test screenshots show a real room and address bar: keep them out of the repository.
 public/real-camera-artifacts/

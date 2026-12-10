@@ -192,7 +192,14 @@ covers = [
   "android-xr/probe/src/main/java/com/companionintelligence/scan/androidxr/probe/TrackingGate.kt",
 ]
 target = "X-3"
-notes = "A model parameterised by device class (web, headset), with ITF vectors for node --test and JUnit. The epoch advances when tracking returns after a loss or an unexplained jump passes the class's threshold, never twice within 500 ms; an upload is retried only on status 0, 5xx, 408 or 429, at most UPLOAD_RETRIES times."
+gate = "advisory"
+artefacts = ["spec/quint/trackingEpoch.qnt", "spec/quint/check.mjs", "spec/quint/trackingEpoch.md"]
+check = ["npm", "run", "spec:tracking-epoch"]
+timeout_seconds = 180
+max_steps = 8
+seed = "1"
+properties = ["acceptedMatchesEpoch", "onlyStaleUploadsAreDropped"]
+notes = "Planned model of a server-side epoch gate. The gate checks only this abstract model; it is not connected to shipped capture, upload, or server code and produces no ITF replay fixtures."
 
 [[spec]]
 id = "ble-link-state"
@@ -218,20 +225,9 @@ id = "place-link-staleness"
 title = "Place links: a new frame generation stales every link that names the old one, links are used only once a person accepts them, and no answer passes through a superseded generation"
 kind = "protocol"
 tool = "quint"
-status = "checked"
+status = "planned"
 gate = "advisory"
 artefacts = ["spec/quint/placeLinks.qnt", "spec/quint/placeLinksTest.qnt", "spec/quint/check-links.mjs"]
-covers = [
-  "server/wp-a-projects.ts",
-  "src/world/place-links.ts",
-  "server/world/place_link_write.ts",
-  "server/world/place_link_routes.ts",
-  "server/register/place_link.ts",
-  "src/world/place-network.ts",
-  "src/world/vps-maps.ts",
-  "server/vps/localize_answer.ts",
-  "server/agent_mcp/linked_places.ts",
-]
 docs = ["docs/adr/0018-place-network-and-visual-localization.md", "docs/adr/0011-frame-generations.md"]
 requires = ["node", "quint"]
 check = ["npm", "run", "--silent", "spec:links"]
@@ -241,4 +237,4 @@ properties = [
   "aRetiredLinkNeverReturns", "acceptedOnlyByOwnersOfBoth", "aLinkWriteNeedsTheVersionItRead",
   "relinkAfterANewGenerationTest (progress: staleness is never a dead end)",
 ]
-notes = "One model, placeLinkModel: three Places, generation ids minted once (frameModel's rule, assumed), links stored on their from Place behind a compare-and-swap on placeLinksVersion, proposals as job artifacts, and the solve as reachability over accepted current links, with a cache keyed on every Place's versions and frame. Planted bugs: placeLinksWithoutGenerationCheck, placeLinksWithoutVersionCheck, placeLinksAppliedByTheJob, placeLinksStaleCache. Replays come with 0007 (links) and 0008 (the network). `node spec/quint/check-links.mjs --deep` adds Apalache (Java 21, port 8846)."
+notes = "Planned abstract model only. The implementation paths formerly listed here are absent from this checkout, so the gate is not code-conformance evidence. It checks the model and planted mutants; the replay suites for 0007 (links) and 0008 (the network) have not landed. `node spec/quint/check-links.mjs --deep` adds Apalache (Java 21, port 8846)."
