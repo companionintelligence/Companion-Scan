@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, XR_ENGINE_NOTICE, legalSections, openLegalNotices } from '../../../src/ui/legal-notices.ts'
+import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, XR_ENGINE_NOTICE, legalSections, openInAppSheet, openLegalNotices } from '../../../src/ui/legal-notices.ts'
 import { engineShipped } from '../../../src/ar/engine-state.ts'
 import { buildForcedRuntime } from '../../../src/ar/runtime-select.ts'
 import { ARCORE_NOTICE as NOTICES_FILE_ARCORE_NOTICE, IOS_NOTICES_NAME } from '../../../scripts/native/third-party-notices.mjs'
@@ -260,4 +260,35 @@ test('Legal notices includes clickable links to the Privacy policy and Companion
     assert.ok(links.some((link) => link.href === 'https://ci.computer/privacy/companion-scan' && /Privacy/i.test(link.text)), shell)
     assert.ok(links.some((link) => link.href === 'https://hub.ci.computer/user-settings' && /delete/i.test(link.text)), shell)
   }
+})
+
+// ── Account and privacy links stay in the app ──────────────────────────────────────────────
+
+/** Taps a link wired by openInAppSheet, as a page with `capacitor` would, and says what happened. */
+async function tap(capacitor: unknown): Promise<{ prevented: boolean, opened: string[] }> {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'Capacitor')
+  Object.defineProperty(globalThis, 'Capacitor', { value: capacitor, configurable: true, writable: true })
+  try {
+    const opened: string[] = []
+    const plugin = capacitor as { Plugins?: { Browser?: { open?: unknown } } } | undefined
+    if (plugin?.Plugins?.Browser) plugin.Plugins.Browser.open = async ({ url }: { url: string }) => { opened.push(url) }
+    let listener: (event: { preventDefault(): void }) => void = () => {}
+    const link = { href: 'https://hub.ci.computer/user-settings', addEventListener: (_type: string, fn: typeof listener) => { listener = fn } }
+    openInAppSheet(link as unknown as HTMLAnchorElement)
+    let prevented = false
+    listener({ preventDefault: () => { prevented = true } })
+    await new Promise((done) => setImmediate(done))
+    return { prevented, opened }
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'Capacitor', saved)
+    else delete (globalThis as unknown as Record<string, unknown>)['Capacitor']
+  }
+}
+
+test('in a phone app, account and privacy links open in the in-app browser sheet, and elsewhere as before', async () => {
+  const phone = await tap({ isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { Browser: {} } })
+  assert.deepEqual(phone, { prevented: true, opened: ['https://hub.ci.computer/user-settings'] })
+  // No Capacitor (a browser, the desktop app), or a shell without the Browser plugin: the link works as a link.
+  assert.deepEqual(await tap(undefined), { prevented: false, opened: [] })
+  assert.deepEqual(await tap({ isNativePlatform: () => true }), { prevented: false, opened: [] })
 })

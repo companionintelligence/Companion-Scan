@@ -177,7 +177,7 @@ function pendingSignIn(): PendingSignIn | null {
 }
 
 /** How this build opens a page in the system browser: the Browser sheet on a phone, the default browser on a desktop. */
-function systemBrowser(): ((url: string) => Promise<void>) | null {
+export function systemBrowser(): ((url: string) => Promise<void>) | null {
   if (isDesktopShell()) {
     const opener = desktopPlugins().opener
     return opener ? (url) => opener.openUrl(url) : null

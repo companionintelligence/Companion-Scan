@@ -28,6 +28,7 @@
 import { engineShipped } from '../ar/engine-state.ts'
 import { buildForcedRuntime } from '../ar/runtime-select.ts'
 import { isAndroidShell, isCapacitorShell } from '../shared/api-base.ts'
+import { systemBrowser } from '../shared/shell-sign-in.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The XR Engine's notice, word for word from the header Niantic ships at the top of public/xr.js. */
@@ -131,6 +132,23 @@ export function legalSections(engineBundled: boolean, arcoreBundled = false): Le
   return sections
 }
 
+/**
+ * In a phone app, opens `link` in the in-app browser sheet (SFSafariViewController on iOS) over the app instead of
+ * leaving it for the browser, so account deletion and the privacy policy are read without leaving Scan. Elsewhere the
+ * link does what it always did.
+ */
+export function openInAppSheet(link: HTMLAnchorElement): void {
+  link.addEventListener('click', (event) => {
+    const open = isCapacitorShell() ? systemBrowser() : null
+    if (!open) return
+    event.preventDefault()
+    void open(link.href).catch((error: unknown) => {
+      console.warn('[legal] the in-app browser did not open', error)
+      window.open(link.href, '_blank', 'noopener')
+    })
+  })
+}
+
 /** Reads a notices file from the app's own bundle, or null when this build has none. */
 async function readBundled(path: string): Promise<string | null> {
   try {
@@ -213,6 +231,7 @@ export function openLegalNotices(
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
       a.textContent = link.text
+      openInAppSheet(a)
       p.append(a)
       block.append(p)
     }
@@ -234,6 +253,7 @@ export function openLegalNotices(
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
     link.textContent = label
+    openInAppSheet(link)
     privacy.append(link)
   }
   body.push(privacy)

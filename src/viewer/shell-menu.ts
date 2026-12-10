@@ -11,7 +11,7 @@
 import { apiBase, isDesktopShell, isNativeShell } from '../shared/api-base.ts'
 import { relabelScanEntryForDesktop } from './desktop-nav.ts'
 import { beginShellSignIn, initShellSignIn } from '../shared/shell-sign-in.ts'
-import { ACCOUNT_MANAGEMENT_URL, openLegalNotices, PRIVACY_POLICY_URL } from '../ui/legal-notices.ts'
+import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices, PRIVACY_POLICY_URL } from '../ui/legal-notices.ts'
 import { openServerDialog } from '../ui/server-setting.ts'
 import { ensureShellStyles } from '../ui/shell-dialog.ts'
 
@@ -71,6 +71,7 @@ function menuLink(doc: Document, id: string, title: string, detail: string, href
   item.addEventListener('click', () => {
     doc.getElementById('workspace-menu')?.removeAttribute('open')
   })
+  openInAppSheet(item)
   return item
 }
 
