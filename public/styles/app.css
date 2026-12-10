@@ -2175,6 +2175,11 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan .start-no-server[hidden] { display: none; }
 
+/* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
+.page-scan #kept-models-btn { min-height: 44px; font-size: 13px; }
+
+.kept-model { display: grid; gap: 10px; }
+
 /* min-height stays comfortably over the 56px tap target mock-ftue
          asserts; the padding is what came down (was 16/18 with an 84px floor,
          measuring 92px per card — 303px of stack for three of them). */
