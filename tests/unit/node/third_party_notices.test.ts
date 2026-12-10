@@ -212,7 +212,7 @@ type Generated = {
   components: Array<{ group: string; name: string; version?: string; licence: string; source?: string; texts: string[] }>
   texts: Record<string, string>
 }
-const generate = bundleNotices as unknown as (options: { shell: 'mobile' | 'desktop'; bundledModules: string[] }) => Generated
+const generate = bundleNotices as unknown as (options: { shell: 'mobile' | 'desktop'; platform?: 'android' | 'ios'; bundledModules: string[] }) => Generated
 
 test('the notices generated for the Android app give each library the text its entry names, ARCore its disclosure and its terms and not the Apache License', {
   skip: notInstalled.length ? `not installed: ${notInstalled.join(', ')} (run npm ci in the repo root and in mobile/)` : false,
@@ -264,6 +264,28 @@ test('the Android app built to run WebXR alone (XREAL Aura, PICO) lists no XR En
   const libraries = (notices: Generated) => notices.components.filter((c) => c.group === 'android').map((c) => `${c.name} ${c.version}`)
   assert.deepEqual(libraries(webxrOnly), libraries(android))
   assert.deepEqual(componentsWithoutText(webxrOnly), [])
+})
+
+const iosNotInstalled = [...GENERATION_NEEDS, 'mobile/node_modules/@capacitor/ios'].filter((path) => !existsSync(join(ROOT, path)))
+
+test("the iOS app's copy of the notices is headed iOS, lists Capacitor's iOS runtime, and names no Android library or ARCore term", {
+  skip: iosNotInstalled.length ? `not installed: ${iosNotInstalled.join(', ')} (run npm ci in the repo root and in mobile/)` : false,
+}, () => {
+  const ios = generate({ shell: 'mobile', platform: 'ios', bundledModules: [] })
+  assert.deepEqual(componentsWithoutText(ios), [])
+  assert.deepEqual(ios.components.filter((c) => c.group === 'android'), [])
+  assert.deepEqual(
+    ios.components.filter((c) => c.group === 'iosruntime').map((c) => c.name),
+    ['@capacitor/ios', '@capacitor/app', '@capacitor/browser', '@capacitor/core', 'Apache Cordova (CapacitorCordova, in @capacitor/ios)'],
+  )
+  const printed = renderNotices(ios, '0.0.0')
+  assert.match(printed, /^Companion Scan 0\.0\.0 - third-party notices\nFor: iOS app\n/)
+  assert.doesNotMatch(printed, /android|arcore|google play|gradle/i)
+  // The Android app's stay as they were.
+  const android = generate({ shell: 'mobile', bundledModules: [] })
+  assert.match(renderNotices(android, '0.0.0'), /\nFor: Android app\n/)
+  assert.ok(android.components.some((c) => c.name === 'com.google.ar:core'))
+  assert.ok(!android.components.some((c) => c.group === 'iosruntime'))
 })
 
 test('every supplied licence text is on file, says where it came from, and carries no e-mail address', () => {

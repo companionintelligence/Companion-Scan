@@ -29,6 +29,10 @@
  *     (mobile/android/app/gradle.lockfile). The release build uses the versions locked there,
  *     and fails when its libraries are not the ones the lockfile lists, so this list cannot fall
  *     behind the APK.
+ *   - iOS (mobile): the iOS app ships the same web bundle, and its copy of the notices lists Capacitor's iOS runtime
+ *     (@capacitor/ios with its Cordova code, app, browser, core, from mobile/package-lock.json) in place of the
+ *     Android runtime and libraries, so it names no Android code and none of ARCore's terms. build-web.mjs writes it
+ *     to mobile/build/ios/, and mobile/scripts/ios-notices.mjs puts it into the iOS app on cap copy and cap sync.
  *   - Components no package manager knows: the vendored XR Engine (mobile, except a build that forces
  *     WebXR, which leaves it out; the scanner the desktop app serves to phones, and so the desktop app:
  *     scripts/native/build-web.mjs, shipsEngine), the Draco decoder,
@@ -297,22 +301,46 @@ function addRustCrates(notices, targets) {
   return crates.size
 }
 
+/** An npm package of mobile/, at the version mobile/package-lock.json locks and with the licence files it ships. */
+function addMobilePackage(notices, lock, group, name) {
+  const entry = lock.packages[`node_modules/${name}`]
+  if (!entry) throw new Error(`${name} is not in mobile/package-lock.json`)
+  const dir = join(ROOT, 'mobile', 'node_modules', name)
+  const pkg = existsSync(join(dir, 'package.json')) ? readJson(join(dir, 'package.json')) : {}
+  notices.add({
+    group,
+    name,
+    version: entry.version,
+    licence: entry.license ?? pkg.license ?? 'not declared',
+    source: repositoryOf(pkg) ?? `https://www.npmjs.com/package/${name}/v/${entry.version}`,
+  }, licenceFiles(dir))
+}
+
+/**
+ * Capacitor's iOS runtime and its plugins, from mobile/package-lock.json: what the iOS app links
+ * (ios/App/CapApp-SPM/Package.swift takes the runtime from capacitor-swift-pm, which builds @capacitor/ios). Its
+ * Cordova framework is built from CapacitorCordova, which is Apache Cordova's code.
+ */
+function addIosRuntime(notices) {
+  const lock = readJson(join(ROOT, 'mobile', 'package-lock.json'))
+  for (const name of ['@capacitor/ios', '@capacitor/app', '@capacitor/browser', '@capacitor/core']) {
+    addMobilePackage(notices, lock, 'iosruntime', name)
+  }
+  notices.add({
+    group: 'iosruntime',
+    name: 'Apache Cordova (CapacitorCordova, in @capacitor/ios)',
+    version: lock.packages['node_modules/@capacitor/ios'].version,
+    licence: 'Apache-2.0',
+    source: 'https://github.com/apache/cordova-ios',
+    note: 'Copyright The Apache Software Foundation. This product includes software developed at The Apache Software Foundation (http://www.apache.org/).',
+  }, apacheText())
+}
+
 /** Capacitor's Android runtime, from mobile/package-lock.json, and every library in the APK, from the Gradle lockfile. */
 function addAndroid(notices) {
   const lock = readJson(join(ROOT, 'mobile', 'package-lock.json'))
-  const runtime = ['@capacitor/android', '@capacitor/app', '@capacitor/browser', '@capacitor/core']
-  for (const name of runtime) {
-    const entry = lock.packages[`node_modules/${name}`]
-    if (!entry) throw new Error(`${name} is not in mobile/package-lock.json`)
-    const dir = join(ROOT, 'mobile', 'node_modules', name)
-    const pkg = existsSync(join(dir, 'package.json')) ? readJson(join(dir, 'package.json')) : {}
-    notices.add({
-      group: 'android',
-      name,
-      version: entry.version,
-      licence: entry.license ?? pkg.license ?? 'not declared',
-      source: repositoryOf(pkg) ?? `https://www.npmjs.com/package/${name}/v/${entry.version}`,
-    }, licenceFiles(dir))
+  for (const name of ['@capacitor/android', '@capacitor/app', '@capacitor/browser', '@capacitor/core']) {
+    addMobilePackage(notices, lock, 'android', name)
   }
   // Every library in the release APK, direct or transitive, as the Gradle lockfile pins it.
   if (!existsSync(ANDROID_LOCKFILE)) {
@@ -518,20 +546,25 @@ export function desktopCarriesSolver(targets) {
   return targets.some((target) => target.endsWith('-apple-darwin'))
 }
 
-/** What each bundle's notices are headed with. */
+/** What each bundle's notices are headed with. The mobile bundle is headed `iOS app` for the iOS app. */
 const BUNDLE_TITLES = { desktop: 'Desktop app', mobile: 'Android app', served: 'Web scanner the desktop app serves to phones' }
+const IOS_APP_TITLE = 'iOS app'
 
 /**
  * Builds the notices for one bundle. `engineBundled` says whether it ships the XR Engine: the mobile bundle does,
  * unless it was built to run WebXR alone, and so do the scanner the desktop app serves to phones and the desktop
- * app that carries it (scripts/native/build-web.mjs, shipsEngine).
+ * app that carries it (scripts/native/build-web.mjs, shipsEngine). `platform` is the app the mobile bundle goes into:
+ * 'ios' lists the iOS runtime instead of the Android runtime and libraries.
  */
-export function bundleNotices({ shell, bundledModules, targets = [], title, engineBundled = true }) {
-  const notices = new Notices(title ?? `${BUNDLE_TITLES[shell] ?? shell}${targets.length ? ` (${targets.join(', ')})` : ''}`)
+export function bundleNotices({ shell, platform = 'android', bundledModules, targets = [], title, engineBundled = true }) {
+  const ios = shell === 'mobile' && platform === 'ios'
+  const name = ios ? IOS_APP_TITLE : BUNDLE_TITLES[shell] ?? shell
+  const notices = new Notices(title ?? `${name}${targets.length ? ` (${targets.join(', ')})` : ''}`)
   addVendored(notices, shell, targets, engineBundled)
   addBundledData(notices, bundledModules)
   addNpmPackages(notices, bundledModules)
-  if (shell === 'mobile') addAndroid(notices)
+  if (ios) addIosRuntime(notices)
+  else if (shell === 'mobile') addAndroid(notices)
   if (shell === 'desktop') addRustCrates(notices, targets)
   if (shell === 'desktop' && desktopCarriesSolver(targets)) addSplatKit(notices, 'macsolver')
   const json = notices.toJSON()
@@ -874,6 +907,7 @@ const GROUPS = [
   ['android', 'Android runtime and libraries (from mobile/package-lock.json and mobile/android/app/gradle.lockfile)'],
   ['rust', 'Rust crates linked into the desktop app (from desktop/src-tauri/Cargo.lock)'],
   ['quest', 'Libraries in the Quest app (from meta/app/gradle.lockfile)'],
+  ['iosruntime', 'iOS runtime (from mobile/package-lock.json and mobile/ios/App/CapApp-SPM/Package.swift)'],
   ['ios', 'Code in the iOS app only (from mobile/ios/SplatKit and its Package.resolved)'],
   ['macsolver', 'Code in the macOS app\'s splat solver (from mobile/ios/SplatKit and its Package.resolved)'],
 ]

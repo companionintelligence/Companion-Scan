@@ -7,6 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +15,8 @@ import {
   AR_RUNTIMES,
   DEV_PAGES,
   ENGINE_FILES,
+  HEADSET_PAGES,
+  IOS_APP_NOTICES,
   NATIVE_EXCLUDED,
   ON_DEVICE_RUNTIME,
   OUT_DIRS,
@@ -22,6 +25,7 @@ import {
   bundlesEngine,
   engineProblemsInBundle,
   forbiddenInBundle,
+  leavesOutHeadsetPages,
   missingReferences,
   modulesForNotices,
   onDeviceRuntimeIn,
@@ -310,6 +314,60 @@ test('no shell bundle carries the dev pages, which no page of the app links to (
     for (const shell of ['desktop', 'mobile'] as const) {
       assert.deepEqual(forbiddenInBundle(dir, shell), ['ar-hittest-sphere.html', 'smoke.html', '404.html'], shell)
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the phone apps leave out the headset pages and their chunks; the WebXR-only headset build and the other shells keep them', () => {
+  assert.deepEqual(HEADSET_PAGES, ['quest.html', 'xr-world.html'])
+  assert.deepEqual(
+    [['mobile', null], ['mobile', '8thwall'], ['mobile', 'webxr'], ['desktop', null], ['served', null]].map(([shell, runtime]) => leavesOutHeadsetPages(shell!, runtime)),
+    [true, true, false, false, false],
+  )
+  const dir = scratch({ 'index.html': '', 'quest.html': '', 'xr-world.html': '' })
+  try {
+    assert.deepEqual(forbiddenInBundle(dir, 'mobile'), ['quest.html', 'xr-world.html'])
+    assert.deepEqual(forbiddenInBundle(dir, 'mobile', 'webxr').filter((name) => HEADSET_PAGES.includes(name)), [])
+    assert.deepEqual(forbiddenInBundle(dir, 'desktop'), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  // Their script chunks are left out too: the Vite inputs go with the same switch, which the build sets.
+  const config = readFileSync(join(ROOT, 'vite.config.ts'), 'utf8')
+  assert.match(config, /\.\.\.\(process\.env\.NATIVE_NO_HEADSET_PAGES \? \{\} : \{\s*quest: [^\n]*'quest\.html'\),\s*xrWorld: [^\n]*'xr-world\.html'\),\s*\}\)/)
+  const build = readFileSync(join(ROOT, 'scripts/native/build-web.mjs'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(build, /leavesOutHeadsetPages\(shell, runtime\) \? \{ NATIVE_NO_HEADSET_PAGES: '1' \} : \{\}/)
+  // And no page the app keeps links to one.
+  for (const entry of ['index.html', 'scanner.html', 'viewer.html', 'webxr.html']) {
+    const html = readFileSync(join(ROOT, entry), 'utf8')
+    for (const page of HEADSET_PAGES) assert.ok(!html.includes(`href="/${page}`) && !html.includes(`href="${page}`), `${entry} links to ${page}`)
+  }
+})
+
+test("cap copy and cap sync put the iOS app's own third-party notices into its copy of the web build, and only into iOS's", () => {
+  assert.equal(IOS_APP_NOTICES, 'mobile/build/ios/THIRD-PARTY-NOTICES.txt')
+  const scripts = JSON.parse(readFileSync(join(ROOT, 'mobile/package.json'), 'utf8')).scripts
+  for (const hook of ['capacitor:copy:after', 'capacitor:sync:after']) assert.equal(scripts[hook], 'node scripts/ios-notices.mjs', hook)
+  const hook = readFileSync(join(ROOT, 'mobile/scripts/ios-notices.mjs'), 'utf8')
+  const dir = scratch({
+    'mobile/scripts/ios-notices.mjs': hook,
+    'mobile/ios/App/App/public/THIRD-PARTY-NOTICES.txt': 'Android app',
+  })
+  const web = join(dir, 'mobile/ios/App/App/public/THIRD-PARTY-NOTICES.txt')
+  const run = (platform: string) => spawnSync(process.execPath, [join(dir, 'mobile/scripts/ios-notices.mjs')], {
+    encoding: 'utf8',
+    env: { ...process.env, CAPACITOR_PLATFORM_NAME: platform },
+  })
+  try {
+    assert.equal(run('ios').status, 1, 'with no iOS notices built, the sync stops rather than keep the Android ones')
+    assert.equal(readFileSync(web, 'utf8'), 'Android app')
+    mkdirSync(join(dir, 'mobile/build/ios'), { recursive: true })
+    writeFileSync(join(dir, IOS_APP_NOTICES), 'iOS app')
+    assert.equal(run('android').status, 0)
+    assert.equal(readFileSync(web, 'utf8'), 'Android app', 'the Android copy is left as it is')
+    assert.equal(run('ios').status, 0)
+    assert.equal(readFileSync(web, 'utf8'), 'iOS app')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
