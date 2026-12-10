@@ -74,6 +74,8 @@
 	<string>Scan connects to your Companion Server on the local network when you enter a local server address.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Scan records where each walkthrough was taken and looks up its street address.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Scan records sound with walkthrough videos you film in the app.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Scan reads the phone's orientation to record which way the camera faced during the walkthrough.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

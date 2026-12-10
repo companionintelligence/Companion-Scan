@@ -219,6 +219,18 @@ test('the iOS app reads a saved world map off the main queue, and a start with o
   assert.doesNotMatch(begin, /tearDown\(\)|\.pause\(\)/, 'with no teardown of its own that would skip the save')
 })
 
+// A walk goes long stretches without a touch. The splat capture keeps the screen awake itself (SplatSolveModel.keepAwake).
+// Read, not run: no walk has been timed on a phone with this.
+test('an iOS ARKit walk keeps the screen awake, and the end of its session puts the idle timer back', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const run = swiftMethod(plugin, 'private func runSession(_ call: CAPPluginCall, _ request: StartRequest, map: WorldMapLoad?) {')
+  assert.match(run, /view\.session\.run\([\s\S]*self\.savedIdleTimerDisabled = UIApplication\.shared\.isIdleTimerDisabled\s+UIApplication\.shared\.isIdleTimerDisabled = true/)
+  const tearDown = swiftMethod(plugin, 'private func tearDown() {')
+  // Restored only past the guard that finds a running view: a stop with no walk leaves the timer alone, such as while a splat captures.
+  assert.match(tearDown, /guard let view = arView else \{ return \}[\s\S]*view\.session\.pause\(\)[\s\S]*arView = nil\s+UIApplication\.shared\.isIdleTimerDisabled = savedIdleTimerDisabled/)
+  assert.match(read('mobile/ios/SplatKit/Sources/SplatSolve/UI/SplatSolveModel.swift'), /screen = \.capturing\s+keepAwake\(true\)/, 'the splat capture does so too')
+})
+
 test('the Capacitor app id matches the Android applicationId and the iOS bundle id', () => {
   assert.equal(config.appId, 'com.companionintelligence.scan')
   assert.match(read('mobile/android/app/build.gradle'), /applicationId "com\.companionintelligence\.scan"/)
@@ -465,11 +477,20 @@ test('the Capacitor the app links has no cryptography but the SHA-256 hash of it
 test('Info.plist keeps the purpose strings device:preflight checks, the motion one included', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   const preflight = read('scripts/device-preflight.mjs')
-  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMotionUsageDescription']) {
+  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMicrophoneUsageDescription', 'NSMotionUsageDescription']) {
     assert.ok(preflight.includes(`'${key}'`), `device:preflight checks ${key}`)
     const purpose = info[key]
     assert.ok(typeof purpose === 'string' && purpose.trim().length > 0, `${key} is in Info.plist, with words`)
   }
+})
+
+// The upload card's file input takes video/* (index.html), and iOS offers "Take Photo or Video" there. A recorded video has
+// sound, so iOS needs this string, and ends an app that has none (not run on a device).
+test('the file input can record a video, so Info.plist says why the microphone is used', () => {
+  assert.match(read('index.html'), /<input id="upload-video-input" type="file" accept="video\/\*/)
+  const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
+  const purpose = info['NSMicrophoneUsageDescription']
+  assert.ok(typeof purpose === 'string' && /microphone|sound/i.test(purpose), 'NSMicrophoneUsageDescription is in Info.plist, saying why')
 })
 
 // Its message for a missing string said the app crashes on "that permission prompt", the motion string's included.

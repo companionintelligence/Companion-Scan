@@ -208,6 +208,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var savedWebViewOpaque = true
     private var savedWebViewBackground: UIColor?
     private var savedScrollBackground: UIColor?
+    /// The idle timer's setting before a scan kept the screen awake (runSession), put back when it ends (tearDown).
+    private var savedIdleTimerDisabled = false
     /// The geo view once UIKit has shown it (openGeoView), until it closes. Nil otherwise.
     private var geoView: GeoViewController?
     /// The geo view while UIKit is presenting it, before it is shown. It counts as open, so no scan starts under it.
@@ -493,6 +495,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         view.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
         self.arView = view
         self.sendsSessionEvents = true
+        // A walk goes long stretches without a touch, so the screen must not dim and lock. RoomPlan's screen runs on this
+        // session, so it is covered too.
+        self.savedIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
         print("[ScanAR] ARSession started (planeDetection=\(configuration.planeDetection.rawValue), frameSemantics=\(configuration.frameSemantics.rawValue))")
         self.cameraRect = rect
         self.depthRequested = request.depth
@@ -678,6 +684,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         view.session.pause()
         view.removeFromSuperview()
         arView = nil
+        UIApplication.shared.isIdleTimerDisabled = savedIdleTimerDisabled
         if let webView = bridge?.webView {
             webView.isOpaque = savedWebViewOpaque
             webView.backgroundColor = savedWebViewBackground
