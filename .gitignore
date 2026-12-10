@@ -128,3 +128,6 @@ tests/fixtures/lingbot-map/*.mov
 
 # Device test screenshots show a real room and address bar: keep them out of the repository.
 public/real-camera-artifacts/
+
+# Apalache TLA+ model-checker run logs
+_apalache-out/
