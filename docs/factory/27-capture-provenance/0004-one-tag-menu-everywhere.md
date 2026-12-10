@@ -78,13 +78,13 @@ here and stop.
 - Q: Where does the phone sheet put "the thing's current tag"? — A: nowhere: the Tag sheet names a new tag, which has
   none yet. The editor's photo tag editor draws it above the groups. The sheet shows the quick groups, the rest behind
   More, and the open group's labels; a typed name is filed under the open group, or under none with no group open.
-- Q: Does the category the phone sheet or the headset panel picks reach the store? — A: in part, until `src/main.ts`
-  passes it on. The sheet hands it to `place` as a fourth argument and the panel puts it on `AddManualTagDetail.category`,
-  and `manualTagDetection` stores what it is given as a person's `category` fact. `src/main.ts` still passes the label
-  alone (it was left alone here: wave 29's 0008 is changing it in another worktree), so `manualTagDetection` falls back
-  to the group the menu files the label under. A label picked from a group arrives filed under it; a typed name or
-  `other` picked inside a group arrives with no category. The follow-up is two lines in `src/main.ts`: `place`'s
-  `category` into `addManualTag`, and `detail.category` from `onAddManualTag`, both on to `manualTagDetection`.
+- Q: Does the category the phone sheet or the headset panel picks reach the store? — A: yes. The sheet hands it to
+  `place` as a fourth argument and the panel puts it on `AddManualTagDetail.category`; `src/main.ts`'s `addManualTag`
+  passes both on to `manualTagDetection`, which stores it as a person's `category` fact. So a typed name or `other`
+  picked inside a group is filed under that group, and one picked with no group open under none. A caller that names no
+  category gets its label's own group. #375 built the menu with `src/main.ts` passing the label alone (wave 29's 0008
+  was changing that file in another worktree); the follow-up that passes the category on is the second PR, and
+  `tests/mock-webxr-scene.spec.ts` places an `other` under Furniture to check it.
 - Q: What do the editor's other surfaces offer? — A: the details form's category suggests the menu's categories in its
   order (`CATEGORY_SUGGESTIONS`). The new-object form and the Things list's relabel offer the menu's labels in its order
   (`TAG_MENU_LABELS`; the relabel's suggestions name each label's group), then the Place's own labels. The Items tree
@@ -117,9 +117,9 @@ None: `TAG_MENU` is a constant. No stored field changes: a hand-placed tag's cat
 - [x] Every surface above offers `TAG_MENU`'s groups in the same order, and no surface has a list of its own. (The
   new-object form and the Things relabel offer its labels in its order; the Items tree has no tag choice.)
 - [ ] A category set on the phone, the headset or the editor reads back the same in the editor and the inventory.
-  The editor: yes (mock spec). The headset: a group's label, yes, stored as a person's `category` (mock spec reads it
-  from the scanner's database). The phone: a group's label, yes (unit test). A typed name or `other` filed under a group
-  waits on `src/main.ts` passing the category on (above). The inventory reads Memory's spelling as itself
+  The editor: yes (mock spec). The headset: yes, a group's label and an `other` picked inside it, stored as a person's
+  `category` (mock spec reads it from the scanner's database). The phone: the sheet hands `place` the group (unit test)
+  and `src/main.ts` passes it on; no phone run yet. The inventory reads Memory's spelling as itself
   (`thingCategoryFor`); no end-to-end upload was run.
 
 ## Tests
