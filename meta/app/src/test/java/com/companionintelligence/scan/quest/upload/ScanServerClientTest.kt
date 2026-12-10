@@ -50,12 +50,12 @@ class ScanServerClientTest {
     }
 
     @Test
-    fun finalizePostsAnEmptyJsonObject() {
+    fun finalizePostsRegisterScanAndQuestSource() {
         https.server.enqueue(json(200, """{"sessionId":"sess-abc","keyframeCount":2}"""))
         assertEquals(CallResult.Ok(Unit), https.scanClient().finalizeSession("sess-abc"))
         val request = https.server.takeRequest()
         assertEquals("/sessions/sess-abc/finalize", request.path)
-        assertEquals("{}", request.body.readUtf8())
+        assertEquals("""{"registerScan":true,"source":"quest-passthrough"}""", request.body.readUtf8())
     }
 
     @Test

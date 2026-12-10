@@ -235,10 +235,8 @@ class PassthroughCamera(private val context: Context, private val listener: List
         val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.YUV_420_888)
             ?: return null
-        if (sizes.isEmpty()) return null
-        sizes.firstOrNull { it.width == WANTED_WIDTH && it.height == WANTED_HEIGHT }?.let { return it }
-        val wantedArea = WANTED_WIDTH.toLong() * WANTED_HEIGHT
-        return sizes.minByOrNull { abs(it.width.toLong() * it.height - wantedArea) }
+        val chosen = selectPassthroughSize(sizes.map { it.width to it.height }) ?: return null
+        return sizes.first { it.width == chosen.first && it.height == chosen.second }
     }
 
     private fun readCalibration(id: String, c: CameraCharacteristics, size: Size): CameraCalibration {
@@ -295,7 +293,26 @@ class PassthroughCamera(private val context: Context, private val listener: List
         const val LEFT_POSITION = 0
         const val WANTED_WIDTH = 1280
         const val WANTED_HEIGHT = 960
+        /** Horizon OS v209+ offers 1728×1728 passthrough stills; pick the highest resolution up to this edge. */
+        const val PREFERRED_MAX_EDGE = 1728
         private const val MAX_IMAGES = 4
+
+        /**
+         * Selects the highest-resolution passthrough YUV size whose long edge does not exceed [maxEdge], falling back
+         * to the smallest size over [maxEdge] when every candidate exceeds it. Returns null if no positive size exists.
+         */
+        internal fun selectPassthroughSize(
+            sizes: Collection<Pair<Int, Int>>,
+            maxEdge: Int = PREFERRED_MAX_EDGE,
+        ): Pair<Int, Int>? {
+            val valid = sizes.filter { (w, h) -> w > 0 && h > 0 }
+            if (valid.isEmpty()) return null
+            val within = valid.filter { (w, h) -> maxOf(w, h) <= maxEdge }
+            if (within.isNotEmpty()) {
+                return within.maxWith(compareBy<Pair<Int, Int>> { (w, h) -> w.toLong() * h }.thenBy { it.first })
+            }
+            return valid.minWith(compareBy<Pair<Int, Int>> { (w, h) -> w.toLong() * h }.thenBy { it.first })
+        }
 
         /** realtime − monotonic, read now. */
         val ANDROID_CLOCK_OFFSETS = ClockOffsets { SystemClock.elapsedRealtimeNanos() - System.nanoTime() }

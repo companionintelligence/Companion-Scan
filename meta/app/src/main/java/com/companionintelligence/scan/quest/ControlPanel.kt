@@ -579,6 +579,17 @@ class ControlPanel(
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) },
         )
         splatNote = ui.text("", Type.SMALL, Theme.BODY).also { column.addView(it) }
+        column.addView(ui.section("Privacy & notices"))
+        column.addView(
+            ui.text(
+                "Privacy: https://ci.computer/privacy/companion-scan\n" +
+                    "Account & deletion: https://hub.ci.computer\n" +
+                    "Licences: Companion Scan (PolyForm Noncommercial 1.0.0) · Meta Spatial SDK · Project Nayuki QR (MIT)",
+                Type.SMALL,
+                Theme.BODY,
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) },
+        )
         return ui.subPage(column) { show(Page.MAIN) }
     }
 

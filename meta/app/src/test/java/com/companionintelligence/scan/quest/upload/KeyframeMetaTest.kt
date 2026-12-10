@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -76,5 +77,24 @@ class KeyframeMetaTest {
         assertThrows(IllegalArgumentException::class.java) {
             meta(pose = RigidPose(Vec3(Double.NaN, 0.0, 0.0), Quat.IDENTITY)).toJson()
         }
+    }
+
+    @Test
+    fun includesDistortionArrayWhenPresentAndFinite() {
+        val withDistortion = KeyframeMeta(
+            index = 0,
+            timestampMs = 100.0,
+            capturedAtUnixMs = 1_763_900_000_000L,
+            pose = RigidPose(Vec3(0.0, 1.5, 0.0), Quat.IDENTITY),
+            epoch = 0,
+            intrinsics = intrinsics,
+            sourceWidth = 1728,
+            sourceHeight = 1728,
+            distortion = floatArrayOf(0.01f, -0.02f, 0.0f, 0.0f, 0.001f),
+        )
+        val arr = parse(withDistortion.toJson())["intrinsics"]!!.jsonObject["distortion"]!!.jsonArray
+        assertEquals(5, arr.size)
+        assertEquals(0.01, arr[0].jsonPrimitive.double, 1e-6)
+        assertEquals(-0.02, arr[1].jsonPrimitive.double, 1e-6)
     }
 }

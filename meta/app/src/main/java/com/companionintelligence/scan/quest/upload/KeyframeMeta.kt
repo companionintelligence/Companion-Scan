@@ -2,8 +2,10 @@ package com.companionintelligence.scan.quest.upload
 
 import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.RigidPose
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
@@ -33,6 +35,8 @@ data class KeyframeMeta(
     val intrinsics: PinholeIntrinsics,
     val sourceWidth: Int,
     val sourceHeight: Int,
+    /** Camera2 LENS_DISTORTION coefficients when reported by the device. */
+    val distortion: FloatArray? = null,
 ) {
     fun toJson(): String {
         require(index in 0..MAX_INDEX) { "index must be 0…$MAX_INDEX (server/main.ts MAX_KEYFRAMES_PER_SESSION)" }
@@ -40,6 +44,7 @@ data class KeyframeMeta(
         require(pose.isFinite()) { "pose must be finite" }
         val numbers = listOf(timestampMs, intrinsics.fx, intrinsics.fy, intrinsics.cx, intrinsics.cy, intrinsics.fovYDeg)
         require(numbers.all { it.isFinite() }) { "timestamp and intrinsics must be finite" }
+        val validDistortion = distortion?.takeIf { it.isNotEmpty() && it.all(Float::isFinite) }
         return buildJsonObject {
             put("index", index)
             put("timestamp", timestampMs)
@@ -69,8 +74,40 @@ data class KeyframeMeta(
                 put("fy", intrinsics.fy)
                 put("cx", intrinsics.cx)
                 put("cy", intrinsics.cy)
+                if (validDistortion != null) {
+                    putJsonArray("distortion") {
+                        validDistortion.forEach { coeff -> add(coeff.toDouble()) }
+                    }
+                }
             }
         }.toString()
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is KeyframeMeta) return false
+        return index == other.index &&
+            timestampMs == other.timestampMs &&
+            capturedAtUnixMs == other.capturedAtUnixMs &&
+            pose == other.pose &&
+            epoch == other.epoch &&
+            intrinsics == other.intrinsics &&
+            sourceWidth == other.sourceWidth &&
+            sourceHeight == other.sourceHeight &&
+            (distortion contentEquals other.distortion)
+    }
+
+    override fun hashCode(): Int {
+        var result = index
+        result = 31 * result + timestampMs.hashCode()
+        result = 31 * result + capturedAtUnixMs.hashCode()
+        result = 31 * result + pose.hashCode()
+        result = 31 * result + epoch
+        result = 31 * result + intrinsics.hashCode()
+        result = 31 * result + sourceWidth
+        result = 31 * result + sourceHeight
+        result = 31 * result + (distortion?.contentHashCode() ?: 0)
+        return result
     }
 
     companion object {

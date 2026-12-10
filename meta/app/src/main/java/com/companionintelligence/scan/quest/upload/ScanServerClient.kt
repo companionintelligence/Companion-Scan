@@ -136,7 +136,7 @@ class ScanServerClient(
     fun finalizeSession(sessionId: String, watcher: CallWatcher? = null): CallResult<Unit> = call(
         Request.Builder()
             .url(ServerAddress.route(baseUrl, "sessions", sessionId, "finalize"))
-            .post(EMPTY_JSON.toRequestBody(JSON))
+            .post(FINALIZE_QUEST_JSON.toRequestBody(JSON))
             .tag(SentAs::class.java, sentAs)
             .build(),
         watcher,
@@ -205,6 +205,7 @@ class ScanServerClient(
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val JPEG = "image/jpeg".toMediaType()
         private const val EMPTY_JSON = "{}"
+        private const val FINALIZE_QUEST_JSON = """{"registerScan":true,"source":"quest-passthrough"}"""
 
         /** A call cancelled in flight (withdrawn), as the result says it. */
         const val CANCELLED = "cancelled"

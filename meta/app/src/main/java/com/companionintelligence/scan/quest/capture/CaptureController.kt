@@ -268,8 +268,8 @@ class CaptureController(
         val warnings = buildList {
             if (cal != null && !cal.hasLensPose) add("The camera reported no lens pose; the camera is assumed to sit at the head origin, looking forward")
             if (cal != null && cal.streamIntrinsics() == null) add("The camera reported no intrinsic calibration")
-            if (cal != null && (cal.streamWidth != PassthroughCamera.WANTED_WIDTH || cal.streamHeight != PassthroughCamera.WANTED_HEIGHT)) {
-                add("1280×960 was not offered; using ${cal.streamWidth}×${cal.streamHeight}")
+            if (cal != null && (cal.streamWidth < PassthroughCamera.WANTED_WIDTH || cal.streamHeight < PassthroughCamera.WANTED_HEIGHT)) {
+                add("Resolution below 1280×960; using ${cal.streamWidth}×${cal.streamHeight}")
             }
         }
         val visionText = when (val s = vision.status) {
@@ -340,6 +340,7 @@ class CaptureController(
                 intrinsics = intrinsics,
                 sourceWidth = cal.streamWidth,
                 sourceHeight = cal.streamHeight,
+                distortion = cal.distortion,
             ).toJson()
         }
         if (queued) keyframesTaken.incrementAndGet()
