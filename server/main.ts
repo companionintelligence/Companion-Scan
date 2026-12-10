@@ -146,6 +146,7 @@ import {
   releaseSessionDeletion,
   type SessionDeletionJobs,
   type SessionDeleteReply,
+  withSessionRecordLock,
 } from './session_deletion.ts'
 import {
   deleteAllScans,
@@ -1856,7 +1857,8 @@ app.delete('/sessions/:id', async (c) => {
     removeCopies: removeSessionDataElsewhere,
     jobs: sessionDeletionJobs(),
   })
-  const reply = c.req.query('withScans') !== '1' ? await deleteSession() : await deleteSessionWithScans(id, {
+  // Not beside a finalize of the same session, which may be registering its capture as a scan (session_deletion.ts).
+  const reply = await withSessionRecordLock(id, () => c.req.query('withScans') !== '1' ? deleteSession() : deleteSessionWithScans(id, {
     scansDir: SCANS_DIR,
     sessionsDir: SESSIONS_DIR,
     deleteSession,
@@ -1865,7 +1867,7 @@ app.delete('/sessions/:id', async (c) => {
       if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
       return scan
     },
-  })
+  }))
   return c.json(reply.body, reply.status)
 })
 
@@ -2127,15 +2129,10 @@ app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.j
 })
 
 app.post('/sessions/:id/finalize', async (c) => {
-  const dir = sessionDir(c.req.param('id'))
+  const id = c.req.param('id')
+  const dir = sessionDir(id)
   if (!dir) return c.json({ error: 'Invalid session id' }, 400)
-  let record: Record<string, unknown>
-  try {
-    record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
-  } catch {
-    return c.json({ error: 'Session not found' }, 404)
-  }
-
+  // Read before the lock below is taken, so that a body slow to arrive holds no withdrawal up.
   const body = await jsonBody(c) as {
     glbFilename?: string
     /** The scan the stream last exported before this session opened: this session holds the frames taken after it. */
@@ -2151,77 +2148,93 @@ app.post('/sessions/:id/finalize', async (c) => {
     qualitySummary?: ScanQualitySummary
   }
 
-  // Counted through the session's keyframe queue (wp-a-keyframes.ts), so a keyframe write still in
-  // progress is counted only once its line is complete. No keyframes uploaded counts 0.
-  const keyframeCount = await countKeyframeLines(dir)
-
-  let glbFilename = body.glbFilename ? safeScanName(body.glbFilename) : null
-  // Not `glbFilename`: that names the scan made from this session and resolves a scan through `byGlb`. This only lets deleting
-  // the scan take the trailing frames of its walk with it (server/session_deletion.ts).
-  const followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
-  const wantsSessionScan = body.registerScan === true && !glbFilename && !followsGlbFilename && keyframeCount > 0
-  const scanName = typeof body.scanName === 'string' && body.scanName.trim().length > 0 ? body.scanName.trim().slice(0, 120) : undefined
-  const projectId = typeof body.projectId === 'string' && body.projectId.trim().length > 0 ? body.projectId.trim() : null
-  const areaId = typeof body.areaId === 'string' && body.areaId.trim().length > 0 ? body.areaId.trim() : null
-  if (wantsSessionScan) {
-    const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
-    if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
-    if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
-      return c.json({ error: 'Selected Area was not found in this Place' }, 404)
-    }
-  }
-  const source: 'session-stream' | 'quest-passthrough' = body.source === 'quest-passthrough' ? 'quest-passthrough' : 'session-stream'
-  const sessionId = String(record['sessionId'])
-  let registeredWorld: WorldProject | null = null
-  let registeredScan: ScanManifest | null = null
-  if (wantsSessionScan) {
-    const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
-    if (projectId) await loadProjectWorld(projectId)
-    const updated = await updateWorld(targetSlug, (world) =>
-      registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId),
-    )
-    registeredWorld = updated.world
-    registeredScan = updated.value
-    glbFilename = registeredScan.filename
-  }
-
-  record = {
-    ...record,
-    keyframeCount,
-    finalizedAt: new Date().toISOString(),
-    glbFilename,
-    ...(followsGlbFilename ? { followsGlbFilename } : {}),
-    ...(registeredScan ? {
-      source: record['source'] ?? source,
-      registeredScanId: registeredScan.scanId,
-      ...(projectId ? { projectId } : {}),
-    } : {}),
-    pointCount: body.pointCount ?? null,
-    detectionCount: body.detectionCount ?? null,
-    poseCount: body.poseCount ?? null,
-    qualitySummary: body.qualitySummary ?? null,
-  }
-  await fs.writeFile(`${dir}/session.json`, JSON.stringify(record, null, 2))
-  console.log(`[session] finalized ${sessionId} — ${keyframeCount} keyframes` +
-    (glbFilename ? ` → ${glbFilename}` : ''))
-
-  if (glbFilename?.endsWith('.glb') && !registeredScan) {
+  // Not beside a deletion of the same session (session_deletion.ts): a withdrawal sent meanwhile waits for what is written
+  // and registered here, and after one that came first there is no record to read.
+  return await withSessionRecordLock(id, async () => {
+    let record: Record<string, unknown>
     try {
-      await fs.stat(`${SCANS_DIR}/${glbFilename}`)
-      // Skip when upload-scan's job already produced a manifest
-      try {
-        await fs.stat(`${SCANS_DIR}/${glbFilename.replace(/\.glb$/, '.manifest.json')}`)
-      } catch {
-        await enqueueOptimizeScanJob(glbFilename)
+      record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'Session not found' }, 404)
+    }
+
+    // Counted through the session's keyframe queue (wp-a-keyframes.ts), so a keyframe write still in
+    // progress is counted only once its line is complete. No keyframes uploaded counts 0.
+    const keyframeCount = await countKeyframeLines(dir)
+
+    let glbFilename = body.glbFilename ? safeScanName(body.glbFilename) : null
+    // Not `glbFilename`: that names the scan made from this session and resolves a scan through `byGlb`. This only lets deleting
+    // the scan take the trailing frames of its walk with it (server/session_deletion.ts).
+    const followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
+    const wantsSessionScan = body.registerScan === true && !glbFilename && !followsGlbFilename && keyframeCount > 0
+    const scanName = typeof body.scanName === 'string' && body.scanName.trim().length > 0 ? body.scanName.trim().slice(0, 120) : undefined
+    const projectId = typeof body.projectId === 'string' && body.projectId.trim().length > 0 ? body.projectId.trim() : null
+    const areaId = typeof body.areaId === 'string' && body.areaId.trim().length > 0 ? body.areaId.trim() : null
+    if (wantsSessionScan) {
+      const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+      if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
+      if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
+        return c.json({ error: 'Selected Area was not found in this Place' }, 404)
       }
-    } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
-  }
-  // `record` is `Record<string, unknown>` (read back from session.json), but
-  // `sessionId` is always the string minted by `POST /sessions` — narrowing
-  // cast per src/shared/events.ts's EventPayload doc comment, not a type change.
-  const broadcastScope = registeredWorld ? scopeOfWorld(registeredWorld) : undefined
-  broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
-  return c.json(record)
+    }
+    const source: 'session-stream' | 'quest-passthrough' = body.source === 'quest-passthrough' ? 'quest-passthrough' : 'session-stream'
+    const sessionId = String(record['sessionId'])
+    let registeredWorld: WorldProject | null = null
+    let registeredScan: ScanManifest | null = null
+    if (wantsSessionScan) {
+      const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
+      if (projectId) await loadProjectWorld(projectId)
+      let sidecar: Promise<void> | undefined
+      const updated = await updateWorld(targetSlug, (world) =>
+        registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, (write) => {
+          sidecar = write
+        }),
+      )
+      // Waited for, so that no sidecar is written after the withdrawal that waits for this has removed it.
+      await sidecar
+      registeredWorld = updated.world
+      registeredScan = updated.value
+      glbFilename = registeredScan.filename
+    }
+
+    record = {
+      ...record,
+      keyframeCount,
+      finalizedAt: new Date().toISOString(),
+      glbFilename,
+      ...(followsGlbFilename ? { followsGlbFilename } : {}),
+      ...(registeredScan ? {
+        source: record['source'] ?? source,
+        registeredScanId: registeredScan.scanId,
+        ...(projectId ? { projectId } : {}),
+      } : {}),
+      pointCount: body.pointCount ?? null,
+      detectionCount: body.detectionCount ?? null,
+      poseCount: body.poseCount ?? null,
+      qualitySummary: body.qualitySummary ?? null,
+    }
+    await fs.writeFile(`${dir}/session.json`, JSON.stringify(record, null, 2))
+    console.log(`[session] finalized ${sessionId} — ${keyframeCount} keyframes` +
+      (glbFilename ? ` → ${glbFilename}` : ''))
+
+    if (glbFilename?.endsWith('.glb') && !registeredScan) {
+      try {
+        await fs.stat(`${SCANS_DIR}/${glbFilename}`)
+        // Skip when upload-scan's job already produced a manifest
+        try {
+          await fs.stat(`${SCANS_DIR}/${glbFilename.replace(/\.glb$/, '.manifest.json')}`)
+        } catch {
+          await enqueueOptimizeScanJob(glbFilename)
+        }
+      } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
+    }
+    // `record` is `Record<string, unknown>` (read back from session.json), but
+    // `sessionId` is always the string minted by `POST /sessions` — narrowing
+    // cast per src/shared/events.ts's EventPayload doc comment, not a type change.
+    const broadcastScope = registeredWorld ? scopeOfWorld(registeredWorld) : undefined
+    broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
+    return c.json(record)
+  })
 })
 
 // ── Station-dome capture — "a gimbal on a tripod, swept from several spots" ──
@@ -3573,6 +3586,8 @@ function registerSessionScan(
   source: 'video-ingest' | 'photo-ingest' | 'person-capture' | 'station-dome' | 'session-stream' | 'quest-passthrough' = 'video-ingest',
   projectId: string | null = null,
   areaId: string | null = null,
+  /** Given the write of the sidecar, which the call does not wait for, for a caller that must. */
+  onSidecarWrite?: (write: Promise<void>) => void,
 ): ScanManifest {
   const filename = `${sessionId}.glb`
   const existing = world.scans.find(s => s.filename === filename || s.sessionId === sessionId)
@@ -3599,9 +3614,10 @@ function registerSessionScan(
   // scanMetaPath(filename) for this session (e.g. thing-correspondence) sees
   // the Place the user actually picked instead of defaulting to none. Best
   // effort: this metadata is supplementary, not required for the response.
-  void writeJsonAtomic(scanMetaPath(filename), meta).catch((err) => {
+  const write = writeJsonAtomic(scanMetaPath(filename), meta).catch((err) => {
     console.error(`[worlds] failed to persist ingest metadata for ${filename}:`, err)
   })
+  onSidecarWrite?.(write)
   const manifest = scanManifestFromStored(stored, world.originGeoPose, world.scans.length, world.shareSlug, worldPlacing.context(world, worldOrigin.placeFactsFromWorld(world)))
   // A session-backed scan has no geometry yet: `<sessionId>.glb` is synthetic and only
   // becomes a real file if a reconstruction job later writes one. Saying `ready` here

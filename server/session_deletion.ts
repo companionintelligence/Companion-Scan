@@ -29,7 +29,9 @@
  * A scan made from an upload (a video, photos, a tripod sweep, a person clip) has no GLB until a job
  * writes one. Its filename is the synthetic `<sessionId>.glb`, and the session is the scan's data.
  * A capture that `finalize` registered as a scan (a headset's) is the same shape, but its frames were
- * streamed here, so a withdrawal takes it, scan and all (`deleteSessionWithScans`).
+ * streamed here, so a withdrawal takes it, scan and all (`deleteSessionWithScans`). A withdrawal and a
+ * `finalize` of one session take turns (`withSessionRecordLock`), so a withdrawal sent while a capture
+ * is being registered takes the scan too.
  *
  * ## What is not taken
  *
@@ -64,6 +66,7 @@ import {
 } from './scan_job_guard.ts'
 import { SESSION_ID_RE, sessionDirPath } from './session_id.ts'
 import { PART_SUFFIX } from './world/scan_store.ts'
+import { withWorldLock } from './world/world_lock.ts'
 import { queueKeyframeWrite } from './wp-a-keyframes.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
@@ -459,6 +462,16 @@ function isRegisteredCapture(record: Record<string, unknown>): boolean {
   return (record['source'] === 'quest-passthrough' || record['source'] === 'session-stream') && !record['captureKind']
 }
 
+/**
+ * Runs `work` with the session's record to itself. main.ts takes it for `finalize`, which writes there what the capture
+ * became and may register it as a scan, and for `DELETE /sessions/:id`, which decides from it what to delete. Side by side,
+ * a withdrawal read a record that did not name the scan yet, took the frames and answered 200, and the scan was registered
+ * after it. A lock of its own: both take the session's keyframe queue (`queueKeyframeWrite`) inside it.
+ */
+export function withSessionRecordLock<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  return withWorldLock(`session-record:${sessionId}`, work)
+}
+
 /** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
 export interface SessionDeleteReply {
   status: 200 | 202 | 400 | 404 | 409 | 500
@@ -683,6 +696,8 @@ export interface SessionWithScansDeps {
  * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
  * A capture registered as a scan, which is a 409 without it, goes with that scan, and its frames wait while the scan does.
+ * With the session's record gone, `<sessionId>.glb` is deleted by name too, after the rest, and listed when anything of it was
+ * there.
  * The body lists each scan with what its deletion answered.
  */
 export async function deleteSessionWithScans(id: string, deps: SessionWithScansDeps): Promise<SessionDeleteReply> {
@@ -693,6 +708,13 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
     console.error(`[session delete] could not read which scans were made from a session (${errorKind(error)})`)
     return { status: 500, body: { error: 'Could not remove this session', sessionId: id, reason: errorKind(error) } }
   }
+  // A capture is registered as `<id>.glb`, and its record is what says so. Deleting that scan takes the record with the
+  // frames, first, so a try that then failed, or that a restart cut short, leaves a scan that only its name still finds, and
+  // the 404 for a session that is gone would tell a headset the scan is deleted. Looked for after the read above, so that a
+  // record a deletion still running took in between counts as gone, and before the deletions below take it themselves.
+  const dir = sessionDirPath(deps.sessionsDir, id)
+  const recordGone = dir !== null && await fs.lstat(`${dir}/session.json`).then(() => false, isNotFound)
+  const byName = recordGone && !found.filenames.includes(`${id}.glb`) ? `${id}.glb` : null
   // The scans one after another (each changes the worlds and the exports), and beside the session's own deletion.
   const scanReplies = (async (): Promise<ScanDeletionOutcome[]> => {
     const out: ScanDeletionOutcome[] = []
@@ -707,6 +729,12 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
   const [session, replies] = await Promise.all([ownDeletion, scanReplies])
   if (session.status === 400 || session.status === 409) return session
   const scans = found.filenames.map((filename, i) => ({ filename, status: replies[i]!.status }))
+  // Not beside the deletions above: its own cleans up after the same gone session, and two at once can fail on each other.
+  // A 404 says nothing of that name was there, so it is not a scan made from the session.
+  if (byName) {
+    const { status } = await deps.deleteScan(byName)
+    if (status !== 404) scans.push({ filename: byName, status })
+  }
   const statuses = [session.status, ...scans.map((scan) => scan.status)]
   if (statuses.includes(500)) {
     return session.status === 500

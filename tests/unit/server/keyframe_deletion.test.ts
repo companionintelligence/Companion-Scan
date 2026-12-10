@@ -796,6 +796,48 @@ test('a capture finalize registered as a scan goes with its scans on a withdrawa
   })
 })
 
+test('a registered capture whose deletion fails after its frames is finished when it is asked again, not answered as gone', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { source: 'quest-passthrough', glbFilename: `${S1}.glb` })
+    await fs.writeFile(`${scans}/${S1}.json`, JSON.stringify({ sessionId: S1, source: 'quest-passthrough' }))
+    // A directory where a derived file belongs stands in for any file the deletion cannot remove.
+    await fs.mkdir(`${scans}/${S1}.lingbot.glb`)
+    let listed = true
+    let worldsFail = false
+    const withdraw = () => deleteSessionWithScans(S1, {
+      scansDir: scans,
+      sessionsDir: sessions,
+      deleteSession: () => deleteStreamedSession(sessions, S1),
+      deleteScan: (filename) => deleteScan(filename, {
+        ...scanDeletion(scans, sessions),
+        removeFromWorlds: async () => {
+          if (worldsFail) throw new Error('the world could not be written')
+          const held = listed
+          listed = false
+          return held ? 1 : 0
+        },
+      }),
+    })
+    assertEquals((await withdraw()).status, 500)
+    assertFalse(await exists(`${sessions}/${S1}`), 'the frames went first, and the record with them')
+    const again = await withdraw()
+    assertEquals(again.status, 500)
+    assertEquals(again.body['scans'], [{ filename: `${S1}.glb`, status: 500 }])
+
+    // Then every file goes and the world cannot be written: only the world's row still names the scan.
+    await fs.rmdir(`${scans}/${S1}.lingbot.glb`)
+    worldsFail = true
+    assertEquals((await withdraw()).status, 500)
+    assertFalse(await exists(`${scans}/${S1}.json`))
+    worldsFail = false
+    const done = await withdraw()
+    assertEquals(done.status, 200)
+    assertEquals(done.body['scans'], [{ filename: `${S1}.glb`, status: 200 }])
+    assertFalse(listed)
+    assertEquals(await withdraw(), { status: 404, body: { error: 'Session not found' } })
+  })
+})
+
 test('a scan still being written may be one made from the session: one whose sidecar names it, or that has none yet, and not one cut off long ago', async () => {
   await withTree(async ({ scans, sessions }) => {
     await makeSession(sessions, S1)

@@ -1632,3 +1632,58 @@ test('DELETE /sessions/:id?withScans=1 takes a capture finalize registered as a 
     await server.stop()
   }
 })
+
+test('a withdrawal that failed after the frames were gone is finished when it is asked again, never answered as gone', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = await streamSession(server, null, 3)
+    const fin = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(fin.status, 200, fin.text)
+    const listed = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+      .scans.map((row) => row.filename)
+    const withdraw = () => server.request('DELETE', `/sessions/${sessionId}?withScans=1`)
+
+    // A directory where a derived file belongs stands in for any file the deletion cannot remove.
+    await fs.mkdir(`${server.dirs.scans}/${sessionId}.lingbot.glb`)
+    assertEquals((await withdraw()).status, 500)
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'the frames went first, and the record with them')
+    const again = await withdraw()
+    assertEquals(again.status, 500, `a headset reads a 404 as done: ${again.text}`)
+    assertEquals(await listed(), [`${sessionId}.glb`], 'the scan is still there')
+
+    await fs.rmdir(`${server.dirs.scans}/${sessionId}.lingbot.glb`)
+    const done = await withdraw()
+    assertEquals(done.status, 200, done.text)
+    assertEquals(done.json().scans, [{ filename: `${sessionId}.glb`, status: 200 }])
+    assertEquals(await namesBeginningWith(server.dirs.scans, sessionId), [])
+    assertEquals(await listed(), [])
+    assertEquals((await withdraw()).status, 404, 'now it is all gone')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a withdrawal that reaches the server while finalize is registering the capture takes the scan too', async () => {
+  const hold = new URL('tests/unit/server/hold_finalized_record.mjs', REPO_ROOT).href
+  const server = await startServer({ env: { NODE_OPTIONS: `--import=${hold}` } })
+  try {
+    const sessionId = await streamSession(server, null, 3)
+    const listed = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+      .scans.map((row) => row.filename)
+    const finalizing = server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    for (let tries = 0; !(await listed()).includes(`${sessionId}.glb`); tries++) {
+      assert(tries < 400, 'finalize registers the scan')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    const reply = await server.request('DELETE', `/sessions/${sessionId}?withScans=1`)
+    assertEquals((await finalizing).status, 200, 'the withdrawal waited for it')
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(reply.json().scans, [{ filename: `${sessionId}.glb`, status: 200 }], 'the scan it registered went')
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`))
+    assertEquals(await namesBeginningWith(server.dirs.scans, sessionId), [])
+    assertEquals(await listed(), [])
+  } finally {
+    await server.stop()
+  }
+})
