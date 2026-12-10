@@ -2,7 +2,8 @@
  * Vite's file server refuses the API server's data and this machine's secrets, however a request spells them (S-01 of
  * the 2026-12-02 iOS review).
  *
- * The API server keeps scans/, worlds/, summaries/ and projects.json in the repo root, the folder Vite serves. The
+ * The API server keeps scans/, worlds/ and summaries/ in the repo root, the folder Vite serves, with projects.json in
+ * worlds/places/ (an earlier build kept it in the root, and a link or a WORLDS_DIR elsewhere still does). The
  * proxy sends /scans and /worlds to the API server, which asks for a member token, but a proxy route matches the
  * address as sent, before percent-decoding: /%77orlds/default.json went to the file server instead, which decoded it
  * and opened worlds/default.json on every OS, answering 200 with the world's member tokens; on a case-insensitive disk
@@ -15,8 +16,8 @@
  *
  * The data is not only the names typed out below: a file is also planted wherever server/main.ts keeps data unless
  * told otherwise (SERVER_DATA, each `process.env.<NAME>_DIR` or `_FILE` default in the repo, written with a leading
- * `./` or without one), and must be refused. A default that moves, or a new one, fails here until FILE_SERVER_DENY
- * covers it. The worker-group records (WORKER_GROUPS_DIR, .runtime/worker-groups: each running worker's command line,
+ * `./` or without one, and the Places file server/places_file.ts chooses), and must be refused. A default that moves,
+ * or a new one, fails here until FILE_SERVER_DENY covers it. The worker-group records (WORKER_GROUPS_DIR, .runtime/worker-groups: each running worker's command line,
  * with the scan and session paths it works on) were such a default, written without `./`, which this read missed and
  * Vite served (integration review of the 2026-12-03 batch).
  *
@@ -40,6 +41,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, loadConfigFromFile, preview, resolveConfig, type InlineConfig } from 'vite'
+import { defaultPlacesFile } from '../../../server/places_file.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), 'vite-file-server-')))
@@ -72,10 +74,14 @@ process.env.API_TARGET = `http://127.0.0.1:${await closedPort()}`
  * or `_FILE` it gives a default in the repo (a relative path, with or without a leading `./`), as [name, path].
  * STATIC_DIR is left out: dist/ is the built app, which `vite preview` serves.
  */
-const SERVER_DATA = [...readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
-  .matchAll(/process\.env\.(\w+_(?:DIR|FILE))\s*\?\?\s*'(?:\.\/)?((?!\.\.?\/)[^'\/][^']*)'/g)]
-  .map(([, name, path]) => [name!, path!.replace(/\/+$/, '')] as const)
-  .filter(([name]) => name !== 'STATIC_DIR')
+const SERVER_DATA = [
+  ...[...readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
+    .matchAll(/process\.env\.(\w+_(?:DIR|FILE))\s*\?\?\s*'(?:\.\/)?((?!\.\.?\/)[^'\/][^']*)'/g)]
+    .map(([, name, path]) => [name!, path!.replace(/\/+$/, '')] as const)
+    .filter(([name]) => name !== 'STATIC_DIR'),
+  // Not written as a default beside its name: the server resolves it from WORLDS_DIR, which is worlds/ unless told otherwise.
+  ['PROJECTS_FILE', defaultPlacesFile('worlds')] as const,
+]
 /** A file in each folder of SERVER_DATA, and each file itself. */
 const SERVER_DATA_FILES = SERVER_DATA.map(([name, path]) => (name.endsWith('_DIR') ? `${path}/x.json` : path))
 

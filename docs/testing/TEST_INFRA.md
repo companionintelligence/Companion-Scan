@@ -121,8 +121,8 @@ Configure these variables in your environment or a `.env` file:
     *   *Default:* `./scans`
 *   **`SUMMARIES_DIR`**: Directory where markdown session summaries are saved.
     *   *Default:* `./summaries`
-*   **`PROJECTS_FILE`**: Location of the JSON file storing project configurations.
-    *   *Default:* `./projects.json`
+*   **`PROJECTS_FILE`**: Location of the JSON file storing the Places.
+    *   *Default:* `places/projects.json` in `WORLDS_DIR`
 
 ---
 

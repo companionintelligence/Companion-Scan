@@ -276,9 +276,11 @@ once what is in it has been handed over.
   the world, as do the notes on the whole Place and the placements a scan had against that world's origin. A world an earlier build's merge left
   (the registry has no such Place) is removed the same way, by `DELETE /projects/<id>` or by asking for the merge again. A world that says it is
   another Place's, which an earlier build's merge re-labelled into it, goes with that Place's deletion.
-- **`projects.json.bak` and `projects.json.corrupt-<time>`.** Every save of the Places registry keeps the registry it replaces as
-  `projects.json.bak`, so a bad save can be undone; that copy holds every Place that was in the registry, with its name, address and location, until
-  the next save. A save that removes a Place (`DELETE /projects/:id`, and the merge) does not keep it: the backup is made the registry as saved. When the
+- **`projects.json.bak` and `projects.json.corrupt-<time>`.** The Places registry is `places/projects.json` in the worlds folder
+  unless `PROJECTS_FILE` names another file (`server/places_file.ts`), so a copy of the worlds folder holds it. Every save of the
+  registry keeps the one it replaces beside it as `projects.json.bak`, so a bad save can be undone; that copy holds every Place
+  that was in the registry, with its name, address and location, until the next save. A save that removes a Place
+  (`DELETE /projects/:id`, and the merge) does not keep it: the backup is made the registry as saved. When the
   registry file cannot be read, the first save keeps a copy of its bytes as `projects.json.corrupt-<time>` before it writes a new one, and leaves the
   backup as it was, whatever the save is: the registry written over an unreadable file was built from nothing that could be read (an empty list and the
   default Place), so the backup, the last registry that could be read, is the only copy of the Places the file held, and a save that removed the one
