@@ -182,7 +182,10 @@ function fileDisclosure(doc: Document, label: string, path: string): HTMLElement
  * The iOS app also shows the licences of its on-device splat solve.
  */
 export const PRIVACY_POLICY_URL = 'https://ci.computer/privacy/companion-scan'
-/** The Companion Account's settings page, where an account is deleted. Signed out, it asks to sign in and then comes back. */
+/**
+ * The Companion Account's settings page, where an account is deleted ("Delete account"). Signed out, it asks to sign in
+ * first, and sign-in does not always come back to it: the page is then under "User settings" in the site's menu.
+ */
 export const ACCOUNT_MANAGEMENT_URL = 'https://hub.ci.computer/user-settings'
 
 export function openLegalNotices(
