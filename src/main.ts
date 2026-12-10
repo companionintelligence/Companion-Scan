@@ -1564,7 +1564,8 @@ async function main() {
         : 'Export failed — server rejected it and no local copy was saved'
       overlay.setStatus(msg, 'sticky')
       setAutosaveStatus(msg)
-      return { outcome: 'local-only' }
+      // 'local-only' labels the button "Saved on device", which is true only of a copy the device wrote.
+      return { outcome: result.savedLocally ? 'local-only' : 'failed' }
     } catch (error) {
       overlay.setStatus('✕ Export failed\n• Try again', 'sticky')
       setAutosaveStatus('Export failed — try again')

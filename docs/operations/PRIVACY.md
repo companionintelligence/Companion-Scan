@@ -163,6 +163,9 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   first, because the session being sent is one of those deleted, and the confirm says so. A session the server answers
   202 for (a job was still reading its frames: section 5) is not called deleted: it stays on the list, the row says it is
   hidden and will be deleted when the job ends, and the next press asks again (`tests/unit/node/wp-15b-keyframe-consent.test.ts`).
+  A session the server no longer has counts as deleted only on the route's own reply: a server from before the route answers
+  every `DELETE` with a plain 404, and those sessions are reported as not deleted and stay on the list. A server that deletes
+  the frames but cannot delete the scans with them (from before `?withScans`) is said to have kept the scans (same test).
   **That list is the phone's own and is not complete, and the words say so** (the confirm says "this phone remembers
   sending", and the row says what the list leaves out): it keeps the newest 500 sessions and counts the older ones it let
   go of; builds before this one did not keep it; a phone whose storage was cleared has none; and a session sent to another

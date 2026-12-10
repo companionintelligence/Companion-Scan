@@ -419,7 +419,10 @@ test('a ledger on storage that refuses holds nothing and throws nothing', () => 
 
 // ── Deleting what was sent ───────────────────────────────────────────────────────────────────────
 
-/** A fetch that answers each DELETE by session id. A string answer is a status; `'offline'` is a network failure. */
+/** The route's own 404 for a session it does not have (server/session_deletion.ts). */
+const NOT_FOUND = JSON.stringify({ error: 'Session not found' })
+
+/** A fetch that answers each DELETE by session id. A number answer is a status, a 404 with the route's own words; `'offline'` is a network failure. */
 function deleteServer(answers: Record<string, number | 'offline'>) {
   const calls: Array<{ url: string; method: string }> = []
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -427,7 +430,7 @@ function deleteServer(answers: Record<string, number | 'offline'>) {
     calls.push({ url, method: init?.method ?? 'GET' })
     const answer = answers[url.split('/').pop()!]
     if (answer === 'offline') throw new TypeError('Failed to fetch')
-    return new Response('{}', { status: answer ?? 500 })
+    return new Response(answer === 404 ? NOT_FOUND : '{}', { status: answer ?? 500 })
   }) as typeof fetch
   return { calls, fetchFn }
 }
@@ -449,7 +452,7 @@ test('with the scans too, each session is deleted with ?withScans=1 and the resu
   const urls: string[] = []
   const fetchFn = (async (input: RequestInfo | URL) => {
     urls.push(String(input))
-    return new Response('{}', { status: 200 })
+    return new Response(JSON.stringify({ ok: true, scans: [] }), { status: 200 })
   }) as typeof fetch
   const result = await deleteSentFrames(ledger, fetchFn, { withScans: true })
   assert.deepEqual(urls, [`/sessions/${S1}?withScans=1`, `/sessions/${S2}?withScans=1`])
@@ -476,6 +479,31 @@ test('a session the server no longer has is as good as deleted, and one it will 
   assert.deepEqual(result, { deleted: 1, alreadyGone: 1, pending: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 0 })
   assert.equal(ledger.count, 0, 'the 409 is not this phone\'s streamed frames, so it is not kept to be asked again')
   assert.equal(deleteResultText(result, true), 'Deleted 2. 1 could not be deleted. Try again.')
+})
+
+test('a plain 404, from a server before the delete route, deletes nothing and keeps every session to try again', async () => {
+  // Such a server answers every DELETE with its own not-found page: the frames are all still there.
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  for (const id of [S1, S2]) ledger.add(id)
+  for (const body of ['404 Not Found', JSON.stringify({ message: 'Cannot DELETE /sessions', statusCode: 404 }), '']) {
+    const result = await deleteSentFrames(ledger, (async () => new Response(body, { status: 404 })) as typeof fetch)
+    assert.deepEqual(result, { deleted: 0, alreadyGone: 0, pending: 0, failed: 2, offline: false, elsewhere: 0, forgotten: 0 }, body)
+    assert.deepEqual(ledger.ids(), [S1, S2], 'kept, for when the server can delete them')
+    assert.equal(deleteResultText(result, true), 'Deleted 0. 2 could not be deleted. Try again.')
+  }
+})
+
+test('a server that deletes the frames but ignores ?withScans is not said to have deleted the scans', async () => {
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  ledger.add(S1)
+  const old = (async () => new Response(JSON.stringify({ ok: true, sessionId: S1, bytes: 10 }), { status: 200 })) as typeof fetch
+  const result = await deleteSentFrames(ledger, old, { withScans: true })
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, scansKept: 1, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.equal(ledger.count, 0, 'the frames are gone')
+  assert.equal(
+    deleteResultText(result, true, true),
+    'Deleted the frames from 1 scan session on your server. The saved scans are still on your server, which cannot delete them with their frames.',
+  )
 })
 
 test('a session that fails stays in the ledger for another try', async () => {
