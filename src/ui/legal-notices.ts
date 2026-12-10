@@ -182,7 +182,8 @@ function fileDisclosure(doc: Document, label: string, path: string): HTMLElement
  * The iOS app also shows the licences of its on-device splat solve.
  */
 export const PRIVACY_POLICY_URL = 'https://ci.computer/privacy/companion-scan'
-export const ACCOUNT_MANAGEMENT_URL = 'https://hub.ci.computer'
+/** The Companion Account's settings page, where an account is deleted. Signed out, it asks to sign in and then comes back. */
+export const ACCOUNT_MANAGEMENT_URL = 'https://hub.ci.computer/user-settings'
 
 export function openLegalNotices(
   engineBundled = engineShipped(buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),

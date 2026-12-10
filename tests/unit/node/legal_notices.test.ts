@@ -258,6 +258,6 @@ test('Legal notices includes clickable links to the Privacy policy and Companion
   for (const shell of ['android', 'ios', 'tauri', 'browser'] as const) {
     const links = draw(shell).all().filter((el) => el.tag === 'a').map((el) => ({ href: el.href, text: el.textContent }))
     assert.ok(links.some((link) => link.href === 'https://ci.computer/privacy/companion-scan' && /Privacy/i.test(link.text)), shell)
-    assert.ok(links.some((link) => link.href === 'https://hub.ci.computer' && /delete/i.test(link.text)), shell)
+    assert.ok(links.some((link) => link.href === 'https://hub.ci.computer/user-settings' && /delete/i.test(link.text)), shell)
   }
 })
