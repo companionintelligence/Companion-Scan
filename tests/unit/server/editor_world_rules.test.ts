@@ -222,8 +222,13 @@ test('on a phone both drawers start closed, with the buttons saying so; a wider 
     detailsReopen!.click()
     assert(!details!.classList.contains('collapsed') && sidebar!.classList.contains('collapsed'), 'one tap opens one sheet')
   }
-  const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
-  assert(html.includes(`@media ${SHEET_LAYOUT_QUERY}`), 'the width the sheets begin at is the one viewer.html uses')
+  const css = (await fs.readFile(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '')
+  // The block at that width that holds the viewer's sheet: whole rules only up to it, so it cannot sit past the block.
+  const query = SHEET_LAYOUT_QUERY.replace(/[()]/g, '\\$&')
+  assert(
+    new RegExp(`@media ${query} \\{(?:[^{}]*\\{[^{}]*\\})*?[^{}]*\\.page-viewer #details-drawer \\{`).test(css),
+    'the width the sheets begin at is the one the stylesheet uses',
+  )
 })
 
 test('FN-064: viewer.html has no inline script left, and viewer.ts arranges the layout before anything else', async () => {

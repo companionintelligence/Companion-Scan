@@ -145,10 +145,16 @@ test('source shape: the editor hands the camera direction and the world\'s decla
   // behaviour: that the needle turns on a screen is for the editor's browser specs.
   const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assert(source.includes("import { compassNeedleRad } from '../world/enu'"))
-  // The whole statement, so a sign in front of the call or a constant in place of the declared axis shows here.
+  // The whole statement and the whole rule that reads its property, so a sign in front of the call or in the
+  // stylesheet, or a constant in place of the declared axis, shows here.
   assert(
-    source.includes("compassArrow.style.transform = `translateX(-50%) rotate(${compassNeedleRad(direction, world?.localFrame?.axes?.z)}rad)`"),
+    source.includes("compassArrow.style.setProperty('--compass-rad', `${compassNeedleRad(direction, world?.localFrame?.axes?.z)}rad`)"),
     'the needle is not turned by compassNeedleRad(camera direction, the world\'s declared z axis)',
+  )
+  const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
+  assert(
+    css.includes('.page-viewer #compass-arrow { transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }'),
+    'the stylesheet does not turn the needle by the angle viewer.ts sets',
   )
   assert(!source.includes('Math.atan2(direction.x, direction.z)'), 'the mirrored dial formula is back')
 })
