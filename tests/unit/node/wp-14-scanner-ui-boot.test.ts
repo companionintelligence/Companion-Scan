@@ -77,9 +77,10 @@ test('F-14: onboarding, the help button and the sign-in return are wired before 
 })
 
 test('F-14: the help button paints above the start screen and below the overlay it opens', () => {
+  const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
   const z = (selector: string) => {
-    const rule = new RegExp(`${selector.replace('#', '#')} \\{[^}]*?z-index: (\\d+)`).exec(html)
-    assert.ok(rule, `index.html has a z-index for ${selector}`)
+    const rule = new RegExp(`\\.page-scan ${selector.replace('#', '#')} \\{[^}]*?z-index: (\\d+)`).exec(css)
+    assert.ok(rule, `app.css has a z-index for ${selector} on the scan page`)
     return Number(rule[1])
   }
   assert.ok(z('#help-btn') > z('#start-screen'), 'tappable on the start screen')
