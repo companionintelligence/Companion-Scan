@@ -324,8 +324,10 @@ export class SidePanel {
       aiLabel.textContent = 'AI Engine'
       aiWrap.appendChild(aiLabel)
 
+      // A phone app with no saved server has no engine to choose (no app build carries the on-device one): the row and
+      // its note give way to the line below.
       const aiRow = document.createElement('div')
-      aiRow.className = 'ui-panel-ai-row'
+      aiRow.className = 'ui-panel-ai-row needs-server'
 
       const mkToggle = (iconName: IconName, label: string, mode: InferMode): HTMLButtonElement => {
         const btn = document.createElement('button')
@@ -359,9 +361,14 @@ export class SidePanel {
 
       const aiNote = document.createElement('div')
       aiNote.id = 'ai-engine-note'
-      aiNote.className = 'ui-panel-ai-note'
+      aiNote.className = 'ui-panel-ai-note needs-server'
       aiNote.textContent = this._aiNoteText(this._currentInferMode)
       aiWrap.appendChild(aiNote)
+
+      const noServerNote = document.createElement('div')
+      noServerNote.className = 'ui-panel-ai-note no-server-only'
+      noServerNote.textContent = 'Naming objects needs a Scan server.'
+      aiWrap.appendChild(noServerNote)
 
       // ── On-device model provisioning (wave 05 ticket 0002) ────────────────
       // Gated on the same capability as the toggle above (this.onProvisionModel

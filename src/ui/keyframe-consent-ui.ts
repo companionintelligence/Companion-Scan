@@ -104,7 +104,8 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
   const { container, consent, ledger, controller } = opts
   const wrap = doc.createElement('div')
   wrap.id = 'keyframe-consent-row'
-  wrap.className = 'ui-kfc-row'
+  // Hidden in a phone app with no saved server (html.scan-no-server): there is nothing to send the frames to.
+  wrap.className = 'ui-kfc-row needs-server'
 
   const label = doc.createElement('div')
   label.className = 'ui-kfc-label'

@@ -1421,8 +1421,9 @@ async function main() {
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
           case 'no-server':
-            // In a phone app with no server this is expected: the photo is kept, and nothing is wrong.
-            if (appHasNoServer()) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server')
+            // In a phone app with no server this is expected: the photo is kept, and nothing is wrong. Sticky, because the
+            // refusal comes at once, inside the hold of this capture's own "Capturing…".
+            if (appHasNoServer()) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
             else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
           case 'timeout':
