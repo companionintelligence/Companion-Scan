@@ -24,6 +24,12 @@
 
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
 
+    <!-- Tracked hands, from Meta's "Enable Hand Tracking" page (checked 2026-12-05): without these Horizon OS gives
+         the app no hands, and on the owner's Quest 3 (2026-12-05) the panel could not be used with them at all. Not
+         required, so controllers still work. The panel hovers over the left hand (HandPanel.kt). -->
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+
     <!-- Passthrough rendering (Scene.enablePassthrough). None of the Spatial SDK 0.15.0 AAR manifests declares
          this, so it is not merged in; it is declared from Meta's passthrough documentation, unconfirmed here. -->
     <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
@@ -41,6 +47,11 @@
         <meta-data
             android:name="com.oculus.supportedDevices"
             android:value="quest3|quest3s" />
+
+        <!-- Hand tracking at the higher rate Meta's hand tracking page offers: the panel follows the left hand. -->
+        <meta-data
+            android:name="com.oculus.handtracking.frequency"
+            android:value="HIGH" />
 
         <!-- onnxruntime-android 1.32.0 registers this ContentProvider, which at every app start loads
              libonnxruntime and creates its telemetry HTTP client (ai.onnxruntime.telemetry.HttpClient, which

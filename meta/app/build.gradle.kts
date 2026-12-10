@@ -27,6 +27,20 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // The panel's screenshot test (ControlPanelScreensTest) draws the panel with Robolectric, which needs the app's
+    // and the Spatial SDK's resources. It writes its PNGs to -PuiScreensDir=<folder>, by default build/outputs/ui-screens.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                val screens = (findProperty("uiScreensDir") as String?)?.let { file(it) }
+                    ?: layout.buildDirectory.dir("outputs/ui-screens").get().asFile
+                test.systemProperty("uiScreensDir", screens.absolutePath)
+                test.outputs.dir(screens)
+            }
+        }
+    }
 }
 
 kotlin {
@@ -60,6 +74,7 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.9.1")
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.9.1")
 }

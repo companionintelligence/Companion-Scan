@@ -1,8 +1,12 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.SentAs
+import com.companionintelligence.scan.quest.auth.SessionBearer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Call
 import okhttp3.ConnectionSpec
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -45,25 +49,63 @@ enum class FailKind {
 }
 
 /**
- * The three existing routes the capture uses, and nothing else (server/main.ts):
+ * The existing routes the capture uses, and nothing else (server/main.ts, server/portal_auth.ts):
  *
- *     POST /sessions                  {}                      → 201 { sessionId, … }
- *     POST /sessions/:id/keyframes    multipart image + meta  → { ok, index }
- *     POST /sessions/:id/finalize     {}                      → the session record
+ *     POST   /sessions                  {}                      → 201 { sessionId, … }
+ *     POST   /sessions/:id/keyframes    multipart image + meta  → { ok, index }
+ *     POST   /sessions/:id/finalize     {}                      → the session record
+ *     DELETE /sessions/:id?withScans=1                          → 200 {ok, sessionId, scans}, 202 while a job using the
+ *                                                                  frames stops, 404 {error: "Session not found"} once
+ *                                                                  gone, 409 for a session an upload is made from: a
+ *                                                                  withdrawal (Withdrawals) deletes the session's frames
+ *                                                                  and every scan made from them
+ *     POST   /authenticate/logout                               → { ok }: sign-out, for a browser sign-in's session
  *
  * Finalizing starts nothing new: the server's existing reconstruction and splat-train WorldJobs work from the
  * session's keyframes. All calls block, so they run on the uploader's own thread, never the render thread.
  *
  * A server with sign-in on needs a Companion Account session on these routes. The [http] client the app builds carries
- * auth/SessionBearer, which adds the session's Bearer token to every request to the server it was issued by.
+ * auth/SessionBearer, which adds the session's Bearer token to every request to the server it was issued by. A scan's
+ * client ([scanAs]) tags its open, frames and finalize with the server and the account its consent was given for
+ * ([sentAs]), so SessionBearer sends them with that account's sign-in or none.
+ *
+ * The upload's calls take a [CallWatcher], which hears each call as it goes out and when it has ended, so the uploader can
+ * cancel one in flight when the person withdraws (KeyframeUploader.withdraw).
  */
-class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
+class ScanServerClient(
+    val baseUrl: HttpUrl,
+    private val http: OkHttpClient,
+    /** The server and the account a scan's consent was given for, on its open, frames and finalize; null on another client. */
+    val sentAs: SentAs? = null,
+) {
     init {
         require(baseUrl.isHttps) { "the server address must be https" }
     }
 
-    fun openSession(): CallResult<String> = call(
-        Request.Builder().url(ServerAddress.route(baseUrl, "sessions")).post(EMPTY_JSON.toRequestBody(JSON)).build(),
+    /**
+     * This server's client for a scan sent as [account], with consent given for both (ScanStarts); or, when the sign-in
+     * the scan begins with names no one, as that sign-in ([unnamed], SentAs). Neither: a scan begun with no sign-in.
+     */
+    fun scanAs(account: String?, unnamed: String? = null): ScanServerClient =
+        ScanServerClient(baseUrl, http, SentAs(baseUrl.toString(), account, unnamed))
+
+    /** Hears each call just before it is sent and once it has ended, so the one who sent it can cancel it in between. */
+    interface CallWatcher {
+        fun sending(call: Call)
+
+        fun ended(call: Call)
+    }
+
+    /** The deletes follow no redirect: a DELETE followed as a GET (OkHttp does that for 301 to 303) deletes nothing. */
+    private val noRedirects: OkHttpClient by lazy { http.newBuilder().followRedirects(false).followSslRedirects(false).build() }
+
+    fun openSession(watcher: CallWatcher? = null): CallResult<String> = call(
+        Request.Builder()
+            .url(ServerAddress.route(baseUrl, "sessions"))
+            .post(EMPTY_JSON.toRequestBody(JSON))
+            .tag(SentAs::class.java, sentAs)
+            .build(),
+        watcher,
     ) { body ->
         val id = (runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject)
             ?.get("sessionId")
@@ -77,7 +119,7 @@ class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
         }
     }
 
-    fun postKeyframe(sessionId: String, index: Int, jpeg: ByteArray, metaJson: String): CallResult<Unit> {
+    fun postKeyframe(sessionId: String, index: Int, jpeg: ByteArray, metaJson: String, watcher: CallWatcher? = null): CallResult<Unit> {
         val form = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("image", "kf-$index.jpg", jpeg.toRequestBody(JPEG))
@@ -86,30 +128,90 @@ class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
         val request = Request.Builder()
             .url(ServerAddress.route(baseUrl, "sessions", sessionId, "keyframes"))
             .post(form)
+            .tag(SentAs::class.java, sentAs)
             .build()
-        return call(request) { CallResult.Ok(Unit) }
+        return call(request, watcher) { CallResult.Ok(Unit) }
     }
 
-    fun finalizeSession(sessionId: String): CallResult<Unit> = call(
+    fun finalizeSession(sessionId: String, watcher: CallWatcher? = null): CallResult<Unit> = call(
         Request.Builder()
             .url(ServerAddress.route(baseUrl, "sessions", sessionId, "finalize"))
-            .post(EMPTY_JSON.toRequestBody(JSON))
+            .post(FINALIZE_QUEST_JSON.toRequestBody(JSON))
+            .tag(SentAs::class.java, sentAs)
             .build(),
+        watcher,
     ) { CallResult.Ok(Unit) }
 
-    private fun <T> call(request: Request, onSuccess: (String) -> CallResult<T>): CallResult<T> = try {
-        http.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (response.isSuccessful) onSuccess(body) else classify(response.code, body)
+    /**
+     * The status of a DELETE (0 when no answer came), what the server said, and whether the answer is the route's own
+     * ([isRouteAnswer]): only that confirms a delete. A 200 or a 404 from anything else (a server from before the route, one
+     * that ignores withScans, a proxy) confirms nothing, and a 202 from anything else waits for the frames only.
+     */
+    data class Deleted(val status: Int, val detail: String, val routeAnswer: Boolean = false)
+
+    /** Deletes the session's frames and every scan made from them. Blocking. Follows no redirect. */
+    fun deleteSession(sessionId: String): Deleted {
+        val request = Request.Builder()
+            .url(ServerAddress.route(baseUrl, "sessions", sessionId).newBuilder().addQueryParameter("withScans", "1").build())
+            .delete()
+            .build()
+        return try {
+            noRedirects.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val detail = if (response.isSuccessful) "HTTP ${response.code}" else "HTTP ${response.code}${errorText(body)?.let { ": $it" } ?: ""}"
+                Deleted(response.code, detail, isRouteAnswer(response.code, body))
+            }
+        } catch (e: IOException) {
+            Deleted(0, e.message ?: e.javaClass.simpleName)
         }
-    } catch (e: IOException) {
-        CallResult.Retry(e.message ?: e.javaClass.simpleName)
+    }
+
+    /**
+     * Tells the server a browser sign-in's session is signing out (it clears its cookie; the session token itself is
+     * stateless and is forgotten on the headset). Sent with [token] itself, since the store has forgotten it by then.
+     * Blocking, and best effort: true when the server answered 2xx.
+     */
+    fun logout(token: String): Boolean {
+        // OkHttp would refuse it in the header, quoting it; the sign-ins never keep one, so this is only a guard.
+        if (!SessionBearer.sendable(token)) return false
+        val request = Request.Builder()
+            .url(ServerAddress.route(baseUrl, "authenticate", "logout"))
+            .header("Authorization", "Bearer $token")
+            .post(EMPTY_JSON.toRequestBody(JSON))
+            .build()
+        return try {
+            http.newCall(request).execute().use { it.isSuccessful }
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private fun <T> call(request: Request, watcher: CallWatcher?, onSuccess: (String) -> CallResult<T>): CallResult<T> {
+        val call = http.newCall(request)
+        watcher?.sending(call)
+        return try {
+            call.execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) onSuccess(body) else classify(response.code, body)
+            }
+        } catch (e: IOException) {
+            CallResult.Retry(if (call.isCanceled()) CANCELLED else e.message ?: e.javaClass.simpleName)
+        } finally {
+            watcher?.ended(call)
+        }
     }
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val JPEG = "image/jpeg".toMediaType()
         private const val EMPTY_JSON = "{}"
+        private const val FINALIZE_QUEST_JSON = """{"registerScan":true,"source":"quest-passthrough"}"""
+
+        /** A call cancelled in flight (withdrawn), as the result says it. */
+        const val CANCELLED = "cancelled"
+
+        /** What DELETE /sessions/:id answers, and the guard of a session being deleted, when there is no such session. */
+        const val SESSION_NOT_FOUND = "Session not found"
 
         /** What the panel says when the server wants a sign-in (401): none was made, or the one made has ended. */
         const val SIGN_IN_MESSAGE =
@@ -135,6 +237,22 @@ class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
             }
         }
 
+        /**
+         * True when [body] is DELETE /sessions/:id?withScans=1's own answer for [status] (server/session_deletion.ts,
+         * deleteSessionWithScans): a 200 or a 202 whose JSON lists the `scans` it deletes, or a 404 whose JSON error is
+         * [SESSION_NOT_FOUND]. A server from before the route answers a plain 404, one from before withScans a 200 without
+         * `scans` (its models stay), the frames' own route a 202 without them (it waits for a job reading the frames, and
+         * leaves the scans), and a NestJS or proxy 404 has other words.
+         */
+        fun isRouteAnswer(status: Int, body: String): Boolean {
+            val json = runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return false
+            return when (status) {
+                200, 202 -> json["scans"] is JsonArray
+                404 -> (json["error"] as? JsonPrimitive)?.takeIf { it.isString }?.content == SESSION_NOT_FOUND
+                else -> false
+            }
+        }
+
         /** The `maxBytes` number of a JSON error body, if there is one. */
         private fun maxBytes(body: String): Long? =
             ((runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject)?.get("maxBytes") as? JsonPrimitive)
@@ -144,7 +262,7 @@ class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
                 ?.takeIf { it > 0 }
 
         /** The `error` string of a JSON error body, if there is one. */
-        private fun errorText(body: String): String? =
+        internal fun errorText(body: String): String? =
             ((runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject)?.get("error") as? JsonPrimitive)
                 ?.takeIf { it.isString }
                 ?.content
@@ -152,7 +270,7 @@ class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
 
         /**
          * An OkHttp client that cannot speak plain HTTP: TLS connection specs only (no CLEARTEXT), and no redirect
-         * that changes scheme. The manifest also sets usesCleartextTraffic="false".
+         * that changes scheme. The manifest also sets usesCleartextTraffic="false". [deleteSession] follows no redirect at all.
          */
         fun httpsOnlyClientBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
@@ -161,4 +279,20 @@ class ScanServerClient(val baseUrl: HttpUrl, private val http: OkHttpClient) {
             .writeTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
     }
+}
+
+/**
+ * What a log line may carry of [thrown], an exception a request to a Scan server threw: its class and where it was
+ * thrown, never its message or its cause. OkHttp's header check quotes the whole header it refused in its message, an
+ * Authorization header and its token included, so KeyframeUploader and Withdrawals hand their warn this, and say the class
+ * alone on the panel. Logged, it reads as [thrown] would with no message: its class, then its stack.
+ */
+internal class Redacted(thrown: Throwable) : Throwable() {
+    private val type: String = thrown.javaClass.name
+
+    init {
+        stackTrace = thrown.stackTrace
+    }
+
+    override fun toString(): String = type
 }

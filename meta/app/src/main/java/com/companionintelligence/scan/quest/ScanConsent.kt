@@ -1,0 +1,90 @@
+package com.companionintelligence.scan.quest
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * The person's yes to sending camera frames, asked on the panel's consent page before the first keyframe leaves the
+ * headset, and kept per Scan server and account: the answer, when, and the version of the words. A yes for one server or
+ * account is not a yes for another, and a yes to older words is not a yes to these. Modelled on companion-unity's
+ * ScanConsent (Assets/Apps/Scan/Scripts/ScanConsent.cs at 2b99aa8), which keeps it per server as the web client does
+ * (src/capture/keyframe-consent.ts); this app adds the account, so a second person signed in on the headset is asked too.
+ *
+ * Withdrawing (the main page's Withdraw) records "withdrawn", so the next scan asks again. Recording only a local dataset
+ * sends nothing and asks nothing.
+ */
+class ScanConsent(private val store: Store, private val clockMs: () -> Long = { System.currentTimeMillis() }) {
+    /** Where the answers are kept: AppSettings, as one JSON text; the tests keep it in memory. */
+    interface Store {
+        var consentRecords: String?
+    }
+
+    /** What the consent page says: the question, the line under it, and the details. */
+    data class Words(val title: String, val line: String, val details: List<String>)
+
+    /** True when the person said yes to these words for [server] (its base address) and [account] (an email, or null). */
+    fun isGranted(server: String, account: String?): Boolean {
+        val record = records()[key(server, account)] as? JsonObject ?: return false
+        return text(record, "state") == GRANTED && (record["version"] as? JsonPrimitive)?.content == VERSION.toString()
+    }
+
+    fun grant(server: String, account: String?) = keep(server, account, GRANTED)
+
+    fun withdraw(server: String, account: String?) = keep(server, account, WITHDRAWN)
+
+    private fun keep(server: String, account: String?, state: String) {
+        val now = clockMs()
+        val all = records().toMutableMap()
+        all.remove(key(server, account))
+        all[key(server, account)] = buildJsonObject {
+            put("state", state)
+            put("at", now)
+            put("version", VERSION)
+        }
+        // The latest answers only: a headset is pointed at a few servers, not hundreds.
+        val kept = all.entries.toList().takeLast(MAX_RECORDS)
+        store.consentRecords = JsonObject(kept.associate { it.key to it.value }).toString()
+    }
+
+    private fun records(): Map<String, JsonElement> =
+        (store.consentRecords?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } as? JsonObject).orEmpty()
+
+    companion object {
+        /**
+         * The version of [WORDS]. Bump it when they change, so everyone is asked again. Version 1, 2026-12-05: what this
+         * app sends (the left passthrough camera's photos, each with its time, head pose and the camera's calibration, as
+         * KeyframeMeta builds it), and no room layout, depth or device details, which Unity's Quest words name because
+         * Unity's capture sends them.
+         */
+        const val VERSION = 1
+
+        /** Unity's ScanConsent.Allow and Decline: the two apps' buttons read alike. */
+        const val ALLOW = "Allow"
+        const val DECLINE = "Not now"
+
+        val WORDS = Words(
+            title = "Send camera frames?",
+            line = "While you scan, sends photos from the headset's left passthrough camera, and where the headset was for " +
+                "each, to your Scan server, to build a 3D model of the room. Stop any time.",
+            details = listOf(
+                "Photos can show people, screens and papers in the room.",
+                "Each photo carries its time and the camera's calibration. No room layout, depth images or device details are sent.",
+                "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
+                "Earlier scans stay on your server until deleted.",
+            ),
+        )
+
+        private const val GRANTED = "granted"
+        private const val WITHDRAWN = "withdrawn"
+        private const val MAX_RECORDS = 16
+
+        private fun key(server: String, account: String?) = "$server ${account.orEmpty()}"
+
+        private fun text(json: JsonObject, key: String): String? =
+            (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    }
+}

@@ -1,10 +1,12 @@
 package com.companionintelligence.scan.quest.upload
 
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,12 +50,12 @@ class ScanServerClientTest {
     }
 
     @Test
-    fun finalizePostsAnEmptyJsonObject() {
+    fun finalizePostsRegisterScanAndQuestSource() {
         https.server.enqueue(json(200, """{"sessionId":"sess-abc","keyframeCount":2}"""))
         assertEquals(CallResult.Ok(Unit), https.scanClient().finalizeSession("sess-abc"))
         val request = https.server.takeRequest()
         assertEquals("/sessions/sess-abc/finalize", request.path)
-        assertEquals("{}", request.body.readUtf8())
+        assertEquals("""{"registerScan":true,"source":"quest-passthrough"}""", request.body.readUtf8())
     }
 
     @Test
@@ -109,5 +111,59 @@ class ScanServerClientTest {
         assertThrows(IOException::class.java) {
             https.client.newCall(Request.Builder().url(plain).build()).execute()
         }
+    }
+
+    @Test
+    fun logoutSendsTheTokenAndSaysWhetherTheServerTookIt() {
+        https.server.enqueue(json(200, """{"ok":true}"""))
+        https.server.enqueue(json(500, "{}"))
+        assertTrue(https.scanClient().logout("tok-1"))
+        val request = https.server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/authenticate/logout", request.path)
+        assertEquals("Bearer tok-1", request.getHeader("Authorization"))
+        assertFalse(https.scanClient().logout("tok-1"))
+
+        val url = https.server.url("/")
+        https.close()
+        assertFalse("no answer", ScanServerClient(url, https.client).logout("tok-1"))
+    }
+
+    @Test
+    fun aDeleteIsTheRoutesOwnAnswerOnlyWithTheRoutesBody() {
+        https.server.enqueue(json(200, """{"ok":true,"sessionId":"s1","scans":[]}"""))
+        https.server.enqueue(json(200, """{"ok":true}"""))
+        https.server.enqueue(json(404, """{"error":"Session not found"}"""))
+        https.server.enqueue(json(404, """{"error":"Not Found"}"""))
+        https.server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/sessions"))
+        https.server.enqueue(json(202, """{"ok":true,"pending":true,"sessionId":"s1","scans":[{"filename":"kitchen.splat.ply","status":202}]}"""))
+        https.server.enqueue(json(202, """{"ok":true,"pending":true,"sessionId":"s1","running":[]}"""))
+        val client = https.scanClient()
+        assertEquals(ScanServerClient.Deleted(200, "HTTP 200", routeAnswer = true), client.deleteSession("s1"))
+        assertFalse("a 200 without the scans", client.deleteSession("s1").routeAnswer)
+        assertTrue(client.deleteSession("s1").routeAnswer)
+        assertFalse("a 404 from before the route", client.deleteSession("s1").routeAnswer)
+        val redirected = client.deleteSession("s1")
+        assertEquals(302, redirected.status)
+        assertFalse(redirected.routeAnswer)
+        assertTrue("the route's 202 lists the scans it waits to delete", client.deleteSession("s1").routeAnswer)
+        assertFalse("the frames' own route's 202 does not", client.deleteSession("s1").routeAnswer)
+        assertEquals("the redirect was not followed", 7, https.server.requestCount)
+        repeat(7) { assertEquals("DELETE", https.server.takeRequest().method) }
+    }
+
+    @Test
+    fun aCallCancelledBeforeItIsSentSendsNothingAndSaysSo() {
+        var ended = 0
+        val watcher = object : ScanServerClient.CallWatcher {
+            override fun sending(call: Call) = call.cancel()
+
+            override fun ended(call: Call) {
+                ended++
+            }
+        }
+        assertEquals(CallResult.Retry(ScanServerClient.CANCELLED), https.scanClient().openSession(watcher))
+        assertEquals(1, ended)
+        assertEquals(0, https.server.requestCount)
     }
 }

@@ -100,24 +100,38 @@ class PassthroughCamera(private val context: Context, private val listener: List
                 reader = imageReader
                 opening = true
                 manager.openCamera(id, object : CameraDevice.StateCallback() {
+                    /**
+                     * True when this open is no longer wanted: close() ran while the camera was opening (the app went
+                     * to the background), so [imageReader] is closed and its surface abandoned, or a newer open()
+                     * replaced it. On 2026-12-05 a camera that opened after close() made the session's
+                     * OutputConfiguration throw "Surface was abandoned" and crashed the app.
+                     */
+                    private fun stale() = reader !== imageReader
+
                     override fun onOpened(camera: CameraDevice) {
+                        if (stale()) {
+                            Log.i(TAG, "camera $id opened after it was closed; closing it again")
+                            camera.close()
+                            return
+                        }
                         opening = false
                         device = camera
-                        startSession(camera, imageReader)
-                        listener.onCameraOpened(calibration, clock)
+                        if (startSession(camera, imageReader)) listener.onCameraOpened(calibration, clock)
                     }
 
                     override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        if (stale()) return
                         opening = false
                         closeOnThread()
-                        camera.close()
                         listener.onCameraState("Camera disconnected", true)
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
+                        camera.close()
+                        if (stale()) return
                         opening = false
                         closeOnThread()
-                        camera.close()
                         listener.onCameraState("Camera error $error", true)
                     }
                 }, handler)
@@ -145,7 +159,8 @@ class PassthroughCamera(private val context: Context, private val listener: List
         }
     }
 
-    private fun startSession(camera: CameraDevice, imageReader: ImageReader) {
+    /** Starts the repeating capture into [imageReader]. False, with the camera closed and the error reported, if it cannot. */
+    private fun startSession(camera: CameraDevice, imageReader: ImageReader): Boolean {
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 session = s
@@ -176,8 +191,20 @@ class PassthroughCamera(private val context: Context, private val listener: List
                 ),
             )
         } catch (e: CameraAccessException) {
+            closeOnThread()
             listener.onCameraState("Camera session failed: ${e.message}", true)
+            return false
+        } catch (e: IllegalArgumentException) {
+            // The reader's surface is gone ("Surface was abandoned"): report it instead of crashing the camera thread.
+            closeOnThread()
+            listener.onCameraState("Camera session failed: ${e.message}", true)
+            return false
+        } catch (e: IllegalStateException) {
+            closeOnThread()
+            listener.onCameraState("Camera session failed: ${e.message}", true)
+            return false
         }
+        return true
     }
 
     private fun closeOnThread() {
@@ -208,10 +235,8 @@ class PassthroughCamera(private val context: Context, private val listener: List
         val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.YUV_420_888)
             ?: return null
-        if (sizes.isEmpty()) return null
-        sizes.firstOrNull { it.width == WANTED_WIDTH && it.height == WANTED_HEIGHT }?.let { return it }
-        val wantedArea = WANTED_WIDTH.toLong() * WANTED_HEIGHT
-        return sizes.minByOrNull { abs(it.width.toLong() * it.height - wantedArea) }
+        val chosen = selectPassthroughSize(sizes.map { it.width to it.height }) ?: return null
+        return sizes.first { it.width == chosen.first && it.height == chosen.second }
     }
 
     private fun readCalibration(id: String, c: CameraCharacteristics, size: Size): CameraCalibration {
@@ -268,7 +293,26 @@ class PassthroughCamera(private val context: Context, private val listener: List
         const val LEFT_POSITION = 0
         const val WANTED_WIDTH = 1280
         const val WANTED_HEIGHT = 960
+        /** Horizon OS v209+ offers 1728×1728 passthrough stills; pick the highest resolution up to this edge. */
+        const val PREFERRED_MAX_EDGE = 1728
         private const val MAX_IMAGES = 4
+
+        /**
+         * Selects the highest-resolution passthrough YUV size whose long edge does not exceed [maxEdge], falling back
+         * to the smallest size over [maxEdge] when every candidate exceeds it. Returns null if no positive size exists.
+         */
+        internal fun selectPassthroughSize(
+            sizes: Collection<Pair<Int, Int>>,
+            maxEdge: Int = PREFERRED_MAX_EDGE,
+        ): Pair<Int, Int>? {
+            val valid = sizes.filter { (w, h) -> w > 0 && h > 0 }
+            if (valid.isEmpty()) return null
+            val within = valid.filter { (w, h) -> maxOf(w, h) <= maxEdge }
+            if (within.isNotEmpty()) {
+                return within.maxWith(compareBy<Pair<Int, Int>> { (w, h) -> w.toLong() * h }.thenBy { it.first })
+            }
+            return valid.minWith(compareBy<Pair<Int, Int>> { (w, h) -> w.toLong() * h }.thenBy { it.first })
+        }
 
         /** realtime − monotonic, read now. */
         val ANDROID_CLOCK_OFFSETS = ClockOffsets { SystemClock.elapsedRealtimeNanos() - System.nanoTime() }

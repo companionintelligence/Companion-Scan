@@ -46,4 +46,26 @@ object SignInReturn {
         }
         return code.takeIf { CODE_SHAPE.matches(it) }
     }
+
+    /**
+     * The `state` in [url], the app's own random value the server hands back beside the code (A-11), or null when the
+     * return carries none: a server from before the state, or a link someone made. An empty `state=` is a state, and
+     * matches none.
+     */
+    fun stateOf(url: String): String? {
+        val query = try {
+            URI(url).rawQuery
+        } catch (_: URISyntaxException) {
+            return null
+        } ?: return null
+        val raw = query.split('&')
+            .map { it.split('=', limit = 2) }
+            .firstOrNull { it[0] == "state" }
+            ?: return null
+        return try {
+            URLDecoder.decode(raw.getOrElse(1) { "" }, "UTF-8")
+        } catch (_: IllegalArgumentException) {
+            ""
+        }
+    }
 }

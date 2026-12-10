@@ -1,0 +1,2 @@
+# The golden matrices are checked by SHA-256 (SOURCE.md): keep them byte-identical on every platform.
+*.txt text eol=lf
