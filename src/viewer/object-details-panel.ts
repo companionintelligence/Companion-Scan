@@ -140,6 +140,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   if (!section || !fields) return { sync: () => {} }
 
   fields.innerHTML = DETAILS_FIELDS.map(rowMarkup).join('')
+  // The category's suggestions: the one tag menu's groups, in its order (CATEGORY_SUGGESTIONS reads TAG_MENU).
   const categories = document.createElement('datalist')
   categories.id = 'details-category-options'
   categories.replaceChildren(...CATEGORY_SUGGESTIONS.map((c) => new Option(c, c)))

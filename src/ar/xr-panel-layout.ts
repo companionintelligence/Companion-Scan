@@ -8,9 +8,11 @@
  *
  * With a scene (the room the headset knows, ./xr-scene.ts) or an Export button on the page, a second, lower row of
  * buttons goes above the scan's two: Set up room, Export and Add tag, as far as each applies, and the card counts the
- * room's planes, meshes and objects and says whether the camera is recording. Add tag puts the card in `tag` mode: it
- * names the label a press will place, which Previous and Next cycle through the headset editor's short list, and a
- * trigger or a pinch aimed at the room (not at the card) places it.
+ * room's planes, meshes and objects and says whether the camera is recording. Add tag puts the card in `tag` mode,
+ * on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): first it names a group, which
+ * Previous and Next (or the thumbstick) step through and Open (or a trigger aimed off the card) opens; then it names the
+ * label a press will place, which Previous and Next step through that group's labels, and a trigger or a pinch aimed at
+ * the room (not at the card) places it, filed under the group. Groups goes back to the groups.
  */
 import type { Pose } from './provider.ts'
 import { rotateVector } from './xr-camera-model.ts'
@@ -33,6 +35,8 @@ export type PanelAction =
   | 'add-tag'
   | 'tag-prev'
   | 'tag-next'
+  | 'tag-open'
+  | 'tag-back'
   | 'tag-done'
 
 export interface PanelButton {
@@ -59,9 +63,16 @@ export interface PanelScene {
   roomSetup: 'offered' | 'started' | 'none'
 }
 
-/** Tag mode: the label a press places, and what the pointer ray is on now (its tag, or null when it is on nothing). */
+/**
+ * Tag mode: the menu group named (and where it is in the menu), the label a press places (null while a group is being
+ * chosen), and what the pointer ray is on now (its tag, or null when it is on nothing).
+ */
 export interface PanelTag {
-  label: string
+  group: string
+  /** 1-based, of `groups`. */
+  groupNumber: number
+  groups: number
+  label: string | null
   aim: string | null
 }
 
@@ -133,9 +144,11 @@ export function panelButtons(state: PanelState): PanelButton[] {
     ])
   }
   if (state.mode === 'tag') {
+    const choosing = state.tag?.label == null
     return row(y, BUTTON_H, [
       { action: 'tag-prev', label: 'Previous' },
       { action: 'tag-next', label: 'Next' },
+      choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
       { action: 'tag-done', label: 'Done' },
     ])
   }
@@ -174,9 +187,18 @@ export function panelLines(state: PanelState): string[] {
   if (state.mode === 'consent') return state.consent
   const note = state.note ? [state.note] : []
   if (state.mode === 'tag') {
-    const tag = state.tag ?? { label: '', aim: null }
+    const tag = state.tag ?? { group: '', groupNumber: 0, groups: 0, label: null, aim: null }
+    if (tag.label === null) {
+      return [
+        `Add tag: ${tag.group}`,
+        `Group ${tag.groupNumber} of ${tag.groups}. Thumbstick or Previous and Next for another`,
+        'Pull the trigger or press Open to see what is in it',
+        ...note,
+      ]
+    }
     return [
       `Add tag: ${tag.label}`,
+      `In ${tag.group}`,
       tag.aim ? `Aiming at: ${tag.aim}` : 'Aim at the floor, a wall or a piece of furniture',
       'Pull the trigger or pinch to place it there',
       ...note,

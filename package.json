@@ -92,6 +92,7 @@
     "test:mock:unit": "node --test --test-concurrency=1 tests/unit/server/inference_mock.test.ts",
     "test:auth:unit": "node --test --test-concurrency=1 tests/unit/server/portal_auth.test.ts tests/unit/server/memory_push.test.ts tests/unit/server/lingbot_map.test.ts",
     "gen:test-data": "node scripts/generate-test-homes.mjs && node scripts/generate-cv-images.mjs",
+    "gen:tag-menu": "node scripts/gen-tag-menu.ts",
     "seed:test-data": "node scripts/seed-test-homes.mjs",
     "eval:cv": "node scripts/eval-cv.mjs",
     "accept:detection-baseline": "node scripts/accept-detection-baseline.mjs",

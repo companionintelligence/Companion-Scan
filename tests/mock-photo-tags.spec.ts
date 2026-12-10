@@ -11,6 +11,7 @@
  * Run: node scripts/test-box.mjs tests/mock-photo-tags.spec.ts --workers=1 --retries=0
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { NO_CATEGORY_GROUP, TAG_MENU } from '../src/shared/thing-categories'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -214,7 +215,8 @@ test.describe('photo tags', () => {
     // Straight ahead of the camera: the principal point, (240, 320) of 480 × 640, so the middle of the photo.
     const marker = page.locator('.pv-marker', { hasText: 'chair' })
     await expect(marker).toBeVisible()
-    await expect(marker).toHaveAttribute('style', /left: 50%; top: 50%/)
+    // Placed through custom properties since #371's one stylesheet (`.pv-marker` reads --pv-x and --pv-y).
+    await expect(marker).toHaveAttribute('style', /--pv-x: 50%; --pv-y: 50%/)
     await expect(page.locator('.pv-meta')).toContainText('480×640')
     // No category yet: the one its name implies is offered, marked as a suggestion.
     await expect(page.locator('.pv-tag-category')).toHaveText('Furniture?')
@@ -247,12 +249,52 @@ test.describe('photo tags', () => {
     await page.locator('.pv-marker', { hasText: 'chair' }).click()
     await page.locator('.pv-chips .tag-chip', { hasText: /^table$/ }).click()
     await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
-    expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, label: 'table' })
+    // A label picked in a group of the tag menu is filed under it: one patch, the label and the category together.
+    expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, label: 'table', facts: { category: 'Furniture' } })
     // The photo, the 3D label and the Items list all read the same patch.
     await expect(page.locator('.pv-marker', { hasText: 'table' })).toBeVisible()
     await expect(page.locator('.label3d', { hasText: 'table' }).first()).toBeAttached()
     await page.click('#tab-btn-scans')
     await expect(page.locator('#items-list')).toContainText('table')
+  })
+
+  test('the tag editor is the one tag menu: the current tag above, the same groups in the same order as the scanners', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    await mockPlace(page, state)
+    await openPhoto(page)
+    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    // The thing's current tag, above the groups: its name, and the category its name implies, not set yet.
+    await expect(page.locator('.pv-current')).toContainText('chair')
+    await expect(page.locator('.pv-current')).toContainText('Furniture?')
+    // The quick groups as chips, the rest in More, in TAG_MENU's order: the order the phone sheet and the headset use.
+    const groups = page.getByLabel('Companion Memory category', { exact: true })
+    const quick = await groups.locator('.tag-chip').allTextContents()
+    const more = await page.getByLabel('More Companion Memory categories').locator('option').allTextContents()
+    expect([...quick, ...more.slice(1)]).toEqual(TAG_MENU.map((group) => group.name))
+    // The open group is the one its name implies; its labels are under it.
+    const labels = page.getByLabel('Quick tags', { exact: true }).locator('.tag-chip')
+    await expect(labels).toHaveText(TAG_MENU[0]!.labels.filter((label) => label !== 'other'))
+    // The group Memory has no category for opens without saving anything.
+    await groups.locator('.tag-chip', { hasText: NO_CATEGORY_GROUP }).click()
+    await expect(labels).toHaveText(['lamp', 'plant', 'door', 'window'])
+    expect(state.posted).toHaveLength(0)
+    // A group from More files the thing under it, and opens it.
+    await page.getByLabel('More Companion Memory categories').selectOption('Photography')
+    await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
+    expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, facts: { category: 'Photography' } })
+    expect(state.posted[0]).not.toHaveProperty('label')
+    await expect(page.locator('.pv-tag-category')).toHaveText('Photography')
+  })
+
+  test('a tag the scanner filed reads back in the editor under the same group, as a person\'s', async ({ page }) => {
+    // What the phone's Tag sheet or the headset panel stores for a sofa picked under Furniture (src/scene/manual-tag.ts),
+    // as the GLB export carries it (src/export/gltf.ts).
+    await mockPlace(page, { patches: [], posted: [] }, [FRAME], { origin: 'user', facts: { category: 'Furniture' }, factSources: { category: 'user' } })
+    await openPhoto(page)
+    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture')
+    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await expect(page.locator('.pv-category-source')).toHaveText('Set by a person')
+    await expect(page.getByLabel('Companion Memory category', { exact: true }).locator('.tag-chip.active')).toHaveText('Furniture')
   })
 
   test('Photos of this narrows the Photos tab to the photos that show the thing', async ({ page }) => {
@@ -391,8 +433,8 @@ test.describe('photo tags', () => {
     const lamp = page.locator('.pv-marker', { hasText: 'lamp' })
     await expect(lamp).toHaveClass(/active/)
     const at = (await lamp.getAttribute('style')) ?? ''
-    expect(Number(/left: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(87.5, 0)
-    expect(Number(/top: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(15.6, 0)
+    expect(Number(/--pv-x: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(87.5, 0)
+    expect(Number(/--pv-y: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(15.6, 0)
     await expect(page.locator('.pv-editor')).toBeVisible()
   })
 

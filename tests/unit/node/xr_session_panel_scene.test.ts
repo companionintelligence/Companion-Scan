@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import { XrSessionPanel, pressedByXrPanel } from '../../../src/ar/xr-session-panel.ts'
 import { PANEL_PX, panelButtons, panelPointToWorld, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
 import { ADD_MANUAL_TAG_EVENT, type AddManualTagDetail } from '../../../src/shared/scan-events.ts'
-import { LABEL_CHOICES } from '../../../src/viewer/xr-world-model.ts'
+import { NO_CATEGORY_GROUP, TAG_MENU } from '../../../src/shared/thing-categories.ts'
 import type { SceneCapability } from '../../../src/ar/provider.ts'
 import type { Quat, SceneGraphSummary, Vec3 } from '../../../src/world/types.ts'
 
@@ -232,7 +232,7 @@ test('the panel\'s press is marked on the page\'s control while its click runs, 
   assert.equal(pressedByXrPanel(null), false)
 })
 
-test('Add tag: the label cycles through the short list, the ray aims at the room, and a trigger off the card places it there', (t) => {
+test('Add tag: the menu\'s groups step and open, the label steps in its group, and a trigger off the card places it there, filed under the group', (t) => {
   t.mock.method(console, 'log', () => {})
   const placed: AddManualTagDetail[] = []
   const listener = (event: Event) => placed.push((event as CustomEvent<AddManualTagDetail>).detail)
@@ -242,13 +242,27 @@ test('Add tag: the label cycles through the short list, the ray aims at the room
     rig.tick()
     rig.press('add-tag')
     assert.equal(rig.state.mode, 'tag')
-    assert.equal(rig.state.tag?.label, LABEL_CHOICES[0])
+    // First a group: the menu's first, in its order.
+    assert.equal(rig.state.tag?.group, TAG_MENU[0]!.name)
+    assert.equal(rig.state.tag?.label, null)
     rig.press('tag-next')
-    rig.press('tag-next')
-    assert.equal(rig.state.tag?.label, LABEL_CHOICES[2])
+    assert.equal(rig.state.tag?.group, TAG_MENU[1]!.name)
     rig.press('tag-prev')
-    assert.equal(rig.state.tag?.label, LABEL_CHOICES[1])
-    // Aimed at the floor 2 m ahead: the card says what the ray is on.
+    assert.equal(rig.state.tag?.group, TAG_MENU[0]!.name)
+    // Aimed at the floor while a group is being chosen, a trigger opens the group and places nothing.
+    rig.aimAtPoint({ x: 0.15, y: 0, z: -2 })
+    rig.tick()
+    rig.tick()
+    rig.select()
+    assert.equal(placed.length, 0)
+    const furniture = TAG_MENU[0]!
+    assert.equal(rig.state.tag?.label, furniture.labels[0])
+    rig.press('tag-next')
+    rig.press('tag-next')
+    assert.equal(rig.state.tag?.label, furniture.labels[2])
+    rig.press('tag-prev')
+    assert.equal(rig.state.tag?.label, furniture.labels[1])
+    // Aimed at the floor 2 m ahead again (a press aims at the card): the card says what the ray is on.
     rig.aimAtPoint({ x: 0.15, y: 0, z: -2 })
     rig.tick()
     rig.tick()
@@ -256,30 +270,44 @@ test('Add tag: the label cycles through the short list, the ray aims at the room
     rig.select()
     assert.equal(placed.length, 1)
     const tag = placed[0]!
-    assert.equal(tag.label, LABEL_CHOICES[1])
+    assert.equal(tag.label, furniture.labels[1])
+    assert.equal(tag.category, 'Furniture', 'filed under the group it was picked in, in Memory\'s spelling')
     assert.equal(tag.sceneObjectId, 'plane-x-1')
     assert.ok(Math.abs(tag.worldPos.y) < 1e-9 && Math.abs(tag.worldPos.z + 2) < 1e-6 && Math.abs(tag.worldPos.x - 0.15) < 1e-6, JSON.stringify(tag.worldPos))
     rig.tick()
-    assert.equal(rig.state.note, `Placed: ${LABEL_CHOICES[1]}`)
+    assert.equal(rig.state.note, `Placed: ${furniture.labels[1]}`)
     // Aimed at the sky: nothing to place on, and the card says so.
     rig.aimAtPoint({ x: 0.15, y: 5, z: -1 })
     rig.select()
     assert.equal(placed.length, 1)
     rig.tick()
     assert.match(rig.state.note ?? '', /Nothing there to tag/)
+    // Groups goes back to the groups; Open opens the one named. The no-category group files a lamp under none.
+    rig.press('tag-back')
+    assert.equal(rig.state.tag?.label, null)
+    const noCategory = TAG_MENU.findIndex((group) => group.category === null)
+    for (let k = 0; k < noCategory; k++) rig.press('tag-next')
+    assert.equal(rig.state.tag?.group, NO_CATEGORY_GROUP)
+    rig.press('tag-open')
+    assert.equal(rig.state.tag?.label, 'lamp')
+    rig.aimAtPoint({ x: 0.15, y: 0, z: -2 })
+    rig.select()
+    assert.equal(placed.length, 2)
+    assert.equal(placed[1]!.label, 'lamp')
+    assert.equal(placed[1]!.category, null)
     // A trigger on the card is a press, never a tag.
     rig.press('tag-done')
     assert.equal(rig.state.mode, 'scan')
-    assert.equal(placed.length, 1)
+    assert.equal(placed.length, 2)
     rig.aimAtPoint({ x: 0.15, y: 0, z: -2 })
     rig.select()
-    assert.equal(placed.length, 1, 'out of tag mode, a trigger at the room does nothing')
+    assert.equal(placed.length, 2, 'out of tag mode, a trigger at the room does nothing')
   } finally {
     page.removeEventListener(ADD_MANUAL_TAG_EVENT, listener)
   }
 })
 
-test('a thumbstick flick steps the label once per push, in tag mode only', (t) => {
+test('a thumbstick flick steps the group, or the open group\'s label, once per push, in tag mode only', (t) => {
   t.mock.method(console, 'log', () => {})
   const rig = new Rig(stubScene().scene)
   rig.tick()
@@ -288,16 +316,25 @@ test('a thumbstick flick steps the label once per push, in tag mode only', (t) =
   rig.controller.gamepad.axes[3] = 0
   rig.tick()
   rig.press('add-tag')
-  assert.equal(rig.state.tag?.label, LABEL_CHOICES[0], 'the flick before tag mode did nothing')
+  assert.equal(rig.state.tag?.group, TAG_MENU[0]!.name, 'the flick before tag mode did nothing')
   rig.controller.gamepad.axes[3] = -0.9
   rig.tick()
   rig.tick()
   rig.controller.gamepad.axes[3] = 0
   rig.tick()
-  assert.equal(rig.state.tag?.label, LABEL_CHOICES[1], 'one push, one step, however long it is held')
+  assert.equal(rig.state.tag?.group, TAG_MENU[1]!.name, 'one push, one group, however long it is held')
   rig.controller.gamepad.axes[3] = 0.9
   rig.tick()
-  assert.equal(rig.state.tag?.label, LABEL_CHOICES[0], 'down steps back')
+  rig.controller.gamepad.axes[3] = 0
+  rig.tick()
+  assert.equal(rig.state.tag?.group, TAG_MENU[0]!.name, 'down steps back')
+  rig.press('tag-open')
+  rig.controller.gamepad.axes[3] = -0.9
+  rig.tick()
+  rig.controller.gamepad.axes[3] = 0
+  rig.tick()
+  assert.equal(rig.state.tag?.label, TAG_MENU[0]!.labels[1], 'in an open group, the stick steps its labels')
+  assert.equal(rig.state.tag?.group, TAG_MENU[0]!.name)
 })
 
 test('without a room the card is the scan card it was: no room line, no Set up room, no Add tag', () => {

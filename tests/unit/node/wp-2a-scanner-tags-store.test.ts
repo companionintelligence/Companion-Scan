@@ -30,7 +30,7 @@ import {
   SCENE_OBJECT_KEY_PREFIX, followSceneVolume, isSceneObjectVolume, sceneObjectChanges, sceneObjectLabel, sceneVolumeDetection,
   startSceneObjectSync,
 } from '../../../src/scene/scene-objects.ts'
-import { MANUAL_TAG_KEY_PREFIX, cleanTagLabel, headingOf, manualTagDetection, manualTagKey } from '../../../src/scene/manual-tag.ts'
+import { MANUAL_TAG_KEY_PREFIX, cleanTagLabel, headingOf, manualTagCategory, manualTagDetection, manualTagKey } from '../../../src/scene/manual-tag.ts'
 import { fakeScanIdb } from './support/fake-scan-idb.ts'
 
 function detection(label: string, x = 0, extra: Partial<WorldDetection> = {}): WorldDetection {
@@ -640,6 +640,22 @@ test('a tag placed by hand is the person\'s detection, at the spot, facing the w
   assert.equal(det.observations[0]?.label, 'reading lamp')
   assert.equal(det.aiLabel, undefined)
   assert.equal(det.facts, undefined)
+})
+
+test('a tag placed by hand is filed under its menu group as the person\'s category, in Memory\'s spelling', () => {
+  const at = { x: 0, y: 0, z: -1 }
+  const sofa = manualTagDetection({ worldPos: at, label: 'sofa', now: 1, sessionId: 's' })!
+  assert.deepEqual(sofa.facts, { category: 'Furniture' }, 'the group the menu files the label under')
+  assert.deepEqual(sofa.factSources, { category: 'user' })
+  const named = manualTagDetection({ worldPos: at, label: 'Espresso machine', now: 1, sessionId: 's', category: 'Appliances' })!
+  assert.deepEqual(named.facts, { category: 'Appliances' }, 'a typed name filed under the group that was open')
+  const lamp = manualTagDetection({ worldPos: at, label: 'lamp', now: 1, sessionId: 's' })!
+  assert.equal(lamp.facts, undefined, 'the menu files a lamp under no category, so none is stored')
+  const unfiled = manualTagDetection({ worldPos: at, label: 'sofa', now: 1, sessionId: 's', category: null })!
+  assert.equal(unfiled.facts, undefined, 'a null category is none, whatever the label')
+  const otherInGroup = manualTagDetection({ worldPos: at, label: 'other', now: 1, sessionId: 's', category: 'Office' })!
+  assert.deepEqual(otherInGroup.facts, { category: 'Office' })
+  assert.equal(manualTagCategory('sofa', 'furniture' as never), null, 'only Memory\'s spelling is stored')
 })
 
 test('a headset tag keeps the scene object its ray hit, and a phone tap keeps where it was tapped', () => {

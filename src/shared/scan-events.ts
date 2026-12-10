@@ -3,6 +3,7 @@
  * the page in src/main.ts). Dispatched and heard on `window`.
  */
 import type { Vec3 } from '../world/types.ts'
+import type { ThingCategory } from './thing-categories.ts'
 
 /**
  * A person placed a tag by hand from inside a headset session (the panel's "Add tag here", aimed with a
@@ -15,6 +16,8 @@ export interface AddManualTagDetail {
   worldPos: Vec3
   /** A label from the panel's choices; the editor can rename it later. */
   label: string
+  /** The Memory category of the tag menu group it was picked in (src/shared/thing-categories.ts TAG_MENU); null: none. */
+  category?: ThingCategory | null
   /** The scene plane or mesh it was placed on, when there is one. */
   sceneObjectId?: string
 }

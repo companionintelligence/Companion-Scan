@@ -147,12 +147,20 @@ test('the card says whether the camera records and what the room holds, and the 
   assert.deepEqual(panelTextArea(SCAN), { top: 96, bottom: PANEL_PX.height - 40 - 120 - 12, lineHeight: 36, fontPx: 28 }, 'the one-row card as before')
 })
 
-test('tag mode: the label a press places, what the ray is on, and Previous, Next and Done', () => {
-  const tagging: PanelState = { ...ROOM, mode: 'tag', tag: { label: 'sofa', aim: 'floor' } }
-  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-done', 'Done']])
+test('tag mode: the group being chosen, then the label a press places, what the ray is on, and the four buttons', () => {
+  const choosing: PanelState = { ...ROOM, mode: 'tag', tag: { group: 'Furniture', groupNumber: 1, groups: 31, label: null, aim: 'floor' } }
+  assert.deepEqual(panelButtons(choosing).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-open', 'Open'], ['tag-done', 'Done']])
+  assert.ok(laidOut(panelButtons(choosing)))
+  assert.deepEqual(panelLines(choosing), [
+    'Add tag: Furniture',
+    'Group 1 of 31. Thumbstick or Previous and Next for another',
+    'Pull the trigger or press Open to see what is in it',
+  ])
+  const tagging: PanelState = { ...choosing, tag: { ...choosing.tag!, label: 'sofa' } }
+  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-back', 'Groups'], ['tag-done', 'Done']])
   assert.ok(laidOut(panelButtons(tagging)))
-  assert.deepEqual(panelLines(tagging), ['Add tag: sofa', 'Aiming at: floor', 'Pull the trigger or pinch to place it there'])
-  assert.equal(panelLines({ ...tagging, tag: { label: 'sofa', aim: null } })[1], 'Aim at the floor, a wall or a piece of furniture')
+  assert.deepEqual(panelLines(tagging), ['Add tag: sofa', 'In Furniture', 'Aiming at: floor', 'Pull the trigger or pinch to place it there'])
+  assert.equal(panelLines({ ...tagging, tag: { ...tagging.tag!, aim: null } })[2], 'Aim at the floor, a wall or a piece of furniture')
   // The consent question wins over everything.
   assert.deepEqual(panelButtons({ ...ROOM, mode: 'consent' }).map((b) => b.action), ['consent-allow', 'consent-decline'])
 })

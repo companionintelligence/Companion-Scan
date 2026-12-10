@@ -25,7 +25,7 @@ menu, with the same groups, on every scanner and in the server editor (0004).
 | 0001 | [A detection records the keyframe, box and epoch it was seen in](0001-detection-provenance.md) | — | planned |
 | 0002 | [Photo markers use the recorded box, with projection as the fallback](0002-markers-from-provenance.md) | 0001 | planned |
 | 0003 | [An epoch filter in `framesSeeing`](0003-epoch-filter.md) | — | planned |
-| 0004 | [One tag menu everywhere: every scanner and the server editor, the same groups](0004-one-tag-menu-everywhere.md) | `26-memory-contract/0004` for the six shown first | planned, **first** |
+| 0004 | [One tag menu everywhere: every scanner and the server editor, the same groups](0004-one-tag-menu-everywhere.md) | `26-memory-contract/0004` for the six shown first | built 2026-12-10 on its branch, not merged; phone and headset runs outstanding |
 | — | ~~0005 Tag edits go back to the phone~~ | — | withdrawn: decision 3 is no (2026-12-08) |
 
 ## Order
@@ -42,8 +42,9 @@ and 0003 in parallel: 0001 touches the capture and the sidecar, and 0003 touches
 
 ## Atlas
 
-A wave card (0 / 4, planned). Diffs are planned on the `FrameObservation` row (an epoch filter), on the detection
-provenance in the "GLB scan export" card (keyframe id, epoch), and on every tag UI (one menu, 0004).
+A wave card. Diffs are planned on the `FrameObservation` row (an epoch filter) and on the detection provenance in the
+"GLB scan export" card (keyframe id, epoch). The atlas has no card for the tag UIs, so 0004's diff is on the
+`WorldDetection` row, where a tag's label and its `category` fact live.
 
 ## Test plan
 

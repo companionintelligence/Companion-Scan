@@ -1,0 +1,266 @@
+{
+  "about": "The one tag menu: Companion Memory's categories as groups, quick ones first, each with the labels filed under it. A label picked in a group is written with the group's category as its `category` fact (none for the group whose category is null). Generated from src/shared/thing-categories.ts (TAG_MENU) by npm run gen:tag-menu; do not edit by hand.",
+  "otherLabel": "other",
+  "noCategoryGroup": "No category",
+  "groups": [
+    {
+      "category": "Furniture",
+      "name": "Furniture",
+      "labels": [
+        "chair",
+        "table",
+        "sofa",
+        "bed",
+        "shelf",
+        "desk",
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Electronics",
+      "name": "Electronics",
+      "labels": [
+        "tv",
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Appliances",
+      "name": "Appliances",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Decorations and Home Décor",
+      "name": "Decorations and Home Décor",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Office",
+      "name": "Office",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Kitchenware and Cooking Equipment",
+      "name": "Kitchenware and Cooking Equipment",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Books and Magazines",
+      "name": "Books and Magazines",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Bedding",
+      "name": "Bedding",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Organizational",
+      "name": "Organizational",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Art",
+      "name": "Art",
+      "labels": [
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": null,
+      "name": "No category",
+      "labels": [
+        "lamp",
+        "plant",
+        "door",
+        "window",
+        "other"
+      ],
+      "quick": true
+    },
+    {
+      "category": "Apparel",
+      "name": "Apparel",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Footwear",
+      "name": "Footwear",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Vehicles",
+      "name": "Vehicles",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Jewelry and Accessories",
+      "name": "Jewelry and Accessories",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Personal Care",
+      "name": "Personal Care",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Sporting and Fitness",
+      "name": "Sporting and Fitness",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Tools and Home Improvement Items",
+      "name": "Tools and Home Improvement Items",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Toys and Games",
+      "name": "Toys and Games",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Instruments",
+      "name": "Instruments",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Gardening",
+      "name": "Gardening",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Outdoor and Camping Gear",
+      "name": "Outdoor and Camping Gear",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Pet Supplies",
+      "name": "Pet Supplies",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Food",
+      "name": "Food",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Cleaning",
+      "name": "Cleaning",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Medical",
+      "name": "Medical",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Travel",
+      "name": "Travel",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Collectibles",
+      "name": "Collectibles",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Eyewear",
+      "name": "Eyewear",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Watches",
+      "name": "Watches",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    },
+    {
+      "category": "Photography",
+      "name": "Photography",
+      "labels": [
+        "other"
+      ],
+      "quick": false
+    }
+  ]
+}

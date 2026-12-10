@@ -113,6 +113,7 @@ class El {
     }
   }
   append(...nodes: El[]): void { for (const n of nodes) { n.parent = this; this.children.push(n) } }
+  replaceChildren(...nodes: El[]): void { for (const n of this.children) n.parent = null; this.children = []; this.append(...nodes) }
   appendChild(n: El): El { this.append(n); return n }
   insertBefore(n: El): void { this.append(n) }
   after(n: El): void { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, n); n.parent = this.parent } }
@@ -177,6 +178,7 @@ install([])
 const { buildDetectionEditForm, factsPatchFromText, factsText } = await import('../../../src/ui/detection-edit-form.ts')
 const { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } = await import('../../../src/ui/detection-facts.ts')
 const { MAX_TAG_RANGE_M, TAG_ARMED_TEXT, TAG_CANCELLED_TEXT, TAG_CHOICES, TAG_READING_TEXT, canvasPoint, mountAddTag, tagRefusalText } = await import('../../../src/ui/add-tag.ts')
+const { NO_CATEGORY_GROUP, TAG_MENU, TAG_MENU_LABELS } = await import('../../../src/shared/thing-categories.ts')
 const { DetectionStore } = await import('../../../src/scene/store.ts')
 const { SidePanel } = await import('../../../src/ui/panel.ts')
 
@@ -390,13 +392,14 @@ test('the card\'s Save writes the facts a person typed, as theirs', async () => 
 
 // ── The Tag control ────────────────────────────────────────────────────────────────────────────────
 
-test('the tag refusals say what to do, and the short list is the headset\'s without its catch-all', () => {
+test('the tag refusals say what to do, and the sheet\'s labels are the tag menu\'s without its catch-all', () => {
   assert.match(tagRefusalText({ reason: 'no-hit' }), /No surface found there/)
   assert.match(tagRefusalText({ reason: 'too-few-hits' }), /No surface found there/)
   assert.match(tagRefusalText({ reason: 'too-far', rangeM: 6.4 }), /6\.4 m away/)
   assert.match(tagRefusalText({ reason: 'tracking' }), /Tracking is recovering/)
   assert.match(tagRefusalText({ reason: 'unsteady' }), /Hold the phone still/)
   assert.ok(TAG_CHOICES.includes('sofa') && !TAG_CHOICES.includes('other'))
+  assert.equal(TAG_CHOICES, TAG_MENU_LABELS, 'read from TAG_MENU, not a list of its own')
   assert.equal(MAX_TAG_RANGE_M, 5)
   assert.deepEqual(canvasPoint(100, 200, { left: 0, top: 0, width: 400, height: 800 }), { x: 0.25, y: 0.25 })
   assert.equal(canvasPoint(500, 200, { left: 0, top: 0, width: 400, height: 800 }), null)
@@ -406,7 +409,7 @@ test('the tag refusals say what to do, and the short list is the headset\'s with
 function tagRig(overrides: Partial<Parameters<typeof mountAddTag>[0]> = {}) {
   const body = install(['add-tag-btn', 'camerafeed'])
   const said: string[] = []
-  const placed: Array<{ position: unknown; label: string }> = []
+  const placed: Array<{ position: unknown; label: string; category?: string | null }> = []
   const reads: Array<[number, number]> = []
   const button = registry.get('add-tag-btn')!
   const canvas = registry.get('camerafeed')!
@@ -415,7 +418,7 @@ function tagRig(overrides: Partial<Parameters<typeof mountAddTag>[0]> = {}) {
     canvas: canvas as unknown as HTMLElement,
     blocked: () => null,
     readTap: async (x, y) => { reads.push([x, y]); return { position: { x: 1, y: 0.5, z: -2 } } },
-    place: async (position, label) => { placed.push({ position, label }); return `Tagged ${label}` },
+    place: async (position, label, _tap, category) => { placed.push({ position, label, category }); return `Tagged ${label}` },
     say: (text) => said.push(text),
     ...overrides,
   })
@@ -425,7 +428,10 @@ function tagRig(overrides: Partial<Parameters<typeof mountAddTag>[0]> = {}) {
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
   const sheet = () => body.find((n) => n.id === 'tag-sheet')[0] ?? null
-  return { tag, button, canvas, said, placed, reads, tap, sheet }
+  /** The sheet's buttons of one kind, by their words. */
+  const chips = (kind: string) => sheet()!.find((n) => n.className.split(' ').includes(kind))
+  const chip = (kind: string, text: string) => chips(kind).find((n) => n.textContent === text) ?? null
+  return { tag, button, canvas, said, placed, reads, tap, sheet, chips, chip }
 }
 
 test('Tag arms the next tap; the tap is read, a label is chosen from the list, and the tag is placed', async () => {
@@ -441,11 +447,13 @@ test('Tag arms the next tap; the tap is read, a label is chosen from the list, a
   assert.equal(rig.said.at(-1), TAG_READING_TEXT, 'the person is asked to hold still while the spot is read')
   const sheet = rig.sheet()
   assert.ok(sheet, 'the label sheet is open')
-  const chair = sheet.find((n) => n.className.includes('tag-sheet-choice') && n.textContent === 'chair')[0]
+  assert.equal(rig.chips('tag-sheet-choice').length, 0, 'no group is open yet, so no labels show')
+  rig.chip('tag-sheet-group', 'Furniture')!.click()
+  const chair = rig.chip('tag-sheet-choice', 'chair')
   assert.ok(chair)
   chair.click()
   await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.deepEqual(rig.placed, [{ position: { x: 1, y: 0.5, z: -2 }, label: 'chair' }])
+  assert.deepEqual(rig.placed, [{ position: { x: 1, y: 0.5, z: -2 }, label: 'chair', category: 'Furniture' }])
   assert.equal(rig.said.at(-1), 'Tagged chair')
   assert.equal(rig.tag.armed, false, 'one tap, one tag')
   assert.equal(rig.sheet(), null)
@@ -460,6 +468,7 @@ test('a typed name is used as the label; Cancel places nothing and disarms', asy
   sheet.find((n) => n.className.includes('tag-sheet-add'))[0]!.click()
   await new Promise<void>((resolve) => setImmediate(resolve))
   assert.equal(rig.placed[0]?.label, 'Espresso machine')
+  assert.equal(rig.placed[0]?.category, null, 'typed with no group open: filed under none')
 
   rig.button.click()
   await rig.tap(10, 10)
@@ -497,9 +506,33 @@ test('pressing Tag while the label sheet is open closes it, places nothing, and 
   rig.button.click()
   await rig.tap(20, 20)
   assert.ok(rig.sheet(), 'the tap was read: the first one is not still waiting on a closed sheet')
-  rig.sheet()!.find((n) => n.className.includes('tag-sheet-choice') && n.textContent === 'lamp')[0]!.click()
+  rig.chip('tag-sheet-group', NO_CATEGORY_GROUP)!.click()
+  rig.chip('tag-sheet-choice', 'lamp')!.click()
   await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.deepEqual(rig.placed.map((p) => p.label), ['lamp'])
+  assert.deepEqual(rig.placed.map((p) => [p.label, p.category]), [['lamp', null]])
+})
+
+test('the sheet is the tag menu: its quick groups in order, the rest behind More, the open group\'s labels; a typed name is filed under the open group', async () => {
+  const rig = tagRig()
+  rig.button.click()
+  await rig.tap(10, 10)
+  const groups = rig.chips('tag-sheet-group')
+  assert.deepEqual(groups.map((n) => n.textContent), TAG_MENU.filter((g) => g.quick).concat(TAG_MENU.filter((g) => !g.quick)).map((g) => g.name), 'every group, in the menu\'s order')
+  assert.deepEqual(groups.map((n) => n.textContent), TAG_MENU.map((g) => g.name))
+  const more = rig.sheet()!.find((n) => n.className.includes('tag-sheet-more-groups'))[0]!
+  assert.equal(more.hidden, true, 'the groups past the quick ones wait behind More')
+  assert.ok(!more.children.some((n) => TAG_MENU.find((g) => g.name === n.textContent)?.quick), 'only the rest are behind More')
+  rig.chips('tag-sheet-more')[0]!.click()
+  assert.equal(more.hidden, false)
+  rig.chip('tag-sheet-group', 'Electronics')!.click()
+  assert.deepEqual(rig.chips('tag-sheet-choice').map((n) => n.textContent), ['tv'], 'the open group\'s labels, without the catch-all')
+  assert.equal(rig.chip('tag-sheet-group', 'Electronics')!.getAttribute('aria-expanded'), 'true')
+  rig.chip('tag-sheet-group', 'Photography')!.click()
+  assert.equal(rig.chips('tag-sheet-choice').length, 0, 'a group with no label of its own: a typed name is how to fill it')
+  ;(rig.sheet()!.find((n) => n.className.includes('tag-sheet-input'))[0]!).value = 'Film camera'
+  rig.sheet()!.find((n) => n.className.includes('tag-sheet-add'))[0]!.click()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(rig.placed.map((p) => [p.label, p.category]), [['Film camera', 'Photography']])
 })
 
 test('Tag says why when a tag cannot be added now, and does not arm', () => {

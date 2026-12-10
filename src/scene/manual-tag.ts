@@ -8,7 +8,11 @@
  *    placeholder box in the GLB faces the way the person looked;
  *  - bbox the tapped point as a box of no size ([x, y, x, y], image fractions), or the centre of the view for a headset
  *    ray; the export then draws its smallest placeholder box;
- *  - no description and no facts until a person (or a later sighting, mergeDetections) gives them.
+ *  - the category it was filed under in the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket
+ *    0004) as its `category` fact, in Memory's spelling and a person's (source 'user'): the one the sheet or the panel
+ *    names, else the group the menu files its label under. No category for a label the menu files under none or does
+ *    not have, unless one is named;
+ *  - no description and no other facts until a person (or a later sighting, mergeDetections) gives them.
  *
  * Keyed `user:<uuid>`, so two tags with one label in one spot stay two. Later captures of the same object merge into
  * it (mergeDetections matches its label within DEDUP_RADIUS_M) and add facts where it has none; nothing replaces
@@ -18,6 +22,7 @@
  */
 import type { Quat, Vec3 } from '../world/types.ts'
 import { observationFromDetection } from '../spatial/resolver.ts'
+import { isThingCategory, tagMenuCategoryOf, type ThingCategory } from '../shared/thing-categories.ts'
 import type { WorldDetection } from '../spatial/resolver.ts'
 
 export const MANUAL_TAG_KEY_PREFIX = 'user:'
@@ -66,6 +71,18 @@ export interface ManualTagInput {
   imagePoint?: { x: number; y: number }
   /** The scene plane or mesh the headset's ray hit, when it says. */
   sceneObjectId?: string
+  /**
+   * The Memory category the person filed it under from the tag menu. Absent: the group the menu files the label under
+   * (tagMenuCategoryOf). Null: none, whatever the label.
+   */
+  category?: ThingCategory | null
+}
+
+/** The category a tag placed by hand is stored with: the one named (when it is Memory's), else its label's menu group. */
+export function manualTagCategory(label: string, category?: ThingCategory | null): ThingCategory | null {
+  if (category === null) return null
+  if (category !== undefined) return isThingCategory(category) ? category : null
+  return tagMenuCategoryOf(label)
 }
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
@@ -86,8 +103,10 @@ export function manualTagDetection(input: ManualTagInput): WorldDetection | null
     description: '',
     bbox: [point.x, point.y, point.x, point.y] as [number, number, number, number],
   }
+  const category = manualTagCategory(label, input.category)
   return {
     ...raw,
+    ...(category ? { facts: { category }, factSources: { category: 'user' as const } } : {}),
     detectionId: `det-user-${input.now}-${crypto.randomUUID().slice(0, 8)}`,
     observations: [observationFromDetection(raw, worldPos, worldRot, input.now, input.sessionId)],
     lastSeenAt: input.now,

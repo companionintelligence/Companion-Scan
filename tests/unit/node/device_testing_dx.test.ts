@@ -42,7 +42,7 @@ import {
 import { formatPoseDelta, poseDelta } from '../../../src/capture/pose-delta.ts'
 import { describeGrantedFeatures, xrSessionInit, xrSessionModeFrom, CAMERA_ACCESS_FEATURE } from '../../../src/ar/xr-session-features.ts'
 import { cameraLine, panelButtons, panelLines, sceneLine, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
-import { LABEL_CHOICES } from '../../../src/viewer/xr-world-model.ts'
+import { TAG_MENU } from '../../../src/shared/thing-categories.ts'
 import { PROBE_KEYS } from '../../../src/capture/probe-log.ts'
 import { FRAME_JUMP_TRANSLATION_M, FRAME_LOG_MAX, describeTracking } from '../../../src/ar/frame-epoch.ts'
 import { asScaleMode } from '../../../src/world/scale-mode.ts'
@@ -760,12 +760,17 @@ test('Checklist F quotes the entry page and the panel as they are', () => {
   }
   const labels = panelButtons(room).map((b) => b.label)
   for (const label of ['Set up room', 'Export', 'Add tag', 'Capture']) assert.ok(labels.includes(label) && body.includes(`**${label}**`), label)
-  const tagging: PanelState = { ...room, mode: 'tag', tag: { label: 'lamp', aim: 'floor' }, note: 'Placed: lamp' }
-  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Done'])
-  assert.ok(body.includes('**Next**') && body.includes('**Done**'))
-  assert.ok(LABEL_CHOICES.includes('lamp'), 'the label step 8 asks for is on the headset\'s list')
+  const furniture = TAG_MENU[0]!
+  const choosing: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: null, aim: null } }
+  assert.ok(panelLines(choosing).includes('Add tag: Furniture') && body.includes('`Add tag: Furniture`'), 'step 8 starts on the menu\'s first group')
+  assert.deepEqual(panelButtons(choosing).map((b) => b.label), ['Previous', 'Next', 'Open', 'Done'])
+  const tagging: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: furniture.labels[1]!, aim: 'floor' }, note: 'Placed: table' }
+  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Groups', 'Done'])
+  for (const button of ['Next', 'Previous', 'Open', 'Groups', 'Done']) assert.ok(body.includes(`**${button}**`), button)
+  assert.equal(furniture.labels[1], 'table', 'one Next from the first label of Furniture is the label step 8 places')
+  assert.ok(panelLines(tagging).includes('Add tag: table') && body.includes('`Add tag: table`'))
   assert.ok(panelLines(tagging).includes('Aiming at: floor') && body.includes('`Aiming at: floor`'))
-  assert.ok(panelLines(tagging).includes('Placed: lamp') && body.includes('`Placed: lamp`'))
+  assert.ok(panelLines(tagging).includes('Placed: table') && body.includes('`Placed: table`'))
   assert.ok(read('src/ar/xr-session-panel.ts').includes('this.say(`Placed: ${detail.label}`)'))
   assert.ok(body.includes(`\`${cameraLine('live')}\` in red`) && body.includes(`\`${cameraLine('off')}\``))
   assert.ok(sceneLine(room.scene!).startsWith('Room: ') && body.includes("The panel's Room line counts planes, meshes and objects"))

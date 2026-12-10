@@ -39,7 +39,7 @@ import { readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanIn
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
-import { LABEL_CHOICES } from './xr-world-model'
+import { TAG_MENU, TAG_MENU_LABELS } from '../shared/thing-categories'
 import { formatFactsSummary } from '../shared/object-facts'
 import { mountShareMenu, type ShareMenu } from './share-menu'
 import { mountViewMenu, type ViewMenu } from './view-menu'
@@ -1483,10 +1483,13 @@ function syncCatalogueControls(rows: CatalogueRow[]): void {
   scanSelect?.replaceChildren(new Option('All scans', ''), ...scans.map(scan => new Option(scan.name, scan.scanId)))
   if (scanSelect) scanSelect.value = catalogueFilter.scanId ?? ''
 
+  // The relabel suggestions: the one tag menu's labels in its order, each with its group, then this Place's own.
   const suggestions = document.getElementById('catalogue-label-options')
-  suggestions?.replaceChildren(...labels.map((label) => {
+  suggestions?.replaceChildren(...[...TAG_MENU_LABELS, ...labels.filter((label) => !TAG_MENU_LABELS.includes(label))].map((label) => {
     const option = document.createElement('option')
     option.value = label
+    const group = TAG_MENU.find((candidate) => candidate.labels.includes(label))
+    if (group) option.label = group.name
     return option
   }))
 }
@@ -4331,9 +4334,12 @@ function newObjectId(): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** The labels the new-object form offers: the editor's quick list (the headset's too), then the labels in this Place. */
+/**
+ * The labels the new-object form offers: the one tag menu's (TAG_MENU, src/shared/thing-categories.ts), in its order,
+ * then the labels in this Place. The form names the thing; its tag editor files it under a group.
+ */
 function newObjectSuggestions(): string[] {
-  return [...LABEL_CHOICES.filter((label) => label !== 'other'), ...labelOptions(catalogueRows().map((row) => row.catalogue))]
+  return [...TAG_MENU_LABELS, ...labelOptions(catalogueRows().map((row) => row.catalogue))]
 }
 
 /**
