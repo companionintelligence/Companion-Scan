@@ -15,7 +15,9 @@ import {
   DESKTOP_RETURN_URL,
   QUEST_RETURN_URL,
   safeRelativePath,
+  SHELL_EIGHTHWALL_RETURN_URL,
   SHELL_RETURN_URL,
+  SHELL_WEBXR_RETURN_URL,
   shellReturnFor,
   signSession,
   signUrlToken,
@@ -475,11 +477,13 @@ test("shell: initiate refuses a state that is not of the verifier's shape, and a
   assertEquals(web.get('oidc_shell_state'), '', 'a web sign-in keeps no app state')
 })
 
-test('shellReturnFor: only shell=1, shell=desktop and shell=quest start a shell sign-in, each to its own fixed scheme', () => {
+test('shellReturnFor: only known shell ids start a shell sign-in, each to its own fixed scheme', () => {
   assertEquals(shellReturnFor('1'), SHELL_RETURN_URL)
   assertEquals(shellReturnFor('desktop'), DESKTOP_RETURN_URL)
   assertEquals(shellReturnFor('quest'), QUEST_RETURN_URL)
-  for (const other of [undefined, '', '0', 'true', 'Desktop', 'Quest', 'https://evil.example', 'computer.ci.scan.desktop://auth']) {
+  assertEquals(shellReturnFor('8thwall'), SHELL_EIGHTHWALL_RETURN_URL)
+  assertEquals(shellReturnFor('webxr'), SHELL_WEBXR_RETURN_URL)
+  for (const other of [undefined, '', '0', 'true', 'Desktop', 'Quest', '8thWall', 'WebXR', 'https://evil.example', 'computer.ci.scan.desktop://auth']) {
     assertEquals(shellReturnFor(other), null, String(other))
   }
 })

@@ -168,4 +168,22 @@ public class ExampleUnitTest {
         assertThrows(IllegalArgumentException.class, () -> ScanARRules.rotateNv21(new byte[11], 4, 2, 90));
         assertThrows(IllegalArgumentException.class, () -> ScanARRules.rotateNv21(new byte[0], 0, 0, 90));
     }
+
+    @Test
+    public void selectsHighestResolutionCameraConfigUpToMaxLongEdge() {
+        int[] widths = new int[] { 640, 1280, 1920, 4032 };
+        int[] heights = new int[] { 480, 720, 1440, 3024 };
+        assertEquals(2, ScanARRules.selectBestCameraConfigIndex(widths, heights, ScanARRules.MAX_CAMERA_IMAGE_LONG_EDGE));
+        assertEquals(1, ScanARRules.selectBestCameraConfigIndex(new int[] { 4032, 2560 }, new int[] { 3024, 1920 }, 1920));
+    }
+
+    @Test
+    public void rotatesPinholeIntrinsicsAcrossAllQuarterTurns() {
+        float[] k90 = ScanARRules.rotateIntrinsics(1500f, 1510f, 950f, 700f, 1920, 1440, 90);
+        assertArrayEquals(new float[] { 1510f, 1500f, 739f, 950f }, k90, 1e-4f);
+        float[] k270 = ScanARRules.rotateIntrinsics(1500f, 1510f, 950f, 700f, 1920, 1440, 270);
+        assertArrayEquals(new float[] { 1510f, 1500f, 700f, 969f }, k270, 1e-4f);
+        float[] kBack = ScanARRules.rotateIntrinsics(k90[0], k90[1], k90[2], k90[3], 1440, 1920, 270);
+        assertArrayEquals(new float[] { 1500f, 1510f, 950f, 700f }, kBack, 1e-4f);
+    }
 }

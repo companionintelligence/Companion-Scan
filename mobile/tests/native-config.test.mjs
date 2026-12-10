@@ -31,10 +31,12 @@ test('a shell build may leave VITE_API_BASE unset; a value it is given must be a
   }
 });
 
-test('a build with a forced AR runtime takes that runtime\'s own name and icon', async () => {
+test('a build with a forced AR runtime takes that runtime\'s own name, icon, package suffix, and auth scheme', async () => {
   const gradle = await readFile(path.join(here, '../android/app/build.gradle'), 'utf8');
   // The meta tag vite.config.ts writes into the bundle cap sync copies in, and the folder laid over src/main.
   assert.match(gradle, /<meta name="scan-ar-runtime" content="\(8thwall\|webxr\)"/);
+  assert.match(gradle, /applicationIdSuffix forcedRuntimeSuffix/);
+  assert.match(gradle, /manifestPlaceholders = \[authScheme: authScheme\]/);
   assert.match(gradle, /debug\.res\.srcDir "src\/runtime-\$\{forcedRuntime\}\/res"/);
   assert.match(gradle, /release\.res\.srcDir "src\/runtime-\$\{forcedRuntime\}\/res"/);
   const { AR_RUNTIMES } = await import('../../scripts/native/build-web.mjs');
@@ -42,5 +44,6 @@ test('a build with a forced AR runtime takes that runtime\'s own name and icon',
   for (const runtime of AR_RUNTIMES) {
     const strings = await readFile(path.join(here, `../android/app/src/runtime-${runtime}/res/values/strings.xml`), 'utf8');
     assert.match(strings, /<string name="app_name">Scan [^<]+<\/string>/, runtime);
+    assert.match(strings, /<string name="custom_url_scheme">com\.companionintelligence\.scan\.[^<]+<\/string>/, runtime);
   }
 });

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The WebXR-only build's name, laid over src/main's (app/build.gradle). The app ID stays the Android app's. -->
+<!-- The WebXR-only build's name and scheme, laid over src/main's (app/build.gradle). -->
 <resources>
     <string name="app_name">Scan WebXR</string>
     <string name="title_activity_main">Scan WebXR</string>
+    <string name="custom_url_scheme">com.companionintelligence.scan.webxr</string>
 </resources>

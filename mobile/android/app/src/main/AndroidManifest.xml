@@ -43,7 +43,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.companionintelligence.scan" android:host="auth" />
+                <data android:scheme="${authScheme}" android:host="auth" />
             </intent-filter>
 
         </activity>

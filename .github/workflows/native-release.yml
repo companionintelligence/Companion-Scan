@@ -128,6 +128,8 @@ jobs:
     name: Desktop (${{ matrix.name }})
     needs: prepare
     runs-on: ${{ matrix.os }}
+    # The Linux leg builds in an ubuntu:22.04 container on the 24.04 runner (glibc floor 2.35).
+    container: ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu:22.04' || null }}
     timeout-minutes: 60
     strategy:
       fail-fast: true
@@ -144,14 +146,24 @@ jobs:
             tauri-args: --target universal-apple-darwin --bundles app,dmg
             bundle-dir: desktop/src-tauri/target/universal-apple-darwin/release/bundle
           - name: Linux
-            os: ubuntu-22.04
+            os: ubuntu-24.04
             rust-targets: x86_64-unknown-linux-gnu
             tauri-args: --bundles deb,rpm
             bundle-dir: desktop/src-tauri/target/release/bundle
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       BUNDLE_DIR: ${{ matrix.bundle-dir }}
+      DEBIAN_FRONTEND: noninteractive
     steps:
+      # ubuntu:22.04 has none of git, curl, sudo or a C toolchain, and the steps below need them.
+      - name: Prepare the ubuntu:22.04 container
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo build-essential pkg-config libssl-dev python3 file rpm
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false

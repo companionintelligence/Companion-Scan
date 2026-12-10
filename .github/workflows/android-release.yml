@@ -146,7 +146,9 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           apk=mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
           "$tools/aapt2" dump badging "$apk" > badging.txt
-          grep -q "^package: name='com.companionintelligence.scan' versionCode='$CODE' versionName='$VERSION'" badging.txt
+          EXPECTED_PKG="com.companionintelligence.scan"
+          if [ "$VARIANT" = "headset" ]; then EXPECTED_PKG="com.companionintelligence.scan.webxr"; fi
+          grep -q "^package: name='$EXPECTED_PKG' versionCode='$CODE' versionName='$VERSION'" badging.txt
           grep -q "^targetSdkVersion:'36'" badging.txt
           if grep -q "^application-debuggable" badging.txt; then echo "::error::the release APK is debuggable"; exit 1; fi
           "$tools/zipalign" -c -P 16 -v 4 "$apk" > zipalign.txt || { cat zipalign.txt; echo "::error::the APK's native libraries are not aligned for 16 KB pages"; exit 1; }

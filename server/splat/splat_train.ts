@@ -117,7 +117,7 @@ export interface SplatTrainRunOptions {
   trainIters?: number
   /** SH degree. Falls back to env BRUSH_SH_DEGREE, then 2. */
   shDegree?: number
-  /** Max image resolution. Falls back to env BRUSH_MAX_RES, then 1280. */
+  /** Max image resolution. Falls back to env BRUSH_MAX_RES, then 1920. */
   maxResolution?: number
   /**
    * Upper bound on gaussians, forwarded as `--max-splats`. Falls back to env
@@ -195,7 +195,7 @@ export function resolveParams(opts: SplatTrainRunOptions, resolvedBrushBin?: str
   const device = opts.device ?? process.env.BRUSH_DEVICE ?? ''
   const trainIters = opts.trainIters ?? intFromEnv('BRUSH_TRAIN_ITERS', 15000)
   const shDegree = opts.shDegree ?? intFromEnv('BRUSH_SH_DEGREE', 2)
-  const maxResolution = opts.maxResolution ?? intFromEnv('BRUSH_MAX_RES', 1280)
+  const maxResolution = opts.maxResolution ?? intFromEnv('BRUSH_MAX_RES', 1920)
   const maxSplats = opts.maxSplats ?? intFromEnv('BRUSH_MAX_SPLATS', DEFAULT_MAX_SPLATS)
   const evalEvery = opts.evalEvery ?? trainIters
   return { brushBin, device, trainIters, shDegree, maxResolution, maxSplats, evalEvery }

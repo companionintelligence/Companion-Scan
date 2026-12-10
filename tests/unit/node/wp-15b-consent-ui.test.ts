@@ -14,6 +14,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
@@ -481,7 +482,8 @@ test('the confirm says how many sessions this phone remembers, and that sending 
     const remove = footer.byId('keyframe-consent-delete')
     remove.emit('click')
     await settle()
-    assert.deepEqual(page.confirms, [confirmDeleteText({ sessions: 1, streaming: false })])
+    // A yes to the frames is followed by the second question, whether the scans made from them go too.
+    assert.deepEqual(page.confirms, [confirmDeleteText({ sessions: 1, streaming: false }), CONFIRM_DELETE_SCANS_TEXT])
 
     // With a stream running, the same tap says that it stops, and does stop it before the sessions are deleted.
     frames.consent.grant()

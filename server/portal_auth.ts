@@ -593,6 +593,8 @@ const HANDSHAKE_TTL_SEC = 600
  * Keep it in step with SHELL_RETURN_PREFIX in src/shared/shell-sign-in.ts.
  */
 export const SHELL_RETURN_URL = 'com.companionintelligence.scan://auth'
+export const SHELL_EIGHTHWALL_RETURN_URL = 'com.companionintelligence.scan.eighthwall://auth'
+export const SHELL_WEBXR_RETURN_URL = 'com.companionintelligence.scan.webxr://auth'
 /**
  * Where a desktop app sign-in ends: the desktop app's own URL scheme, registered by its installers
  * (desktop/src-tauri/tauri.conf.json, plugins.deep-link). Fixed like SHELL_RETURN_URL; the request
@@ -629,6 +631,8 @@ export function shellReturnFor(shell: string | undefined | null): string | null 
   if (shell === '1') return SHELL_RETURN_URL
   if (shell === 'desktop') return DESKTOP_RETURN_URL
   if (shell === 'quest') return QUEST_RETURN_URL
+  if (shell === '8thwall') return SHELL_EIGHTHWALL_RETURN_URL
+  if (shell === 'webxr') return SHELL_WEBXR_RETURN_URL
   return null
 }
 /** How long the one-time code from a shell sign-in waits to be exchanged. */
@@ -775,7 +779,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     else clearCookie(c, SHELL_STATE_COOKIE, '/authenticate')
     // Which app gets the code back. The desktop and Quest apps are marked with their `shell` value; the phone app's
     // sign-in sets nothing and is unchanged.
-    if (shellReturn === DESKTOP_RETURN_URL || shellReturn === QUEST_RETURN_URL) {
+    if (shellReturn && shellReturn !== SHELL_RETURN_URL) {
       setCookie(c, SHELL_APP_COOKIE, c.req.query('shell') ?? '', HANDSHAKE_TTL_SEC, secure, '/authenticate')
     } else clearCookie(c, SHELL_APP_COOKIE, '/authenticate')
     const { verifier, challenge } = await createPkcePair()
@@ -887,7 +891,15 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       const shellCode = b64url(crypto.getRandomValues(new Uint8Array(32)))
       shellCodes.set(shellCode, { challenge: shellChallenge, claims, expiresAt: Date.now() + SHELL_CODE_TTL_MS })
       clearCookie(c, REDIRECT_COOKIE, '/authenticate')
-      const app = appReturn === DESKTOP_RETURN_URL ? 'desktop app' : appReturn === QUEST_RETURN_URL ? 'Quest app' : 'shell'
+      const app = appReturn === DESKTOP_RETURN_URL
+        ? 'desktop app'
+        : appReturn === QUEST_RETURN_URL
+          ? 'Quest app'
+          : appReturn === SHELL_EIGHTHWALL_RETURN_URL
+            ? 'Scan 8W app'
+            : appReturn === SHELL_WEBXR_RETURN_URL
+              ? 'Scan WebXR app'
+              : 'shell'
       console.log(`[portal-auth] ${profile.email} signed in via Companion Account (${app})`)
       // The app's state goes back beside the code. Both are base64url, so neither needs escaping.
       const back = shellState && PKCE_SHAPE.test(shellState) ? `&state=${shellState}` : ''

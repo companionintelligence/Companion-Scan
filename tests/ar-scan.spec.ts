@@ -681,7 +681,7 @@ test.describe('Viewer new controls', () => {
 
   test('bounds button starts with reduced opacity (off)', async ({ page }) => {
     const opacity = await page.locator('#btn-toggle-bounds').evaluate(
-      (el) => (el as HTMLElement).style.opacity
+      (el) => window.getComputedStyle(el).opacity
     )
     expect(parseFloat(opacity)).toBeLessThan(1)
   })
@@ -689,7 +689,7 @@ test.describe('Viewer new controls', () => {
   test('clicking bounds button toggles opacity to 1 (on)', async ({ page }) => {
     await page.locator('#btn-toggle-bounds').click()
     const opacity = await page.locator('#btn-toggle-bounds').evaluate(
-      (el) => (el as HTMLElement).style.opacity
+      (el) => window.getComputedStyle(el).opacity
     )
     expect(parseFloat(opacity)).toBe(1)
   })

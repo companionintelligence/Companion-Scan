@@ -36,12 +36,20 @@ if (signingFromEnv.values().every { it }) {
 def webPage = file('src/main/assets/public/index.html')
 def runtimeTag = webPage.exists() ? (webPage.getText('UTF-8') =~ /<meta name="scan-ar-runtime" content="(8thwall|webxr)"/) : null
 def forcedRuntime = runtimeTag?.find() ? runtimeTag.group(1) : null
+// Give forced-runtime side-by-side builds their own package IDs (starting with a letter per AAPT rules)
+// so Scan 8W / Scan WebXR never collide with or replace the Play Store com.companionintelligence.scan install.
+def forcedRuntimeSuffix = forcedRuntime == '8thwall' ? '.eighthwall' : (forcedRuntime == 'webxr' ? '.webxr' : '')
+def authScheme = "com.companionintelligence.scan${forcedRuntimeSuffix}"
 
 android {
     namespace = "com.companionintelligence.scan"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.companionintelligence.scan"
+        if (forcedRuntimeSuffix) {
+            applicationIdSuffix forcedRuntimeSuffix
+        }
+        manifestPlaceholders = [authScheme: authScheme]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // In step with the desktop app's version (scripts/native/check-versions.mjs). versionCode

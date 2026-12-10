@@ -1033,7 +1033,13 @@ async function main() {
   const immersiveArAdvertised = nativeActive ? false : await isImmersiveARSupported()
 
   if (nativeActive && nativeProbe) {
-    provider = createNativeARProvider({ fallback: createWebRuntimeProvider })
+    // The chosen Place names the map the session starts from (a Place's world is `project-<id>`, as the server and the
+    // editor name it), so scans of one Place share coordinates. Without a Place, the page's ?world= still applies
+    // (native.ts falls back to it).
+    provider = createNativeARProvider({
+      fallback: createWebRuntimeProvider,
+      worldMap: () => (selectedProject ? `project-${selectedProject.projectId}` : null),
+    })
     overlay.setStatus(nativeProbe.engine === 'arcore' ? 'ARCore ready' : 'ARKit ready')
   } else {
     // The web runtimes in webRuntimeOrder. One that cannot be made gives way to the next, and when none can be made the

@@ -58,6 +58,7 @@ import { ALL_EXTENSIONS, KHRDracoMeshCompression } from '@gltf-transform/extensi
 import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions'
 import { getGltfReadIO } from './pipeline.ts'
 import { georeferenceBlock, placeGeorefVersion, toGeoPoseBasicQuaternion } from '../src/world/georef.ts'
+import { resolveThingEditsForWorld, resolveThingTagsForScan } from '../src/shared/thing_tags.ts'
 import { isHandPlaced } from '../src/world/scan-hand-placement.ts'
 import type { EditPatch, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
@@ -153,23 +154,35 @@ export async function composeWorldExport(
   }
 
   const observationsByThing = groupObservations(world.thingObservations)
+  const thingPatches = (world.editPatches ?? []).filter((patch) => patch.scope === 'thing')
+  const movedThings = resolveThingEditsForWorld(thingPatches, world.things)
+  // Resolve Thing-scoped label edits (including explicit `null` clears back to canonicalLabel) identically to assist_routes.
+  const asItself = new Map(world.things.map((thing) => [thing.thingId, [{ targetId: thing.thingId, scanId: '' } as ThingObservation]]))
+  const thingTags = resolveThingTagsForScan(
+    thingPatches.filter((patch) => asItself.has(patch.targetId)),
+    world.things,
+    asItself,
+    '',
+  )
   let thingCount = 0
   for (const thing of world.things) {
-    if (!isFinitePoint(thing.position)) {
+    const position = movedThings.get(thing.thingId)?.position ?? thing.position
+    if (!isFinitePoint(position)) {
       warnings.push(`Thing ${thing.thingId} has no finite position; it is not in this export.`)
       continue
     }
+    const label = thingTags.get(thing.thingId)?.label ?? thing.canonicalLabel
     const { observationCount, scanIds } = thingProvenance(thing, observationsByThing.get(thing.thingId) ?? [])
-    const node = doc.createNode(`${thing.canonicalLabel}-${thing.thingId.slice(-6)}`)
-      .setTranslation([thing.position.x, thing.position.y, thing.position.z])
+    const node = doc.createNode(`${label}-${thing.thingId.slice(-6)}`)
+      .setTranslation([position.x, position.y, position.z])
       .setExtras({
         tagId: thing.thingId,
         thingId: thing.thingId,
-        label: thing.canonicalLabel,
+        label,
         observationCount,
         scanIds,
         // What its observations say it is (server/thing_match.ts merges them): Companion Memory's names and units, with
-        // where each fact came from. A person's edits stay patches in the world, as the label's do.
+        // where each fact came from. Label and position edits from world.editPatches are applied above.
         ...(thing.description ? { description: thing.description } : {}),
         ...(thing.facts ? { facts: thing.facts, factSources: thing.factSources ?? {} } : {}),
       })

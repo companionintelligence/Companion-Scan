@@ -493,6 +493,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         view.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
         self.arView = view
         self.sendsSessionEvents = true
+        print("[ScanAR] ARSession started (planeDetection=\(configuration.planeDetection.rawValue), frameSemantics=\(configuration.frameSemantics.rawValue))")
         self.cameraRect = rect
         self.depthRequested = request.depth
         self.hitGridSize = max(2, min(request.hitGrid, 40))
@@ -673,6 +674,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         worldMapState = nil
         pendingReset = nil
         guard let view = arView else { return }
+        print("[ScanAR] ARSession pausing (tearDown)")
         view.session.pause()
         view.removeFromSuperview()
         arView = nil
@@ -1019,7 +1021,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     public func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
         guard sendsSessionEvents, session === arView?.session else { return }
-        notifyListeners("tracking", data: ["state": ScanARPlugin.describe(camera.trackingState)])
+        let state = ScanARPlugin.describe(camera.trackingState)
+        print("[ScanAR] Tracking state: \(state)")
+        notifyListeners("tracking", data: ["state": state])
     }
 
     /// ARKit has stopped the session: "On failure the session will be paused" (ARSessionObserver). A saved map it cannot

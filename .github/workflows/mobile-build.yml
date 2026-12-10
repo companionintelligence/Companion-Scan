@@ -111,7 +111,7 @@ jobs:
         run: npm ci --prefix mobile
       # The same shell, built with VITE_AR_RUNTIME=8thwall (scripts/native/build-web.mjs --ar-runtime=8thwall):
       # the scanner starts on the 8th Wall engine and never on ARCore (src/ar/runtime-select.ts,
-      # buildForcedRuntime). It has the ARCore build's applicationId, so it replaces that build on a phone.
+      # buildForcedRuntime). Uses applicationIdSuffix .eighthwall so it installs beside the Play Store build.
       - name: Build the 8th Wall web app and sync it into the Android project
         run: |
           npm run build:web:8thwall --prefix mobile
@@ -148,8 +148,7 @@ jobs:
       # The same shell, built with VITE_AR_RUNTIME=webxr (scripts/native/build-web.mjs --ar-runtime=webxr) for
       # devices whose Android has no ARCore, XREAL Aura and PICO headsets (docs/targets/android-webxr.md): the
       # scanner starts on WebXR alone, never on ARCore or the 8th Wall engine, and the bundle leaves the engine
-      # out. It has the ARCore build's applicationId, so it replaces that build on a device. The Android project
-      # is not changed: only the web bundle differs.
+      # out. Uses applicationIdSuffix .webxr so it installs cleanly without colliding with com.companionintelligence.scan.
       - name: Build the WebXR-only web app and sync it into the Android project
         run: |
           npm run build:web:webxr --prefix mobile

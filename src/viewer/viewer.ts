@@ -136,6 +136,7 @@ import type {
   WorldProject,
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
+import { noQueueHeaders } from '../project/frame-sync.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
@@ -1771,18 +1772,62 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
     ? `${quality.status.replace('-', ' ')} · ${Math.round(quality.coverageScore * 100)}% coverage`
     : scan.status.replace('-', ' ')
   details.innerHTML = `
-    <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\\.glb$/, ''))}</div>
+    <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\.glb$/, ''))}</div>
     <div class="scan-meta-block">${scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))}</div>
     <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
   `
 
-  item.append(checkbox, details)
+  const displayName = scan.name || scan.filename.replace(/\.glb$/, '')
+  const deleteBtn = document.createElement('button')
+  deleteBtn.type = 'button'
+  deleteBtn.className = 'scan-delete-btn'
+  deleteBtn.textContent = '✕'
+  deleteBtn.title = `Delete ${displayName}`
+  deleteBtn.setAttribute('aria-label', `Delete scan ${displayName}`)
+  deleteBtn.addEventListener('click', (event) => {
+    event.stopPropagation()
+    void removeScanFromServer(scan, displayName, deleteBtn)
+  })
+
+  item.append(checkbox, details, deleteBtn)
   item.addEventListener('click', () => {
     // Scan selection opens its identified-item inventory; object picking still
     // opens Edit for direct annotation.
     selectScan(scan.scanId, true, false)
   })
   return item
+}
+
+async function removeScanFromServer(
+  scan: ScanManifest,
+  displayName: string,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.`)) {
+    return
+  }
+  button.disabled = true
+  try {
+    const response = await fetch(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}`), {
+      method: 'DELETE',
+      headers: noQueueHeaders(),
+    })
+    if (response.status === 409) {
+      alert('A processing job is using this scan right now. Wait for it to finish and try again.')
+      return
+    }
+    if (!response.ok && response.status !== 404) {
+      const text = await response.text().catch(() => '')
+      alert(`Could not delete scan (${response.status})${text ? `: ${text}` : ''}`)
+      return
+    }
+    if (selectedScanId === scan.scanId) selectedScanId = null
+    await loadWorldProject()
+  } catch (error) {
+    alert(`Could not delete scan: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    button.disabled = false
+  }
 }
 
 /**
@@ -6573,6 +6618,8 @@ async function connectServerEvents(): Promise<void> {
       const msg = JSON.parse(String(event.data)) as EventPayload
       if (msg.type === EVENT.SCAN_ADDED || msg.type === EVENT.SESSION_FINALIZED) {
         scheduleWorldRefresh()
+      } else if (msg.type === EVENT.SCAN_DELETED || msg.type === EVENT.SCANS_CLEARED) {
+        void loadWorldProject()
       } else if (msg.type === EVENT.JOB_UPDATE) {
         handleJobUpdate(msg.job)
       } else if (msg.type === EVENT.WORLD_JOB_UPDATE) {

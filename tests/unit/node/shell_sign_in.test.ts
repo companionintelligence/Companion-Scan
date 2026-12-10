@@ -10,10 +10,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   DESKTOP_RETURN_PREFIX,
+  SHELL_EIGHTHWALL_RETURN_PREFIX,
   SHELL_RETURN_PREFIX,
+  SHELL_WEBXR_RETURN_PREFIX,
   beginShellSignIn,
   createShellPkce,
   finishShellSignIn,
+  forcedPhoneRuntime,
   initShellSignIn,
   shellSignInPath,
   shellSignedIn,
@@ -588,5 +591,33 @@ test('desktop: without the opener plugin the sign-in says so instead of pretendi
   } finally {
     restore()
     shell.restore()
+  }
+})
+
+test('forced-runtime mobile builds use their own URL scheme and ?shell= parameter', async () => {
+  const portal = readFileSync(new URL('../../../server/portal_auth.ts', import.meta.url), 'utf8')
+  assert.ok(portal.includes(`export const SHELL_EIGHTHWALL_RETURN_URL = '${SHELL_EIGHTHWALL_RETURN_PREFIX}'`))
+  assert.ok(portal.includes(`export const SHELL_WEBXR_RETURN_URL = '${SHELL_WEBXR_RETURN_PREFIX}'`))
+
+  assert.equal(shellSignInPath('C'.repeat(43), '8thwall'), `/authenticate/oidc?shell=8thwall&challenge=${'C'.repeat(43)}`)
+  assert.equal(shellSignInPath('C'.repeat(43), 'webxr'), `/authenticate/oidc?shell=webxr&challenge=${'C'.repeat(43)}`)
+
+  for (const [runtime, prefix] of [['8thwall', SHELL_EIGHTHWALL_RETURN_PREFIX], ['webxr', SHELL_WEBXR_RETURN_PREFIX]] as const) {
+    const shell = installShell(() => Response.json({ token: 'tok-variant', email: 'a@b.c' }))
+    const restoreDoc = stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === 'meta[name="scan-ar-runtime"]' ? { getAttribute: () => runtime } : null,
+    })
+    try {
+      assert.equal(forcedPhoneRuntime(), runtime)
+      await beginShellSignIn()
+      assert.match(shell.opened[0]!, new RegExp(`\\?shell=${runtime}&`))
+      const state = new URL(shell.opened[0]!, 'https://unused.invalid').searchParams.get('state')!
+      assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), null, 'default phone scheme does not close variant sign-in')
+      assert.equal(await finishShellSignIn(`${prefix}?code=${CODE}&state=${state}`), true)
+    } finally {
+      restoreDoc()
+      shell.restore()
+    }
   }
 })

@@ -321,7 +321,7 @@ const registeredNativePlugins = [
 /** `ArSessionPlugin` is in the tree, and in the Android build, and neither shell puts it on the bridge. */
 const arSessionIsRegistered = registeredNativePlugins.includes('ArSessionPlugin')
 /** The scanner starts on the native runtime when `ScanAR.capabilities()` says it can, and hands the canvas to 8th Wall, then WebXR, when it cannot. */
-const scannerStartsNativeFirst = /createNativeARProvider\(\{\s*fallback:\s*createWebRuntimeProvider\s*\}\)/.test(read('src/main.ts'))
+const scannerStartsNativeFirst = /createNativeARProvider\(\{[^}]*\bfallback:\s*createWebRuntimeProvider\b/.test(read('src/main.ts'))
 /** The registered iOS plugin has the camera and hit-test bridge: a frame and an exact hit, which the unregistered one does not. */
 const scanArHasCameraBridge = /@objc func captureFrame/.test(read('mobile/ios/App/App/ScanARPlugin.swift')) && /@objc func hitTest/.test(read('mobile/ios/App/App/ScanARPlugin.swift'))
 /** The registered provider numbers the stretches of tracking itself (src/ar/frame-epoch.ts), from the poses and tracking states its plugins send. */

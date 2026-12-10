@@ -401,7 +401,7 @@ test('the device kit and the AR support matrix name the plugin the shells run, a
   assert.match(shells, /native/i)
   assert.match(shells, /8th Wall/)
   assert.match(shells, /WebXR/)
-  assert.match(read('src/main.ts'), /createNativeARProvider\(\{\s*fallback:\s*createWebRuntimeProvider\s*\}\)/, 'the premise is gone: the scanner no longer starts on the native runtime first')
+  assert.match(read('src/main.ts'), /createNativeARProvider\(\{[^}]*\bfallback:\s*createWebRuntimeProvider\b/, 'the premise is gone: the scanner no longer starts on the native runtime first')
   const matrix = read('docs/operations/AR_DEVICE_SUPPORT.md')
   assert.ok(matrix.includes('ScanAR'), 'the AR support matrix never names ScanAR')
   assert.ok(matrix.includes('src/ar/native.ts'), 'the matrix does not point at the provider the shells run')

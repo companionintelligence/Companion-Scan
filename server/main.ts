@@ -2077,6 +2077,11 @@ app.post('/sessions/:id/finalize', async (c) => {
     glbFilename?: string
     /** The scan the stream last exported before this session opened: this session holds the frames taken after it. */
     followsGlbFilename?: string
+    registerScan?: boolean
+    scanName?: string
+    projectId?: string
+    areaId?: string
+    source?: string
     pointCount?: number
     detectionCount?: number
     poseCount?: number
@@ -2087,26 +2092,57 @@ app.post('/sessions/:id/finalize', async (c) => {
   // progress is counted only once its line is complete. No keyframes uploaded counts 0.
   const keyframeCount = await countKeyframeLines(dir)
 
-  const glbFilename = body.glbFilename ? safeScanName(body.glbFilename) : null
+  let glbFilename = body.glbFilename ? safeScanName(body.glbFilename) : null
   // Not `glbFilename`: that names the scan made from this session and resolves a scan through `byGlb`. This only lets deleting
   // the scan take the trailing frames of its walk with it (server/session_deletion.ts).
   const followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
+  const wantsSessionScan = body.registerScan === true && !glbFilename && !followsGlbFilename && keyframeCount > 0
+  const scanName = typeof body.scanName === 'string' && body.scanName.trim().length > 0 ? body.scanName.trim().slice(0, 120) : undefined
+  const projectId = typeof body.projectId === 'string' && body.projectId.trim().length > 0 ? body.projectId.trim() : null
+  const areaId = typeof body.areaId === 'string' && body.areaId.trim().length > 0 ? body.areaId.trim() : null
+  if (wantsSessionScan) {
+    const selectedProject = projectId ? (await loadProjects()).find(project => project.projectId === projectId) : null
+    if (projectId && !selectedProject) return c.json({ error: 'Selected Place was not found' }, 404)
+    if (areaId && !selectedProject?.areas?.some(area => area.areaId === areaId)) {
+      return c.json({ error: 'Selected Area was not found in this Place' }, 404)
+    }
+  }
+  const source: 'session-stream' | 'quest-passthrough' = body.source === 'quest-passthrough' ? 'quest-passthrough' : 'session-stream'
+  const sessionId = String(record['sessionId'])
+  let registeredWorld: WorldProject | null = null
+  let registeredScan: ScanManifest | null = null
+  if (wantsSessionScan) {
+    const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
+    if (projectId) await loadProjectWorld(projectId)
+    const updated = await updateWorld(targetSlug, (world) =>
+      registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId),
+    )
+    registeredWorld = updated.world
+    registeredScan = updated.value
+    glbFilename = registeredScan.filename
+  }
+
   record = {
     ...record,
     keyframeCount,
     finalizedAt: new Date().toISOString(),
     glbFilename,
     ...(followsGlbFilename ? { followsGlbFilename } : {}),
+    ...(registeredScan ? {
+      source: record['source'] ?? source,
+      registeredScanId: registeredScan.scanId,
+      ...(projectId ? { projectId } : {}),
+    } : {}),
     pointCount: body.pointCount ?? null,
     detectionCount: body.detectionCount ?? null,
     poseCount: body.poseCount ?? null,
     qualitySummary: body.qualitySummary ?? null,
   }
   await fs.writeFile(`${dir}/session.json`, JSON.stringify(record, null, 2))
-  console.log(`[session] finalized ${record['sessionId']} — ${keyframeCount} keyframes` +
+  console.log(`[session] finalized ${sessionId} — ${keyframeCount} keyframes` +
     (glbFilename ? ` → ${glbFilename}` : ''))
 
-  if (glbFilename?.endsWith('.glb')) {
+  if (glbFilename?.endsWith('.glb') && !registeredScan) {
     try {
       await fs.stat(`${SCANS_DIR}/${glbFilename}`)
       // Skip when upload-scan's job already produced a manifest
@@ -2120,7 +2156,8 @@ app.post('/sessions/:id/finalize', async (c) => {
   // `record` is `Record<string, unknown>` (read back from session.json), but
   // `sessionId` is always the string minted by `POST /sessions` — narrowing
   // cast per src/shared/events.ts's EventPayload doc comment, not a type change.
-  broadcast({ type: EVENT.SESSION_FINALIZED, sessionId: record['sessionId'] as string, keyframeCount, glbFilename })
+  const broadcastScope = registeredWorld ? scopeOfWorld(registeredWorld) : undefined
+  broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
   return c.json(record)
 })
 
@@ -3470,7 +3507,7 @@ function registerSessionScan(
   // fixed spots, with no AR pose at all. Same session-backed shape as the
   // ingest sources — it differs only in where the parallax came from, which
   // matters for diagnosing a failed solve, not for anything downstream.
-  source: 'video-ingest' | 'photo-ingest' | 'person-capture' | 'station-dome' = 'video-ingest',
+  source: 'video-ingest' | 'photo-ingest' | 'person-capture' | 'station-dome' | 'session-stream' | 'quest-passthrough' = 'video-ingest',
   projectId: string | null = null,
   areaId: string | null = null,
 ): ScanManifest {
