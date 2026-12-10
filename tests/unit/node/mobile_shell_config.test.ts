@@ -82,6 +82,17 @@ test('the Android app stays out of backup and device-to-device transfer, which w
   }
 })
 
+// GLSurfaceView makes its GL thread in setRenderer. setRenderMode before it throws a NullPointerException, startAR fails on
+// every phone and the app falls back to the web runtime (8th Wall), so native ARCore never runs. No unit test reaches the
+// plugin's GL setup, so the order is read from the source.
+test('the Android AR view gets its renderer before its render mode, so native ARCore can start', () => {
+  const plugin = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java')
+  const renderer = plugin.indexOf('view.setRenderer(renderer);')
+  assert.ok(renderer > 0, 'the plugin gives its GLSurfaceView a renderer')
+  const mode = plugin.indexOf('.setRenderMode(')
+  assert.ok(mode === -1 || mode > renderer, 'no setRenderMode call comes before setRenderer')
+})
+
 // The iOS counterpart (A-03). An iPhone backup holds the app's web storage, which stays in it: the saved server, Places and
 // the upload queue are the person's own work, and none of it holds a token (the queue never stores Authorization:
 // tests/unit/node/wp-14-scanner-ui-page-queue.test.ts). The session token is a Keychain item bound to this device
