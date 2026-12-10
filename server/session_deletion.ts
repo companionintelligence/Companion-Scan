@@ -28,6 +28,8 @@
  *
  * A scan made from an upload (a video, photos, a tripod sweep, a person clip) has no GLB until a job
  * writes one. Its filename is the synthetic `<sessionId>.glb`, and the session is the scan's data.
+ * A capture that `finalize` registered as a scan (a headset's) is the same shape, but its frames were
+ * streamed here, so a withdrawal takes it, scan and all (`deleteSessionWithScans`).
  *
  * ## What is not taken
  *
@@ -442,10 +444,19 @@ export async function deleteAllSessions(
   return await deleteSessionDirectories(sessionsDir, ids, opts)
 }
 
-/** Whether a session's record says it is the source of a scan made from an upload: its frames are that scan's data. */
+/** Whether a session's record says its frames are a scan's data: an upload made them, or `finalize` registered them as one. */
 function isUploadSource(record: Record<string, unknown>): boolean {
   return (typeof record['source'] === 'string' && record['source'] !== '') ||
     (typeof record['captureKind'] === 'string' && record['captureKind'] !== '')
+}
+
+/**
+ * Whether a session is a capture streamed here that `finalize` registered as a scan (`registerScan`, main.ts: a headset's,
+ * which exports no model). It has a `source` as an upload does, but nothing was uploaded, so a withdrawal takes it, scan
+ * and all. A person clip (`captureKind`) is an upload whatever else its record says.
+ */
+function isRegisteredCapture(record: Record<string, unknown>): boolean {
+  return (record['source'] === 'quest-passthrough' || record['source'] === 'session-stream') && !record['captureKind']
 }
 
 /** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
@@ -485,8 +496,9 @@ export function releaseSessionDeletion(sessionId: string): void {
 
 /**
  * `DELETE /sessions/:id`: removes one session's camera frames. A phone that withdraws its consent to send frames
- * uses it to delete the ones it sent. A session that is the source of a scan made from an upload (its record says
- * `source` or `captureKind`) is refused: its frames are that scan's data, and they go when the scan is deleted.
+ * uses it to delete the ones it sent. A session that is the source of a scan made from an upload, or that was
+ * registered as a scan (its record says `source` or `captureKind`) is refused: its frames are that scan's data, and
+ * they go when the scan is deleted.
  * A session of a scanner's own export is not refused even when a scan names it: the scan is the GLB, and what
  * is removed is the camera frames beside it. A session that is gone answers 404, which a caller reads as done.
  * With `removeCopies`, the copies of its frames in PhysAg3D case folders go first. While a run is using them the
@@ -573,6 +585,8 @@ export interface ScansFromSession {
    * names the session, or that has no sidecar yet and so may. It is listed once it is published, so a caller asks again.
    */
   arriving: boolean
+  /** Set when the session is a capture `finalize` registered as a scan: the deletion of its scan takes its frames. */
+  registeredCapture?: true
 }
 
 /**
@@ -586,8 +600,9 @@ export const PART_WRITE_QUIET_MS = 60 * 1000
 /**
  * The scans made from the session `sessionId`, for `DELETE /sessions/:id?withScans=1`: each scan in `scansDir` whose sidecar
  * names the session, and the scan the session's record says was made from it (`glbFilename`). Not a scan the session follows
- * (`followsGlbFilename`): that one was made from other frames. None for an id that is not a session id, nor for a session
- * that is the source of a scan made from an upload: that deletion is refused, and the scan is deleted by its own name.
+ * (`followsGlbFilename`): that one was made from other frames. A capture registered as a scan also has `<sessionId>.glb`, which
+ * has no file until a job writes one. None for an id that is not a session id, nor for a session that is the source of a
+ * scan made from an upload: that deletion is refused, and the scan is deleted by its own name.
  */
 export async function scansMadeFromSession(
   scansDir: string,
@@ -599,10 +614,15 @@ export async function scansMadeFromSession(
   const dir = sessionDirPath(sessionsDir, sessionId)
   if (!dir) return found
   const record = await readSidecar(`${dir}/session.json`)
-  if (isUploadSource(record)) return found
+  const registered = isRegisteredCapture(record)
+  if (isUploadSource(record) && !registered) return found
   const names = new Set<string>()
   const made = record['glbFilename']
   if (typeof made === 'string' && isPlainGlbName(made)) names.add(made)
+  if (registered) {
+    found.registeredCapture = true
+    names.add(`${sessionId}.glb`) // as `registerSessionScan` (main.ts) names it
+  }
   const entries: Array<{ name: string; isFile: boolean }> = []
   try {
     for (const entry of await fs.readdir(scansDir, { withFileTypes: true })) entries.push({ name: entry.name, isFile: entry.isFile() })
@@ -662,6 +682,7 @@ export interface SessionWithScansDeps {
  * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
  * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
+ * A capture registered as a scan, which is a 409 without it, goes with that scan, and its frames wait while the scan does.
  * The body lists each scan with what its deletion answered.
  */
 export async function deleteSessionWithScans(id: string, deps: SessionWithScansDeps): Promise<SessionDeleteReply> {
@@ -678,7 +699,12 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
     for (const filename of found.filenames) out.push(await deps.deleteScan(filename))
     return out
   })()
-  const [session, replies] = await Promise.all([deps.deleteSession(), scanReplies])
+  // A registered capture is not deleted on its own: its scan's deletion takes the frames, once no job works on the scan.
+  // Until then they are held and the record stays, so that asking again still finds the scan.
+  const ownDeletion = found.registeredCapture
+    ? Promise.resolve<SessionDeleteReply>({ status: 404, body: {} }) // nothing to report beyond the scans
+    : deps.deleteSession()
+  const [session, replies] = await Promise.all([ownDeletion, scanReplies])
   if (session.status === 400 || session.status === 409) return session
   const scans = found.filenames.map((filename, i) => ({ filename, status: replies[i]!.status }))
   const statuses = [session.status, ...scans.map((scan) => scan.status)]

@@ -1598,3 +1598,37 @@ test('finalize with registerScan:true registers a session-backed scan in the wor
     await server.stop()
   }
 })
+
+test('DELETE /sessions/:id?withScans=1 takes a capture finalize registered as a scan, which a plain delete refuses', async () => {
+  const server = await startServer()
+  try {
+    // As a headset captures: frames, then finalize with registerScan, which names the scan `<sessionId>.glb` and writes
+    // `source` on the session's record.
+    const capture = async (): Promise<string> => {
+      const sessionId = await streamSession(server, null, 3)
+      const fin = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+      assertEquals(fin.status, 200, fin.text)
+      return sessionId
+    }
+    const listed = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+      .scans.map((row) => row.filename).sort()
+    const mine = await capture()
+    const other = await capture()
+    assertEquals(await listed(), [`${mine}.glb`, `${other}.glb`].sort())
+
+    assertEquals((await server.request('DELETE', `/sessions/${mine}`)).status, 409, 'on their own, the frames are the scan\'s data')
+    assert(await exists(`${server.dirs.sessions}/${mine}/kf-00000.jpg`))
+
+    // The withdrawal. A headset that was refused asks the same again.
+    const reply = await server.request('DELETE', `/sessions/${mine}?withScans=1`)
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(reply.json().scans, [{ filename: `${mine}.glb`, status: 200 }])
+    assertFalse(await exists(`${server.dirs.sessions}/${mine}`), 'the frames are gone')
+    assertEquals(await namesBeginningWith(server.dirs.scans, mine), [], 'and the scan\'s files')
+    assertEquals(await listed(), [`${other}.glb`], 'and its row in the world')
+    assert(await exists(`${server.dirs.sessions}/${other}/kf-00000.jpg`), 'another capture stays')
+    assertEquals((await server.request('DELETE', `/sessions/${mine}?withScans=1`)).status, 404, 'asked again, it is all gone')
+  } finally {
+    await server.stop()
+  }
+})

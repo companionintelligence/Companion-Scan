@@ -32,7 +32,7 @@ import {
   sessionIdsLinkedToScan,
   UNPUBLISHED_UPLOAD_MAX_AGE_MS,
 } from '../../../server/session_deletion.ts'
-import { deleteScan, type ScanDeletionDeps } from '../../../server/scan_deletion.ts'
+import { deleteScan, releaseScanDeletion, type ScanDeletionDeps } from '../../../server/scan_deletion.ts'
 import { jobIsForSessionBeingDeleted, sessionIsBeingDeleted } from '../../../server/scan_job_guard.ts'
 import { queueKeyframeWrite } from '../../../server/wp-a-keyframes.ts'
 import {
@@ -750,6 +750,49 @@ test('a session an upload is made from finds no scan: its deletion is refused, a
     await makeSession(sessions, S1, { source: 'video-ingest', glbFilename: `${S1}.glb` })
     await makeScan(scans, `${S1}.glb`, { sessionId: S1 })
     assertEquals(await scansMadeFromSession(scans, sessions, S1), { filenames: [], arriving: false })
+  })
+})
+
+test('a capture finalize registered as a scan goes with its scans on a withdrawal, and keeps its frames while the scan waits for a job', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    // As `finalize` leaves it for `registerScan`: `source` on the record, and a sidecar for `<sessionId>.glb` with no GLB.
+    await makeSession(sessions, S1, { source: 'quest-passthrough', glbFilename: `${S1}.glb` })
+    await fs.writeFile(`${scans}/${S1}.json`, JSON.stringify({ sessionId: S1, source: 'quest-passthrough' }))
+    assertEquals(await scansMadeFromSession(scans, sessions, S1), { filenames: [`${S1}.glb`], arriving: false, registeredCapture: true })
+    assertEquals((await deleteStreamedSession(sessions, S1)).status, 409, 'on its own it is refused')
+
+    let reading = [{ jobId: 'job-1', type: 'lingbot-map-reconstruct' }]
+    const withdraw = () => deleteSessionWithScans(S1, {
+      scansDir: scans,
+      sessionsDir: sessions,
+      deleteSession: () => deleteStreamedSession(sessions, S1),
+      deleteScan: (filename) => deleteScan(filename, {
+        ...scanDeletion(scans, sessions),
+        claimJobs: async () => ({ running: reading, senseNovaJobIds: [] }),
+        stopJobs: () => new Promise<void>(() => {}),
+        stopWaitMs: 10,
+      }),
+    })
+    try {
+      const waiting = await withdraw()
+      assertEquals(waiting.status, 202)
+      assert(await exists(`${sessions}/${S1}/kf-00000.jpg`), 'the frames wait for the job with their scan')
+      assert(sessionIsBeingDeleted(S1), 'held: not served, and no frame is taken into it')
+      assertEquals((await withdraw()).status, 202, 'asked again while it waits')
+    } finally {
+      releaseScanDeletion(`${S1}.glb`)
+    }
+    reading = []
+    const done = await withdraw()
+    assertEquals(done.status, 200)
+    assertEquals(done.body['scans'], [{ filename: `${S1}.glb`, status: 200 }])
+    assertFalse(await exists(`${sessions}/${S1}`))
+    assertFalse(await exists(`${scans}/${S1}.json`))
+    assertEquals((await withdraw()).status, 404)
+
+    // A person clip is an upload whatever else its record says.
+    await makeSession(sessions, S2, { source: 'session-stream', captureKind: 'person' })
+    assertEquals((await scansMadeFromSession(scans, sessions, S2)).filenames, [])
   })
 })
 

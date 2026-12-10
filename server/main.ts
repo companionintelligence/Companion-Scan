@@ -17,7 +17,7 @@
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
  * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
- * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload is made from); ?withScans=1 takes the scans made from them too
+ * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload or a registered capture's scan is made from); ?withScans=1 takes the scans made from them too, a registered capture's included
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
@@ -1848,7 +1848,8 @@ app.post('/sessions/:id/keyframes', async (c) => {
 // deletes the ones it sent through this. Behind the same session guard as DELETE /scans/:filename. A job reading the
 // frames is asked to stop, and the answer is 202 when the deletion has to wait for it (server/session_deletion.ts).
 // With ?withScans=1 every scan made from the frames goes too, each as DELETE /scans/:filename deletes it: the phone's
-// upload whose reply was lost was stored under a name the phone never learnt (deleteSessionWithScans).
+// upload whose reply was lost was stored under a name the phone never learnt, and a headset's capture is registered as
+// a scan when it is finalized (deleteSessionWithScans).
 app.delete('/sessions/:id', async (c) => {
   const id = c.req.param('id')
   const deleteSession = () => deleteStreamedSession(SESSIONS_DIR, id, {
