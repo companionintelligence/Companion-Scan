@@ -18,7 +18,7 @@
  * (tests/unit/node/startup_word_budget.test.ts), and that budget counts these
  * rows for every state they can show.
  */
-import { apiBase, apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
 import { beginShellSignIn, shellSignedIn } from '../shared/shell-sign-in.ts'
 import { mountServerForm } from './server-setting.ts'
 import { openLegalNotices } from './legal-notices.ts'
@@ -167,14 +167,19 @@ async function getJson<T extends object>(fetchFn: typeof fetch, path: string): P
 }
 
 /**
- * Hides a control that needs the Scan server when this host has none. Only a 404
- * says that: the static public site answers every server path with one. Any other
- * answer shows it again, for a shell whose server the person has just changed. A
- * network failure leaves the control alone, because it can't tell us the server is
- * missing.
+ * Hides a control that needs the Scan server when this host has none. A phone app
+ * with no server saved says so itself, and is never asked: its own bundle answers
+ * /health with index.html. Otherwise only a 404 says there is none: the static
+ * public site answers every server path with one. Any other answer shows the
+ * control again, for a shell whose server the person has just changed. A network
+ * failure leaves the control alone, because it can't tell us the server is missing.
  */
 export async function hideWithoutServer(el: Pick<HTMLElement, 'hidden'> | null, fetchFn: typeof fetch = fetch): Promise<void> {
   if (!el) return
+  if (appHasNoServer()) {
+    el.hidden = true
+    return
+  }
   try {
     const res = await fetchFn(apiUrl('/health'), { credentials: 'same-origin', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     el.hidden = res.status === 404

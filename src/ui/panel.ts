@@ -218,7 +218,8 @@ export class SidePanel {
 
     if (this.onSummary) {
       const summaryBtn = document.createElement('button')
-      summaryBtn.className = 'panel-btn-ghost'
+      // The summary goes to the Scan server, and a phone app's web view saves no file: needs one (.needs-server).
+      summaryBtn.className = 'panel-btn-ghost needs-server'
       summaryBtn.id = 'panel-export-summary-btn'
       summaryBtn.dataset['tab'] = 'save'
       summaryBtn.innerHTML = iconLabel('text-lines', 'Export Summary', { size: '15px' })
@@ -229,7 +230,7 @@ export class SidePanel {
     if (this.onProcess) {
       const processWrap = document.createElement('div')
       processWrap.dataset['tab'] = 'save'
-      processWrap.className = 'ui-panel-group'
+      processWrap.className = 'ui-panel-group needs-server'
       const label = document.createElement('div')
       label.className = 'ui-panel-group-label'
       label.textContent = 'Server Processing'

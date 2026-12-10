@@ -106,8 +106,9 @@ import { SidePanel, type ExportOutcome } from './ui/panel'
 import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
+import { followServerState } from './ui/no-server.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
-import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
@@ -385,6 +386,8 @@ async function main() {
   // devices where the boot below returns early, which is precisely where
   // choosing the wrong path costs the most.
   mountCaptureIntent()
+  // A phone app with no Scan server shows only what works without one, and says where scans are kept.
+  followServerState(renderCaptureChoice)
   // The iOS app's on-device splat solve (src/ar/splat-solve.ts). It runs its own camera in the native layer, needs no
   // Scan server and writes nothing here, so it is offered before anything below can return.
   void mountSplatSolveCard()
@@ -455,6 +458,8 @@ async function main() {
   // A Scan tap came in before project selection was ready and is still owed its
   // answer, the Place picker. One flag, so any number of early taps opens one.
   let pendingStartTap = false
+  // A tap with no Scan server starts at once, but location is asked only once section 1 has built the tracker.
+  let locationOwed = false
   // The click handler below, by name, so the end of section 1 can run it again.
   let onStartTap: () => void = () => {}
   let resolveStartAr: () => void = () => {}
@@ -521,6 +526,14 @@ async function main() {
     resolveStartAr = resolve
     startBtn?.addEventListener('click', onStartTap = () => {
       if (startPressed) return
+      // With no Scan server there are no Places to choose or make: the tap goes on without one, as "Continue without a
+      // place" does, and inside its own gesture, which iOS asks for before it grants motion access.
+      if (appHasNoServer() && !readOnlyScanner) {
+        if (projectSelectionReady) void startGeoTracking()
+        else locationOwed = true
+        void beginArSession()
+        return
+      }
       // Too early to open the picker: remember the tap. The end of section 1 runs
       // this again, with selection ready, which clears the flag.
       pendingStartTap = !projectSelectionReady
@@ -742,6 +755,7 @@ async function main() {
   // same `startPressed` and, through beginArSession, `arRuntimeError` guards. It
   // runs once, however many early taps there were.
   if (pendingStartTap) onStartTap()
+  if (locationOwed) void startGeoTracking()
 
   // ── 2. Inference router & early UI mounting (prevents test timeouts) ───────
   const router = new InferenceRouter()
@@ -1389,7 +1403,9 @@ async function main() {
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
           case 'no-server':
-            overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
+            // In a phone app with no server this is expected: the photo is kept, and nothing is wrong.
+            if (appHasNoServer()) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server')
+            else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')
@@ -1620,7 +1636,8 @@ async function main() {
       // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
       // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
       // when Stop is tapped holds back too, so the walk is not uploaded twice.
-      if (autoCapture.enabled || endingScan) {
+      // Nor with no Scan server: there is nowhere to send it, and Stop keeps the model.
+      if (autoCapture.enabled || endingScan || appHasNoServer()) {
         setAutosaveStatus('On phone. Saves when you stop')
         return
       }
@@ -4040,6 +4057,9 @@ function renderCaptureChoice(): void {
   if (!paths) return
 
   const rec = resolveCapture(captureSubject, captureDevice)
+  // With no Scan server the methods that send pictures to one are hidden (src/ui/no-server.ts), so the walk stays on
+  // screen even when it cannot start, saying why, and no note names a hidden card.
+  const noServer = appHasNoServer()
 
   for (const chip of document.querySelectorAll<HTMLButtonElement>('.capture-subject')) {
     chip.setAttribute('aria-pressed', String(chip.dataset.subject === captureSubject))
@@ -4065,6 +4085,7 @@ function renderCaptureChoice(): void {
     const el = document.getElementById(id)
     if (!el) continue
     const plan = byControl.get(id)
+    if (!plan && noServer && id === 'start-ar-btn') continue
     if (!plan) {
       // Not merely un-recommended: this one cannot run here at all, so it is
       // not merely un-recommended, so it is not shown at all. An alternative
@@ -4090,7 +4111,7 @@ function renderCaptureChoice(): void {
   const note = document.getElementById('capture-note')
   if (note) {
     note.textContent = rec.note ?? ''
-    note.hidden = rec.note === null
+    note.hidden = rec.note === null || noServer
   }
 }
 

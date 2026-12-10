@@ -153,6 +153,29 @@ test('hideWithoutServer: only a 404 hides the control, since a static host has n
   await hideWithoutServer(null, fakeFetch({}).fetchFn)
 })
 
+test('hideWithoutServer: a phone app with no server hides the control without asking its own bundle', async () => {
+  const names = ['Capacitor', 'location', 'localStorage'] as const
+  const saved = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+  const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  put('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' })
+  put('location', { protocol: 'capacitor:', hostname: 'localhost', port: '' })
+  put('localStorage', { getItem: () => null })
+  try {
+    let asked = 0
+    const el = { hidden: false }
+    // What Capacitor's own bundle answers for /health: index.html with a 200.
+    await hideWithoutServer(el, (async () => { asked += 1; return new Response('<!doctype html>', { status: 200 }) }) as typeof fetch)
+    assert.equal(el.hidden, true)
+    assert.equal(asked, 0)
+  } finally {
+    names.forEach((name, i) => {
+      const had = saved[i]
+      if (had) Object.defineProperty(globalThis, name, had)
+      else delete (globalThis as unknown as Record<string, unknown>)[name]
+    })
+  }
+})
+
 test('hideWithoutServer: a control hidden for a missing server comes back once one answers', async () => {
   // A shell whose person has just saved a server address asks again (src/main.ts).
   const el = { hidden: true }

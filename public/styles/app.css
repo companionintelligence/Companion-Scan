@@ -2161,6 +2161,18 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan #start-splat-note[hidden] { display: none; }
 
+/* A phone app with no Scan server (src/ui/no-server.ts): what needs one is hidden, and one line offers to add it. */
+.scan-no-server .page-scan .needs-server { display: none !important; }
+
+.page-scan .start-no-server {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+        max-width: 340px; text-align: center; color: var(--ci-muted); font-size: 12px; line-height: 1.5;
+      }
+
+.page-scan .start-no-server .ci-inline-btn { min-height: 44px; }
+
+.page-scan .start-no-server[hidden] { display: none; }
+
 /* min-height stays comfortably over the 56px tap target mock-ftue
          asserts; the padding is what came down (was 16/18 with an 84px floor,
          measuring 92px per card — 303px of stack for three of them). */

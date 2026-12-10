@@ -207,7 +207,7 @@
           <button type="button" class="capture-subject" data-subject="room" aria-pressed="true">Room</button>
           <button type="button" class="capture-subject" data-subject="place" aria-pressed="false">Building</button>
           <button type="button" class="capture-subject" data-subject="object" aria-pressed="false">Object</button>
-          <button type="button" class="capture-subject" data-subject="person" aria-pressed="false">Person</button>
+          <button type="button" class="capture-subject needs-server" data-subject="person" aria-pressed="false">Person</button>
         </div>
       </div>
 
@@ -244,7 +244,7 @@
              its frames do not record where the camera was standing. The full
              version is uploadExpectation() in src/capture/upload-expectation.ts,
              which the Place modal shows before the picker opens. -->
-        <button id="start-upload-card" class="start-path" type="button" hidden aria-label="Film a walkthrough — film as you walk round the room, then hand it over">
+        <button id="start-upload-card" class="start-path needs-server" type="button" hidden aria-label="Film a walkthrough — film as you walk round the room, then hand it over">
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="1.8"/><path d="M8 5v14M16 5v14M3 9.7h5M3 14.3h5M16 9.7h5M16 14.3h5"/></svg></span>
           <span class="start-path-copy">
             <span id="upload-video-btn" class="start-path-title">Film a walkthrough</span>
@@ -269,7 +269,7 @@
              known length is measured in it. The longer version of what the
              path is for is in src/capture/station-capture.ts, shown in the
              sheet — one tap in, where there is room for it. -->
-        <button id="start-tripod-card" class="start-path" type="button" hidden aria-label="Sweep from a tripod — sweep, move the tripod, sweep again, 3 to 5 spots">
+        <button id="start-tripod-card" class="start-path needs-server" type="button" hidden aria-label="Sweep from a tripod — sweep, move the tripod, sweep again, 3 to 5 spots">
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="7.6" y="3.4" width="8.8" height="5" rx="1.3"/><path d="M12 8.4v2.9M12 11.3 6.6 20.6M12 11.3l5.4 9.3M12 11.3v9.3M8.9 17.4h6.2"/></svg></span>
           <span class="start-path-copy">
             <span class="start-path-title">Sweep from a tripod</span>
@@ -298,13 +298,20 @@
         </a>
       </div>
 
+      <!-- A phone app with no Scan server (src/ui/no-server.ts): what needs one, and the way to add it. The
+           controls that need one carry .needs-server and are hidden while there is none. -->
+      <div id="no-server-note" class="start-no-server" hidden>
+        <span>Filming and tripod sweeps need a Scan server.</span>
+        <button type="button" id="no-server-add" class="ci-inline-btn">Add server</button>
+      </div>
+
       <!-- Why this method and not a better one, when that is worth saying.
            Written by renderCaptureChoice() from the resolver's note. -->
       <div id="capture-note" aria-live="polite" hidden></div>
 
       <!-- Upload progress / result line, driven by wireVideoUpload() -->
       <div id="upload-video-progress" aria-live="polite" class="scan-upload-progress"></div>
-      <a id="upload-video-open" href="/viewer.html" hidden class="scan-upload-open">
+      <a id="upload-video-open" href="/viewer.html" hidden class="scan-upload-open needs-server">
         Processing started — open the 3D editor →
       </a>
 
@@ -349,14 +356,14 @@
               <div id="status-row">
                 <span id="status-text" aria-live="polite" class="scan-status-text">Initialising…</span>
                 <span id="verdict-chip" class="verdict-scanning scan-verdict-chip">Scanning</span>
-                <a id="export-view-link" href="/viewer.html?world=default" class="scan-export-link is-hidden">View in 3D →</a>
+                <a id="export-view-link" href="/viewer.html?world=default" class="scan-export-link needs-server is-hidden">View in 3D →</a>
                 <!-- Download the server's copy, not a blob. `exportToGLB`'s
                      local download runs after several awaits (GLTFExporter's
                      FileReader), so user activation has expired by then and
                      mobile Chrome silently drops the download. A real link the
                      user taps carries its own activation, and /scans/:filename
                      already replies with Content-Disposition: attachment. -->
-                <a id="export-download-link" href="#" download class="scan-export-link is-hidden">Download .glb ↓</a>
+                <a id="export-download-link" href="#" download class="scan-export-link needs-server is-hidden">Download .glb ↓</a>
                 <span id="scan-stats"></span>
               </div>
               <!-- Scan-quality guidance. Deliberately its own line rather than
@@ -443,13 +450,13 @@
           <span class="rail-caption" aria-hidden="true">Auto</span>
           <span class="rail-state" aria-hidden="true">Off</span>
         </button>
-        <button id="stream-btn" aria-pressed="false" aria-label="Stream: keyframes to server" title="Stream keyframes to server">
+        <button id="stream-btn" class="needs-server" aria-pressed="false" aria-label="Stream: keyframes to server" title="Stream keyframes to server">
           <svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 18.5a4 4 0 0 1-.3-8A5.2 5.2 0 0 1 17 10.9a3.8 3.8 0 0 1 .3 7.6"/><path d="M12 21v-7.4M9.4 15.8 12 13.2l2.6 2.6"/></svg>
           <span id="stream-count"></span>
           <span class="rail-caption" aria-hidden="true">Stream</span>
           <span class="rail-state" aria-hidden="true">Off</span>
         </button>
-        <button id="person-capture-btn" aria-label="Person: record a person" title="Record a person (4D capture)">
+        <button id="person-capture-btn" class="needs-server" aria-label="Person: record a person" title="Record a person (4D capture)">
           <svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="7.6" r="3.2"/><path d="M5.6 20.4a6.4 6.4 0 0 1 12.8 0"/></svg>
           <span id="person-capture-count"></span>
           <span class="rail-caption" aria-hidden="true">Person</span>
@@ -465,7 +472,7 @@
         <a href="http://localhost:8787/" id="gimbal-link" hidden target="_blank" rel="noopener noreferrer" aria-label="Open Gimbal Control" title="Gimbal Control (Osmo Mobile 6 — subsystems/osmo-ble)"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2"/><path d="M12 3.4v2.4M12 18.2v2.4M3.4 12h2.4M18.2 12h2.4M6.2 6.2l1.7 1.7M16.1 16.1l1.7 1.7M6.2 17.8l1.7-1.7M16.1 7.9l1.7-1.7"/></svg><span class="rail-caption" aria-hidden="true">Gimbal</span></a>
         <p class="rail-group">Your scan</p>
         <button id="history-btn" disabled aria-label="History: session history"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.2V12l3.2 2"/></svg><span class="rail-caption" aria-hidden="true">History</span></button>
-        <a href="/viewer.html" id="viewer-link" aria-label="Open 3D Viewer" title="Desktop 3D Viewer"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg><span class="rail-caption" aria-hidden="true">3D</span></a>
+        <a href="/viewer.html" id="viewer-link" class="needs-server" aria-label="Open 3D Viewer" title="Desktop 3D Viewer"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg><span class="rail-caption" aria-hidden="true">3D</span></a>
         <button id="finish-scan-btn" aria-label="Export: scan details"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 4.4v9.2L12 21l-8-4.4V7.4z"/><path d="M4 7.4 12 12l8-4.6M12 12v9"/></svg><span class="rail-caption" aria-hidden="true">Export</span></button>
         <a href="/webxr.html" id="xr-mode-link" aria-label="Switch AR runtime" title="Switch to WebXR scanner (HelloXR on iOS)"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.4 9.6A1.7 1.7 0 0 1 5.1 8h13.8a1.7 1.7 0 0 1 1.7 1.6v4.3a1.7 1.7 0 0 1-1.7 1.7h-3.2l-1.9-2.2h-3.6l-1.9 2.2H5.1a1.7 1.7 0 0 1-1.7-1.7z"/></svg><span class="rail-caption" aria-hidden="true">Switch</span></a>
       </div>
