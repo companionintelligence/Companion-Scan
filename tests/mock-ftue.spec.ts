@@ -246,14 +246,12 @@ test.describe('FTUE two-path start screen', () => {
     await page.goto('/?mock=xr8&onboarding=1')
     await expect(overlay).toBeVisible({ timeout: 15_000 })
 
-    // Step through every step — the button reads "Get Started" on the last one,
-    // so drive by label rather than a hardcoded count. The count already went
-    // 3 → 5 once (fd6d459) and silently broke this test.
+    // Step through every step until the overlay closes, rather than a hardcoded
+    // count: it already went 3 → 5 once (fd6d459) and silently broke this test.
     const nextBtn = page.locator('#onboard-next-btn')
     for (let i = 0; i < 10 && await overlay.isVisible(); i++) {
-      const isLast = (await nextBtn.textContent())?.trim() === 'Get Started'
+      await expect(nextBtn).toHaveText('Continue')
       await nextBtn.click()
-      if (isLast) break
     }
     await expect(overlay).toBeHidden({ timeout: 5_000 })
 

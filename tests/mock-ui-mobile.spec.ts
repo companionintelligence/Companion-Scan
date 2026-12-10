@@ -105,7 +105,7 @@ test.describe('mobile scanner flow screenshots', () => {
   test('01 FTUE onboarding, every step', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
     // ?onboarding=1 forces the overlay the first-time user sees; the plain
-    // ?mock=xr8 boot skips it. Stepping it with the real Next button (rather
+    // ?mock=xr8 boot skips it. Stepping it with the real Continue button (rather
     // than toggling .active by hand) is what makes these shots the actual
     // screens — including whichever step is last, since the count went 3 → 5
     // once already and a hardcoded loop would silently miss the new ones.
@@ -119,9 +119,7 @@ test.describe('mobile scanner flow screenshots', () => {
       steps = i + 1
       await page.waitForTimeout(250)
       await shot(page, `01-ftue-step-${steps}.png`)
-      const isLast = (await next.textContent())?.trim() === 'Get Started'
       await next.click()
-      if (isLast) break
     }
     measurements['ftueSteps'] = steps
     await expect(overlay).toBeHidden({ timeout: 10_000 })

@@ -122,10 +122,10 @@ The two steps, quoted verbatim from `index.html`:
 
 | Step | Icon | Title (`.onboard-title`) | Description (`.onboard-desc`) |
 |---|---|---|---|
-| 0 | camera | **Allow camera & motion** | "We use the camera to see the room, and motion sensors to know where you are standing. Tap Allow when your phone asks." |
+| 0 | camera | **Before you scan** | "• Camera sees the room • Motion tracks where you stand • Your phone asks when you start" |
 | 1 | refresh | **Walk slowly** | "Move steadily and keep the camera up. Moving fast loses tracking. Coverage fills in as you go." Below it, three setup rows from `src/ui/ftue-status.ts`: Companion Memory, Model and Sign-in. When none of them answers, one Server row replaces them. See [First-run setup status](../../README.md#first-run-setup-status-and-settings). |
 
-**Controls:** `#onboard-next-btn` (label flips to **`Get Started`** on the last step), two `.onboard-dot` progress dots, and `#onboard-skip` (**`Skip`**, a 44 px touch target). The overlay is a `role="dialog"`. On finish or skip, `finish()` writes `localStorage['companion-scan-onboarded'] = '1'` and hides the overlay.
+**Controls:** one button, `#onboard-next-btn` (**`Continue`** on both steps), and two `.onboard-dot` progress dots. There is no Skip: step 0 comes before the system's permission prompts, and App Review 5.1.1(iv) asks for a neutral title and one button there. The overlay is a `role="dialog"`. On finish it writes `localStorage['companion-scan-onboarded'] = '1'` and hides.
 
 **Skip paths:** `skipOnboarding = searchParams.has('mock') || searchParams.get('onboarding') === '0'`. So **`?onboarding=0`** or **any `?mock`** value bypasses the overlay entirely (`?mock=webxr` additionally installs the iwer WebXR emulation runtime).
 
@@ -516,7 +516,7 @@ stateDiagram-v2
   Init --> InsecureContextBlocked: not isSecureContext
   Init --> Onboarding: secure and first run
   Init --> Permissions: secure and onboarded
-  Onboarding --> Permissions: Get Started or Skip
+  Onboarding --> Permissions: Continue
 
   InsecureContextBlocked --> [*]: dead-end today
 

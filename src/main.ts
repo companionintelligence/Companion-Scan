@@ -3819,7 +3819,7 @@ function wireOnboarding(skip: boolean): void {
   }
 }
 
-/** Show the onboarding overlay from its first step. Resolves when it is finished or skipped. */
+/** Show the onboarding overlay from its first step. Resolves when it is finished. */
 function runOnboarding(): Promise<void> {
   return new Promise<void>((resolve) => {
     const ob = document.getElementById('onboarding-overlay')
@@ -3831,14 +3831,13 @@ function runOnboarding(): Promise<void> {
 
     const steps = ob.querySelectorAll<HTMLElement>('.onboard-step')
     const dots = ob.querySelectorAll<HTMLElement>('.onboard-dot')
+    // Its one button says Continue on every step (index.html): the permission prompts follow it, and it has no Skip.
     const nextBtn = document.getElementById('onboard-next-btn') as HTMLButtonElement
-    const skipBtn = document.getElementById('onboard-skip') as HTMLButtonElement
     let current = 0
 
     function goToStep(n: number) {
       steps.forEach((s, i) => s.classList.toggle('active', i === n))
       dots.forEach((d, i) => d.classList.toggle('active', i === n))
-      nextBtn.textContent = n === steps.length - 1 ? 'Get Started' : 'Next'
       current = n
     }
 
@@ -3850,11 +3849,9 @@ function runOnboarding(): Promise<void> {
     function cleanupAndFinish() {
       localStorage.setItem(ONBOARDING_KEY, '1')
       ob!.classList.remove('visible')
-      // Clean up listeners by cloning the buttons to discard dynamic event listeners
+      // Clean up listeners by cloning the button to discard dynamic event listeners
       const newNextBtn = nextBtn.cloneNode(true)
-      const newSkipBtn = skipBtn.cloneNode(true)
       nextBtn.parentNode?.replaceChild(newNextBtn, nextBtn)
-      skipBtn.parentNode?.replaceChild(newSkipBtn, skipBtn)
       resolve()
     }
 
@@ -3865,7 +3862,6 @@ function runOnboarding(): Promise<void> {
         cleanupAndFinish()
       }
     })
-    skipBtn.addEventListener('click', cleanupAndFinish)
   })
 }
 

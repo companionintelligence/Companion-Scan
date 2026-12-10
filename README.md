@@ -616,7 +616,7 @@ flowchart TB
 ```
 
 ### 2. User Flow
-The onboarding overlay guides new users through camera and motion permission and walking speed. Its second step also lists this install's setup status (see [First-run setup status and settings](#first-run-setup-status-and-settings)). Real-time verdict updates indicate scan quality.
+The onboarding overlay tells new users what the camera and motion sensors are for, with one Continue button on each step, and how fast to walk. Its second step also lists this install's setup status (see [First-run setup status and settings](#first-run-setup-status-and-settings)). Real-time verdict updates indicate scan quality.
 
 ```mermaid
 graph TD
