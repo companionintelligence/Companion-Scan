@@ -431,8 +431,8 @@ tracking: there is no code that does either.
 
 ## 9. Store answers (DRAFT, after section 1)
 
-**Apple App Privacy** (if each person runs their own server, the developer collects none of these; the rows say what is collected if
-the developer hosts):
+**Apple App Privacy** (if each person runs their own server, the developer collects none of these through it, though the Companion
+Portal still holds the account a person signs in with; the rows say what is collected if the developer hosts):
 
 | Data type | Collected | Linked to the person | Used for tracking | Purpose |
 |---|---|---|---|---|
@@ -441,13 +441,20 @@ the developer hosts):
 | Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface) | Yes | Yes | No | App functionality |
 | Other user content (scans, detected objects, summaries) | Yes | Yes | No | App functionality |
 | Other data: the Place names, addresses and notes | Yes | Yes | No | App functionality |
+| Email address (the Companion Account's, once the person signs in on a server with sign-in on) | Yes | Yes | No | App functionality |
+| Name (the Companion Account's, when it has one) | Yes | Yes | No | App functionality |
+| User ID (the Companion Account's id, its `sub`) | Yes | Yes | No | App functionality |
 | Usage data, diagnostics, contacts (the address book) | No | | | |
 
-Not answered yet, for either store, for a developer who hosts with sign-in on, which a server others can reach needs
-(`docs/targets/server.md`): Contact info (email address, name) and Identifiers (user ID, the Companion Account `sub`). The
-session token carries them on every signed-in request (`tests/unit/server/portal_auth.test.ts`), and the server logs the
-email at sign-in (`server/portal_auth.ts`). Also open: whether a Place's address is Apple's Physical address rather than other
-data, and the map area a tile host learns from its tiles (section 7). Section 10 lists them for the owner and counsel.
+The last three rows are what Companion Account sign-in hands the app, on a server with sign-in on, which a server others can
+reach needs (`docs/targets/server.md`). `POST /authenticate/shell/exchange` answers with the session token, the email and the
+name (`server/portal_auth.ts`). The token's payload, which the app can read, holds the id (`sub`), the email and the name
+(`SessionClaims`, `signSession`). The app keeps the token in the iOS Keychain and sends it as `Authorization: Bearer` on every
+signed-in request (`src/shared/shell-sign-in.ts`), and the server logs the email at sign-in (`server/portal_auth.ts`;
+`tests/unit/server/portal_auth.test.ts` covers the sign-in). The owner and counsel can still change these answers (section 10).
+
+Not answered yet, for either store: whether a Place's address is Apple's Physical address rather than other data, and the map
+area a tile host learns from its tiles (section 7). Section 10 lists them for the owner and counsel.
 
 The iOS splat capture adds nothing to these answers: what it captures and makes stays on the phone unless the person shares it
 (section 2).
@@ -468,15 +475,16 @@ other user content). Data shared with third parties: precise location (Nominatim
 and the approximate map area (a tile host the Scan server names, once the person allows it; section 7). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a
 frame someone picks for a `thing-interactive-asset` job is shared with the owner's agent service and GPU host (section 7), and the
 answer must say so. Encryption in transit follows the server's HTTPS (Tailscale
-certificates); the app refuses a plain-http Scan server address (`src/ui/server-setting.ts`). Deletion: the routes in section 5;
-there is no account to delete.
+certificates); the app refuses a plain-http Scan server address (`src/ui/server-setting.ts`). Deletion: the routes in section 5
+for what the Scan server holds; the Companion Account is deleted on its settings page, which the app links
+(`ACCOUNT_MANAGEMENT_URL`, `src/ui/legal-notices.ts`).
 
 ## 10. Open items
 
 | Item | Who | Needs |
 |---|---|---|
 | Who runs the server, which sets the store labels (section 1) | Owner | Decision |
-| The App Privacy and Data safety answers for Companion Account sign-in (email address, name, user ID), a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
+| The App Privacy and Data safety answers for a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`), and a check of the Companion Account rows section 9 drafts as collected (email address, name, user ID) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
 | What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking, Google Fonts and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
 | The retention period (section 4), default today: keep | Owner | Decision |
 | `NSCameraUsageDescription` text (section 8) | Owner | Decision, then an edit in `mobile/ios` |
@@ -505,9 +513,9 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 | Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room with the scan it ended; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes and meshes, not depth |
 | Scan server | Scans (point cloud, camera path, floor height), detected objects with their crops, each object's facts, the editor's edits, review comments, session summaries | When the person exports, saves an edit or a review comment, or exports a summary | Other User Content (`NSPrivacyCollectedDataTypeOtherUserContent`) | Yes | No | Yes |
 | Scan server | A Place's name, notes, floors and areas; a scan's street address and a Place's address | When the person creates or edits a Place; with an exported scan | Other Data Types (`NSPrivacyCollectedDataTypeOtherDataTypes`); the addresses may be Physical Address (`NSPrivacyCollectedDataTypePhysicalAddress`) instead, the open question above | Yes | No | As Other Data Types |
-| Scan server | The Companion Account session token, as a Bearer header on every signed-in request; it carries the account's email address, name and id (`sub`), and the server logs the email at sign-in (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | No |
+| Scan server | The Companion Account session token, as a Bearer header on every signed-in request; it carries the account's email address, name and id (`sub`), and the server logs the email at sign-in (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | Yes |
 | Scan server | The phone's console log, with the User-Agent (`POST /client-logs`, `src/debug/remote-log.ts`) | Only with `?debug=remote` or the `remote-log` storage switch, which no screen of the app sets | Other Diagnostic Data (`NSPrivacyCollectedDataTypeOtherDiagnosticData`) | Yes | No | No |
-| Companion Portal | What the person enters on the Portal's sign-in pages, in the browser sheet the app opens for them; the app's page never sees it (`src/shared/shell-sign-in.ts`) | When the person signs in | The Portal's own account data (Email Address, Name, User ID); whether data entered in that sheet is the app's to declare is for counsel | Yes | No | No |
+| Companion Portal | What the person enters on the Portal's sign-in pages, in the browser sheet the app opens for them; the app's page never sees it (`src/shared/shell-sign-in.ts`) | When the person signs in | The Portal's own account data (Email Address, Name, User ID); whether data entered in that sheet is the app's to declare is for counsel | Yes | No | The types are declared, for what the app receives |
 | OpenStreetMap Nominatim | The phone's latitude and longitude to six decimal places, the page's origin as Referer and a fixed User-Agent (section 7) | Each address lookup, after this device's one-time yes | Precise Location | No: no token, account or device identifier goes with it | No | The type is declared, for the Scan server's copy; the manifest's comment names Nominatim |
 | Apple, ARKit geo tracking | What ARKit sends to check its coverage and fetch localization imagery at the phone's position (section 7) | In the geo view, on a phone that supports geo tracking | Precise or Coarse Location, if Apple's own service is the developer's to declare at all | Not by the app | No | No |
 | A map tile host the Scan server names | The addresses of the tiles a map shows, so roughly where it is looking (section 7) | When a map is shown, after this device's yes for that host | Coarse Location (`NSPrivacyCollectedDataTypeCoarseLocation`), if a map's area counts as the person's location | No | No | No |

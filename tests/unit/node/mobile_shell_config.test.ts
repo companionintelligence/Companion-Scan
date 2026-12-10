@@ -311,6 +311,9 @@ const APPLE_DATA_TYPES: ReadonlyArray<readonly [string, string]> = [
   ['Environment scanning', 'NSPrivacyCollectedDataTypeEnvironmentScanning'],
   ['Other user content', 'NSPrivacyCollectedDataTypeOtherUserContent'],
   ['Other data', 'NSPrivacyCollectedDataTypeOtherDataTypes'],
+  ['Email address', 'NSPrivacyCollectedDataTypeEmailAddress'],
+  ['Name', 'NSPrivacyCollectedDataTypeName'],
+  ['User ID', 'NSPrivacyCollectedDataTypeUserID'],
 ]
 const APPLE_PURPOSES: Readonly<Record<string, string>> = {
   'App functionality': 'NSPrivacyCollectedDataTypePurposeAppFunctionality',
