@@ -25,7 +25,7 @@ menu, with the same groups, on every scanner and in the server editor (0004).
 | 0001 | [A detection records the keyframe, box and epoch it was seen in](0001-detection-provenance.md) | — | planned |
 | 0002 | [Photo markers use the recorded box, with projection as the fallback](0002-markers-from-provenance.md) | 0001 | planned |
 | 0003 | [An epoch filter in `framesSeeing`](0003-epoch-filter.md) | — | planned |
-| 0004 | [One tag menu everywhere: every scanner and the server editor, the same groups](0004-one-tag-menu-everywhere.md) | `26-memory-contract/0004` for the six shown first | built 2026-12-10 on its branch, not merged; phone and headset runs outstanding |
+| 0004 | [One tag menu everywhere: every scanner and the server editor, the same groups](0004-one-tag-menu-everywhere.md) | `26-memory-contract/0004` for the six shown first | merged 2026-12-10 in #375; phone and headset runs outstanding |
 | — | ~~0005 Tag edits go back to the phone~~ | — | withdrawn: decision 3 is no (2026-12-08) |
 
 ## Order

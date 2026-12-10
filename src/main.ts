@@ -62,6 +62,7 @@ import { bucket, resolveDetections, mergeWithTargets } from './spatial/resolver'
 import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-objects'
 import { manualTagDetection, manualTagKey } from './scene/manual-tag'
 import { onAddManualTag } from './shared/scan-events'
+import type { ThingCategory } from './shared/thing-categories'
 import { MAX_TAG_RANGE_M, mountAddTag, TAG_ARMED_TEXT, tagRefusalText } from './ui/add-tag'
 import {
   DetectionStore,
@@ -1681,13 +1682,19 @@ async function main() {
     return null
   }
 
-  /** Store a tag placed by hand at `worldPos` (scan frame). Resolves the line the status shows. */
-  async function addManualTag(worldPos: Vec3, label: string, sceneObjectId?: string): Promise<string> {
+  /**
+   * Store a tag placed by hand at `worldPos` (scan frame). Resolves the line the status shows. `category` is the tag menu
+   * group it was picked in (the phone's sheet, the headset's panel): null for none; absent, its label's own group.
+   */
+  async function addManualTag(
+    worldPos: Vec3, label: string, sceneObjectId?: string, category?: ThingCategory | null,
+  ): Promise<string> {
     const why = tagBlocked()
     if (why) return why
     const det = manualTagDetection({
       worldPos, label, now: Date.now(), sessionId: store.sessionId || 'local', heading: provider.getPose().rotation,
       ...(sceneObjectId ? { sceneObjectId } : {}),
+      ...(category !== undefined ? { category } : {}),
     })
     if (!det) return '✕ A tag needs a name and a place. Try again.'
     const key = await store.addDetection(manualTagKey(), det)
@@ -1706,7 +1713,7 @@ async function main() {
       const tap = await tapSampler(x, y, { spreadMaxM: Number.POSITIVE_INFINITY, rangeMaxM: MAX_TAG_RANGE_M })
       return tap.ok ? { position: tap.position } : { refusal: tagRefusalText(tap) }
     },
-    place: (position, label) => addManualTag(position, label),
+    place: (position, label, _tap, category) => addManualTag(position, label, undefined, category),
     say: (text) => overlay.setStatus(text, 'sticky'),
     // A photo taken mid-tag would write over the instruction.
     onArmedChange: (armed) => {
@@ -1715,7 +1722,7 @@ async function main() {
     },
   })
   onAddManualTag((detail) => {
-    void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId).then((line) => overlay.setStatus(line, 'sticky'))
+    void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId, detail.category).then((line) => overlay.setStatus(line, 'sticky'))
   })
 
   // The room's own objects (Space Setup volumes, labelled scene meshes) are kept in the store as detections with origin

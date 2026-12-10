@@ -14,7 +14,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { dismissPlacePicker } from './support/start-scan'
 import { SCAN_DB_NAME } from '../src/shared/storage-keys'
-import { TAG_MENU } from '../src/shared/thing-categories'
+import { OTHER_LABEL, TAG_MENU } from '../src/shared/thing-categories'
 
 type Vec3 = { x: number; y: number; z: number }
 interface PanelHook {
@@ -148,13 +148,27 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await storedUserTags(page)).map((det) => [det.label, det.facts?.['category'], det.factSources?.['category']]), { timeout: 15_000 })
       .toEqual([[label, 'Furniture', 'user']])
 
+    // `other` is in every group, so only the group it was picked in can file it: two steps back from the second label
+    // wraps to the last, `other`, and it is stored under Furniture (src/main.ts passes the panel's category on).
+    await pressButton(page, 'tag-prev')
+    await pressButton(page, 'tag-prev')
+    await expect.poll(async () => (await panel(page))?.state.tag?.label).toBe(OTHER_LABEL)
+    await point(page, { x: -0.15, y: 0, z: -1.5 })
+    await expect.poll(async () => (await panel(page))?.state.tag?.aim, { timeout: 10_000 }).toBe('floor')
+    await pull(page)
+    await expect.poll(async () => (await panel(page))?.tags.length ?? 0).toBe(2)
+    await expect.poll(async () => (await storedUserTags(page))
+      .map((det) => [det.label, det.facts?.['category'], det.factSources?.['category']])
+      .sort((x, y) => String(x[0]).localeCompare(String(y[0]))), { timeout: 15_000 })
+      .toEqual([[OTHER_LABEL, 'Furniture', 'user'], [label, 'Furniture', 'user']])
+
     // Done, and a trigger at the floor no longer tags.
     await pressButton(page, 'tag-done')
     await expect.poll(async () => (await panel(page))?.state.mode).toBe('scan')
     await point(page, { x: 0.15, y: 0, z: -1.5 })
     await page.waitForTimeout(200)
     await pull(page)
-    expect((await panel(page))!.tags.length).toBe(1)
+    expect((await panel(page))!.tags.length).toBe(2)
   })
 })
 
