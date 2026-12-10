@@ -49,7 +49,11 @@ class Part {
   clientHeight = 128
   offsetLeft = 0
   offsetTop = 0
-  style: Record<string, string> = {}
+  /** A style object that takes custom properties through setProperty, as the code under test sets them. */
+  style: Record<string, string> = Object.defineProperties({} as Record<string, string>, {
+    setProperty: { enumerable: false, value(this: Record<string, string>, name: string, value: string) { this[name] = value } },
+    removeProperty: { enumerable: false, value(this: Record<string, string>, name: string) { delete this[name] } },
+  })
   getBoundingClientRect?: () => Box
   at(box: Box): this {
     this.getBoundingClientRect = () => box
@@ -144,8 +148,8 @@ test('the panel\'s photos are held to the room above the card, less what the pan
   await wait()
   assert.equal(card.panel.hidden, false)
   const room = 188 - 12 - 8
-  assert.equal(img(card, 'a').style['maxHeight'], `${room - COMPARE_CHROME_PX}px`)
-  assert.equal(img(card, 'b').style['maxHeight'], `${room - COMPARE_CHROME_PX}px`)
+  assert.equal(img(card, 'a').style['--ar-compare-max-h'], `${room - COMPARE_CHROME_PX}px`)
+  assert.equal(img(card, 'b').style['--ar-compare-max-h'], `${room - COMPARE_CHROME_PX}px`)
 })
 
 test('the room is measured on every draw: a card that grows takes room from the photos, and one that shrinks gives it back', async () => {
@@ -155,13 +159,13 @@ test('the room is measured on every draw: a card that grows takes room from the 
   const { aids } = makeAids(card)
   aids.render(review)
   await wait()
-  assert.equal(img(card, 'a').style['maxHeight'], `${260 - 12 - 8 - COMPARE_CHROME_PX}px`)
+  assert.equal(img(card, 'a').style['--ar-compare-max-h'], `${260 - 12 - 8 - COMPARE_CHROME_PX}px`)
   card.dialog.at(phoneCard(200))
   aids.render(review)
-  assert.equal(img(card, 'a').style['maxHeight'], `${200 - 12 - 8 - COMPARE_CHROME_PX}px`)
+  assert.equal(img(card, 'a').style['--ar-compare-max-h'], `${200 - 12 - 8 - COMPARE_CHROME_PX}px`)
   card.dialog.at(phoneCard(330))
   aids.render(review)
-  assert.equal(img(card, 'a').style['maxHeight'], `${330 - 12 - 8 - COMPARE_CHROME_PX}px`)
+  assert.equal(img(card, 'a').style['--ar-compare-max-h'], `${330 - 12 - 8 - COMPARE_CHROME_PX}px`)
 })
 
 test('the panel is shown from the room a chrome and a smallest photo need, and not below it: never under the card', async () => {
@@ -174,7 +178,7 @@ test('the panel is shown from the room a chrome and a smallest photo need, and n
     aids.render(review)
     await wait()
     assert.equal(card.panel.hidden, !shown, `room ${room}`)
-    if (shown) assert.equal(img(card, 'a').style['maxHeight'], `${room - COMPARE_CHROME_PX}px`, `room ${room}: the photo is no shorter than the least it is worth showing`)
+    if (shown) assert.equal(img(card, 'a').style['--ar-compare-max-h'], `${room - COMPARE_CHROME_PX}px`, `room ${room}: the photo is no shorter than the least it is worth showing`)
   }
   // The photo it leaves is the least one.
   assert.ok(COMPARE_MIN_PHOTO_PX >= 60, 'a photo under 60 px is the crosshair and little else')
@@ -204,7 +208,7 @@ test('a card with no layout to measure, or one beside the panel, leaves the phot
   first.aids.render(review)
   await wait()
   assert.equal(unmeasured.panel.hidden, false)
-  assert.equal(img(unmeasured, 'a').style['maxHeight'], '')
+  assert.equal(img(unmeasured, 'a').style['--ar-compare-max-h'], undefined)
 
   const wide = makeCard()
   wide.panel.at({ top: 12, right: 1268, bottom: 237, left: 1056 })
@@ -213,7 +217,7 @@ test('a card with no layout to measure, or one beside the panel, leaves the phot
   second.aids.render(review)
   await wait()
   assert.equal(wide.panel.hidden, false)
-  assert.equal(img(wide, 'a').style['maxHeight'], '')
+  assert.equal(img(wide, 'a').style['--ar-compare-max-h'], undefined)
 })
 
 test('the cap on the photos goes when the card is no longer under the panel: a window made wider gives them their size back', async () => {
@@ -223,14 +227,14 @@ test('the cap on the photos goes when the card is no longer under the panel: a w
   const { aids } = makeAids(card)
   aids.render(review)
   await wait()
-  assert.equal(img(card, 'a').style['maxHeight'], `${200 - 12 - 8 - COMPARE_CHROME_PX}px`, 'held to the room above the card')
+  assert.equal(img(card, 'a').style['--ar-compare-max-h'], `${200 - 12 - 8 - COMPARE_CHROME_PX}px`, 'held to the room above the card')
   // The window is made wider: the card is centred, and the panel is in the corner, beside it.
   card.panel.at({ top: 12, right: 1268, bottom: 237, left: 1056 })
   card.dialog.at({ top: 188, right: 835, bottom: 649, left: 445 })
   aids.render(review)
   assert.equal(card.panel.hidden, false)
-  assert.equal(img(card, 'a').style['maxHeight'], '')
-  assert.equal(img(card, 'b').style['maxHeight'], '')
+  assert.equal(img(card, 'a').style['--ar-compare-max-h'], undefined)
+  assert.equal(img(card, 'b').style['--ar-compare-max-h'], undefined)
 })
 
 test('the panel is not drawn outside review and the mismatch screen, however much room there is', () => {
@@ -255,8 +259,8 @@ test('the crosshair is placed from where the picture is in its figure, which is 
   await wait()
   // The stored tap of Point A is (0.4, 0.3) on a 96 x 128 picture.
   const cross = card.parts.get('project-calibration-compare-cross-a')!
-  assert.equal(cross.style['left'], `${12 + 0.4 * 96}px`)
-  assert.equal(cross.style['top'], `${3 + 0.3 * 128}px`)
+  assert.equal(cross.style['--ar-cross-x'], `${12 + 0.4 * 96}px`)
+  assert.equal(cross.style['--ar-cross-y'], `${3 + 0.3 * 128}px`)
 })
 
 // ── What the aids do when something fails, or the flow has ended ─────────────────────────────────
@@ -269,7 +273,7 @@ test('an aid that cannot be drawn is said once on the console, and the others ar
     aids.render(review)
     await wait()
     // The crosshair of Point A cannot be placed from now on.
-    Object.defineProperty(card.parts.get('project-calibration-compare-cross-a')!.style, 'left', {
+    Object.defineProperty(card.parts.get('project-calibration-compare-cross-a')!.style, '--ar-cross-x', {
       set() {
         throw new Error('no layout')
       },
@@ -378,7 +382,7 @@ test('the panel\'s markup: each picture says which point it is of, and each cros
   assert.match(markup, /^<div id="project-calibration-compare" class="project-calibration-reference" hidden>/, 'hidden until it is drawn')
 })
 
-/** The rule that styles `selector` in index.html, or null. The selectors asked for here are written once. */
+/** The rule that styles `selector` in public/styles/app.css, or null. The selectors asked for here are written once. */
 function stylesheetRule(html: string, selector: string): string | null {
   const start = html.indexOf(`${selector} {`)
   if (start < 0) return null
@@ -386,18 +390,19 @@ function stylesheetRule(html: string, selector: string): string | null {
 }
 
 test('the stylesheet carries what the aids draw with: the failing chip, the two slots, a picture held to the room it is given, and a caption held to the three lines the panel\'s height assumes', () => {
-  const html = readFileSync(join(root, 'index.html'), 'utf8')
-  assert.match(stylesheetRule(html, ".project-calibration-separation[data-state='fail']") ?? '', /background: rgba\(255,107,107,0\.12\);\s*color: #ff9b9b;/, 'a chip that fails is red, as a pair that is too short is')
-  assert.match(stylesheetRule(html, '.project-calibration-compare-row') ?? '', /display: flex;/)
-  assert.match(stylesheetRule(html, '.project-calibration-compare-slot') ?? '', /flex: 1 1 0;\s*min-width: 0;/)
+  const html = readFileSync(join(root, 'public/styles/app.css'), 'utf8')
+  assert.match(stylesheetRule(html, ".page-scan .project-calibration-separation[data-state='fail']") ?? '', /background: rgba\(255,107,107,0\.12\);\s*color: #ff9b9b;/, 'a chip that fails is red, as a pair that is too short is')
+  assert.match(stylesheetRule(html, '.page-scan .project-calibration-compare-row') ?? '', /display: flex;/)
+  assert.match(stylesheetRule(html, '.page-scan .project-calibration-compare-slot') ?? '', /flex: 1 1 0;\s*min-width: 0;/)
   // `max-height` on the picture only keeps its proportions where the width is `auto`, and `max-width` stops it overflowing its slot.
-  const picture = stylesheetRule(html, '.project-calibration-compare-slot .project-calibration-reference-figure img') ?? ''
+  const picture = stylesheetRule(html, '.page-scan .project-calibration-compare-slot .project-calibration-reference-figure img') ?? ''
   assert.match(picture, /width: auto;/)
   assert.match(picture, /max-width: 100%;/)
   assert.match(picture, /margin: 0 auto;/, 'centred, which the crosshair\'s offset assumes')
   // COMPARE_CHROME_PX allows three lines of caption at 9 px and a line height of 1.3.
-  const caption = stylesheetRule(html, '.project-calibration-compare-caption') ?? ''
+  const caption = stylesheetRule(html, '.page-scan .project-calibration-compare-caption') ?? ''
   assert.match(caption, /-webkit-line-clamp: 3;/)
   assert.match(caption, /font-size: 9px;/)
   assert.match(caption, /line-height: 1\.3;/)
+  assert.ok(html.includes("img[id^='project-calibration-compare-img-'][style*='--ar-compare-max-h'] { max-height: var(--ar-compare-max-h); }"), 'a picture is held to the room it is given through the custom property the aids set')
 })

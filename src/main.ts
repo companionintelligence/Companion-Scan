@@ -986,7 +986,7 @@ async function main() {
   const forcedMode = pageForcedRuntime(searchParams.get('ar'), import.meta.env.VITE_AR_RUNTIME)
   if (buildRuntime === 'webxr') {
     const modeLink = document.getElementById('xr-mode-link')
-    if (modeLink) modeLink.style.display = 'none'
+    if (modeLink) modeLink.classList.add('is-hidden')
   }
 
   // Test hook: ?mock=webxr installs the iwer emulation runtime (Meta's
@@ -1100,7 +1100,7 @@ async function main() {
     // The WebXR / 8th Wall switch is a web-only choice. The native runtime has no such switch, and a
     // build that forces WebXR has no 8th Wall to switch to (it was hidden above, and stays hidden).
     const modeLink = document.getElementById('xr-mode-link')
-    if (modeLink) modeLink.style.display = 'none'
+    if (modeLink) modeLink.classList.add('is-hidden')
   } else {
     updateXrModeLink(use8thWall, use8thWall ? immersiveArAdvertised : engineInBundle(desktopApp, buildRuntime))
   }
@@ -1533,7 +1533,7 @@ async function main() {
           link.href = scanEntry.projectId
             ? `/viewer.html?project=${encodeURIComponent(scanEntry.projectId)}`
             : '/viewer.html?world=default'
-          link.style.display = 'inline-block'
+          link.classList.remove('is-hidden')
         }
         revealDownloadLink(result.uploadedFilename)
         return { outcome: 'exported', uploadedFilename: result.uploadedFilename }
@@ -2536,7 +2536,7 @@ async function main() {
       const btn = document.getElementById('rtc-stream-btn') as HTMLButtonElement | null
       if (btn) {
         // Only show the badge while actively streaming
-        btn.style.display = state === 'streaming' ? 'flex' : 'none'
+        btn.classList.toggle('is-visible', state === 'streaming')
       }
       if (state === 'error') overlay.setStatus(`✕ Live sharing error\n• ${message}`)
     }
@@ -2758,7 +2758,7 @@ async function main() {
     if (!el) return
 
     if (!tracking || !poseIsFinite(pose)) {
-      el.style.display = 'block'
+      el.classList.add('is-visible')
       el.textContent = 'pose: waiting for tracking'
       return
     }
@@ -2766,7 +2766,7 @@ async function main() {
 
     const delta = poseDelta(poseReference, pose)
     const { x, y, z } = pose.position
-    el.style.display = 'block'
+    el.classList.add('is-visible')
     el.textContent =
       `pos ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}\n${formatPoseDelta(delta)}`
     // The compass spin test: turn on the spot and read which of B+yaw and B-yaw holds still. The compass is the
@@ -2869,16 +2869,12 @@ async function main() {
           : 'Sparse'
 
       // Style details dynamically
-      chip.style.background = summary.status === 'ready'
-        ? 'rgba(74,222,128,0.25)'
+      chip.classList.remove('is-ready', 'is-review', 'is-sparse')
+      chip.classList.add(summary.status === 'ready'
+        ? 'is-ready'
         : summary.status === 'needs-review'
-          ? 'rgba(255,152,0,0.25)'
-          : 'rgba(239,112,112,0.25)'
-      chip.style.color = summary.status === 'ready'
-        ? '#4ade80'
-        : summary.status === 'needs-review'
-          ? '#ffb74d'
-          : '#ef7070'
+          ? 'is-review'
+          : 'is-sparse')
     }
 
     // The recommendation belongs beside the verdict, not in #status-text.
@@ -2891,7 +2887,7 @@ async function main() {
     const hint = document.getElementById('verdict-hint')
     if (hint) {
       hint.textContent = hintText
-      hint.style.display = hintText ? 'block' : 'none'
+      hint.classList.toggle('is-hidden', !hintText)
     }
   }
 }
@@ -2942,7 +2938,7 @@ function setupStatusOverlay() {
         wrap.classList.remove('visible')
       } else {
         wrap.classList.add('visible')
-        fill.style.width = `${Math.round(pct * 100)}%`
+        fill.style.setProperty('--progress-pct', `${Math.round(pct * 100)}%`)
         // Normal priority: a progress stage is state, and must not displace a
         // held message reporting what just happened.
         if (label) writeStatus(document.getElementById('status-text'), label)
@@ -3023,7 +3019,7 @@ function revealDownloadLink(uploadedFilename: string): void {
   link.href = signedHref(`/scans/${encodeURIComponent(uploadedFilename)}`, '')
   // Hint the save-as name; same-origin, so the browser honours it.
   link.download = uploadedFilename
-  link.style.display = 'inline-block'
+  link.classList.remove('is-hidden')
 }
 
 async function resolveInitialProject(projectStore: ProjectStore): Promise<Project | null> {
@@ -3732,7 +3728,7 @@ function showArHelp(reason: string, buildRuntime: string | null = null): void {
     el.textContent = nextStep
   } else if (isIOS) {
     el.innerHTML = 'To capture live in Safari, use the main scanner, or install '
-      + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359" style="color:var(--ci-accent);">HelloXR</a>.'
+      + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359" class="scan-link-accent">HelloXR</a>.'
   } else {
     el.textContent = plain
   }
@@ -5027,8 +5023,7 @@ function setCaptureBusy(busy: boolean): void {
   if (!btn) return
   btn.classList.toggle('busy', busy)
   btn.disabled = busy
-  btn.style.pointerEvents = busy ? 'none' : ''
-  btn.setAttribute('aria-busy', String(busy))
+    btn.setAttribute('aria-busy', String(busy))
   btn.setAttribute('aria-disabled', String(busy))
 }
 
@@ -5143,7 +5138,7 @@ function applyPreflightVerdict(
     // into it, which is still true and still worth reading after a pose arrives.
     if (preflightBannerShown) {
       const banner = document.getElementById('permission-error-banner')
-      if (banner) banner.style.display = 'none'
+      if (banner) banner.classList.add('is-hidden')
       preflightBannerShown = false
     }
     return
@@ -5174,18 +5169,19 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
 
   if (coverageFill) {
     const pct = Math.round(snap.coverageScore * 100)
-    coverageFill.style.width = `${pct}%`
-    coverageFill.style.background = pct >= 80 ? '#4ade80' : pct >= 50 ? '#ffa726' : '#ef7070'
+    coverageFill.style.setProperty('--coverage-pct', `${pct}%`)
+    coverageFill.classList.toggle('is-high', pct >= 80)
+    coverageFill.classList.toggle('is-mid', pct >= 50 && pct < 80)
   }
   // What is still missing says more than the score's word, so it takes that word's place rather than a line of its own.
   if (coverageText) {
     const missing = snap.missingAreas > 0
     coverageText.textContent = missing ? `${snap.missingAreas} area${snap.missingAreas === 1 ? '' : 's'} missing` : snap.coverageText
-    coverageText.style.color = missing ? 'rgba(255,180,0,0.9)' : 'rgba(255,255,255,0.6)'
+    coverageText.classList.toggle('is-missing', missing)
   }
 
   if (driftBadge) {
-    driftBadge.style.display = snap.driftRisk !== 'low' ? 'flex' : 'none'
+    driftBadge.classList.toggle('is-hidden', snap.driftRisk === 'low')
     driftBadge.textContent = snap.driftRisk === 'high' ? '⚡ Fast' : '↗ Speed'
   }
 
@@ -5209,13 +5205,13 @@ function updateQualityOverlay(snap: import('./capture/quality-monitor').QualityS
     if (motionText !== lastMotionHint) {
       lastMotionHint = motionText
       motionHint.textContent = motionText
-      motionHint.style.display = motionText ? 'block' : 'none'
+      motionHint.classList.toggle('is-hidden', !motionText)
     }
   }
-  if (lightBadge) lightBadge.style.display = snap.lowLight ? 'flex' : 'none'
-  if (reflBadge)  reflBadge.style.display  = snap.reflectiveSurface ? 'flex' : 'none'
+  if (lightBadge) lightBadge.classList.toggle('is-hidden', !snap.lowLight)
+  if (reflBadge)  reflBadge.classList.toggle('is-hidden', !snap.reflectiveSurface)
 
-  overlay.style.display = 'flex'
+  overlay.classList.add('is-visible')
 }
 
 /**
@@ -5369,10 +5365,10 @@ function updateXrModeLink(use8thWall: boolean, otherAvailable: boolean): void {
   const link = document.getElementById('xr-mode-link') as HTMLAnchorElement | null
   if (!link) return
   if (!otherAvailable) {
-    link.style.display = 'none'
+    link.classList.add('is-hidden')
     return
   }
-  link.style.display = ''
+  link.classList.remove('is-hidden')
   if (use8thWall) {
     // The page's other query parameters go with it (FN-013).
     link.href = runtimeSwitchHref(location.search, 'webxr')
@@ -5428,24 +5424,24 @@ function showInferDialog(dets: Array<{ label: string; description: string; confi
     const p = d.worldPos
 
     const row = document.createElement('div')
-    row.style.cssText = 'display:flex;flex-direction:column;gap:2px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);'
+    row.className = 'scan-signal-row'
 
     const head = document.createElement('div')
-    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;'
+    head.className = 'scan-signal-head'
     const label = document.createElement('span')
-    label.style.cssText = 'color:#fff;font-size:13px;font-weight:700;'
+    label.className = 'scan-signal-label'
     label.textContent = d.label
     const conf = document.createElement('span')
-    conf.style.cssText = 'color:rgba(255,255,255,0.4);font-size:11px;font-family:monospace;'
+    conf.className = 'scan-signal-conf'
     conf.textContent = `${Math.round(d.confidence * 100)}%`
     head.append(label, conf)
 
     const desc = document.createElement('p')
-    desc.style.cssText = 'color:rgba(255,255,255,0.55);font-size:12px;line-height:1.4;margin:0;'
+    desc.className = 'scan-signal-desc'
     desc.textContent = d.description
 
     const pos = document.createElement('span')
-    pos.style.cssText = 'color:rgba(255,255,255,0.25);font-size:10px;font-family:monospace;'
+    pos.className = 'scan-signal-pos'
     pos.textContent = `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`
 
     row.append(head, desc, pos)
@@ -5454,7 +5450,7 @@ function showInferDialog(dets: Array<{ label: string; description: string; confi
 
   // Add a "tap to dismiss" hint at the bottom
   const hint = document.createElement('div')
-  hint.style.cssText = 'text-align:center;padding:6px 0 2px;color:rgba(255,255,255,0.25);font-size:10px;'
+  hint.className = 'scan-signal-hint'
   hint.textContent = 'tap to dismiss'
   body.appendChild(hint)
 
@@ -5527,7 +5523,7 @@ function showProcessingResult(result: { action: string; result: string }): void 
   title.textContent = `Server: ${result.action}`
   // textContent: the text is built from scan labels, which are model output and may carry markup.
   const text = document.createElement('div')
-  text.style.cssText = 'color:rgba(255,255,255,0.8);font-size:13px;line-height:1.6;white-space:pre-wrap;'
+  text.className = 'scan-signal-text'
   text.textContent = result.result
   body.replaceChildren(text)
   dialog.classList.add('visible')
@@ -5554,7 +5550,7 @@ function updateGeoIndicator(fix: GeoFix): void {
   const needle  = document.getElementById('compass-needle') as SVGGElement | null
   if (!chip) return
 
-  chip.style.display = 'flex'
+  chip.classList.add('is-visible')
   if (address) address.textContent = fix.address ?? `${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`
   if (coords) {
     coords.textContent = `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} ±${Math.round(fix.accuracy)}m`
@@ -5566,7 +5562,7 @@ function updateGeoIndicator(fix: GeoFix): void {
   }
 
   if (needle && fix.bearing !== null) {
-    needle.style.transform = `rotate(${fix.bearing}deg)`
+    needle.style.setProperty('--needle-rotate', `${fix.bearing}deg`)
   }
 }
 
@@ -5581,16 +5577,16 @@ function setFrameHeadingNeedle(bearingDeg: number | null): void {
   const needle = document.getElementById('compass-frame-needle') as SVGGElement | null
   const label = document.getElementById('geo-frame')
   if (bearingDeg === null) {
-    if (needle) needle.style.display = 'none'
-    if (label) label.style.display = 'none'
+    if (needle) needle.classList.add('is-hidden')
+    if (label) label.classList.add('is-hidden')
     return
   }
   if (needle) {
-    needle.style.display = ''
-    needle.style.transform = `rotate(${bearingDeg}deg)`
+    needle.classList.remove('is-hidden')
+    needle.style.setProperty('--needle-rotate', `${bearingDeg}deg`)
   }
   if (label) {
-    label.style.display = ''
+    label.classList.remove('is-hidden')
     // A bearing that rounds up to 360 reads 0, as the compass readout does (`formatCompassSpin`).
     label.textContent = `frame heading ${Math.round(bearingDeg) % 360}°`
   }
@@ -5645,7 +5641,7 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
     if (fix) {
       const icon = L.divIcon({
         className: '',
-        html: '<div style="width:12px;height:12px;background:#80ffe1;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 4px rgba(128,255,225,0.3)"></div>',
+        html: '<div class="scan-geo-marker-here"></div>',
         iconSize: [12, 12],
         iconAnchor: [6, 6],
       })
@@ -5655,7 +5651,7 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
     _geoMap = map
     _geoMapReady = true
 
-    if (placeholder) placeholder.style.display = 'none'
+    if (placeholder) placeholder.classList.add('is-hidden')
 
     // Fetch + plot all stored scan locations
     void fetch(apiUrl('/scan-locations'), { signal: AbortSignal.timeout(5000) }).then(async (r) => {
@@ -5664,7 +5660,7 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
       for (const loc of locations) {
         const scanIcon = L.divIcon({
           className: '',
-          html: '<div style="width:8px;height:8px;background:#ef7070;border-radius:50%;border:1.5px solid #fff;"></div>',
+          html: '<div class="scan-geo-marker-scan"></div>',
           iconSize: [8, 8],
           iconAnchor: [4, 4],
         })
@@ -5709,7 +5705,7 @@ function showPermissionBanner(message: string, title = 'Permission Access Requir
       msgEl.append(line.replace(/^•\s*/, ''))
     })
     if (titleEl) titleEl.textContent = title
-    banner.style.display = 'block'
+    banner.classList.remove('is-hidden')
   }
 }
 

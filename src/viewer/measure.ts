@@ -119,14 +119,14 @@ export class MeasureTool {
     const mid = this._points[0].clone().add(this._points[1]).multiplyScalar(0.5)
     mid.project(camera)
     if (mid.z > 1) {
-      this._label.style.display = 'none'
+      this._label.classList.add('is-hidden')
       return
     }
     const w = this.viewport.clientWidth
     const h = this.viewport.clientHeight
-    this._label.style.display = 'block'
-    this._label.style.left = `${(mid.x * 0.5 + 0.5) * w}px`
-    this._label.style.top = `${(-mid.y * 0.5 + 0.5) * h}px`
+    this._label.classList.remove('is-hidden')
+    this._label.style.setProperty('--label-x', `${(mid.x * 0.5 + 0.5) * w}px`)
+    this._label.style.setProperty('--label-y', `${(-mid.y * 0.5 + 0.5) * h}px`)
   }
 
   private _draw(scene: THREE.Scene): void {
@@ -159,10 +159,7 @@ export class MeasureTool {
       this._label = document.createElement('div')
       this._label.id = 'measure-label'
       this._label.textContent = `${distance.toFixed(2)} m`
-      this._label.style.cssText =
-        'position:absolute;transform:translate(-50%,-130%);padding:3px 9px;border-radius:6px;' +
-        'background:rgba(255,214,0,0.92);color:#1a1500;font-size:12px;font-weight:800;' +
-        'pointer-events:none;z-index:60;white-space:nowrap;'
+      this._label.className = 'viewer-measure-label'
       this.viewport.appendChild(this._label)
     }
   }

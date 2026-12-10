@@ -12,90 +12,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Scan Web" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <style>
-      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-      html, body {
-        width: 100%;
-        height: 100%;
-        background:
-          radial-gradient(circle at 50% 32%, rgba(114,221,212,0.16), transparent 34%),
-          linear-gradient(180deg, #061c28 0%, #041620 100%);
-        color: #eff0f0;
-        font-family: 'Avenir Next', 'Avenir', 'Helvetica Neue', 'Segoe UI', sans-serif;
-        -webkit-user-select: none;
-        user-select: none;
-        -webkit-touch-callout: none;
-        -webkit-tap-highlight-color: transparent;
-        touch-action: manipulation;
-      }
-
-      body { display: grid; place-items: center; padding: 24px; }
-
-      .panel {
-        max-width: 360px;
-        text-align: center;
-      }
-
-      .mark {
-        width: 56px;
-        height: 56px;
-        margin: 0 auto 16px;
-        border: 1px solid rgba(239,240,240,0.38);
-        border-radius: 50%;
-        box-shadow: 0 0 34px rgba(114,221,212,0.24);
-        position: relative;
-      }
-      .mark::before { content: ''; position: absolute; inset: 9px; border: 1px solid rgba(239,240,240,0.32); border-radius: 50%; }
-      .mark::after { content: ''; position: absolute; width: 18px; height: 18px; right: 7px; top: 18px; background: #72ddd4; border-radius: 50%; }
-
-      .eyebrow {
-        color: #72ddd4;
-        font-size: 10px;
-        font-weight: 800;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        margin-bottom: 7px;
-      }
-
-      .title { font-size: 17px; font-weight: 800; margin-bottom: 10px; }
-
-      .status {
-        font-size: 13px;
-        line-height: 1.6;
-        color: rgba(248,250,252,0.62);
-        margin-bottom: 22px;
-      }
-      .status strong { color: #eff0f0; }
-      .status a { color: #72ddd4; }
-
-      .actions { display: flex; flex-direction: column; gap: 10px; }
-
-      .btn {
-        display: block;
-        padding: 13px 18px;
-        border-radius: 999px;
-        border: 1px solid rgba(239,240,240,0.18);
-        background: linear-gradient(180deg, rgba(26,45,46,0.9), rgba(8,20,21,0.94));
-        color: #eff0f0;
-        font-size: 14px;
-        font-weight: 700;
-        text-decoration: none;
-        transition: border-color 0.2s, box-shadow 0.2s;
-      }
-      .btn:hover, .btn:active {
-        border-color: rgba(114,221,212,0.42);
-        box-shadow: 0 0 0 5px rgba(114,221,212,0.06);
-      }
-      .btn.primary {
-        background: rgba(114,221,212,0.16);
-        border-color: rgba(114,221,212,0.5);
-        color: #72ddd4;
-      }
-      .btn.subtle { font-weight: 600; color: rgba(248,250,252,0.62); }
-    </style>
+    <link rel="stylesheet" href="/styles/app.css">
   </head>
-  <body>
+  <body class="page-webxr">
     <main class="panel" aria-label="Companion Scan WebXR mode">
       <div class="mark" aria-hidden="true"></div>
       <div class="eyebrow">Companion Intelligence</div>
@@ -103,7 +22,7 @@
       <p class="status" id="xr-status">Checking WebXR support…</p>
       <nav class="actions">
         <a class="btn primary" id="btn-start" href="/?ar=webxr">Start WebXR Scan</a>
-        <a class="btn" id="btn-helloxr" href="https://apps.apple.com/us/app/helloxr/id6757726359" style="display:none">Get HelloXR for iOS</a>
+        <a class="btn is-hidden" id="btn-helloxr" href="https://apps.apple.com/us/app/helloxr/id6757726359">Get HelloXR for iOS</a>
         <a class="btn subtle" href="/?ar=8thwall">8th Wall Scanner</a>
         <a class="btn subtle" href="/viewer.html">Desktop 3D Viewer</a>
       </nav>
@@ -148,7 +67,7 @@
             '<strong>This browser has no WebXR AR.</strong> On iOS, open this page inside the '
             + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359">HelloXR</a> app — '
             + 'it provides a WebXR-enabled browser. Or use the 8th Wall scanner, which works in Safari.'
-          helloxrBtn.style.display = 'block'
+          helloxrBtn.classList.remove('is-hidden')
         } else {
           statusEl.innerHTML =
             '<strong>WebXR immersive-ar is not supported here.</strong> '

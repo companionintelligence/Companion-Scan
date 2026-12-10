@@ -65,6 +65,13 @@ type Listener = (event: unknown) => void
 /** Elements that have been given an id, which is all `getElementById` can find. */
 const registry = new Map<string, El>()
 
+/** A style object that takes custom properties through setProperty, as the code under test now sets them. */
+function styleObject(): Record<string, string> {
+  const style: Record<string, string> = {}
+  Object.defineProperty(style, 'setProperty', { enumerable: false, value: (name: string, value: string) => { style[name] = value } })
+  return style
+}
+
 class El {
   readonly tag: string
   className = ''
@@ -74,7 +81,7 @@ class El {
   disabled = false
   hidden = false
   dataset: Record<string, string> = {}
-  style: Record<string, string> = {}
+  style: Record<string, string> = styleObject()
   children: El[] = []
   parent: El | null = null
   attrs: Record<string, string> = {}
@@ -251,7 +258,7 @@ test('pins: one is built for each object this run found, and none for an earlier
   assert.equal(store.detections.size, 2, 'and the sofa is still in the record')
 
   overlay.tick(camera())
-  assert.deepEqual(pinsOf().map((pin) => pin.style['display']), ['block'], 'the lamp is placed on the next frame')
+  assert.deepEqual(pinsOf().map((pin) => pin.classList.contains('is-hidden')), [false], 'the lamp is placed on the next frame')
 })
 
 test('pins: a record that only an earlier run wrote has no pins at all, even once AR is running', async () => {
@@ -272,14 +279,14 @@ test('pins: one whose object left the run between two store notifications is hid
   await store.upsert(new Map([[keyOf('sofa', 0), found('sofa', 0)]]), new Map())
   overlay.tick(camera())
   const [pin] = pinsOf()
-  assert.equal(pin?.style['display'], 'block', 'placed while its run is the run')
+  assert.equal(pin?.classList.contains('is-hidden'), false, 'placed while its run is the run')
 
   // The run changes and the overlay is not told (a notification the page has not delivered yet).
   ;(store as unknown as { notify(): void }).notify = () => {}
   store.startArRun('run-B')
   assert.equal(pinsOf().length, 1, 'the overlay still holds the pin')
   overlay.tick(camera())
-  assert.equal(pin?.style['display'], 'none', 'but a frame no longer places it')
+  assert.equal(pin?.classList.contains('is-hidden'), true, 'but a frame no longer places it')
 })
 
 // ── The side panel ─────────────────────────────────────────────────────────────────────────────────

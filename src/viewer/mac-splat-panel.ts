@@ -180,7 +180,7 @@ export function createMacSplatPanel(doc: Document, host: MacSplatHost, core: Tau
     const cancel = element<HTMLButtonElement>(doc, 'btn-mac-splat-cancel')
     if (cancel) {
       cancel.hidden = !view.cancel
-      cancel.style.flex = view.solveHidden ? '1' : ''
+      cancel.classList.toggle('is-grow', view.solveHidden)
     }
     const result = element(doc, 'mac-splat-result')
     if (result) result.hidden = !view.result

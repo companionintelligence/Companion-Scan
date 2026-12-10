@@ -31,87 +31,7 @@ import { listenForCanvasTaps } from './canvas-taps.ts'
 
 export const BANNER_ID = 'reanchor-banner'
 export const CHECK_BUTTON_ID = 'check-drift-btn'
-export const STYLE_ID = 'reanchor-style'
 
-/** The rules for the banner and the control. Colours are the calibration card's, so the two read as one family. */
-export const REANCHOR_CSS = `
-#${BANNER_ID} {
-  position: fixed;
-  z-index: 30;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 122px);
-  left: max(16px, env(safe-area-inset-left));
-  max-width: 390px;
-  /* What the HUD above and the capture bar below leave. The longer words scroll inside it and the buttons stay in view. */
-  max-height: calc(100vh - 230px);
-  max-height: calc(100dvh - 230px);
-  display: flex;
-  flex-direction: column;
-  margin: auto;
-  padding: 14px 16px;
-  box-sizing: border-box;
-  border: 1px solid rgba(255, 183, 77, 0.6);
-  border-radius: 14px;
-  background: rgba(5, 22, 31, 0.94);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.42);
-  color: #eff0f0;
-  pointer-events: auto;
-}
-/* On a screen too short to leave room above the capture bar, a phone on its side, the banner goes down over it and takes
-   the height that leaves. A capture is turned away while a choice about the scan is open. */
-@media (max-height: 520px) {
-  #${BANNER_ID} {
-    bottom: max(12px, env(safe-area-inset-bottom));
-    max-height: calc(100vh - 100px);
-    max-height: calc(100dvh - 100px);
-  }
-}
-#${BANNER_ID}[hidden] { display: none; }
-#${BANNER_ID} .reanchor-text { flex: none; margin: 0; font-size: 13px; font-weight: 700; line-height: 1.4; }
-#${BANNER_ID} .reanchor-detail { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 6px 0 0; color: rgba(239, 240, 240, 0.72); font-size: 12px; line-height: 1.45; }
-#${BANNER_ID} .reanchor-detail[hidden] { display: none; }
-#${BANNER_ID} .reanchor-actions { flex: none; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 12px; }
-#${BANNER_ID} .reanchor-actions:empty { display: none; }
-#${BANNER_ID} button {
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 0;
-  background: transparent;
-  color: rgba(239, 240, 240, 0.72);
-  font-size: 12px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-#${BANNER_ID} button[data-primary='true'] {
-  border: 1px solid rgba(114, 221, 212, 0.62);
-  border-radius: 9px;
-  background: rgba(114, 221, 212, 0.14);
-  color: #72ddd4;
-  font-weight: 700;
-  text-decoration: none;
-}
-#${CHECK_BUTTON_ID} {
-  position: fixed;
-  z-index: 15;
-  left: max(10px, env(safe-area-inset-left));
-  /* Above the capture bar (index.html #scan-bar), which ends 88 px up. */
-  bottom: calc(98px + env(safe-area-inset-bottom));
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid rgba(114, 221, 212, 0.7);
-  border-radius: 16px;
-  background: rgba(5, 22, 31, 0.72);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  color: #72ddd4;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  pointer-events: auto;
-}
-#${CHECK_BUTTON_ID}[hidden] { display: none; }
-`
 
 export interface ReanchorViewOptions {
   /** The camera canvas the person taps. */
@@ -148,13 +68,6 @@ export function createReanchorView(options: ReanchorViewOptions): ReanchorView {
 
   function ensure(): Parts {
     if (parts) return parts
-    if (!doc.getElementById(STYLE_ID)) {
-      const style = doc.createElement('style')
-      style.id = STYLE_ID
-      style.textContent = REANCHOR_CSS
-      doc.head.appendChild(style)
-    }
-
     const banner = doc.createElement('div')
     banner.id = BANNER_ID
     banner.setAttribute('role', 'alert')

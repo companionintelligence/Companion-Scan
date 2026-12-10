@@ -861,7 +861,12 @@ class FakeElement {
   className = ''
   textContent = ''
   type = ''
-  style = { cssText: '' }
+  /** The class list the layer uses for its look and its hidden state; it reads and writes `className`, as a DOM element's does. */
+  classList = {
+    add: (...names: string[]) => { for (const n of names) if (!this.classList.contains(n)) this.className = `${this.className} ${n}`.trim() },
+    remove: (...names: string[]) => { this.className = this.className.split(/\s+/).filter((c) => c && !names.includes(c)).join(' ') },
+    contains: (name: string) => this.className.split(/\s+/).includes(name),
+  }
   removed = false
   listeners = new Map<string, Array<(event: { stopPropagation(): void }) => void>>()
   constructor(tag: string) { this.tag = tag }
@@ -987,7 +992,7 @@ test('provider none, the default: pins on a blank canvas, a line that says so, a
   assert.deepEqual(buttonsIn(box(map)), [], 'nothing to press: there is nothing to turn on')
   assert.equal(box(map).attributes.get('role'), 'status', 'a screen reader hears the state')
   assert.equal(box(map).attributes.get('aria-live'), 'polite', 'and hears it when it changes')
-  assert.doesNotMatch(box(map).style.cssText, /display:\s*none/, 'the box is on screen, not hidden')
+  assert.equal(box(map).classList.contains('is-hidden'), false, 'the box is on screen, not hidden')
   assert.deepEqual(leaflet.shielded, [box(map)], 'a press on the box does not pan the map')
 })
 
@@ -1493,7 +1498,7 @@ test('source shape: both maps draw their tiles through the basemap layer, and ne
   assert.match(geomap, /open\(\): void \{[\s\S]*?void this\._startBasemap\(\)/, 'and opening the drawer starts it')
   assert.doesNotMatch(geomap, /OpenStreetMap tile layer \(no API key required\)/, 'the stale line about the tile layer is gone')
   assert.doesNotMatch(geomap, /basemaps\.|cartocdn/i, 'and no host is named in the file')
-  assert.match(geomap, /#geomap-drawer \.leaflet-container \{ background: #0a222e; \}/, 'the pins sit on the drawer\'s own colour, not Leaflet\'s light grey, when no tile is drawn')
+  assert.match(read('public/styles/app.css'), /#geomap-drawer [.]leaflet-container \{ background: #0a222e; \}/, 'the pins sit on the drawer\'s own colour, not Leaflet\'s light grey, when no tile is drawn')
   assert.doesNotMatch(main, /dark tile layer from CartoDB/)
 })
 
@@ -1556,10 +1561,10 @@ test('the service worker never keeps a third-party tile or the capability report
 })
 
 test('the tile credit on the scanner drawer reads over any basemap: 4.5 to 1 or better against a white tile, at 11 px or more', () => {
-  const css = read('index.html')
+  const css = read('public/styles/app.css')
   const rule = (selector: string): Record<string, string> => {
     const start = css.indexOf(`${selector} {`)
-    assert.notEqual(start, -1, `${selector} has a rule in index.html`)
+    assert.notEqual(start, -1, `${selector} has a rule in app.css`)
     const body = css.slice(css.indexOf('{', start) + 1, css.indexOf('}', start))
     return Object.fromEntries(body.split(';').map((declaration) => declaration.trim()).filter(Boolean).map((declaration) => {
       const colon = declaration.indexOf(':')
@@ -1583,8 +1588,8 @@ test('the tile credit on the scanner drawer reads over any basemap: 4.5 to 1 or 
     const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x)
     return (high! + 0.05) / (low! + 0.05)
   }
-  const panel = rule('.leaflet-control-attribution')
-  const link = rule('.leaflet-control-attribution a')
+  const panel = rule('.page-scan .leaflet-control-attribution')
+  const link = rule('.page-scan .leaflet-control-attribution a')
   const white = [255, 255, 255, 1]
   const lightLand = [242, 239, 233, 1] // a pale street map's land colour
   for (const [what, backdrop] of [['a white tile', white], ['a pale street map', lightLand]] as const) {

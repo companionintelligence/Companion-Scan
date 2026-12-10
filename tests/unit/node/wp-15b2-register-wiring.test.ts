@@ -38,19 +38,19 @@ test('source shape: the card\'s "Check with photos" queues the same job with the
 
 test('source shape: the classes the card styles have rules in the page, and no rule is left for a class the card no longer draws', () => {
   const card = read('src/viewer/register-proposal.ts')
-  const page = read('viewer.html')
+  const page = read('public/styles/app.css')
   // The classes that carry a look of their own. The others (`register-title`, `register-note`, `register-agreement`) ride on the
   // editor's `job-title` and `layer-meta` and are hooks, not styles.
   const styled = ['register-card', 'register-headline', 'register-actions', 'register-method', 'register-method-title', 'register-disagree', 'register-caveat']
   for (const name of styled) {
-    assert.match(page, new RegExp(`^\\s*\\.${name}[ {:]`, 'm'), `viewer.html has no rule for .${name}`)
+    assert.match(page, new RegExp(`^\\s*\\.page-viewer \\.${name}[ {:]`, 'm'), `the viewer styles have no rule for .${name}`)
     assert.match(card, new RegExp(`\\b${name}\\b`), `the card no longer draws .${name}`)
   }
-  const ruled = new Set([...page.matchAll(/^\s*\.(register-[a-z][a-z-]*)[ {:]/gm)].map((match) => match[1]!))
-  for (const name of ruled) assert.match(card, new RegExp(`\\b${name}\\b`), `viewer.html styles .${name} and the card never draws it`)
-  assert.match(page, /\.register-actions \{ display: flex; flex-wrap: wrap;/, 'two buttons a method and an ask-for-photos button wrap on a phone')
+  const ruled = new Set([...page.matchAll(/^\s*\.page-viewer \.(register-[a-z][a-z-]*)[ {:]/gm)].map((match) => match[1]!))
+  for (const name of ruled) assert.match(card, new RegExp(`\\b${name}\\b`), `the viewer styles have .${name} and the card never draws it`)
+  assert.match(page, /\.page-viewer \.register-actions \{ display: flex; flex-wrap: wrap;/, 'two buttons a method and an ask-for-photos button wrap on a phone')
   // The button rule is one selector list; a rule written into the middle of it restyles the Copy button.
-  assert.match(page, /\.copy-link-btn,\s*\.job-btn,\s*\.transform-btn \{/)
+  assert.match(page, /\.page-viewer \.copy-link-btn,\s*\.page-viewer \.job-btn,\s*\.page-viewer \.transform-btn \{/)
 })
 
 test('source shape: the job is given the photo method\'s host, and that host is the server\'s own readers and switch', () => {

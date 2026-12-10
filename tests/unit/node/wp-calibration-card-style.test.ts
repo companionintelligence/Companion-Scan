@@ -26,8 +26,12 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const modal = readFileSync(join(ROOT, 'src/ar/project-calibration.ts'), 'utf8')
 const html = readFileSync(join(ROOT, 'index.html'), 'utf8')
-/** The page's stylesheet, with its comments taken out. */
-const css = /<style[^>]*>([\s\S]*?)<\/style>/.exec(html)![1]!.replace(/\/\*[\s\S]*?\*\//g, '')
+const stylesheet = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
+/**
+ * The page's rules, with their comments taken out: the scan page's part of the one stylesheet, in which every rule is
+ * scoped under .page-scan. The scope is taken off, so the selectors below are the ones the card's own classes carry.
+ */
+const css = stylesheet.slice(0, stylesheet.indexOf(' * VIEWER PAGE')).replace(/\/\*[\s\S]*?\*\//g, '').split('.page-scan ').join('')
 
 /** The markup the card builds, with the template's own substitutions left as they are. */
 const template = /overlay\.innerHTML = `([\s\S]*?)`\n\s+document\.body\.appendChild/.exec(modal)![1]!
@@ -49,7 +53,7 @@ test('every class the card\'s markup gives an element has a rule of its own in t
   assert.ok(classes.length >= 10, 'the card has classes to hold')
   assert.ok(classes.includes('project-calibration-fit'), 'the readout is one of them')
   const bare = classes.filter((name) => rulesFor(`.${name}`).length === 0)
-  assert.deepEqual(bare, [], `no rule in index.html for: ${bare.join(', ')}`)
+  assert.deepEqual(bare, [], `no rule in the scan page's styles for: ${bare.join(', ')}`)
 })
 
 test('the readout keeps each sentence on a line of its own and is coloured by the verdict\'s state', () => {

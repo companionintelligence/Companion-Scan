@@ -79,7 +79,7 @@ test('C1-10: a failed session load shows an alert on its row and restores the bu
   const history = read('src/ui/history.ts')
   const handler = history.slice(history.indexOf('loadBtn.addEventListener'), history.indexOf('const delBtn = document.createElement'))
   assert.match(handler, /try \{\n\s+loaded = await this\.store\.loadSession\(s\.sessionId\)\n\s+\} catch \(err\) \{/)
-  assert.match(handler, /finally \{\n\s+loadBtn\.style\.opacity = ''/, 'the half-faded button is restored on failure')
+  assert.match(handler, /finally \{\n\s+loadBtn\.classList\.remove\('is-busy'\)/, 'the half-faded (busy) button is restored on failure')
   assert.match(handler, /note\.setAttribute\('role', 'alert'\)/)
   assert.match(handler, /Could not load this session\. Try again\./)
 })

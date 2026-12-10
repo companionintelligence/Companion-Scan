@@ -407,8 +407,8 @@ withVisit('review shows both stored photos side by side, each with its crosshair
   for (const [slot, left, top, label] of [['a', '40px', '30px', ' “north door frame”'], ['b', '60px', '70px', ' “radiator corner”']] as const) {
     assert.equal(visit.part(`project-calibration-compare-figure-${slot}`).hidden, false, `slot ${slot} shows its photo`)
     assert.equal(visit.part(`project-calibration-compare-img-${slot}`).src, 'data:image/png;base64,AAAA')
-    assert.equal(visit.part(`project-calibration-compare-cross-${slot}`).style['left'], left)
-    assert.equal(visit.part(`project-calibration-compare-cross-${slot}`).style['top'], top)
+    assert.equal(visit.part(`project-calibration-compare-cross-${slot}`).style['--ar-cross-x'], left)
+    assert.equal(visit.part(`project-calibration-compare-cross-${slot}`).style['--ar-cross-y'], top)
     assert.equal(visit.part(`project-calibration-compare-label-${slot}`).textContent, label)
     assert.equal(visit.part(`project-calibration-compare-note-${slot}`).hidden, true)
   }

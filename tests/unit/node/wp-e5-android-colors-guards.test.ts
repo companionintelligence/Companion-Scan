@@ -51,7 +51,7 @@ const COMMENTED_COLOR = `<?xml version="1.0" encoding="utf-8"?>
 function runCopy(testPath: string, replaced: Record<string, string>): { status: number | null; output: string } {
   const root = mkdtempSync(join(tmpdir(), 'wp-e5-guard-'))
   try {
-    for (const path of [WP_E, WP_E2, 'public/manifest.json', 'index.html']) {
+    for (const path of [WP_E, WP_E2, 'public/manifest.json', 'public/styles/app.css']) {
       mkdirSync(join(root, path, '..'), { recursive: true })
       cpSync(new URL(path, REPO), join(root, path))
     }

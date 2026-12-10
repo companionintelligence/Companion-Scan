@@ -133,7 +133,16 @@ export function fakeRenderer(): NativeRenderer & { disposed: number; sizes: numb
 }
 
 export function fakeCanvas(): HTMLCanvasElement {
-  return { style: {} } as unknown as HTMLCanvasElement
+  // The provider places the canvas with a class and CSS custom properties (src/ar/native.ts placeCanvas), not inline styles.
+  const classes = new Set<string>()
+  const style: Record<string, unknown> = {}
+  style['setProperty'] = (name: string, value: string) => { style[name] = value }
+  const classList = {
+    add: (name: string) => { classes.add(name) },
+    remove: (name: string) => { classes.delete(name) },
+    contains: (name: string) => classes.has(name),
+  }
+  return { style, classList } as unknown as HTMLCanvasElement
 }
 
 /** The options a NativeARProvider is built with in these tests: the fake plugin, no WebGL, no real timers. */

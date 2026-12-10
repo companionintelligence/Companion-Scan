@@ -1,10 +1,11 @@
 <!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Camera check</title>
-<body style="font:16px system-ui;background:#061019;color:#eff0f0;padding:16px">
+<link rel="stylesheet" href="/styles/app.css">
+<body class="page-camera-check">
 <h2>Plain getUserMedia probe</h2>
 <div id="out">starting…</div>
-<video id="v" autoplay playsinline muted style="width:60vw;border:1px solid #72ddd4;margin-top:12px"></video>
+<video id="v" class="preview" autoplay playsinline muted></video>
 <script>
 const out = document.getElementById('out');
 const log = (m) => { out.innerHTML += '<br>' + m; console.warn('[camera-check] ' + m); };

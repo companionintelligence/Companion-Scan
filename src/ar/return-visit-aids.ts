@@ -161,11 +161,11 @@ interface PicturePart {
   clientHeight: number
   offsetLeft?: number
   offsetTop?: number
-  style?: { maxHeight?: string }
+  style?: { setProperty(name: string, value: string): void; removeProperty(name: string): unknown }
 }
 
 interface CrosshairPart {
-  style: { left: string; top: string }
+  style: { setProperty(name: string, value: string): void }
 }
 
 export interface ReturnVisitAidsOptions {
@@ -415,7 +415,10 @@ export function createReturnVisitAids(options: ReturnVisitAidsOptions): ReturnVi
     }
     for (const slot of slots) {
       if (slot.state === 'idle') loadSlot(slot)
-      if (slot.img?.style) slot.img.style.maxHeight = room === null ? '' : `${Math.floor(room - COMPARE_CHROME_PX)}px`
+      if (slot.img?.style) {
+        if (room === null) slot.img.style.removeProperty('--ar-compare-max-h')
+        else slot.img.style.setProperty('--ar-compare-max-h', `${Math.floor(room - COMPARE_CHROME_PX)}px`)
+      }
       if (slot.state === 'shown') positionCrosshair(slot)
     }
   }

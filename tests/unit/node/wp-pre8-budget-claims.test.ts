@@ -56,8 +56,9 @@ test('setStartButtonState() is the writer of the start-path-status line', () => 
 })
 
 test('the status line is shown only while the start button is disabled', () => {
-  assert.match(indexSource, /#start-ar-btn \.start-path-status \{\s*display: none;/)
-  assert.match(indexSource, /#start-ar-btn:disabled \.start-path-status \{\s*display: block;/)
+  const styles = readFileSync(REPO_ROOT + 'public/styles/app.css', 'utf8')
+  assert.match(styles, /\.page-scan #start-ar-btn \.start-path-status \{\s*display: none;/)
+  assert.match(styles, /\.page-scan #start-ar-btn:disabled \.start-path-status \{\s*display: block;/)
 })
 
 test('the insecure branch returns before the boot probe, so its line is never written at boot', () => {

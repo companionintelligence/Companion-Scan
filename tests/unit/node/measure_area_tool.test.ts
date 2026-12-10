@@ -411,7 +411,9 @@ class StubElement {
   href = ''
   clientWidth = 800
   clientHeight = 800
-  readonly style: Record<string, string> = {}
+  readonly style: Record<string, string> & { setProperty(name: string, value: string): void } = {
+    setProperty(name: string, value: string): void { this[name] = value },
+  }
   readonly attributes = new Map<string, string>()
   readonly classes = new Set<string>()
   children: StubElement[] = []

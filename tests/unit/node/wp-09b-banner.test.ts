@@ -14,10 +14,20 @@ import assert from 'node:assert/strict'
 import {
   BANNER_ID,
   CHECK_BUTTON_ID,
-  REANCHOR_CSS,
-  STYLE_ID,
   createReanchorView,
 } from '../../../src/ar/reanchor-banner.ts'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** The banner's rules, as the stylesheet carries them: its section of public/styles/app.css, up to the next component's. */
+const STYLESHEET = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../public/styles/app.css'), 'utf8')
+const REANCHOR_CSS = (() => {
+  const start = STYLESHEET.indexOf('/* ===== COMPONENT: reanchor-banner ===== */')
+  assert.notEqual(start, -1, 'the stylesheet has a reanchor banner section')
+  const end = STYLESHEET.indexOf('/* ===== COMPONENT:', start + 1)
+  return STYLESHEET.slice(start, end === -1 ? undefined : end)
+})()
 import type { Prompt } from '../../../src/ar/reanchor-flow.ts'
 
 // ── A stand-in for the document ─────────────────────────────────────────────────────────────────────
@@ -125,7 +135,7 @@ const prompt = (over: Partial<Prompt> = {}): Prompt => ({
 
 // ── Nothing until it is needed ──────────────────────────────────────────────────────────────────────
 
-test('a view that has shown nothing has added nothing to the page: no markup, no stylesheet, no listener', () => {
+test('a view that has shown nothing has added nothing to the page: no markup, nothing in the head, no listener', () => {
   const s = setup()
   s.view.hidePrompt()
   s.view.setCheckButton({ visible: false })
@@ -134,28 +144,26 @@ test('a view that has shown nothing has added nothing to the page: no markup, no
   assert.equal(s.canvas.listeners.size, 0)
 })
 
-test('the first prompt builds the banner and the control hidden, injects the stylesheet once, and listens to the canvas', () => {
+test('the first prompt builds the banner and the control hidden, injects no stylesheet, and listens to the canvas', () => {
   const s = setup()
   s.view.showPrompt(prompt())
   assert.ok(s.banner())
   assert.ok(s.check())
   assert.equal(s.check()!.hidden, true, 'the control stays hidden until it is asked for')
-  assert.equal(s.doc.head.children.length, 1)
-  assert.equal(s.doc.head.children[0]!.id, STYLE_ID)
-  assert.equal(s.doc.head.children[0]!.textContent, REANCHOR_CSS)
+  assert.equal(s.doc.head.children.length, 0, 'the rules are in the page stylesheet: nothing is injected')
   assert.deepEqual([...s.canvas.listeners.keys()].sort(), ['pointerdown', 'touchstart'])
   s.view.showPrompt(prompt())
   s.view.hidePrompt()
-  assert.equal(s.doc.head.children.length, 1, 'still one stylesheet')
+  assert.equal(s.doc.head.children.length, 0, 'still nothing injected')
   assert.equal(s.doc.body.children.length, 2, 'and one banner and one control')
 })
 
-test('a second view on the same page finds the stylesheet there and does not add another', () => {
+test('a second view on the same page adds no stylesheet either', () => {
   const s = setup()
   s.view.showPrompt(prompt())
   const again = createReanchorView({ canvas: s.canvas as unknown as HTMLCanvasElement, doc: s.doc as unknown as Document })
   again.showPrompt(prompt())
-  assert.equal(s.doc.head.children.length, 1)
+  assert.equal(s.doc.head.children.length, 0)
 })
 
 test('the control is built when it is first wanted, even before any prompt', () => {

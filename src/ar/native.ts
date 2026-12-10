@@ -122,7 +122,6 @@ const POINT_BUFFER_LIMIT = 6000
 const DEFAULT_FOV_Y_DEG = 60
 /** Class on <html> while the native camera shows through the page. */
 const NATIVE_CLASS = 'native-ar'
-const NATIVE_STYLE_ID = 'native-ar-style'
 /** How far the depth grid's shape may be from the frame's and still be the same field of view. */
 const SAME_SHAPE_TOLERANCE = 0.01
 /** ARKit's error domain (ARErrorDomain), and its code for a camera the person has not allowed (ARError.Code.cameraUnauthorized). */
@@ -197,24 +196,17 @@ function devicePixelRatioOrOne(): number {
 
 /** Places the overlay canvas over the native camera rect, in CSS pixels, with a transparent background. */
 function placeCanvas(canvas: HTMLCanvasElement, rect: NativeRect): void {
-  const style = canvas.style
-  style.position = 'fixed'
-  style.left = `${rect.x}px`
-  style.top = `${rect.y}px`
-  style.width = `${rect.width}px`
-  style.height = `${rect.height}px`
-  style.background = 'transparent'
+  canvas.classList.add('ar-native-canvas')
+  canvas.style.setProperty('--ar-native-x', `${rect.x}px`)
+  canvas.style.setProperty('--ar-native-y', `${rect.y}px`)
+  canvas.style.setProperty('--ar-native-w', `${rect.width}px`)
+  canvas.style.setProperty('--ar-native-h', `${rect.height}px`)
 }
 
 /** Lets the native camera show through the page while the native session runs. */
 function enterTransparentPage(): void {
   if (typeof document === 'undefined') return
   document.documentElement.classList.add(NATIVE_CLASS)
-  if (document.getElementById(NATIVE_STYLE_ID)) return
-  const style = document.createElement('style')
-  style.id = NATIVE_STYLE_ID
-  style.textContent = `html.${NATIVE_CLASS}, html.${NATIVE_CLASS} body { background: transparent !important; }`
-  document.head.appendChild(style)
 }
 
 function leaveTransparentPage(): void {

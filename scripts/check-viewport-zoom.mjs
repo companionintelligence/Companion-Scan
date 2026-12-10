@@ -51,7 +51,7 @@
  *     a floor that would shrink a field that is already bigger is not noticed anywhere else;
  *   - whether the 16px rule beats a more specific rule on the same field (measure it), and `<style media="...">`.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -438,6 +438,26 @@ export function htmlZoomProblems(html, label) {
 }
 
 /**
+ * The page's own rules in the shared stylesheet. Every page links /styles/app.css, which holds each page's rules in
+ * sections scoped under its body class (`.page-x `), each opened by a banner comment naming the page. They come back
+ * as a <style> block with the class taken off, so the checks below read the selectors the page's fields and
+ * canvases meet.
+ * @param {string} html
+ * @param {string} stylesheet the text of public/styles/app.css
+ * @returns {string} the html with those rules appended, or the html as it was
+ */
+export function withSharedStyles(html, stylesheet) {
+  if (!/<link\b[^>]*href=["']\/styles\/app\.css["']/i.test(html)) return html
+  const bodyClass = /<body\b[^>]*\bclass=["'][^"']*\b(page-[\w-]+)/i.exec(html)?.[1]
+  if (!bodyClass) return html
+  const page = bodyClass.slice('page-'.length)
+  const own = new RegExp('^/\\* ===== (?:TOKENS|BASE|PAGE|COMPONENT): ' + page + '(?![\\w-])')
+  const sections = stylesheet.split(/^(?=\/\* ===== )/m).filter((section) => own.test(section))
+  if (!sections.length) return html
+  return html + '\n<style>' + sections.join('\n').split('.' + bodyClass + ' ').join('') + '</style>'
+}
+
+/**
  * Every .html and .css file under `target` (a file or a directory), and every script under its src/ and
  * subsystems/, checked.
  * @param {string} target
@@ -461,7 +481,11 @@ export function zoomProblemsIn(target, base = target) {
     return problems
   }
   const label = relative(base, target) || basename(target)
-  if (/\.html?$/i.test(target)) problems.push(...htmlZoomProblems(readFileSync(target, 'utf8'), label))
+  if (/\.html?$/i.test(target)) {
+    const stylesheet = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'styles', 'app.css')
+    const shared = existsSync(stylesheet) ? readFileSync(stylesheet, 'utf8') : ''
+    problems.push(...htmlZoomProblems(withSharedStyles(readFileSync(target, 'utf8'), shared), label))
+  }
   else if (/\.css$/i.test(target)) problems.push(...rootTouchActionProblems(readFileSync(target, 'utf8'), label))
   else if (/\.(?:[cm]?[jt]sx?)$/i.test(target) && /^(?:src|subsystems)\//.test(label)) {
     problems.push(...gestureProblems(readFileSync(target, 'utf8'), label))

@@ -147,67 +147,39 @@ export class AROverlay {
       const textColor = categoryTextColor(det.label)
 
       const wrap = document.createElement('div')
-      wrap.className = 'ar-pin-wrap'
+      wrap.className = 'ar-pin-wrap is-hidden'
+      wrap.style.setProperty('--ar-pin-color', color)
+      wrap.style.setProperty('--ar-pin-text-color', textColor)
       wrap.dataset['key'] = key
-      wrap.style.cssText = 'position:absolute;pointer-events:none;display:none;transform-origin:bottom center;'
 
       // Pill label
       const pill = document.createElement('div')
-      pill.style.cssText = `
-        background:rgba(0,0,0,0.82);
-        backdrop-filter:blur(10px);
-        border:1.5px solid ${color};
-        border-radius:20px;
-        padding:6px 11px 6px 8px;
-        display:flex;align-items:center;gap:6px;
-        font-size:13px;white-space:nowrap;
-        box-shadow:0 2px 16px rgba(0,0,0,0.55);
-        transform:translateX(-50%) translateY(-100%);
-        position:relative;
-      `
+      pill.className = 'ar-pin-pill'
 
       const dot = document.createElement('span')
-      dot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${color};flex-shrink:0;box-shadow:0 0 8px ${color};`
+      dot.className = 'ar-pin-dot'
 
       const labelSpan = document.createElement('span')
       labelSpan.className = 'ar-pin-label'
-      labelSpan.style.cssText = 'color:#fff;font-weight:700;letter-spacing:0.01em;'
       labelSpan.textContent = det.label
 
       const confSpan = document.createElement('span')
-      confSpan.style.cssText = 'color:rgba(255,255,255,0.45);font-size:11px;'
+      confSpan.className = 'ar-pin-conf'
       // A tag placed by hand, or an object of the room setup, has no model confidence: it says where it came from.
       confSpan.textContent = detectionSourceNote(det) ?? `${Math.round(det.confidence * 100)}%`
 
       const distSpan = document.createElement('span')
       distSpan.className = 'ar-pin-dist'
-      distSpan.style.cssText = `color:${textColor};font-size:11px;margin-left:1px;`
 
       pill.append(dot, labelSpan, confSpan, distSpan)
 
       // Anchor dot at the world-point location on screen
       const anchor = document.createElement('div')
-      anchor.style.cssText = `
-        position:absolute;
-        top:0;left:0;
-        width:10px;height:10px;border-radius:50%;
-        background:${color};
-        box-shadow:0 0 10px ${color};
-        transform:translate(-50%,-50%);
-      `
+      anchor.className = 'ar-pin-anchor'
 
       // Connector line between anchor and pill
       const line = document.createElement('div')
       line.className = 'ar-pin-line'
-      line.style.cssText = `
-        position:absolute;
-        top:0;left:0;
-        width:1px;
-        transform-origin:top left;
-        background:linear-gradient(to bottom,${color},rgba(0,0,0,0));
-        opacity:0.7;
-        pointer-events:none;
-      `
 
       wrap.append(anchor, line, pill)
       wrap.classList.add('entering')
@@ -233,13 +205,13 @@ export class AROverlay {
 
     for (const [key, wrap] of this.pinMap) {
       const det = dets.get(key)
-      if (!det) { wrap.style.display = 'none'; continue }
+      if (!det) { wrap.classList.add('is-hidden'); continue }
 
       const { x, y, z } = det.worldPos
       proj.set(x, y, z).project(camera)
 
       // Behind camera (NDC z > 1)
-      if (proj.z > 1) { wrap.style.display = 'none'; continue }
+      if (proj.z > 1) { wrap.classList.add('is-hidden'); continue }
 
       const screen = ndcToScreen(proj.x, proj.y, view)
       const sx = screen.x
@@ -247,7 +219,7 @@ export class AROverlay {
       const dist = camPos.distanceTo(new THREE.Vector3(x, y, z))
 
       if (sx < -100 || sx > w + 100 || sy < -100 || sy > h + 100 || dist > MAX_PIN_DISTANCE_M) {
-        wrap.style.display = 'none'
+        wrap.classList.add('is-hidden')
         continue
       }
 
@@ -255,17 +227,16 @@ export class AROverlay {
       const scale = Math.max(0.45, Math.min(1, 1.2 - dist / 10))
       const PILL_H = 32 // approximate pill height in px
 
-      wrap.style.display = 'block'
-      wrap.style.left = `${sx}px`
-      wrap.style.top  = `${sy}px`
-      wrap.style.transform = `scale(${scale.toFixed(2)})`
+      wrap.classList.remove('is-hidden')
+      wrap.style.setProperty('--ar-pin-x', `${sx}px`)
+      wrap.style.setProperty('--ar-pin-y', `${sy}px`)
+      wrap.style.setProperty('--ar-pin-scale', scale.toFixed(2))
 
       // Connector line from anchor (0,0) up to pill bottom
       const lineEl = wrap.querySelector<HTMLElement>('.ar-pin-line')
       if (lineEl) {
         const lineH = PILL_H * scale + 8
-        lineEl.style.height = `${lineH}px`
-        lineEl.style.transform = `translateX(-0.5px) translateY(-${lineH}px)`
+        lineEl.style.setProperty('--ar-pin-line-h', `${lineH}px`)
       }
 
       // Live distance in pill

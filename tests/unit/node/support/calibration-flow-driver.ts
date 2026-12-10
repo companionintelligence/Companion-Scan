@@ -66,7 +66,11 @@ export class FakeElement {
   clientHeight = 100
   onload: (() => void) | null = null
   dataset: Record<string, string> = {}
-  style: Record<string, string> = {}
+  /** A style object that takes custom properties through setProperty, as the code under test sets them. */
+  style: Record<string, string> = Object.defineProperties({} as Record<string, string>, {
+    setProperty: { enumerable: false, value(this: Record<string, string>, name: string, value: string) { this[name] = value } },
+    removeProperty: { enumerable: false, value(this: Record<string, string>, name: string) { delete this[name] } },
+  })
   classList = { toggle: () => false, add: () => {}, remove: () => {} }
   parts = new Map<string, FakeElement>()
   private listeners = new Map<string, Array<(event: unknown) => void>>()

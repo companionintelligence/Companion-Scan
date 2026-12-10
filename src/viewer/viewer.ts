@@ -872,7 +872,7 @@ function updateLabels(): void {
   const candidates: LabelPlacement[] = []
   for (const label of labels) {
     if (!isLabelVisible(label)) {
-      label.el.style.display = 'none'
+      label.el.classList.add('is-hidden')
       continue
     }
 
@@ -880,7 +880,7 @@ function updateLabels(): void {
     projected.copy(position).project(camera)
 
     if (projected.z > 1) {
-      label.el.style.display = 'none'
+      label.el.classList.add('is-hidden')
       continue
     }
 
@@ -893,7 +893,7 @@ function updateLabels(): void {
     // fragment — on a 360 px viewport "lamp 94%" arrived as "%". An object that
     // is not on screen has no business naming anything on screen.
     if (x < 0 || x > width || y < 0 || y > height) {
-      label.el.style.display = 'none'
+      label.el.classList.add('is-hidden')
       continue
     }
 
@@ -950,16 +950,16 @@ function updateLabels(): void {
       c.left < p.right + LABEL_CHIP_GAP && c.right + LABEL_CHIP_GAP > p.left
       && c.top < p.bottom + LABEL_CHIP_GAP && c.bottom + LABEL_CHIP_GAP > p.top)
     if (collides) {
-      c.label.el.style.display = 'none'
+      c.label.el.classList.add('is-hidden')
       continue
     }
     placed.push(c)
     const el = c.label.el
-    el.style.display = 'block'
+    el.classList.remove('is-hidden')
     el.dataset['pin'] = c.pin
-    el.style.left = `${c.x}px`
-    el.style.top = `${c.y}px`
-    el.style.zIndex = String(Math.max(1, 1_000_000 - c.depthCm))
+    el.style.setProperty('--label-x', `${c.x}px`)
+    el.style.setProperty('--label-y', `${c.y}px`)
+    el.style.setProperty('--label-z', String(Math.max(1, 1_000_000 - c.depthCm)))
   }
 }
 
@@ -1004,7 +1004,7 @@ async function loadWorldProject(): Promise<void> {
     refreshExpectedAnchorPins()
     document.title = `${scopedWorld.name} - Spatial Editor`
     setText('sidebar-title', scopedWorld.name)
-    document.getElementById('viewer-placeholder')!.style.display = scopedWorld.scans.length ? 'none' : 'flex'
+    document.getElementById('viewer-placeholder')!.classList.toggle('is-hidden', scopedWorld.scans.length > 0)
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
@@ -1040,7 +1040,7 @@ async function loadWorldProject(): Promise<void> {
       else fitCamera(worldGroup)
     } else {
       const placeholder = document.getElementById('viewer-placeholder')!
-      placeholder.style.display = 'flex'
+      placeholder.classList.remove('is-hidden')
       const message = placeholder.querySelector('div:last-child')
       if (message) message.textContent = 'No renderable scans were found. Empty or invalid GLBs are skipped gracefully.'
     }
@@ -1051,7 +1051,7 @@ async function loadWorldProject(): Promise<void> {
     if (gen !== worldGen) return
     console.error('[viewer] World load error:', error)
     const placeholder = document.getElementById('viewer-placeholder')!
-    placeholder.style.display = 'flex'
+    placeholder.classList.remove('is-hidden')
     const message = placeholder.querySelector('div:last-child')
     if (message) message.textContent = `Failed to load world: ${errorMessage(error)}`
   } finally {
@@ -1680,8 +1680,8 @@ function buildTimeline(scans: ScanManifest[]): void {
     const end = timelineSessions[endIndex]?.time ?? Number.POSITIVE_INFINITY
     const startPercent = (startIndex / latest) * 100
     const endPercent = (endIndex / latest) * 100
-    fill.style.left = `${startPercent}%`
-    fill.style.width = `${endPercent - startPercent}%`
+    fill.style.setProperty('--fill-left', `${startPercent}%`)
+    fill.style.setProperty('--fill-width', `${endPercent - startPercent}%`)
     label.textContent = startIndex === 0 && endIndex === latest
       ? 'All scans'
       : `${timelineSessions[startIndex]?.label ?? 'Start'} - ${timelineSessions[endIndex]?.label ?? 'End'}`
@@ -2622,8 +2622,8 @@ function selectScan(scanId: string, focus: boolean, openEdit = true): void {
     hideInspectorOnly()
     const noSelection = document.getElementById('edit-no-selection')
     const selectedInfo = document.getElementById('edit-selected-info')
-    if (noSelection) noSelection.style.display = 'block'
-    if (selectedInfo) selectedInfo.style.display = 'none'
+    if (noSelection) noSelection.classList.remove('is-hidden')
+    if (selectedInfo) selectedInfo.classList.add('is-hidden')
     detailsPanel.sync(null)
   }
   // A map of the selected scan follows the selection to the scan picked here.
@@ -3768,7 +3768,7 @@ function renderSplatList(): void {
     row.className = 'layer-item'
 
     const left = document.createElement('div')
-    left.style.minWidth = '0'
+    left.classList.add('vu-min-w-0')
     left.innerHTML = `
       <div class="layer-name">${escHtml(loaded.label)}</div>
       <div class="layer-meta">${loaded.mesh.numSplats.toLocaleString()} splats</div>
@@ -3837,8 +3837,8 @@ function clearSelection(): void {
   hideInspectorOnly()
   const noSelection = document.getElementById('edit-no-selection')!
   const selectedInfo = document.getElementById('edit-selected-info')!
-  noSelection.style.display = 'block'
-  selectedInfo.style.display = 'none'
+  noSelection.classList.remove('is-hidden')
+  selectedInfo.classList.add('is-hidden')
   detailsPanel.sync(null)
   renderSenseNovaPanel()
   renderJobTypeHint()
@@ -3853,7 +3853,7 @@ function showInspector(obj: THREE.Object3D): void {
   const data = editor.getInspectorData(obj)
   const scan = scanForObject(obj)
   const transform = matrixTranslation(obj.matrixWorld.toArray())
-  const confColor = (data.confidence ?? 0) >= 0.8 ? '#66bb6a' : (data.confidence ?? 0) >= 0.5 ? '#ffa726' : '#ef9a9a'
+  const confTone = (data.confidence ?? 0) >= 0.8 ? 'high' : (data.confidence ?? 0) >= 0.5 ? 'mid' : 'low'
   // The GLB exporter flags a box it could only place, not measure. GLTFLoader copies a node's extras into userData.
   const sizeLabel = obj.userData['dimensionsEstimated'] === true ? 'Estimated size' : 'Size'
   // An object added by hand has no size of its own: its marker is only drawn.
@@ -3863,13 +3863,13 @@ function showInspector(obj: THREE.Object3D): void {
 
   title.textContent = data.name || obj.name || scan?.manifest.name || '(unnamed)'
   body.innerHTML = [
-    data.tag ? rowHtml('Category', `<span style="background:rgba(114,221,212,0.18);color:#72ddd4;padding:1px 6px;border-radius:4px;font-weight:700;">${escHtml(String(data.tag))}</span>`) : '',
+    data.tag ? rowHtml('Category', `<span class="inspector-tag">${escHtml(String(data.tag))}</span>`) : '',
     data.label ? rowHtml('Label', escHtml(data.label)) : '',
     // The vision model's word, when a person or the phone renamed the object.
     data.aiLabel && data.aiLabel !== data.label ? rowHtml('AI label', escHtml(data.aiLabel)) : '',
     origin ? rowHtml('Origin', escHtml(origin)) : '',
     factsLine ? rowHtml('Facts', escHtml(factsLine)) : '',
-    data.confidence !== undefined ? rowHtml('Conf', `<span class="inspector-confidence" style="background:${confColor}22;color:${confColor};">${Math.round(data.confidence * 100)}%</span>`) : '',
+    data.confidence !== undefined ? rowHtml('Conf', `<span class="inspector-confidence inspector-confidence-${confTone}">${Math.round(data.confidence * 100)}%</span>`) : '',
     // 'Scan' comes from the viewer's own loaded-scan registry — which file this
     // node was loaded from. 'Source' comes from the node's baked-in extras —
     // which capture(s) the geometry itself came from. They agree today and will
@@ -3882,8 +3882,8 @@ function showInspector(obj: THREE.Object3D): void {
     data.dimensions && hasSize ? rowHtml(sizeLabel, `${data.dimensions.w} x ${data.dimensions.h} x ${data.dimensions.d}m`) : '',
     data.roomName ? rowHtml('Room', escHtml(data.roomName)) : '',
     data.floorName ? rowHtml('Floor', escHtml(data.floorName)) : '',
-    data.description ? `<div style="font-size:10.5px;color:rgba(255,255,255,0.45);line-height:1.5;margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06);">${escHtml(data.description)}</div>` : '',
-    data.notes ? `<div style="font-size:10.5px;color:rgba(255,255,255,0.4);line-height:1.5;font-style:italic;margin-top:4px;">"${escHtml(data.notes)}"</div>` : '',
+    data.description ? `<div class="inspector-description">${escHtml(data.description)}</div>` : '',
+    data.notes ? `<div class="inspector-notes">"${escHtml(data.notes)}"</div>` : '',
   ].filter(Boolean).join('')
 
   panel.classList.add('visible')
@@ -3903,8 +3903,8 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
   const tagInfo = editor.getTagInfo(obj)
   const scan = scanForObject(obj)
 
-  noSelection.style.display = 'none'
-  selectedInfo.style.display = 'block'
+  noSelection.classList.add('is-hidden')
+  selectedInfo.classList.remove('is-hidden')
   nameEl.textContent = data.name || obj.name || scan?.manifest.name || 'Selected object'
   metaEl.innerHTML = [
     scan ? `Scan: ${escHtml(scan.manifest.name)}` : '',
@@ -5046,7 +5046,7 @@ function renderLayerPanel(): void {
     row.dataset['layer'] = type
 
     const left = document.createElement('div')
-    left.style.minWidth = '0'
+    left.classList.add('vu-min-w-0')
     const count = layerCountText(type, layerContent(type))
     const source = layerSource(type)
     left.innerHTML = `
@@ -5426,7 +5426,7 @@ function renderToolbarSummary(queueJobs: WorldJob[]): void {
   // Job progress: the jobs finished out of every job the Place has, with a bar.
   setText('toolbar-job-count', `${finished} / ${queueJobs.length}`)
   const fill = document.getElementById('toolbar-job-fill')
-  if (fill) fill.style.width = queueJobs.length > 0 ? `${Math.round((finished / queueJobs.length) * 100)}%` : '0%'
+  if (fill) fill.style.setProperty('width', queueJobs.length > 0 ? `${Math.round((finished / queueJobs.length) * 100)}%` : '0%')
   const jobs = document.getElementById('toolbar-jobs')
   jobs?.classList.toggle('is-active', running > 0)
   jobs?.setAttribute('title', `${finished} of ${queueJobs.length} jobs finished${running > 0 ? `, ${running} running` : ''}`)
@@ -5522,7 +5522,7 @@ function applyLayerVisibility(): void {
 
   for (const label of labels) {
     const visible = isLabelVisible(label)
-    label.el.style.display = visible ? '' : 'none'
+    label.el.classList.toggle('is-hidden', !visible)
     // Hide the geometry as well when the text filter rejects it — a filter that
     // only hid the caption would leave the boxes on screen and read as broken.
     // Guarded on the filter being active so this never fights the layer
@@ -5538,7 +5538,7 @@ function applyLayerVisibility(): void {
   const setToggle = (id: string, on: boolean) => {
     const el = document.getElementById(id)
     if (!el) return
-    el.style.opacity = on ? '1' : '0.6'
+    el.classList.toggle('is-dim', !on)
     el.classList.toggle('active', on)
     el.setAttribute('aria-pressed', String(on))
   }
@@ -5756,7 +5756,7 @@ function updateWorldHud(): void {
   camera.getWorldDirection(direction)
   // The needle points where the scene's own north axis lies on screen (the world declares which: see compassNeedleRad).
   const compassArrow = document.getElementById('compass-arrow')
-  if (compassArrow) compassArrow.style.transform = `translateX(-50%) rotate(${compassNeedleRad(direction, world?.localFrame?.axes?.z)}rad)`
+  if (compassArrow) compassArrow.style.setProperty('--compass-rad', `${compassNeedleRad(direction, world?.localFrame?.axes?.z)}rad`)
 
   updateScaleWidget()
 
@@ -5838,7 +5838,8 @@ function updateScaleWidget(): void {
   // draw a bar with no length under a unit it does not stand for.
   if (!meters) return
 
-  scaleBar.style.width = `${Math.min(MAX_PX, px).toFixed(0)}px`
+  scaleBar.style.setProperty('--scale-bar-width', `${Math.min(MAX_PX, px).toFixed(0)}px`)
+  scaleBar.classList.add('is-measured')
   scaleLabel.textContent = meters < 1 ? `${Math.round(meters * 100)} cm` : `${meters} m`
 }
 
@@ -6088,11 +6089,12 @@ function flashButton(id: string, text: string, tone: 'ok' | 'error' = 'ok'): voi
   if (button.dataset['flashLabel'] === undefined) button.dataset['flashLabel'] = button.textContent ?? ''
   clearTimeout(flashTimers.get(button))
   button.textContent = text
-  button.style.color = tone === 'error' ? '#ef9a9a' : '#66bb6a'
+  button.classList.toggle('is-flash-error', tone === 'error')
+  button.classList.toggle('is-flash-ok', tone !== 'error')
   flashTimers.set(button, window.setTimeout(() => {
     button.textContent = button.dataset['flashLabel'] ?? ''
     delete button.dataset['flashLabel']
-    button.style.color = ''
+    button.classList.remove('is-flash-ok', 'is-flash-error')
     flashTimers.delete(button)
   }, 1500))
 }
@@ -6123,12 +6125,12 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (state !== 'idle') droppedEdits = 0
   if (droppedEdits > 0) {
     line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before you switched Places.`
-    line.style.color = '#ef9a9a'
+    line.className = 'vu-save-status is-error'
     return
   }
   const failed = editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY
   line.textContent = { saving: 'Saving…', saved: 'Saved', failed, idle: '' }[state]
-  line.style.color = state === 'failed' ? '#ef9a9a' : state === 'saved' ? '#66bb6a' : 'rgba(255,255,255,0.6)'
+  line.className = `vu-save-status ${state === 'failed' ? 'is-error' : state === 'saved' ? 'is-ok' : 'is-muted'}`
 }
 
 // Unsaved edits live only in memory, so a reload or a leave would lose them. Ask first while an
@@ -6660,7 +6662,7 @@ async function refreshWorldScans(): Promise<void> {
     const fresh = world.scans.filter((scan) => !scanItems.has(scan.scanId))
     if (fresh.length === 0) return
 
-    document.getElementById('viewer-placeholder')!.style.display = 'none'
+    document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
     const listEl = document.getElementById('scan-list')!
     document.getElementById('scan-list-empty')?.remove()
     for (const scan of fresh) {

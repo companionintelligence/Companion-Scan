@@ -444,13 +444,15 @@ test('source shape: the scan list draws its meta lines with the chip module and 
   assert.doesNotMatch(viewer, /accuracy \$\{scan\.accuracyM/, 'the GPS text is built in one place, the chip module')
 })
 
-test('every class the list markup writes has a rule in viewer.html, and the warning tone has its own', () => {
-  const html = read('viewer.html')
+test('every class the list markup writes has a rule in the viewer styles of app.css, and the warning tone has its own', () => {
+  const css = read('public/styles/app.css')
+  const html = css.slice(css.indexOf(' * VIEWER PAGE'), css.indexOf(' * SHARED COMPONENTS'))
+  assert.ok(html.length > 1000, 'the viewer section of the stylesheet was found')
   const markup = scanMetaHtmlFor({ ...twoPoint({ calibrationStatus: 'provisional', calibrationResidualM: 0.2 }), capturedAt: null, accuracyM: null }, 'ground-tap-compass', real)
   const classes = new Set([...markup.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)))
   assert.ok(classes.has('scan-meta') && classes.has('scan-calibration-note'), 'the markup writes the classes this test is about')
   // A rule for the class on its own, not only one that qualifies it (`.name[data-tone="warn"]` is not the base rule).
-  for (const name of classes) assert.match(html, new RegExp(`(^|[\\s,>}])\\.${name}\\s*[{,]`, 'm'), `viewer.html has no rule for .${name}`)
+  for (const name of classes) assert.match(html, new RegExp(`(^|[\\s,>}])\\.${name}\\s*[{,]`, 'm'), `the viewer styles have no rule for .${name}`)
   assert.match(html, /\.scan-calibration-note\[data-tone="warn"\]\s*\{[^}]*color:/, 'the warning is coloured as well as worded')
   assert.match(markup, /data-tone="warn"/)
 })

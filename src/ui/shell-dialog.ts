@@ -11,81 +11,8 @@
 
 import { publishVisibleViewport } from './keyboard.ts'
 
-const STYLE_ID = 'cs-shell-ui-styles'
-
-// A page may reset every margin (viewer.html does), which takes away the centring a browser gives a modal dialog, so
-// it is set here. The dialog sits in what is left of the screen: below the status bar, and above the home indicator or
-// the on-screen keyboard (--vv-top and --vv-h, ./keyboard.ts).
-const CSS = `
-.cs-dialog {
-  margin: auto; width: min(560px, calc(100vw - 32px));
-  top: max(var(--vv-top, 0px), env(safe-area-inset-top, 0px));
-  bottom: max(calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%)), env(safe-area-inset-bottom, 0px));
-  max-height: min(720px, calc(var(--vv-h, 100vh) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-  padding: 0; border: 1px solid rgba(114,221,212,.32); border-radius: 14px;
-  background: var(--card, #0c323c); color: var(--primary, #c5e8dc);
-  box-shadow: 0 18px 48px rgba(0,0,0,.45); font: inherit; overflow: hidden;
-}
-.cs-dialog::backdrop { background: rgba(4,22,32,.72); }
-.cs-dialog[open] { display: flex; flex-direction: column; }
-.cs-dialog-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 16px; border-bottom: 1px solid rgba(239,240,240,.12);
-}
-.cs-dialog-head h2 { margin: 0; font-size: 17px; font-weight: 700; color: #eff0f0; }
-.cs-dialog-body { padding: 16px; overflow: auto; display: grid; gap: 14px; font-size: 14px; line-height: 1.55; }
-.cs-dialog-body p { margin: 0; }
-.cs-dialog-body h3 { margin: 4px 0 0; font-size: 14px; font-weight: 700; color: #eff0f0; }
-.cs-dialog-body a { color: #72ddd4; }
-.cs-btn {
-  min-height: 44px; padding: 0 18px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(114,221,212,.7); background: transparent; color: #72ddd4;
-  font: inherit; font-size: 14px; font-weight: 700; -webkit-tap-highlight-color: transparent;
-}
-.cs-btn:disabled { opacity: .55; cursor: default; }
-.cs-btn-primary { background: #72ddd4; color: #041620; }
-.cs-btn-quiet { border-color: rgba(239,240,240,.2); color: #eff0f0; }
-.cs-icon-btn { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: #eff0f0; font-size: 18px; cursor: pointer; }
-.cs-server-form { display: grid; gap: 10px; width: 100%; text-align: left; }
-.cs-server-form label { display: grid; gap: 6px; font-weight: 700; color: #eff0f0; }
-.cs-server-form input {
-  min-height: 44px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 16px;
-  border: 1px solid rgba(239,240,240,.24); background: rgba(4,22,32,.7); color: #eff0f0;
-}
-.cs-server-form input:focus-visible, .cs-btn:focus-visible, .cs-icon-btn:focus-visible { outline: 2px solid #72ddd4; outline-offset: 2px; }
-.cs-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.cs-result { min-height: 1.5em; margin: 0; color: rgba(239,240,240,.78); }
-.cs-result[data-tone="good"] { color: #34d399; }
-.cs-result[data-tone="bad"] { color: #f4a4a4; }
-.cs-notice { padding: 12px; border-radius: 10px; background: rgba(4,22,32,.55); border: 1px solid rgba(239,240,240,.12); }
-.cs-notices-text {
-  max-height: 46vh; margin: 0; padding: 12px; overflow: auto; white-space: pre-wrap; word-break: break-word;
-  border-radius: 10px; background: rgba(4,22,32,.7); color: #eff0f0; font-size: 12px; line-height: 1.45;
-}
-/* A question as a bottom sheet (./ask-sheet.ts): large stacked buttons under the thumb. */
-.cs-dialog.cs-sheet {
-  margin: auto auto 0; top: 0; bottom: 0; width: min(560px, 100vw); max-width: 100vw; max-height: 85vh; max-height: 85dvh;
-  border-radius: 22px 22px 0 0; border-bottom: 0;
-}
-.cs-sheet .cs-dialog-body { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-.cs-actions.cs-actions-stacked { flex-direction: column; gap: 10px; }
-.cs-actions-stacked .cs-btn { min-height: 52px; font-size: 16px; }
-.cs-btn.cs-btn-danger { background: #c93a40; border-color: #ff8a8f; color: #fff; }
-.ftue-control { margin-top: 6px; }
-.ftue-row .cs-server-form { margin-top: 10px; }
-/* Drawn in the page, over an AR session (overArSession below). */
-.cs-shade { position: fixed; inset: 0; z-index: 2147483646; background: rgba(4,22,32,.72); }
-.cs-dialog.cs-in-page { position: fixed; left: 0; right: 0; z-index: 2147483647; }
-`
-
-/** Adds the shell UI styles to the page once. */
-export function ensureShellStyles(doc: Document = document): void {
-  if (doc.getElementById(STYLE_ID)) return
-  const style = doc.createElement('style')
-  style.id = STYLE_ID
-  style.textContent = CSS
-  doc.head.append(style)
-}
+/** Kept so shells that still call it compile; the styles now live in /styles/app.css. */
+export function ensureShellStyles(_doc: Document = document): void {}
 
 let dialogCount = 0
 

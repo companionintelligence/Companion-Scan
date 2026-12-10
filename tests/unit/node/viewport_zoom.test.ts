@@ -40,6 +40,17 @@ import {
 const ROOT = resolve(import.meta.dirname, '../../..')
 const SCRIPT = join(ROOT, 'scripts/check-viewport-zoom.mjs')
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
+const STYLES = read('public/styles/app.css')
+/** The rules of the one stylesheet that belong to a page: its part of the file (scan, then viewer, then shared and small pages). */
+const scanStyles = STYLES.slice(0, STYLES.indexOf(' * VIEWER PAGE'))
+const viewerStyles = STYLES.slice(STYLES.indexOf(' * VIEWER PAGE'), STYLES.indexOf(' * SHARED COMPONENTS'))
+/**
+ * A page as the checker reads it: its markup plus its rules in a <style> block. The pages link /styles/app.css and carry
+ * no <style> of their own, and every rule there is scoped under the page's body class. The class is taken off here, so
+ * that the checker (it reads a floor selector like `input:not(...)` standing alone) sees the selectors the fields meet.
+ */
+const withStyles = (html: string, styles: string, bodyClass: string) =>
+  html + '\n<style>' + styles.split('.' + bodyClass + ' ').join('') + '</style>'
 const meta = (content: string) => `<meta name="viewport" content="${content}" />`
 
 // ── the pages in this repository ─────────────────────────────────────────────
@@ -68,10 +79,16 @@ test('each page declares a viewport, so the check above is not looking at nothin
 })
 
 test('the canvases that own a gesture keep touch-action: none, and the page itself only has manipulation', () => {
-  assert.match(read('index.html'), /#camerafeed \{[^}]*touch-action:\s*none/)
-  assert.match(read('viewer.html'), /#viewport canvas \{\s*touch-action:\s*none/)
-  for (const page of ['index.html', 'viewer.html', 'webxr.html']) {
-    assert.match(read(page), /html,\s*body\s*\{[^}]*touch-action:\s*manipulation/, page)
+  assert.match(scanStyles, /\.page-scan #camerafeed \{[^}]*touch-action:\s*none/)
+  assert.match(viewerStyles, /\.page-viewer #viewport canvas \{\s*touch-action:\s*none/)
+  const roots: Array<[page: string, rule: RegExp]> = [
+    ['index.html', /html:has\(> body\.page-scan\),\s*body\.page-scan \{[^}]*touch-action:\s*manipulation/],
+    ['viewer.html', /html:has\(body\.page-viewer\), body\.page-viewer \{[^}]*touch-action:\s*manipulation/],
+    ['webxr.html', /html:has\(:where\(\.page-webxr\)\), \.page-webxr \{[^}]*touch-action:\s*manipulation/],
+  ]
+  for (const [page, rule] of roots) {
+    assert.match(read(page), /<link rel="stylesheet" href="\/styles\/app\.css" ?\/?>/, page + ' links the shared stylesheet')
+    assert.match(STYLES, rule, page)
   }
 })
 
@@ -80,12 +97,16 @@ test('the pages with text fields keep them at 16px on touch screens, so iOS does
   // sees. index.html builds its fields in src/ (main.ts, ui/panel.ts, ui/history.ts, ar/project-calibration.ts), so
   // the checker cannot tell it needs the rule: it is named here by hand.
   const withFields = ['viewer.html', 'subsystems/osmo-ble/web/index.html']
+  const styled = (page: string) =>
+    page === 'viewer.html' ? withStyles(read(page), viewerStyles, 'page-viewer')
+      : page === 'index.html' ? withStyles(read(page), scanStyles, 'page-scan')
+        : read(page)
   for (const page of withFields) {
     assert.ok(hasTextFields(read(page)), `${page} has text fields in its markup`)
-    assert.deepEqual(uncoveredFieldKinds(read(page)), [], `${page}: every kind of field it declares is at 16px under (pointer: coarse)`)
+    assert.deepEqual(uncoveredFieldKinds(styled(page)), [], `${page}: every kind of field it declares is at 16px under (pointer: coarse)`)
   }
   for (const page of ['index.html', ...withFields]) {
-    assert.ok(hasCoarsePointerFieldFloor(read(page)), `${page} sets its fields to 16px under (pointer: coarse)`)
+    assert.ok(hasCoarsePointerFieldFloor(styled(page)), `${page} sets its fields to 16px under (pointer: coarse)`)
   }
 })
 
@@ -95,7 +116,7 @@ test('the pages with text fields keep them at 16px on touch screens, so iOS does
 const keepsTripodFieldsOut = (html: string) => coarsePointerFloorSelectors(html).some((selector) => /^input:not\(.*\.tripod-unit input.*\)$/i.test(selector))
 
 test('index.html leaves its tripod distance fields, which are 22px on purpose, out of the 16px floor', () => {
-  const html = read('index.html')
+  const html = withStyles(read('index.html'), scanStyles, 'page-scan')
   assert.ok(keepsTripodFieldsOut(html), 'the floor selector names .tripod-unit input inside :not(...)')
   // The same page with the exclusion taken out would shrink them with every other check green; this one notices.
   const without = html.replace(/,\s*\.tripod-unit input/, '')
@@ -104,7 +125,7 @@ test('index.html leaves its tripod distance fields, which are 22px on purpose, o
   assert.ok(hasCoarsePointerFieldFloor(without), 'and the generic rule still calls it a floor')
   // The class is the one the fields are built with, and the page still styles them at 22px.
   assert.match(read('src/main.ts'), /class="tripod-unit"[^>]*>\s*<input id="tripod-metres"/)
-  assert.match(html, /\.tripod-unit input\s*\{[^}]*font-size:\s*22px/)
+  assert.match(scanStyles, /\.page-scan \.tripod-unit input\s*\{[^}]*font-size:\s*22px/)
 })
 
 test('Scanner Control\'s floor already takes the kinds of field a later edit is likely to add', () => {

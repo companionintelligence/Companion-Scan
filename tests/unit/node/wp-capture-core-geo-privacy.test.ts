@@ -201,8 +201,10 @@ test('the card names the host and what a no keeps; a yes is saved for that host 
   assert.match(card.text(), new RegExp(GEOCODER_HOST.replace(/\./g, '\\.')))
   assert.match(card.text(), /outside this app/)
   assert.match(card.text(), /keeps its coordinates and has no address/)
-  assert.match(card.style.cssText, /position:fixed/)
-  assert.ok(Number(/z-index:(\d+)/.exec(card.style.cssText)?.[1]) > 900, 'above every layer the scanner draws, the start screen included')
+  assert.equal(card.className, 'geo-consent-card')
+  const rule = /^\.geo-consent-card \{([^}]*)\}/m.exec(read('public/styles/app.css'))?.[1] ?? ''
+  assert.match(rule, /position: fixed/)
+  assert.ok(Number(/z-index: (\d+)/.exec(rule)?.[1]) > 900, 'above every layer the scanner draws, the start screen included')
   buttonOf(doc, GEOCODE_CONSENT_YES)!.click()
   assert.equal(await asked, true)
   assert.equal(cardOf(doc), null)

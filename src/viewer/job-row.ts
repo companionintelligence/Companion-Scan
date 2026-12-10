@@ -23,7 +23,7 @@ export function jobRowMarkup(
 ): string {
   const outcome = jobOutcomeText(job)
   return `
-      <div style="min-width:0;">
+      <div class="viewer-job-row-main">
         <div class="job-title">${escape(job.type)}</div>
         <div class="job-meta">${escape(job.status)}${scanName ? ` · ${escape(scanName)}` : ''}</div>
         ${outcome ? `<div class="job-meta job-result" title="${escape(outcome)}">${escape(outcome)}</div>` : ''}

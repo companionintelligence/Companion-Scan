@@ -243,7 +243,7 @@ test("source shape: the job list is drawn by the job-row module, with the viewer
   assert.match(viewer, /import \{ jobRowMarkup \} from '\.\/job-row'/)
   const render = functionSource(viewer, 'function renderJobs(')
   assert.match(render, /row\.innerHTML = jobRowMarkup\(\s*job,\s*scanName,\s*new Date\(job\.updatedAt\)\.toLocaleTimeString\(undefined, \{ hour: '2-digit', minute: '2-digit' \}\),\s*escHtml,\s*\)/)
-  assert.match(read('viewer.html'), /\.job-result \{[^}]*-webkit-line-clamp: 3/, 'a long sentence is clamped, not allowed to push the list off screen')
+  assert.match(read('public/styles/app.css'), /\.page-viewer \.job-result \{[^}]*-webkit-line-clamp: 3/, 'a long sentence is clamped, not allowed to push the list off screen')
 })
 
 // ── The job row, run ─────────────────────────────────────────────────────────────────────────

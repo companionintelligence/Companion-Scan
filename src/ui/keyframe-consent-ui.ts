@@ -95,9 +95,6 @@ export interface ConsentRow {
   refresh(): void
 }
 
-const LABEL_STYLE = 'color:rgba(255,255,255,0.6);font-size:10px;text-transform:uppercase;letter-spacing:0.08em;padding:4px 0 2px;'
-const NOTE_STYLE = 'font-size:10px;line-height:1.5;color:rgba(255,255,255,0.6);padding:2px 0;'
-
 /**
  * Draws the row into `container` and keeps it in step with the consent, the streamer and the ledger. The switch is
  * `role="switch"`, so a screen reader says it is on or off.
@@ -106,10 +103,10 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
   const { container, consent, ledger, controller } = opts
   const wrap = doc.createElement('div')
   wrap.id = 'keyframe-consent-row'
-  wrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06);'
+  wrap.className = 'ui-kfc-row'
 
   const label = doc.createElement('div')
-  label.style.cssText = LABEL_STYLE
+  label.className = 'ui-kfc-label'
   label.textContent = 'Camera frames'
 
   const toggle = doc.createElement('button')
@@ -122,13 +119,13 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
 
   const line = doc.createElement('div')
   line.id = 'keyframe-consent-line'
-  line.style.cssText = NOTE_STYLE
+  line.className = 'ui-kfc-note'
   line.textContent = KEYFRAME_CONSENT_COPY.line
 
   const status = doc.createElement('div')
   status.id = 'keyframe-consent-status'
   status.setAttribute('aria-live', 'polite')
-  status.style.cssText = NOTE_STYLE
+  status.className = 'ui-kfc-note'
 
   const remove = doc.createElement('button')
   remove.type = 'button'
@@ -138,12 +135,12 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
   // What the list behind the button does not hold: said beside it, because the button says it deletes what this phone sent.
   const listNote = doc.createElement('div')
   listNote.id = 'keyframe-consent-list-note'
-  listNote.style.cssText = NOTE_STYLE
+  listNote.className = 'ui-kfc-note'
 
   const result = doc.createElement('div')
   result.id = 'keyframe-consent-result'
   result.setAttribute('role', 'status')
-  result.style.cssText = NOTE_STYLE
+  result.className = 'ui-kfc-note'
 
   wrap.append(label, toggle, line, status, remove, listNote, result)
   container.appendChild(wrap)

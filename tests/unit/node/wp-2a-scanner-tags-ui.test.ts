@@ -62,6 +62,7 @@ function styleObject(): Record<string, string> {
     },
     get() { return '' },
   })
+  Object.defineProperty(style, 'setProperty', { enumerable: false, value: (name: string, value: string) => { style[name] = value } })
   return style
 }
 
@@ -316,12 +317,12 @@ test('a card shows its facts line, and a tag placed by hand says so where the co
   mountPanel(store)
   const sofa = cardOf('sofa:k')
   assert.ok(sofa)
-  assert.equal(sofa.find((n) => n.className === 'detection-facts')[0]?.textContent, 'grey sofa · 2 × 0.91 × 0.8 m · 40 kg · grey, black · fabric')
+  assert.equal(sofa.find((n) => n.classList.contains('detection-facts'))[0]?.textContent, 'grey sofa · 2 × 0.91 × 0.8 m · 40 kg · grey, black · fabric')
   const lamp = cardOf('user:1')
   assert.ok(lamp)
   assert.match(lamp.allText, /tagged/)
   assert.doesNotMatch(lamp.allText, /100%/)
-  assert.equal(lamp.find((n) => n.className === 'detection-facts').length, 0, 'no facts, no empty line')
+  assert.equal(lamp.find((n) => n.classList.contains('detection-facts')).length, 0, 'no facts, no empty line')
 })
 
 test('the card\'s Delete asks, then removes the detection from the store and the list', async () => {
