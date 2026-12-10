@@ -93,6 +93,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         CAPPluginMethod(name: "listKeptFiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareKeptFiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteKeptFiles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startLocation", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopLocation", returnType: CAPPluginReturnPromise),
     ]
 
     /// Event cadence, in seconds. Pose is what the overlay needs each frame; the rest is coarser.
@@ -224,6 +226,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     var splatSolve: UIViewController?
     /// RoomPlan's screen while it is open over a scan (captureRoom, ScanARPlugin+RoomPlan.swift). Nil otherwise.
     var roomCapture: UIViewController?
+    /// Core Location while the page watches its position (startLocation, ScanARPlugin+Location.swift). Nil otherwise.
+    var locationFeed: ScanLocationFeed?
     /// What ARKit is busy with, for ScanARPlugin+SplatSolve.swift: ARKit runs one session at a time.
     var isScanRunning: Bool { arView != nil }
     var isGeoViewOpen: Bool { geoView != nil || presentingGeoView != nil }
@@ -561,6 +565,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         super.removeAllListeners(call)
         let endForGonePage = {
             self.pageGeneration += 1
+            self.stopLocationFeed()
             self.endSession {}
         }
         // The reset runs on the main queue. A call from the page comes on the bridge's queue.

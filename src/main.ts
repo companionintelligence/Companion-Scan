@@ -108,6 +108,7 @@ import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
+import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
@@ -655,13 +656,14 @@ async function main() {
    * has walked anywhere, and cheap enough not to compete with SLAM.
    */
   let lightSampleTick = 0
-  const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search) })
+  const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search), positions: nativePositions() })
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })
   // Location is asked for where it is first needed, the Place picker below, not when the page opens. The prompt at
-  // launch came before the person had chosen to do anything with a Place, and in the iOS app WebKit asks a second
-  // time, naming "localhost". GPS starts once, and every caller shares its first answer.
+  // launch came before the person had chosen to do anything with a Place. The iOS app takes positions from Core
+  // Location (src/geo/native-position.ts): the web view's would ask a second time, naming "localhost". GPS starts once,
+  // and every caller shares its first answer.
   let geoStart: Promise<GeoFix | null> | null = null
   const startGeoTracking = (): Promise<GeoFix | null> => {
     geoStart ??= geoTracker.start().then((fix) => {

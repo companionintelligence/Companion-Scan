@@ -293,6 +293,24 @@ export interface NativeOriginAnchor {
   heading: number | null
 }
 
+/** One position from Core Location (ScanARPlugin+Location.swift). iOS only. */
+export interface NativePositionEvent {
+  latitude: number
+  longitude: number
+  /** Horizontal accuracy, metres. */
+  accuracy: number
+  /** Metres above sea level, when Core Location has it. */
+  altitude?: number
+  /** When the position was taken, ms since the epoch. */
+  timestamp: number
+}
+
+/** Why Core Location has no position, with the web's GeolocationPositionError codes. */
+export interface NativePositionError {
+  code: number
+  message: string
+}
+
 /** A file the app keeps on the phone (ScanARPlugin+Models.swift): a scan's model, or the room beside it. */
 export interface NativeKeptFile {
   name: string
@@ -363,6 +381,14 @@ export interface ScanARPlugin {
   /** Opens the system share sheet with the named files that exist. */
   shareKeptFiles?(options: { names: string[] }): Promise<void>
   deleteKeptFiles?(options: { names: string[] }): Promise<void>
+  /**
+   * Watches the position with Core Location until stopLocation or until the page is gone: `location` and `locationError`
+   * events (src/geo/native-position.ts). iOS only, as stopLocation is.
+   */
+  startLocation?(): Promise<void>
+  stopLocation?(): Promise<void>
+  addListener(event: 'location', listener: (e: NativePositionEvent) => void): Promise<NativeListenerHandle>
+  addListener(event: 'locationError', listener: (e: NativePositionError) => void): Promise<NativeListenerHandle>
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>

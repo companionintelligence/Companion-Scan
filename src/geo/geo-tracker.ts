@@ -71,6 +71,33 @@ export interface AddressComponents {
   countryCode?: string
 }
 
+/** One position as GeoTracker reads it: the fields of a `GeolocationPosition` it uses. */
+export interface Position {
+  coords: { latitude: number; longitude: number; accuracy: number; altitude: number | null }
+  /** When it was taken, ms since the epoch. */
+  timestamp: number
+}
+
+/**
+ * Where positions come from: the web's geolocation, or Core Location in the iOS app (./native-position.ts). `watch`
+ * returns what stops it.
+ */
+export interface PositionSource {
+  watch(onPosition: (position: Position) => void, onError: (error: { message: string }) => void): () => void
+}
+
+/** The web's geolocation, or null on a page without one. */
+function webPositions(): PositionSource | null {
+  if (!('geolocation' in navigator)) return null
+  return {
+    watch(onPosition, onError) {
+      // This `timeout` counts from the permission, not from the prompt.
+      const id = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 })
+      return () => navigator.geolocation.clearWatch(id)
+    },
+  }
+}
+
 /**
  * F117, what leaves the device. Each address lookup sends the fix's latitude and longitude, to six
  * decimal places (about 0.1 m), to nominatim.openstreetmap.org: OpenStreetMap's public reverse
@@ -123,7 +150,9 @@ export class GeoTracker {
   private _compass: CompassReading | null = null
   /** The last event that said anything about the compass, and what was made of it. */
   private _sample: CompassSample | null = null
-  private _watchId: number | null = null
+  /** Positions other than the web's: Core Location in the iOS app. */
+  private readonly _positions: PositionSource | undefined
+  private _stopWatch: (() => void) | null = null
   private _orientationBound = false
   /** The orientation handler while it is attached to the window, so `stop()` can take it off again (FN-050). */
   private _orientationHandler: EventListener | null = null
@@ -144,11 +173,12 @@ export class GeoTracker {
 
   /**
    * `geocodeConsent` is what the address lookups ask first: by default this page's (localStorage for the answer, a card
-   * on the document for the question). No answer means no request.
+   * on the document for the question). No answer means no request. `positions` replaces the web's geolocation.
    */
-  constructor(options: { compassRule?: CompassRule; geocodeConsent?: GeocodeConsent } = {}) {
+  constructor(options: { compassRule?: CompassRule; geocodeConsent?: GeocodeConsent; positions?: PositionSource } = {}) {
     this._compassRule = options.compassRule ?? 'attitude'
     this._geocodeConsent = options.geocodeConsent ?? pageGeocodeConsent()
+    this._positions = options.positions
   }
 
   /** Callback invoked whenever the fix updates (position, bearing, or address) */
@@ -250,7 +280,8 @@ export class GeoTracker {
     this._startOrientation()
 
     return new Promise<GeoFix | null>((resolve) => {
-      if (!('geolocation' in navigator)) {
+      const positions = this._positions ?? webPositions()
+      if (!positions) {
         console.warn('[geo] Geolocation API not available')
         resolve(null)
         return
@@ -265,7 +296,7 @@ export class GeoTracker {
       }
       const held = this._fix
 
-      this._watchId = navigator.geolocation.watchPosition(
+      this._stopWatch = positions.watch(
         (pos) => {
           const fix = this._applyPosition(pos)
           answer(fix)
@@ -276,8 +307,6 @@ export class GeoTracker {
           console.warn('[geo] Geolocation error:', err.message)
           answer(null)
         },
-        // This `timeout` counts from the permission, not from the prompt.
-        { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 },
       )
 
       // Only a fix held from before can be given while the platform is silent. Without one, "no fix" here would
@@ -288,10 +317,8 @@ export class GeoTracker {
 
   /** Stop watching GPS and orientation. A later `start()` listens again. */
   stop(): void {
-    if (this._watchId !== null) {
-      navigator.geolocation.clearWatch(this._watchId)
-      this._watchId = null
-    }
+    this._stopWatch?.()
+    this._stopWatch = null
     // The orientation listeners go too (FN-050): they used to stay on the window after a stop, reading the sensor for
     // nobody, and a second start() could not add them again.
     if (this._orientationHandler) {
@@ -313,7 +340,7 @@ export class GeoTracker {
 
   // ── Private ──────────────────────────────────────────────────────────────────
 
-  private _applyPosition(pos: GeolocationPosition): GeoFix {
+  private _applyPosition(pos: Position): GeoFix {
     const lat = pos.coords.latitude
     const lng = pos.coords.longitude
     // The previous address carries over only while the position stays in the cell it was looked up for.
