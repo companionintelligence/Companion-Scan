@@ -56,8 +56,13 @@ export interface ControllerDeps {
   canStreamNow: () => boolean
   /** Drops the service worker's queued frames. Defaults to the real worker. */
   dropQueued?: () => Promise<number | null>
-  /** Deletes the sessions in the ledger. Defaults to the real server. */
-  deleteSent?: () => Promise<DeleteSentFramesResult>
+  /**
+   * Asked after `confirmDelete` is accepted: whether the saved scans made from the frames go too. Absent means no, so a
+   * caller that does not offer the choice keeps the scans, as before.
+   */
+  confirmDeleteScans?: () => boolean
+  /** Deletes the sessions in the ledger, and their scans when `withScans`. Defaults to the real server. */
+  deleteSent?: (withScans: boolean) => Promise<DeleteSentFramesResult>
 }
 
 export class KeyframeConsentController {
@@ -185,7 +190,8 @@ export class KeyframeConsentController {
     const running = () => streamer.active || streamer.isTransitioning
     if (!this.deps.confirmDelete(running(), sessions)) return ''
     if (running()) await this.halt()
-    const result = await (this.deps.deleteSent ?? (() => deleteSentFrames(ledger)))()
-    return deleteResultText(result, true)
+    const withScans = this.deps.confirmDeleteScans?.() === true
+    const result = await (this.deps.deleteSent ?? ((scans: boolean) => deleteSentFrames(ledger, undefined, { withScans: scans })))(withScans)
+    return deleteResultText(result, true, withScans)
   }
 }

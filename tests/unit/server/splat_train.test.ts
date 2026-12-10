@@ -60,6 +60,17 @@ test('resolveParams honours explicit overrides over env defaults', () => {
   assertEquals(p.evalEvery, 5000)
 })
 
+test('resolveParams defaults maxResolution to 1920 when neither option nor BRUSH_MAX_RES is set', () => {
+  const prev = process.env['BRUSH_MAX_RES']
+  delete process.env['BRUSH_MAX_RES']
+  try {
+    const p = resolveParams({ sessionDir: '/x/sess-1-a', outputPlyPath: '/x/a.splat.ply' })
+    assertEquals(p.maxResolution, 1920)
+  } finally {
+    if (prev !== undefined) process.env['BRUSH_MAX_RES'] = prev
+  }
+})
+
 test('buildBrushArgs assembles the headless CLI in a stable order', () => {
   const params = resolveParams({
     sessionDir: '/x/sess-1-a',

@@ -11,7 +11,7 @@
 import { apiBase, isDesktopShell, isNativeShell } from '../shared/api-base.ts'
 import { relabelScanEntryForDesktop } from './desktop-nav.ts'
 import { beginShellSignIn, initShellSignIn } from '../shared/shell-sign-in.ts'
-import { openLegalNotices } from '../ui/legal-notices.ts'
+import { ACCOUNT_MANAGEMENT_URL, openLegalNotices, PRIVACY_POLICY_URL } from '../ui/legal-notices.ts'
 import { openServerDialog } from '../ui/server-setting.ts'
 import { ensureShellStyles } from '../ui/shell-dialog.ts'
 
@@ -52,6 +52,24 @@ function menuButton(doc: Document, id: string, title: string, detail: string, on
   item.addEventListener('click', () => {
     doc.getElementById('workspace-menu')?.removeAttribute('open')
     onClick()
+  })
+  return item
+}
+
+function menuLink(doc: Document, id: string, title: string, detail: string, href: string): HTMLAnchorElement {
+  const item = doc.createElement('a')
+  item.id = id
+  item.className = 'workspace-menu-link'
+  item.href = href
+  item.target = '_blank'
+  item.rel = 'noopener noreferrer'
+  const name = doc.createElement('span')
+  name.textContent = title
+  const small = doc.createElement('small')
+  small.textContent = detail
+  item.append(name, small)
+  item.addEventListener('click', () => {
+    doc.getElementById('workspace-menu')?.removeAttribute('open')
   })
   return item
 }
@@ -109,10 +127,13 @@ export function mountShellMenu(doc: Document = document, { askForServer = true }
       menuButton(doc, 'shell-server-link', 'Scan server', origin ? new URL(origin).host : 'None set. Places and scans live on one.', changeServer),
       divider,
     )
-    panel.insertBefore(
+    for (const item of [
+      menuLink(doc, 'shell-privacy-link', 'Privacy policy', 'Camera, audio and location handling.', PRIVACY_POLICY_URL),
+      menuLink(doc, 'shell-account-delete-link', 'Account & deletion', 'Manage or delete your Companion Account.', ACCOUNT_MANAGEMENT_URL),
       menuButton(doc, 'shell-legal-link', 'Legal notices', 'Licences for the software in this app.', () => { openLegalNotices() }),
-      divider,
-    )
+    ]) {
+      panel.insertBefore(item, divider)
+    }
   }
   wireAccountChip(doc)
   if (askForServer && !apiBase()) changeServer()

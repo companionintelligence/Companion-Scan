@@ -398,7 +398,8 @@ export function currentSpot(state: StationCaptureState): number {
  */
 export const TRIPOD_PATH_SUMMARY =
   'A phone on a tripod sweeps the room from a few spots. No AR, so it runs on phones the live scanner cannot. '
-  + 'It rebuilds the shape of the room; how big it is stays unmeasured unless you measure one distance yourself.'
+  + 'If your server can build 3D, it rebuilds the shape of the room; how big it is stays unmeasured '
+  + 'unless you measure one distance yourself.'
 
 /** Why one sweep is not a capture. Shown up front, and again if finish is refused. */
 export const WHY_SEVERAL_SPOTS =

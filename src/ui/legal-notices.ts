@@ -181,6 +181,9 @@ function fileDisclosure(doc: Document, label: string, path: string): HTMLElement
  * the WebXR-only build carries the library too, though it never starts a session.
  * The iOS app also shows the licences of its on-device splat solve.
  */
+export const PRIVACY_POLICY_URL = 'https://ci.computer/privacy/companion-scan'
+export const ACCOUNT_MANAGEMENT_URL = 'https://hub.ci.computer'
+
 export function openLegalNotices(
   engineBundled = engineShipped(buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),
   arcoreBundled = isAndroidShell(),
@@ -216,5 +219,19 @@ export function openLegalNotices(
     ...(splatSolveBundled ? [fileDisclosure(doc, 'Show the licences of the splat solve', IOS_NOTICES_FILE)] : []),
     fileDisclosure(doc, 'Show the Companion Scan licence', LICENSE_FILE),
   )
+  const privacy = doc.createElement('div')
+  privacy.className = 'cs-privacy-actions'
+  for (const [label, href] of [
+    ['Privacy policy', PRIVACY_POLICY_URL],
+    ['Manage or delete Companion Account', ACCOUNT_MANAGEMENT_URL],
+  ] as const) {
+    const link = doc.createElement('a')
+    link.href = href
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.textContent = label
+    privacy.append(link)
+  }
+  body.push(privacy)
   return openShellDialog('Legal notices', body)
 }

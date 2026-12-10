@@ -34,6 +34,8 @@ import { dropShellSession, keepShellSession } from './shell-session-store.ts'
 
 /** The phone app's URL scheme and sign-in host. Keep in step with SHELL_RETURN_URL in server/portal_auth.ts. */
 export const SHELL_RETURN_PREFIX = 'com.companionintelligence.scan://auth'
+export const SHELL_EIGHTHWALL_RETURN_PREFIX = 'com.companionintelligence.scan.eighthwall://auth'
+export const SHELL_WEBXR_RETURN_PREFIX = 'com.companionintelligence.scan.webxr://auth'
 
 /**
  * The desktop app's URL scheme and sign-in host, registered by its installers
@@ -84,8 +86,21 @@ function desktopPlugins(): DesktopPlugins {
 }
 
 /** The return this app's sign-in ends in: the desktop app's scheme in the desktop shell, else the phone app's. */
+export type ForcedPhoneRuntime = '8thwall' | 'webxr' | null
+
+export function forcedPhoneRuntime(doc: Pick<Document, 'querySelector'> | undefined = globalThis.document): ForcedPhoneRuntime {
+  const meta = doc?.querySelector?.('meta[name="scan-ar-runtime"]')?.getAttribute('content')
+  const env = (import.meta as { env?: Record<string, unknown> }).env?.['VITE_AR_RUNTIME']
+  const runtime = meta || (typeof env === 'string' ? env : '')
+  return runtime === '8thwall' || runtime === 'webxr' ? runtime : null
+}
+
 function returnPrefix(): string {
-  return isDesktopShell() ? DESKTOP_RETURN_PREFIX : SHELL_RETURN_PREFIX
+  if (isDesktopShell()) return DESKTOP_RETURN_PREFIX
+  const runtime = forcedPhoneRuntime()
+  if (runtime === '8thwall') return SHELL_EIGHTHWALL_RETURN_PREFIX
+  if (runtime === 'webxr') return SHELL_WEBXR_RETURN_PREFIX
+  return SHELL_RETURN_PREFIX
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -127,9 +142,14 @@ function writeStorage(key: string, value: string | null): boolean {
  * phone app, as it always was; `shell=desktop` makes the server return to the desktop app instead.
  * `state`, when given, is handed back beside the code (A-11). Both are base64url, so neither needs escaping.
  */
-export function shellSignInPath(challenge: string, app: 'phone' | 'desktop' = 'phone', state?: string): string {
+export function shellSignInPath(
+  challenge: string,
+  app: 'phone' | 'desktop' | '8thwall' | 'webxr' = 'phone',
+  state?: string,
+): string {
   const withState = state ? `&state=${state}` : ''
-  return `/authenticate/oidc?shell=${app === 'desktop' ? 'desktop' : '1'}&challenge=${challenge}${withState}`
+  const shell = app === 'phone' ? '1' : app
+  return `/authenticate/oidc?shell=${shell}&challenge=${challenge}${withState}`
 }
 
 /**
@@ -179,7 +199,8 @@ export async function beginShellSignIn(): Promise<void> {
   if (!writeStorage(PENDING_KEY, JSON.stringify({ verifier, state, startedAt: Date.now() }))) {
     throw new Error('The sign-in could not be saved on this device')
   }
-  await open(apiUrl(shellSignInPath(challenge, isDesktopShell() ? 'desktop' : 'phone', state)))
+  const app = isDesktopShell() ? 'desktop' : (forcedPhoneRuntime() ?? 'phone')
+  await open(apiUrl(shellSignInPath(challenge, app, state)))
 }
 
 /** The one-time code in a return to the app, or null when it has none of the shape the server makes. */

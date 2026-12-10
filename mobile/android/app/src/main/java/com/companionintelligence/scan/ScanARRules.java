@@ -15,6 +15,8 @@ import com.google.ar.core.TrackingState;
 public final class ScanARRules {
     /** The hit-test grid's side, in samples, when start() names none. Both plugins use 20. */
     public static final int DEFAULT_HIT_GRID = 20;
+    /** Target upper bound for CPU camera image long edge when picking ARCore CameraConfig. */
+    public static final int MAX_CAMERA_IMAGE_LONG_EDGE = 1920;
 
     private ScanARRules() {
     }
@@ -174,6 +176,60 @@ public final class ScanARRules {
                 return (h - 1 - y) * w + (w - 1 - x);
             default: // 270 clockwise: (x, y) -> (y, w - 1 - x), output width h
                 return (w - 1 - x) * h + y;
+        }
+    }
+
+    /**
+     * Picks the best ARCore CameraConfig index from parallel width/height arrays: the highest pixel area whose long edge
+     * stays within {@code maxLongEdge}, or, when every candidate exceeds {@code maxLongEdge}, the smallest long edge so
+     * high-megapixel YUV CPU readback does not stall capture. Returns -1 when no positive-sized config is present.
+     */
+    public static int selectBestCameraConfigIndex(int[] widths, int[] heights, int maxLongEdge) {
+        if (widths == null || heights == null || widths.length == 0 || widths.length != heights.length) {
+            return -1;
+        }
+        int bestWithin = -1;
+        long bestArea = -1L;
+        int smallestFallback = -1;
+        long smallestArea = Long.MAX_VALUE;
+        for (int i = 0; i < widths.length; i++) {
+            int w = widths[i];
+            int h = heights[i];
+            if (w <= 0 || h <= 0) {
+                continue;
+            }
+            long area = (long) w * h;
+            int longEdge = Math.max(w, h);
+            if (maxLongEdge <= 0 || longEdge <= maxLongEdge) {
+                if (area > bestArea) {
+                    bestArea = area;
+                    bestWithin = i;
+                }
+            } else if (area < smallestArea) {
+                smallestArea = area;
+                smallestFallback = i;
+            }
+        }
+        return bestWithin >= 0 ? bestWithin : smallestFallback;
+    }
+
+    /**
+     * Rotates pinhole intrinsics {@code [fx, fy, cx, cy]} from a {@code width} × {@code height} image rotated clockwise by
+     * {@code degrees} (matching {@link #rotateNv21}) into the upright image's pixel frame.
+     */
+    public static float[] rotateIntrinsics(float fx, float fy, float cx, float cy, int width, int height, int degrees) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("intrinsics rotation needs positive dimensions, not " + width + "×" + height);
+        }
+        switch (quarterTurns(degrees)) {
+            case 0:
+                return new float[] { fx, fy, cx, cy };
+            case 1: // 90 clockwise: (x, y) -> (h - 1 - y, x), output is h × w
+                return new float[] { fy, fx, (height - 1) - cy, cx };
+            case 2: // 180: (x, y) -> (w - 1 - x, h - 1 - y), output is w × h
+                return new float[] { fx, fy, (width - 1) - cx, (height - 1) - cy };
+            default: // 270 clockwise: (x, y) -> (y, w - 1 - x), output is h × w
+                return new float[] { fy, fx, cy, (width - 1) - cx };
         }
     }
 }

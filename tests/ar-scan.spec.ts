@@ -56,7 +56,7 @@ async function clickStartAR(page: Page) {
 test.describe('App loads', () => {
   test('page renders start screen', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#start-title')).toHaveText('Spatial Memory')
+    await expect(page.locator('#start-title')).toHaveText('Companion Scan')
     await expect(page.locator('#start-ar-btn')).toBeVisible()
     // The method's title, as renderCaptureChoice() writes it for the default subject (a room).
     await expect(page.locator('#start-ar-btn')).toContainText('Walk the room')
@@ -681,7 +681,7 @@ test.describe('Viewer new controls', () => {
 
   test('bounds button starts with reduced opacity (off)', async ({ page }) => {
     const opacity = await page.locator('#btn-toggle-bounds').evaluate(
-      (el) => (el as HTMLElement).style.opacity
+      (el) => window.getComputedStyle(el).opacity
     )
     expect(parseFloat(opacity)).toBeLessThan(1)
   })
@@ -689,7 +689,7 @@ test.describe('Viewer new controls', () => {
   test('clicking bounds button toggles opacity to 1 (on)', async ({ page }) => {
     await page.locator('#btn-toggle-bounds').click()
     const opacity = await page.locator('#btn-toggle-bounds').evaluate(
-      (el) => (el as HTMLElement).style.opacity
+      (el) => window.getComputedStyle(el).opacity
     )
     expect(parseFloat(opacity)).toBe(1)
   })

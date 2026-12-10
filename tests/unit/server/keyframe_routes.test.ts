@@ -1564,3 +1564,37 @@ test('a keyframe\'s depth part is stored beside it by the real route, a bad one 
     await server.stop()
   }
 })
+
+test('finalize with registerScan:true registers a session-backed scan in the world, ignores empty sessions, and deletes cleanly via DELETE /scans/:filename', async () => {
+  const server = await startServer()
+  try {
+    const empty = await streamSession(server, null, 0)
+    const emptyFin = await server.request('POST', `/sessions/${empty}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(emptyFin.status, 200, emptyFin.text)
+    assertEquals(emptyFin.json().glbFilename, null, 'an empty session is not registered in the world')
+
+    const sessionId = await streamSession(server, null, 3)
+    const fin = await server.request('POST', `/sessions/${sessionId}/finalize`, {
+      registerScan: true,
+      scanName: 'Quest Living Room',
+      source: 'quest-passthrough',
+    })
+    assertEquals(fin.status, 200, fin.text)
+    const finBody = fin.json<{ glbFilename: string | null; registeredScanId?: string; source?: string }>()
+    assertEquals(finBody.glbFilename, `${sessionId}.glb`)
+    assertEquals(finBody.source, 'quest-passthrough')
+    assert(typeof finBody.registeredScanId === 'string' && finBody.registeredScanId.length > 0)
+
+    const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string; name: string; status: string }> }>()
+    const row = world.scans.find((s) => s.filename === `${sessionId}.glb`)
+    assert(row, 'finalized session-backed scan appears in /worlds/default')
+    assertEquals(row.name, 'Quest Living Room')
+    assertEquals(row.status, 'processing')
+
+    const del = await server.request('DELETE', `/scans/${encodeURIComponent(`${sessionId}.glb`)}`)
+    assertEquals(del.status, 200, del.text)
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'deleting the scan also deletes its streamed keyframes')
+  } finally {
+    await server.stop()
+  }
+})

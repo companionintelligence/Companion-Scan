@@ -90,6 +90,13 @@ export function confirmDeleteText(input: { sessions: number; streaming: boolean 
   return `Delete the camera frames from the ${sessions} this phone remembers sending to your server? This cannot be undone. Scans made from them keep what they have, but cannot be rebuilt.${input.streaming ? ' Sending stops now.' : ''}`
 }
 
+/**
+ * The second question, asked once the person has agreed to delete the frames: whether the scans made from them go too.
+ * Withdrawing a photo upload means the saved scan and its object crops go as well, which only the person can choose.
+ */
+export const CONFIRM_DELETE_SCANS_TEXT =
+  'Also delete the saved scans made from these frames, with their object photos? This cannot be undone. Choose Cancel to keep the scans.'
+
 /** "Server: scan.example.ts.net": where the frames go, in the dialog, so the person can check it. */
 export function serverLine(host: string): string {
   return `Server: ${host}`
@@ -445,13 +452,16 @@ export interface DeleteSentFramesResult {
 export async function deleteSentFrames(
   ledger: KeyframeSessionLedger,
   fetchFn: typeof fetch = (input, init) => fetch(input, init),
+  options: { withScans?: boolean } = {},
 ): Promise<DeleteSentFramesResult> {
   const result: DeleteSentFramesResult = { deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }
   const done: string[] = []
   for (const sessionId of ledger.ids()) {
     let response: Response
     try {
-      response = await fetchFn(apiUrl(`/sessions/${encodeURIComponent(sessionId)}`), {
+      // ?withScans=1 also removes every scan made from the session's frames, and their object crops (server/main.ts).
+      const query = options.withScans ? '?withScans=1' : ''
+      response = await fetchFn(apiUrl(`/sessions/${encodeURIComponent(sessionId)}${query}`), {
         method: 'DELETE',
         signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
       })
@@ -491,7 +501,7 @@ export function ledgerNote(input: { elsewhere: number; forgotten: number }): str
 }
 
 /** What the person is told after "Delete frames this phone sent". `hadAny` is whether this phone remembered any sessions on this server. */
-export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean): string {
+export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean, withScans = false): string {
   const note = ledgerNote(result)
   const tail = note ? ` ${note}` : ''
   if (!hadAny) {
@@ -503,7 +513,8 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   const removed = result.deleted + result.alreadyGone
   if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${waiting}${tail}`
   if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`
-  return (removed === 1 ? 'Deleted the frames from 1 scan session on your server.' : `Deleted the frames from ${removed} scan sessions on your server.`) + waiting + tail
+  const what = withScans ? 'the frames and saved scans' : 'the frames'
+  return (removed === 1 ? `Deleted ${what} from 1 scan session on your server.` : `Deleted ${what} from ${removed} scan sessions on your server.`) + waiting + tail
 }
 
 /** What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. */

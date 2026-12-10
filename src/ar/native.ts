@@ -174,8 +174,9 @@ export interface NativeARProviderOptions {
   /**
    * A saved world map (iOS) to start from, so this session relocalizes into the coordinates of the scan that
    * saved it. A name with no saved map starts a fresh session, and worldMapState() reports `missing`.
+   * A function is asked at each start, so a Place chosen after the provider was made is the one whose map is used.
    */
-  worldMap?: string
+  worldMap?: string | (() => string | null | undefined)
 }
 
 function identityPose(): Pose {
@@ -340,7 +341,10 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private readonly cancelFrame: (handle: unknown) => void
   private readonly now: () => number
   private readonly depth: boolean
-  private readonly worldMapName: string | null
+  /** Read at each start(): the Place the scan is being made in may be chosen after this provider is. */
+  private readonly worldMapSource: () => string | null
+  /** The map name this session was started with, or null. Set by start(). */
+  private worldMapName: string | null = null
 
   /** Set once the native session has failed and the web runtime has taken over. */
   private delegate: ARProvider | null = null
@@ -447,9 +451,12 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.cancelFrame = options.cancel ?? ((handle) => cancelAnimationFrame(handle as number))
     this.now = options.now ?? (() => performance.now())
     this.depth = options.depth ?? KEYFRAME_DEPTH_ENABLED
-    this.worldMapName = options.worldMap !== undefined
-      ? (worldMapNameFor(options.worldMap) ?? null)
-      : (worldMapNameFromPage() ?? null)
+    const wanted = options.worldMap
+    this.worldMapSource = typeof wanted === 'function'
+      ? () => worldMapNameFor(wanted()) ?? worldMapNameFromPage() ?? null
+      : wanted !== undefined
+        ? () => worldMapNameFor(wanted) ?? null
+        : () => worldMapNameFromPage() ?? null
   }
 
   /** Why the native session did not start and the web runtime took over. Null while native is running. */
@@ -629,6 +636,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       const planes = await plugin.addListener('planes', (e) => this.onPlanes(scene, e))
       this.handles.push(planes)
     }
+    this.worldMapName = this.worldMapSource()
     const sendMap = this.worldMapName !== null && this.worldMapSupported
     // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
     // altogether, so depth is asked for only where the device says it has it.
@@ -1044,6 +1052,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       const epoch = this.epochAt(frameClockMs(frame.timestamp))
       const pixels = await this.decodeJpeg(base64ToBytes(frame.jpegBase64), frame.width, frame.height)
       const depth = wantDepth ? depthIfReadable(frame, source) : undefined
+      const intrinsics = intrinsicsFromNative(frame.intrinsics, frame.width, frame.height)
       return {
         pixels,
         width: frame.width,
@@ -1052,6 +1061,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
         timestamp: frame.timestamp,
         epoch,
         ...(depth ? { depth } : {}),
+        ...(intrinsics ? { intrinsics } : {}),
       }
     } finally {
       this.captureInFlight = false

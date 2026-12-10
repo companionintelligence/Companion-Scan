@@ -24,6 +24,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.CameraConfig;
+import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.Config;
 import com.google.ar.core.Session;
 import com.google.ar.core.exceptions.UnavailableException;
@@ -35,6 +36,8 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
 
 /**
  * The ScanAR plugin on Android: ARCore, the native half of the web app's NativeARProvider
@@ -371,6 +374,7 @@ public class ScanARPlugin extends Plugin {
                     call.reject("This device has no ARCore depth support, so depth capture is unavailable.");
                     return;
                 }
+                chooseHighestResCameraConfig(created);
                 Config config = new Config(created);
                 config.setFocusMode(Config.FocusMode.AUTO);
                 config.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
@@ -654,6 +658,31 @@ public class ScanARPlugin extends Plugin {
         int w = Math.round(width);
         int h = Math.round(height);
         return new int[] { (boundsWidth - w) / 2, (boundsHeight - h) / 2, w, h };
+    }
+
+    private static void chooseHighestResCameraConfig(Session session) {
+        CameraConfigFilter filter = new CameraConfigFilter(session)
+            .setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30))
+            .setFacingDirection(CameraConfig.FacingDirection.BACK);
+        List<CameraConfig> configs = session.getSupportedCameraConfigs(filter);
+        if (configs == null || configs.isEmpty()) {
+            configs = session.getSupportedCameraConfigs(
+                new CameraConfigFilter(session).setFacingDirection(CameraConfig.FacingDirection.BACK));
+        }
+        if (configs == null || configs.isEmpty()) {
+            return;
+        }
+        int[] widths = new int[configs.size()];
+        int[] heights = new int[configs.size()];
+        for (int i = 0; i < configs.size(); i++) {
+            Size size = configs.get(i).getImageSize();
+            widths[i] = size.getWidth();
+            heights[i] = size.getHeight();
+        }
+        int best = ScanARRules.selectBestCameraConfigIndex(widths, heights, ScanARRules.MAX_CAMERA_IMAGE_LONG_EDGE);
+        if (best >= 0) {
+            session.setCameraConfig(configs.get(best));
+        }
     }
 
     private int sensorOrientation(String cameraId) {

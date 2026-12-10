@@ -56,6 +56,7 @@ interface Harness {
   deleted: () => number
   setAnswer(answer: boolean): void
   setConfirm(answer: boolean): void
+  setConfirmScans(answer: boolean): void
   storage: ConsentStorage
 }
 
@@ -84,6 +85,7 @@ function harness(opts: { readOnly?: boolean; canStreamNow?: boolean; abandonDela
   }
   let answer = true
   let confirmAnswer = true
+  let confirmScansAnswer = false
   let asked = 0
   let confirms = 0
   const confirmCalls: Array<{ streaming: boolean; sessions: number }> = []
@@ -110,8 +112,9 @@ function harness(opts: { readOnly?: boolean; canStreamNow?: boolean; abandonDela
       dropped += 1
       return 2
     },
-    deleteSent: async () => {
-      events.push('delete')
+    confirmDeleteScans: () => confirmScansAnswer,
+    deleteSent: async (withScans) => {
+      events.push(withScans ? 'delete+scans' : 'delete')
       deleted += 1
       ledger.remove(ledger.ids())
       return { deleted: 2, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }
@@ -133,6 +136,9 @@ function harness(opts: { readOnly?: boolean; canStreamNow?: boolean; abandonDela
     },
     setConfirm: (value) => {
       confirmAnswer = value
+    },
+    setConfirmScans: (value) => {
+      confirmScansAnswer = value
     },
     storage,
   }
@@ -377,6 +383,20 @@ test('deleting asks first, names the phone\'s sessions, and says what happened',
   assert.equal(await h.controller.deleteSent(), 'Deleted the frames from 2 scan sessions on your server.')
   assert.equal(h.confirms(), 1)
   assert.equal(h.deleted(), 1)
+})
+
+test('agreeing to the second question deletes the scans too, and says so; saying no keeps them', async () => {
+  const keep = harness({ seed: 'withdrawn' })
+  keep.ledger.add(S1)
+  keep.ledger.add(S2)
+  assert.equal(await keep.controller.deleteSent(), 'Deleted the frames from 2 scan sessions on your server.')
+  assert.deepEqual(keep.events, ['delete'])
+  const both = harness({ seed: 'withdrawn' })
+  both.setConfirmScans(true)
+  both.ledger.add(S1)
+  both.ledger.add(S2)
+  assert.equal(await both.controller.deleteSent(), 'Deleted the frames and saved scans from 2 scan sessions on your server.')
+  assert.deepEqual(both.events, ['delete+scans'])
 })
 
 test('declining the confirm deletes nothing and says nothing', async () => {

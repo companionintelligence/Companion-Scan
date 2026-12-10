@@ -20,6 +20,7 @@ import {
   IDENTITY,
   ScriptedPhone,
   fakeCanvas,
+  fakeJpegFrame,
   fakePlugin,
   fakeRenderer,
   perspective,
@@ -473,6 +474,21 @@ test('start sends the saved world map name and reports whether the map was found
   provider.stop()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(provider.worldMapState(), null, 'the state is forgotten once the session stops')
+})
+
+test('a world map name given as a function is read at each start, so a Place chosen later is the one used', async () => {
+  const plugin = fakePlugin()
+  plugin.worldMapResult = 'loaded'
+  let place: string | null = null
+  const provider = new NativeARProvider(options(plugin, { worldMap: () => place }))
+  await provider.start(fakeCanvas())
+  assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }], 'no Place yet: no map')
+  provider.stop()
+  await new Promise((resolve) => setImmediate(resolve))
+  place = 'project-abc123'
+  await provider.start(fakeCanvas())
+  assert.deepEqual(plugin.startOptions[1], { depth: false, hitGrid: 20, worldMap: 'project-abc123' })
+  assert.equal(provider.worldMapState(), 'loaded')
 })
 
 test('a saved world map that is not on the phone starts a fresh session, and the state says so', async () => {
@@ -993,4 +1009,13 @@ test('a stop before the start has reached the plugin means the start never does'
   assert.equal(plugin.started, 0, 'no session is started for a page that has stopped')
   assert.equal(provider.activeRuntime(), 'idle')
   for (const event of [...SESSION_EVENTS, 'planes']) assert.equal(plugin.listenerCount(event), 0, `the ${event} listener is gone`)
+})
+
+test('captureFrame passes native portrait intrinsics onto RawFrame when provided', async () => {
+  const plugin = fakePlugin()
+  plugin.nextFrame = async () => ({ ...fakeJpegFrame(), intrinsics: { fx: 1400, fy: 1400, cx: 2, cy: 1 } })
+  const provider = new NativeARProvider(options(plugin))
+  await provider.start(fakeCanvas())
+  const raw = await provider.captureFrame(100)
+  assert.deepEqual(raw.intrinsics, { fx: 1400, fy: 1400, cx: 2, cy: 1, width: raw.width, height: raw.height })
 })

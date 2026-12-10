@@ -15,6 +15,7 @@ import android.view.Surface;
 import com.getcapacitor.JSObject;
 import com.google.ar.core.Anchor;
 import com.google.ar.core.Camera;
+import com.google.ar.core.CameraIntrinsics;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
 import com.google.ar.core.HitResult;
@@ -363,15 +364,17 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         byte[] jpeg;
         int width;
         int height;
+        int imageW;
+        int imageH;
         try {
-            int w = image.getWidth();
-            int h = image.getHeight();
+            imageW = image.getWidth();
+            imageH = image.getHeight();
             // Turned upright in the YUV data and compressed once. It was compressed, decoded, turned and compressed again,
             // which cost a second encode and a second round of JPEG loss on every keyframe.
-            byte[] upright = ScanARRules.rotateNv21(toNv21(image), w, h, sensorOrientation);
+            byte[] upright = ScanARRules.rotateNv21(toNv21(image), imageW, imageH, sensorOrientation);
             boolean quarterTurn = ScanARRules.isQuarterTurn(sensorOrientation);
-            width = quarterTurn ? h : w;
-            height = quarterTurn ? w : h;
+            width = quarterTurn ? imageH : imageW;
+            height = quarterTurn ? imageW : imageH;
             YuvImage yuv = new YuvImage(upright, ImageFormat.NV21, width, height, null);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             yuv.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, out);
@@ -385,10 +388,21 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         result.put("timestamp", frame.getTimestamp() / 1e9);
         result.put("width", width);
         result.put("height", height);
+        result.put("sourceWidth", width);
+        result.put("sourceHeight", height);
         result.put("jpegBase64", Base64.encodeToString(jpeg, Base64.NO_WRAP));
         // The display-oriented pose, the orientation of the projection and of this portrait JPEG (see ScanARPlugin).
         result.put("transform", transformOf(camera.getDisplayOrientedPose()));
         result.put("projection", projectionOf(camera));
+        float[] uprightIntrinsics = rotatedImageIntrinsics(camera, imageW, imageH);
+        if (uprightIntrinsics != null) {
+            JSObject lens = new JSObject();
+            lens.put("fx", uprightIntrinsics[0]);
+            lens.put("fy", uprightIntrinsics[1]);
+            lens.put("cx", uprightIntrinsics[2]);
+            lens.put("cy", uprightIntrinsics[3]);
+            result.put("intrinsics", lens);
+        }
         if (wantDepth && depthEnabled) {
             JSObject depth = depthOf(frame);
             if (depth != null) {
@@ -710,6 +724,25 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         float[] matrix = new float[16];
         camera.getProjectionMatrix(matrix, 0, NEAR_M, FAR_M);
         return toJson(matrix);
+    }
+
+    private float[] rotatedImageIntrinsics(Camera camera, int imageW, int imageH) {
+        CameraIntrinsics intrinsics = camera.getImageIntrinsics();
+        if (intrinsics == null || imageW <= 0 || imageH <= 0) {
+            return null;
+        }
+        float[] focal = intrinsics.getFocalLength();
+        float[] principal = intrinsics.getPrincipalPoint();
+        int[] dims = intrinsics.getImageDimensions();
+        if (focal == null || principal == null || dims == null
+            || focal.length < 2 || principal.length < 2 || dims.length < 2
+            || dims[0] <= 0 || dims[1] <= 0 || focal[0] <= 0f || focal[1] <= 0f) {
+            return null;
+        }
+        float sx = (float) imageW / dims[0];
+        float sy = (float) imageH / dims[1];
+        return ScanARRules.rotateIntrinsics(
+            focal[0] * sx, focal[1] * sy, principal[0] * sx, principal[1] * sy, imageW, imageH, sensorOrientation);
     }
 
     private static JSONArray toJson(float[] values) {

@@ -462,6 +462,49 @@ test('composeWorldExport: a Thing with no observation rows falls back to its fir
   assertEquals('facts' in node.getExtras(), false, 'a Thing with no facts carries none')
 })
 
+test('composeWorldExport: Thing-scoped editPatches relabel and move Thing nodes, and null clears back to canonicalLabel', async () => {
+  const world = makeWorld({
+    things: [THING_CHAIR, THING_TABLE],
+    scans: [],
+    editPatches: [
+      {
+        patchId: 'p-1',
+        worldId: 'world-test',
+        scope: 'thing',
+        targetId: THING_CHAIR.thingId,
+        label: 'reading chair',
+        transform: { position: { x: 1, y: 2, z: 3 } },
+        createdAt: '2026-12-09T10:00:00Z',
+      },
+      {
+        patchId: 'p-2',
+        worldId: 'world-test',
+        scope: 'thing',
+        targetId: THING_TABLE.thingId,
+        label: 'coffee table',
+        createdAt: '2026-12-09T10:01:00Z',
+      },
+      {
+        patchId: 'p-3',
+        worldId: 'world-test',
+        scope: 'thing',
+        targetId: THING_TABLE.thingId,
+        label: null,
+        createdAt: '2026-12-09T10:02:00Z',
+      },
+    ],
+  })
+
+  const out = await readOutput((await composeWorldExport(world, new Map(), { exportedAt: EXPORTED_AT })).bytes)
+  const renamed = nodeNamed(out, 'reading chair-d4e5f6')
+  assertEquals(renamed.getExtras()['label'], 'reading chair')
+  assertEquals(renamed.getExtras()['tagId'], THING_CHAIR.thingId)
+  assertEquals(renamed.getTranslation(), [1, 2, 3])
+
+  const cleared = nodeNamed(out, 'table-3c4b5a')
+  assertEquals(cleared.getExtras()['label'], 'table')
+})
+
 test('composeWorldExport: a Thing carries the description and facts its observations gave it, with their sources', async () => {
   const lamp = {
     ...thing('thing-bbbbbbbbbbbb', 'lamp', { x: 1, y: 0, z: 1 }, 'scan-a', 'scan-a'),

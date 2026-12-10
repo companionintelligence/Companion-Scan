@@ -12,6 +12,7 @@
 import { SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { KEYFRAME_CONSENT_KEY } from '../shared/storage-keys.ts'
 import {
+  CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
@@ -238,6 +239,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     finalizePayload: opts.finalizePayload,
     ask: () => askKeyframeConsent(),
     confirmDelete: (streaming, sessions) => confirm(confirmDeleteText({ sessions, streaming })),
+    confirmDeleteScans: () => confirm(CONFIRM_DELETE_SCANS_TEXT),
     readOnly: opts.readOnly,
     canStreamNow: opts.canStreamNow,
   })

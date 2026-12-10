@@ -443,6 +443,32 @@ test('every session the phone streamed is deleted by name, with DELETE, and leav
   assert.equal(deleteResultText(result, true), 'Deleted the frames from 2 scan sessions on your server.')
 })
 
+test('with the scans too, each session is deleted with ?withScans=1 and the result says the scans went', async () => {
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  for (const id of [S1, S2]) ledger.add(id)
+  const urls: string[] = []
+  const fetchFn = (async (input: RequestInfo | URL) => {
+    urls.push(String(input))
+    return new Response('{}', { status: 200 })
+  }) as typeof fetch
+  const result = await deleteSentFrames(ledger, fetchFn, { withScans: true })
+  assert.deepEqual(urls, [`/sessions/${S1}?withScans=1`, `/sessions/${S2}?withScans=1`])
+  assert.equal(ledger.count, 0)
+  assert.equal(deleteResultText(result, true, true), 'Deleted the frames and saved scans from 2 scan sessions on your server.')
+})
+
+test('without the scans the request carries no query, as before', async () => {
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  ledger.add(S1)
+  const urls: string[] = []
+  const fetchFn = (async (input: RequestInfo | URL) => {
+    urls.push(String(input))
+    return new Response('{}', { status: 200 })
+  }) as typeof fetch
+  await deleteSentFrames(ledger, fetchFn)
+  assert.deepEqual(urls, [`/sessions/${S1}`])
+})
+
 test('a session the server no longer has is as good as deleted, and one it will not delete is dropped and reported', async () => {
   const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
   for (const id of [S1, S2, S3]) ledger.add(id)

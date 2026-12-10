@@ -2027,7 +2027,8 @@ body.page-scan:has(#project-calibration) #scan-bar,
         align-items: center;
         text-align: center;
         gap: 7px;
-        max-width: 320px;
+        /* "Companion Scan" is 360px wide at the title's 46px top size. */
+        max-width: 380px;
       }
 
 /* The brand mark is the scanner reticle, the same SVG the app icon is drawn from. */
@@ -3721,9 +3722,30 @@ html:has(> body.page-viewer) {
 
       .page-viewer .scan-item {
         display: grid;
-        grid-template-columns: 20px minmax(0, 1fr);
+        grid-template-columns: 20px minmax(0, 1fr) auto;
         gap: 8px;
         align-items: center;
+      }
+
+      .page-viewer .scan-delete-btn {
+        min-width: 28px;
+        min-height: 28px;
+        padding: 0 6px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.42);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .page-viewer .scan-delete-btn:hover {
+        color: #ff8a8f;
+        border-color: rgba(255, 138, 143, 0.35);
+        background: rgba(201, 58, 64, 0.14);
+      }
+      .page-viewer .scan-delete-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
       }
 
       .page-viewer .scan-visible {
@@ -6602,6 +6624,7 @@ html:has(> body.page-viewer) {
 }
 .cs-server-form input:focus-visible, .cs-btn:focus-visible, .cs-icon-btn:focus-visible { outline: 2px solid #72ddd4; outline-offset: 2px; }
 .cs-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.cs-privacy-actions { display: flex; gap: 14px; flex-wrap: wrap; padding-top: 2px; font-size: 13px; }
 .cs-result { min-height: 1.5em; margin: 0; color: rgba(239,240,240,.78); }
 .cs-result[data-tone="good"] { color: #34d399; }
 .cs-result[data-tone="bad"] { color: #f4a4a4; }
