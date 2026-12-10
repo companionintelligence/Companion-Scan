@@ -7,6 +7,13 @@
  * committed change is POSTed to /worlds/:slug/patches, the endpoint and body the desktop editor uses:
  * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }.
  *
+ * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004). A
+ * selected marker's menu opens on the group its label is in, and the thumbstick steps that group's
+ * labels. The trigger on the selected marker again goes to the groups, which the thumbstick steps, and
+ * the trigger on it once more opens the group named. A relabel files nothing: a Thing patch carries a
+ * label and a move. (Groups on the stick and the trigger is the ticket's proposal, open until a headset
+ * run confirms it.)
+ *
  * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
  * the desktop editor (the world slug, the placement, the GLB lookup) live in ./world-rules.ts.
  * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
@@ -27,7 +34,8 @@ import type {
   Vec3,
   WorldProject,
 } from '../world/types.ts'
-import { cycleLabel, moveThing, thumbstickStep, type StickLatch } from './xr-world-model'
+import { TAG_MENU } from '../shared/thing-categories'
+import { cycleLabel, moveThing, stepTagGroup, tagGroupIndexOf, thumbstickStep, type StickLatch } from './xr-world-model'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, worldSlugFrom } from './world-rules'
 
 const IDLE_COLOR = 0x72ddd4
@@ -121,6 +129,9 @@ class HeadsetWorldEditor {
   private edits = new Map<string, ResolvedThingEdit>()
   private world: WorldProject | null = null
   private selectedId: string | null = null
+  /** The selected marker's place in TAG_MENU: the group, and whether the thumbstick steps its labels or the groups. */
+  private menuGroup = 0
+  private menuOpen = true
   private grab: Grab | null = null
   private saveQueue: Promise<void> = Promise.resolve()
 
@@ -270,7 +281,10 @@ class HeadsetWorldEditor {
     this.raycaster.setFromXRController(controller)
     const spheres = [...this.markers.values()].map(marker => marker.sphere)
     const hit = this.raycaster.intersectObjects(spheres, false)[0]
-    this.select(hit ? String(hit.object.userData['thingId']) : null)
+    const thingId = hit ? String(hit.object.userData['thingId']) : null
+    // The trigger on the marker already selected moves between its group's labels and the groups.
+    if (thingId !== null && thingId === this.selectedId) this.toggleMenu()
+    else this.select(thingId)
   }
 
   private select(thingId: string | null): void {
@@ -278,16 +292,36 @@ class HeadsetWorldEditor {
     document.body.dataset['selected'] = thingId ?? ''
     for (const marker of this.markers.values()) this.paint(marker)
     const marker = this.selectedMarker()
+    if (marker) {
+      this.menuGroup = tagGroupIndexOf(marker.label)
+      this.menuOpen = true
+    }
     this.setStatus(marker
-      ? `Selected ${marker.label}. Thumbstick up or down changes its label; hold grip to move it.`
+      ? `Selected ${marker.label} (${TAG_MENU[this.menuGroup]!.name}). Thumbstick up or down changes its label; trigger on it again for the other groups; hold grip to move it.`
       : 'Nothing selected. Point the ray at a marker and pull the trigger.')
+  }
+
+  /** Between the open group's labels and the groups: the thumbstick then steps the other. */
+  private toggleMenu(): void {
+    const marker = this.selectedMarker()
+    if (!marker) return
+    this.menuOpen = !this.menuOpen
+    const group = TAG_MENU[this.menuGroup]!.name
+    this.setStatus(this.menuOpen
+      ? `${group}: thumbstick up or down picks its label for ${marker.label}.`
+      : `Group ${group}. Thumbstick up or down for another group; trigger on the marker to open it.`)
   }
 
   private cycleSelected(step: -1 | 1): void {
     const marker = this.selectedMarker()
     if (!marker) return
+    if (!this.menuOpen) {
+      this.menuGroup = stepTagGroup(this.menuGroup, step)
+      this.setStatus(`Group ${TAG_MENU[this.menuGroup]!.name}. Trigger on the marker to open it.`)
+      return
+    }
     const previous = marker.label
-    const next = cycleLabel(previous, step)
+    const next = cycleLabel(previous, step, TAG_MENU[this.menuGroup]!.labels)
     if (next === previous) return
     this.paintLabel(marker, next)
     this.commit(

@@ -16,13 +16,16 @@
  * A click on the photo where no marker is tags what is there (ticket 0007): the host follows the photo's ray to the
  * scan's mesh (`pointAt`), the viewer marks the spot with its distance, and the host asks for the name and adds the
  * object the way the Add object tool does (`addTag`, an EditPatch.create placed from 'editor-photo').
+ *
+ * A tag's editor offers the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004), as every
+ * scanner does: the thing's current tag above the groups, the quick groups as chips and the rest under "More groups",
+ * and the open group's labels under them (`openTagGroup`).
  */
 import * as THREE from 'three'
 import type { FactSource, FrameObservation, Vec3 } from '../world/types.ts'
 import { framesSeeing, projectToFrame, type FramePixel } from '../shared/frame-projection.ts'
 import { cameraHeadingDeg } from '../shared/pose-math.ts'
-import { QUICK_THING_CATEGORIES, THING_CATEGORIES, thingCategoryFor, type ThingCategory } from '../shared/thing-categories.ts'
-import { LABEL_CHOICES } from './xr-world-model.ts'
+import { OTHER_LABEL, TAG_MENU, thingCategoryFor, type TagMenuGroup, type ThingCategory } from '../shared/thing-categories.ts'
 import type { ObjectFieldsPatch } from './object-edits.ts'
 
 /** A scan the Photos tab lists: its frames, and the root its objects and frames hang from. */
@@ -114,6 +117,19 @@ export function categoryOf(object: Pick<PhotoObject, 'label' | 'category'>): { c
   return implied ? { category: implied, suggested: true } : null
 }
 
+/**
+ * The TAG_MENU group a tag's editor opens on: the one a person opened last for this object (`chosen`, an index), else
+ * its category's (its own, else the one its name implies), else the group its label is filed under, else the first.
+ */
+export function openTagGroup(object: Pick<PhotoObject, 'label' | 'category'>, chosen: number | null = null): number {
+  if (chosen !== null && chosen >= 0 && chosen < TAG_MENU.length) return chosen
+  const category = categoryOf(object)?.category ?? null
+  const byCategory = category ? TAG_MENU.findIndex((group) => group.category === category) : -1
+  if (byCategory >= 0) return byCategory
+  const byLabel = TAG_MENU.findIndex((group) => object.label !== OTHER_LABEL && group.labels.includes(object.label))
+  return byLabel >= 0 ? byLabel : 0
+}
+
 /** The keyframe number in a frame id (`<sessionId>-NNNNN`), or null. */
 export function frameNumber(frameId: string): number | null {
   const match = /-(\d+)$/.exec(frameId)
@@ -154,6 +170,8 @@ const metres = (value: number) => `${value.toFixed(2)} m`
 /** The Photos tab and photo viewer, bound to the editor through `host`. */
 export function createPhotoInventory(host: PhotoInventoryHost, elements: Elements) {
   let open: OpenPhoto | null = null
+  /** The menu group a person opened in a tag's editor, by object: kept while the editor is drawn again after a save. */
+  let chosenGroup: { objectId: string; group: number } | null = null
   /** Narrow the list to photos showing this object (a 3D selection), or to labels matching the filter text. */
   let focus: { scanId: string; objectId: string; label: string } | null = null
 
@@ -405,7 +423,11 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     }
   }
 
-  /** The editor for one tag: its name, a quick label, its Companion Memory category. Every change is one save. */
+  /**
+   * The editor for one tag: its name, then the one tag menu. The current tag (its label and category, and whose the
+   * category is) sits above the groups; a group's chip files the thing under that category and opens the group; a
+   * label in the open group renames it and files it under the group in one save. Every change is one save.
+   */
   function tagEditor(scan: PhotoScan, object: PhotoObject): HTMLElement {
     const box = el('div', 'pv-editor')
     const status = el('span', 'layer-meta pv-status')
@@ -433,50 +455,78 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       if (value && value !== object.label) save({ label: value }, 'Name')
     })
 
-    const quick = el('div', 'pv-chips')
-    quick.setAttribute('aria-label', 'Quick tags')
-    for (const label of LABEL_CHOICES.filter((choice) => choice !== 'other')) {
-      const chip = el('button', 'tag-chip', label)
-      chip.type = 'button'
-      chip.classList.toggle('active', object.label === label)
-      chip.addEventListener('click', () => { if (object.label !== label) save({ label }, 'Name') })
-      quick.append(chip)
+    const current: ThingCategory | null = thingCategoryFor(object.category)
+    // With none set, the category the name implies is outlined: one click sets it.
+    const suggested = current ? null : categoryOf(object)?.category ?? null
+    const openIndex = openTagGroup(object, chosenGroup?.objectId === object.id ? chosenGroup.group : null)
+    const openGroup = TAG_MENU[openIndex]!
+    const choose = (group: TagMenuGroup) => {
+      chosenGroup = { objectId: object.id, group: TAG_MENU.indexOf(group) }
+      if (group.category && group.category !== current) save({ facts: { category: group.category } }, 'Category')
+      else renderViewer()
     }
 
-    const current: ThingCategory | null = thingCategoryFor(object.category)
-    // With none set, the category the name implies is offered first and outlined: one click sets it.
-    const suggested = current ? null : categoryOf(object)?.category ?? null
-    const categories = el('div', 'pv-chips')
-    categories.setAttribute('aria-label', 'Companion Memory category')
+    // The current tag, above the groups (the Unity quick-tag menu's layout).
+    const now = el('div', 'pv-row pv-current')
+    now.append(el('strong', '', object.label), el('span', '', current ?? (suggested ? `${suggested}?` : 'no category')))
     // Whose the category on the active chip is: a person's can be taken back out, the scan's cannot.
     const whose = el('span', 'layer-meta pv-category-source', current ? categoryWhose(object) : 'No category set')
-    const offered = suggested && !QUICK_THING_CATEGORIES.includes(suggested) ? [suggested, ...QUICK_THING_CATEGORIES] : QUICK_THING_CATEGORIES
-    for (const category of offered) {
-      const chip = el('button', 'tag-chip', category)
+    now.append(whose)
+
+    const groups = el('div', 'pv-chips')
+    groups.setAttribute('aria-label', 'Companion Memory category')
+    for (const group of TAG_MENU.filter((candidate) => candidate.quick)) {
+      const chip = el('button', 'tag-chip', group.name)
       chip.type = 'button'
-      chip.classList.toggle('active', current === category)
-      if (current === category) chip.title = categoryWhose(object)
-      if (category === suggested) {
+      chip.classList.toggle('active', group.category !== null && current === group.category)
+      chip.classList.toggle('open', group === openGroup)
+      chip.setAttribute('aria-expanded', String(group === openGroup))
+      if (group.category && current === group.category) chip.title = categoryWhose(object)
+      if (group.category && group.category === suggested) {
         chip.classList.add('suggested')
         chip.title = 'Suggested from its name'
       }
-      chip.addEventListener('click', () => { if (current !== category) save({ facts: { category } }, 'Category') })
-      categories.append(chip)
+      if (!group.category) chip.title = 'Labels Companion Memory has no category for'
+      chip.addEventListener('click', () => choose(group))
+      groups.append(chip)
     }
     const more = el('select', 'ci-select')
-    more.setAttribute('aria-label', 'Every Companion Memory category')
-    more.append(new Option('More categories…', ''))
-    for (const category of THING_CATEGORIES) more.append(new Option(category, category, false, current === category))
-    more.addEventListener('change', () => { if (more.value && more.value !== current) save({ facts: { category: more.value } }, 'Category') })
-    categories.append(more)
+    more.setAttribute('aria-label', 'More Companion Memory categories')
+    more.append(new Option(suggested && !TAG_MENU.some((group) => group.quick && group.category === suggested) ? `More groups… (suggested: ${suggested})` : 'More groups…', ''))
+    for (const group of TAG_MENU.filter((candidate) => !candidate.quick)) {
+      more.append(new Option(group.name, group.name, false, group === openGroup || (group.category !== null && current === group.category)))
+    }
+    more.addEventListener('change', () => {
+      const group = TAG_MENU.find((candidate) => !candidate.quick && candidate.name === more.value)
+      if (group) choose(group)
+    })
+    groups.append(more)
     // Only a person's category can be taken back out; a category the scan gave is the scan's own.
     if (object.category && object.categorySource === 'user') {
       const clear = el('button', 'tag-chip', 'Scan’s category')
       clear.type = 'button'
       clear.title = 'Take your category back out: the scan’s own shows again'
       clear.addEventListener('click', () => save({ facts: { category: null } }, 'Category'))
-      categories.append(clear)
+      groups.append(clear)
     }
+
+    // The open group's labels. `other` is left out: the name above takes its place.
+    const labels = el('div', 'pv-chips')
+    labels.setAttribute('aria-label', 'Quick tags')
+    const named = openGroup.labels.filter((label) => label !== OTHER_LABEL)
+    for (const label of named) {
+      const chip = el('button', 'tag-chip', label)
+      chip.type = 'button'
+      chip.classList.toggle('active', object.label === label)
+      chip.addEventListener('click', () => {
+        const fields: ObjectFieldsPatch = {}
+        if (object.label !== label) fields.label = label
+        if (openGroup.category && openGroup.category !== current) fields.facts = { category: openGroup.category }
+        if (fields.label !== undefined || fields.facts) save(fields, fields.label !== undefined ? (fields.facts ? 'Tag' : 'Name') : 'Category')
+      })
+      labels.append(chip)
+    }
+    if (named.length === 0) labels.append(el('span', 'layer-meta', `No labels in ${openGroup.name} yet: name it above.`))
 
     const footer = el('div', 'pv-row')
     const select = el('button', 'job-btn', 'Select in 3D')
@@ -487,8 +537,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     photosOf.addEventListener('click', () => focusObject(scan.scanId, object))
     footer.append(select, photosOf, status)
 
-    box.append(el('span', 'items-eyebrow', 'Name'), nameRow, el('span', 'items-eyebrow', 'Quick tags'), quick,
-      el('span', 'items-eyebrow', 'Companion Memory category'), whose, categories, footer)
+    box.append(el('span', 'items-eyebrow', 'Name'), nameRow, el('span', 'items-eyebrow', 'Tag'), now,
+      el('span', 'items-eyebrow', 'Companion Memory category'), groups, el('span', 'items-eyebrow', openGroup.name), labels, footer)
     return box
   }
 

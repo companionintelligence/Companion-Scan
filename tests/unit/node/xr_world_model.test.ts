@@ -15,10 +15,13 @@ import {
   STICK_RELEASE,
   cycleLabel,
   moveThing,
+  stepTagGroup,
+  tagGroupIndexOf,
   thumbstickStep,
   worldSlugFrom,
   type StickLatch,
 } from '../../../src/viewer/xr-world-model.ts'
+import { NO_CATEGORY_GROUP, TAG_MENU } from '../../../src/shared/thing-categories.ts'
 import { resolveThingEditsForWorld } from '../../../src/shared/thing_tags.ts'
 import type { EditPatch, Thing } from '../../../src/world/types.ts'
 
@@ -67,6 +70,34 @@ test('cycleLabel always lands on a choice', () => {
       assert.ok(LABEL_CHOICES.includes(cycleLabel(start, step)), `${start} ${step}`)
     }
   }
+})
+
+// ── the tag menu, on a headset (wave 27, ticket 0004) ─────────────────────────
+
+test('a headset\'s menu opens on the group a label is filed under; other and an unknown label open on the first', () => {
+  assert.equal(TAG_MENU[tagGroupIndexOf('sofa')]!.name, 'Furniture')
+  assert.equal(TAG_MENU[tagGroupIndexOf('tv')]!.name, 'Electronics')
+  assert.equal(TAG_MENU[tagGroupIndexOf('lamp')]!.name, NO_CATEGORY_GROUP)
+  assert.equal(tagGroupIndexOf('other'), 0)
+  assert.equal(tagGroupIndexOf('armchair'), 0)
+  assert.equal(tagGroupIndexOf(null), 0)
+})
+
+test('stepTagGroup steps the menu\'s groups and wraps at both ends', () => {
+  assert.equal(stepTagGroup(0, 1), 1)
+  assert.equal(stepTagGroup(0, -1), TAG_MENU.length - 1)
+  assert.equal(stepTagGroup(TAG_MENU.length - 1, 1), 0)
+  assert.equal(stepTagGroup(3, TAG_MENU.length), 3)
+})
+
+test('cycleLabel steps an open group\'s labels, and a label from another group starts at its ends', () => {
+  const furniture = TAG_MENU[0]!.labels
+  assert.equal(cycleLabel('chair', 1, furniture), 'table')
+  assert.equal(cycleLabel('chair', -1, furniture), 'other')
+  const electronics = TAG_MENU[tagGroupIndexOf('tv')]!.labels
+  assert.equal(cycleLabel('chair', 1, electronics), 'tv', 'a forward step into another group lands on its first label')
+  assert.equal(cycleLabel('chair', -1, electronics), 'other', 'a backward one on its last')
+  assert.equal(cycleLabel('tv', 1, electronics), 'other')
 })
 
 // ── moves ────────────────────────────────────────────────────────────────────

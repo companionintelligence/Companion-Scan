@@ -13,6 +13,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { dismissPlacePicker } from './support/start-scan'
+import { SCAN_DB_NAME } from '../src/shared/storage-keys'
+import { TAG_MENU } from '../src/shared/thing-categories'
 
 type Vec3 = { x: number; y: number; z: number }
 interface PanelHook {
@@ -21,11 +23,11 @@ interface PanelHook {
     mode: string
     status?: string
     scene?: { planes: number; meshes: number; volumes: number; roomSetup: string }
-    tag?: { label: string; aim: string | null }
+    tag?: { group: string; label: string | null; aim: string | null }
   }
   buttons: Array<{ action: string; label: string; enabled?: boolean; world: Vec3 | null }>
   pressed: string[]
-  tags: Array<{ worldPos: Vec3; label: string; sceneObjectId?: string }>
+  tags: Array<{ worldPos: Vec3; label: string; category?: string | null; sceneObjectId?: string }>
   aim: Vec3 | null
 }
 
@@ -64,6 +66,24 @@ async function pull(page: Page): Promise<void> {
   await page.waitForTimeout(300)
 }
 
+/** The tags placed by hand that the scanner's store has written to the browser's database, with their facts. */
+async function storedUserTags(page: Page): Promise<Array<{ label: string; facts?: Record<string, unknown>; factSources?: Record<string, string> }>> {
+  return page.evaluate((name) => new Promise((resolve, reject) => {
+    const open = indexedDB.open(name)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const read = db.transaction('sessions', 'readonly').objectStore('sessions').getAll()
+      read.onerror = () => reject(read.error)
+      read.onsuccess = () => {
+        const records = read.result as Array<{ detections: Array<[string, { origin?: string; label: string; facts?: Record<string, unknown>; factSources?: Record<string, string> }]> }>
+        db.close()
+        resolve(records.flatMap((record) => record.detections.map(([, det]) => det)).filter((det) => det.origin === 'user'))
+      }
+    }
+  }), SCAN_DB_NAME)
+}
+
 async function pressButton(page: Page, action: string): Promise<void> {
   const target = (await panel(page))?.buttons.find((b) => b.action === action)?.world
   expect(target, `the panel has a ${action} button with a place in the room`).toBeTruthy()
@@ -100,21 +120,33 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     expect(actions).toEqual(['export', 'add-tag', 'toggle-scan', 'capture'])
     expect((await panel(page))!.buttons.find((b) => b.action === 'export')).toMatchObject({ enabled: false })
 
-    // Add tag, one step along the short list, then the floor 1.5 m ahead.
+    // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
+    // first. Open it, one step along its labels, then the floor 1.5 m ahead.
     await pressButton(page, 'add-tag')
     await expect.poll(async () => (await panel(page))?.state.mode).toBe('tag')
-    const first = (await panel(page))!.state.tag!.label
+    expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null })
     await pressButton(page, 'tag-next')
-    await expect.poll(async () => (await panel(page))?.state.tag?.label).not.toBe(first)
-    const label = (await panel(page))!.state.tag!.label
+    await expect.poll(async () => (await panel(page))?.state.tag?.group).toBe(TAG_MENU[1]!.name)
+    await pressButton(page, 'tag-prev')
+    await expect.poll(async () => (await panel(page))?.state.tag?.group).toBe(TAG_MENU[0]!.name)
+    await pressButton(page, 'tag-open')
+    await expect.poll(async () => (await panel(page))?.state.tag?.label).toBe(TAG_MENU[0]!.labels[0])
+    await pressButton(page, 'tag-next')
+    const label = TAG_MENU[0]!.labels[1]!
+    await expect.poll(async () => (await panel(page))?.state.tag?.label).toBe(label)
     await point(page, { x: 0.15, y: 0, z: -1.5 })
     await expect.poll(async () => (await panel(page))?.state.tag?.aim, { timeout: 10_000 }).toBe('floor')
     await pull(page)
     await expect.poll(async () => (await panel(page))?.tags.length ?? 0).toBe(1)
     const tag = (await panel(page))!.tags[0]!
     expect(tag.label).toBe(label)
+    expect(tag.category).toBe('Furniture')
     expect(tag.sceneObjectId).toMatch(/^plane-/)
     expect(Math.abs(tag.worldPos.z + 1.5)).toBeLessThan(0.05)
+    // The scanner stores it with its category as a person's fact, in Memory's spelling: what the editor and the
+    // inventory read back once the scan is uploaded.
+    await expect.poll(async () => (await storedUserTags(page)).map((det) => [det.label, det.facts?.['category'], det.factSources?.['category']]), { timeout: 15_000 })
+      .toEqual([[label, 'Furniture', 'user']])
 
     // Done, and a trigger at the floor no longer tags.
     await pressButton(page, 'tag-done')

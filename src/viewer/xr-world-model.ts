@@ -6,32 +6,50 @@
  * thumbstick flick lands on, how one stick push counts, where a gripped marker goes,
  * and which world a page opens. Kept apart so those rules run under node --test.
  *
- * LABEL_CHOICES is the headset's short list, drawn from SEMANTIC_TAGS in
- * src/viewer/editor.ts (the tags the desktop editor already labels things with).
- * `other` is the fallback for anything else.
+ * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts, wave 27
+ * ticket 0004): Memory's categories as groups, each with the labels filed under it.
+ * A headset steps the groups with the thumbstick and opens one with the trigger, then
+ * steps that group's labels (tagGroupIndexOf, stepTagGroup, cycleLabel with a group's
+ * labels). The session panel (src/ar/xr-session-panel.ts) reads the same rules.
+ * LABEL_CHOICES, the short list the menu is built from, lives in that module now and is
+ * re-exported here for the importers that read it from this one.
  *
  * Run: npm run test:xr-world-model
  */
 import type { Vec3 } from '../world/types.ts'
+import { LABEL_CHOICES, OTHER_LABEL, TAG_MENU } from '../shared/thing-categories.ts'
 
-export const LABEL_CHOICES: readonly string[] = [
-  'chair', 'table', 'sofa', 'bed', 'lamp', 'tv', 'shelf', 'desk', 'plant', 'door', 'window', 'other',
-]
+export { LABEL_CHOICES } from '../shared/thing-categories.ts'
 
 function modulo(n: number, m: number): number {
   return ((n % m) + m) % m
 }
 
 /**
- * The label `step` places along LABEL_CHOICES from `current`, wrapping at both ends.
- * A label outside the list counts as sitting just before the first choice (a forward
- * step lands on the first) or just after the last (a backward step lands on the last).
+ * The label `step` places along `labels` (LABEL_CHOICES unless given: a TAG_MENU group's labels) from `current`,
+ * wrapping at both ends. A label outside the list counts as sitting just before the first choice (a forward step lands
+ * on the first) or just after the last (a backward step lands on the last).
  */
-export function cycleLabel(current: string, step: number): string {
-  const count = LABEL_CHOICES.length
-  const found = LABEL_CHOICES.indexOf(current)
+export function cycleLabel(current: string, step: number, labels: readonly string[] = LABEL_CHOICES): string {
+  const count = labels.length
+  const found = labels.indexOf(current)
   const from = found >= 0 ? found : step < 0 ? count : -1
-  return LABEL_CHOICES[modulo(from + Math.trunc(step), count)]
+  return labels[modulo(from + Math.trunc(step), count)]!
+}
+
+/**
+ * The TAG_MENU group a label is filed under, as an index into the menu: where a headset's menu opens for a thing that
+ * already has that label. `other`, and a label the menu does not have, open on the first group.
+ */
+export function tagGroupIndexOf(label: string | null | undefined): number {
+  if (typeof label !== 'string' || label === OTHER_LABEL) return 0
+  const found = TAG_MENU.findIndex((group) => group.labels.includes(label))
+  return found >= 0 ? found : 0
+}
+
+/** The TAG_MENU group `step` places from group `group`, wrapping at both ends. */
+export function stepTagGroup(group: number, step: number): number {
+  return modulo(Math.trunc(group) + Math.trunc(step), TAG_MENU.length)
 }
 
 /** `position` moved by `delta`, as a new object. Neither argument is changed. */

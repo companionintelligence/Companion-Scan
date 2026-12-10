@@ -17,10 +17,13 @@
  *  - counts its planes, meshes and objects, and says whether the camera is recording;
  *  - offers Set up room while the runtime can run its room setup, and calls `startRoomSetup()` on the press (the only
  *    way it is ever started: never on its own);
- *  - offers Add tag: the card then names a label from the headset editor's short list (LABEL_CHOICES, which Previous,
- *    Next and a thumbstick flick cycle), a dot shows where the pointer ray meets the room, and a trigger or a pinch aimed
- *    at the room places that label there. The panel only says so (`dispatchAddManualTag`, src/shared/scan-events.ts);
- *    src/main.ts adds the tag to the scan, as it adds one the page's own Add tag places.
+ *  - offers Add tag, on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): the card names
+ *    a group, which Previous, Next and a thumbstick flick step through, and Open or a trigger aimed off the card opens
+ *    it; then it names a label of that group, which the same controls step through. A dot shows where the pointer ray
+ *    meets the room, and a trigger or a pinch aimed at the room places that label there, filed under the group's
+ *    category. The panel only says so (`dispatchAddManualTag`, src/shared/scan-events.ts); src/main.ts adds the tag to
+ *    the scan, as it adds one the page's own Add tag places. (Stepping groups with the stick and opening one with the
+ *    trigger is the ticket's proposal, open until a headset run confirms it.)
  *
  * It shows when the session was granted no `dom-overlay`; `?xrpanel=on` or `?xrpanel=off` overrides that. Under `?mock=`
  * its state is on `window.__xrSessionPanel` for the Playwright spec (tests/mock-webxr-session-panel.spec.ts).
@@ -44,7 +47,8 @@ import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
-import { LABEL_CHOICES, cycleLabel, thumbstickStep, type StickLatch } from '../viewer/xr-world-model.ts'
+import { TAG_MENU } from '../shared/thing-categories.ts'
+import { cycleLabel, stepTagGroup, thumbstickStep, type StickLatch } from '../viewer/xr-world-model.ts'
 
 /** Whether a session gets the panel: no `dom-overlay`, unless the address says otherwise. */
 export function shouldShowSessionPanel(session: Pick<XRSession, 'domOverlayState'>, search: string): boolean {
@@ -145,9 +149,13 @@ export class XrSessionPanel {
   private readonly tagsPlaced: AddManualTagDetail[] = []
   private readonly removeListeners: Array<() => void> = []
   private readonly testHook: boolean
-  /** Add tag: on, the label it places, the input that last aimed, and where its ray meets the room. */
+  /**
+   * Add tag: on, the TAG_MENU group it is on, the label it places (null while a group is being chosen), the input that
+   * last aimed, and where its ray meets the room. The group and label are kept between one Add tag and the next.
+   */
   private tagging = false
-  private tagLabel: string = LABEL_CHOICES[0]!
+  private tagGroup = 0
+  private tagLabel: string | null = null
   private aimSource: XRInputSource | null = null
   private aim: SceneRayHit | null = null
   private lastAimMs = -Infinity
@@ -283,7 +291,17 @@ export class XrSessionPanel {
       ...(exportButton
         ? { exportButton: { ready: !exportButton.disabled, busy: /exporting/i.test(exportButton.textContent ?? '') } }
         : {}),
-      ...(this.tagging ? { tag: { label: this.tagLabel, aim: this.aim ? this.aimWords(this.aim) : null } } : {}),
+      ...(this.tagging
+        ? {
+          tag: {
+            group: TAG_MENU[this.tagGroup]!.name,
+            groupNumber: this.tagGroup + 1,
+            groups: TAG_MENU.length,
+            label: this.tagLabel,
+            aim: this.aim ? this.aimWords(this.aim) : null,
+          },
+        }
+        : {}),
       ...(this.note ? { note: this.note.text } : {}),
     }
   }
@@ -395,15 +413,26 @@ export class XrSessionPanel {
     return pointers.find((s) => s.handedness === 'right') ?? pointers[0] ?? null
   }
 
-  /** A thumbstick flick up or down steps the label, once per push (the headset editor's rule). */
+  /** A thumbstick flick up or down steps the group, or the open group's label, once per push (the headset editor's rule). */
   private readSticks(): void {
     for (const source of this.session.inputSources) {
       const axes = source.gamepad?.axes
       if (!axes || axes.length < 4) continue
       const { step, latch } = thumbstickStep(axes[3] ?? 0, this.sticks.get(source) ?? 'neutral')
       this.sticks.set(source, latch)
-      if (step !== 0) this.tagLabel = cycleLabel(this.tagLabel, step)
+      if (step !== 0) this.stepTag(step)
     }
+  }
+
+  /** One step along the menu: to the next group while a group is being chosen, else to the open group's next label. */
+  private stepTag(step: number): void {
+    if (this.tagLabel === null) this.tagGroup = stepTagGroup(this.tagGroup, step)
+    else this.tagLabel = cycleLabel(this.tagLabel, step, TAG_MENU[this.tagGroup]!.labels)
+  }
+
+  /** Opens the group named: the card names its first label, which a trigger at the room places. */
+  private openTagGroup(): void {
+    this.tagLabel = TAG_MENU[this.tagGroup]!.labels[0]!
   }
 
   /** A trigger or a pinch: press the page control under the ray, or in tag mode place the tag where the ray meets the room. */
@@ -426,7 +455,14 @@ export class XrSessionPanel {
       this.press(action, event.inputSource)
       return
     }
-    if (!onCard && this.state.mode === 'tag') this.placeTag(ray.origin, ray.direction, event.inputSource)
+    if (onCard || this.state.mode !== 'tag') return
+    // While a group is being chosen, a trigger off the card opens it; once one is open, it places the label.
+    if (this.tagLabel === null) {
+      this.openTagGroup()
+      this.state = this.readState()
+      return
+    }
+    this.placeTag(ray.origin, ray.direction, event.inputSource)
   }
 
   /** One button press. Page actions press the page's control; the panel's own are done here. */
@@ -451,8 +487,10 @@ export class XrSessionPanel {
     else if (action === 'add-tag') {
       this.tagging = true
       this.aimSource = source
-    } else if (action === 'tag-prev') this.tagLabel = cycleLabel(this.tagLabel, -1)
-    else if (action === 'tag-next') this.tagLabel = cycleLabel(this.tagLabel, 1)
+    } else if (action === 'tag-prev') this.stepTag(-1)
+    else if (action === 'tag-next') this.stepTag(1)
+    else if (action === 'tag-open') this.openTagGroup()
+    else if (action === 'tag-back') this.tagLabel = null
     else if (action === 'tag-done') {
       this.tagging = false
       this.aim = null
@@ -473,9 +511,11 @@ export class XrSessionPanel {
     })
   }
 
-  /** Places the tag mode's label where the ray meets the room, or says that it meets nothing. */
+  /** Places the tag mode's label, filed under its group, where the ray meets the room, or says that it meets nothing. */
   private placeTag(origin: THREE.Vector3, direction: THREE.Vector3, source: XRInputSource): void {
     this.aimSource = source
+    const label = this.tagLabel
+    if (label === null) return
     const hit = this.castIntoRoom(origin, direction, this.lastFrameMs)
     if (!hit) {
       this.say('Nothing there to tag: aim at the floor, a wall or furniture')
@@ -483,7 +523,8 @@ export class XrSessionPanel {
     }
     const detail: AddManualTagDetail = {
       worldPos: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
-      label: this.tagLabel,
+      label,
+      category: TAG_MENU[this.tagGroup]!.category,
       sceneObjectId: hit.objectId ?? hit.targetId,
     }
     this.tagsPlaced.push(detail)

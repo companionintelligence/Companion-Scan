@@ -14,7 +14,7 @@
  * Pure: plain values in and out, and a fetcher handed in for the describe call, so node can test all of it.
  */
 import type { RawObjectFacts } from '../inference/prompt.ts'
-import { THING_CATEGORIES } from '../shared/thing-categories.ts'
+import { TAG_MENU, type ThingCategory } from '../shared/thing-categories.ts'
 import {
   cleanFactsPatch,
   factSourceLabel,
@@ -67,10 +67,11 @@ export const DETAILS_FIELDS: readonly DetailsFieldDef[] = [
 ]
 
 /**
- * Companion Memory's things categories, offered as suggestions (the field takes any word): the same list the photo
- * viewer's quick tags offer (src/shared/thing-categories.ts, wave 25 ticket 0001).
+ * Companion Memory's things categories, offered as suggestions (the field takes any word): the one tag menu's groups
+ * (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004), in its order, quick ones first. The no-category group
+ * is not a category, so it is not offered here.
  */
-export const CATEGORY_SUGGESTIONS: readonly string[] = THING_CATEGORIES
+export const CATEGORY_SUGGESTIONS: readonly ThingCategory[] = TAG_MENU.flatMap((group) => (group.category ? [group.category] : []))
 
 /** The fact an input writes (the description writes none). */
 const INPUT_FACT: Partial<Record<DetailsInputId, ObjectFactKey>> = {
