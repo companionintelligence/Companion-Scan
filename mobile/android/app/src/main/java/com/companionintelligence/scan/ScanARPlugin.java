@@ -395,9 +395,11 @@ public class ScanARPlugin extends Plugin {
                 GLSurfaceView view = new GLSurfaceView(getContext());
                 view.setEGLContextClientVersion(2);
                 view.setPreserveEGLContextOnPause(true);
-                view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
                 renderer = new ScanARRenderer(this, view, created, wantDepth, hitGrid, sensorOrientation, fitted[2], fitted[3]);
                 view.setRenderer(renderer);
+                // Only after setRenderer, which makes the GL thread. Called before it, setRenderMode throws, the start fails
+                // and the app falls back to the web runtime.
+                view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
                 view.setX(fitted[0]);
                 view.setY(fitted[1]);
                 ViewGroup parent = (ViewGroup) web.getParent();
