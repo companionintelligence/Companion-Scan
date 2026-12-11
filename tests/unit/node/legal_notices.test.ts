@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, XR_ENGINE_NOTICE, legalSections, openInAppSheet, openLegalNotices } from '../../../src/ui/legal-notices.ts'
+import { APP_NOTICE, ARCORE_NOTICE, IOS_NOTICES_FILE, PRIVACY_POLICY_URL, XR_ENGINE_NOTICE, legalSections, mountStartPrivacyLink, openInAppSheet, openLegalNotices } from '../../../src/ui/legal-notices.ts'
 import { engineShipped } from '../../../src/ar/engine-state.ts'
 import { buildForcedRuntime } from '../../../src/ar/runtime-select.ts'
 import { ARCORE_NOTICE as NOTICES_FILE_ARCORE_NOTICE, IOS_NOTICES_NAME } from '../../../scripts/native/third-party-notices.mjs'
@@ -291,4 +291,40 @@ test('in a phone app, account and privacy links open in the in-app browser sheet
   // No Capacitor (a browser, the desktop app), or a shell without the Browser plugin: the link works as a link.
   assert.deepEqual(await tap(undefined), { prevented: false, opened: [] })
   assert.deepEqual(await tap({ isNativePlatform: () => true }), { prevented: false, opened: [] })
+})
+
+// ── The start screen's own link ────────────────────────────────────────────────────────────
+
+/** mountStartPrivacyLink() on a page with `capacitor`, then a tap on the link it left. */
+async function startLink(capacitor: unknown): Promise<{ hidden: boolean, href: string, opened: string[] }> {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'Capacitor')
+  Object.defineProperty(globalThis, 'Capacitor', { value: capacitor, configurable: true, writable: true })
+  try {
+    const opened: string[] = []
+    const plugin = capacitor as { Plugins?: { Browser?: { open?: unknown } } } | undefined
+    if (plugin?.Plugins?.Browser) plugin.Plugins.Browser.open = async ({ url }: { url: string }) => { opened.push(url) }
+    let listener: ((event: { preventDefault(): void }) => void) | undefined
+    const link = { hidden: true, href: '', addEventListener: (_type: string, fn: typeof listener) => { listener = fn } }
+    mountStartPrivacyLink({ getElementById: (id: string) => (id === 'start-privacy-link' ? link : null) } as unknown as Document)
+    listener?.({ preventDefault: () => {} })
+    await new Promise((done) => setImmediate(done))
+    return { hidden: link.hidden, href: link.href, opened }
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'Capacitor', saved)
+    else delete (globalThis as unknown as Record<string, unknown>)['Capacitor']
+  }
+}
+
+test('a phone app links the privacy policy on its start screen, in the in-app browser sheet', async () => {
+  const phone = await startLink({ isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { Browser: {} } })
+  assert.deepEqual(phone, { hidden: false, href: PRIVACY_POLICY_URL, opened: [PRIVACY_POLICY_URL] })
+  // A browser and the desktop app keep the start screen they had.
+  assert.deepEqual(await startLink(undefined), { hidden: true, href: '', opened: [] })
+
+  const index = read('index.html')
+  const screen = index.slice(index.indexOf('<div id="start-screen">'), index.indexOf('<div id="ar-overlay">'))
+  assert.match(screen, /<a id="start-privacy-link" target="_blank" rel="noopener noreferrer" hidden>Privacy policy<\/a>/)
+  const main = read('src/main.ts')
+  const mounted = main.indexOf('\n  mountStartPrivacyLink()\n')
+  assert.ok(mounted > 0 && mounted < main.indexOf('if (!window.isSecureContext) {'), 'wired before the boot can return early')
 })

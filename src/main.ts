@@ -107,6 +107,7 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
+import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
@@ -390,6 +391,8 @@ async function main() {
   mountCaptureIntent()
   // A phone app with no Scan server shows only what works without one, and says where scans are kept.
   followServerState(renderCaptureChoice)
+  // The phone apps' privacy policy, one tap from the start screen (src/ui/legal-notices.ts).
+  mountStartPrivacyLink()
   // The models walks kept on this phone, when there are any (src/ui/kept-models.ts).
   mountKeptModels()
   // The iOS app's on-device splat solve (src/ar/splat-solve.ts). It runs its own camera in the native layer, needs no

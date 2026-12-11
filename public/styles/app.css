@@ -2173,6 +2173,9 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan .start-no-server .ci-inline-btn { min-height: 44px; }
 
+/* The apps' privacy policy, last on the start screen (src/ui/legal-notices.ts), a finger's height to tap. */
+.page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--ci-muted); }
+
 .page-scan .start-no-server[hidden] { display: none; }
 
 /* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
@@ -3287,6 +3290,9 @@ body.page-scan:has(#project-calibration) #scan-bar,
 .page-scan .ftue-label { display: block; font-weight: 700; color: var(--ci-text); }
 
 .page-scan .ftue-text { display: block; }
+
+/* "Delete account" beside "Signed in.": inline, with a taller area to tap than the line it sits on. */
+.page-scan .ftue-account { padding: 12px 6px; color: #72ddd4; }
 
 .page-scan .ftue-signin {
         display: flex; align-items: center; justify-content: center; min-height: 44px;

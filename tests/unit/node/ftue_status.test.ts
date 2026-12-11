@@ -10,12 +10,14 @@ import {
   SERVER_NONE_SET,
   SIGN_IN_FAILED,
   SIGN_IN_HREF,
+  drawFtueRows,
   fetchFtueSnapshot,
   ftueRowText,
   hideWithoutServer,
   ftueRows,
   type FtueSnapshot,
 } from '../../../src/ui/ftue-status.ts'
+import { ACCOUNT_MANAGEMENT_URL } from '../../../src/ui/legal-notices.ts'
 
 const MODEL = 'Ollama/qwen3-vl:4b'
 
@@ -248,5 +250,58 @@ test('shell: every screen ends with the legal notices, the place the XR Engine l
 test('browser: no control is ever drawn, so the hosted site keeps its rows', () => {
   for (const snapshot of [ANSWERED, { memory: null, engine: null, signIn: null }]) {
     assert.ok(ftueRows(snapshot).every((row) => row.control === undefined))
+  }
+})
+
+test('shell: a signed-in row offers account deletion, by the link Legal notices has; no other row does', () => {
+  const signedIn: FtueSnapshot = { ...ANSWERED, signIn: { enabled: true, signedIn: true } }
+  const rows = ftueRows(signedIn, { origin: SERVER })
+  assert.deepEqual(rows.filter((row) => row.account).map(ftueRowText), ['Sign-in Signed in. Delete account'])
+  assert.deepEqual(rows.find((row) => row.account)?.account, { href: ACCOUNT_MANAGEMENT_URL, text: 'Delete account' })
+  assert.ok(ftueRows(signedIn).every((row) => !row.account), 'the hosted site keeps its rows')
+  assert.ok(ftueRows(ANSWERED, { origin: SERVER }).every((row) => !row.account), 'signed out there is no account to delete')
+})
+
+test('shell: the account link is drawn in the signed-in row, and opens in the in-app browser sheet', async () => {
+  class El {
+    tag: string
+    children: Array<El | string> = []
+    textContent = ''
+    className = ''
+    href = ''
+    target = ''
+    rel = ''
+    type = ''
+    dataset: Record<string, string> = {}
+    listeners: Array<(event: { preventDefault(): void }) => void> = []
+    constructor(tag: string) { this.tag = tag }
+    append(...nodes: Array<El | string>): void { this.children.push(...nodes) }
+    setAttribute(): void {}
+    addEventListener(_type: string, listener: (event: { preventDefault(): void }) => void): void { this.listeners.push(listener) }
+    all(): El[] { return [this, ...this.children.flatMap((child) => (typeof child === 'string' ? [] : child.all()))] }
+  }
+  const names = ['Capacitor', 'document'] as const
+  const saved = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+  const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  const opened: string[] = []
+  put('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { Browser: { open: async ({ url }: { url: string }) => { opened.push(url) } } } })
+  put('document', { createElement: (tag: string) => new El(tag) })
+  try {
+    let drawn: El[] = []
+    const list = { ownerDocument: {}, replaceChildren: (...items: El[]) => { drawn = items } }
+    drawFtueRows(list as unknown as HTMLElement, ftueRows({ ...ANSWERED, signIn: { enabled: true, signedIn: true } }, { origin: SERVER }))
+    const link = drawn.flatMap((item) => item.all()).find((node) => node.tag === 'a')
+    assert.ok(link, 'a link is drawn')
+    assert.deepEqual([link.textContent, link.href, link.target, link.rel], ['Delete account', ACCOUNT_MANAGEMENT_URL, '_blank', 'noopener noreferrer'])
+    let prevented = false
+    link.listeners.forEach((listener) => listener({ preventDefault: () => { prevented = true } }))
+    await new Promise((done) => setImmediate(done))
+    assert.deepEqual([prevented, opened], [true, [ACCOUNT_MANAGEMENT_URL]])
+  } finally {
+    names.forEach((name, i) => {
+      const had = saved[i]
+      if (had) Object.defineProperty(globalThis, name, had)
+      else delete (globalThis as unknown as Record<string, unknown>)[name]
+    })
   }
 })

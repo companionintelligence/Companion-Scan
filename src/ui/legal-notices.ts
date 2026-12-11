@@ -149,6 +149,18 @@ export function openInAppSheet(link: HTMLAnchorElement): void {
   })
 }
 
+/**
+ * The privacy policy on a phone app's start screen, one tap away rather than behind "?", Continue and Legal notices.
+ * The link ships hidden (index.html), so a browser and the desktop app are unchanged.
+ */
+export function mountStartPrivacyLink(doc: Document = document): void {
+  const link = doc.getElementById('start-privacy-link') as HTMLAnchorElement | null
+  if (!link || !isCapacitorShell()) return
+  link.href = PRIVACY_POLICY_URL
+  openInAppSheet(link)
+  link.hidden = false
+}
+
 /** Reads a notices file from the app's own bundle, or null when this build has none. */
 async function readBundled(path: string): Promise<string | null> {
   try {

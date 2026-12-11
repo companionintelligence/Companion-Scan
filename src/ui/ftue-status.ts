@@ -21,7 +21,7 @@
 import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
 import { beginShellSignIn, shellSignedIn } from '../shared/shell-sign-in.ts'
 import { mountServerForm } from './server-setting.ts'
-import { openLegalNotices } from './legal-notices.ts'
+import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
 import { ensureShellStyles } from './shell-dialog.ts'
 
 export interface MemoryStatus {
@@ -64,6 +64,8 @@ export interface FtueRow {
    * form; `legal` opens the legal notices (src/ui/legal-notices.ts).
    */
   control?: { action: 'server' | 'legal', text: string }
+  /** A signed-in shell's link, after the row's text, to the account's settings page, where the account is deleted. */
+  account?: { href: string, text: string }
 }
 
 /**
@@ -114,7 +116,13 @@ function serverRows(s: FtueSnapshot, shell: ShellServer): FtueRow[] {
   if (!s.memory && !s.engine && !s.signIn) {
     return [{ label: 'Server', text: `${host} did not answer. Sign-in, saved projects and object labels need it.`, control: change }]
   }
-  return [{ label: 'Server', text: host, control: change }, memoryRow(s.memory), modelRow(s.engine), signInRow(s.signIn)]
+  return [{ label: 'Server', text: host, control: change }, memoryRow(s.memory), modelRow(s.engine), shellSignInRow(s.signIn)]
+}
+
+/** A signed-in app offers account deletion on the row that says so, by the link Legal notices has (App Review 5.1.1(v)). */
+function shellSignInRow(s: SignInStatus | null): FtueRow {
+  const row = signInRow(s)
+  return s?.signedIn ? { ...row, account: { href: ACCOUNT_MANAGEMENT_URL, text: 'Delete account' } } : row
 }
 
 function memoryRow(m: MemoryStatus | typeof SIGNED_OUT | null): FtueRow {
@@ -147,7 +155,7 @@ function signInRow(s: SignInStatus | null): FtueRow {
 
 /** The words a row shows, as one string. The budget counts this, and the screen draws the same parts. */
 export function ftueRowText(row: FtueRow): string {
-  return [row.label, row.link ? row.link.text : row.text, row.control?.text].filter(Boolean).join(' ')
+  return [row.label, row.link ? row.link.text : row.text, row.account?.text, row.control?.text].filter(Boolean).join(' ')
 }
 
 interface MemoryReply { enabled?: unknown, reachable?: unknown }
@@ -259,6 +267,16 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
       const text = document.createElement('span')
       text.className = 'ftue-text'
       text.textContent = row.text ?? ''
+      if (row.account) {
+        const a = document.createElement('a')
+        a.className = 'ftue-account'
+        a.href = row.account.href
+        a.target = '_blank'
+        a.rel = 'noopener noreferrer'
+        a.textContent = row.account.text
+        openInAppSheet(a)
+        text.append(' ', a)
+      }
       li.append(text)
     }
     if (row.control) {
