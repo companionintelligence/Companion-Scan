@@ -146,7 +146,7 @@ test('a second tap while the person recorder is opening asks for a stop, never a
 test('the shell editor links open the viewer with the same project suffix the scanner builds', () => {
   const index = read('index.html')
   const main = read('src/main.ts')
-  assert.match(index, /id="start-editor-card" class="start-path" href="\/viewer\.html"/)
+  assert.match(index, /id="start-editor-card" class="start-path needs-server" href="\/viewer\.html"/)
   assert.match(index, /id="upload-video-open" href="\/viewer\.html" hidden/)
   assert.doesNotMatch(index, /href="\/editor"/)
   // The start card's base is editorPath(): /editor on a server and the public site, which rewrite it,
@@ -160,6 +160,30 @@ test('the shell editor links open the viewer with the same project suffix the sc
     'a free upload (no Place) links to the default world, and a Place upload links to that Place, both through editorPath()',
   )
   assert.doesNotMatch(main, /'\/editor'/)
+})
+
+test('a phone app with no server never offers the editor, even before or without the app module', () => {
+  const index = read('index.html')
+  // .needs-server is hidden while <html> has scan-no-server (public/styles/app.css, src/ui/no-server.ts).
+  assert.match(index, /<a id="start-editor-card" class="start-path needs-server" /)
+  assert.match(read('public/styles/app.css'), /\.scan-no-server \.page-scan \.needs-server \{ display: none !important; \}/)
+  // The inline script that runs as the page is parsed sets that class, in the iOS app with no saved server only.
+  const early = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!)
+    .filter((body) => body.includes('companion-scan-server'))
+  assert.equal(early.length, 1)
+  const run = (protocol: string, saved: string | null) => {
+    const classes: string[] = []
+    const subtitle = { textContent: 'Kept on your server' }
+    new Function('location', 'localStorage', 'document', early[0]!)(
+      { protocol },
+      { getItem: (key: string) => (key === 'companion-scan-server' ? saved : null) },
+      { documentElement: { classList: { add: (name: string) => classes.push(name) } }, getElementById: () => subtitle },
+    )
+    return { classes, subtitle: subtitle.textContent }
+  }
+  assert.deepEqual(run('capacitor:', null), { classes: ['scan-no-server'], subtitle: 'Kept on this phone' })
+  assert.deepEqual(run('capacitor:', 'https://scan.example.test'), { classes: [], subtitle: 'Kept on your server' })
+  assert.deepEqual(run('https:', null), { classes: [], subtitle: 'Kept on your server' })
 })
 
 test('View in 3D after an export opens the Place the scan went into, and is revealed after its link is set', () => {

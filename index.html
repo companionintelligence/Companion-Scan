@@ -289,7 +289,7 @@
         </button>
         <div id="start-splat-note" aria-live="polite" hidden></div>
 
-        <a id="start-editor-card" class="start-path" href="/viewer.html" aria-label="Place Scan Editor. Explore and edit existing places.">
+        <a id="start-editor-card" class="start-path needs-server" href="/viewer.html" aria-label="Place Scan Editor. Explore and edit existing places.">
           <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5.5h16v13H4z"/><path d="M8 3.5v4M16 3.5v4M8 16.5h8M8 12.5h5"/></svg></span>
           <span class="start-path-copy">
             <span class="start-path-title">Place Scan Editor</span>
@@ -525,9 +525,10 @@
       }, 10000)
     </script>
     <script>
-      // The iOS app with no saved server keeps scans on the phone: the header does not say otherwise while the app module
-      // loads. src/ui/no-server.ts keeps it in step after.
+      // The iOS app with no saved server keeps scans on the phone: while the app module loads, the header does not say
+      // otherwise and what needs a server (.needs-server) is not offered. src/ui/no-server.ts keeps both in step after.
       if (location.protocol === 'capacitor:' && !localStorage.getItem('companion-scan-server')) {
+        document.documentElement.classList.add('scan-no-server')
         document.getElementById('start-subtitle').textContent = 'Kept on this phone'
       }
     </script>
