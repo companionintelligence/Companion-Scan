@@ -282,8 +282,12 @@ export class GeoTracker {
           void this._geocode(fix)
         },
         (err) => {
+          if (err.code === GEO_TIMEOUT) {
+            console.warn('[geo] Geolocation timed out, still watching:', err.message)
+            return
+          }
           console.warn('[geo] Geolocation error:', err.message)
-          if (err.code !== GEO_TIMEOUT) answer(null)
+          answer(null)
         },
         { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 },
       )

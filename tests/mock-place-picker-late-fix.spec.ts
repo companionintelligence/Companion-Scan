@@ -75,6 +75,20 @@ test('a fix that comes while a new Place is being typed keeps the form and its t
   await page.waitForTimeout(500)
   await expect(page.locator('#place-new-popup')).toBeVisible()
   await expect(page.locator('#place-new-name')).toHaveValue('Back room')
+  // The fix still reaches the form's empty coordinates: blank ones would save the Place at 0, 0.
+  await expect(page.locator('#place-new-lat')).toHaveValue('51.5')
+  await expect(page.locator('#place-new-lng')).toHaveValue('-0.12')
   await page.click('#place-new-close')
+  await expect(page.locator('#place-location-status')).toContainText('51.50000, -0.12000')
+})
+
+test('a fix that comes while the nearby list is open leaves it open, then shows once it closes', async ({ page }) => {
+  await openPicker(page)
+  await page.click('#place-nearby-btn')
+  await timeout(page)
+  await fix(page)
+  await page.waitForTimeout(500)
+  await expect(page.locator('#place-nearby-popup')).toBeVisible()
+  await page.click('#place-nearby-close')
   await expect(page.locator('#place-location-status')).toContainText('51.50000, -0.12000')
 })
