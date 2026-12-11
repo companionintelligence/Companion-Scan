@@ -659,11 +659,14 @@ test.describe('two-point calibration', () => {
 
       // The crosshair sits at the recorded tap, in pixels, over the photo as
       // rendered — the last step between a correctly-stored tap and a mark the
-      // user acts on.
+      // user acts on. The code gives its place as --ar-cross-x and --ar-cross-y and
+      // the stylesheet turns them into left and top, so it is read as drawn: an
+      // inline `left` is no longer there to read, and one would be NaN.
       const placed = await page.evaluate(() => {
         const image = document.getElementById('project-calibration-reference-img') as HTMLImageElement
         const cross = document.getElementById('project-calibration-reference-crosshair') as HTMLElement
-        return { width: image.clientWidth, height: image.clientHeight, left: parseFloat(cross.style.left), top: parseFloat(cross.style.top) }
+        const drawn = getComputedStyle(cross)
+        return { width: image.clientWidth, height: image.clientHeight, left: parseFloat(drawn.left), top: parseFloat(drawn.top) }
       })
       expect(placed.width).toBeGreaterThan(0)
       expect(placed.left).toBeCloseTo(tapPoint.x * placed.width, 1)

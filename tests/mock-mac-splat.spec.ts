@@ -181,6 +181,13 @@ test('the Mac app solves a scan\'s session, draws the splat upright in the scan,
   await expect(status).toHaveText('Training…')
   await expect(page.locator('#btn-mac-splat-cancel')).toBeVisible()
   await expect(solve).toBeHidden()
+  // With Solve gone, Cancel is the row: the panel gives it .is-grow (src/viewer/mac-splat-panel.ts), which the stylesheet makes flex: 1.
+  const fill = await page.locator('#btn-mac-splat-cancel').evaluate((cancel) => {
+    const row = cancel.parentElement!
+    const style = getComputedStyle(row)
+    return { cancel: cancel.getBoundingClientRect().width, row: row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) }
+  })
+  expect(fill.cancel, 'Cancel fills the row Solve leaves').toBeCloseTo(fill.row, 0)
   await page.evaluate(() => (window as unknown as { __splatContinue: () => void }).__splatContinue())
   await expect(status).toHaveText('Solved on this Mac: 2 Gaussians from 20 frames in 3 s. Save it to keep it.')
 

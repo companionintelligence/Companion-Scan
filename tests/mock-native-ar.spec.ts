@@ -16,6 +16,23 @@ import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
 import { openScanMore } from './support/scan-more'
 import { startArScan } from './support/start-scan'
 
+/** Where the native layer shows the camera picture, in CSS pixels of the page: what start() answers with. */
+interface Rect { x: number; y: number; width: number; height: number }
+
+/** What the stand-in plugin counts and was told, read back with `scanAR(page)`. */
+interface ScanARCounters {
+  started: number
+  stopped: number
+  captures: number
+  /** The rect start() answered with. Null until a session has started. */
+  rect: Rect | null
+  /** What hitTest() was asked, in order: a point as fractions of that rect. */
+  hits: Array<{ x: number; y: number }>
+}
+
+const scanAR = (page: Page): Promise<ScanARCounters> =>
+  page.evaluate(() => (window as unknown as { __scanAR: ScanARCounters }).__scanAR)
+
 interface FakeScanAROptions {
   /** A message to reject start() with, to exercise the fallback. Null starts the session. */
   failStart: string | null
@@ -27,7 +44,7 @@ interface FakeScanAROptions {
 async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promise<void> {
   await page.addInitScript((opts: FakeScanAROptions) => {
     const w = window as unknown as Record<string, unknown>
-    const counters = { started: 0, stopped: 0, captures: 0 }
+    const counters: ScanARCounters = { started: 0, stopped: 0, captures: 0, rect: null, hits: [] }
     w.__scanAR = counters
     const listeners = new Map<string, Array<(e: unknown) => void>>()
     const emit = (name: string, data: unknown) => {
@@ -73,6 +90,7 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
         if (opts.failStart) throw new Error(opts.failStart)
         counters.started += 1
         const rect = contained()
+        counters.rect = rect
         poseTimer = setInterval(() => {
           emit('pose', {
             timestamp: performance.now() / 1000,
@@ -123,7 +141,8 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
           projection: perspective(60, aspect),
         }
       },
-      async hitTest() {
+      async hitTest(point: { x: number; y: number }) {
+        counters.hits.push({ x: point.x, y: point.y })
         return { hit: false }
       },
       async addListener(event: string, listener: (e: unknown) => void) {
@@ -155,7 +174,7 @@ test.describe('native AR runtime', () => {
     await installFakeScanAR(page, { failStart: null })
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
 
-    const counters = await page.evaluate(() => (window as unknown as { __scanAR: { started: number; captures: number } }).__scanAR)
+    const counters = await scanAR(page)
     expect(counters.started).toBeGreaterThanOrEqual(1)
     await expect(page.locator('html')).toHaveClass(/native-ar/)
 
@@ -169,6 +188,60 @@ test.describe('native AR runtime', () => {
       expect(canvasBox.width).toBeLessThanOrEqual(viewport.width + 1)
       expect(canvasBox.height).toBeLessThanOrEqual(viewport.height + 1)
     }
+    // And it is that rect to the pixel: the one the native layer was told to draw the picture in, which a tap on the canvas
+    // is read against (public/styles/app.css: the scan page's own rule for this canvas is by id, and an id outranks a class).
+    expect(counters.rect).not.toBeNull()
+    if (canvasBox && counters.rect) {
+      for (const side of ['x', 'y', 'width', 'height'] as const) expect(canvasBox[side], side).toBeCloseTo(counters.rect[side], 0)
+    }
+  })
+
+  test.describe('on a phone, where the camera picture does not fill the screen', () => {
+    // 3:4 in 393x852 is the full width, 524 high and 164 down: black above and below it.
+    test.use({ viewport: { width: 393, height: 852 } })
+
+    test('a tap is read in the picture\'s own box, and one on the black above or below it is not a tap', async ({ page }) => {
+      await installFakeScanAR(page, { failStart: null })
+      await startArScan(page, { url: '/?ar=native&mock=xr8' })
+      const { rect } = await scanAR(page)
+      expect(rect).not.toBeNull()
+      const picture = rect!
+      expect(picture.y, 'black above the picture').toBeGreaterThan(110)
+      expect(852 - (picture.y + picture.height), 'black below the picture').toBeGreaterThan(110)
+
+      // The Tag control arms the next tap on the camera view. The tap goes to the native layer's hit test as a point of the
+      // picture, in fractions of its width and height, which is the box the canvas has to be.
+      await page.locator('#add-tag-btn').click()
+      await expect(page.locator('#add-tag-btn')).toHaveAttribute('aria-pressed', 'true')
+      // One tap may ask more than once (a read that finds nothing is tried again), so the points are counted as distinct ones.
+      const asked = async () => {
+        const points: Array<{ x: number; y: number }> = []
+        for (const hit of (await scanAR(page)).hits) {
+          if (!points.some((seen) => Math.abs(seen.x - hit.x) < 1e-6 && Math.abs(seen.y - hit.y) < 1e-6)) points.push(hit)
+        }
+        return points
+      }
+      const above = { x: 200, y: 100 }
+      const first = { x: 120, y: 330 }
+      const below = { x: 200, y: 740 }
+      const second = { x: 300, y: 600 }
+      const fractionsOf = (point: { x: number; y: number }) => ({ x: (point.x - picture.x) / picture.width, y: (point.y - picture.y) / picture.height })
+
+      // Each tap that is not one waits for the next that is, so a late answer to it would be in the list by then.
+      await page.mouse.click(above.x, above.y)
+      await page.mouse.click(first.x, first.y)
+      await expect.poll(async () => (await asked()).length).toBe(1)
+      await page.mouse.click(below.x, below.y)
+      await page.mouse.click(second.x, second.y)
+      await expect.poll(async () => (await asked()).length).toBe(2)
+
+      const points = await asked()
+      expect(points, 'the two taps on the picture, and nothing for the two on the black').toHaveLength(2)
+      for (const [index, tap] of [first, second].entries()) {
+        expect(points[index]!.x, `tap ${index + 1} across`).toBeCloseTo(fractionsOf(tap).x, 3)
+        expect(points[index]!.y, `tap ${index + 1} down`).toBeCloseTo(fractionsOf(tap).y, 3)
+      }
+    })
   })
 
   test('Stop saves the walk, with no photo taken, then stops the session and starts fresh', async ({ page }) => {

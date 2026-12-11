@@ -13,7 +13,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
@@ -76,6 +76,93 @@ test('every icon in the manifest is precached, so the installed app shows it off
   const shell = [...read<string[]>('APP_SHELL')]
   for (const icon of manifest.icons) assert.ok(shell.includes(icon.src), `${icon.src} is not in APP_SHELL`)
   assert.ok(shell.includes('/apple-touch-icon.png'), 'iOS fetches the apple touch icon when the app is added to the home screen')
+})
+
+/** The same-origin stylesheets a page links, as the paths a browser asks for them by. */
+const linkedStylesheets = (html: string): string[] =>
+  [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)]
+    .map((tag) => /\bhref="([^"]+)"/.exec(tag[0])?.[1] ?? '')
+    .filter((href) => href.startsWith('/') && !href.startsWith('//'))
+
+test('every stylesheet a precached page links is precached with it, so a page cached on a first visit is not drawn bare offline', () => {
+  const shell = [...read<string[]>('APP_SHELL')]
+  const pages = shell.filter((path) => path === '/' || path.endsWith('.html'))
+  assert.ok(pages.length >= 4, 'the pages are in the shell')
+  let linked = 0
+  for (const path of pages) {
+    const file = path === '/' ? 'index.html' : path.slice(1)
+    // Vite serves public/ at the root, so a page may be kept in either.
+    const source = [file, `public/${file}`].map((candidate) => join(ROOT, candidate)).find((candidate) => existsSync(candidate))
+    assert.ok(source, `${path} is a page of the repo`)
+    for (const href of linkedStylesheets(readFileSync(source, 'utf8'))) {
+      linked += 1
+      assert.ok(shell.includes(href), `${path} links ${href}, which is not in APP_SHELL`)
+    }
+  }
+  assert.ok(linked >= 4, 'the pages do link the one stylesheet')
+})
+
+/**
+ * The worker's fetch handler, answering one request at a time from a Cache Storage stand-in and a network the test controls.
+ * `keep` puts a copy in the cache as an earlier load would have left it.
+ */
+function loadFetchHandler() {
+  const origin = 'https://scan.test'
+  const cached = new Map<string, Response>()
+  const keyOf = (request: Request | string) => new URL(typeof request === 'string' ? request : request.url, origin).href
+  let network: (request: Request) => Promise<Response> = async () => {
+    throw new TypeError('Failed to fetch')
+  }
+  const listeners = new Map<string, (event: unknown) => void>()
+  const context = vm.createContext({
+    self: { addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener), location: { origin } },
+    caches: {
+      open: async () => ({
+        match: async (request: Request | string) => cached.get(keyOf(request))?.clone(),
+        put: async (request: Request | string, response: Response) => {
+          cached.set(keyOf(request), response)
+        },
+      }),
+    },
+    fetch: (request: Request) => network(request),
+    Request,
+    Response,
+    URL,
+    Headers,
+  })
+  vm.runInContext(readFileSync(join(ROOT, 'public/sw.js'), 'utf8'), context, { filename: 'public/sw.js' })
+  return {
+    keep: (path: string, body: string) => {
+      cached.set(keyOf(path), new Response(body))
+    },
+    setNetwork: (fn: (request: Request) => Promise<Response>) => {
+      network = fn
+    },
+    /** What the page is given for a GET of `path`, as text. */
+    answer: async (path: string): Promise<string | null> => {
+      let answered: Promise<Response> | undefined
+      listeners.get('fetch')!({ request: new Request(keyOf(path)), respondWith: (response: Promise<Response>) => { answered = response } })
+      return answered ? await (await answered).text() : null
+    },
+  }
+}
+
+test('the stylesheet is asked of the network first, so a release is not drawn with the last release\'s, and offline it is the last copy kept', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/styles/app.css', 'last release')
+  worker.setNetwork(async () => new Response('this release'))
+  assert.equal(await worker.answer('/styles/app.css'), 'this release')
+  worker.setNetwork(async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  assert.equal(await worker.answer('/styles/app.css'), 'this release', 'the copy the last load kept is what an offline load is drawn with')
+})
+
+test('a hashed file of the bundle is still answered from the cache first: its address is its version', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/assets/index-3f9a1c.js', 'kept')
+  worker.setNetwork(async () => new Response('from the network'))
+  assert.equal(await worker.answer('/assets/index-3f9a1c.js'), 'kept')
 })
 
 // ── The queue, driven ────────────────────────────────────────────────────────────────────────────
