@@ -358,6 +358,8 @@ test('the geo-view page says why the plugin refused the view, and offers it agai
   // The first open, and the one after the view's Close, both go through it; pins that could not be read are only said.
   assert.match(native, /loadPins\(\)\s*\.then\(\(places\) => \{\s*hook\.places = places\s*return openOrOfferAgain\(places\)\s*\}\)\s*\.catch\(showError\)/)
   assert.match(native, /addListener\?\.\('geoViewClosed', \(\) => \{[\s\S]*?render\(\)\s*mountReopenButton\(\(\) => \{\s*void openOrOfferAgain\(hook\.places\)\s*\}\)/)
+  // The iOS bridge answers with the listener's handle itself, so nothing is chained on the call: a .then or .catch there throws.
+  assert.match(native, /void Promise\.resolve\(plugin\.addListener\?\.\('geoViewClosed',/)
   assert.equal([...native.matchAll(/\bshowGeoView\(/g)].length, 1, 'every open of the view goes through openOrOfferAgain')
   assert.match(viewer, /button\.textContent = 'Show Places again'/)
 })

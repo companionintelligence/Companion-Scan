@@ -65,7 +65,8 @@ async function emulateShell(page: Page, platform: 'android' | 'ios'): Promise<vo
       calls.push(options)
       return { shown: options.places.length }
     }
-    const addListener = async (event: string, listener: () => void) => {
+    // As the iOS bridge answers: the handle itself, not a promise of it (cap.addListener in native-bridge.js).
+    const addListener = (event: string, listener: () => void) => {
       if (event === 'geoViewClosed') closed.push(listener)
       return { remove: async () => undefined }
     }

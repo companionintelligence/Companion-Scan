@@ -254,13 +254,14 @@ function startNative(plugin: NonNullable<ReturnType<typeof scanARPlugin>>): void
       })
     })
   // The view's Close comes back to this page. Say so, and offer the view again with the pins already read.
-  plugin.addListener?.('geoViewClosed', () => {
+  // The phone's bridge returns the handle itself, not the promise the type declares (native-bridge.js).
+  void Promise.resolve(plugin.addListener?.('geoViewClosed', () => {
     flags.places = `${hook.places.length} with a pin · the native geo view is closed`
     render()
     mountReopenButton(() => {
       void openOrOfferAgain(hook.places)
     })
-  })?.catch(() => undefined)
+  })).catch(() => undefined)
   // Pins that could not be read are said, and not offered: there is nothing to show yet.
   loadPins()
     .then((places) => {
