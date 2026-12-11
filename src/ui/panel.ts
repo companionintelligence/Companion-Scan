@@ -18,7 +18,7 @@ import { categoryColor, categoryTextColor } from './category-color.ts'
 import { buildDetectionEditForm, type DetectionFactsText } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 import { dragSheetToClose } from './sheet-drag.ts'
-import { canKeepModels } from './kept-models.ts'
+import { canKeepModels, MODEL_LOCATION_NOTE } from './kept-models.ts'
 
 export type PanelTab = 'objects' | 'save' | 'settings'
 
@@ -194,7 +194,7 @@ export class SidePanel {
       exportHint.className = 'ui-panel-hint needs-server'
       const keptHint = document.createElement('p')
       keptHint.dataset['tab'] = 'save'
-      keptHint.textContent = '• Your 3D model is saved on this phone when you stop'
+      keptHint.textContent = `• Your 3D model is saved on this phone when you stop. ${MODEL_LOCATION_NOTE}`
       keptHint.className = 'ui-panel-hint no-server-only'
       this.footer.appendChild(keptHint)
     }

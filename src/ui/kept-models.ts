@@ -12,6 +12,9 @@ import { openShellDialog } from './shell-dialog.ts'
 /** The most of a file that crosses the bridge in one call. */
 export const PART_BYTES = 768 * 1024
 
+/** Said where a kept model is shared: its GLB records the walk's position, in the scene's extras (src/export/gltf.ts). */
+export const MODEL_LOCATION_NOTE = 'If location was on, the model file includes where it was scanned.'
+
 /** Whether this app can keep a model on the phone: the iOS app. */
 export function canKeepModels(): boolean {
   return typeof scanARPlugin()?.writeKeptFile === 'function'
@@ -80,7 +83,7 @@ export function mountKeptModels(doc: Document = document): void {
 async function openKeptModels(changed: () => void, doc: Document): Promise<void> {
   const models = await listKeptModels()
   const intro = doc.createElement('p')
-  intro.textContent = 'Saved by walks with no Scan server. Share one to keep a copy somewhere else.'
+  intro.textContent = `Saved by walks with no Scan server. Share one to keep a copy somewhere else. ${MODEL_LOCATION_NOTE}`
   const rows = models.map((model) => {
     const row = doc.createElement('div')
     row.className = 'cs-notice kept-model'

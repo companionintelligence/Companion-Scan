@@ -4,6 +4,7 @@
  */
 import { LAST_SAVED_SCAN_KEY } from '../shared/storage-keys.ts'
 import { iconLabel } from './icons.ts'
+import { MODEL_LOCATION_NOTE } from './kept-models.ts'
 
 export interface ScanTally {
   photos: number
@@ -85,7 +86,7 @@ export function showSavedScanCard(onHistory: () => void, onShare: (model: string
     ? `${found}.${left} ${framesLine(saved)}`
     : saved.where === 'queued'
       ? `${found}.${left} It sends when your server is reachable.`
-      : `${found}.${left} The 3D model is on this phone.`
+      : `${found}.${left} The 3D model is on this phone. ${MODEL_LOCATION_NOTE}`
   const actions = doc.createElement('div')
   actions.className = 'saved-scan-actions'
   const history = doc.createElement('button')
