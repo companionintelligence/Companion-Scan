@@ -101,11 +101,15 @@ test('F63: a camera refused for permission gives the permission verdict, unavail
 
 test('a camera refused inside the Android app, where 8th Wall is the fallback, says what to do in the app', async () => {
   const { verdicts, emitStatus } = await startedProvider()
-  ;(globalThis as { Capacitor?: unknown }).Capacitor = { isNativePlatform: () => true }
+  // The bridge the Android app injects: native, and 'android' when asked which platform (isAndroidShell()).
+  const shell = globalThis as { Capacitor?: unknown }
+  const before = shell.Capacitor
+  shell.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' }
   try {
     emitStatus('failed', 'DENY_CAMERA')
   } finally {
-    delete (globalThis as { Capacitor?: unknown }).Capacitor
+    if (before === undefined) delete shell.Capacitor
+    else shell.Capacitor = before
   }
   assert.equal(verdicts[0].headline, CAMERA_BLOCKED)
   assert.match(verdicts[0].detail, /this app's permissions in Settings/)
