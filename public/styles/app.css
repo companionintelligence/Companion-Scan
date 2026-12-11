@@ -2107,12 +2107,14 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan #capture-subjects {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
         gap: 6px;
       }
 
-/* Four across a 393px screen. 44px is the tap-target floor; the cards
-         below keep their own, larger one. */
+/* One row, shared by the chips that show: four across a 393px screen, or three in a phone app with no
+         Scan server, where Person is hidden (.needs-server). 44px is the tap-target floor; the cards below
+         keep their own, larger one. */
 
 .page-scan .capture-subject {
         min-width: 0;
