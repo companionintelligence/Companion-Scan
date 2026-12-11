@@ -307,6 +307,7 @@ const privacyManifest = () => parsePlist(read('mobile/ios/App/App/PrivacyInfo.xc
 /** PRIVACY.md section 9's Apple rows, by the words each starts with, and Apple's identifier for each in a privacy manifest. */
 const APPLE_DATA_TYPES: ReadonlyArray<readonly [string, string]> = [
   ['Photos or videos', 'NSPrivacyCollectedDataTypePhotosorVideos'],
+  ['Audio data', 'NSPrivacyCollectedDataTypeAudioData'],
   ['Precise location', 'NSPrivacyCollectedDataTypePreciseLocation'],
   ['Environment scanning', 'NSPrivacyCollectedDataTypeEnvironmentScanning'],
   ['Other user content', 'NSPrivacyCollectedDataTypeOtherUserContent'],
@@ -348,6 +349,15 @@ test('the iOS privacy manifest declares the data PRIVACY.md section 9 tells Appl
     .sort((a, b) => a.NSPrivacyCollectedDataType.localeCompare(b.NSPrivacyCollectedDataType))
   assert.deepEqual(byType(manifest.NSPrivacyCollectedDataTypes!), byType(answered))
   assert.ok(answered.every((entry) => !entry.NSPrivacyCollectedDataTypeTracking), 'nothing is used for tracking')
+})
+
+// App Store Connect's App Privacy answers name these nine; the manifest and section 9's table give the same set.
+test('the iOS privacy manifest declares the nine data types that App Store Connect lists', () => {
+  const declared = (privacyManifest().NSPrivacyCollectedDataTypes as Array<{ NSPrivacyCollectedDataType: string }>)
+    .map((entry) => entry.NSPrivacyCollectedDataType.replace('NSPrivacyCollectedDataType', ''))
+  assert.deepEqual(declared.sort(), [
+    'AudioData', 'EmailAddress', 'EnvironmentScanning', 'Name', 'OtherDataTypes', 'OtherUserContent', 'PhotosorVideos', 'PreciseLocation', 'UserID',
+  ])
 })
 
 test("the iOS privacy manifest's required-reason APIs are the splat solve's, as PRIVACY.md section 9 lists them", () => {

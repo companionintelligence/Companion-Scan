@@ -440,6 +440,7 @@ Portal still holds the account a person signs in with; the rows say what is coll
 | Data type | Collected | Linked to the person | Used for tracking | Purpose |
 |---|---|---|---|---|
 | Photos or videos (keyframes, reference photos, uploads) | Yes | Yes | No | App functionality |
+| Audio data (the sound of a video the person uploads) | Yes | Yes | No | App functionality |
 | Precise location | Yes | Yes | No | App functionality |
 | Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface) | Yes | Yes | No | App functionality |
 | Other user content (scans, detected objects, summaries) | Yes | Yes | No | App functionality |
@@ -512,6 +513,7 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 | To | What | When | Apple data type (manifest key) | Linked | Tracking | Declared |
 |---|---|---|---|---|---|---|
 | Scan server | Camera frames (keyframes), a Place's two reference photos, the photos, videos and person clips the person picks, one photo per capture for detection, and an object's picture for the model to describe | As section 2 says; frames only after this device's yes (section 3) | Photos or Videos (`NSPrivacyCollectedDataTypePhotosorVideos`) | Yes | No | Yes |
+| Scan server | The sound in a video the person films or picks to upload; the file is sent as it is (`/ingest-video`, `src/main.ts`) | When the person uploads a video that has sound | Audio Data (`NSPrivacyCollectedDataTypeAudioData`) | Yes | No | Yes |
 | Scan server | Where each scan was taken (latitude, longitude, accuracy, compass bearing), the phone's fix when a Place is created (`POST /projects`, `geoPose`), the position in an exported summary, and a Place's position on the map (`PUT /projects/:id/georeference`, `src/world/georef-client.ts`) | When the person exports a scan or a summary, creates a Place, or sets the Place's position | Precise Location (`NSPrivacyCollectedDataTypePreciseLocation`) | Yes | No | Yes |
 | Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room with the scan it ended; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes and meshes, not depth |
 | Scan server | Scans (point cloud, camera path, floor height), detected objects with their crops, each object's facts, the editor's edits, review comments, session summaries | When the person exports, saves an edit or a review comment, or exports a summary | Other User Content (`NSPrivacyCollectedDataTypeOtherUserContent`) | Yes | No | Yes |
