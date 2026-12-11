@@ -393,12 +393,14 @@ import type {
   ReviewComment,
 } from '../src/world/types.ts'
 import * as fs from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { readFileSync, type Stats, statSync } from 'node:fs'
 import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
+import { resolvePlacesFile } from './places_file.ts'
 
 // An unguarded async callback anywhere below (there is no lint/type check that
 // catches this) throws an unhandled rejection, and Node's default is to
@@ -7848,7 +7850,11 @@ const DEFAULT_PROJECT: ProjectRecord = {
   areas: [{ areaId: 'area-default', name: 'Unassigned', kind: 'site', parentAreaId: null }],
 }
 
-const PROJECTS_FILE = process.env.PROJECTS_FILE ?? './projects.json'
+// By default in a folder of its own in the worlds folder, which a container keeps (server/places_file.ts). One an earlier
+// build left in the app folder is moved there now, before anything reads it.
+const PLACES_FILE = await resolvePlacesFile({ configured: process.env.PROJECTS_FILE, worldsDir: WORLDS_DIR })
+if (PLACES_FILE.note) (PLACES_FILE.warn ? console.warn : console.log)(`[projects] ${PLACES_FILE.note}`)
+const PROJECTS_FILE = PLACES_FILE.path
 let projectMutationQueue: Promise<void> = Promise.resolve()
 
 /** Reject missing parents and loops before persisting the cross-Place tree. */
@@ -7917,6 +7923,7 @@ async function registryIsReadable(): Promise<boolean> {
  * the registry being saved was built from nothing readable and the one Place such a save can remove is the default Place.
  */
 async function saveProjects(projects: ProjectRecord[], removesPlace = false): Promise<void> {
+  if (PLACES_FILE.ownFolder) await fs.mkdir(dirname(PROJECTS_FILE), { recursive: true })
   const corruptCopy = await saveRegistry(PROJECTS_FILE, projects, Date.now(), { keepPrevious: !removesPlace })
   if (corruptCopy) console.error(`[projects] registry was unparsable; kept a copy at ${corruptCopy} and saved over it`)
 }

@@ -135,12 +135,17 @@ function baseEnv(root: string): Record<string, string> {
   }
 }
 
-function spawnServer(root: string, env: Record<string, string>): Promise<SpawnedCommand> {
+/** The settings that move the server's data. Without them it keeps each where it does by default, under its working folder. */
+const DATA_SETTINGS = ['SCANS_DIR', 'WORLDS_DIR', 'SUMMARIES_DIR', 'PROJECTS_FILE']
+
+function spawnServer(root: string, env: Record<string, string>, appDir?: string): Promise<SpawnedCommand> {
+  const base = baseEnv(root)
+  if (appDir) for (const name of DATA_SETTINGS) delete base[name]
   return spawnCommand(process.execPath, {
     args: [SERVER_ENTRY],
-    cwd: fileURLToPath(REPO_ROOT),
+    cwd: appDir ?? fileURLToPath(REPO_ROOT),
     clearEnv: true,
-    env: { ...baseEnv(root), ...env },
+    env: { ...base, ...env },
     stdin: 'null',
     stdout: 'piped',
     stderr: 'piped',
@@ -154,15 +159,23 @@ function spawnServer(root: string, env: Record<string, string>): Promise<Spawned
 export async function startServer(
   env: Record<string, string> = {},
   prepare?: (dirs: { root: string; scansDir: string; sessionsDir: string; worldsDir: string; projectsFile: string }) => Promise<void>,
+  options: {
+    /**
+     * Runs the server as the container image does: in this folder, with no data folder or Places file named. The folder
+     * is the caller's, so stop() leaves it.
+     */
+    appDir?: string
+  } = {},
 ): Promise<RunningServer> {
-  const root = await makeTempDir({ prefix: 'server-core-' })
+  const { appDir } = options
+  const root = appDir ?? await makeTempDir({ prefix: 'server-core-' })
   const dirs = {
     root,
     scansDir: `${root}/scans`,
     sessionsDir: `${root}/scans/sessions`,
     worldsDir: `${root}/worlds`,
     summariesDir: `${root}/summaries`,
-    projectsFile: `${root}/projects.json`,
+    projectsFile: appDir ? `${root}/worlds/places/projects.json` : `${root}/projects.json`,
   }
   let child: SpawnedCommand | null = null
   let output = ''
@@ -175,13 +188,13 @@ export async function startServer(
       await child.status
       await Promise.all(pumps)
     }
-    await fs.rm(root, { recursive: true }).catch(() => undefined)
+    if (!appDir) await fs.rm(root, { recursive: true }).catch(() => undefined)
   }
   try {
     await fs.mkdir(dirs.sessionsDir, { recursive: true })
     await fs.mkdir(dirs.worldsDir, { recursive: true })
     if (prepare) await prepare(dirs)
-    child = await spawnServer(root, env)
+    child = await spawnServer(root, env, appDir)
     let announce!: (port: number) => void
     const listening = new Promise<number>((resolve) => {
       announce = resolve

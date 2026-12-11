@@ -20,7 +20,10 @@ export interface NativeARCapabilities {
   engine: 'arkit' | 'arcore' | 'none'
   /** True when a native AR session can start on this device right now. */
   supported: boolean
-  /** True when the device can also return metric depth (LiDAR, or ARCore's depth API). */
+  /**
+   * True when the device can also return metric depth (LiDAR, or ARCore's depth API). On Android it is false until the
+   * camera has been granted: ARCore's probe needs the camera (NativeARProvider asks for it first where depth is wanted).
+   */
   depth: boolean
   /** True when the native layer can save a world map and start a session from one (ARKit only). */
   worldMap?: boolean
@@ -88,6 +91,14 @@ export interface NativeRect {
   y: number
   width: number
   height: number
+}
+
+/** Capacitor's answer for a declared permission alias. */
+export type NativePermissionState = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale'
+
+/** What Capacitor's checkPermissions and requestPermissions return for the plugin's aliases. */
+export interface NativePermissions {
+  camera?: NativePermissionState
 }
 
 export interface NativeStartResult {
@@ -322,6 +333,12 @@ export interface NativeKeptFile {
 /** The ScanAR plugin's methods and events, as Capacitor exposes them to the web app. */
 export interface ScanARPlugin {
   capabilities(): Promise<NativeARCapabilities>
+  /**
+   * Capacitor's own permission methods, over the aliases a plugin declares: `camera` on Android (ScanARPlugin.java).
+   * Optional: the provider checks for them first. It asks for the camera itself only where an ARCore depth probe needs it.
+   */
+  checkPermissions?(): Promise<NativePermissions>
+  requestPermissions?(options: { permissions: Array<'camera'> }): Promise<NativePermissions>
   start(options: { depth: boolean; hitGrid: number; worldMap?: string }): Promise<NativeStartResult>
   stop(): Promise<void>
   captureFrame(options: NativeCaptureOptions): Promise<NativeFrame>

@@ -93,6 +93,26 @@ docker run -p 8000:8000 -p 8443:8443 -e TLS_HOSTS=192.168.1.20 \
   -v cscan-scans:/app/scans -v cscan-worlds:/app/worlds -v cscan-tls:/app/.runtime/tls <image>
 ```
 
+A container keeps only what is on a volume. The Places (names, addresses, map positions, areas and floors) are
+`places/projects.json` in the worlds folder, so the worlds volume above holds them. `PROJECTS_FILE` names another file;
+its folder must exist and be on a volume, and a mount of the file alone does not work, since a save replaces the file.
+
+**Coming from an image that kept Places in the app folder.** Its Places are in `/app/projects.json`, which no volume
+holds, so removing that container loses them. Copy the file out first, and into the new container before you add a
+Place there:
+
+```bash
+docker cp <old container>:/app/projects.json ./projects.json
+docker cp ./projects.json <new container>:/app/projects.json   # after starting the new container
+docker restart <new container>
+```
+
+The server moves it into the worlds volume as it starts (`server/places_file.ts`). A new container that already has
+saved Places, or has `PROJECTS_FILE` set, does not read it: put the file at the new location by hand, which replaces
+what is there. On a Companion Hub, copy the file out before updating the app, and afterwards put it in the app's data
+folder as `data/places/projects.json`. An install without Docker needs nothing: `./projects.json` is moved at the next
+start. One whose `WORLDS_DIR` is another folder, or whose `projects.json` is a link, goes on using it where it is.
+
 Then open `https://<this machine's address>:8443/` on the phone and accept the warning the first time.
 The certificate is self-signed and lasts a year; the volume keeps it, so the phone's exception holds
 across restarts. For one a browser trusts, set `TLS_CERT_FILE` and `TLS_KEY_FILE` and restart after

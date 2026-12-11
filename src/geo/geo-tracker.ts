@@ -13,7 +13,7 @@
  *
  * Usage:
  *   const geo = new GeoTracker()
- *   await geo.start()
+ *   await geo.start()            // the first fix, or null on a refusal; waits while the platform is silent (see start())
  *   const fix = geo.snapshot()   // { lat, lng, accuracy, bearing, address, ... }
  */
 import { GEO_FIX_SESSION_KEY } from '../shared/storage-keys.ts'
@@ -80,10 +80,11 @@ export interface Position {
 
 /**
  * Where positions come from: the web's geolocation, or Core Location in the iOS app (./native-position.ts). `watch`
- * returns what stops it.
+ * returns what stops it. An error carries the web's GeolocationPositionError `code` (1 denied, 2 unavailable, 3 timed
+ * out), as both sources give it; the iOS app's own failure to start has none.
  */
 export interface PositionSource {
-  watch(onPosition: (position: Position) => void, onError: (error: { message: string }) => void): () => void
+  watch(onPosition: (position: Position) => void, onError: (error: { message: string; code?: number }) => void): () => void
 }
 
 /** The web's geolocation, or null on a page without one. */
@@ -91,7 +92,6 @@ function webPositions(): PositionSource | null {
   if (!('geolocation' in navigator)) return null
   return {
     watch(onPosition, onError) {
-      // This `timeout` counts from the permission, not from the prompt.
       const id = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 })
       return () => navigator.geolocation.clearWatch(id)
     },
@@ -141,6 +141,14 @@ export function compassBearingFromEvent(e: DeviceOrientationEvent, rule?: Compas
   const reading = compassReadingFromEvent(e, rule)
   return reading === undefined || reading === null ? reading : reading.headingDeg
 }
+
+/**
+ * GeolocationPositionError.TIMEOUT. In the Android app's WebView the `timeout` of watchPosition runs from the call, so it
+ * also runs while Android's own location prompt is up. A person who took 15 s to answer it got a timeout first. The
+ * Place picker then said "Location unavailable" until it was reopened, although the fix came a moment later. The watch
+ * outlives the error.
+ */
+const GEO_TIMEOUT = 3
 
 export class GeoTracker {
   /** Which rule turns an Android event into a heading: the camera's bearing by default, `360 - alpha` under `?compass=alpha`. */
@@ -263,7 +271,8 @@ export class GeoTracker {
    * Start GPS watching and orientation listening.
    * Resolves when the platform first answers: with the fix, or with null when it reports an error. A permission
    * prompt waits as long as the person does, so no timer of this page runs against it. A fix this tab already
-   * holds is the exception: it stands in after 8 s of silence.
+   * holds is the exception: it stands in after 8 s of silence. A timeout is not an answer: the watch goes on, and
+   * its first fix is (see GEO_TIMEOUT).
    * If geolocation is unavailable, resolves immediately with null.
    */
   async start(): Promise<GeoFix | null> {
@@ -304,6 +313,10 @@ export class GeoTracker {
           void this._geocode(fix)
         },
         (err) => {
+          if (err.code === GEO_TIMEOUT) {
+            console.warn('[geo] Geolocation timed out, still watching:', err.message)
+            return
+          }
           console.warn('[geo] Geolocation error:', err.message)
           answer(null)
         },

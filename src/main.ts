@@ -335,6 +335,11 @@ let lastVerdictKey: string | null = null
 /** Last text written to #quality-motion-hint — see updateQualityOverlay(). */
 let lastMotionHint: string | null = null
 
+/** The capture status for a refused camera: an app's camera is turned on in its Settings, a page's in the browser. */
+function cameraDeniedStatus(): string {
+  return isNativeShell() ? '✕ Camera access denied\n• Turn it on in Settings' : '✕ Camera access denied\n• Allow it in browser settings'
+}
+
 async function main() {
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path
@@ -1467,7 +1472,7 @@ async function main() {
         const name = e instanceof Error ? e.name : ''
 
         if (name === 'NotAllowedError' || message.includes('NotAllowedError')) {
-          overlay.setStatus('✕ Camera access denied\n• Allow it in browser settings', 'sticky')
+          overlay.setStatus(cameraDeniedStatus(), 'sticky')
         } else if (message.includes('Camera frame is uniform')) {
           // Keep the recovery instruction from the frame-validity guard visible;
           // this is a camera lifecycle problem, not an inference failure.
@@ -1494,7 +1499,7 @@ async function main() {
             }
           } catch { /* permissions API may not support camera query */ }
           overlay.setStatus(denied
-            ? '✕ Camera access denied\n• Allow it in browser settings'
+            ? cameraDeniedStatus()
             : 'Camera frame timed out — tap once more', 'sticky')
         } else if (name === 'TypeError' || message.includes('NetworkError') || message.includes('Failed to fetch') || message.includes('network')) {
           overlay.setStatus('✕ Needs network\n• Switch to WebGPU in settings', 'sticky')
@@ -2435,7 +2440,7 @@ async function main() {
     // API is present with no service behind it, which no amount of retrying or
     // permission-checking will fix — gets its own sentence instead of the
     // generic one it used to share.
-    const verdict = startFailureVerdict(e)
+    const verdict = startFailureVerdict(e, { appShell: isNativeShell() })
     // The start screen is still standing on this path, and it is what the
     // reader is looking at: #permission-error-banner lives inside #ar-overlay
     // (z-index 10), which paints *under* #start-screen (z-index 20). So say it
@@ -3165,8 +3170,13 @@ function mountPlacePicker(
   // Set by open(); defaults to 'scan' so a caller that forgets still gets the
   // path this modal was originally written for rather than blank copy.
   let currentPurpose: PlaceSelectionPurpose = 'scan'
-  // Set once GPS has first answered (a fix, a refusal or a timeout), after which open() draws the list once.
+  // Set once GPS has first answered (a fix or a refusal; a timeout is not an answer, see GeoTracker.start), after which
+  // open() draws the list once.
   let geoAnswered = false
+  // That redraw, held while the person is in something render() would close or empty: render() rebuilds the sheet, which
+  // would close the new-place form or the nearby list and lose what they had typed there or in the new-Area form. It runs
+  // when they leave it, unless a render has run meanwhile.
+  let geoRedrawHeld = false
 
   const sheet = document.createElement('div')
   sheet.id = 'place-sheet'
@@ -3184,7 +3194,33 @@ function mountPlacePicker(
   // The list the last render fetched, or is fetching. A redraw for a new GPS answer (open(), below) reuses it: only
   // the distances change, and a second GET /projects would read as a second open of the sheet.
   let lastList: ReturnType<typeof fetchPlaceList> | null = null
+  // Whether the person is in something render() would close or empty (see geoRedrawHeld). The popups cover the whole
+  // sheet. The new-Area form counts only while its section is open.
+  const sheetBusy = (): boolean =>
+    sheet.querySelector<HTMLElement>('#place-new-popup')?.hidden === false
+    || sheet.querySelector<HTMLElement>('#place-nearby-popup')?.hidden === false
+    || (sheet.querySelector<HTMLDetailsElement>('#place-areas')?.open === true
+      && sheet.querySelector<HTMLElement>('#place-area-new-form')?.hidden === false)
+  const releaseGeoRedraw = (): void => {
+    if (geoRedrawHeld && !sheet.hidden && !sheetBusy()) void render(true)
+  }
+  // A fix held back from an open new-place form still fills the form's empty coordinates (and address), so a Save made
+  // before the form closes carries the fix and not blank fields, which save as 0, 0.
+  const fillNewPlaceFromFix = (): void => {
+    const fix = geoTracker.snapshot()
+    const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')
+    const lng = sheet.querySelector<HTMLInputElement>('#place-new-lng')
+    if (!fix || !lat || !lng || lat.value !== '' || lng.value !== '') return
+    lat.value = String(fix.lat)
+    lng.value = String(fix.lng)
+    const address = sheet.querySelector<HTMLInputElement>('#place-new-address')
+    if (address && address.value === '' && fix.address) {
+      address.value = fix.address
+      address.dispatchEvent(new Event('input'))
+    }
+  }
   const render = async (reuseList = false) => {
+    geoRedrawHeld = false
     // The one reader of GET /projects (src/project/frame-sync.ts), as the boot's resolveInitialProject() reads it:
     // it gives up after a timeout, and a service worker's queued-offline answer is not a list (F-44, FN-014).
     const list = await (reuseList && lastList ? lastList : (lastList = fetchPlaceList()))
@@ -3433,23 +3469,28 @@ function mountPlacePicker(
     // toggle `hidden` directly instead of going through render().
     const nearbyPopup = sheet.querySelector<HTMLElement>('#place-nearby-popup')!
     const newPopup = sheet.querySelector<HTMLElement>('#place-new-popup')!
-    const bindPopup = (popup: HTMLElement, openBtnId: string, closeBtnId: string, onOpen?: () => void) => {
+    const bindPopup = (popup: HTMLElement, openBtnId: string, closeBtnId: string, onOpen?: () => void, onClose?: () => void) => {
       sheet.querySelector<HTMLButtonElement>(openBtnId)?.addEventListener('click', () => {
         popup.hidden = false
         onOpen?.()
       })
-      sheet.querySelector<HTMLButtonElement>(closeBtnId)?.addEventListener('click', () => { popup.hidden = true })
+      const close = () => {
+        popup.hidden = true
+        onClose?.()
+      }
+      sheet.querySelector<HTMLButtonElement>(closeBtnId)?.addEventListener('click', close)
       popup.addEventListener('click', (event) => {
-        if (event.target === popup) popup.hidden = true
+        if (event.target === popup) close()
       })
     }
-    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close')
+    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close', undefined, releaseGeoRedraw)
 
     // Remember whether the areas section was open, so choosing an area — which
     // re-renders the whole sheet — does not collapse the section the user is
     // working in.
     sheet.querySelector<HTMLDetailsElement>('#place-areas')?.addEventListener('toggle', (event) => {
       areaSectionOpen = (event.currentTarget as HTMLDetailsElement).open
+      if (!areaSectionOpen) releaseGeoRedraw()
     })
 
     const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')!
@@ -3469,7 +3510,7 @@ function mountPlacePicker(
     newAddress.addEventListener('input', updateNamePreview)
     newName.addEventListener('input', updateNamePreview)
     updateNamePreview()
-    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus())
+    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), releaseGeoRedraw)
     sheet.querySelector<HTMLButtonElement>('#place-new-save')?.addEventListener('click', () => {
       void createPlace()
     })
@@ -3507,7 +3548,9 @@ function mountPlacePicker(
         setFormStatus('Enter a project name and valid latitude/longitude.')
         return
       }
-      const geoPose = { ...fixToGeoPose(fix), lat: latitude, lng: longitude, address: address || fix?.address || null, displayAddress: address || fix?.displayAddress || null }
+      // The fix this sheet was drawn with, or one that came while the form was open (fillNewPlaceFromFix).
+      const at = fix ?? geoTracker.snapshot()
+      const geoPose = { ...fixToGeoPose(at), lat: latitude, lng: longitude, address: address || at?.address || null, displayAddress: address || at?.displayAddress || null }
       // Creating a Place is never queued for later: a queued request would make the Place after the person was told it was not made.
       const response = await fetch(apiUrl('/projects'), {
         method: 'POST',
@@ -3557,6 +3600,7 @@ function mountPlacePicker(
       sheet.querySelector<HTMLButtonElement>('#place-area-new-btn')?.addEventListener('click', () => {
         newAreaForm.hidden = !newAreaForm.hidden
         if (!newAreaForm.hidden) sheet.querySelector<HTMLInputElement>('#place-area-name')?.focus()
+        else releaseGeoRedraw()
       })
       sheet.querySelector<HTMLButtonElement>('#place-area-save')?.addEventListener('click', () => {
         void createArea()
@@ -3622,7 +3666,13 @@ function mountPlacePicker(
       void geo.then(() => {
         if (geoAnswered) return
         geoAnswered = true
-        if (!sheet.hidden) void render(true)
+        if (sheet.hidden) return
+        if (!sheetBusy()) {
+          void render(true)
+          return
+        }
+        geoRedrawHeld = true
+        fillNewPlaceFromFix()
       })
     }
   }

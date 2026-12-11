@@ -97,6 +97,7 @@ import {
 } from './native-codec.ts'
 import {
   scanARPlugin,
+  type NativeARCapabilities,
   type NativeFailedEvent,
   type NativeFrame,
   type NativeHitSample,
@@ -193,6 +194,33 @@ function unrefTimer(handle: ReturnType<typeof setTimeout>): void {
 
 function devicePixelRatioOrOne(): number {
   return typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+}
+
+/** What the Android plugin's start() rejects with when the camera is refused (ScanARPlugin.java). */
+const CAMERA_REFUSED = 'Camera permission was not granted, so AR cannot start.'
+
+/**
+ * The capabilities once the camera has been answered, for a start that wants depth. Before the camera is granted, the
+ * Android plugin cannot probe ARCore's depth (its probe session needs the camera) and reports none. Asked here, the
+ * camera prompt comes at the moment start() would have shown it, so it is still the one prompt. It is asked whatever
+ * Capacitor has recorded short of a grant: 'denied' is also what a prompt dismissed with Back leaves behind. Android
+ * answers a refusal for good at once, without a dialog. Any answer but a grant ends the start as the plugin's
+ * cameraPermissionCallback would, with its words, so start() does not ask again (Capacitor reports a first refusal as
+ * 'prompt-with-rationale', not 'denied'). The web runtime the page falls back to still asks for the camera for its own
+ * getUserMedia, as it did after the plugin's refusal. A camera already granted, a plugin without Capacitor's permission
+ * methods or a request that itself fails leaves the capabilities as they were. start() then asks as it always has.
+ */
+async function capabilitiesOnceCameraAnswered(
+  plugin: ScanARPlugin,
+  capabilities: NativeARCapabilities,
+): Promise<NativeARCapabilities> {
+  if (!plugin.checkPermissions || !plugin.requestPermissions) return capabilities
+  const state = await plugin.checkPermissions().catch(() => null)
+  if (!state?.camera || state.camera === 'granted') return capabilities
+  const answered = await plugin.requestPermissions({ permissions: ['camera'] }).catch(() => null)
+  if (!answered?.camera) return capabilities
+  if (answered.camera !== 'granted') throw new Error(CAMERA_REFUSED)
+  return (await plugin.capabilities().catch(() => null)) ?? capabilities
 }
 
 /** Places the overlay canvas over the native camera rect, in CSS pixels, with a transparent background. */
@@ -622,7 +650,14 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     ])
     // Only a platform that keeps world maps is asked for one. Android would ignore the name, and a null result would
     // then read as "none was asked for", so 'unsupported' says what happened instead.
-    const capabilities = await plugin.capabilities().catch(() => null)
+    let capabilities = await plugin.capabilities().catch(() => null)
+    // ARCore's depth probe opens a session, which it cannot do until the camera is granted. So before the first grant
+    // `depth` reads false on a phone that has depth. Where depth is wanted, the camera is asked for first and the probe
+    // run again. Only with ARCore installed (`supported`): start() installs it before it asks for the camera. A probe
+    // without it says no whatever the camera.
+    if (this.depth && capabilities?.engine === 'arcore' && capabilities.supported && capabilities.depth !== true) {
+      capabilities = await capabilitiesOnceCameraAnswered(plugin, capabilities)
+    }
     this.worldMapSupported = capabilities?.worldMap === true
     this.keyframeJpeg = capabilities?.keyframeJpeg === true
     this.roomPlanSupported = capabilities?.roomPlan === true
@@ -1008,7 +1043,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private emitVerdict(): void {
     if (!this.verdictCallback) return
     if (this.cameraError !== null && this.firstPoseAt === null) {
-      this.verdictCallback(startFailureVerdict(new Error(this.cameraError)))
+      // The native session runs only in the iOS and Android apps.
+      this.verdictCallback(startFailureVerdict(new Error(this.cameraError), { appShell: true }))
       return
     }
     this.verdictCallback(firstFrameVerdict({
