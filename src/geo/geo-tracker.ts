@@ -118,8 +118,8 @@ export function compassBearingFromEvent(e: DeviceOrientationEvent, rule?: Compas
 /**
  * GeolocationPositionError.TIMEOUT. In the Android app's WebView the `timeout` of watchPosition runs from the call, so it
  * also runs while Android's own location prompt is up. A person who took 15 s to answer it got a timeout first. The
- * Place picker then said "Location unavailable" for good, although the fix came a moment later. The watch outlives the
- * error.
+ * Place picker then said "Location unavailable" until it was reopened, although the fix came a moment later. The watch
+ * outlives the error.
  */
 const GEO_TIMEOUT = 3
 
