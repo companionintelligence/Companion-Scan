@@ -202,9 +202,11 @@ const CAMERA_REFUSED = 'Camera permission was not granted, so AR cannot start.'
 /**
  * The capabilities once the camera has been answered, for a start that wants depth. Before the camera is granted, the
  * Android plugin cannot probe ARCore's depth (its probe session needs the camera) and reports none. Asked here, the
- * camera prompt comes at the moment start() would have shown it, so it is still the one prompt. A refusal ends the start
- * as start() would, with its words, so the person is not asked twice. A camera already answered, or a plugin without
- * Capacitor's permission methods, leaves the capabilities as they were.
+ * camera prompt comes at the moment start() would have shown it, so it is still the one prompt. Any answer but a grant
+ * ends the start as the plugin's cameraPermissionCallback would, with its words, so the person is not asked twice:
+ * Capacitor reports a first refusal as 'prompt-with-rationale', not 'denied'. A camera already granted or refused for
+ * good, a plugin without Capacitor's permission methods, or a request that itself fails, leaves the capabilities as
+ * they were. start() then asks as it always has.
  */
 async function capabilitiesOnceCameraAnswered(
   plugin: ScanARPlugin,
@@ -214,8 +216,8 @@ async function capabilitiesOnceCameraAnswered(
   const state = await plugin.checkPermissions().catch(() => null)
   if (state?.camera !== 'prompt' && state?.camera !== 'prompt-with-rationale') return capabilities
   const answered = await plugin.requestPermissions({ permissions: ['camera'] }).catch(() => null)
-  if (answered?.camera === 'denied') throw new Error(CAMERA_REFUSED)
-  if (answered?.camera !== 'granted') return capabilities
+  if (!answered?.camera) return capabilities
+  if (answered.camera !== 'granted') throw new Error(CAMERA_REFUSED)
   return (await plugin.capabilities().catch(() => null)) ?? capabilities
 }
 
@@ -649,8 +651,9 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     let capabilities = await plugin.capabilities().catch(() => null)
     // ARCore's depth probe opens a session, which it cannot do until the camera is granted. So before the first grant
     // `depth` reads false on a phone that has depth. Where depth is wanted, the camera is asked for first and the probe
-    // run again.
-    if (this.depth && capabilities?.engine === 'arcore' && capabilities.depth !== true) {
+    // run again. Only with ARCore installed (`supported`): start() installs it before it asks for the camera. A probe
+    // without it says no whatever the camera.
+    if (this.depth && capabilities?.engine === 'arcore' && capabilities.supported && capabilities.depth !== true) {
       capabilities = await capabilitiesOnceCameraAnswered(plugin, capabilities)
     }
     this.worldMapSupported = capabilities?.worldMap === true
