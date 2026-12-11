@@ -258,7 +258,15 @@ export function probeVerdict(env: ProbeEnv): PreflightVerdict {
 }
 
 /**
- * Classify a `provider.start()` rejection into something a person can act on.
+ * The refused camera's next step inside an app (iOS, Android or desktop), which has no site, browser or reload: the
+ * camera is the app's, turned on in Settings, in the words the sweep uses for it (cameraRefusal in
+ * ../capture/sweep-cadence.ts). The start screen keeps its verdict until the app is opened again.
+ */
+const CAMERA_BLOCKED_IN_APP = 'Camera access is blocked, so the scanner cannot see the room. Turn on Camera in this app\'s permissions in Settings, then close the app and open it again, or hand over a video or photos you already have of this Place instead.'
+
+/**
+ * Classify a `provider.start()` rejection into something a person can act on. `appShell`: the page runs in an app
+ * (isNativeShell()), whose refused camera has another next step than a browser's.
  *
  * Every outcome here is `'unavailable'` — start already failed — so the value
  * is entirely in which sentence gets shown. A permission claim has to be backed
@@ -266,7 +274,7 @@ export function probeVerdict(env: ProbeEnv): PreflightVerdict {
  * someone to check camera settings that were already correct is what a
  * `window.THREE does not exist` regression was reported as for weeks.
  */
-export function startFailureVerdict(err: unknown): PreflightVerdict {
+export function startFailureVerdict(err: unknown, { appShell = false }: { appShell?: boolean } = {}): PreflightVerdict {
   const name = err instanceof Error ? err.name : ''
   const message = err instanceof Error ? err.message : String(err)
 
@@ -277,7 +285,7 @@ export function startFailureVerdict(err: unknown): PreflightVerdict {
     return {
       outcome: 'unavailable',
       headline: 'Camera access is blocked',
-      detail: 'Camera access is blocked, so the scanner cannot see the room. Allow camera access for this site in your browser or phone settings and reload, or hand over a video or photos you already have of this Place instead.',
+      detail: appShell ? CAMERA_BLOCKED_IN_APP : 'Camera access is blocked, so the scanner cannot see the room. Allow camera access for this site in your browser or phone settings and reload, or hand over a video or photos you already have of this Place instead.',
       canScan: false,
       routeToUpload: true,
       caveat: true,
