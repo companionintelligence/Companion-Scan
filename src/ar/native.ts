@@ -1008,7 +1008,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private emitVerdict(): void {
     if (!this.verdictCallback) return
     if (this.cameraError !== null && this.firstPoseAt === null) {
-      this.verdictCallback(startFailureVerdict(new Error(this.cameraError)))
+      // The native session runs only in the iOS and Android apps.
+      this.verdictCallback(startFailureVerdict(new Error(this.cameraError), { appShell: true }))
       return
     }
     this.verdictCallback(firstFrameVerdict({

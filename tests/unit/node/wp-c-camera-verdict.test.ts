@@ -99,6 +99,19 @@ test('F63: a camera refused for permission gives the permission verdict, unavail
   assert.doesNotMatch(verdicts[0].detail, /lens|covered/i)
 })
 
+test('a camera refused inside the Android app, where 8th Wall is the fallback, says what to do in the app', async () => {
+  const { verdicts, emitStatus } = await startedProvider()
+  ;(globalThis as { Capacitor?: unknown }).Capacitor = { isNativePlatform: () => true }
+  try {
+    emitStatus('failed', 'DENY_CAMERA')
+  } finally {
+    delete (globalThis as { Capacitor?: unknown }).Capacitor
+  }
+  assert.equal(verdicts[0].headline, CAMERA_BLOCKED)
+  assert.match(verdicts[0].detail, /phone's Settings/)
+  assert.doesNotMatch(verdicts[0].detail, /site|browser/)
+})
+
 // ─── Failures that are not a permission problem (CAR-1) ────────────────────
 
 test('CAR-1: a camera with no device gives a non-permission verdict and no upload route', async () => {

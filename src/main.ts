@@ -107,7 +107,7 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
-import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiUrl, editorPath, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
@@ -2375,7 +2375,7 @@ async function main() {
     // API is present with no service behind it, which no amount of retrying or
     // permission-checking will fix — gets its own sentence instead of the
     // generic one it used to share.
-    const verdict = startFailureVerdict(e)
+    const verdict = startFailureVerdict(e, { appShell: isCapacitorShell() })
     // The start screen is still standing on this path, and it is what the
     // reader is looking at: #permission-error-banner lives inside #ar-overlay
     // (z-index 10), which paints *under* #start-screen (z-index 20). So say it
