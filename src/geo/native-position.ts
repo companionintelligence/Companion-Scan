@@ -27,7 +27,8 @@ export function nativePositions(): PositionSource | undefined {
         stopped = true
         void plugin.stopLocation?.().catch(() => undefined)
         // Each listener on its own: removeAllListeners() would end the AR session too.
-        for (const handle of handles) void handle.then((h) => h.remove()).catch(() => undefined)
+        // The phone's bridge returns the handle itself, not the promise the type declares (native-bridge.js).
+        for (const handle of handles) void Promise.resolve(handle).then((h) => h.remove()).catch(() => undefined)
       }
     },
   }

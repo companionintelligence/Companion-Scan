@@ -26,7 +26,8 @@ function fakePlugin() {
     calls,
     send: (event: string, data: unknown) => listeners.get(event)?.(data),
     plugin: {
-      addListener: async (event: string, listener: (event: unknown) => void) => {
+      // As the iOS bridge answers: the handle itself, not a promise of it (cap.addListener in native-bridge.js).
+      addListener: (event: string, listener: (event: unknown) => void) => {
         calls.push(`listen ${event}`)
         listeners.set(event, listener)
         return { remove: async () => { calls.push(`remove ${event}`); listeners.delete(event) } }
