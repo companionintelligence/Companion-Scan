@@ -3105,8 +3105,12 @@ function mountPlacePicker(
   // Set by open(); defaults to 'scan' so a caller that forgets still gets the
   // path this modal was originally written for rather than blank copy.
   let currentPurpose: PlaceSelectionPurpose = 'scan'
-  // Set once GPS has first answered (a fix, a refusal or a timeout), after which open() draws the list once.
+  // Set once GPS has first answered (a fix or a refusal; a timeout is not an answer, see GeoTracker.start), after which
+  // open() draws the list once.
   let geoAnswered = false
+  // That redraw, held while the new-place form is open: render() rebuilds the sheet, which would close the form and lose
+  // what the person had typed. It runs when the form closes, unless a render has run meanwhile.
+  let geoRedrawHeld = false
 
   const sheet = document.createElement('div')
   sheet.id = 'place-sheet'
@@ -3125,6 +3129,7 @@ function mountPlacePicker(
   // the distances change, and a second GET /projects would read as a second open of the sheet.
   let lastList: ReturnType<typeof fetchPlaceList> | null = null
   const render = async (reuseList = false) => {
+    geoRedrawHeld = false
     // The one reader of GET /projects (src/project/frame-sync.ts), as the boot's resolveInitialProject() reads it:
     // it gives up after a timeout, and a service worker's queued-offline answer is not a list (F-44, FN-014).
     const list = await (reuseList && lastList ? lastList : (lastList = fetchPlaceList()))
@@ -3373,14 +3378,18 @@ function mountPlacePicker(
     // toggle `hidden` directly instead of going through render().
     const nearbyPopup = sheet.querySelector<HTMLElement>('#place-nearby-popup')!
     const newPopup = sheet.querySelector<HTMLElement>('#place-new-popup')!
-    const bindPopup = (popup: HTMLElement, openBtnId: string, closeBtnId: string, onOpen?: () => void) => {
+    const bindPopup = (popup: HTMLElement, openBtnId: string, closeBtnId: string, onOpen?: () => void, onClose?: () => void) => {
       sheet.querySelector<HTMLButtonElement>(openBtnId)?.addEventListener('click', () => {
         popup.hidden = false
         onOpen?.()
       })
-      sheet.querySelector<HTMLButtonElement>(closeBtnId)?.addEventListener('click', () => { popup.hidden = true })
+      const close = () => {
+        popup.hidden = true
+        onClose?.()
+      }
+      sheet.querySelector<HTMLButtonElement>(closeBtnId)?.addEventListener('click', close)
       popup.addEventListener('click', (event) => {
-        if (event.target === popup) popup.hidden = true
+        if (event.target === popup) close()
       })
     }
     bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close')
@@ -3409,7 +3418,9 @@ function mountPlacePicker(
     newAddress.addEventListener('input', updateNamePreview)
     newName.addEventListener('input', updateNamePreview)
     updateNamePreview()
-    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus())
+    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), () => {
+      if (geoRedrawHeld && !sheet.hidden) void render(true)
+    })
     sheet.querySelector<HTMLButtonElement>('#place-new-save')?.addEventListener('click', () => {
       void createPlace()
     })
@@ -3562,7 +3573,9 @@ function mountPlacePicker(
       void geo.then(() => {
         if (geoAnswered) return
         geoAnswered = true
-        if (!sheet.hidden) void render(true)
+        if (sheet.hidden) return
+        if (sheet.querySelector<HTMLElement>('#place-new-popup')?.hidden === false) geoRedrawHeld = true
+        else void render(true)
       })
     }
   }

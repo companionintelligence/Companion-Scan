@@ -115,6 +115,14 @@ export function compassBearingFromEvent(e: DeviceOrientationEvent, rule?: Compas
   return reading === undefined || reading === null ? reading : reading.headingDeg
 }
 
+/**
+ * GeolocationPositionError.TIMEOUT. In the Android app's WebView the `timeout` of watchPosition runs from the call, so it
+ * also runs while Android's own location prompt is up. A person who took 15 s to answer it got a timeout first. The
+ * Place picker then said "Location unavailable" for good, although the fix came a moment later. The watch outlives the
+ * error.
+ */
+const GEO_TIMEOUT = 3
+
 export class GeoTracker {
   /** Which rule turns an Android event into a heading: the camera's bearing by default, `360 - alpha` under `?compass=alpha`. */
   private readonly _compassRule: CompassRule
@@ -233,7 +241,8 @@ export class GeoTracker {
    * Start GPS watching and orientation listening.
    * Resolves when the platform first answers: with the fix, or with null when it reports an error. A permission
    * prompt waits as long as the person does, so no timer of this page runs against it. A fix this tab already
-   * holds is the exception: it stands in after 8 s of silence.
+   * holds is the exception: it stands in after 8 s of silence. A timeout is not an answer: the watch goes on, and
+   * its first fix is (see GEO_TIMEOUT).
    * If geolocation is unavailable, resolves immediately with null.
    */
   async start(): Promise<GeoFix | null> {
@@ -274,9 +283,8 @@ export class GeoTracker {
         },
         (err) => {
           console.warn('[geo] Geolocation error:', err.message)
-          answer(null)
+          if (err.code !== GEO_TIMEOUT) answer(null)
         },
-        // This `timeout` counts from the permission, not from the prompt.
         { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 },
       )
 

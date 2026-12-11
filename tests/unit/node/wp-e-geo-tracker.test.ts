@@ -219,7 +219,7 @@ function silentGps(t: TestContext, stored: GeoFix | null) {
   t.mock.method(console, 'warn', () => {})
   stubGlobal(t, 'sessionStorage', { getItem: () => (stored ? JSON.stringify(stored) : null), setItem: () => {} })
   stubGlobal(t, 'window', { addEventListener: () => {} })
-  const platform = { fix: (_: FakePosition) => {}, error: (_: { message: string }) => {} }
+  const platform = { fix: (_: FakePosition) => {}, error: (_: { message: string; code?: number }) => {} }
   stubGlobal(t, 'navigator', {
     geolocation: {
       watchPosition: (onFix: typeof platform.fix, onError: typeof platform.error) => {
@@ -257,6 +257,25 @@ test('a refusal given late answers start() with no fix', async (t) => {
   gps.platform.error({ message: 'User denied Geolocation' })
   assert.equal(await gps.started, null)
 })
+
+test('a timeout is not an answer: in the Android app it runs while the location prompt is up, then the fix comes', async (t) => {
+  const gps = silentGps(t, null)
+  await gps.wait(15_000)
+  gps.platform.error({ message: 'Timeout expired', code: 3 })
+  await gps.wait(0)
+  assert.equal(gps.seen.answer, undefined, 'still waiting, as the watch is')
+
+  gps.platform.fix(at(ROOM_A))
+  assert.equal((await gps.started)?.lat, ROOM_A.lat)
+})
+
+for (const [code, what] of [[1, 'refused'], [2, 'off']] as const) {
+  test(`a location that is ${what} still answers at once with no fix`, async (t) => {
+    const gps = silentGps(t, null)
+    gps.platform.error({ message: what, code })
+    assert.equal(await gps.started, null)
+  })
+}
 
 test('a fix this tab kept stands in for a GPS that stays silent for 8 s', async (t) => {
   const gps = silentGps(t, {
