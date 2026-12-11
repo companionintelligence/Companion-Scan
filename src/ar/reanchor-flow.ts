@@ -109,8 +109,11 @@ export interface ReanchorView {
   bind(handlers: { check(): void; tap(x: number, y: number): void }): void
 }
 
-/** What became of saving the scan so far. 'failed' means nothing was ended and nothing was lost. */
-export type FinishOutcome = 'uploaded' | 'queued' | 'empty' | 'failed'
+/**
+ * What became of saving the scan so far. 'kept' is a phone app with no Scan server, which keeps the model on the phone.
+ * 'failed' means nothing was ended and nothing was lost.
+ */
+export type FinishOutcome = 'uploaded' | 'queued' | 'kept' | 'empty' | 'failed'
 
 /** Everything that belongs to the page and not to the flow. */
 export interface ReanchorHost {

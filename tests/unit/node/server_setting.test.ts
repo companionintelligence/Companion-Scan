@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer } from '../../../src/ui/server-setting.ts'
+import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, openServerDialog } from '../../../src/ui/server-setting.ts'
 import type { ServerAddressProblem } from '../../../src/shared/api-base.ts'
 
 const ORIGIN = 'https://scan.example.ts.net'
@@ -63,4 +63,33 @@ test('a save says it saved, and then what the test found', () => {
   assert.equal(checkMessage('ok', false), 'A Scan server answered.')
   assert.equal(checkMessage('ok', true), 'Saved. A Scan server answered.')
   assert.equal(checkMessage('no-answer', true), `Saved. ${CHECK_TEXT['no-answer']}`)
+})
+
+test('the Add server dialog says a Scan server is optional', () => {
+  class El {
+    tag: string
+    children: El[] = []
+    textContent = ''
+    value = ''
+    dataset: Record<string, string> = {}
+    constructor(tag: string) { this.tag = tag }
+    get ownerDocument(): unknown { return doc }
+    append(...nodes: El[]): void { this.children.push(...nodes) }
+    setAttribute(): void {}
+    addEventListener(): void {}
+    focus(): void {}
+    showModal(): void {}
+    all(): El[] { return [this, ...this.children.flatMap((child) => child.all())] }
+  }
+  const doc = { createElement: (tag: string) => new El(tag), body: new El('body') }
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { value: doc, configurable: true, writable: true })
+  try {
+    const dialog = openServerDialog() as unknown as El
+    const intro = dialog.all().find((el) => el.tag === 'p')
+    assert.equal(intro?.textContent, 'A Scan server is optional. If you have your own, such as the one on your Companion Hub, enter its https address.')
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved)
+    else delete (globalThis as unknown as Record<string, unknown>)['document']
+  }
 })

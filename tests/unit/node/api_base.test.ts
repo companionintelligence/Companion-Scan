@@ -14,6 +14,7 @@ import {
   apiBase,
   apiCredentials,
   apiUrl,
+  appHasNoServer,
   editorPath,
   isAndroidShell,
   isCapacitorShell,
@@ -242,6 +243,49 @@ test('isAndroidShell: a Capacitor object that does not name Android is not Andro
     for (const [name, capacitor] of answers) {
       Object.defineProperty(globalThis, 'Capacitor', { value: capacitor, configurable: true, writable: true })
       assert.equal(isAndroidShell(), false, name)
+    }
+  })
+})
+
+// ── A phone app with no server ───────────────────────────────────────────────────────────
+
+/** Puts the page at `location`, inside asPage(), which puts the real one back. */
+function at(location: { protocol: string; hostname: string; port: string }): void {
+  Object.defineProperty(globalThis, 'location', { value: location, configurable: true, writable: true })
+}
+
+/** Where each phone app serves its own bundle from (mobile/capacitor.config.ts). */
+const BUNDLE = {
+  ios: { protocol: 'capacitor:', hostname: 'localhost', port: '' },
+  android: { protocol: 'https:', hostname: 'localhost', port: '' },
+} as const
+
+test('appHasNoServer: a phone app on its own bundle with no server saved, until one is saved', () => {
+  for (const shell of ['ios', 'android'] as const) {
+    asPage(shell, () => {
+      at(BUNDLE[shell])
+      assert.equal(appHasNoServer(), true, shell)
+      assert.equal(saveServerAddress('https://scan.example.ts.net'), true)
+      assert.equal(appHasNoServer(), false, `${shell}: a saved server is a server`)
+    })
+  }
+})
+
+test('appHasNoServer: a browser, the desktop app and a shell page from a dev server all have a server', () => {
+  for (const shell of ['browser', 'tauri'] as const) {
+    asPage(shell, () => {
+      at(BUNDLE.ios)
+      assert.equal(appHasNoServer(), false, shell)
+    })
+  }
+  asPage('android', () => {
+    for (const page of [
+      { protocol: 'https:', hostname: 'localhost', port: '5173' },
+      { protocol: 'http:', hostname: 'localhost', port: '' },
+      { protocol: 'https:', hostname: 'scan.example.ts.net', port: '' },
+    ]) {
+      at(page)
+      assert.equal(appHasNoServer(), false, `${page.protocol}//${page.hostname}:${page.port}`)
     }
   })
 })

@@ -5,6 +5,9 @@
  *
  * Layout: each page's rules are scoped under its body class (.page-scan, .page-viewer, .page-<name>);
  * its :root tokens are scoped to html:has(> body.page-<name>) so pages cannot leak into each other.
+ * A page's defaults for every element (the `*` reset, `button, a { font: inherit }`, the focus ring) are written :where(.page-<name>),
+ * and the reset lists the page element itself: they weigh what the bare element rules weighed, so a component's own class wins over
+ * them, and the body is covered by the reset as the `*` it replaced covered it. tests/unit/node/wp-stylesheet-cascade.test.ts holds this.
  * Components built from TypeScript use namespaced classes (ui-*, geo-*, ar-*, viewer-*, scan-*).
  *
  * Contents:
@@ -60,6 +63,10 @@ html:has(> body.page-scan) {
       }
 
 /* ===== BASE: scan ===== */
+/* The page element is listed too, as the other pages' resets list theirs. `:where(.page-scan) *` is what is inside the body,
+   and the body is the page element: without it the body keeps the browser's 8px margin, and the page is 16px wider and
+   taller than the screen. */
+:where(.page-scan),
 :where(.page-scan) *,
 :where(.page-scan) *::before,
 :where(.page-scan) *::after {
@@ -68,13 +75,15 @@ html:has(> body.page-scan) {
         padding: 0;
       }
 
-.page-scan button,
-.page-scan a {
+/* :where(), so these defaults weigh what the bare `button, a` they replaced weighed. A page class in front of them made them
+   outrank a component's own class (.cs-btn, .cs-icon-btn, a map control), whose font and focus ring they then overwrote. */
+:where(.page-scan) button,
+:where(.page-scan) a {
         font: inherit;
       }
 
-.page-scan button:focus-visible,
-.page-scan a:focus-visible {
+:where(.page-scan) button:focus-visible,
+:where(.page-scan) a:focus-visible {
         outline: 2px solid color-mix(in oklab, var(--ci-accent) 72%, white);
         outline-offset: 3px;
       }
@@ -2107,12 +2116,14 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan #capture-subjects {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
         gap: 6px;
       }
 
-/* Four across a 393px screen. 44px is the tap-target floor; the cards
-         below keep their own, larger one. */
+/* One row, shared by the chips that show: four across a 393px screen, or three in a phone app with no
+         Scan server, where Person is hidden (.needs-server). 44px is the tap-target floor; the cards below
+         keep their own, larger one. */
 
 .page-scan .capture-subject {
         min-width: 0;
@@ -2160,6 +2171,28 @@ body.page-scan:has(#project-calibration) #scan-bar,
 .page-scan #start-splat-note { font-size: 12px; line-height: 1.5; text-align: center; color: var(--ci-muted); }
 
 .page-scan #start-splat-note[hidden] { display: none; }
+
+/* A phone app with no Scan server (src/ui/no-server.ts): what needs one is hidden, and one line offers to add it. */
+.scan-no-server .page-scan .needs-server { display: none !important; }
+.page-scan .no-server-only { display: none; }
+.scan-no-server .page-scan .no-server-only:not([hidden]) { display: block; }
+
+.page-scan .start-no-server {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+        max-width: 340px; text-align: center; color: var(--ci-muted); font-size: 12px; line-height: 1.5;
+      }
+
+.page-scan .start-no-server .ci-inline-btn { min-height: 44px; }
+
+/* The apps' privacy policy, last on the start screen (src/ui/legal-notices.ts), a finger's height to tap. */
+.page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--ci-muted); }
+
+.page-scan .start-no-server[hidden] { display: none; }
+
+/* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
+.page-scan #kept-models-btn { min-height: 44px; font-size: 13px; }
+
+.kept-model { display: grid; gap: 10px; }
 
 /* min-height stays comfortably over the 56px tap target mock-ftue
          asserts; the padding is what came down (was 16/18 with an 84px floor,
@@ -3269,6 +3302,9 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan .ftue-text { display: block; }
 
+/* "Delete account" beside "Signed in.": inline, with a taller area to tap than the line it sits on. */
+.page-scan .ftue-account { padding: 12px 6px; color: #72ddd4; }
+
 .page-scan .ftue-signin {
         display: flex; align-items: center; justify-content: center; min-height: 44px;
         padding: 0 20px; border-radius: var(--ci-pill-radius); text-decoration: none;
@@ -3294,12 +3330,6 @@ body.page-scan:has(#project-calibration) #scan-bar,
       }
 
 .page-scan #onboard-next-btn:active { transform: scale(0.94); opacity: 0.85; }
-
-.page-scan #onboard-skip {
-        background: none; border: none; color: var(--ci-muted);
-        font-size: 14px; cursor: pointer; min-height: 44px; padding: 12px 20px;
-        -webkit-tap-highlight-color: transparent;
-      }
 
 /* ── Persistent help button ──
          Above #start-screen (20) and below the onboarding overlay (25) it opens: the start screen is
@@ -3461,15 +3491,16 @@ html:has(> body.page-viewer) {
       }
 
 /* ===== BASE: viewer ===== */
-      :where(.page-viewer) *, :where(.page-viewer) *::before, :where(.page-viewer) *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      /* The page element is listed too, and the defaults below are :where(), for the reasons given under BASE: scan. */
+      :where(.page-viewer), :where(.page-viewer) *, :where(.page-viewer) *::before, :where(.page-viewer) *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-      .page-viewer button,
-      .page-viewer a {
+      :where(.page-viewer) button,
+      :where(.page-viewer) a {
         font: inherit;
       }
 
-      .page-viewer button:focus-visible,
-      .page-viewer a:focus-visible {
+      :where(.page-viewer) button:focus-visible,
+      :where(.page-viewer) a:focus-visible {
         outline: 2px solid color-mix(in oklab, var(--ci-mint) 72%, white);
         outline-offset: 3px;
       }
@@ -4251,6 +4282,9 @@ html:has(> body.page-viewer) {
       .page-viewer .world-link-row:last-child,
       .page-viewer .layer-item:last-child,
       .page-viewer .job-row:last-child { border-bottom: none; }
+
+      /* A job row's text column (src/viewer/job-row.ts) shrinks to the row, so a long outcome is cut off in it and does not push the time off the screen. */
+      .page-viewer .viewer-job-row-main { min-width: 0; }
 
       /* A row whose QR is open owns the panel underneath it, so the hairline
          that would separate them belongs to neither. */
@@ -5118,6 +5152,8 @@ html:has(> body.page-viewer) {
         text-decoration:none;
       }
       .page-viewer .workspace-menu-link small { color:var(--ci-muted); font-size:9px; font-weight:600; line-height:1.3; }
+      /* An entry drawn as a button (src/viewer/shell-menu.ts): left-aligned and pointer-cursored like the links beside it. */
+      .page-viewer .workspace-menu-button { text-align:left; cursor:pointer; font-family:inherit; }
       .page-viewer .workspace-menu-link:hover { border-color:rgba(114,221,212,.36); background:rgba(114,221,212,.08); color:var(--ci-mint); }
       .page-viewer .workspace-menu-divider { height:1px; margin:2px 0; background:rgba(255,255,255,.1); }
       .page-viewer .share-menu-heading { display:block; margin:1px 2px 7px; color:var(--ci-muted); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
@@ -6250,6 +6286,8 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-warning-list { margin:6px 0 0;padding-left:16px; }
 .page-viewer .vu-btn-row-my-8 { display:flex;gap:6px;margin:8px 0; }
 .page-viewer .vu-flex-1 { flex:1; }
+/* Set by src/viewer/mac-splat-panel.ts on Cancel while Solve is hidden, so Cancel fills the row Solve leaves. */
+.page-viewer .is-grow { flex:1; }
 .page-viewer .vu-mb-10 { margin-bottom:10px; }
 .page-viewer .vu-btn-row { display:flex;gap:6px; }
 .page-viewer .vu-btn-row-mb-8 { display:flex;gap:6px;margin-bottom:8px; }
@@ -6650,7 +6688,12 @@ html:has(> body.page-viewer) {
 
 /* ===== COMPONENT: native-ar ===== */
 html.native-ar, html.native-ar body { background: transparent !important; }
-canvas.ar-native-canvas {
+/* The scan page sizes its camera canvas to the screen by id (.page-scan #camerafeed), and an id outranks any number of
+   classes: the second selector is that id with the class added, so the canvas is placed over the native camera rect on
+   the page that has one. The taps on it are read as fractions of this box, and the native layer takes them as fractions
+   of the camera picture, so a canvas the size of the screen puts every tap off by the black bands above and below. */
+canvas.ar-native-canvas,
+.page-scan #camerafeed.ar-native-canvas {
   position: fixed;
   left: var(--ar-native-x);
   top: var(--ar-native-y);

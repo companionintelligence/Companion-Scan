@@ -123,7 +123,7 @@ import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './mult
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
-import { rewriteEditorPath } from './wp-a-static.ts'
+import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
@@ -8926,7 +8926,7 @@ if (staticAvailable) {
       return new Response(bytes, {
         headers: {
           'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
-          'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400',
+          'Cache-Control': staticCacheControl(p),
         },
       })
     } catch {

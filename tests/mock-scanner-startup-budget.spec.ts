@@ -129,7 +129,7 @@ test.describe('scanner startup budget', () => {
     }
   })
 
-  test('reaching the camera takes three taps and stays under a word budget', async ({ page }) => {
+  test('reaching the camera takes four taps and stays under a word budget', async ({ page }) => {
     await page.goto('/?mock=xr8&onboarding=1')
     await expect(page.locator('#onboarding-overlay')).toBeVisible({ timeout: 15_000 })
     // Onboarding opens before the AR probe lands (F-14). Until it does, the start screen reads every path as unknown
@@ -176,13 +176,16 @@ test.describe('scanner startup budget', () => {
       await expect(page.locator('#' + id), '#' + id).toBeVisible()
     }
 
-    // Tap 1 — skip the tutorial.
-    await page.locator('#onboard-skip').click()
-    // Tap 2 — choose the scan path.
+    // Taps 1 and 2 — Continue through the two onboarding steps. There is no Skip: the first step comes before the
+    // permission prompts, and App Review 5.1.1(iv) wants one neutral button there.
+    await expect(page.locator('#onboard-skip')).toHaveCount(0)
+    await page.locator('#onboard-next-btn').click()
+    await page.locator('#onboard-next-btn').click()
+    // Tap 3 — choose the scan path.
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.locator('#start-ar-btn').click()
 
-    // Tap 3 — proceed without a Place. The label must read as "carry on", not
+    // Tap 4 — proceed without a Place. The label must read as "carry on", not
     // as "abandon": with no saved Places and no GPS fix, this and "Create New
     // Place Project" are the only choices, and a first-run visitor who reads
     // this one as Cancel has no way to the camera that does not involve

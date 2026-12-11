@@ -67,10 +67,13 @@ export const CAPTURE_SETTLE_LIMIT_MS = 15_000
 /** How often the wait looks again, in milliseconds. */
 const CAPTURE_POLL_MS = 100
 
-/** What of an export the host reads: the same shape `exportToGLB` (src/export/gltf.ts) answers with. */
+/**
+ * What of an export the host reads: the same shape `exportToGLB` (src/export/gltf.ts) answers with. 'kept' is the page's
+ * own, for a phone app with no Scan server: it kept the model on the phone instead (src/ui/kept-models.ts).
+ */
 export interface ExportedScan {
   uploadedFilename?: string
-  upload: 'uploaded' | 'queued-offline' | 'failed' | 'skipped'
+  upload: 'uploaded' | 'queued-offline' | 'failed' | 'skipped' | 'kept'
 }
 
 /** What of `DetectionStore` (src/scene/store.ts) the host uses. */
@@ -157,6 +160,7 @@ export function createScanHost(ports: ScanHostPorts, timing: ScanHostTiming = {}
           if (!ports.hasContent()) return 'empty'
           const result = await ports.exportScan()
           if (result.upload === 'queued-offline') return 'queued'
+          if (result.upload === 'kept') return 'kept'
           if (result.upload !== 'uploaded' || !result.uploadedFilename) return 'failed'
           // Bookkeeping must not undo a scan that is on the server: its failure is logged, and the scan is saved.
           await ports.recordUploaded(result.uploadedFilename).catch((error: unknown) => {

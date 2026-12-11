@@ -94,14 +94,17 @@ test('a drift check reads its taps through sampleTap, with the host\'s own hit t
 
 const ports = (): string => main.slice(at('const scanHost = createScanHost({'), at('const reanchor = new ReanchorFlow('))
 
-test('a scan is ended through the export the autosave uses, uploaded and not downloaded, with its frame epochs and its calibration', () => {
+test('a scan is ended through the export the autosave uses, uploaded (kept on the phone with no server) and not downloaded, with its frame epochs and its calibration', () => {
   const body = ports()
   assert.match(body, /exclusive: withoutAutosave,/)
-  assert.match(body, /exportScan: async \(\) => exportToGLB\(/)
+  assert.match(body, /exportScan: async \(\) => \{[\s\S]*?await exportToGLB\(/)
   assert.match(body, /scanEntry: await ensureSessionScanEntry\(\)/, 'the old scan\'s entry, with the calibration the old scan was made with')
   assert.match(body, /qualitySummary: currentQualitySummary\(\)/)
   assert.match(body, /frameEpochs: scanFrameEpochs\.snapshot\(pointCloud\)/, 'its sidecar says which stretches of tracking it was recorded in')
-  assert.match(body, /\{ download: false, upload: true, filenamePrefix: 'room-scan', autoSaved: false \}/)
+  assert.match(body, /const noServer = appHasNoServer\(\)/)
+  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false \}/)
+  // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+keptModelName = result\.filename\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 

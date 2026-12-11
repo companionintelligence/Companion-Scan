@@ -265,7 +265,7 @@ test('source shape: the calibration reads the compass paired with the camera\'s 
 
 test('source shape: the tracker is built with the rule the page\'s query selects', () => {
   const main = read('src/main.ts')
-  assert.ok(main.includes('const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search) })'))
+  assert.ok(main.includes('const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search), positions: nativePositions() })'))
   assert.ok(main.includes("import { compassRuleFromSearch } from './geo/compass-heading'"))
 })
 

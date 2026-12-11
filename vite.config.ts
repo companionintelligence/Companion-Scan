@@ -389,11 +389,15 @@ export default defineConfig({
         // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share menu.
         agents: path.resolve(process.cwd(), 'agents.html'),
         webxr: path.resolve(process.cwd(), 'webxr.html'),
-        // The headset's entry: /webxr.html's probe, a camera prompt answered before the session, then scene mode.
-        quest: path.resolve(process.cwd(), 'quest.html'),
         locar: path.resolve(process.cwd(), 'locar.html'),
         locarViewer: path.resolve(process.cwd(), 'locar-viewer.html'),
-        xrWorld: path.resolve(process.cwd(), 'xr-world.html'),
+        // The headset's pages: its entry (/webxr.html's probe, a camera prompt answered before the session, then scene
+        // mode) and its world editor. No page links to them, and a phone app has no headset to run them on, so the mobile
+        // build leaves them out (NATIVE_NO_HEADSET_PAGES, set by scripts/native/build-web.mjs).
+        ...(process.env.NATIVE_NO_HEADSET_PAGES ? {} : {
+          quest: path.resolve(process.cwd(), 'quest.html'),
+          xrWorld: path.resolve(process.cwd(), 'xr-world.html'),
+        }),
         // The two 8th Wall diagnostics are device-test pages that no page links to. A native build
         // (VITE_DISABLE_PWA, set only by scripts/native/build-web.mjs) leaves them out, so their script
         // chunks never ride along into an APK or an installer. build-web.mjs's DEV_PAGES still deletes

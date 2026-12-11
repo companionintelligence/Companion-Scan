@@ -429,6 +429,12 @@ test('a scan is saved when the server says it was and names the file, and for no
   assert.deepEqual(saved.recorded, ['kitchen.glb'])
 })
 
+test('a scan a phone app kept itself, with no Scan server, is saved, and nothing is recorded as uploaded', async () => {
+  const { host, recorded } = bareHost(async () => ({ upload: 'kept' }))
+  assert.equal(await host.finishScan(), 'kept')
+  assert.deepEqual(recorded, [])
+})
+
 test('an export that throws answers failed, so the flow is told and the autosave lock is let go', async () => {
   const { host } = bareHost(async () => {
     throw new Error('the upload threw')

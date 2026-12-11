@@ -4,6 +4,7 @@
  */
 import { LAST_SAVED_SCAN_KEY } from '../shared/storage-keys.ts'
 import { iconLabel } from './icons.ts'
+import { MODEL_LOCATION_NOTE } from './kept-models.ts'
 
 export interface ScanTally {
   photos: number
@@ -15,8 +16,13 @@ export interface ScanTally {
 }
 
 export interface SavedScan extends ScanTally {
-  /** 'uploaded': on the server. 'queued': on this phone, sends when the server is reachable. */
-  where: 'uploaded' | 'queued'
+  /**
+   * 'uploaded': on the server. 'queued': on this phone, sends when the server is reachable. 'kept': on this phone with no
+   * Scan server, its 3D model in the app's files.
+   */
+  where: 'uploaded' | 'queued' | 'kept'
+  /** The kept model's file name, when `where` is 'kept'. */
+  model?: string
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -59,8 +65,11 @@ function takeSavedScan(): SavedScan | null {
   }
 }
 
-/** After a Stop, put the saved card at the head of the start screen's cards. */
-export function showSavedScanCard(onHistory: () => void, doc: Document = document): void {
+/**
+ * After a Stop, put the saved card at the head of the start screen's cards. A model kept on the phone is offered to
+ * `onShare`; an uploaded or queued scan to the 3D view.
+ */
+export function showSavedScanCard(onHistory: () => void, onShare: (model: string) => void, doc: Document = document): void {
   const saved = takeSavedScan()
   const paths = doc.getElementById('start-paths')
   if (!saved || !paths?.parentElement) return
@@ -75,7 +84,9 @@ export function showSavedScanCard(onHistory: () => void, doc: Document = documen
   const left = saved.unread ? ` ${count(saved.unread, 'photo')} not identified.` : ''
   detail.textContent = saved.where === 'uploaded'
     ? `${found}.${left} ${framesLine(saved)}`
-    : `${found}.${left} It sends when your server is reachable.`
+    : saved.where === 'queued'
+      ? `${found}.${left} It sends when your server is reachable.`
+      : `${found}.${left} The 3D model is on this phone. ${MODEL_LOCATION_NOTE}`
   const actions = doc.createElement('div')
   actions.className = 'saved-scan-actions'
   const history = doc.createElement('button')
@@ -83,17 +94,28 @@ export function showSavedScanCard(onHistory: () => void, doc: Document = documen
   history.className = 'ci-inline-btn'
   history.innerHTML = iconLabel('clock', 'Past scans', { size: '16px' })
   history.addEventListener('click', onHistory)
-  const view = doc.createElement('a')
-  view.href = '/viewer.html'
-  view.className = 'ci-inline-btn ci-inline-btn--primary'
-  view.innerHTML = iconLabel('monitor', 'View in 3D', { size: '16px' })
+  let next: HTMLElement
+  const { model } = saved
+  if (saved.where === 'kept' && model) {
+    const share = doc.createElement('button')
+    share.type = 'button'
+    share.innerHTML = iconLabel('box', 'Share 3D model', { size: '16px' })
+    share.addEventListener('click', () => onShare(model))
+    next = share
+  } else {
+    const view = doc.createElement('a')
+    view.href = '/viewer.html'
+    view.innerHTML = iconLabel('monitor', 'View in 3D', { size: '16px' })
+    next = view
+  }
+  next.className = 'ci-inline-btn ci-inline-btn--primary'
   const dismiss = doc.createElement('button')
   dismiss.type = 'button'
   dismiss.className = 'saved-scan-dismiss'
   dismiss.setAttribute('aria-label', 'Dismiss')
   dismiss.textContent = '✕'
   dismiss.addEventListener('click', () => card.remove())
-  actions.append(history, view)
+  actions.append(history, next)
   card.append(dismiss, title, detail, actions)
   paths.parentElement.insertBefore(card, paths)
 }

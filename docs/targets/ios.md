@@ -239,8 +239,6 @@ From [mobile/README.md](../../mobile/README.md#not-done):
 - The Keychain store of the session (`ScanKeychainPlugin.swift`) has not been built by Xcode, nor run on a device or
   the Simulator: a sign-in there, an update from a build that kept the token in `localStorage`, and a backup restored
   to another iPhone, which should ask for sign-in again, are still to be tried (Checklist D, rows S1 to S3).
-- The notices file is generated once for both shells, so on iOS it still carries the Android-only
-  ARCore sentence.
 - `PrivacyInfo.xcprivacy` is a draft: its collected data types assume the developer hosts the
   server, which the owner has not decided (PRIVACY.md section 1), and the privacy policy is open.
 - The App Store and TestFlight need the owner's Apple account. A bare wrapper around an AR app is a

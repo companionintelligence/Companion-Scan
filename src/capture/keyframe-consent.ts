@@ -421,11 +421,22 @@ export class KeyframeSessionLedger {
  */
 const DELETE_TIMEOUT_MS = 15_000
 
+/** What the delete route's own 404 says of a session it does not have (server/session_deletion.ts). */
+const SESSION_NOT_FOUND = 'Session not found'
+
+/** The JSON object a reply carries, or null. */
+async function replyObject(response: Response): Promise<Record<string, unknown> | null> {
+  const body: unknown = await response.json().catch(() => null)
+  return typeof body === 'object' && body !== null ? body as Record<string, unknown> : null
+}
+
 export interface DeleteSentFramesResult {
   /** Sessions the server removed. */
   deleted: number
   /** Sessions the server no longer had, which is as good as deleted. */
   alreadyGone: number
+  /** Of the deleted ones, asked for with their scans, those whose server kept the scans: one from before `?withScans`. */
+  scansKept?: number
   /**
    * Sessions the server has taken on but not yet removed (202): a job was still reading their frames, and they go as soon as
    * it has ended. They stay on the list, so the next press asks again, and are counted as deleted once the server says 404.
@@ -442,12 +453,14 @@ export interface DeleteSentFramesResult {
 }
 
 /**
- * Asks the server in use to delete each session this phone sent to it. A session that is gone (404) is done. One the
- * server has taken on but must finish once a job reading it has ended (202) is not done yet: it stays, and is asked about
- * again on the next press. One the server will not delete because it is a scan's own source (409) is dropped from the
- * ledger and counted as failed: it is not this phone's streamed frames and is deleted with its scan. A network failure
- * stops the run, so an offline phone does not wait out a timeout per session. What the server removed or no longer had
- * leaves the ledger; the rest stays for a retry. Sessions sent to another Scan server are not asked about, and stay.
+ * Asks the server in use to delete each session this phone sent to it. A session that is gone is done, and only the delete
+ * route's own 404 says so: a server from before the route answers every DELETE with a plain 404 and has removed nothing,
+ * so its sessions count as failed and stay. One the server has taken on but must finish once a job reading it has ended
+ * (202) is not done yet: it stays, and is asked about again on the next press. One the server will not delete because it
+ * is a scan's own source (409) is dropped from the ledger and counted as failed: it is not this phone's streamed frames
+ * and is deleted with its scan. A network failure stops the run, so an offline phone does not wait out a timeout per
+ * session. What the server removed or no longer had leaves the ledger; the rest stays for a retry. Sessions sent to
+ * another Scan server are not asked about, and stay.
  */
 export async function deleteSentFrames(
   ledger: KeyframeSessionLedger,
@@ -475,7 +488,9 @@ export async function deleteSentFrames(
     } else if (response.ok) {
       result.deleted += 1
       done.push(sessionId)
-    } else if (response.status === 404) {
+      // A server from before ?withScans ignores it: the frames go, the scans stay, and its reply lists no scans.
+      if (options.withScans && !Array.isArray((await replyObject(response))?.['scans'])) result.scansKept = (result.scansKept ?? 0) + 1
+    } else if (response.status === 404 && (await replyObject(response))?.['error'] === SESSION_NOT_FOUND) {
       result.alreadyGone += 1
       done.push(sessionId)
     } else if (response.status === 409) {
@@ -509,12 +524,13 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   }
   // Not "deleted": the server has only taken these on (202), and says 404 once they are gone.
   const waiting = result.pending > 0 ? ` ${pendingText(result.pending)}` : ''
-  if (result.offline) return `Could not reach your server. Nothing more was deleted.${waiting}${tail}`
+  const kept = result.scansKept ? ' The saved scans are still on your server, which cannot delete them with their frames.' : ''
+  if (result.offline) return `Could not reach your server. Nothing more was deleted.${kept}${waiting}${tail}`
   const removed = result.deleted + result.alreadyGone
-  if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${waiting}${tail}`
+  if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${kept}${waiting}${tail}`
   if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`
-  const what = withScans ? 'the frames and saved scans' : 'the frames'
-  return (removed === 1 ? `Deleted ${what} from 1 scan session on your server.` : `Deleted ${what} from ${removed} scan sessions on your server.`) + waiting + tail
+  const what = withScans && !result.scansKept ? 'the frames and saved scans' : 'the frames'
+  return (removed === 1 ? `Deleted ${what} from 1 scan session on your server.` : `Deleted ${what} from ${removed} scan sessions on your server.`) + kept + waiting + tail
 }
 
 /** What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. */

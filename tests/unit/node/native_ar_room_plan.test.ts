@@ -150,7 +150,7 @@ test('Stop takes the room before the save, only with Room on and a provider that
   const carrying = exports.filter((fields) => /\broomPlan\b/.test(fields))
   assert.equal(carrying.length, 1, 'one export carries the room')
   assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload\s*$/)
-  assert.match(main, /exportScan: async \(\) => exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload \}/, 'and it is the save Stop makes (scanHost.exportScan)')
+  assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload \}/, 'and it is the save Stop makes (scanHost.exportScan)')
 })
 
 // ── The provider: captureRoom() over the fake plugin ─────────────────────────────────────────────────────

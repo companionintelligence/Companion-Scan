@@ -28,6 +28,7 @@
 import { engineShipped } from '../ar/engine-state.ts'
 import { buildForcedRuntime } from '../ar/runtime-select.ts'
 import { isAndroidShell, isCapacitorShell } from '../shared/api-base.ts'
+import { systemBrowser } from '../shared/shell-sign-in.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The XR Engine's notice, word for word from the header Niantic ships at the top of public/xr.js. */
@@ -131,6 +132,35 @@ export function legalSections(engineBundled: boolean, arcoreBundled = false): Le
   return sections
 }
 
+/**
+ * In a phone app, opens `link` in the in-app browser sheet (SFSafariViewController on iOS) over the app instead of
+ * leaving it for the browser, so account deletion and the privacy policy are read without leaving Scan. Elsewhere the
+ * link does what it always did.
+ */
+export function openInAppSheet(link: HTMLAnchorElement): void {
+  link.addEventListener('click', (event) => {
+    const open = isCapacitorShell() ? systemBrowser() : null
+    if (!open) return
+    event.preventDefault()
+    void open(link.href).catch((error: unknown) => {
+      console.warn('[legal] the in-app browser did not open', error)
+      window.open(link.href, '_blank', 'noopener')
+    })
+  })
+}
+
+/**
+ * The privacy policy on a phone app's start screen, one tap away rather than behind "?", Continue and Legal notices.
+ * The link ships hidden (index.html), so a browser and the desktop app are unchanged.
+ */
+export function mountStartPrivacyLink(doc: Document = document): void {
+  const link = doc.getElementById('start-privacy-link') as HTMLAnchorElement | null
+  if (!link || !isCapacitorShell()) return
+  link.href = PRIVACY_POLICY_URL
+  openInAppSheet(link)
+  link.hidden = false
+}
+
 /** Reads a notices file from the app's own bundle, or null when this build has none. */
 async function readBundled(path: string): Promise<string | null> {
   try {
@@ -182,7 +212,11 @@ function fileDisclosure(doc: Document, label: string, path: string): HTMLElement
  * The iOS app also shows the licences of its on-device splat solve.
  */
 export const PRIVACY_POLICY_URL = 'https://ci.computer/privacy/companion-scan'
-export const ACCOUNT_MANAGEMENT_URL = 'https://hub.ci.computer'
+/**
+ * The Companion Account's settings page, where an account is deleted ("Delete account"). Signed out, it asks to sign in
+ * first, and sign-in does not always come back to it: the page is then under "User settings" in the site's menu.
+ */
+export const ACCOUNT_MANAGEMENT_URL = 'https://hub.ci.computer/user-settings'
 
 export function openLegalNotices(
   engineBundled = engineShipped(buildForcedRuntime(import.meta.env?.VITE_AR_RUNTIME as string | undefined)),
@@ -209,6 +243,7 @@ export function openLegalNotices(
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
       a.textContent = link.text
+      openInAppSheet(a)
       p.append(a)
       block.append(p)
     }
@@ -230,6 +265,7 @@ export function openLegalNotices(
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
     link.textContent = label
+    openInAppSheet(link)
     privacy.append(link)
   }
   body.push(privacy)

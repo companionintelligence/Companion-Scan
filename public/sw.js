@@ -6,11 +6,16 @@
 // (repo root) asserts they haven't drifted. Do not rename any of them —
 // see CLAUDE.md's "Do not rename" registry.
 const CACHE_VERSION = 'companion-scan-v3'
+// The one stylesheet every page links. The pages are precached below, and a page with no stylesheet is the bare document, so it is
+// precached with them. It is also the one file of the app that is the same address in every release (the bundle's files are hashed),
+// so the fetch handler asks the network for it first, as it does for a page.
+const STYLESHEET_PATH = '/styles/app.css'
 const APP_SHELL = [
   '/',
   '/index.html',
   '/scanner.html',
   '/viewer.html',
+  STYLESHEET_PATH,
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
@@ -195,6 +200,13 @@ self.addEventListener('fetch', (event) => {
       : url.pathname.endsWith('/webxr.html') ? '/webxr.html'
       : '/index.html'
     event.respondWith(networkFirst(request, fallback))
+    return
+  }
+
+  // A cached copy of an address that holds a different file in each release is not known to be this release's, as a cached copy of
+  // a hashed file is: the page is new from the network, and a stylesheet from last release would draw it wrong for a load.
+  if (url.pathname === STYLESHEET_PATH) {
+    event.respondWith(networkFirst(request, STYLESHEET_PATH))
     return
   }
 

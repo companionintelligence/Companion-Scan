@@ -179,8 +179,8 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
 /** Opens the form in a dialog, for a page with no first-run row to hold it. */
 export function openServerDialog(options: ServerFormOptions = {}): HTMLDialogElement {
   const intro = document.createElement('p')
-  intro.textContent = 'This app works with your own Scan server, such as the one on your Companion Hub. '
-    + 'Enter its https address.'
+  intro.textContent = 'A Scan server is optional. If you have your own, such as the one on your Companion Hub, '
+    + 'enter its https address.'
   const holder = document.createElement('div')
   const dialog = openShellDialog('Scan server', [intro, holder])
   mountServerForm(holder, { ...options, autofocus: true })

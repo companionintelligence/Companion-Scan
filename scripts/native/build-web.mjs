@@ -35,12 +35,17 @@
  *      the engine. Like the desktop bundle, it leaves the 8th Wall engine out, and its notices with it
  *      (bundlesEngine): no page of that build loads it (index.html reads the forced runtime from the
  *      meta tag vite.config.ts writes).
+ *   5c. The mobile bundle, unless built so, leaves out the headset pages (HEADSET_PAGES), /quest.html and
+ *      /xr-world.html, which no page of the app links to and a phone cannot run, and their script chunks
+ *      (vite.config.ts, NATIVE_NO_HEADSET_PAGES). The WebXR-only variant is a headset's APK and keeps them.
  *   6. The bundle gets THIRD-PARTY-NOTICES.txt, generated from the lockfiles for exactly what it
  *      contains (scripts/native/third-party-notices.mjs; the desktop app's also name what it serves to
  *      phones), and LICENSE.txt. The mobile bundle also gets
  *      THIRD-PARTY-NOTICES-IOS.txt, for what only the iOS app compiles in (mobile/ios/SplatKit). The app's Legal notices
  *      view shows both. The same notices go to <shell>/build/third-party-notices.json, which the
- *      release workflow merges into the release asset.
+ *      release workflow merges into the release asset. The mobile bundle's THIRD-PARTY-NOTICES.txt is the
+ *      Android app's; the iOS app's, with the iOS runtime in place of the Android libraries, goes to
+ *      mobile/build/ios/, and mobile/scripts/ios-notices.mjs puts it into the iOS app on cap copy and sync.
  *   6a. The mobile bundle also gets webview-update.html (mobile/), the page the app shows on a phone whose
  *      WebView is older than the web build is written for.
  *   7. The bundle is checked for what must not be in it, and for files its pages and scripts name
@@ -64,6 +69,9 @@ export const OUT_DIRS = { desktop: 'desktop/dist', mobile: 'mobile/www', served:
 
 /** Where each bundle's notices JSON and module list go: git-ignored build/ folders, never inside the bundle. */
 export const BUILD_DIRS = { desktop: 'desktop/build', mobile: 'mobile/build', served: 'desktop/build/served' }
+
+/** The notices of the iOS app's copy of the mobile bundle, which mobile/scripts/ios-notices.mjs puts into it. */
+export const IOS_APP_NOTICES = 'mobile/build/ios/THIRD-PARTY-NOTICES.txt'
 
 /** The licence files every bundle carries at its root. The Legal notices view reads them. */
 export const NOTICE_FILES = ['THIRD-PARTY-NOTICES.txt', 'LICENSE.txt']
@@ -102,6 +110,18 @@ export const DEV_PAGES = {
   'compass-bench.html': "the compass survey page of docs/testing/DEVICE_TESTING.md, opened in a phone's browser.",
   'smoke.html': "the dev server's triage page. It calls server routes on its own origin, which in a shell is the app, and posts a fixture the shell bundle leaves out.",
   '404.html': "the static site's not-found page. A shell serves its own bundle and never shows it.",
+}
+
+/**
+ * The headset pages: the Meta Quest Browser's entry to the scanner and the headset's world editor. No page of the phone
+ * apps links to them, and a phone has no headset to run them on, so the mobile bundle leaves them out, unless it is built
+ * to run WebXR alone: that APK is for headsets (XREAL Aura, PICO).
+ */
+export const HEADSET_PAGES = ['quest.html', 'xr-world.html']
+
+/** Whether a build leaves the headset pages out (HEADSET_PAGES). */
+export function leavesOutHeadsetPages(shell, arRuntime = null) {
+  return shell === 'mobile' && arRuntime !== 'webxr'
 }
 
 /**
@@ -193,7 +213,8 @@ export function viteVariablesInEnvFiles(dir = ROOT) {
 
 /** What a finished bundle must not contain, as relative paths that exist in it. */
 export function forbiddenInBundle(outDir, shell, arRuntime = null) {
-  const names = [...PWA_FILES, ...Object.keys(NATIVE_EXCLUDED), ...Object.keys(DEV_PAGES), ...(bundlesEngine(shell, arRuntime) ? [] : ENGINE_FILES)]
+  const names = [...PWA_FILES, ...Object.keys(NATIVE_EXCLUDED), ...Object.keys(DEV_PAGES), ...(bundlesEngine(shell, arRuntime) ? [] : ENGINE_FILES),
+    ...(leavesOutHeadsetPages(shell, arRuntime) ? HEADSET_PAGES : [])]
   return [...names.filter((name) => existsSync(join(outDir, name))), ...onDeviceRuntimeIn(outDir)]
 }
 
@@ -288,6 +309,7 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
     VITE_DISABLE_PWA: '1',
     NATIVE_BUNDLE_REPORT: report,
     ...(arRuntime ? { VITE_AR_RUNTIME: arRuntime } : {}),
+    ...(leavesOutHeadsetPages(shell, runtime) ? { NATIVE_NO_HEADSET_PAGES: '1' } : {}),
     // The served scanner asks the desktop app that served it, whatever server the app itself was built for.
     ...(shell === 'served' ? { VITE_API_BASE: '' } : {}),
   })
@@ -298,6 +320,9 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
     console.warn(`[native web build] left out ${name}/: ${why}`)
   }
   for (const name of Object.keys(DEV_PAGES)) rmSync(join(outDir, name), { force: true })
+  if (leavesOutHeadsetPages(shell, runtime)) {
+    for (const name of HEADSET_PAGES) rmSync(join(outDir, name), { force: true })
+  }
   if (!bundlesEngine(shell, runtime)) {
     for (const name of ENGINE_FILES) rmSync(join(outDir, name), { recursive: true, force: true })
     if (shell === 'mobile') console.log(`[native web build] left out the 8th Wall engine: a build forced to ${runtime} never loads it`)
@@ -330,6 +355,12 @@ export function buildShellWeb(shell, { arRuntime = null } = {}) {
   const version = JSON.parse(readFileSync(join(ROOT, 'desktop', 'package.json'), 'utf8')).version
   writeFileSync(join(outDir, 'THIRD-PARTY-NOTICES.txt'), renderNotices(notices, version))
   if (shell === 'mobile') writeFileSync(join(outDir, IOS_NOTICES_NAME), renderNotices(iosNotices(), version))
+  if (shell === 'mobile') {
+    // The iOS app's copy of the bundle gets these in place of THIRD-PARTY-NOTICES.txt (mobile/scripts/ios-notices.mjs).
+    const ios = bundleNotices({ shell, platform: 'ios', bundledModules: modules, engineBundled: shipsEngine(shell, runtime) })
+    mkdirSync(dirname(join(ROOT, IOS_APP_NOTICES)), { recursive: true })
+    writeFileSync(join(ROOT, IOS_APP_NOTICES), renderNotices(ios, version))
+  }
   if (shell === 'mobile') copyFileSync(join(ROOT, 'mobile', WEBVIEW_UPDATE_PAGE), join(outDir, WEBVIEW_UPDATE_PAGE))
   copyFileSync(join(ROOT, 'LICENSE'), join(outDir, 'LICENSE.txt'))
   writeFileSync(join(buildDir, 'third-party-notices.json'), JSON.stringify(notices))

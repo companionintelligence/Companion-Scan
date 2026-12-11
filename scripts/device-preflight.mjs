@@ -196,13 +196,15 @@ async function main() {
     : 'missing; (cd mobile && mkdir -p ios/App/CapApp-SPM && npx cap sync ios)')
   const plistPath = path.join(ROOT, 'mobile', 'ios', 'App', 'App', 'Info.plist')
   const plist = fs.existsSync(plistPath) ? fs.readFileSync(plistPath, 'utf8') : ''
-  // What each purpose string is for. The camera's and the location's reasons are from the iOS SDK's headers. No prompt
-  // is known to show the motion one: Capacitor's web view grants the page motion itself, and no native code reads Core
-  // Motion (mobile/README.md, iOS purpose strings; tests/unit/node/mobile_shell_config.test.ts). The iOS 27.2 SDK adds
+  // What each purpose string is for. The camera's and the location's reasons are from the iOS SDK's headers; the
+  // microphone's from Apple's page on authorization for media capture. No prompt is known to show the motion one:
+  // Capacitor's web view grants the page motion itself, and no native code reads Core Motion (mobile/README.md, iOS
+  // purpose strings; tests/unit/node/mobile_shell_config.test.ts). The iOS 27.2 SDK adds
   // CMMotionManager.authorizationStatus; whether WebKit's motion events then ask has not been seen on a device.
   const purposeStrings = [
     ['NSCameraUsageDescription', 'ARKit fails every AR session without it (ARError.h)'],
     ['NSLocationWhenInUseUsageDescription', 'a location request does nothing without it (CLLocationManager.h)'],
+    ['NSMicrophoneUsageDescription', 'iOS ends the app when a video is recorded with sound in the file picker (not run on a device)'],
     ['NSMotionUsageDescription', "no prompt is known to show it (not yet seen on a device; the iOS 27.2 SDK adds CMMotionManager.authorizationStatus); native code that read Core Motion's activity, steps or altitude would need it"],
   ]
   for (const [key, without] of purposeStrings) {

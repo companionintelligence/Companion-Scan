@@ -16,3 +16,13 @@ export function rewriteEditorPath(pathWithQuery: string): string | null {
   if (pathname !== '/editor' && pathname !== '/editor/') return null
   return `/viewer.html${query === -1 ? '' : pathWithQuery.slice(query)}`
 }
+
+/**
+ * The Cache-Control of a file the static handler serves, from its URL path. A page is asked for again on every load, so a release
+ * reaches a returning visitor on their next one. So is the one stylesheet every page links (public/styles/app.css): it is one
+ * address in every release (not hashed, as the bundle's files are), and a new page drawn with last release's stylesheet is drawn
+ * wrong. That is the freshness the styles had while each page carried its own. Every other file is kept for a day.
+ */
+export function staticCacheControl(pathname: string): string {
+  return pathname.endsWith('.html') || pathname === '/styles/app.css' ? 'no-cache' : 'public, max-age=86400'
+}

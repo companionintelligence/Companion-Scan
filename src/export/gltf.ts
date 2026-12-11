@@ -46,7 +46,7 @@ import type { ObjectBox, ObjectFactSources, RoomPlanRoom, ScanQualitySummary, Sc
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import type { GeoSession } from '../world/geo-session.ts'
 import type { FrameEpochsSidecar } from '../ar/frame-epoch'
-import { apiUrl } from '../shared/api-base.ts'
+import { apiUrl, isCapacitorShell } from '../shared/api-base.ts'
 // One colour per label, shared with the scanner's lists and the mock CV palette (F-44).
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
@@ -230,10 +230,13 @@ export interface ExportResult {
   upload: UploadOutcome
   /**
    * Whether a local download was attempted under conditions that permit one.
-   * False both when `download: false` and when user activation had expired —
-   * either way the device has no copy, so callers must not say "saved locally".
+   * False when `download: false`, when user activation had expired, and in the
+   * phone apps, whose web view writes no file: the device then has no copy, so
+   * callers must not say "saved locally".
    */
   savedLocally: boolean
+  /** The file's bytes, for a phone app with no Scan server to keep (src/ui/kept-models.ts). */
+  glb: ArrayBuffer
 }
 
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
@@ -586,7 +589,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
   }
-  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally }
+  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, glb: buffer }
 }
 
 /** The bytes of a JPEG data URL (`data:image/jpeg;base64,…`), or null for any other kind of picture or a broken one. */
@@ -753,8 +756,13 @@ async function uploadToServer(
  * download anyway; mobile Chrome drops it silently. Callers must therefore
  * treat `false` as "the device has no copy" and point the user at the server
  * copy instead of claiming a local save that never happened.
+ *
+ * The phone apps' web view writes no file for a blob download at all: Capacitor on iOS hands the blob URL to
+ * the system and cancels the navigation, and the Android app has no download listener. Nothing is clicked there.
  */
 function triggerDownload(buffer: ArrayBuffer, filename: string): boolean {
+  if (isCapacitorShell()) return false
+
   // `navigator.userActivation` is absent on Safari; treat unknown as allowed
   // rather than suppressing a download that would in fact have worked.
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation

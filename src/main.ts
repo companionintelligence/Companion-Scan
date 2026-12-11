@@ -106,8 +106,12 @@ import { SidePanel, type ExportOutcome } from './ui/panel'
 import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
+import { followServerState } from './ui/no-server.ts'
+import { mountStartPrivacyLink } from './ui/legal-notices.ts'
+import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
+import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
-import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
@@ -390,6 +394,12 @@ async function main() {
   // devices where the boot below returns early, which is precisely where
   // choosing the wrong path costs the most.
   mountCaptureIntent()
+  // A phone app with no Scan server shows only what works without one, and says where scans are kept.
+  followServerState(renderCaptureChoice)
+  // The phone apps' privacy policy, one tap from the start screen (src/ui/legal-notices.ts).
+  mountStartPrivacyLink()
+  // The models walks kept on this phone, when there are any (src/ui/kept-models.ts).
+  mountKeptModels()
   // The iOS app's on-device splat solve (src/ar/splat-solve.ts). It runs its own camera in the native layer, needs no
   // Scan server and writes nothing here, so it is offered before anything below can return.
   void mountSplatSolveCard()
@@ -460,6 +470,8 @@ async function main() {
   // A Scan tap came in before project selection was ready and is still owed its
   // answer, the Place picker. One flag, so any number of early taps opens one.
   let pendingStartTap = false
+  // A tap with no Scan server starts at once, but location is asked only once section 1 has built the tracker.
+  let locationOwed = false
   // The click handler below, by name, so the end of section 1 can run it again.
   let onStartTap: () => void = () => {}
   let resolveStartAr: () => void = () => {}
@@ -526,6 +538,14 @@ async function main() {
     resolveStartAr = resolve
     startBtn?.addEventListener('click', onStartTap = () => {
       if (startPressed) return
+      // With no Scan server there are no Places to choose or make: the tap goes on without one, as "Continue without a
+      // place" does, and inside its own gesture, which iOS asks for before it grants motion access.
+      if (appHasNoServer() && !readOnlyScanner) {
+        if (projectSelectionReady) void startGeoTracking()
+        else locationOwed = true
+        void beginArSession()
+        return
+      }
       // Too early to open the picker: remember the tap. The end of section 1 runs
       // this again, with selection ready, which clears the flag.
       pendingStartTap = !projectSelectionReady
@@ -644,13 +664,14 @@ async function main() {
    * has walked anywhere, and cheap enough not to compete with SLAM.
    */
   let lightSampleTick = 0
-  const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search) })
+  const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search), positions: nativePositions() })
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })
   // Location is asked for where it is first needed, the Place picker below, not when the page opens. The prompt at
-  // launch came before the person had chosen to do anything with a Place, and in the iOS app WebKit asks a second
-  // time, naming "localhost". GPS starts once, and every caller shares its first answer.
+  // launch came before the person had chosen to do anything with a Place. The iOS app takes positions from Core
+  // Location (src/geo/native-position.ts): the web view's would ask a second time, naming "localhost". GPS starts once,
+  // and every caller shares its first answer.
   let geoStart: Promise<GeoFix | null> | null = null
   const startGeoTracking = (): Promise<GeoFix | null> => {
     geoStart ??= geoTracker.start().then((fix) => {
@@ -747,6 +768,7 @@ async function main() {
   // same `startPressed` and, through beginArSession, `arRuntimeError` guards. It
   // runs once, however many early taps there were.
   if (pendingStartTap) onStartTap()
+  if (locationOwed) void startGeoTracking()
 
   // ── 2. Inference router & early UI mounting (prevents test timeouts) ───────
   const router = new InferenceRouter()
@@ -776,6 +798,8 @@ async function main() {
   // The room RoomPlan took as Stop ended this scan (captureRoomForScan), which the save sends with it. Null before that, and
   // whenever Room is off or not offered (src/ar/room-model.ts), so every other save is what it was.
   let roomForUpload: RoomPlanRoom | null = null
+  // The file a walk with no Scan server kept its model in (src/ui/kept-models.ts), for the card after the reload.
+  let keptModelName: string | undefined
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
@@ -783,10 +807,18 @@ async function main() {
     store,
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
-    exportScan: async () => exportToGLB(
-      { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, roomPlan: roomForUpload },
-      { download: false, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
-    ),
+    exportScan: async () => {
+      // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
+      const noServer = appHasNoServer()
+      const result = await exportToGLB(
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, roomPlan: roomForUpload },
+        { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
+      )
+      if (!noServer || !canKeepModels()) return result
+      await keepModel(result.glb, result.filename, roomForUpload)
+      keptModelName = result.filename
+      return { upload: 'kept' }
+    },
     recordUploaded: async (filename) => {
       await updateSessionScanFilename(filename)
       lastUploadedFilename = filename
@@ -888,7 +920,10 @@ async function main() {
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
   // After a Stop reloaded the page: what was saved, and the ways on from it.
-  showSavedScanCard(() => document.getElementById('history-btn')?.click())
+  showSavedScanCard(
+    () => document.getElementById('history-btn')?.click(),
+    (model) => void shareKeptModel(model).catch((error: unknown) => console.warn('[kept models] could not share', error)),
+  )
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -1394,7 +1429,10 @@ async function main() {
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
           case 'no-server':
-            overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
+            // In a phone app with no server this is expected: the photo is kept, and nothing is wrong. Sticky, because the
+            // refusal comes at once, inside the hold of this capture's own "Capturing…".
+            if (appHasNoServer()) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
+            else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')
@@ -1499,6 +1537,12 @@ async function main() {
       showReadOnlyNotice()
       return { outcome: 'cancelled' }
     }
+    // With no Scan server the model goes into the app's own files instead (src/ui/kept-models.ts), where the app can.
+    const noServer = appHasNoServer()
+    if (noServer && !canKeepModels()) {
+      overlay.setStatus('✕ No Scan server set\n• Add one to export the 3D model', 'sticky')
+      return { outcome: 'failed' }
+    }
     const summary = currentQualitySummary()
     // The low-quality question is this page's confirm(). Pressed from the headset panel, the export runs inside the
     // immersive session, where the page is not shown: the question could be neither seen nor answered, and the browser
@@ -1522,8 +1566,16 @@ async function main() {
       // With no autosave beside it: one still queued would upload the same scan again and write over this status.
       const result = await withoutAutosave(() => exportToGLB(
         { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
-        { download: true, upload: true, filenamePrefix: 'room-scan', autoSaved: false },
+        { download: true, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ))
+      if (noServer) {
+        await keepModel(result.glb, result.filename, null)
+        overlay.setStatus(weakFromHeadset ? '⚠ Saved on this phone, but scan quality is low: review it before use' : '✓ 3D model saved on this phone', 'sticky')
+        setAutosaveStatus('3D model saved on this phone')
+        await shareKeptModel(result.filename).catch((error: unknown) => console.warn('[export] could not share the model', error))
+        // The button reads "Saved on device".
+        return { outcome: 'local-only' }
+      }
       if (result.upload === 'uploaded' && result.uploadedFilename) {
         try {
           await updateSessionScanFilename(result.uploadedFilename)
@@ -1569,7 +1621,8 @@ async function main() {
         : 'Export failed — server rejected it and no local copy was saved'
       overlay.setStatus(msg, 'sticky')
       setAutosaveStatus(msg)
-      return { outcome: 'local-only' }
+      // 'local-only' labels the button "Saved on device", which is true only of a copy the device wrote.
+      return { outcome: result.savedLocally ? 'local-only' : 'failed' }
     } catch (error) {
       overlay.setStatus('✕ Export failed\n• Try again', 'sticky')
       setAutosaveStatus('Export failed — try again')
@@ -1624,8 +1677,9 @@ async function main() {
       // While auto-capture runs, photos are kept on the phone and the walk goes up once, when it is stopped: an upload
       // after every photo made a new copy of the scan, and a new camera-frame set, each time. A save already running
       // when Stop is tapped holds back too, so the walk is not uploaded twice.
-      if (autoCapture.enabled || endingScan) {
-        setAutosaveStatus('On phone. Saves when you stop')
+      // Nor with no Scan server: there is nowhere to send it, and Stop keeps the model.
+      if (autoCapture.enabled || endingScan || appHasNoServer()) {
+        setAutosaveStatus(appHasNoServer() && !canKeepModels() ? 'Photos kept on this phone' : 'On phone. Saves when you stop')
         return
       }
       if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0) {
@@ -2179,11 +2233,15 @@ async function main() {
     autoCapture.paused = true
     const tally = scanTally()
     const waiting = tally.unread && !readOnlyScanner ? tally.unread : 0
+    // With no Scan server no camera frames go anywhere: what matters is where the model ends up.
+    const noServer = appHasNoServer()
+    const keptLine = !noServer ? framesLine(tally)
+      : canKeepModels() ? 'The 3D model is saved on this phone.' : 'With no Scan server, the 3D points are lost when you stop.'
     const stop = arStopped || await askSheet({
       title: 'Stop scanning?',
       lines: readOnlyScanner
         ? ['This tab only shows the scan.']
-        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), framesLine(tally)],
+        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), keptLine],
       confirm: readOnlyScanner ? 'Stop' : waiting ? 'Save now' : 'Save and stop',
       ...(waiting ? { alternative: 'Wait for them, then save' } : {}),
       cancel: 'Keep scanning',
@@ -2204,7 +2262,7 @@ async function main() {
     if (!readOnlyScanner) await captureRoomForScan()
     const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
     const endAnyway = outcome !== 'failed' || await askSheet({
-      title: 'The server did not take it',
+      title: noServer ? 'The model was not saved' : 'The server did not take it',
       lines: ['Photos and objects stay on this phone, but the 3D points are lost if you end now.'],
       confirm: 'End anyway',
       cancel: 'Keep the scan open',
@@ -2221,9 +2279,11 @@ async function main() {
       return
     }
     // Said again on the start screen once the page reloads.
-    if (outcome === 'uploaded' || outcome === 'queued') rememberSavedScan({ ...scanTally(), where: outcome })
-    setStopText(outcome === 'uploaded' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
-    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? '✓ Saved. It sends when the server is reachable' : 'Ending…', 'sticky')
+    if (outcome === 'uploaded' || outcome === 'queued' || outcome === 'kept') {
+      rememberSavedScan({ ...scanTally(), where: outcome, ...(outcome === 'kept' ? { model: keptModelName } : {}) })
+    }
+    setStopText(outcome === 'uploaded' || outcome === 'kept' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
+    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? '✓ Saved. It sends when the server is reachable' : outcome === 'kept' ? '✓ 3D model saved on this phone' : 'Ending…', 'sticky')
     const savedAt = Date.now()
     try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
     try {
@@ -3868,7 +3928,7 @@ function wireOnboarding(skip: boolean): void {
   }
 }
 
-/** Show the onboarding overlay from its first step. Resolves when it is finished or skipped. */
+/** Show the onboarding overlay from its first step. Resolves when it is finished. */
 function runOnboarding(): Promise<void> {
   return new Promise<void>((resolve) => {
     const ob = document.getElementById('onboarding-overlay')
@@ -3880,14 +3940,13 @@ function runOnboarding(): Promise<void> {
 
     const steps = ob.querySelectorAll<HTMLElement>('.onboard-step')
     const dots = ob.querySelectorAll<HTMLElement>('.onboard-dot')
+    // Its one button says Continue on every step (index.html): the permission prompts follow it, and it has no Skip.
     const nextBtn = document.getElementById('onboard-next-btn') as HTMLButtonElement
-    const skipBtn = document.getElementById('onboard-skip') as HTMLButtonElement
     let current = 0
 
     function goToStep(n: number) {
       steps.forEach((s, i) => s.classList.toggle('active', i === n))
       dots.forEach((d, i) => d.classList.toggle('active', i === n))
-      nextBtn.textContent = n === steps.length - 1 ? 'Get Started' : 'Next'
       current = n
     }
 
@@ -3899,11 +3958,9 @@ function runOnboarding(): Promise<void> {
     function cleanupAndFinish() {
       localStorage.setItem(ONBOARDING_KEY, '1')
       ob!.classList.remove('visible')
-      // Clean up listeners by cloning the buttons to discard dynamic event listeners
+      // Clean up listeners by cloning the button to discard dynamic event listeners
       const newNextBtn = nextBtn.cloneNode(true)
-      const newSkipBtn = skipBtn.cloneNode(true)
       nextBtn.parentNode?.replaceChild(newNextBtn, nextBtn)
-      skipBtn.parentNode?.replaceChild(newSkipBtn, skipBtn)
       resolve()
     }
 
@@ -3914,7 +3971,6 @@ function runOnboarding(): Promise<void> {
         cleanupAndFinish()
       }
     })
-    skipBtn.addEventListener('click', cleanupAndFinish)
   })
 }
 
@@ -4093,6 +4149,9 @@ function renderCaptureChoice(): void {
   if (!paths) return
 
   const rec = resolveCapture(captureSubject, captureDevice)
+  // With no Scan server the methods that send pictures to one are hidden (src/ui/no-server.ts), so the walk stays on
+  // screen even when it cannot start, saying why, and no note names a hidden card.
+  const noServer = appHasNoServer()
 
   for (const chip of document.querySelectorAll<HTMLButtonElement>('.capture-subject')) {
     chip.setAttribute('aria-pressed', String(chip.dataset.subject === captureSubject))
@@ -4118,6 +4177,7 @@ function renderCaptureChoice(): void {
     const el = document.getElementById(id)
     if (!el) continue
     const plan = byControl.get(id)
+    if (!plan && noServer && id === 'start-ar-btn') continue
     if (!plan) {
       // Not merely un-recommended: this one cannot run here at all, so it is
       // not merely un-recommended, so it is not shown at all. An alternative
@@ -4129,11 +4189,14 @@ function renderCaptureChoice(): void {
     const isBest = id === rec.best.control
     const title = el.querySelector<HTMLElement>('.start-path-title')
     const sub = el.querySelector<HTMLElement>('.start-path-sub')
+    // With no Scan server nothing names or places things: a walk makes the model, and the phone keeps it.
+    const walk = plan.method === 'live-native' || plan.method === 'live-browser'
+    const result = noServer && walk ? (canKeepModels() ? 'A 3D model you can keep and share.' : 'A 3D map on this phone.') : plan.result
     // textContent, not innerHTML: #upload-video-btn is the title span itself,
     // and replacing the element would take its id with it.
     if (title) title.textContent = plan.title
-    if (sub) sub.textContent = `${plan.action} ${plan.result}`
-    el.setAttribute('aria-label', `${plan.title} — ${plan.action} ${plan.result}`)
+    if (sub) sub.textContent = `${plan.action} ${result}`
+    el.setAttribute('aria-label', `${plan.title} — ${plan.action} ${result}`)
     el.dataset.recommended = String(isBest)
     el.hidden = false
   }
@@ -4143,7 +4206,7 @@ function renderCaptureChoice(): void {
   const note = document.getElementById('capture-note')
   if (note) {
     note.textContent = rec.note ?? ''
-    note.hidden = rec.note === null
+    note.hidden = rec.note === null || noServer
   }
 }
 

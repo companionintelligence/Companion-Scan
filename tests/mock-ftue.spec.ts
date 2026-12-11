@@ -154,6 +154,30 @@ test.describe('FTUE two-path start screen', () => {
     expect(await scan.evaluate((el) => el.tagName)).toBe('BUTTON')
   })
 
+  // A phone app with no Scan server hides Person (.needs-server, src/ui/no-server.ts), and the chips that are left
+  // fill the row: a fixed four-column grid left Room, Building and Object short of it, beside an empty column.
+  test('the subject chips fill their row, four with a Scan server and three without one', async ({ page }) => {
+    await page.goto('/?mock=xr8')
+    // The boot sets the class from the server setting before it enables Scan, so change the class only after that.
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+
+    // The chips on screen, the lines they take, and the space left before the first and after the last.
+    const row = () => page.locator('#capture-subjects').evaluate((group) => {
+      const box = group.getBoundingClientRect()
+      const chips = Array.from(group.children, (chip) => chip.getBoundingClientRect()).filter((r) => r.width > 0)
+      return {
+        chips: chips.length,
+        lines: new Set(chips.map((r) => Math.round(r.top))).size,
+        before: Math.round(chips[0]!.left - box.left),
+        after: Math.round(box.right - chips[chips.length - 1]!.right),
+      }
+    })
+
+    expect(await row()).toEqual({ chips: 4, lines: 1, before: 0, after: 0 })
+    await page.evaluate(() => document.documentElement.classList.add('scan-no-server'))
+    expect(await row()).toEqual({ chips: 3, lines: 1, before: 0, after: 0 })
+  })
+
   test('Scan button ships not-pressable and is enabled once its handler is live', async ({ page, request }) => {
     // Half one — what index.html *ships*, asserted against the served markup
     // rather than a live page. main() now enables the button ~300ms after
@@ -246,14 +270,12 @@ test.describe('FTUE two-path start screen', () => {
     await page.goto('/?mock=xr8&onboarding=1')
     await expect(overlay).toBeVisible({ timeout: 15_000 })
 
-    // Step through every step — the button reads "Get Started" on the last one,
-    // so drive by label rather than a hardcoded count. The count already went
-    // 3 → 5 once (fd6d459) and silently broke this test.
+    // Step through every step until the overlay closes, rather than a hardcoded
+    // count: it already went 3 → 5 once (fd6d459) and silently broke this test.
     const nextBtn = page.locator('#onboard-next-btn')
     for (let i = 0; i < 10 && await overlay.isVisible(); i++) {
-      const isLast = (await nextBtn.textContent())?.trim() === 'Get Started'
+      await expect(nextBtn).toHaveText('Continue')
       await nextBtn.click()
-      if (isLast) break
     }
     await expect(overlay).toBeHidden({ timeout: 5_000 })
 

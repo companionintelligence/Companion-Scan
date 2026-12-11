@@ -70,6 +70,22 @@ export function isNativeShell(): boolean {
   return isCapacitorShell() || isDesktopShell()
 }
 
+/** The page is a phone app's own bundle: iOS serves it from capacitor://localhost, Android from https://localhost. */
+function isShellBundlePage(): boolean {
+  const page = (globalThis as unknown as { location?: { protocol: string; hostname: string; port: string } }).location
+  if (!page) return false
+  return page.protocol === 'capacitor:' || (page.protocol === 'https:' && page.hostname === 'localhost' && page.port === '')
+}
+
+/**
+ * True in a phone app with no Scan server: none saved on the device and none built in. A server path there would be
+ * answered by the app's own bundle, and Capacitor answers every unknown path with index.html and a 200, so nothing that
+ * needs a server may run or be offered. A page that is not the app's own bundle (a live-reload dev server) has one.
+ */
+export function appHasNoServer(): boolean {
+  return isCapacitorShell() && isShellBundlePage() && !apiBase()
+}
+
 /** Why a typed server address was refused. */
 export type ServerAddressProblem = 'empty' | 'not-a-url' | 'not-https' | 'has-path' | 'has-credentials' | 'own-origin'
 

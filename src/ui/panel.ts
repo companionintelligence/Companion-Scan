@@ -18,6 +18,7 @@ import { categoryColor, categoryTextColor } from './category-color.ts'
 import { buildDetectionEditForm, type DetectionFactsText } from './detection-edit-form.ts'
 import { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } from './detection-facts.ts'
 import { dragSheetToClose } from './sheet-drag.ts'
+import { canKeepModels, MODEL_LOCATION_NOTE } from './kept-models.ts'
 
 export type PanelTab = 'objects' | 'save' | 'settings'
 
@@ -188,6 +189,15 @@ export class SidePanel {
     exportHint.textContent = '• Export unlocks after you scan an object'
     exportHint.className = 'ui-panel-hint'
     this.footer.appendChild(exportHint)
+    // A phone app with no Scan server finds no objects, and keeps the model when the walk stops (src/ui/kept-models.ts).
+    if (canKeepModels()) {
+      exportHint.className = 'ui-panel-hint needs-server'
+      const keptHint = document.createElement('p')
+      keptHint.dataset['tab'] = 'save'
+      keptHint.textContent = `• Your 3D model is saved on this phone when you stop. ${MODEL_LOCATION_NOTE}`
+      keptHint.className = 'ui-panel-hint no-server-only'
+      this.footer.appendChild(keptHint)
+    }
     // The resting label carries the box icon. The temporary outcome labels stay text only,
     // and the timers put the icon label back.
     const exportGlbLabel = iconLabel('box', 'Export GLB', { size: '15px' })
@@ -218,7 +228,8 @@ export class SidePanel {
 
     if (this.onSummary) {
       const summaryBtn = document.createElement('button')
-      summaryBtn.className = 'panel-btn-ghost'
+      // The summary goes to the Scan server, and a phone app's web view saves no file: needs one (.needs-server).
+      summaryBtn.className = 'panel-btn-ghost needs-server'
       summaryBtn.id = 'panel-export-summary-btn'
       summaryBtn.dataset['tab'] = 'save'
       summaryBtn.innerHTML = iconLabel('text-lines', 'Export Summary', { size: '15px' })
@@ -229,7 +240,7 @@ export class SidePanel {
     if (this.onProcess) {
       const processWrap = document.createElement('div')
       processWrap.dataset['tab'] = 'save'
-      processWrap.className = 'ui-panel-group'
+      processWrap.className = 'ui-panel-group needs-server'
       const label = document.createElement('div')
       label.className = 'ui-panel-group-label'
       label.textContent = 'Server Processing'
@@ -313,8 +324,10 @@ export class SidePanel {
       aiLabel.textContent = 'AI Engine'
       aiWrap.appendChild(aiLabel)
 
+      // A phone app with no saved server has no engine to choose (no app build carries the on-device one): the row and
+      // its note give way to the line below.
       const aiRow = document.createElement('div')
-      aiRow.className = 'ui-panel-ai-row'
+      aiRow.className = 'ui-panel-ai-row needs-server'
 
       const mkToggle = (iconName: IconName, label: string, mode: InferMode): HTMLButtonElement => {
         const btn = document.createElement('button')
@@ -348,9 +361,14 @@ export class SidePanel {
 
       const aiNote = document.createElement('div')
       aiNote.id = 'ai-engine-note'
-      aiNote.className = 'ui-panel-ai-note'
+      aiNote.className = 'ui-panel-ai-note needs-server'
       aiNote.textContent = this._aiNoteText(this._currentInferMode)
       aiWrap.appendChild(aiNote)
+
+      const noServerNote = document.createElement('div')
+      noServerNote.className = 'ui-panel-ai-note no-server-only'
+      noServerNote.textContent = 'Naming objects needs a Scan server.'
+      aiWrap.appendChild(noServerNote)
 
       // ── On-device model provisioning (wave 05 ticket 0002) ────────────────
       // Gated on the same capability as the toggle above (this.onProvisionModel
