@@ -35,7 +35,7 @@
 import * as THREE from 'three'
 import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame } from './provider'
 import { collectBurst } from './hit-burst.ts'
-import { isCapacitorShell } from '../shared/api-base.ts'
+import { isNativeShell } from '../shared/api-base.ts'
 import type { TrackingStatus } from './tracking-quality'
 import {
   FrameEpochTracker,
@@ -127,7 +127,7 @@ function cameraPendingVerdict(): PreflightVerdict {
  * permission copy and the upload route. NO_CAMERA and UNSPECIFIED make no claim about
  * permissions. An absent or unrecognised reason is treated as UNSPECIFIED.
  */
-function cameraFailureVerdict(reason: string | undefined, appShell = isCapacitorShell()): PreflightVerdict {
+function cameraFailureVerdict(reason: string | undefined, appShell = isNativeShell()): PreflightVerdict {
   if (reason === 'DENY_CAMERA') {
     // A refused camera is a NotAllowedError in the browser's own getUserMedia
     // vocabulary, which is the evidence startFailureVerdict() classifies on, so the

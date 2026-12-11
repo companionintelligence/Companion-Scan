@@ -258,14 +258,15 @@ export function probeVerdict(env: ProbeEnv): PreflightVerdict {
 }
 
 /**
- * The refused camera's next step inside the iOS or Android app, which has no site, browser or reload: the camera is the
- * app's, turned on in the phone's Settings. The start screen keeps its verdict until the app is opened again.
+ * The refused camera's next step inside an app (iOS, Android or desktop), which has no site, browser or reload: the
+ * camera is the app's, turned on in Settings, in the words the sweep uses for it (cameraRefusal in
+ * ../capture/sweep-cadence.ts). The start screen keeps its verdict until the app is opened again.
  */
-const CAMERA_BLOCKED_IN_APP = 'Camera access is blocked, so the scanner cannot see the room. Turn on the camera for Scan in your phone\'s Settings, then close Scan and open it again, or hand over a video or photos you already have of this Place instead.'
+const CAMERA_BLOCKED_IN_APP = 'Camera access is blocked, so the scanner cannot see the room. Turn on Camera in this app\'s permissions in Settings, then close the app and open it again, or hand over a video or photos you already have of this Place instead.'
 
 /**
- * Classify a `provider.start()` rejection into something a person can act on. `appShell`: the page runs in the iOS or
- * Android app (isCapacitorShell()), whose refused camera has another next step than a browser's.
+ * Classify a `provider.start()` rejection into something a person can act on. `appShell`: the page runs in an app
+ * (isNativeShell()), whose refused camera has another next step than a browser's.
  *
  * Every outcome here is `'unavailable'` — start already failed — so the value
  * is entirely in which sentence gets shown. A permission claim has to be backed

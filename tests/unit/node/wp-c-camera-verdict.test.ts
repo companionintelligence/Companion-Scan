@@ -108,7 +108,7 @@ test('a camera refused inside the Android app, where 8th Wall is the fallback, s
     delete (globalThis as { Capacitor?: unknown }).Capacitor
   }
   assert.equal(verdicts[0].headline, CAMERA_BLOCKED)
-  assert.match(verdicts[0].detail, /phone's Settings/)
+  assert.match(verdicts[0].detail, /this app's permissions in Settings/)
   assert.doesNotMatch(verdicts[0].detail, /site|browser/)
 })
 

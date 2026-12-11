@@ -107,7 +107,7 @@ import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
 import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { initShellSignIn } from './shared/shell-sign-in'
-import { apiUrl, editorPath, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiUrl, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { exportToGLB, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
@@ -330,6 +330,11 @@ let preflightBannerShown = false
 let lastVerdictKey: string | null = null
 /** Last text written to #quality-motion-hint — see updateQualityOverlay(). */
 let lastMotionHint: string | null = null
+
+/** The capture status for a refused camera: an app's camera is turned on in its Settings, a page's in the browser. */
+function cameraDeniedStatus(): string {
+  return isNativeShell() ? '✕ Camera access denied\n• Turn it on in Settings' : '✕ Camera access denied\n• Allow it in browser settings'
+}
 
 async function main() {
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
@@ -1429,7 +1434,7 @@ async function main() {
         const name = e instanceof Error ? e.name : ''
 
         if (name === 'NotAllowedError' || message.includes('NotAllowedError')) {
-          overlay.setStatus('✕ Camera access denied\n• Allow it in browser settings', 'sticky')
+          overlay.setStatus(cameraDeniedStatus(), 'sticky')
         } else if (message.includes('Camera frame is uniform')) {
           // Keep the recovery instruction from the frame-validity guard visible;
           // this is a camera lifecycle problem, not an inference failure.
@@ -1456,7 +1461,7 @@ async function main() {
             }
           } catch { /* permissions API may not support camera query */ }
           overlay.setStatus(denied
-            ? '✕ Camera access denied\n• Allow it in browser settings'
+            ? cameraDeniedStatus()
             : 'Camera frame timed out — tap once more', 'sticky')
         } else if (name === 'TypeError' || message.includes('NetworkError') || message.includes('Failed to fetch') || message.includes('network')) {
           overlay.setStatus('✕ Needs network\n• Switch to WebGPU in settings', 'sticky')
@@ -2375,7 +2380,7 @@ async function main() {
     // API is present with no service behind it, which no amount of retrying or
     // permission-checking will fix — gets its own sentence instead of the
     // generic one it used to share.
-    const verdict = startFailureVerdict(e, { appShell: isCapacitorShell() })
+    const verdict = startFailureVerdict(e, { appShell: isNativeShell() })
     // The start screen is still standing on this path, and it is what the
     // reader is looking at: #permission-error-banner lives inside #ar-overlay
     // (z-index 10), which paints *under* #start-screen (z-index 20). So say it

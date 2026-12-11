@@ -137,14 +137,14 @@ test('a permission claim is only made when a permission error backs it', () => {
   assert.match(v.detail, /Allow camera access/)
 })
 
-test('inside the iOS or Android app, the refused camera\'s next step names the phone\'s Settings, not a site or a browser', () => {
+test('inside an app, the refused camera\'s next step is the app\'s permissions in Settings, not a site or a browser', () => {
   const err = new Error('Camera permission was not granted, so AR cannot start.')
   const web = startFailureVerdict(err)
   const app = startFailureVerdict(err, { appShell: true })
   assert.equal(app.headline, web.headline, 'the same verdict, only its next step differs')
   assert.equal(app.routeToUpload, true)
-  assert.match(app.detail, /Turn on the camera for Scan in your phone's Settings/)
-  assert.match(app.detail, /close Scan and open it again/)
+  assert.match(app.detail, /Turn on Camera in this app's permissions in Settings/)
+  assert.match(app.detail, /close the app and open it again/)
   assert.doesNotMatch(app.detail, /site|browser|reload/i)
   assert.match(web.detail, /for this site in your browser/, 'a browser keeps its own words')
 })
