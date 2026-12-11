@@ -13,7 +13,7 @@
  *
  * Usage:
  *   const geo = new GeoTracker()
- *   await geo.start()
+ *   await geo.start()            // the first fix, or null on a refusal; waits while the platform is silent (see start())
  *   const fix = geo.snapshot()   // { lat, lng, accuracy, bearing, address, ... }
  */
 import { GEO_FIX_SESSION_KEY } from '../shared/storage-keys.ts'
