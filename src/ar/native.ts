@@ -97,6 +97,7 @@ import {
 } from './native-codec.ts'
 import {
   scanARPlugin,
+  type NativeARCapabilities,
   type NativeFailedEvent,
   type NativeFrame,
   type NativeHitSample,
@@ -193,6 +194,29 @@ function unrefTimer(handle: ReturnType<typeof setTimeout>): void {
 
 function devicePixelRatioOrOne(): number {
   return typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+}
+
+/** What the Android plugin's start() rejects with when the camera is refused (ScanARPlugin.java). */
+const CAMERA_REFUSED = 'Camera permission was not granted, so AR cannot start.'
+
+/**
+ * The capabilities once the camera has been answered, for a start that wants depth. Before the camera is granted, the
+ * Android plugin cannot probe ARCore's depth (its probe session needs the camera) and reports none. Asked here, the
+ * camera prompt comes at the moment start() would have shown it, so it is still the one prompt. A refusal ends the start
+ * as start() would, with its words, so the person is not asked twice. A camera already answered, or a plugin without
+ * Capacitor's permission methods, leaves the capabilities as they were.
+ */
+async function capabilitiesOnceCameraAnswered(
+  plugin: ScanARPlugin,
+  capabilities: NativeARCapabilities,
+): Promise<NativeARCapabilities> {
+  if (!plugin.checkPermissions || !plugin.requestPermissions) return capabilities
+  const state = await plugin.checkPermissions().catch(() => null)
+  if (state?.camera !== 'prompt' && state?.camera !== 'prompt-with-rationale') return capabilities
+  const answered = await plugin.requestPermissions({ permissions: ['camera'] }).catch(() => null)
+  if (answered?.camera === 'denied') throw new Error(CAMERA_REFUSED)
+  if (answered?.camera !== 'granted') return capabilities
+  return (await plugin.capabilities().catch(() => null)) ?? capabilities
 }
 
 /** Places the overlay canvas over the native camera rect, in CSS pixels, with a transparent background. */
@@ -622,7 +646,13 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     ])
     // Only a platform that keeps world maps is asked for one. Android would ignore the name, and a null result would
     // then read as "none was asked for", so 'unsupported' says what happened instead.
-    const capabilities = await plugin.capabilities().catch(() => null)
+    let capabilities = await plugin.capabilities().catch(() => null)
+    // ARCore's depth probe opens a session, which it cannot do until the camera is granted. So before the first grant
+    // `depth` reads false on a phone that has depth. Where depth is wanted, the camera is asked for first and the probe
+    // run again.
+    if (this.depth && capabilities?.engine === 'arcore' && capabilities.depth !== true) {
+      capabilities = await capabilitiesOnceCameraAnswered(plugin, capabilities)
+    }
     this.worldMapSupported = capabilities?.worldMap === true
     this.keyframeJpeg = capabilities?.keyframeJpeg === true
     this.roomPlanSupported = capabilities?.roomPlan === true
