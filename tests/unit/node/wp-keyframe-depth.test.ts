@@ -11,6 +11,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { NativeARProvider } from '../../../src/ar/native.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from '../../../src/ar/fiducial/tag-pose.ts'
@@ -260,6 +261,27 @@ for (const refusal of ['denied', 'prompt-with-rationale'] as const) {
   })
 }
 
+test("those words are the Android plugin's own, so both refusals read the same", () => {
+  const java = readFileSync(
+    new URL('../../../mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java', import.meta.url),
+    'utf8',
+  )
+  assert.ok(java.includes('call.reject("Camera permission was not granted, so AR cannot start.")'))
+})
+
+test('a camera Capacitor has down as denied is asked for too: a prompt dismissed with Back leaves that record', async () => {
+  const dismissed = androidBeforeGrant('granted', { initially: 'denied' })
+  await new NativeARProvider(providerOptions(dismissed.plugin, { depth: true })).start(fakeCanvas())
+  assert.deepEqual(dismissed.calls, ['check', 'request camera'])
+  assert.deepEqual(dismissed.plugin.startOptions, [{ depth: true, hitGrid: 20 }])
+
+  // Refused for good: Android answers at once, without a dialog. The start ends as start() would have ended it.
+  const forGood = androidBeforeGrant('denied', { initially: 'denied' })
+  const provider = new NativeARProvider(providerOptions(forGood.plugin, { depth: true }))
+  await assert.rejects(provider.start(fakeCanvas()), /Camera permission was not granted, so AR cannot start\./)
+  assert.equal(forGood.plugin.started, 0)
+})
+
 test('a request that fails leaves the start as it was: start() asks for the camera, without depth', async () => {
   const { plugin, calls } = androidBeforeGrant('fails')
   const provider = new NativeARProvider(providerOptions(plugin, { depth: true }))
@@ -268,7 +290,7 @@ test('a request that fails leaves the start as it was: start() asks for the came
   assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }])
 })
 
-test('nobody is asked for the camera early: not with depth off, a camera already answered, ARCore not installed, nor on iOS', async () => {
+test('nobody is asked for the camera early: not with depth off, a camera already granted, ARCore not installed, nor on iOS', async () => {
   const off = androidBeforeGrant('granted')
   await new NativeARProvider(providerOptions(off.plugin, { depth: false })).start(fakeCanvas())
   assert.deepEqual(off.calls, [])
@@ -283,12 +305,11 @@ test('nobody is asked for the camera early: not with depth off, a camera already
   await new NativeARProvider(providerOptions(notInstalled.plugin, { depth: true })).start(fakeCanvas())
   assert.deepEqual(notInstalled.calls, [], 'start() installs ARCore before it asks for the camera')
 
-  const refusedForGood = androidBeforeGrant('granted', { initially: 'denied' })
-  await new NativeARProvider(providerOptions(refusedForGood.plugin, { depth: true })).start(fakeCanvas())
-  assert.deepEqual(refusedForGood.calls, ['check'], 'a camera refused for good is left to start(), which says so')
-
-  const ios = await native({ depth: true, deviceDepth: false })
-  assert.equal('checkPermissions' in ios.plugin, false)
+  // A plugin with Capacitor's permission methods that answers as ARKit: ARKit asks for the camera itself.
+  const ios = androidBeforeGrant('granted')
+  ios.plugin.capabilities = async () => ({ platform: 'ios', engine: 'arkit', supported: true, depth: false })
+  await new NativeARProvider(providerOptions(ios.plugin, { depth: true })).start(fakeCanvas())
+  assert.deepEqual(ios.calls, [], 'ARKit asks for the camera itself')
   assert.deepEqual(ios.plugin.startOptions, [{ depth: false, hitGrid: 20 }])
 })
 

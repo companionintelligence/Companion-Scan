@@ -202,11 +202,13 @@ const CAMERA_REFUSED = 'Camera permission was not granted, so AR cannot start.'
 /**
  * The capabilities once the camera has been answered, for a start that wants depth. Before the camera is granted, the
  * Android plugin cannot probe ARCore's depth (its probe session needs the camera) and reports none. Asked here, the
- * camera prompt comes at the moment start() would have shown it, so it is still the one prompt. Any answer but a grant
- * ends the start as the plugin's cameraPermissionCallback would, with its words, so the person is not asked twice:
- * Capacitor reports a first refusal as 'prompt-with-rationale', not 'denied'. A camera already granted or refused for
- * good, a plugin without Capacitor's permission methods, or a request that itself fails, leaves the capabilities as
- * they were. start() then asks as it always has.
+ * camera prompt comes at the moment start() would have shown it, so it is still the one prompt. It is asked whatever
+ * Capacitor has recorded short of a grant: 'denied' is also what a prompt dismissed with Back leaves behind. Android
+ * answers a refusal for good at once, without a dialog. Any answer but a grant ends the start as the plugin's
+ * cameraPermissionCallback would, with its words, so start() does not ask again (Capacitor reports a first refusal as
+ * 'prompt-with-rationale', not 'denied'). The web runtime the page falls back to still asks for the camera for its own
+ * getUserMedia, as it did after the plugin's refusal. A camera already granted, a plugin without Capacitor's permission
+ * methods or a request that itself fails leaves the capabilities as they were. start() then asks as it always has.
  */
 async function capabilitiesOnceCameraAnswered(
   plugin: ScanARPlugin,
@@ -214,7 +216,7 @@ async function capabilitiesOnceCameraAnswered(
 ): Promise<NativeARCapabilities> {
   if (!plugin.checkPermissions || !plugin.requestPermissions) return capabilities
   const state = await plugin.checkPermissions().catch(() => null)
-  if (state?.camera !== 'prompt' && state?.camera !== 'prompt-with-rationale') return capabilities
+  if (!state?.camera || state.camera === 'granted') return capabilities
   const answered = await plugin.requestPermissions({ permissions: ['camera'] }).catch(() => null)
   if (!answered?.camera) return capabilities
   if (answered.camera !== 'granted') throw new Error(CAMERA_REFUSED)
