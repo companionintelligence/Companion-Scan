@@ -33,8 +33,11 @@ export type Basis = typeof BASES[number]
 export const CONFIDENCES = ['high', 'medium', 'low'] as const
 export type Confidence = typeof CONFIDENCES[number]
 
-/** Units of the figures a tool may give, besides a currency code for a value. */
-export const UNITS = ['m', 'm2', 'ft2', 'kg', 'l', 'objects', 'seats', 'fraction'] as const
+/**
+ * Units of the figures a tool may give, besides a currency code for a value. `session` is the capture's own unit of
+ * length (square units for an area), given when nothing says it is a metre.
+ */
+export const UNITS = ['m', 'm2', 'ft2', 'session', 'kg', 'l', 'objects', 'seats', 'fraction'] as const
 export type Unit = typeof UNITS[number]
 
 /**
@@ -106,7 +109,7 @@ export interface Figure<V = number> {
 
 export type SizeValue = { length?: number; width?: number; height?: number }
 
-/** A position: metres in `frame`, the Place frame, or the frame of one scan that is not placed in the Place. */
+/** A position in `frame`, the Place frame or the frame of one scan that is not placed in the Place, in the unit it says. */
 export type PositionFigure = Figure<Vec3> & { frame: 'place' | 'scan' }
 
 export const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits
@@ -190,7 +193,7 @@ const methodSchema = z.enum(Object.keys(METHODS) as [Method, ...Method[]]).descr
 const evidenceSchema = z.array(z.string()).describe('Ids it rests on: thing observation ids (list_objects) for a figure about objects, scan ids (describe_place) for one measured from a whole scan.')
 
 const figureFields = {
-  unit: z.string().describe('m, m2, ft2, kg, l, objects, seats or fraction; an ISO 4217 currency code for a value.'),
+  unit: z.string().describe('m, m2, ft2, session, kg, l, objects, seats or fraction; an ISO 4217 currency code for a value. session is the capture\'s own unit of length (square units for an area), not known to be a metre.'),
   basis: basisSchema,
   method: methodSchema,
   confidence: confidenceSchema,

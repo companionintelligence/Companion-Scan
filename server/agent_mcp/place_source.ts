@@ -10,9 +10,12 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
-import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, WorldProject } from '../../src/world/types.ts'
+import type { ScaleKind } from '../../src/world/scale-mode.ts'
+import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
-import { summarizePlan } from '../floor_plan.ts'
+import { calibrationScaleFromMeta } from '../calibration_fields.ts'
+import { floorPlanScaleKind, isUncalibratedScan, scaleKindOfScan, scenePlanSource, summarizePlan } from '../floor_plan.ts'
+import { readKeyframes } from '../splat/splat_train_dataset.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
@@ -119,6 +122,20 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
   const scansCache = new Map<string, Promise<ScanInput[]>>()
 
+  /**
+   * What one unit of a scan's session is worth: as the floor plan job resolves it (its calibration's, or for a scan with
+   * none the one its keyframes were posed in), and a metre where the runtime's own planes stand, which that job also
+   * draws in metres. Undefined when nothing says.
+   */
+  async function scaleKindFor(scan: ScanManifest, sidecar: Record<string, unknown> | null, session: string | null): Promise<ScaleKind | undefined> {
+    const fields = sidecar ?? {}
+    const kind = floorPlanScaleKind(
+      { scaleKind: scaleKindOfScan(scan) ?? scaleKindOfScan(calibrationScaleFromMeta(fields)), uncalibrated: sidecar !== null && isUncalibratedScan(sidecar) },
+      session ? await readKeyframes(session) : [],
+    )
+    return kind ?? (scenePlanSource(fields) ? 'metric' : undefined)
+  }
+
   async function readablePlaces(): Promise<WorldProject[]> {
     const worlds: WorldProject[] = []
     try {
@@ -170,12 +187,15 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         }
       } catch { /* no floor plan */ }
       const session = deleting === 'frames' ? null : await deps.sessionDir(scan.sessionId)
+      const sidecar = meta && typeof meta === 'object' && !Array.isArray(meta) ? fields : null
+      const scaleKind = await scaleKindFor(scan, sidecar, session)
       inputs.push({
         scan,
         meta: fields,
         floorPlan,
         cameraPath: await cameraPathOf(session),
         frameCount: session ? (await keyframeFiles(session)).length : 0,
+        ...(scaleKind ? { scaleKind } : {}),
       })
     }
     return inputs

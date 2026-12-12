@@ -24,7 +24,7 @@ import {
   type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method, placementBasis,
   type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
-import { countFigure, kindOf, labelWords, nounKind, objectsCalled, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
+import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
 
 export interface AreaRef {
   area: string
@@ -271,6 +271,8 @@ export function changesSince(
     .sort((a, b) => timeOf(a.scan.capturedAt) - timeOf(b.scan.capturedAt))
   const before = placed.filter((input) => timeOf(input.scan.capturedAt) < since)
   const after = placed.filter((input) => timeOf(input.scan.capturedAt) >= since)
+  // The Place frame's units, as the positions are given in.
+  const units = frameUnits(scans.filter((input) => scanTakesPartInThingMatching(input.scan)))
   const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: input.scan.name || input.scan.filename, capturedAt: input.scan.capturedAt ?? null })
   // Every placed scan on each side is listed, and only the matched ones are compared.
   const result: ChangesSince = { since: new Date(since).toISOString(), scansSince: after.map(scanRef), scansBefore: before.length, changes: [], notes }
@@ -312,7 +314,7 @@ export function changesSince(
       const moved = distance3(was.worldPos, now.worldPos)
       if (moved < THING_MOVED_MIN_M) continue
       const a = placementOf(was), b = placementOf(now)
-      const movedBy = figure(round(moved), 'm', weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
+      const movedBy = lengthFigure(units, round(moved), weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
       const scan = index.scans.get(now.scanId)
       result.changes.push({ ...base, change: 'moved', at: scan ? scanRef(scan) : index.lastSeen(thing), position: o.position, movedBy, confidence: movedBy.confidence, evidence: movedBy.evidence })
     } else if (earlier.length > 0) {
@@ -340,7 +342,7 @@ export function changesSince(
     notes.push(`An object is called gone when a later scan's walk passed within ${THING_COVERAGE_RADIUS_M} m of where it stood without the vision model seeing it, and new when an earlier walk passed that close without seeing it. The vision model misses things, so both are guesses to check, not facts.`)
   }
   if (result.changes.some((c) => c.change === 'moved')) {
-    notes.push(`An object moved when two sightings of it are at least ${THING_MOVED_MIN_M} m apart; a position from a depth reading or a hit test is a point on its surface, so a short move can be the sightings, not the object.`)
+    notes.push(`An object moved when two sightings of it are at least ${THING_MOVED_MIN_M} ${units === 'session' ? 'session units' : 'm'} apart; a position from a depth reading or a hit test is a point on its surface, so a short move can be the sightings, not the object.`)
   }
   if (firstSeenUnwalked > 0) {
     notes.push(`${firstSeenUnwalked} object${firstSeenUnwalked === 1 ? ' was' : 's were'} seen for the first time in parts of the Place no earlier scan walked near, so ${firstSeenUnwalked === 1 ? 'it is' : 'they are'} not called new.`)

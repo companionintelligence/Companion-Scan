@@ -127,6 +127,25 @@ test("a scan's sidecar, floor plan and walked path are read; a missing sidecar i
   assertEquals([officeInput!.meta, officeInput!.floorPlan, officeInput!.cameraPath, officeInput!.frameCount], [{}, null, [], 2])
 })
 
+test("a scan's unit is as its floor plan resolves it: its calibration's, its keyframes', or a metre where the runtime's planes stand", async () => {
+  const ids = ['unit-phone', 'unit-quest', 'unit-tape', 'unit-none']
+  await fs.writeFile(path.join(worldsDir, 'units.json'), JSON.stringify(worldFile('units', 'Units', ids, '2026-11-26T02:00:00.000Z')))
+  const floor = { semanticLabel: 'floor', pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, polygon: [[-1, -1], [1, -1], [1, 1]] }
+  const sidecars: Record<string, unknown> = { 'unit-quest': { sceneGraph: { planes: [floor] } }, 'unit-tape': { calibrationMethod: 'two-point-ground', scaleKind: 'estimated-metric' } }
+  for (const id of ids) {
+    await fs.writeFile(path.join(scansDir, `${id}.json`), JSON.stringify(sidecars[id] ?? { detections: [] }))
+    const session = path.join(sessionsDir, `sess-${id}`)
+    await fs.mkdir(session, { recursive: true })
+    // Only the phone's frames say what their unit is: 8th Wall's own, which is no metre.
+    const frame = { index: 0, pose: { position: { x: 0, y: 1.4, z: 0 } }, ...(id === 'unit-phone' ? { scaleMode: 'responsive-unconfigured' } : {}) }
+    await fs.writeFile(path.join(session, 'keyframes.jsonl'), JSON.stringify(frame))
+  }
+  const src = source(['units'])
+  const scans = await src.scans((await src.places())[0]!)
+  assertEquals(scans.map((input) => [input.scan.scanId, input.scaleKind]),
+    [['unit-phone', 'arbitrary'], ['unit-quest', 'metric'], ['unit-tape', 'estimated-metric'], ['unit-none', undefined]])
+})
+
 test('the expiry of the key that opened a Place, null when nothing says', async () => {
   const [home] = await source(['home']).places()
   assertEquals(source(['home']).keyExpiresAt(home!), null)

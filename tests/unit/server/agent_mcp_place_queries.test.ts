@@ -37,7 +37,7 @@ function placedScan(scanId: string, capturedAt: string, areaId: string | null): 
     geoPose: { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }, accuracyM: null, geoDistanceM: null,
     capturedAt, pointCount: null, detectionCount: null, layerIndex: [], status: 'ready',
     localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-    calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+    calibrationMethod: 'two-point-ground', calibrationStatus: 'verified', scaleKind: 'metric',
   } as unknown as ScanManifest
 }
 

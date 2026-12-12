@@ -47,6 +47,8 @@ function scanManifest(overrides: Partial<ScanManifest> & Pick<ScanManifest, 'sca
     layerIndex: [],
     status: 'ready',
     localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    // A WebXR capture: its unit is a metre.
+    scaleKind: 'metric',
     ...overrides,
   } as ScanManifest
 }
@@ -315,9 +317,10 @@ test("floor area: a plan's units decide its basis, and a plan in the point cloud
   const plan = (units: 'm' | 'm-estimated' | 'session' | 'cloud' | undefined): ScanInput =>
     ({ scan: scanManifest({ scanId: 's1', name: 'Den' }), meta: {}, floorPlan: { areaM2: 20, roomCount: 1, ...(units ? { units } : {}) } })
   assertEquals([estimateFloorArea([plan('m-estimated')]).area?.basis, estimateFloorArea([plan('m-estimated')]).area?.confidence], ['estimated', 'medium'])
-  const session = estimateFloorArea([plan('session')])
-  assertEquals([session.area?.value, session.area?.basis, session.area?.confidence], [20, 'estimated', 'low'])
-  assert(session.notes.some((n) => n.includes('"Den" recorded no scale')), session.notes.join(' | '))
+  const session = estimateFloorArea([{ ...plan('session'), scan: scanManifest({ scanId: 's1', name: 'Den', scaleKind: undefined }) }])
+  assertEquals([session.area?.value, session.area?.unit, session.area?.basis, session.area?.confidence, session.area?.converted], [20, 'session', 'estimated', 'low', undefined])
+  assert(session.notes.some((n) => n.startsWith('"Den" records no unit known to be a metre')), session.notes.join(' | '))
+  assert(estimateFloorArea([plan('session')]).notes.some((n) => n.includes('older than the scan\'s calibration')))
   const cloud = estimateFloorArea([plan('cloud')])
   assertEquals(cloud.area, null)
   assert(cloud.notes.some((n) => n.includes("point cloud's own units")), cloud.notes.join(' | '))
@@ -387,6 +390,36 @@ test("floor area: the runtime's floor planes are compared where they stand in th
   assertEquals(estimateFloorArea([scan('a', 0), scan('b', 0)]).area?.value, 12)
   assertEquals(estimateFloorArea([scan('a', 0), scan('b', 2)]).area?.value, 18)
   assertEquals(estimateFloorArea([scan('a', 0), scan('b', 10)]).area?.value, 24)
+})
+
+test('a scan whose unit is not known to be a metre gives positions and areas in session units, never measured (OPENREALITY-01)', () => {
+  const walk = Array.from({ length: 9 }, (_, i) => ({ x: i * 0.5, z: 0 }))
+  const detections = [detection('sofa', 1, 1, { placement: 'hit-test' }), detection('table', 3, 1, { placement: 'hit-test' })]
+  const room = (scanId: string, extra: Partial<ScanManifest>, more: Partial<ScanInput> = {}): ScanInput =>
+    ({ scan: scanManifest({ scanId, ...extra }), meta: { detections }, cameraPath: walk, ...more })
+  for (const scaleKind of ['arbitrary', undefined] as const) {
+    const scans = [room('walk', { scaleKind })]
+    const { objects, unitNotes } = placeObjects(world(), scans)
+    assertEquals(objects.map((o) => [o.position.unit, o.position.basis]), [['session', 'estimated'], ['session', 'estimated']])
+    const why = scaleKind === 'arbitrary' ? 'recorded that its unit is not a metre' : 'records no unit known to be a metre'
+    assert(unitNotes.some((n) => n.startsWith(`"walk" ${why}`)), unitNotes.join(' | '))
+    const area = estimateFloorArea(scans)
+    assertEquals([area.area?.unit, area.area?.basis, area.area?.converted], ['session', 'estimated', undefined])
+    assert(area.notes.some((n) => n.includes(why)), area.notes.join(' | '))
+  }
+  // The unit the source resolved (from the keyframes) holds over the manifest's silence, and an estimate of metres is one.
+  const estimate = placeObjects(world(), [room('walk', { scaleKind: undefined }, { scaleKind: 'estimated-metric' })])
+  assertEquals(estimate.objects.map((o) => [o.position.unit, o.position.basis]), [['m', 'estimated'], ['m', 'estimated']])
+  assertEquals(estimate.unitNotes, [])
+  // One frame takes the weakest unit of its scans, and square metres are not added to session units.
+  const metric = room('phone-a', { calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' })
+  const responsive = room('phone-b', { calibrationMethod: 'two-point-ground', calibrationStatus: 'verified', scaleKind: 'arbitrary' })
+  const together = placeObjects(world(), [metric, responsive])
+  assertEquals([...new Set(together.objects.map((o) => o.position.unit))], ['session'])
+  assert(together.unitNotes.some((n) => n.startsWith('The Place frame takes the weakest unit')), together.unitNotes.join(' | '))
+  const area = estimateFloorArea([metric, responsive])
+  assertEquals([area.combined, area.area?.unit, area.area?.evidence], ['largest', 'm2', ['phone-a']])
+  assert(area.notes.some((n) => n.includes('not known to be in square metres')), area.notes.join(' | '))
 })
 
 test('floor area: nothing to measure says so', () => {

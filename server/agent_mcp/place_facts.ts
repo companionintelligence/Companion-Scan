@@ -26,10 +26,11 @@ import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
 import { objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
+import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type {
   FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
-import { scenePlanSource } from '../floor_plan.ts'
+import { floorPlanUnitsFor, scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
 import { CORE_LABELS } from '../prompt.ts'
 import { captureCanon, type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
@@ -55,10 +56,50 @@ export interface ScanInput {
   cameraPath?: ReadonlyArray<{ x: number; z: number }>
   /** How many camera frames the scan's session keeps: get_scan_photo's `frame` runs from 0 to one less. */
   frameCount?: number
+  /** What one unit of the scan's session is worth, resolved as its floor plan resolves it; absent: the manifest's. */
+  scaleKind?: ScaleKind
 }
 
 /** Floor outlines, each a polygon of (x, z) points on the floor. */
 export type FloorOutlines = ReadonlyArray<ReadonlyArray<readonly [number, number]>>
+
+// ── units ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What one unit of a frame is worth, as the floor plan names it: a metre, the runtime's estimate of one, or neither. */
+export type FrameUnits = Exclude<FloorPlanUnits, 'cloud'>
+const UNITS_STRENGTH: Record<FrameUnits, number> = { session: 0, 'm-estimated': 1, m: 2 }
+
+const scaleKindOfInput = (input: ScanInput) => input.scaleKind ?? input.scan.scaleKind
+export const scanUnits = (input: ScanInput): FrameUnits => floorPlanUnitsFor(scaleKindOfInput(input))
+
+/** A frame of several scans takes the weakest of their units. */
+export const frameUnits = (inputs: readonly ScanInput[]): FrameUnits =>
+  inputs.map(scanUnits).reduce<FrameUnits>((a, b) => (UNITS_STRENGTH[b] < UNITS_STRENGTH[a] ? b : a), 'm')
+
+/** A length in a frame of these units: in metres only where they are, measured only where the metre is the runtime's. */
+export function lengthFigure<V>(units: FrameUnits, value: V, basis: Basis, method: Method, confidence: Confidence, evidence: Iterable<string>): Figure<V> {
+  return figure(value, units === 'session' ? 'session' : 'm', units !== 'm' && basis === 'measured' ? 'estimated' : basis, method, confidence, evidence)
+}
+
+/** An area in a frame of these units: square metres with square feet beside them, else square session units. */
+function areaIn(units: FrameUnits, value: number, basis: Basis, method: Method, confidence: Confidence, evidence: Iterable<string>): Figure {
+  if (units === 'session') return figure(round(value, 1), 'session', basis === 'measured' ? 'estimated' : basis, method, 'low', evidence)
+  return areaFigure(value, units !== 'm' && basis === 'measured' ? 'estimated' : basis, method, confidence, evidence)
+}
+
+/** Why lengths from these scans are in session units, for an answer that gives them. */
+export function sessionUnitNotes(inSession: readonly ScanInput[]): string[] {
+  const note = (inputs: readonly ScanInput[], one: string, several: string) => {
+    if (inputs.length === 0) return []
+    const names = inputs.slice(0, 5).map((input) => `"${scanLabel(input.scan)}"`).join(', ') + (inputs.length > 5 ? ` and ${inputs.length - 5} more` : '')
+    return [`${names} ${inputs.length === 1 ? one : several}, so lengths and areas from ${inputs.length === 1 ? 'it' : 'them'} are in session units: compare them within one frame, and do not call them metres.`]
+  }
+  const arbitrary = inSession.filter((input) => scaleKindOfInput(input) === 'arbitrary')
+  return [
+    ...note(arbitrary, 'recorded that its unit is not a metre', 'recorded that their units are not metres'),
+    ...note(inSession.filter((input) => !arbitrary.includes(input)), 'records no unit known to be a metre', 'record no unit known to be a metre'),
+  ]
+}
 
 export type PositionFrame = 'place' | 'scan'
 
@@ -122,6 +163,8 @@ export interface PlaceObjects {
    */
   scansNotMatched: string[]
   notes: string[]
+  /** Which lengths are not metres and why, for an answer that gives positions. */
+  unitNotes: string[]
 }
 
 function lowerList(values: readonly string[] | undefined): string[] {
@@ -286,6 +329,7 @@ function toPlaceThing(
   edit: ResolvedThing,
   frame: PositionFrame,
   placements: ReadonlyMap<string, ObjectPlacement | undefined>,
+  units: FrameUnits,
 ): PlaceThing {
   const { thing, hidden } = edit
   const mine = [...edit.sightings].sort(byObservedAt)
@@ -303,7 +347,7 @@ function toPlaceThing(
     sightings: Math.max(1, mine.length),
     observations: ids,
     scanIds: [...new Set(mine.length ? mine.map((o) => o.scanId) : [thing.firstSeenScanId, thing.lastSeenScanId])],
-    position: { ...figure({ x: round(at.x), y: round(at.y), z: round(at.z) }, 'm', how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
+    position: { ...lengthFigure(units, { x: round(at.x), y: round(at.y), z: round(at.z) }, how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
     ...(size ? { size } : {}),
   }
   return { object, sightings: mine, ...(hidden.length > 0 ? { hidden } : {}), ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
@@ -326,7 +370,7 @@ function inventoryScan(input: ScanInput, frame: PositionFrame): InventoryScan {
  * An object a person placed by hand that no Thing holds (an inventory row with no Thing), where they put it. Nothing a
  * scan saw is its evidence, so it cites no sighting.
  */
-function addedThing(row: InventoryRow, frame: PositionFrame): PlaceThing | null {
+function addedThing(row: InventoryRow, frame: PositionFrame, units: FrameUnits): PlaceThing | null {
   if (!row.position) return null
   const { fields, facts, factSources } = taggedAs(row)
   const how = placementBasis('manual')
@@ -338,7 +382,7 @@ function addedThing(row: InventoryRow, frame: PositionFrame): PlaceThing | null 
     sightings: row.sightings,
     observations: [],
     scanIds: [row.scanId],
-    position: { ...figure({ x: round(x), y: round(y), z: round(z) }, 'm', how.basis, how.method, how.confidence, []), frame },
+    position: { ...lengthFigure(units, { x: round(x), y: round(y), z: round(z) }, how.basis, how.method, how.confidence, []), frame },
     ...(size ? { size } : {}),
   }
   return { object, sightings: [], ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
@@ -421,6 +465,7 @@ export function placeObjects(
    * Thing holds is one too.
    */
   const add = (matched: { things: readonly Thing[]; observations: readonly ThingObservation[] }, inputs: readonly ScanInput[], frame: PositionFrame) => {
+    const units = frameUnits(inputs)
     const read = { projectId: world.projectId ?? null, editPatches, things: [...matched.things], thingObservations: [...matched.observations] }
     const asRead = inputs.map((input) => inventoryScan(input, frame))
     const rows = buildInventory(read, asRead, { photosPerRow: 0, byThing: true })
@@ -428,10 +473,10 @@ export function placeObjects(
     const byThing = new Map(rows.flatMap((row) => (row.thingId ? [[row.thingId, row] as const] : [])))
     for (const thing of matched.things) {
       const row = byThing.get(thing.thingId)
-      if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements))
+      if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements, units))
     }
     for (const row of rows) {
-      const added = row.thingId === null ? addedThing(row, frame) : null
+      const added = row.thingId === null ? addedThing(row, frame, units) : null
       if (added) things.push(added)
     }
   }
@@ -521,6 +566,11 @@ export function placeObjects(
     scansOutsidePlaceFrame: outside.map((input) => input.scan.scanId),
     scansNotMatched,
     notes,
+    unitNotes: [
+      ...sessionUnitNotes(scans.filter((input) => scanUnits(input) === 'session')),
+      ...(frameUnits(placed) === 'session' && placed.some((input) => scanUnits(input) !== 'session')
+        ? ['The Place frame takes the weakest unit of its scans, so every position in it is in session units.'] : []),
+    ],
   }
 }
 
@@ -620,29 +670,23 @@ function scanLabel(scan: ScanManifest): string {
 }
 
 /**
- * A floor plan's area as a figure, from the units the plan is in (FloorPlanUnits): metres are measured, the runtime's
- * estimate of metres is an estimate, and a scan that recorded no scale is taken as metres but marked as an estimate.
- * A plan in the point cloud's own units is no area at all. The plan is derived, not surveyed, so it is never high.
+ * A floor plan's area as a figure, in the units the plan is in (FloorPlanUnits), else its scan's. A plan in the point
+ * cloud's own units is no area at all. The plan is derived, not surveyed, so it is never high.
  */
 function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
   const plan = input.floorPlan
   if (!plan || !(plan.areaM2 > 0)) return null
   const name = scanLabel(input.scan)
-  const evidence = [input.scan.scanId]
-  switch (plan.units) {
-    case 'cloud':
-      notes.push(`The floor plan of "${name}" is in its point cloud's own units, not metres, so it is left out.`)
-      return null
-    case 'm':
-      return areaFigure(plan.areaM2, 'measured', 'floor-plan', 'medium', evidence)
-    case 'm-estimated':
-      return areaFigure(plan.areaM2, 'estimated', 'floor-plan', 'medium', evidence)
-    case 'session':
-      notes.push(`"${name}" recorded no scale, so its floor plan is in the AR session's units, taken here as metres: phones and headsets measure in metres, but this scan did not say so.`)
-      return areaFigure(plan.areaM2, 'estimated', 'floor-plan', 'low', evidence)
-    default:
-      return areaFigure(plan.areaM2, 'estimated', 'floor-plan', 'medium', evidence)
+  if (plan.units === 'cloud') {
+    notes.push(`The floor plan of "${name}" is in its point cloud's own units, not metres, so it is left out.`)
+    return null
   }
+  if (plan.units === 'session' && scanUnits(input) !== 'session') {
+    notes.push(`The floor plan of "${name}" is in session units, though the scan records metres: it may be older than the scan's calibration.`)
+  }
+  // A plan that names no unit is in its scan's, and is not taken as measured.
+  const units = plan.units ?? (scanUnits(input) === 'session' ? 'session' : 'm-estimated')
+  return areaIn(units, plan.areaM2, 'measured', 'floor-plan', 'medium', [input.scan.scanId])
 }
 
 /** Cell size for comparing the floor two scans cover, metres. */
@@ -726,13 +770,17 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
         .filter((d) => d.placement !== 'fallback')
         .map((d) => ({ x: d.worldPos.x, z: d.worldPos.z }))
       const area = scanFootprintM2(input.cameraPath, placedObjects)
-      if (area > 0) perScan.push({ scan, name, area: areaFigure(area, 'estimated', 'scan-footprint', 'low', [scan]) })
+      if (area > 0) perScan.push({ scan, name, area: areaIn(scanUnits(input), area, 'estimated', 'scan-footprint', 'low', [scan]) })
     }
   }
   if (perScan.length === 0) {
     return { area: null, combined: 'none', perScan, notes: [...notes, 'No scan has a floor plan, floor planes or a recorded walk to measure.'] }
   }
-  const largest = perScan.reduce((a, b) => (b.area.value > a.area.value ? b : a))
+  // Areas in session units cannot be set against square metres, so the largest is taken among the metres when any are.
+  const inMetres = perScan.filter((s) => s.area.unit === 'm2')
+  const largest = (inMetres.length > 0 ? inMetres : perScan).reduce((a, b) => (b.area.value > a.area.value ? b : a))
+  const notMetres = perScan.filter((s) => s.area.unit !== 'm2').map((s) => `"${s.name}"`)
+  notes.push(...sessionUnitNotes(scans.filter((input) => scanUnits(input) === 'session' && perScan.some((s) => s.scan === input.scan.scanId && s.area.unit === 'session'))))
   let area: Figure = largest.area
   let combined: FloorAreaEstimate['combined'] = perScan.length > 1 ? 'largest' : 'one-scan'
   if (perScan.length > 1) {
@@ -744,6 +792,7 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
       ...(footprints.length === 0 ? [] : [footprints.length === 1
         ? `${footprints[0]} has only the rough footprint of its walk, which may take in rooms the others cover`
         : `${footprints.join(', ')} have only the rough footprints of their walks, which may take in rooms the others cover`]),
+      ...(notMetres.length === 0 ? [] : [`the area of ${notMetres.join(', ')} is not known to be in square metres, so it cannot be added`]),
     ]
     let twice: number | null = null
     if (reasons.length === 0) {

@@ -95,7 +95,7 @@ allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
 | `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label (see [matching a label](#matching-a-label)), category, material and colour. |
-| `estimate_floor_area` | m² and ft², with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
+| `estimate_floor_area` | m² and ft² (in [session units](#units) when no record says the capture's unit is a metre), with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
 | `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure` ([how](#seats-and-repeat-scans)). |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
 | `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
@@ -122,7 +122,7 @@ one shape, the answer contract (`server/agent_mcp/answer_contract.ts`), so an ag
 
 | Field | Meaning |
 | --- | --- |
-| `value`, `unit` | `m`, `m2` (with square feet in `converted`), `kg`, `l`, `objects`, `seats` or `fraction`, or a currency code for a value. A size's value is `{length, width, height}` and a position's `{x, y, z}`, both in metres; a position also says its `frame`: `place`, or `scan` for a scan not placed in the Place. |
+| `value`, `unit` | `m`, `m2` (with square feet in `converted`), `session`, `kg`, `l`, `objects`, `seats` or `fraction`, or a currency code for a value. A size's value is `{length, width, height}` in metres and a position's `{x, y, z}` in the unit it says; a position also says its `frame`: `place`, or `scan` for a scan not placed in the Place. `session` is the capture's own unit ([units](#units)). |
 | `basis` | `measured`: the AR runtime measured it (its planes, volumes and meshes, a depth or hit-test placement). `estimated`: the vision model's guess, or a rule worked from guesses. `user`: a person entered it. |
 | `method` | How it was reached, one of the tokens below. |
 | `confidence` | `high`, `medium` or `low`. |
@@ -133,7 +133,7 @@ file sizes are plain numbers, not figures.
 
 | Method | Means | Basis |
 | --- | --- | --- |
-| `floor-plan` | The floor-plan job's room outlines | `measured` when the plan is in metres; `estimated` for the runtime's estimate of metres, for a scan that recorded no scale (low confidence, taken as metres), and for a plan that does not say. A plan in its point cloud's own units is left out. |
+| `floor-plan` | The floor-plan job's room outlines | `measured` when the plan is in metres; `estimated` for the runtime's estimate of metres and for a plan that does not say; in `session` units, low confidence, when nothing says the unit is a metre. A plan in its point cloud's own units is left out. |
 | `room-planes` | The runtime's floor planes, summed | `measured`, high |
 | `scan-footprint` | The floor the walk saw around its path and the objects it placed | `estimated`, low |
 | `sum-of-scans` | Several placed scans' areas added up, floor that two of them cover counted once | The weakest of the parts; `estimated`, low confidence, when they share floor |
@@ -172,10 +172,17 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   else where it was last seen: the newest sighting's position, which is also the figure's evidence. The basis of a
   sighting comes from how the capture placed it, read again from its scan's sidecar. `what_changed` compares sightings
   only: a move made by hand is not a change a walk saw.
+- <a id="units"></a>**Units.** A scan's unit is the one its floor plan is drawn in: its calibration's, or for a scan with
+  none the scale mode its keyframes were posed in, and a metre where the runtime's own floor or wall planes stand. The
+  Place frame takes the weakest of its placed scans'. In an 8th Wall absolute-scale frame, lengths are metres with basis
+  `estimated`. When nothing says the unit is a metre (8th Wall's responsive scale, or no record at all), positions,
+  areas and moves come in `session` units, never `measured` and never converted, and the notes say which scans and why.
+  Sizes of objects are the vision model's or the runtime's metres and keep them.
 - **Floor area**, per scan, from the best source it has: the floor-plan job's plan, then the runtime's floor planes, then
   the floor the walk saw (grid cells near the path, near objects placed by depth, and along the line of sight to them).
   The last is a rough, low-confidence figure, usually under the true area, and says so. Scans are added up only when all
-  are placed in the Place, none is a footprint and each records its floor outline (the plan's rooms, or the planes).
+  are placed in the Place, none is a footprint, each is in square metres and each records its floor outline (the plan's
+  rooms, or the planes); the largest given is the largest in square metres when any is.
   Floor that two outlines both cover, on a 10 cm grid in the Place frame, is counted once, and such a sum is `estimated`
   with low confidence. Otherwise, or when the others add less than 1 m² to it, the largest single scan is given, and the
   notes say why. A scan that stands in the wrong place cannot be told from one of another room.
@@ -224,8 +231,8 @@ object labels, the vision model's short names, colours, materials, sizes, brands
 and where each was last seen within a scan or the Place, which together describe what is in your rooms and how they are
 laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; floor areas and seat
 counts, each with its basis, method and confidence; the colour palette of the frames; server paths of the 3D model
-files. Objects' values only with `AGENT_MCP_VALUES=1`. Positions are metres in the Place's own frame (or one scan's),
-never a position on the Earth.
+files. Objects' values only with `AGENT_MCP_VALUES=1`. Positions are in the Place's own frame (or one scan's), in the
+unit each says, never a position on the Earth.
 
 **Never copied into an answer or a model file:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
 this server's address or host name, GPS positions and the georeference, member tokens and member records (only the expiry
@@ -261,7 +268,8 @@ the walk's path, so none of them is given to an agent. The paths `get_3d_model` 
 - textures and vertex colours only with `AGENT_MCP_PHOTOS=1`, since they come from camera frames.
 
 What a person hid or deleted is not in it, their names and moves are applied, and people and hands are left out. A scan
-not placed in the Place keeps its own frame (`"frame": "scan"` on its node) and is not in the whole-Place file. A file
+not placed in the Place keeps its own frame (`"frame": "scan"` on its node) and is not in the whole-Place file. The
+coordinates are in the scans' [units](#units); the answer's notes name the scans that are not in metres. A file
 over 32 MiB leaves its point clouds out (`pointsLeftOut` in the scene extras); one still over it, or one that would be
 built from more than 256 MiB of stored scans, is refused. Tests: `tests/unit/server/agent_mcp_model_export.test.ts` and
 `agent_mcp_routes.test.ts`.

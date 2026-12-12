@@ -30,6 +30,7 @@ function scan(scanId: string, name: string): ScanManifest {
     geoPose: { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }, accuracyM: null, geoDistanceM: null,
     capturedAt: '2026-11-30T01:55:26.000Z', pointCount: null, detectionCount: null, layerIndex: [], status: 'ready',
     localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    scaleKind: 'metric',
   } as ScanManifest
 }
 
@@ -291,6 +292,25 @@ test('count_objects, list_objects and find_object take a plural, and say when on
     const total = name === 'list_objects' ? none['matched'] : (none['total'] as Structured)['value']
     assertEquals(total, 0, name)
     assert((none['notes'] as string[]).includes('Nothing here is recorded as "office chair"; 3 objects are filed as "chair".'), JSON.stringify(none['notes']))
+  }
+  await client.close()
+})
+
+test('a Place captured in no metre answers in session units, and says so (OPENREALITY-01)', async () => {
+  // The flat as a phone in 8th Wall's responsive scale captures it: no length in it is a metre.
+  const scans = INPUTS['flat']!.map((input) => ({ ...input, scan: { ...input.scan, scaleKind: 'arbitrary' as const } }))
+  const client = await connect({ source: { ...fakeSource([FLAT]), scans: async () => scans } })
+  const call = async (name: string, args: Record<string, string> = {}) => structured(await client.callTool({ name, arguments: args }))
+  const listed = await call('list_objects')
+  assertEquals([...new Set((listed['objects'] as Structured[]).map((o) => (o['position'] as Structured)['unit']))], ['session'])
+  const changed = await call('what_changed', { since: '2026-11-10' })
+  const moved = (changed['changes'] as Structured[]).find((c) => c['change'] === 'moved')!
+  assertEquals([(moved['movedBy'] as Structured)['unit'], (moved['movedBy'] as Structured)['basis']], ['session', 'estimated'])
+  assert((changed['notes'] as string[]).some((n) => n.includes('session units apart')), JSON.stringify(changed['notes']))
+  const area = await call('estimate_floor_area')
+  assertEquals([(area['area'] as Structured)['unit'], (area['area'] as Structured)['converted']], ['session', undefined])
+  for (const answer of [listed, changed, area, await call('find_object', { query: 'lamp' }), await call('get_3d_model')]) {
+    assert((answer['notes'] as string[]).some((n) => n.includes('recorded that their units are not metres')), JSON.stringify(answer['notes']))
   }
   await client.close()
 })
