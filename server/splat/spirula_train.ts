@@ -32,6 +32,22 @@
  *     <out>/<name>/step-<9 digits>.ckpt/{state.tar,splat.ply}, and splat.ply is
  *     a standard INRIA 3DGS PLY (`element vertex N`, f_dc_N and f_rest_N), so
  *     countPlyVertices reads it unchanged.
+ *
+ * What later releases changed (from their docs, docs/ply-exports.md and
+ * docs/run-records.md at the v2026.11.27 tag; not yet run here):
+ *   - Each save writes <out>/<name>/<name>.ply and <name>.tar beside
+ *     config.json, or <name>_step-<9 digits>.ply/.tar when every save is kept,
+ *     and prunes step-*.ckpt folders. `findSpirulaPly` reads both layouts; it
+ *     used to know only the old one, so every run on 2026.11.27 ended in
+ *     "produced no splat".
+ *   - <out>/<name>/run.json records the run: `status` (running, completed,
+ *     stopped, failed), `final_checkpoint`, the steps and the build. When it is
+ *     there it decides, not the exit code: the 2026.11.27 macOS build exits 134
+ *     after saving a completed run (upstream issue #518), and a run it records
+ *     as stopped or failed is not landed even on exit 0.
+ *   - A later release writes a re-run into <name>_2 rather than over <name>,
+ *     so the driver removes its own run folder before each run. That also
+ *     keeps a run from landing the splat an earlier run left.
  *   - `--keep-viewer-alive` defaults to 1, which would leave a finished job
  *     hanging on a web viewer forever. Both viewer flags are therefore always
  *     passed, not exposed as options.
@@ -60,6 +76,7 @@ import type { SplatTrainManifest } from '../../src/world/types.ts'
 import { degenerateSplatRemediation, measureSplatQuality, scaleFrameOf } from './splat_quality.ts'
 import type { SplatQuality } from './splat_quality.ts'
 import * as fs from 'node:fs/promises'
+import type { Dirent } from 'node:fs'
 import { readBytes } from '../fs_util.ts'
 
 /**
@@ -91,6 +108,23 @@ export type SpirulaTrainManifest = Omit<SplatTrainManifest, 'tool' | 'params'> &
   quality?: SplatQuality
   /** Why no verdict was reached. Present INSTEAD of `splatQuality`, never alongside it. */
   qualityError?: string
+  /** What Spirula's own run record (`run.json`, 2026.11.27 and later) said, when it wrote one. */
+  run?: SpirulaRunRecord
+  /** Present when the splat was kept although Spirula exited non-zero or was stopped: what happened. */
+  exitWarning?: string
+}
+
+/** `<run dir>/run.json`, the record Spirula writes beside config.json (2026.11.27 and later), in camelCase. */
+export interface SpirulaRunRecord {
+  /** `running`, `completed`, `stopped` (ended before its iterations) or `failed`. */
+  status: string
+  error?: string
+  /** Whether the end-of-run checkpoint was saved. */
+  finalCheckpoint?: boolean
+  finalStep?: number
+  numIterations?: number
+  /** The build that trained, e.g. "2026.11.27 (59da73c)". */
+  spirulaVersion?: string
 }
 
 export interface SpirulaTrainRunOptions {
@@ -292,11 +326,25 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
+  if (dataset.poseCoverage) baseManifest.poseCoverage = dataset.poseCoverage
   if (refined) baseManifest.refinedPoses = refinedPoseUse(refined, dataset.refinedFrames)
 
-  // 3. Spawn Spirula headless.
+  // 3. Spawn Spirula headless, into an empty run folder: whatever is in it afterwards is this run's. The folder is
+  //    this driver's own (under the session's spirula-dataset), and the last run's splat was landed in scans/ already.
   const outputPrefix = `${dataset.datasetDir}/${OUTPUT_SUBDIR}`
+  const runDir = `${outputPrefix}/${RUN_NAME}`
   const args = buildSpirulaArgs(dataset.datasetDir, outputPrefix, params)
+  try {
+    await fs.rm(runDir, { recursive: true, force: true })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    return _finish(manifestPath, {
+      ...baseManifest,
+      status: 'error',
+      error: `could not clear the last run's output ${runDir}: ${msg}`,
+      remediation: `Remove ${runDir} by hand, then re-run splat-train.`,
+    }, 2, msg)
+  }
 
   let spawnResult: { code: number; stderr: string; stdout?: string; timeoutReason?: string | null }
   try {
@@ -317,32 +365,56 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   // exited N" and nothing else in the one durable record of the run.
   const diagnosis = spawnResult.stderr.trim() || (spawnResult.stdout ?? '')
 
-  if (spawnResult.code !== 0) {
+  // Spirula's own record of the run, when this build writes one. It outranks the exit code both ways.
+  const runRecord = await readSpirulaRunRecord(runDir)
+  if (runRecord) baseManifest.run = runRecord
+  const recordedComplete = runRecord?.status === 'completed' && runRecord.finalCheckpoint !== false
+  const outcome = spawnResult.timeoutReason
+    ? `${spawnResult.timeoutReason} and was stopped`
+    : `exited ${spawnResult.code}`
+
+  if (spawnResult.code !== 0 && !recordedComplete) {
     const tail = stderrTail(diagnosis)
-    const outcome = spawnResult.timeoutReason
-      ? `${spawnResult.timeoutReason} and was stopped`
-      : `exited ${spawnResult.code}`
+    const recorded = runRecord ? ` (its run record: ${describeRunRecord(runRecord)})` : ''
     return _finish(manifestPath, {
       ...baseManifest,
       status: 'error',
-      error: tail ? `spirula ${outcome}: ${tail}` : `spirula ${outcome}`,
+      error: (tail ? `spirula ${outcome}: ${tail}` : `spirula ${outcome}`) + recorded,
       remediation:
         'Read the message above — it is Spirula\'s own. Re-run the same command by hand to see the full log: ' +
         `${params.spirulaBin} ${args.join(' ')} (see docs/pipelines/splat-train.md — Backends).`,
       timing: { elapsedMs: Date.now() - started },
     }, spawnResult.code, diagnosis)
   }
+  if (runRecord && !recordedComplete) {
+    // Exit 0, and Spirula says the run did not finish: its newest save is a splat of part of the training.
+    return _finish(manifestPath, {
+      ...baseManifest,
+      status: 'error',
+      error: `spirula exited 0 but its run record says the run did not complete: ${describeRunRecord(runRecord)}`,
+      remediation:
+        `Read ${runDir}/run.json and the run log it names, then re-run splat-train. ` +
+        `By hand: ${params.spirulaBin} ${args.join(' ')}.`,
+      timing: { elapsedMs: Date.now() - started },
+    }, spawnResult.code, diagnosis)
+  }
+  // A non-zero exit after a run Spirula records as complete: the 2026.11.27 macOS build exits 134 after its last save.
+  const exitWarning = spawnResult.code !== 0
+    ? `spirula ${outcome} after its run record marked the run completed with its final checkpoint saved; the splat was kept`
+    : undefined
 
-  // 4. Locate the newest checkpoint's splat.ply.
-  const exported = await findSpirulaPly(`${outputPrefix}/${RUN_NAME}`)
+  // 4. Locate the run's splat PLY, in either layout.
+  const exported = await findSpirulaPly(runDir)
   if (!exported) {
     return _finish(manifestPath, {
       ...baseManifest,
       status: 'error',
-      error: `spirula exited 0 but produced no splat.ply under ${outputPrefix}/${RUN_NAME}`,
+      ...(exitWarning ? { exitWarning } : {}),
+      error: `spirula ${outcome} but produced no splat PLY under ${runDir}`,
       remediation:
-        'Spirula trained but nothing landed. Its checkpoints are directories named ' +
-        `step-<9 digits>.ckpt holding splat.ply — check for one elsewhere (\`find ${sessionDir} -name splat.ply\`); ` +
+        `Spirula trained but nothing landed. 2026.11.27 and later save ${RUN_NAME}.ply beside config.json ` +
+        `(${RUN_NAME}_step-<9 digits>.ply when every save is kept); earlier builds save step-<9 digits>.ckpt/splat.ply. ` +
+        `Check for one elsewhere (\`find ${sessionDir} -name '*.ply' -newer ${dataset.transformsPath}\`); ` +
         'a stray one means --output-dir-prefix was resolved against a different working directory.',
       timing: { elapsedMs: Date.now() - started },
     }, spawnResult.code, diagnosis)
@@ -393,6 +465,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   const manifest: SpirulaTrainManifest = {
     ...baseManifest,
     status: 'ok',
+    ...(exitWarning ? { exitWarning } : {}),
     plyPath: opts.outputPlyPath.split('/').pop(),
     gaussianCount,
     ...(quality
@@ -417,32 +490,93 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
 }
 
 /**
- * Highest-numbered `step-<n>.ckpt/splat.ply` under a run directory.
+ * The run's splat PLY, in whichever layout the build wrote:
  *
- * Spirula defaults `--save-only-latest-checkpoint 1`, so in practice one
- * checkpoint survives — but the flag is settable and a resumed run leaves
- * several, so pick by step number rather than trusting there to be one.
+ *   1. `<run>.ply` beside config.json, the latest save (2026.11.27 and later);
+ *   2. the highest `<run>_step-<n>.ply`, when every save is kept (the same builds);
+ *   3. the highest `step-<n>.ckpt/splat.ply` (earlier builds).
+ *
+ * `step` is null for the first, whose name carries none. Spirula defaults
+ * `--save-only-latest-checkpoint 1`, so in practice one save survives; the
+ * flag is settable and a resumed run leaves several, so the step decides
+ * rather than trusting there to be one.
  */
-export async function findSpirulaPly(runDir: string): Promise<{ path: string; step: number } | null> {
-  let best: { path: string; step: number } | null = null
+export async function findSpirulaPly(runDir: string): Promise<{ path: string; step: number | null } | null> {
+  let entries: Dirent[]
   try {
-    for (const entry of await fs.readdir(runDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const m = entry.name.match(/^step-(\d+)\.ckpt$/)
-      if (!m) continue
-      const path = `${runDir}/${entry.name}/splat.ply`
-      try {
-        if (!(await fs.stat(path)).isFile()) continue
-      } catch {
-        continue
-      }
-      const step = Number(m[1])
-      if (!best || step >= best.step) best = { path, step }
-    }
+    entries = await fs.readdir(runDir, { withFileTypes: true })
   } catch {
     return null
   }
+  const latest = `${runDir}/${RUN_NAME}.ply`
+  if (await isFile(latest)) return { path: latest, step: null }
+
+  const stepRe = new RegExp(`^${RUN_NAME}_step-(\\d+)\\.ply$`)
+  let best: { path: string; step: number } | null = null
+  for (const entry of entries) {
+    const m = entry.name.match(stepRe)
+    if (!m) continue
+    const path = `${runDir}/${entry.name}`
+    if (!(await isFile(path))) continue
+    const step = Number(m[1])
+    if (!best || step >= best.step) best = { path, step }
+  }
+  if (best) return best
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const m = entry.name.match(/^step-(\d+)\.ckpt$/)
+    if (!m) continue
+    const path = `${runDir}/${entry.name}/splat.ply`
+    if (!(await isFile(path))) continue
+    const step = Number(m[1])
+    if (!best || step >= best.step) best = { path, step }
+  }
   return best
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await fs.stat(path)).isFile()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `<run dir>/run.json`, or null when the build wrote none (before 2026.11.27) or it cannot be read. Only `status` is
+ * required; the other fields are kept when they have the documented type (docs/run-records.md upstream).
+ */
+export async function readSpirulaRunRecord(runDir: string): Promise<SpirulaRunRecord | null> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(await fs.readFile(`${runDir}/run.json`, 'utf8'))
+  } catch {
+    return null
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.status !== 'string' || !r.status) return null
+  const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+  const finalStep = count(r.final_step)
+  const numIterations = count(r.num_iterations)
+  return {
+    status: r.status,
+    ...(typeof r.error === 'string' && r.error ? { error: r.error } : {}),
+    ...(typeof r.final_checkpoint === 'boolean' ? { finalCheckpoint: r.final_checkpoint } : {}),
+    ...(finalStep !== undefined ? { finalStep } : {}),
+    ...(numIterations !== undefined ? { numIterations } : {}),
+    ...(typeof r.spirula_version === 'string' && r.spirula_version ? { spirulaVersion: r.spirula_version } : {}),
+  }
+}
+
+/** One clause for a manifest: "stopped at step 9000 of 15000: out of memory". */
+function describeRunRecord(record: SpirulaRunRecord): string {
+  const steps = record.finalStep !== undefined
+    ? ` at step ${record.finalStep}${record.numIterations !== undefined ? ` of ${record.numIterations}` : ''}`
+    : ''
+  const checkpoint = record.status === 'completed' && record.finalCheckpoint === false ? ', without its final checkpoint' : ''
+  return `${record.status}${steps}${checkpoint}${record.error ? `: ${record.error}` : ''}`
 }
 
 /** Three hours, the same ceiling as Brush: both are whole-scene trainers on the one GPU. Untuned. */

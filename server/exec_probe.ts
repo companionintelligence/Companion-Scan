@@ -299,7 +299,8 @@ export function runnerToolLookups(
       // The download, never a build: this repo may only invoke a prebuilt Spirula as a separate process.
       remediation:
         'Download a prebuilt Spirula Studio release (https://github.com/harry7557558/spirula-studio/releases — ' +
-        'the ubuntu-vulkan-x86_64 zip), unzip it to ~/opt/spirula/spirula, and `chmod +x` it; ' +
+        'the ubuntu-vulkan-x86_64 zip; v2026.8.28 is the build that has run here, and its sha256 is in ' +
+        'docs/pipelines/splat-train.md — Setup), unzip it to ~/opt/spirula/spirula, and `chmod +x` it; ' +
         'or set SPIRULA_BIN to an existing binary. Needs a Vulkan-capable GPU. ' +
         'SPLAT_BACKEND=brush switches back to Brush; see docs/pipelines/splat-train.md — Backends.',
     },

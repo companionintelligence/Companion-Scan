@@ -151,10 +151,21 @@ def _write_manifest(session_dir: Path, payload: dict[str, Any]) -> None:
 
 
 def _sample_frames(frames: list[FrameMeta], keyframe_interval: int, max_frames: int) -> list[FrameMeta]:
-    sampled = frames[::max(1, keyframe_interval)]
-    if max_frames > 0:
-        sampled = sampled[:max_frames]
-    return sampled
+    """The frames the model sees: every ``keyframe_interval``-th, then at most ``max_frames`` of those spread
+    evenly over the whole walk, first and last included.
+
+    The rule is ``sampleEvenly`` in src/shared/sample-even.ts, rounding half up as JavaScript's ``Math.round``
+    does, so the two pick the same frames. This used to keep the first ``max_frames``, and the cap is 16 on a
+    12 GB card (server/lingbot-map/lingbot_map.ts), so a 120-frame walk was reconstructed from its first 8 s and
+    a splat trained on those poses covered the same 8 s.
+    """
+    stepped = frames[::max(1, keyframe_interval)]
+    n = len(stepped)
+    if max_frames <= 0 or n <= max_frames:
+        return list(stepped)
+    if max_frames == 1:
+        return [stepped[(n - 1) // 2]]
+    return [stepped[int((i * (n - 1)) / (max_frames - 1) + 0.5)] for i in range(max_frames)]
 
 
 def _try_import_torch() -> tuple[Any, str | None]:
@@ -297,6 +308,9 @@ def run(args: argparse.Namespace) -> int:
     sampled = _sample_frames(frames, args.keyframe_interval, args.max_frames)
     base_manifest["frameCount"] = len(sampled)
     base_manifest["totalCapturedFrames"] = len(frames)
+    # Which frames, so a reader can tell a reconstruction of the whole walk from one of part of it.
+    base_manifest["sampling"] = "even"
+    base_manifest["sampledFrames"] = [f.file for f in sampled]
 
     torch, terr = _try_import_torch()
     if torch is None:

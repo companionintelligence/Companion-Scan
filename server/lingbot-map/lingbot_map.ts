@@ -50,7 +50,10 @@ export interface LingBotMapRunOptions {
   scriptPath: string
   /** Keep every Nth keyframe (default 1). */
   keyframeInterval?: number
-  /** Cap the number of frames fed to the model (default 512). */
+  /**
+   * Most frames fed to the model, spread evenly over the walk by the worker. Falls back to env
+   * LINGBOT_MAP_MAX_FRAMES, then 16 (the worker's own default, 512, is only for running it by hand).
+   */
   maxFrames?: number
   /**
    * Torch backend to ask the worker for; falls back to env LINGBOT_MAP_DEVICE,
@@ -468,7 +471,8 @@ export async function runLingBotMapReconstruction(
     )
   }
 
-  // A frame cap the GPU can actually hold. Measured on a 12 GB 4080: 16 frames
+  // A frame cap the GPU can actually hold, spread evenly over the walk by the
+  // worker (`_sample_frames`). Measured on a 12 GB 4080: 16 frames
   // reconstruct in ~17 s and produce 2.4M points; 24 frames OOM. The job used to
   // pass no cap at all, so it handed the worker every frame in the session (48
   // here) and failed where the same worker succeeds from the CLI. Raise it via

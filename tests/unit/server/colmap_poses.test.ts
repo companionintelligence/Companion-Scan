@@ -1189,3 +1189,70 @@ test('a placeholder field of view, an implausible one or no lens leaves COLMAP i
   const none = await extractionArgs(() => ({}))
   assertEquals(cameraParamsOf(none), null, 'no lens reported, no prior')
 })
+
+/**
+ * One solve over `frames` keyframes with COLMAP stubbed: the steps it ran, the pair file it matched from (when it used
+ * one), and the result. The mapper writes a model that registers every frame, so the run is an answer, not an error.
+ */
+async function matchingRun(frames: number): Promise<{
+  dir: string
+  steps: string[]
+  pairs: string[] | null
+  result: Awaited<ReturnType<typeof runColmapPoses>>
+}> {
+  const dir = await makeTempDir()
+  const sessionDir = `${dir}/sess-photo-match`
+  await fs.mkdir(sessionDir)
+  const names = Array.from({ length: frames }, (_, i) => `kf-${String(i).padStart(5, '0')}.jpg`)
+  for (const name of names) await fs.writeFile(`${sessionDir}/${name}`, new Uint8Array([0xff, 0xd8]))
+  const images = names.map((name, i) => ({ id: i + 1, q: [1, 0, 0, 0], t: [i, 0, 0], cam: 1, name }))
+  const steps: string[] = []
+  let pairs: string[] | null = null
+  const result = await runColmapPoses({
+    sessionDir,
+    colmapBin: process.execPath,
+    _spawn: async (_bin, args) => {
+      steps.push(args[0]!)
+      if (args[0] === 'matches_importer') {
+        const list = await fs.readFile(args[args.indexOf('--match_list_path') + 1]!, 'utf8')
+        pairs = list.trimEnd().split('\n')
+      }
+      if (args[0] === 'mapper') {
+        const out = args[args.indexOf('--output_path') + 1]!
+        await fs.mkdir(`${out}/0`, { recursive: true })
+        await fs.writeFile(`${out}/0/images.bin`, encodeImagesBin(images))
+        await fs.writeFile(`${out}/0/points3D.bin`, encodePoints3DBin(5000))
+      }
+      return { code: 0, stderr: '' }
+    },
+  })
+  return { dir, steps, pairs, result }
+}
+
+test('a single session of 100 frames or fewer is matched with every pair, as before', async () => {
+  const run = await matchingRun(100)
+  try {
+    assertEquals(run.result.status, 'ok')
+    assert(run.steps.includes('exhaustive_matcher'), 'every pair is matched')
+    assertEquals(run.steps.includes('matches_importer'), false)
+    assertEquals(run.result.manifest.matching, { kind: 'exhaustive', pairCount: 4950 })
+  } finally {
+    await fs.rm(run.dir, { recursive: true })
+  }
+})
+
+test('a single session of more than 100 frames is matched along its sequence, not every pair', async () => {
+  const run = await matchingRun(300)
+  try {
+    assertEquals(run.result.status, 'ok')
+    assertEquals(run.steps.includes('exhaustive_matcher'), false, '44,850 pairs for 300 frames is what this stops')
+    assert(run.steps.includes('matches_importer'), 'the pair list is imported')
+    // Each frame with the next ten of its session, in capture order: 290 frames have ten, then 9 + 8 + … + 1.
+    assertEquals(run.result.manifest.matching, { kind: 'sequence', pairCount: 2945, sequenceWindow: 10 })
+    assertEquals(run.pairs?.length, 2945)
+    assertEquals(run.pairs?.[0], 'kf-00000.jpg kf-00001.jpg')
+    assertEquals(run.pairs?.at(-1), 'kf-00298.jpg kf-00299.jpg')
+  } finally {
+    await fs.rm(run.dir, { recursive: true })
+  }
+})

@@ -44,9 +44,37 @@
 import { resolve } from 'node:path'
 import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
-import type { SplatBlurFilterRecord } from '../../src/world/types.ts'
+import type { SplatBlurFilterRecord, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
 import { blurFilterSettings, filterSessionFrames } from './splat_frame_selection.ts'
+import { numFromEnv } from '../run_with_deadline.ts'
+
+/**
+ * The share of the frames that need a solver's pose that LingBot-Map's pose file must cover before the dataset uses it
+ * alone (`SPLAT_TRAIN_MIN_POSE_COVERAGE`, a fraction; 0 turns the check off). LingBot reconstructs a capped number of
+ * frames (LINGBOT_MAP_MAX_FRAMES, 16 by default), so on a long walk its file poses a small share; training on that share
+ * used to give a splat of part of the walk with nothing in the manifest to say so.
+ */
+export const DEFAULT_MIN_SOLVER_POSE_COVERAGE = 0.8
+
+/** The `code` of the error the builder throws when LingBot's poses cover too few frames: `auto_poses.ts` reads it. */
+export const PARTIAL_POSES_CODE = 'SPLAT_PARTIAL_POSES'
+
+/** Thrown when a solver's pose file covers less than the floor of the frames that need one. */
+export class PartialPosesError extends Error {
+  readonly code = PARTIAL_POSES_CODE
+  readonly coverage: SplatPoseCoverage
+  constructor(message: string, coverage: SplatPoseCoverage) {
+    super(message)
+    this.name = 'PartialPosesError'
+    this.coverage = coverage
+  }
+}
+
+/** True for the error {@link PartialPosesError} describes, also across module copies. */
+export function isPartialPosesError(err: unknown): err is PartialPosesError {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === PARTIAL_POSES_CODE
+}
 
 export interface KeyframeRecord {
   index?: number
@@ -174,6 +202,16 @@ export interface BuildDatasetOptions {
    * server/colmap/pose_refine.ts). Absent, the default, trains on the recorded poses.
    */
   refinedPoses?: RefinedDatasetPoses
+  /**
+   * The share of the frames needing a solver pose that LingBot-Map's pose file must cover
+   * ({@link DEFAULT_MIN_SOLVER_POSE_COVERAGE}). Falls back to env SPLAT_TRAIN_MIN_POSE_COVERAGE; 0 turns the check off.
+   */
+  minSolverPoseCoverage?: number
+  /**
+   * Accept a LingBot pose file under the coverage floor, recording this sentence as the reason
+   * (`SplatPoseCoverage.partial`). `auto_poses.ts` sets it when COLMAP could not pose the rest.
+   */
+  partialPosesReason?: string
 }
 
 /** Poses refined with COLMAP and brought back into the capture's own frame, so they mix with recorded ones. */
@@ -214,6 +252,8 @@ export interface BuildDatasetResult {
   posedFrames: { fromCapture: number; fromSolver: number }
   /** Of the `fromCapture` frames, those given a refined pose ({@link BuildDatasetOptions.refinedPoses}). They are in the capture's frame. */
   refinedFrames: number
+  /** Present when some frame needed a solver pose: how many the pose file covered, before the sharpness filter. */
+  poseCoverage?: SplatPoseCoverage
 }
 
 const KEYFRAME_FILE_RE = /^kf-\d{5}\.jpg$/
@@ -267,7 +307,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // Pose fallback for pose-less sessions (photo/video ingest): a solved
   // per-frame pose set, loaded lazily on the first record without one.
   // `undefined` = not yet loaded, `null` = load attempted and unavailable.
-  let solvedPoses: Map<string, number[][]> | null | undefined
+  let solved: SolvedPoseFile | null | undefined
   // The solver's fitted lens, if a pose job left one. Loaded once and eagerly,
   // unlike the poses: it describes the CAMERA rather than any single frame, so
   // it applies whether a given frame's pose came from capture or from the
@@ -293,8 +333,8 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
       better = refined?.poses.get(file)
       transform = poseToMatrix(rec.pose ?? {})
     } else {
-      if (solvedPoses === undefined) solvedPoses = await readSolvedPoses(sessionDir)
-      const fallback = solvedPoses?.get(file)
+      if (solved === undefined) solved = await readSolvedPoseFile(sessionDir)
+      const fallback = solved?.poses.get(file)
       if (!fallback) {
         dropped++
         droppedNoPose++
@@ -366,6 +406,31 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
       )
     }
     throw new Error('no usable keyframes (all images missing/unreadable)')
+  }
+
+  // How much of the walk the solver's file poses. Counted before the sharpness filter, which only ever leaves out
+  // frames that were posed. Only LingBot-Map's file is held to the floor: it reconstructs a capped number of frames by
+  // design, while COLMAP was given every frame and registered what it could.
+  let poseCoverage: SplatPoseCoverage | undefined
+  if (solved) {
+    const solverFrames = posed.filter((p) => p.fromSolver).length
+    const needed = solverFrames + droppedNoPose
+    poseCoverage = { needed, posed: solverFrames, source: solved.source }
+    const floor = Math.min(
+      1,
+      opts.minSolverPoseCoverage ?? numFromEnv('SPLAT_TRAIN_MIN_POSE_COVERAGE', DEFAULT_MIN_SOLVER_POSE_COVERAGE),
+    )
+    if (solved.source === 'lingbot-map.poses.json' && needed > 0 && solverFrames < floor * needed) {
+      if (opts.partialPosesReason) {
+        poseCoverage.partial = opts.partialPosesReason
+      } else {
+        throw new PartialPosesError(
+          `too few camera poses: lingbot-map.poses.json poses ${solverFrames} of the ${needed} keyframes that carry ` +
+            `no capture pose (the floor is ${Math.round(floor * 100)}%) — a colmap-poses job can pose them all`,
+          poseCoverage,
+        )
+      }
+    }
   }
 
   // Opt-in sharpness filter, over the frames that are otherwise usable. It
@@ -448,6 +513,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     ...(blurFilter ? { blurFilter } : {}),
     posedFrames: { fromCapture, fromSolver },
     refinedFrames,
+    ...(poseCoverage ? { poseCoverage } : {}),
   }
 }
 
@@ -612,9 +678,27 @@ export async function lingBotCloudCollapsed(sessionDir: string): Promise<boolean
  * decode failed and only capture-time poses were written).
  */
 export async function readSolvedPoses(sessionDir: string): Promise<Map<string, number[][]> | null> {
+  return (await readSolvedPoseFile(sessionDir))?.poses ?? null
+}
+
+/** A solver's per-frame poses, with the file they came from. */
+export interface SolvedPoseFile {
+  source: (typeof POSE_SOURCES)[number]
+  /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
+  poses: Map<string, number[][]>
+}
+
+/**
+ * The first usable pose file in POSE_SOURCES order, and its name. A LingBot run that judged its own reconstruction
+ * collapsed (`quality.degenerate`, see `lingBotCloudCollapsed`) leaves its pose file on disk; its cameras are no better
+ * than the cloud the seed step and the cloud route already refuse, so that file is skipped and a session with no other
+ * poses reads as having none, which is what lets `auto_poses.ts` solve them with COLMAP.
+ */
+export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPoseFile | null> {
   for (const name of POSE_SOURCES) {
-    const found = await readPoseFile(`${sessionDir}/${name}`)
-    if (found) return found
+    if (name === 'lingbot-map.poses.json' && (await lingBotCloudCollapsed(sessionDir))) continue
+    const poses = await readPoseFile(`${sessionDir}/${name}`)
+    if (poses) return { source: name, poses }
   }
   return null
 }

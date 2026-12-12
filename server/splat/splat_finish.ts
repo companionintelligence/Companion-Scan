@@ -26,8 +26,11 @@
  *   The output format is picked from the output filename. `.sog` is written as
  *   ONE bundled ZIP file (not a directory). Exit code is non-zero on failure.
  *   SOG SH compression can use a GPU adapter; `-g cpu` forces the always-available
- *   CPU path (fast enough: <1s for ~19k gaussians) and avoids contending with
- *   the Ollama/torch GPUs on this box. Writing .compressed.ply needs no GPU.
+ *   CPU path and avoids contending with the Ollama/torch GPUs on this box. The CPU
+ *   path's k-means time grows with the splat count and with how varied the SH data
+ *   is, so a large scene can take many minutes. Writing .compressed.ply needs no GPU
+ *   and is a single pass, so it runs first: a SOG leg that fails or is stopped leaves
+ *   it in place.
  */
 
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
@@ -90,9 +93,32 @@ export interface SplatFinishRunOptions {
 
 export type SplatFinishStatus = 'ok' | 'skipped' | 'error'
 
+/** One leg's outcome as the manifest records it: the file it landed, or why it did not land one. */
+export interface SplatFinishLeg {
+  status: 'ok' | 'error'
+  exitCode?: number
+  error?: string
+  /** Basename of the file the leg landed, when it did. */
+  path?: string
+  /** Byte size of that file, when the leg landed it. */
+  bytes?: number
+}
+
+/** Each leg's outcome, so that one leg failing does not hide the other. */
+export interface SplatFinishLegs {
+  compressedPly: SplatFinishLeg
+  sog: SplatFinishLeg
+}
+
+/**
+ * The finish manifest with each leg's outcome. Declared here so the shared type in src/world/types.ts stays as it is;
+ * adding `legs?: SplatFinishLegs` to that type makes this alias collapse to nothing.
+ */
+export type SplatFinishManifestWithLegs = SplatFinishManifest & { legs?: SplatFinishLegs }
+
 export interface SplatFinishResult {
   status: SplatFinishStatus
-  manifest: SplatFinishManifest
+  manifest: SplatFinishManifestWithLegs
   /** Absolute path of the landed .sog when status is 'ok'. */
   sogPath?: string
   /** Absolute path of the landed .compressed.ply when status is 'ok'. */
@@ -210,90 +236,59 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   }
   baseManifest.gaussianCount = gaussianCount
 
-  // 4. Leg 1: PLY → SOG bundle.
-  const sogArgs = buildSogArgs(params.cliPath, opts.splatPlyPath, opts.outputSogPath, params)
-  let sogRun: { code: number; stderr: string; timeoutReason?: string | null }
-  try {
-    sogRun = opts._spawn
-      ? await opts._spawn(nodeBin, sogArgs, {})
-      : await defaultSpawn(nodeBin, sogArgs, {}, opts.signal)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    // node vanished between the probe and the spawn: still a missing tool.
-    if (isNotFoundSpawnError(e)) {
-      return _finish(manifestPath, {
-        ...baseManifest,
-        status: 'skipped',
-        ...toolSkip(nodeLookup, { found: false, path: nodeBin, searched: [nodeBin] }, 'node for splat-transform'),
-      }, 0, msg)
-    }
-    return _finish(manifestPath, {
-      ...baseManifest,
-      status: 'error',
-      error: `splat-transform spawn failed: ${msg}`,
-    }, 3, msg)
-  }
-  if (sogRun.code !== 0) {
-    return _finish(manifestPath, {
-      ...baseManifest,
-      status: 'error',
-      error: sogRun.timeoutReason
-        ? `splat-transform (sog) ${sogRun.timeoutReason} and was stopped`
-        : `splat-transform (sog) exited ${sogRun.code}`,
-      timing: { elapsedMs: Date.now() - started },
-    }, sogRun.code, sogRun.stderr)
-  }
+  // node vanished between the probe and a spawn: still a missing tool, so it is the same skip as at the probe.
+  const skipNoNode = (run: LegRun) => _finish(manifestPath, {
+    ...baseManifest,
+    status: 'skipped',
+    ...toolSkip(nodeLookup, { found: false, path: nodeBin, searched: [nodeBin] }, 'node for splat-transform'),
+  }, 0, legLog(run))
 
-  // 5. Leg 2: PLY → compressed PLY.
-  const compressedArgs = buildCompressedArgs(params.cliPath, opts.splatPlyPath, opts.outputCompressedPlyPath)
-  let compressedRun: { code: number; stderr: string; timeoutReason?: string | null }
-  try {
-    compressedRun = opts._spawn
-      ? await opts._spawn(nodeBin, compressedArgs, {})
-      : await defaultSpawn(nodeBin, compressedArgs, {}, opts.signal)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    return _finish(manifestPath, {
-      ...baseManifest,
-      status: 'error',
-      error: `splat-transform spawn failed: ${msg}`,
-    }, 3, msg)
-  }
-  if (compressedRun.code !== 0) {
-    return _finish(manifestPath, {
-      ...baseManifest,
-      status: 'error',
-      error: compressedRun.timeoutReason
-        ? `splat-transform (compressed.ply) ${compressedRun.timeoutReason} and was stopped`
-        : `splat-transform (compressed.ply) exited ${compressedRun.code}`,
-      timing: { elapsedMs: Date.now() - started },
-    }, compressedRun.code, compressedRun.stderr)
-  }
+  // 4. Two legs, cheapest first. The compressed PLY is one pass and finishes quickly at any size; the SOG bundle's
+  //    k-means can run for a long time on a large scene. Each leg records its own outcome in `legs`, so a SOG leg that
+  //    fails or is stopped leaves the compressed PLY in place, and the manifest says that it is usable. A run stopped
+  //    while the compressed leg runs does not start the SOG leg.
+  const compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, opts.splatPlyPath, opts.outputCompressedPlyPath), opts)
+  if (isMissingNode(compressedRun)) return skipNoNode(compressedRun)
+  const sogRun = opts.signal?.aborted
+    ? null
+    : await runLeg(nodeBin, buildSogArgs(params.cliPath, opts.splatPlyPath, opts.outputSogPath, params), opts)
+  if (sogRun && isMissingNode(sogRun)) return skipNoNode(sogRun)
 
-  // 6. Verify + size the outputs. A zero-exit run with no artifact is an error.
-  const sogInfo = await statQuietly(opts.outputSogPath)
+  // 5. Each leg's output is checked on its own. A leg that exited 0 but left no file is an error of that leg.
   const compressedInfo = await statQuietly(opts.outputCompressedPlyPath)
-  if (!sogInfo?.isFile() || !compressedInfo?.isFile()) {
-    const missing = !sogInfo?.isFile() ? opts.outputSogPath : opts.outputCompressedPlyPath
+  const sogInfo = await statQuietly(opts.outputSogPath)
+  const legs: SplatFinishLegs = {
+    compressedPly: legOutcome('compressed.ply', compressedRun, compressedInfo, opts.outputCompressedPlyPath),
+    sog: sogRun
+      ? legOutcome('sog', sogRun, sogInfo, opts.outputSogPath)
+      : { status: 'error', exitCode: 3, error: 'splat-transform (sog) not started: the run was stopped' },
+  }
+  const log = [legLog(compressedRun), sogRun ? legLog(sogRun) : ''].join('\n').trim()
+
+  // 6. Any failed leg fails the run. The manifest keeps every leg's outcome, so a leg that succeeded stays usable.
+  const failed = [legs.compressedPly, legs.sog].filter(leg => leg.status === 'error')
+  if (failed.length > 0) {
     return _finish(manifestPath, {
       ...baseManifest,
       status: 'error',
-      error: `splat-transform finished but produced no output: ${missing}`,
+      error: failed.map(leg => leg.error).join('; '),
+      legs,
       timing: { elapsedMs: Date.now() - started },
-    }, 0, `${sogRun.stderr}\n${compressedRun.stderr}`.trim())
+    }, failed[0]?.exitCode ?? 0, log)
   }
 
   const sizes: SplatFinishSizes = {
     inputBytes,
-    sogBytes: sogInfo.size,
-    compressedBytes: compressedInfo.size,
+    sogBytes: sogInfo?.size ?? 0,
+    compressedBytes: compressedInfo?.size ?? 0,
   }
-  const manifest: SplatFinishManifest = {
+  const manifest: SplatFinishManifestWithLegs = {
     ...baseManifest,
     status: 'ok',
     sogPath: opts.outputSogPath.split('/').pop(),
     compressedPlyPath: opts.outputCompressedPlyPath.split('/').pop(),
     sizes,
+    legs,
     timing: { elapsedMs: Date.now() - started },
   }
   await writeManifest(manifestPath, manifest)
@@ -304,9 +299,72 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     sogPath: opts.outputSogPath,
     compressedPlyPath: opts.outputCompressedPlyPath,
     sizes,
-    log: `${sogRun.stderr}\n${compressedRun.stderr}`.trim(),
+    log,
     exitCode: 0,
   }
+}
+
+/** A leg's process outcome, or the error that kept it from starting. */
+type LegRun = { code: number; stderr: string; timeoutReason?: string | null } | { spawnError: unknown }
+
+/** One CLI leg. A spawn that throws is returned rather than thrown, so that the other leg still gets its turn. */
+async function runLeg(bin: string, args: string[], opts: SplatFinishRunOptions): Promise<LegRun> {
+  try {
+    return opts._spawn
+      ? await opts._spawn(bin, args, {})
+      : await defaultSpawn(bin, args, {}, opts.signal)
+  } catch (spawnError) {
+    return { spawnError }
+  }
+}
+
+/** A spawn that found no node binary: the tool is missing, which is a skip, not an error. */
+function isMissingNode(run: LegRun): boolean {
+  return 'spawnError' in run && isNotFoundSpawnError(run.spawnError)
+}
+
+function legLog(run: LegRun): string {
+  return 'spawnError' in run ? errorText(run.spawnError) : run.stderr
+}
+
+/** A leg's outcome: an error if it could not start, exited non-zero, or exited zero without leaving its file. */
+function legOutcome(label: string, run: LegRun, info: Stats | null, outputPath: string): SplatFinishLeg {
+  if ('spawnError' in run) {
+    return { status: 'error', exitCode: 3, error: `splat-transform spawn failed: ${errorText(run.spawnError)}` }
+  }
+  if (run.code !== 0) {
+    return {
+      status: 'error',
+      exitCode: run.code,
+      error: run.timeoutReason
+        ? `splat-transform (${label}) ${run.timeoutReason} and was stopped`
+        : `splat-transform (${label}) exited ${run.code}`,
+    }
+  }
+  if (!info || !info.isFile()) {
+    return { status: 'error', exitCode: 0, error: `splat-transform finished but produced no output: ${outputPath}` }
+  }
+  return { status: 'ok', exitCode: 0, path: outputPath.split('/').pop(), bytes: info.size }
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/**
+ * Removes what an earlier run derived from the splat that a new training has just replaced: the .sog and the finish
+ * manifest that numbers it, and the compressed PLY unless this training wrote a new one. Left in place they describe a
+ * splat that is no longer on disk. The editor would show the old bytes under the new numbers while the chained finish
+ * runs, and for good when the finish is off or cancelled. A file that is not there is not an error.
+ */
+export async function removeSplatDerivativesOfPreviousRun(opts: {
+  scansDir: string
+  base: string
+  trainWroteCompressed: boolean
+}): Promise<void> {
+  const names = [`${opts.base}.sog`, `${opts.base}.splat-finish.manifest.json`]
+  if (!opts.trainWroteCompressed) names.push(`${opts.base}.compressed.ply`)
+  for (const name of names) await fs.rm(`${opts.scansDir}/${name}`, { force: true })
 }
 
 async function statQuietly(path: string): Promise<Stats | null> {
@@ -358,13 +416,13 @@ async function defaultSpawn(
   return { code: output.code, stderr, timeoutReason: output.timeoutReason }
 }
 
-async function writeManifest(path: string, manifest: SplatFinishManifest): Promise<void> {
+async function writeManifest(path: string, manifest: SplatFinishManifestWithLegs): Promise<void> {
   await writeRunnerManifest(path, manifest, 'splat-finish')
 }
 
 function _finish(
   manifestPath: string,
-  manifest: SplatFinishManifest,
+  manifest: SplatFinishManifestWithLegs,
   exitCode: number,
   log: string,
 ): Promise<SplatFinishResult> {
