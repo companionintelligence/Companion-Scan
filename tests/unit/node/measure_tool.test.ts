@@ -132,4 +132,32 @@ test('a hidden scan is passed through as the area tool passes it; a tap with not
   assert.equal(tool.handleClick(x, y, camera), true, 'the tap is still the tool\'s')
   assert.equal(tool.handleClick(x, y, camera), true)
   assert.equal(tool.lastDistanceM, null)
+  assert.equal(scene.getObjectByName('measure-overlay'), undefined, 'and no marker is drawn')
+})
+
+test('a replaced scene drops the points picked in the old one', (t) => {
+  fakeDocument(t)
+  const before = room()
+  let scene = before.scene
+  const tool = new MeasureTool(() => scene, viewport)
+  tool.toggle()
+  const first = ndcOf(before.camera, A)
+  tool.handleClick(first.x, first.y, before.camera)
+
+  // A Place switch: viewer.ts builds a new scene. The next tap is point 1 there, not point 2 of a pair across Places.
+  const after = room()
+  scene = after.scene
+  const next = ndcOf(after.camera, B)
+  tool.handleClick(next.x, next.y, after.camera)
+  assert.equal(tool.lastDistanceM, null)
+  assert.ok(after.scene.getObjectByName('measure-overlay'), 'its marker is in the scene on screen')
+
+  // A finished measurement goes on the first frame drawn after the switch.
+  const end = ndcOf(after.camera, A)
+  tool.handleClick(end.x, end.y, after.camera)
+  assert.ok(tool.lastDistanceM !== null)
+  scene = room().scene
+  tool.updateLabel(after.camera)
+  assert.equal(tool.lastDistanceM, null)
+  assert.equal(after.scene.getObjectByName('measure-overlay'), undefined)
 })

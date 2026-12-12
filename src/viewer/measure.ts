@@ -102,14 +102,15 @@ export class MeasureTool {
     if (!this._active) return false
     const scene = this.getScene()
     if (!scene) return false
+    this._syncScene()
 
     this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
     // The area tool's rule for what a point may be put on. Among what it passes through is the move tool's invisible
     // plane, which stays in the scene once the gizmo has been used and sits in front of the floor.
-    const hits = this._raycaster.intersectObjects(scene.children, true).filter((h) => isPickable(h.object))
-    if (hits.length === 0) return true // consume the click anyway in measure mode
+    const hit = this._raycaster.intersectObjects(scene.children, true).find((h) => isPickable(h.object))
+    if (!hit) return true // consume the click anyway in measure mode
 
-    const point = hits[0].point.clone()
+    const point = hit.point.clone()
     if (this._points.length >= 2) this.clear()
     this._points.push(point)
     this._draw(scene)
@@ -122,6 +123,7 @@ export class MeasureTool {
 
   /** Re-project the distance label each frame (call from the render loop) */
   updateLabel(camera: THREE.Camera): void {
+    this._syncScene()
     if (!this._label || this._points.length !== 2) return
     const mid = this._points[0].clone().add(this._points[1]).multiplyScalar(0.5)
     mid.project(camera)
@@ -134,6 +136,14 @@ export class MeasureTool {
     this._label.classList.remove('is-hidden')
     this._label.style.setProperty('--label-x', `${(mid.x * 0.5 + 0.5) * w}px`)
     this._label.style.setProperty('--label-y', `${(-mid.y * 0.5 + 0.5) * h}px`)
+  }
+
+  /**
+   * The scene was replaced (a Place switch, initWorldScene in viewer.ts): the points, the line and the label belong to
+   * the one that is gone. Without this a point left from the old Place paired with the next tap in the new one.
+   */
+  private _syncScene(): void {
+    if (this._group && this._group.parent !== this.getScene()) this.clear()
   }
 
   private _draw(scene: THREE.Scene): void {
