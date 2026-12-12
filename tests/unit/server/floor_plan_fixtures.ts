@@ -191,7 +191,7 @@ export interface CapturedRoomOptions {
 
 /**
  * Write a captured room into `dir`: `lingbot-map.point-cloud.ply` (the room in LingBot's frame), `lingbot-map.poses.json`
- * (each keyframe's camera in LingBot's frame, as the LingBot worker writes it: an OpenCV world-to-camera under
+ * (each keyframe's camera in LingBot's frame, as the LingBot worker writes it: an OpenCV camera-to-world under
  * `cameraToWorld`) and `keyframes.jsonl` (the same keyframes' AR poses: metric, Y up, OpenGL camera axes).
  */
 export async function writeCapturedRoom(dir: string, opts: CapturedRoomOptions = {}): Promise<{ points: number }> {
@@ -234,13 +234,10 @@ export async function writeCapturedRoom(dir: string, opts: CapturedRoomOptions =
       ...(scaleMode === undefined ? {} : { scaleMode }),
       ...(camera ? { intrinsics: { fovYDeg: camera.fovYDeg, width: 480, height: 640 } } : {}),
     }))
-    // The same camera in LingBot's frame (OpenGL axes), then as LingBot writes it: OpenCV world-to-camera.
+    // The same camera in LingBot's frame, with the camera axes LingBot writes it in: OpenCV's, so y and z turned round.
     const rLb = mul3(frame.rotation, quatMatrix(q))
     const cLb = toLingbot(position)
-    const rCv = rLb.map((row) => [row[0]!, -row[1]!, -row[2]!])
-    const w = transposeM(rCv)
-    const t = apply3(w, cLb).map((v) => -v)
-    lingbotFrames.push({ file, cameraToWorld: [[...w[0]!, t[0]!], [...w[1]!, t[1]!], [...w[2]!, t[2]!]] })
+    lingbotFrames.push({ file, cameraToWorld: rLb.map((row, i) => [row[0]!, -row[1]!, -row[2]!, cLb[i]!]) })
   }
   if (write.keyframes) await fs.writeFile(`${dir}/keyframes.jsonl`, poseLines.join('\n') + '\n')
   if (write.poses) await fs.writeFile(`${dir}/lingbot-map.poses.json`, JSON.stringify({ frames: lingbotFrames }))

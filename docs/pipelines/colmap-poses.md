@@ -30,11 +30,11 @@ Into the session directory, deliberately mirroring LingBot-Map's outputs:
 | `colmap.point-cloud.ply` | Sparse triangulated cloud (xyz + rgb), used to seed Brush's splat init |
 | `colmap-poses.manifest.json` | Run index — status, registered image count, point count, timing, plus `gravityAligned` and the pre-rotation `upAxis` (see below) |
 
-`cameraToWorld` holding a *world-to-camera* matrix is a misnomer inherited
-from `lingbot_map_worker.py`. It is preserved on purpose: matching the format
-byte-for-byte is what lets `buildBrushDataset` read either provider through
-one already-audited conversion (`openCvW2cToC2w`) rather than growing a
-second pose path (ADR 0001).
+`cameraToWorld` holding a *world-to-camera* matrix is a misnomer: the key comes
+from `lingbot-map.poses.json`, where it is true. It is kept on purpose, so that
+`buildBrushDataset` reads either provider's file through one path (ADR 0001).
+That reader knows which solver wrote the file, and converts COLMAP's matrix with
+`openCvW2cToC2w` and LingBot's with `openCvC2wToOpenGl`.
 
 ## The emitted model is gravity-aligned (world +Y up)
 

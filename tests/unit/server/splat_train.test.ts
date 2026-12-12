@@ -396,8 +396,8 @@ async function makePoselessSession(tmp: string, files = ['kf-00000.jpg', 'kf-000
 test('buildBrushDataset falls back to lingbot-map.poses.json when records lack pose', async () => {
   const tmp = await makeTempDir({ prefix: 'splat-pose-' })
   const sessionDir = await makePoselessSession(tmp)
-  // Identity cameraToWorld (OpenCV w2c) → the driver inverts + flips Y/Z axes,
-  // yielding the OpenGL c2w diag(1,-1,-1,1). Only kf-00000 is given a pose.
+  // Identity cameraToWorld (OpenCV c2w) → the driver flips the Y/Z axes,
+  // yielding the OpenGL c2w diag(1,-1,-1,1).
   await fs.writeFile(`${sessionDir}/lingbot-map.poses.json`, JSON.stringify({
       frames: [
         { file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] },

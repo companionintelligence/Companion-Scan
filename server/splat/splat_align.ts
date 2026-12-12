@@ -403,10 +403,10 @@ export function metricCentresFromKeyframes(
 /**
  * Camera centres from a solved pose file, keyed by keyframe filename.
  *
- * `readSolvedPoses` has already done the OpenCV world-to-camera → OpenGL
- * camera-to-world conversion (`openCvW2cToC2w`), so the centre is just the
+ * `readSolvedPoses` has already turned whatever the solver wrote into an OpenGL
+ * camera-to-world, so the centre is just the
  * translation column — the same quantity `buildBrushDataset` feeds Brush. Not
- * re-deriving it here is the point: one conversion, two consumers (ADR 0001).
+ * re-deriving it here is the point: one reader, two consumers (ADR 0001).
  */
 export function sfmCentresFromPoses(poses: Map<string, number[][]>): Map<string, Vec3Tuple> {
   const out = new Map<string, Vec3Tuple>()

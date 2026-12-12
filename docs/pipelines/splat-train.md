@@ -150,9 +150,12 @@ auto-chains one (`SPLAT_TRAIN_AUTO_POSES=0` to opt out):
 | COLMAP | `colmap-poses` | `colmap.poses.json` + `colmap.point-cloud.ply` | CPU only |
 | LingBot-Map | `lingbot-map-reconstruct` | `lingbot-map.poses.json` + `lingbot-map.point-cloud.ply` | GPU |
 
-Both write the same format, so `buildBrushDataset` reads either through one
-path (ADR 0001); COLMAP is tried first because it is the one that can run
-anywhere. See [`colmap-poses.md`](colmap-poses.md).
+Both files have the same shape, so `buildBrushDataset` reads either through one
+path (ADR 0001). Their matrices do not mean the same thing (COLMAP's are
+world-to-camera, LingBot's camera-to-world), and the reader converts each its own
+way (`tests/unit/server/solved_pose_sources.test.ts`). COLMAP is tried first
+because it is the one that can run anywhere. See
+[`colmap-poses.md`](colmap-poses.md).
 
 LingBot-Map reconstructs a capped number of frames (`LINGBOT_MAP_MAX_FRAMES`,
 16 by default), spread over the whole walk, so on a long walk its pose file

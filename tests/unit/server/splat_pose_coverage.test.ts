@@ -31,9 +31,9 @@ const TINY_JPEG = new Uint8Array([
 
 const kf = (i: number) => `kf-${String(i).padStart(5, '0')}.jpg`
 
-/** An OpenCV world-to-camera matrix for a camera at x = i, as the solvers' pose files hold it. */
-function w2c(i: number): number[][] {
-  return [[1, 0, 0, -i], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+/** A camera at x = i, unturned, as each solver's pose file holds it: COLMAP's a world-to-camera, LingBot's a camera-to-world. */
+function matrixFor(name: string, i: number): number[][] {
+  return [[1, 0, 0, name === 'colmap.poses.json' ? -i : i], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
 }
 
 /** A pose-less session (as photo and video ingest write them) of `n` frames. */
@@ -51,7 +51,7 @@ async function ingestedSession(n: number): Promise<{ root: string; dir: string }
 }
 
 async function writePoses(dir: string, name: string, frames: number[]): Promise<void> {
-  await fs.writeFile(`${dir}/${name}`, JSON.stringify({ frames: frames.map((i) => ({ file: kf(i), cameraToWorld: w2c(i) })) }))
+  await fs.writeFile(`${dir}/${name}`, JSON.stringify({ frames: frames.map((i) => ({ file: kf(i), cameraToWorld: matrixFor(name, i) })) }))
 }
 
 /** LingBot's evenly spread 16 of 120. */

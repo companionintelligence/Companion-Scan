@@ -406,7 +406,10 @@ the fetch script.
 - The Python worker has not yet been wired into the optimisation pipeline.
   When the source scan's `.opt.glb` is rebuilt, the `.lingbot.glb` sidecar
   remains valid but is not merged into the optimised file.
-- `cameraToWorld` matrices in `lingbot-map.poses.json` are in the LingBot-Map
+- `cameraToWorld` matrices in `lingbot-map.poses.json` are camera-to-world in
+  OpenCV camera axes, as the model returns them (`colmap.poses.json` uses the
+  same key for a world-to-camera; `server/splat/splat_train_dataset.ts` reads
+  each its own way). They are in the LingBot-Map
   output frame, not Companion-Scan's ENU/Y-up world frame. The viewer renders
   them under the selected scan's transform — gizmo edits move both together,
   but cross-scan alignment requires an `align-scan` pass.

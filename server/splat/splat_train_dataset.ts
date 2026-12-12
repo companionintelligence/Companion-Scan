@@ -646,10 +646,22 @@ export function poseToMatrix(pose: NonNullable<KeyframeRecord['pose']>): number[
  * COLMAP comes first deliberately: it is the CPU solver, so it is the one that
  * can actually have run on an arbitrary host, and when both exist the COLMAP
  * model is the one with a measured reprojection error behind it. Both files
- * share a format — see `openCvW2cToC2w` — so this is a lookup order, not two
- * code paths (ADR 0001).
+ * have one shape, so this is a lookup order and not two code paths (ADR 0001);
+ * only what their matrices mean differs, see `POSE_CONVERSIONS`.
  */
 export const POSE_SOURCES = ['colmap.poses.json', 'lingbot-map.poses.json'] as const
+
+type PoseSource = (typeof POSE_SOURCES)[number]
+
+/**
+ * How to read each solver's `cameraToWorld` matrix. The key is the same and the matrix is not: LingBot-Map's is a
+ * camera-to-world, COLMAP's a world-to-camera. Chosen by file name, so a session solved before this was right is read
+ * correctly too.
+ */
+const POSE_CONVERSIONS: Record<PoseSource, (matrix: unknown) => number[][] | null> = {
+  'colmap.poses.json': openCvW2cToC2w,
+  'lingbot-map.poses.json': openCvC2wToOpenGl,
+}
 
 /** Seed point clouds, ordered to match POSE_SOURCES so frames agree. */
 export const SEED_CLOUDS = ['colmap.point-cloud.ply', 'lingbot-map.point-cloud.ply'] as const
@@ -683,7 +695,7 @@ export async function readSolvedPoses(sessionDir: string): Promise<Map<string, n
 
 /** A solver's per-frame poses, with the file they came from. */
 export interface SolvedPoseFile {
-  source: (typeof POSE_SOURCES)[number]
+  source: PoseSource
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
 }
@@ -697,7 +709,7 @@ export interface SolvedPoseFile {
 export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPoseFile | null> {
   for (const name of POSE_SOURCES) {
     if (name === 'lingbot-map.poses.json' && (await lingBotCloudCollapsed(sessionDir))) continue
-    const poses = await readPoseFile(`${sessionDir}/${name}`)
+    const poses = await readPoseFile(sessionDir, name)
     if (poses) return { source: name, poses }
   }
   return null
@@ -748,15 +760,16 @@ export async function readSolvedCamera(
   return null
 }
 
-/** Back-compat alias — the LingBot-only entry point this used to expose. */
+/** LingBot-Map's own poses, whichever other solver has run: for work on LingBot's own cloud. */
 export async function readLingbotPoses(sessionDir: string): Promise<Map<string, number[][]> | null> {
-  return await readPoseFile(`${sessionDir}/lingbot-map.poses.json`)
+  return await readPoseFile(sessionDir, 'lingbot-map.poses.json')
 }
 
-async function readPoseFile(path: string): Promise<Map<string, number[][]> | null> {
+/** The poses of one solver's file, each matrix converted as that solver means it. */
+async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Map<string, number[][]> | null> {
   let raw: string
   try {
-    raw = await fs.readFile(path, 'utf8')
+    raw = await fs.readFile(`${sessionDir}/${source}`, 'utf8')
   } catch {
     return null
   }
@@ -770,30 +783,51 @@ async function readPoseFile(path: string): Promise<Map<string, number[][]> | nul
   const out = new Map<string, number[][]>()
   for (const frame of parsed.frames) {
     if (typeof frame?.file !== 'string') continue
-    const c2w = openCvW2cToC2w(frame.cameraToWorld)
+    const c2w = POSE_CONVERSIONS[source](frame.cameraToWorld)
     if (c2w) out.set(frame.file, c2w)
   }
   return out.size > 0 ? out : null
 }
 
 /**
- * Convert a pose-file `cameraToWorld` entry into the row-major
+ * Convert a LingBot-Map `cameraToWorld` entry into the row-major
  * 4×4 OpenGL/Blender camera-to-world matrix Nerfstudio/Brush expect.
  *
- * Convention (verified against the sources, not the key name):
- *   - scripts/lingbot_map_worker.py writes the `extri` tensor from LingBot's
- *     `pose_encoding_to_extri_intri` UNMODIFIED under the key "cameraToWorld".
- *   - lingbot_map/utils/pose_enc.py documents that tensor as a 3×4 [R|t]
- *     "camera from world" transform in the OpenCV coordinate system
- *     (x-right, y-down, z-forward) — i.e. it is actually WORLD-TO-CAMERA
- *     despite the JSON key. (src/viewer/lingbot-map.ts only draws the
- *     translation column as an approximate path, so it never disambiguated.)
+ * The key is true of this solver. scripts/lingbot_map_worker.py stores the
+ * output of LingBot's `pose_encoding_to_extri_intri` unmodified, and that is a
+ * camera-to-world in OpenCV axes (x-right, y-down, z-forward):
+ * p_world = R·p_camera + t, with t the camera's centre. Its own demo.py says so
+ * in code, by inverting that output once to get a world-to-camera. Its docstring
+ * called it "camera from world" until commit b9dd1b1de5 (2026-10-14) corrected
+ * the wording. This reader had gone by the docstring and inverted a matrix that
+ * was already the right way round, which misplaced every camera but the first
+ * (the one LingBot puts at its origin).
+ *
+ * So only the camera axes change, OpenCV → OpenGL: negate the Y and Z basis
+ * columns. The world frame stays that of lingbot-map.point-cloud.ply, so NO
+ * world-axis flip.
+ *
+ * Accepts nested 3×4 / 4×4 rows or a flat row-major 12/16 array; returns null
+ * for anything else.
+ */
+export function openCvC2wToOpenGl(matrix: unknown): number[][] | null {
+  const m = normaliseMatrixRows(matrix)
+  if (!m) return null
+  return [...m.map((row) => [row[0], -row[1], -row[2], row[3]]), [0, 0, 0, 1]]
+}
+
+/**
+ * Convert a COLMAP `cameraToWorld` entry into the same matrix.
+ *
+ * For this solver the key is a misnomer: COLMAP holds each image's pose as a
+ * WORLD-TO-CAMERA [R|t] in OpenCV axes, and `buildPosesJson`
+ * (server/colmap/colmap_model.ts) writes it as it is.
  *
  * So the conversion here is:
  *   1. invert the OpenCV w2c:      c2w_cv = [Rᵀ | -Rᵀ·t]
  *   2. OpenCV → OpenGL camera axes: negate the Y and Z basis columns
  *      (c2w_gl = c2w_cv · diag(1, -1, -1, 1)) — same world frame as the
- *      lingbot-map.point-cloud.ply seed cloud, so NO world-axis flip.
+ *      colmap.point-cloud.ply seed cloud, so NO world-axis flip.
  *
  * Accepts nested 3×4 / 4×4 rows or a flat row-major 12/16 array; returns null
  * for anything else.

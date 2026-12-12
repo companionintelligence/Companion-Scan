@@ -15,7 +15,7 @@ import { COMPUTE_DEVICES, type ComputeDevice, isComputeDevice } from '../../src/
 import type { ScanReviewStatus } from '../../src/world/types.ts'
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import { parseLingBotMapPLY } from '../../src/shared/lingbot_map_ply.ts'
-import { openCvW2cToC2w } from '../splat/splat_train_dataset.ts'
+import { readLingbotPoses } from '../splat/splat_train_dataset.ts'
 import { sfmCentresFromPoses } from '../splat/splat_align.ts'
 import {
   budgetFromEnv,
@@ -297,26 +297,10 @@ async function readCloudSummary(path: string): Promise<{ count: number; extent: 
  * Diagonal of the box around the camera centres the worker solved, in the same
  * units as its cloud. Null when fewer than two cameras were solved, which leaves
  * the walk unmeasured and gives no extent verdict.
- *
- * The matrices are OpenCV world-to-camera (see openCvW2cToC2w), so the centres
- * come from inverting them, the way splat_train_dataset.ts reads this file.
  */
 async function measureCameraBaseline(sessionDir: string): Promise<number | null> {
-  let frames: unknown
-  try {
-    const parsed = JSON.parse(await fs.readFile(`${sessionDir}/lingbot-map.poses.json`, 'utf8')) as { frames?: unknown }
-    frames = parsed.frames
-  } catch {
-    return null
-  }
-  if (!Array.isArray(frames)) return null
-  const poses = new Map<string, number[][]>()
-  for (const frame of frames as Array<{ file?: unknown; cameraToWorld?: unknown } | null>) {
-    if (typeof frame?.file !== 'string') continue
-    const c2w = openCvW2cToC2w(frame.cameraToWorld)
-    if (c2w) poses.set(frame.file, c2w)
-  }
-  const centres = [...sfmCentresFromPoses(poses).values()]
+  const poses = await readLingbotPoses(sessionDir)
+  const centres = poses ? [...sfmCentresFromPoses(poses).values()] : []
   return centres.length >= 2 ? boxDiagonal(centres.flat()) : null
 }
 

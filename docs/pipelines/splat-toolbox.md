@@ -135,8 +135,9 @@ while listing `brush-cli` as an available bin. Full setup in
 
 Invariants preserved by the dataset converter: Nerfstudio `camera_model` is
 **PERSPECTIVE**, and poses are emitted as OpenGL camera-to-world with **no extra
-axis flip** (LingBot's `cameraToWorld` is treated as OpenCV world-to-camera and
-converted).
+axis flip** (a solver's poses are converted to that first: LingBot's
+`cameraToWorld` is a camera-to-world in OpenCV axes, COLMAP's a world-to-camera
+under the same key).
 
 ---
 

@@ -35,12 +35,12 @@
  * Convention note — this is the part that silently corrupts a reconstruction
  * if you get it wrong. COLMAP stores each image's pose as a quaternion +
  * translation that together form the **world-to-camera** transform in the
- * **OpenCV** axis convention (x-right, y-down, z-forward). That is byte-for-
- * byte the same convention `lingbot_map_worker.py` writes into
- * `lingbot-map.poses.json` under the (misleading) key `cameraToWorld` — see
- * the long comment on `openCvW2cToC2w` in splat_train_dataset.ts. Emitting
- * COLMAP poses in that same shape is therefore deliberate reuse of an
- * already-audited conversion, not a coincidence of field names.
+ * **OpenCV** axis convention (x-right, y-down, z-forward), and it is written
+ * out that way under the key `cameraToWorld`, which is a misnomer here. The key
+ * and the file's shape are `lingbot-map.poses.json`'s, so one reader serves
+ * both; the matrices are not the same (LingBot-Map's really is camera-to-world),
+ * and the reader converts each its own way: `openCvW2cToC2w` and
+ * `openCvC2wToOpenGl` in splat_train_dataset.ts.
  *
  * These parsers are pure (Uint8Array in, plain objects out) so they can be
  * unit-tested without COLMAP installed.
@@ -457,10 +457,10 @@ function worldToCamera3x4(img: ColmapImage): number[][] {
 /**
  * Build the `poses.json` payload from parsed COLMAP images.
  *
- * `cameraToWorld` carries the 3×4 world-to-camera [R|t] matrix — the same
- * OpenCV convention (and the same misleading key name) that
- * `lingbot-map.poses.json` uses, so a single reader and a single conversion
- * serve both producers. `name` is reduced to its basename because COLMAP
+ * `cameraToWorld` carries the 3×4 world-to-camera [R|t] matrix in OpenCV axes.
+ * The shape and the key are `lingbot-map.poses.json`'s, so a single reader serves
+ * both producers; that file's matrix is a camera-to-world, as the key says, and
+ * the reader knows the two apart. `name` is reduced to its basename because COLMAP
  * paths are relative to its own image root, while the dataset builder keys
  * frames by the bare `kf-NNNNN.jpg` filename. A solve over several sessions
  * keeps the folder instead, because the basename is the same in every session:

@@ -11,11 +11,11 @@
  * which means a scan can reconstruct end-to-end on a laptop.
  *
  * Per ADR 0001 this deliberately does **not** invent a new pose format: it
- * writes `colmap.poses.json` in the exact shape `lingbot-map.poses.json`
- * already uses (OpenCV world-to-camera 3×4 under the key `cameraToWorld`),
- * and a `colmap.point-cloud.ply` seed cloud mirroring
- * `lingbot-map.point-cloud.ply`. One reader and one conversion in
- * splat_train_dataset.ts serve both producers.
+ * writes `colmap.poses.json` in the shape `lingbot-map.poses.json` already
+ * uses (a 3×4 per frame under the key `cameraToWorld`, though COLMAP's is an
+ * OpenCV world-to-camera), and a `colmap.point-cloud.ply` seed cloud mirroring
+ * `lingbot-map.point-cloud.ply`. One reader in splat_train_dataset.ts serves
+ * both producers.
  *
  * The two-pass mapper is not incidental. A single `colmap mapper` run over a
  * handheld indoor capture routinely registers a fraction of the frames and
