@@ -75,7 +75,7 @@ test('a fix that comes while a new Place is being typed keeps the form and its t
   await page.waitForTimeout(500)
   await expect(page.locator('#place-new-popup')).toBeVisible()
   await expect(page.locator('#place-new-name')).toHaveValue('Back room')
-  // The fix still reaches the form's empty coordinates: blank ones would save the Place at 0, 0.
+  // The fix still reaches the form's empty coordinates, so a Save made now has them.
   await expect(page.locator('#place-new-lat')).toHaveValue('51.5')
   await expect(page.locator('#place-new-lng')).toHaveValue('-0.12')
   await page.click('#place-new-close')

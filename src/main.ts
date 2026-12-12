@@ -3248,8 +3248,10 @@ function mountPlacePicker(
   const releaseGeoRedraw = (): void => {
     if (geoRedrawHeld && !sheet.hidden && !sheetBusy()) void render(true)
   }
+  // What the new-place form says when its name or coordinates can't be used (createPlace, below).
+  const newPlaceIncomplete = 'Enter a project name and valid latitude/longitude.'
   // A fix held back from an open new-place form still fills the form's empty coordinates (and address), so a Save made
-  // before the form closes carries the fix and not blank fields, which save as 0, 0.
+  // before the form closes carries the fix instead of being refused for blank coordinates.
   const fillNewPlaceFromFix = (): void => {
     const fix = geoTracker.snapshot()
     const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')
@@ -3257,6 +3259,9 @@ function mountPlacePicker(
     if (!fix || !lat || !lng || lat.value !== '' || lng.value !== '') return
     lat.value = String(fix.lat)
     lng.value = String(fix.lng)
+    // A Save tapped before the fix came was refused for the blank coordinates. That message no longer applies.
+    const formStatus = sheet.querySelector<HTMLElement>('#place-new-status')
+    if (formStatus?.textContent === newPlaceIncomplete) formStatus.textContent = ''
     const address = sheet.querySelector<HTMLInputElement>('#place-new-address')
     if (address && address.value === '' && fix.address) {
       address.value = fix.address
@@ -3591,7 +3596,7 @@ function mountPlacePicker(
       const longitude = lng.value.trim() === '' ? Number.NaN : Number(lng.value)
       const name = composeProjectName(address, projectName)
       if (!name || !placeType || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-        setFormStatus('Enter a project name and valid latitude/longitude.')
+        setFormStatus(newPlaceIncomplete)
         return
       }
       // The fix this sheet was drawn with, or one that came while the form was open (fillNewPlaceFromFix).
