@@ -642,6 +642,34 @@ test('a camera the Android plugin was refused ends the start there: the web runt
   assert.equal(fallbackBuilt, 0)
 })
 
+test('nativeFailure() is about the latest start: what an earlier one said is dropped when native is tried again', async () => {
+  const plugin = fakePlugin()
+  plugin.startFails = 'ARCore could not create a session: the session could not be created'
+  let fallbacks = 0
+  const provider = new NativeARProvider(options(plugin, {
+    fallback: async () => {
+      fallbacks += 1
+      throw new Error('WebXR not supported on this device')
+    },
+  }))
+  const warn = console.warn
+  console.warn = () => undefined
+  try {
+    await provider.start(fakeCanvas()).catch(() => undefined)
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(fallbacks, 1)
+  assert.match(provider.nativeFailure() ?? '', /ARCore could not create a session/)
+  plugin.startFails = NATIVE_REFUSED
+  await assert.rejects(provider.start(fakeCanvas()), /Camera permission was not granted/)
+  assert.equal(provider.nativeFailure(), null, 'the refusal is not reported as the earlier failure')
+  plugin.startFails = null
+  await provider.start(fakeCanvas())
+  assert.equal(provider.activeRuntime(), 'native')
+  assert.equal(provider.nativeFailure(), null)
+})
+
 test('a native failure that only mentions permission still hands over to the web runtime', async () => {
   // Only the plugin's own refusal ends the start. Anything else, however worded, is something the web runtime may get past.
   const plugin = fakePlugin()

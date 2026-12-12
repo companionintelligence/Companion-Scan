@@ -231,8 +231,8 @@ const CAMERA_REFUSED = 'Camera permission was not granted, so AR cannot start.'
  * Capacitor has recorded short of a grant: 'denied' is also what a prompt dismissed with Back leaves behind. Android
  * answers a refusal for good at once, without a dialog. Any answer but a grant ends the start as the plugin's
  * cameraPermissionCallback would, with its words, so start() does not ask again (Capacitor reports a first refusal as
- * 'prompt-with-rationale', not 'denied'). The web runtime the page falls back to still asks for the camera for its own
- * getUserMedia, as it did after the plugin's refusal. A camera already granted, a plugin without Capacitor's permission
+ * 'prompt-with-rationale', not 'denied'). The refusal ends the start there too: start() does not hand it to the web
+ * runtime, whose getUserMedia would ask again. A camera already granted, a plugin without Capacitor's permission
  * methods or a request that itself fails leaves the capabilities as they were. start() then asks as it always has.
  */
 async function capabilitiesOnceCameraAnswered(
@@ -521,7 +521,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
         : () => worldMapNameFromPage() ?? null
   }
 
-  /** Why the native session did not start and the web runtime took over. Null while native is running. */
+  /** Why the native session did not start and the web runtime took over, on the latest start. Null while native is running. */
   nativeFailure(): string | null {
     return this.failure
   }
@@ -630,6 +630,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // A stop still on its way to the plugin lands first (see `stopping`).
     if (this.stopping) await this.stopping.catch(() => undefined)
     const stops = this.stops
+    // What an earlier start's failure said is not this start's.
+    this.failure = null
     try {
       await this.startNative(canvas, stops)
     } catch (err) {

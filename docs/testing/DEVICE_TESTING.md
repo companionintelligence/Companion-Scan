@@ -5,7 +5,8 @@ Manual test protocol for real phones against a tailnet server (see
 browser: **iPhone Safari** runs the 8th Wall SLAM scanner; **Android Chrome** runs the
 native WebXR scanner. The Scan shells (the iOS and Android apps) start on a third, the
 phone's own ARKit or ARCore session through the `ScanAR` plugin, and fall back to 8th Wall,
-then WebXR, when it cannot start: Checklist D for the iOS app, Checklist E for the Android app.
+then WebXR, when it cannot start for any reason but a refused camera: Checklist D for the iOS
+app, Checklist E for the Android app.
 A Meta Quest 3 runs the WebXR scanner in scene mode, on the room the headset already knows,
 from `/quest.html`: Checklist F.
 
