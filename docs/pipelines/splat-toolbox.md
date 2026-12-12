@@ -292,15 +292,35 @@ CLI (an npm devDependency, run via node) on a scan's trained
   and `bytes`).
 
 The compressed PLY leg runs first. It is one pass that finishes quickly at any
-size, while the SOG leg's CPU k-means grows with the splat count and with how
-varied the SH data is. The SOG leg still runs on the CPU by default, and each leg
-has a one-hour default budget; neither yet depends on the host's GPU or on the
-splat count. A SOG leg that fails or is stopped does not take the compressed PLY
-down with it: the file stays on disk and `legs.compressedPly` records it as
-landed. The run is `error` in that case, and only an `ok` run sets `sogPath` and
-`compressedPlyPath`. A run stopped while the compressed PLY leg runs does not
-start the SOG leg. `tests/unit/server/splat_finish.test.ts` pins the order and
-the per-leg record.
+size, and each leg has a one-hour default budget. A SOG leg that fails or is
+stopped does not take the compressed PLY down with it: the file stays on disk and
+`legs.compressedPly` records it as landed. The run is `error` in that case, and
+only an `ok` run sets `sogPath` and `compressedPlyPath`. A run stopped while the
+compressed PLY leg runs does not start the SOG leg.
+
+**What compresses the `.sog`.** A GPU is used for one thing, clustering the
+spherical harmonics. On the CPU that is a single-threaded k-means whose time goes
+about with the passes times the square of the splat count until its codebook is
+full (65,536 entries). On an Apple M2 Max the default ten passes took 4 to 5
+minutes of CPU at 30,000 splats and did not finish a 400,000-splat room in an
+hour. With no adapter the CLI's own default does not fall back to the CPU: it
+exits with an error and leaves an empty file. So the finish job chooses:
+
+- `SPLAT_FINISH_GPU` unset or `auto`: the first GPU `splat-transform -L` lists
+  (software rasterisers such as llvmpipe are passed over), recorded in the
+  manifest as `params.gpu` and `params.adapter`. With none listed, the CPU; when
+  the run on it fails, also the CPU, and `legs.sog.reason` says what failed.
+- `cpu` or an adapter index: used as given, under the CPU limit below. A named
+  adapter that fails is an error of the run.
+- The CPU is not given a splat with harmonics above 30,000 gaussians
+  (`SOG_CPU_MAX_SPLATS`, at 10 passes; fewer `SPLAT_FINISH_SH_ITERS` raise it with
+  the square root, to about 95,000 at 1). The SOG leg is then `skipped` with a
+  `reason`, the run is `ok` without a `sogPath`, the job's result says so, and the
+  viewer loads the `.compressed.ply`, a larger download.
+- A splat without harmonics needs no GPU, and none is looked for.
+
+`tests/unit/server/splat_finish.test.ts` pins the order of the legs, the per-leg
+record and each of these choices.
 
 The viewer's splat layer **prefers the finished artifacts** (`.sog`, then
 `.compressed.ply`); the Splat Toolbox shows the compressed sizes and a
@@ -362,15 +382,16 @@ manually re-run it after tuning, via the job queue.
   ```
 - **CLI (box-side smoke):**
   ```sh
-  node node_modules/@playcanvas/splat-transform/bin/cli.mjs -w -g cpu \
-    <base>.splat.ply <base>.sog
+  node node_modules/@playcanvas/splat-transform/bin/cli.mjs -L   # the adapters
+  node node_modules/@playcanvas/splat-transform/bin/cli.mjs -w -g 0 \
+    <base>.splat.ply <base>.sog    # -g cpu only for a small splat
   node node_modules/@playcanvas/splat-transform/bin/cli.mjs -w \
     <base>.splat.ply <base>.compressed.ply
   ```
 
 **Env:** `SPLAT_FINISH_AUTO` (default on; `0` disables the auto-chain),
-`SPLAT_FINISH_GPU` (default `cpu`; a WebGPU adapter index from `-L` — dawn/
-Vulkan numbering, NOT a HIP id), `SPLAT_FINISH_SH_ITERS` (k-means iterations,
+`SPLAT_FINISH_GPU` (default `auto`; `cpu`, or a WebGPU adapter index from `-L` —
+dawn/Vulkan numbering, NOT a HIP id), `SPLAT_FINISH_SH_ITERS` (k-means iterations,
 default 10), `SPLAT_TRANSFORM_CLI` (override the cli.mjs path),
 `SPLAT_FINISH_NODE` (default `node` on PATH). A missing input splat, CLI or
 node → a `skipped` manifest with a remediation (a missing node used to fail the

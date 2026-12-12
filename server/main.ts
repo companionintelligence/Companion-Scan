@@ -6701,14 +6701,19 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
     await commitWorldJob(slug, jobId, (currentJob, current) => {
       currentJob.progress = 1
       if (result.status === 'ok') {
+        // A .sog left out on purpose (too large for the CPU) is named, and the job links the file there is.
+        const sog = result.manifest.legs?.sog
+        const noSog = sog?.status === 'skipped' ? sog.reason : undefined
         currentJob.status = 'completed'
-        currentJob.result = jobResultFor(currentJob)
+        currentJob.result = noSog
+          ? `Splat finished with splat-transform. The .compressed.ply is ready for delivery; no .sog was written: ${noSog}`
+          : jobResultFor(currentJob)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         currentJob.artifacts ??= []
         currentJob.artifacts.push({
-          type: 'splat-sog',
-          label: `${scan.name} web-optimized splat (.sog)`,
-          url: `/scans/${encodeURIComponent(`${base}.sog`)}`,
+          type: noSog ? 'splat-compressed' : 'splat-sog',
+          label: noSog ? `${scan.name} compressed splat (.compressed.ply)` : `${scan.name} web-optimized splat (.sog)`,
+          url: `/scans/${encodeURIComponent(`${base}.${noSog ? 'compressed.ply' : 'sog'}`)}`,
           metadata: {
             inputBytes: result.sizes?.inputBytes ?? null,
             sogBytes: result.sizes?.sogBytes ?? null,
@@ -7396,7 +7401,7 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
         metadata: { sessionId: scan.sessionId, canonicalLayer: 'detections' },
       }] : []
     case 'splat-finish':
-      // The real .sog artifact is appended by _runSplatFinishJob once the
+      // The finished file's artifact is appended by _runSplatFinishJob once the
       // splat-transform run lands; this base entry records the finish inputs.
       return scan ? [{
         type: 'splat-finish-plan',

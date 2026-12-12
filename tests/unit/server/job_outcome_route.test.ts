@@ -12,6 +12,7 @@ import { assert, assertEquals, assertFalse, assertStringIncludes } from './asser
 
 import { scanIdFor } from '../../../server/scan_id.ts'
 import type { WorldJob } from '../../../src/world/types.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
 import { startServer, type RunningServer } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -116,5 +117,38 @@ test('a job that needs camera frames the server does not have says what to do ab
     }
   } finally {
     await server.stop()
+  }
+})
+
+/** Stands in for the node that runs splat-transform: lists no adapter, and writes whatever output it is asked for. */
+const NO_GPU_NODE = `#!/bin/sh
+for last; do :; done
+[ "$last" = "-L" ] && exit 0
+printf x > "$last"
+`
+
+test('a finish that leaves the .sog out completes, says why, and links the compressed PLY', { skip: process.platform === 'win32' }, async () => {
+  const tools = await makeTempDir({ prefix: 'no-gpu-node-' })
+  await fs.writeFile(`${tools}/node.sh`, NO_GPU_NODE, { mode: 0o755 })
+  const names = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', ...Array.from({ length: 45 }, (_, i) => `f_rest_${i}`), 'opacity']
+  const server = await startServer({ SPLAT_FINISH_NODE: `${tools}/node.sh`, SPLAT_FINISH_GPU: '' }, async ({ scansDir, sessionsDir }) => {
+    await fs.mkdir(`${sessionsDir}/${SESSION}`, { recursive: true })
+    await fs.writeFile(`${sessionsDir}/${SESSION}/session.json`, JSON.stringify({ sessionId: SESSION, glbFilename: `${BASE}.glb` }))
+    await fs.writeFile(`${scansDir}/${BASE}.glb`, glb())
+    await fs.writeFile(`${scansDir}/${BASE}.json`, JSON.stringify({ sessionId: SESSION }))
+    await fs.writeFile(`${scansDir}/${BASE}.splat.ply`, 'ply\nformat binary_little_endian 1.0\nelement vertex 400000\n' +
+      names.map((name) => `property float ${name}\n`).join('') + 'end_header\n')
+  })
+  try {
+    const done = await settled(server, (await queue(server, { type: 'splat-finish', scanId: scanIdFor(`${BASE}.glb`) })).jobId)
+    assertEquals(done.status, 'completed', `${done.error}\n${server.log()}`)
+    assertStringIncludes(done.result ?? '', 'no .sog was written: no GPU adapter was found, and 400,000 splats')
+    assertFalse('outcome' in done, 'it made the compressed PLY, so it is not a skipped job')
+    const file = done.artifacts?.find((artifact) => artifact.type.startsWith('splat-c') || artifact.type === 'splat-sog')
+    assertEquals(file?.type, 'splat-compressed')
+    assertEquals(file?.url, `/scans/${BASE}.compressed.ply`)
+  } finally {
+    await server.stop()
+    await fs.rm(tools, { recursive: true })
   }
 })
