@@ -22,7 +22,8 @@ an agent described a Place as the scan saw it, not as its owner fixed it.
 
 - **ADR 0001:** `buildInventory` is the one row builder. `placeObjects` passes it the Things: the world's stored ones, or
   the ones `runThingCorrespondence` matched in memory (`byThing: true`, so an empty match means no objects, not a row per
-  sighting). It then turns each row into a `PlaceObject`. Edits go through `resolveThingTagsForScan` and
+  sighting, and the objects no Thing holds are left to the answer's own notes; 0005 lists them on the route). It then
+  turns each row into a `PlaceObject`. Edits go through `resolveThingTagsForScan` and
   `resolveThingEditsForWorld`, categories through `thingCategoryFor`, as in 0005.
 - `PlaceObject` keeps its fields. `label` is now a person's name when they gave one. New fields: `labelSource`,
   `kind` (the label it is filed under), `categorySource` and `sceneCategory` (the editor's room word). `category` is

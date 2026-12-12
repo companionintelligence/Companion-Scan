@@ -6,7 +6,7 @@
  * this is the job, the world file and the inventory route.
  *
  *  1. Before the job, the inventory lists what a scan saw, a guess with no position.
- *  2. The job files no Thing from a guess, and says it left them out.
+ *  2. The job files no Thing from a guess, says it left them out, and the inventory still lists them, with no position.
  *  3. A world an earlier build filed a guess in is made right by the next run, with the patches of the Thing that went.
  */
 import { assert, assertEquals } from './assert.ts'
@@ -75,6 +75,8 @@ test('the job makes no Thing of a guess, keeps the sofa the scans measured, and 
     const rows = await inventoryOf(server, world)
     assert(rows.some((row) => row.thingId !== null && row.label === 'sofa'), 'the sofa is a Thing\'s row')
     assert(!rows.some((row) => row.position?.y === GUESS_Y), 'no row says a chair stands at eye height')
+    // The chair is not lost: each walk saw one, and the list says so, with no place for it.
+    assertEquals(rows.filter((row) => row.label === 'chair').map((row) => [row.thingId, row.position]), [[null, null], [null, null]])
   } finally {
     await server.stop()
   }

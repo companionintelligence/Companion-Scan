@@ -64,6 +64,8 @@ export interface Walk {
   found: Found[]
   /** When its file was written, in minutes after T0 (the world lists scans newest file first). Default: after the walks before it. */
   written?: number
+  /** Never calibrated: placed by its GPS fix and compass, so in no frame the Place's Things are in. */
+  uncalibrated?: boolean
 }
 
 /** A lamp, as `Found`. */
@@ -82,7 +84,7 @@ export function sidecar(walk: Walk): Record<string, unknown> {
     ...(item.description ? { description: item.description } : {}),
   }))
   return {
-    ...sidecarOf(walk.name, { lat: where.lat, lng: where.lng, accuracy: 6, altitudeM: 12.5, bearing: 321, fixedAt: new Date(T0 + 8000).toISOString() }, TWO_POINT),
+    ...sidecarOf(walk.name, { lat: where.lat, lng: where.lng, accuracy: 6, altitudeM: 12.5, bearing: 321, fixedAt: new Date(T0 + 8000).toISOString() }, walk.uncalibrated ? null : TWO_POINT),
     projectId: 'proj-1',
     capturedAt: walk.capturedAt,
     detections,

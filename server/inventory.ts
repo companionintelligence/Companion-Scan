@@ -5,10 +5,13 @@
  *
  * It reads only what the editor's Items list reads, and stores nothing (ADR 0001):
  *
- * - **Rows.** The editor's rule (inventoryItems in src/viewer/viewer.ts): once thing correspondence has run, a row per
- *   Thing and one per object a person added that no Thing claims; before it has, a row per object of every scan. A
- *   scan's objects are its sidecar's detections, under the editor's ids (`thingLikesForScan` in ./thing_match.ts), and
- *   the objects people added (`userObjectsForScan`).
+ * - **Rows.** Once thing correspondence has run, a row per Thing, and one per object no Thing holds a sighting of: one a
+ *   person added, and what a scan saw that matching has not met (a scan added since the job last ran, a scan outside
+ *   the Place frame, which takes no part in matching, and an object whose position the capture only guessed). Those
+ *   rows have no `thingId`. Before the job has run, a row per object of every scan. A scan's objects are its sidecar's
+ *   detections, under the editor's ids (`thingLikesForScan` in ./thing_match.ts), and the objects people added
+ *   (`userObjectsForScan`). The editor's Items list (inventoryItems in src/viewer/viewer.ts) is the rule this started
+ *   from, and lists only the Things and the objects people added once the job has run: it is a reader of its own.
  * - **Fields.** The patch log, replayed as the editor replays it: `patchesForScan`, `editTargetPatches` and
  *   `resolveThingTagsForScan` (src/shared/thing_tags.ts). A hidden or deleted object (`visible: false`) is left out.
  * - **Category.** Companion Memory's spelling (`thingCategoryFor`, src/shared/thing-categories.ts): a person's, else the
@@ -361,7 +364,8 @@ function compareRows(a: InventoryRow, b: InventoryRow): number {
 /**
  * The inventory of a world: its rows, sorted. `byThing` makes the rows the Things' even when there are none: a caller
  * that matched the scans in memory (the Agent MCP) passes what it matched, and an empty match is no objects, not a row per
- * sighting.
+ * sighting. It also leaves out the objects no Thing holds (apart from those a person placed), which that caller
+ * reports in its own words.
  */
 export function buildInventory(
   world: InventoryWorld,
@@ -394,8 +398,13 @@ export function buildInventory(
     if (seen.length === 0 && thing.origin !== 'user') continue
     rows.push(thingRow(thing, seen, reads, movedThings.get(thing.thingId)?.position, photoLimit))
   }
-  // An object placed by hand that no Thing claims is a row of its own, as in the editor's Items list (isUserObject).
-  rows.push(...visibleObjects((_read, object) => object.manual && !claimed.has(`${object.scanId}\n${object.targetId}`)))
+  // An object no Thing holds a sighting of is a row of its own. One placed by hand always is (the editor's Items list, isUserObject).
+  // What a scan saw that matching has not met is too, unless the caller counts Things (`byThing`: the Agent MCP matched the
+  // scans itself, and says what it left out): a scan added since the job last ran, a scan outside the Place frame, and an
+  // object whose position the capture only guessed. A Place with Things must not hide them: their scans' objects were all
+  // listed until the first Thing was made.
+  rows.push(...visibleObjects((_read, object) =>
+    !claimed.has(`${object.scanId}\n${object.targetId}`) && (object.manual || !options.byThing)))
   return rows.sort(compareRows)
 }
 
