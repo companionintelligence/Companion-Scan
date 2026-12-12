@@ -700,6 +700,30 @@ test('only POINTS geometry is read — detection boxes are outputs, not evidence
   assertEquals([...positions], [1, 2, 3])
 })
 
+test('the LiDAR depth layer is not in the cloud the lift and place-register read', async () => {
+  // A scan that kept the layer (src/shared/lidar-glb.ts) holds a second POINTS cloud in the same file: a tagged group with a tagged
+  // node for each tracking epoch. The readers' input stays the scanner's feature cloud, as it was before the layer existed.
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const points = (xyz: number[]) => doc.createPrimitive().setMode(Primitive.Mode.POINTS).setAttribute(
+    'POSITION',
+    doc.createAccessor().setType('VEC3').setArray(new Float32Array(xyz)).setBuffer(buffer),
+  )
+  const scene = doc.createScene()
+  scene.addChild(doc.createNode('point-cloud').setMesh(doc.createMesh('pc').addPrimitive(points([1, 2, 3]))).setExtras({ type: 'slam_feature_points' }))
+  const group = doc.createNode('lidar-points').setExtras({ type: 'lidar_depth_points' })
+  group.addChild(doc.createNode('lidar-points-e0').setMesh(doc.createMesh('e0').addPrimitive(points([9, 9, 9, 8, 8, 8]))).setExtras({ type: 'lidar_depth_points', epoch: 0 }))
+  // A child that lost its own extras is still under the tagged group.
+  group.addChild(doc.createNode('lidar-points-e1').setMesh(doc.createMesh('e1').addPrimitive(points([7, 7, 7]))))
+  scene.addChild(group)
+  // And a layer node with no group above it, as the optimize pass may leave one, is the layer by its own tag.
+  scene.addChild(doc.createNode('lidar-points-e2').setMesh(doc.createMesh('e2').addPrimitive(points([6, 6, 6]))).setExtras({ type: 'lidar_depth_points', epoch: 2 }))
+
+  const { positions, count } = collectPointPositions(doc)
+  assertEquals(count, 1)
+  assertEquals([...positions], [1, 2, 3])
+})
+
 test('a document with no POINTS geometry yields an empty cloud rather than throwing', async () => {
   const doc = new Document()
   doc.createScene()

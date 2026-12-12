@@ -18,6 +18,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Accessor, Document, NodeIO, Primitive } from '@gltf-transform/core'
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
+import { cloneDocument, dedup, draco, prune, quantize } from '@gltf-transform/functions'
+import draco3d from 'draco3dgltf'
 import { LIDAR_CONFIDENCE_BYTES } from '../../../src/scene/lidar-cloud.ts'
 import { LIDAR_GROUP_NAME, LIDAR_NODE_TYPE, lidarNodeName } from '../../../src/shared/lidar-glb.ts'
 import { getGltfReadIO, optimizeScan } from '../../../server/pipeline.ts'
@@ -160,4 +163,39 @@ test('a 16-bit custom attribute does not survive optimizeScan: 0 and 1 come out 
   // The 8-bit one is left as it was.
   assert.deepEqual([flag.getComponentType(), flag.getNormalized()], [Accessor.ComponentType.UNSIGNED_BYTE, false])
   assert.deepEqual([flag.getArray()![0], flag.getArray()![1]], [0, 1])
+})
+
+test('the optimize pass\'s Draco stage leaves the layer\'s points as the quantizer made them', async () => {
+  // optimizeScan runs quantize, then Draco when the file has triangles and Draco is smaller (the usual scan; the small fixture
+  // does not take it). This is those two calls over the file the exporter writes, so the layer meets the encoder either way: a
+  // point primitive has no indices and is not TRIANGLES, which the extension does not compress, and it comes out byte for byte.
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
+    'draco3d.encoder': await draco3d.createEncoderModule({}),
+    'draco3d.decoder': await draco3d.createDecoderModule({}),
+  })
+  const { glb } = await exportScan(twoEpochCloud())
+  const doc = await io.readBinary(glb)
+  await doc.transform(dedup(), prune({ keepExtras: true }))
+  await doc.transform(quantize({ quantizePosition: 14, quantizeColor: 8, quantizeNormal: 8 }))
+  const quantized = await io.readBinary(await io.writeBinary(doc))
+  const compressed = cloneDocument(doc)
+  // The extension says what it skipped on the console.
+  await quietly(() => compressed.transform(draco({ method: 'edgebreaker' })))
+  const after = await io.readBinary(await io.writeBinary(compressed))
+
+  const layersBefore = lidarPoints(quantized)
+  const layersAfter = lidarPoints(after)
+  assert.deepEqual(layersAfter.map((layer) => layer.epoch), [0, 1])
+  for (const [index, { primitive }] of layersAfter.entries()) {
+    const was = layersBefore[index]!.primitive
+    assert.equal(primitive.getMode(), Primitive.Mode.POINTS)
+    assert.equal(primitive.getExtension('KHR_draco_mesh_compression'), null, 'not Draco-compressed')
+    for (const semantic of ['POSITION', 'COLOR_0', '_CONFIDENCE']) {
+      const a = was.getAttribute(semantic)!
+      const b = primitive.getAttribute(semantic)!
+      assert.equal(b.getComponentType(), a.getComponentType(), `${semantic}: same type`)
+      assert.equal(b.getNormalized(), a.getNormalized(), `${semantic}: same normalization`)
+      assert.deepEqual(Array.from(b.getArray()!), Array.from(a.getArray()!), `${semantic}: the same values`)
+    }
+  }
 })
