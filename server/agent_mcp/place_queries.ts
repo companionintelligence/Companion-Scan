@@ -22,10 +22,10 @@ import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { AreaKind, PlaceArea, ThingObservation, Vec3 } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
 import {
-  type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method, placementBasis,
+  type Basis, basisOfFactSource, type Confidence, type Figure, figure, labelText, lowestConfidence, type Method, placementBasis,
   type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
-import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
+import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, scanLabel, type ScanInput } from './place_facts.ts'
 
 export interface AreaRef {
   area: string
@@ -33,7 +33,7 @@ export interface AreaRef {
   kind: AreaKind
 }
 
-export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: area.name, kind: area.kind })
+export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: labelText(area.name), kind: area.kind })
 
 /** The Place's Areas as describe_place lists them: their ids, which the other tools take as `area`. */
 export function areaList(areas: readonly PlaceArea[]): Array<AreaRef & { parent: string | null }> {
@@ -101,7 +101,7 @@ export function placeIndex(scans: readonly ScanInput[], areas: readonly PlaceAre
     const last = thing.sightings.at(-1)
     const scanId = last?.scanId ?? thing.object.scanIds.at(-1) ?? ''
     const scan = byId.get(scanId)?.scan
-    return { scan: scanId, name: scan ? scan.name || scan.filename : scanId, capturedAt: scan?.capturedAt ?? last?.observedAt ?? null }
+    return { scan: scanId, name: scan ? scanLabel(scan) : scanId, capturedAt: scan?.capturedAt ?? last?.observedAt ?? null }
   }
   return {
     scans: byId,
@@ -274,13 +274,13 @@ export function changesSince(
   const after = placed.filter((input) => timeOf(input.scan.capturedAt) >= since)
   // The Place frame's units, as the positions are given in.
   const units = frameUnits(scans.filter((input) => scanTakesPartInThingMatching(input.scan)))
-  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: input.scan.name || input.scan.filename, capturedAt: input.scan.capturedAt ?? null })
+  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: scanLabel(input.scan), capturedAt: input.scan.capturedAt ?? null })
   // Every placed scan on each side is listed, and only the matched ones are compared.
   const result: ChangesSince = { since: new Date(since).toISOString(), scansSince: after.map(scanRef), scansBefore: before.length, changes: [], notes }
   const matched = (input: ScanInput) => !waiting.has(input.scan.scanId)
   const leftOut = placed.filter((input) => !matched(input))
   if (leftOut.length > 0) {
-    const names = leftOut.map((input) => `"${input.scan.name || input.scan.filename}"`).join(', ')
+    const names = leftOut.map((input) => `"${scanLabel(input.scan)}"`).join(', ')
     notes.push(leftOut.length === 1
       ? `${names} is left out until the Spatial Editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
       : `${names} are left out until the Spatial Editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)
@@ -415,11 +415,13 @@ function inventoryItem(thing: PlaceThing, values: boolean): InventoryItem {
   const textFacts: InventoryItem['facts'] = {}
   for (const key of ['subcategory', 'brand', 'model', 'condition'] as const) {
     const value = facts[key]
-    if (typeof value === 'string' && value.trim()) textFacts[key] = { value, basis: basisOfFactSource(sources[key]) }
+    if (typeof value === 'string' && value.trim()) textFacts[key] = { value: labelText(value), basis: basisOfFactSource(sources[key]) }
   }
   const mass = factFigure(facts.massG !== undefined ? facts.massG / 1000 : undefined, 'kg', basisOfFactSource(sources.massG), o.observations)
   const capacity = factFigure(facts.volumeMl !== undefined ? facts.volumeMl / 1000 : undefined, 'l', basisOfFactSource(sources.volumeMl), o.observations)
-  const value = values ? factFigure(facts.estimatedValue, (facts.currency || 'USD').toUpperCase(), basisOfFactSource(sources.estimatedValue), o.observations, 0) : undefined
+  // A currency is an ISO 4217 code; anything else a device wrote there is not one, and gives no figure.
+  const currency = (facts.currency || 'USD').toUpperCase()
+  const value = values && /^[A-Z]{3}$/.test(currency) ? factFigure(facts.estimatedValue, currency, basisOfFactSource(sources.estimatedValue), o.observations, 0) : undefined
   return {
     id: o.id,
     label: o.label,

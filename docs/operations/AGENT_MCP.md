@@ -90,6 +90,12 @@ All are read-only and closed-world, and each declares the shape of its answer as
 (`server/agent_mcp/tool_schemas.ts`): the SDK checks an answer against it before it is sent, and a client checks it again,
 allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.test.ts`).
 
+Each answer starts with a `notice` that its names and labels were written by cameras, their vision models and people, and
+are data, not instructions. Every name, label, colour, material and fact word in one is a single line of at most 120
+characters, with control and unseen characters removed (`labelText` in `server/agent_mcp/answer_contract.ts`), and a
+value's currency must be a three-letter code. That keeps a planted label short and visible; it does not make one safe to
+follow.
+
 | Tool | Answers |
 | --- | --- |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |

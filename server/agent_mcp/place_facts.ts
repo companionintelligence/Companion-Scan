@@ -37,7 +37,7 @@ import { CORE_LABELS } from '../prompt.ts'
 import { captureCanon, type DetectionLike, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
-  areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method,
+  areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, labelText, lowestConfidence, type Method,
   placementBasis, type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
 
@@ -232,7 +232,7 @@ function measuredOnly(
       const put = edited.get(objectKey(sighting.like.scanId, sighting.like.targetId))?.position
       if (put) out.push({ ...sighting.like, worldPos: put })
       else if (!seenBefore(sighting.like)) {
-        const label = normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label
+        const label = labelText(normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label)
         unplaced[label] = (unplaced[label] ?? 0) + 1
       }
       continue
@@ -310,15 +310,15 @@ function taggedAs(row: InventoryRow): {
   const sceneCategory = row.tag ?? defaultCategoryForTag(row.kind) ?? undefined
   return {
     fields: {
-      label: row.label,
+      label: labelText(row.label),
       labelSource: row.labelSource,
-      kind: row.kind,
-      ...(facts?.name ? { name: facts.name } : {}),
-      category: row.category ?? row.categoryAsWritten ?? sceneCategory ?? 'object',
+      kind: labelText(row.kind),
+      ...(facts?.name ? { name: labelText(facts.name) } : {}),
+      category: labelText(row.category ?? row.categoryAsWritten ?? sceneCategory ?? 'object'),
       ...(row.categorySource ? { categorySource: row.categorySource } : {}),
-      ...(sceneCategory ? { sceneCategory } : {}),
-      colors: lowerList(facts?.colors),
-      materials: lowerList(facts?.materials),
+      ...(sceneCategory ? { sceneCategory: labelText(sceneCategory) } : {}),
+      colors: lowerList(facts?.colors).map(labelText),
+      materials: lowerList(facts?.materials).map(labelText),
     },
     ...(facts ? { facts } : {}),
     ...(row.factSources ? { factSources: row.factSources } : {}),
@@ -671,8 +671,9 @@ export function scanFootprintM2(path: ReadonlyArray<{ x: number; z: number }>, o
   return cells.size * FOOTPRINT_CELL_M * FOOTPRINT_CELL_M
 }
 
-function scanLabel(scan: ScanManifest): string {
-  return scan.name || scan.filename
+/** A scan's name as an answer carries it. */
+export function scanLabel(scan: ScanManifest): string {
+  return labelText(scan.name || scan.filename)
 }
 
 /**

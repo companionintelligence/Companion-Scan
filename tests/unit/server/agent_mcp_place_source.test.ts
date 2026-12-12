@@ -146,6 +146,20 @@ test("a scan's unit is as its floor plan resolves it: its calibration's, its key
     [['unit-phone', 'arbitrary'], ['unit-quest', 'metric'], ['unit-tape', 'estimated-metric'], ['unit-none', undefined]])
 })
 
+test("a scan's or a Place's name goes out on one line, cut short, in the model links and a photo's caption (MCP-08)", async () => {
+  const named = worldFile('named', `Shed\n${'w'.repeat(200)}`, ['scan-named'], '2026-11-25T02:00:00.000Z')
+  Object.assign(named.scans[0]!, { name: `walk\n${'y'.repeat(200)}`, calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' })
+  await fs.writeFile(path.join(worldsDir, 'named.json'), JSON.stringify(named))
+  await fs.writeFile(path.join(scansDir, 'scan-named.glb'), Buffer.alloc(64))
+  await fs.mkdir(path.join(sessionsDir, 'sess-scan-named'), { recursive: true })
+  await solidJpeg(path.join(sessionsDir, 'sess-scan-named', 'kf-00000.jpg'), [20, 20, 20])
+  const src = source(['named'])
+  const [shed] = await src.places()
+  const texts = [...(await src.modelLinks(shed!)).map((l) => l.label), (await src.photo(shed!))!.caption]
+  assertEquals(texts.length, 3, 'the whole Place, the scan and the caption')
+  assert(texts.every((text) => !text.includes('\n') && !/y{121}|w{121}/.test(text)), JSON.stringify(texts))
+})
+
 test('the expiry of the key that opened a Place, null when nothing says', async () => {
   const [home] = await source(['home']).places()
   assertEquals(source(['home']).keyExpiresAt(home!), null)
