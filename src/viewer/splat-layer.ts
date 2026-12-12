@@ -525,16 +525,43 @@ function compressSplatAdvice(finish: SplatFinishManifest | undefined): string {
     `Once that is sorted, ${QUEUE_SPLAT_FINISH}.`
 }
 
+/**
+ * The most gaussians SplatKit keeps at Standard quality, which `SPLATKIT_QUALITY=standard` asks of it: its
+ * `CaptureTraining.AppPreset.defaultGaussianCap` (mobile/ios/SplatKit), which a Mac with 7 GB or more uses at Standard.
+ * High quality keeps up to twice that or five times, by the Mac's memory, and it is the server's default, so a splat
+ * refused on a phone is usually a High one. wp-splat-load-policy.test.ts reads this from the Swift source and checks that
+ * a Standard splat fits the phone budget, so the advice below does not send anyone to a setting that would still be refused.
+ */
+export const SPLATKIT_STANDARD_GAUSSIAN_CAP = 300_000
+
+/**
+ * How to get a smaller splat out of the trainer that made this one. Each trainer has its own setting: the Brush and
+ * Spirula ones do nothing to a SplatKit run, whose only server knob is its quality. A manifest that names no trainer
+ * (the first ones did not) is taken to be Brush's, as it was.
+ */
+function fewerGaussiansAdvice(tool: SplatTrainManifest['tool'], overSplats: SplatRefusal | undefined): string {
+  if (tool === 'splatkit') {
+    return `set SPLATKIT_QUALITY=standard on the server (it keeps at most ${SPLATKIT_STANDARD_GAUSSIAN_CAP.toLocaleString()} ` +
+      'gaussians; High keeps more), then run “Train splat” again.'
+  }
+  return overSplats
+    ? `set BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for Spirula) on the server to ${overSplats.maxSplats.toLocaleString()} or fewer, ` +
+      'then run “Train splat” again.'
+    : 'lower BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for Spirula) on the server, then run “Train splat” again.'
+}
+
 /** What would get a splat under the budget. There is no "load anyway": an oversized splat can take the tab down. */
-function smallerSplatAdvice(refused: readonly SplatRefusal[], finish: SplatFinishManifest | undefined): string {
+function smallerSplatAdvice(
+  refused: readonly SplatRefusal[],
+  finish: SplatFinishManifest | undefined,
+  tool: SplatTrainManifest['tool'],
+): string {
   const overSplats = refused.find((r) => r.reason === 'over-splat-budget')
   let advice: string
   if (overSplats) {
-    advice = 'Compressing keeps the gaussian count. For a smaller splat, set BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for ' +
-      `Spirula) on the server to ${overSplats.maxSplats.toLocaleString()} or fewer, then run “Train splat” again.`
+    advice = `Compressing keeps the gaussian count. For a smaller splat, ${fewerGaussiansAdvice(tool, overSplats)}`
   } else if (refused.some((r) => r.source !== 'ply')) {
-    advice = 'It is already compressed. For a smaller splat, lower BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for Spirula) on ' +
-      'the server, then run “Train splat” again.'
+    advice = `It is already compressed. For a smaller splat, ${fewerGaussiansAdvice(tool, undefined)}`
   } else {
     advice = compressSplatAdvice(finish)
   }
@@ -546,18 +573,20 @@ function smallerSplatAdvice(refused: readonly SplatRefusal[], finish: SplatFinis
  * The two lines for a splat the load policy refused: `status` says it is not shown and why, `detail` lists the other
  * refused files and how to get one that fits. `refused` is in load-preference order, so its first entry is the file
  * that would have been drawn. `finish` is the layer's splat-finish manifest, so a run that was skipped or failed is
- * named instead of only being asked for again.
+ * named instead of only being asked for again. `tool` is the trainer that made the splat (its train manifest's `tool`),
+ * so the advice names that trainer's own setting.
  */
 export function formatSplatRefusal(
   refused: readonly SplatRefusal[],
   finish?: SplatFinishManifest,
+  tool?: SplatTrainManifest['tool'],
 ): { status: string; detail: string } {
   const [first, ...others] = refused
   if (!first) return { status: '', detail: '' }
   const also = others.length > 0 ? `Also not requested — ${others.map(describeSplatRefusal).join('; ')}. ` : ''
   return {
     status: `Trained splat not shown — ${describeSplatRefusal(first)}.`,
-    detail: `${also}${smallerSplatAdvice(refused, finish)}`,
+    detail: `${also}${smallerSplatAdvice(refused, finish, tool)}`,
   }
 }
 

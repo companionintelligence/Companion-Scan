@@ -76,3 +76,9 @@ test('a splat-train or splat-finish job that fails refreshes the panel, as one t
   // The panel shows a failed run's reason from the manifest, so there is something to read.
   assert.match(fnBody('refreshSplatLayerPanel'), /`Splat train error: \$\{m\.error \?\? 'unknown'\}`/)
 })
+
+test('the advice for a splat that was refused is given the trainer that made it', () => {
+  // The Brush and Spirula size settings do nothing to a SplatKit run, so the panel passes the manifest's `tool` along
+  // (formatSplatRefusal picks the setting by it; wp-splat-load-policy.test.ts pins the wording).
+  assert.match(fnBody('refreshSplatLayerPanel'), /formatSplatRefusal\(layer\.refused, layer\.finish, m\.tool\)/)
+})

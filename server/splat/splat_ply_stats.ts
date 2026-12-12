@@ -120,6 +120,27 @@ export function parsePlyHeader(bytes: Uint8Array): PlyHeader | null {
   }
 }
 
+/**
+ * The spherical-harmonics degree a 3DGS PLY holds, read from its header: a file with degree `d` has
+ * 3 × ((d + 1)² − 1) `f_rest_*` columns, so 0, 9, 24 and 45 columns are degrees 0, 1, 2 and 3, beside the `f_dc_*`
+ * colour. Null when the columns are anything else (an xyz-only cloud, a count that fits no degree): an absent degree is
+ * better than a guessed one, and the editor then takes the largest when it sizes the file.
+ *
+ * This is the degree the FILE carries, which is not always the one the trainer ran at. SplatKit trains at degree 2 and
+ * writes zero-filled columns up to degree 3 (PLYWriter.swift), because MetalSplatter's reader takes only 0 or 45.
+ */
+export function plyShDegree(header: Pick<PlyHeader, 'propertyNames'>): 0 | 1 | 2 | 3 | null {
+  if (!header.propertyNames.includes('f_dc_0')) return null
+  const restColumns = header.propertyNames.filter((name) => /^f_rest_\d+$/.test(name)).length
+  switch (restColumns) {
+    case 0: return 0
+    case 9: return 1
+    case 24: return 2
+    case 45: return 3
+    default: return null
+  }
+}
+
 export interface CentreStats {
   /** Vertices actually decoded — NOT the header's claim. See `readPlyCentres`. */
   count: number

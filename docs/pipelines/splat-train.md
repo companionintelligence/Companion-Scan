@@ -429,6 +429,14 @@ turned 180° about Z; the editor places it by the scan's placement, with no spla
 rotated. A walk needs at least 12 sharp frames and has to move round what it shows: turning on the spot
 gives no depth.
 
+How big its `.ply` is: 248 bytes a gaussian, whatever degree the solver trained at, because it zero-fills the
+spherical-harmonics columns up to degree 3 (MetalSplatter reads only 0 or 45 of them). The driver reads that degree
+from the file's header and records it as `params.shDegree` (3), so the editor sizes the raw file by what it holds. A
+phone takes a raw `.ply` up to 100 MiB, about 423,000 gaussians of this file. High keeps up to 600,000 gaussians (1,500,000
+on a Mac with 32 GB or more) and Standard keeps 300,000, about 71 MB. When a phone refuses a High splat, the editor says
+to compress it, or to set `SPLATKIT_QUALITY=standard` (`tests/unit/server/splatkit_train.test.ts`,
+`tests/unit/node/wp-splat-load-policy.test.ts`). `BRUSH_MAX_SPLATS` and `SPIRULA_CAP_MAX` do nothing to a SplatKit run.
+
 ### Licensing — process invocation only
 
 [Spirula Studio](https://github.com/harry7557558/spirula-studio) is **GPL-3.0**;

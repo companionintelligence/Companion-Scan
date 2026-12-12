@@ -3266,7 +3266,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   const m = layer.manifest
   if (isSplatRefused(layer)) {
     // The run is 'ok' but nothing is drawn: no "ready", and no download link (the reset above hid it).
-    const refusal = formatSplatRefusal(layer.refused, layer.finish)
+    const refusal = formatSplatRefusal(layer.refused, layer.finish, m.tool)
     status.textContent = refusal.status
     stats.textContent = refusal.detail
     if (toggle) toggle.checked = false
