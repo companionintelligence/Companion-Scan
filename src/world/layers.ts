@@ -151,7 +151,10 @@ export type ViewLayerKey = 'cameraTrail' | 'scannedImages' | 'detectedObjects' |
 export interface ViewLayerDef {
   key: ViewLayerKey
   label: string
-  /** The flags this layer switches together, in the order its checkbox reads them. */
+  /**
+   * The flags this layer switches together. Its checkbox reads every one that has data in this place
+   * (viewLayerCheck): ticked when all of them are on, a dash when only some are.
+   */
   flags: readonly ViewFlag[]
   /** Shown beside the toggle when this place has no data for the layer. */
   emptyReason: string
@@ -245,13 +248,29 @@ export function viewLayerStatus(def: ViewLayerDef, facts: ViewLayerFacts): ViewL
   return { available: false, reason: withheld ? def.withheldReason! : def.emptyReason }
 }
 
+/** How a layer's checkbox reads: all of what it can show is on, only some of it is (a dash), or none of it is. */
+export type ViewLayerCheck = 'on' | 'mixed' | 'off'
+
 /**
- * Whether a layer's checkbox is on. It reads the first of the layer's flags that has data here,
- * so a layer with only frustums (no images) reads its frustum flag, and a layer with no data is never on.
+ * How a layer's checkbox reads. It looks at every one of the layer's flags that has data here, not at the first of
+ * them. "Splats & photogrammetry" drives the mesh and the trained splat, and the mesh starts shown while the splat
+ * starts hidden, so a box that read the mesh alone said "on" while the splat was off. A flag with no data is left out:
+ * it cannot be shown, so a layer with only frustums (no images) reads its frustum flag, and a layer with no data is
+ * never on.
+ */
+export function viewLayerCheck(def: ViewLayerDef, state: ViewFlagState, facts: ViewLayerFacts): ViewLayerCheck {
+  const withData = def.flags.filter(flag => flagHasData(flag, facts))
+  const shown = withData.filter(flag => state[flag]).length
+  if (shown === 0) return 'off'
+  return shown === withData.length ? 'on' : 'mixed'
+}
+
+/**
+ * Whether a layer's checkbox is ticked: everything the layer can show here is on. A "mixed" layer is not ticked, so
+ * a click on it ticks it, and setViewLayer() then turns on the rest.
  */
 export function viewLayerOn(def: ViewLayerDef, state: ViewFlagState, facts: ViewLayerFacts): boolean {
-  const flag = def.flags.find(candidate => flagHasData(candidate, facts))
-  return flag !== undefined && state[flag]
+  return viewLayerCheck(def, state, facts) === 'on'
 }
 
 /**

@@ -12,17 +12,20 @@ import assert from 'node:assert/strict'
 import {
   FLAG_LAYER,
   LAYER_ORDER,
+  LAYERS_HIDDEN_BY_DEFAULT,
   VIEW_FLAGS,
   VIEW_LAYERS,
   emptyViewFlagState,
   setAllViewLayers,
   setViewLayer,
+  viewLayerCheck,
   viewLayerOn,
   viewLayerStatus,
   type ViewFlagState,
   type ViewLayerFacts,
   type ViewLayerDef,
 } from '../../../src/world/layers.ts'
+import { mountViewMenu } from '../../../src/viewer/view-menu.ts'
 
 const NO_DATA: ViewLayerFacts = { withContent: {}, pendingTypes: {} }
 
@@ -116,6 +119,159 @@ test('a splat layer with only a mesh turns on the mesh and leaves the splat swit
   assert.equal(next.mesh, true)
   assert.equal(next.splat, false)
   assert.equal(viewLayerOn(def, next, facts), true)
+})
+
+test('a splat layer with a mesh and a trained splat reads mixed while only the mesh is shown, which is how a place starts', () => {
+  const facts: ViewLayerFacts = { withContent: { mesh: true, splat: true }, pendingTypes: {} }
+  const def = layer('splats')
+  // The mesh starts shown and the trained splat starts hidden, so a place with both starts with one of the two on.
+  assert.equal(LAYERS_HIDDEN_BY_DEFAULT.has('splat'), true)
+  assert.equal(LAYERS_HIDDEN_BY_DEFAULT.has('mesh'), false)
+  const start: ViewFlagState = { ...emptyViewFlagState(), mesh: true }
+  assert.equal(viewLayerCheck(def, start, facts), 'mixed')
+  assert.equal(viewLayerOn(def, start, facts), false, 'the box must not say "on" while the splat is hidden')
+  // The other half reads mixed too; only both shown, or both hidden, is a settled state.
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), splat: true }, facts), 'mixed')
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), mesh: true, splat: true }, facts), 'on')
+  assert.equal(viewLayerCheck(def, emptyViewFlagState(), facts), 'off')
+  // A click on the mixed box ticks it, and that turns on the rest. The next click clears both.
+  const ticked = setViewLayer(start, def, true, facts)
+  assert.equal(ticked.mesh, true)
+  assert.equal(ticked.splat, true)
+  assert.equal(viewLayerCheck(def, ticked, facts), 'on')
+  assert.equal(viewLayerCheck(def, setViewLayer(ticked, def, false, facts), facts), 'off')
+})
+
+test('a flag with no data cannot make a layer read mixed: the box reads only what this place can show', () => {
+  const def = layer('splats')
+  const meshOnly: ViewLayerFacts = { withContent: { mesh: true }, pendingTypes: {} }
+  // The splat switch is on but there is no loaded splat: the box reads the mesh alone.
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), mesh: true, splat: true }, meshOnly), 'on')
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), splat: true }, meshOnly), 'off')
+  // A splat with no mesh reads the splat alone.
+  const splatOnly: ViewLayerFacts = { withContent: { splat: true }, pendingTypes: {} }
+  assert.equal(viewLayerCheck(def, emptyViewFlagState(), splatOnly), 'off')
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), splat: true }, splatOnly), 'on')
+  // No data at all is never on, whatever the switches say.
+  assert.equal(viewLayerCheck(def, allOn(), NO_DATA), 'off')
+})
+
+test('the scanned-images layer reads mixed when its frustums are shown and its images are not', () => {
+  const def = layer('scannedImages')
+  const both: ViewLayerFacts = { withContent: { cameraFrustums: true, rgbFrames: true }, pendingTypes: {} }
+  // Frame images start hidden and frustums start shown, so a place with frames starts with a dash here.
+  assert.equal(LAYERS_HIDDEN_BY_DEFAULT.has('rgbFrames'), true)
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), cameraFrustums: true }, both), 'mixed')
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), cameraFrustums: true, rgbFrames: true }, both), 'on')
+  // With no images to show, the frustums alone settle it.
+  const frustumsOnly: ViewLayerFacts = { withContent: { cameraFrustums: true }, pendingTypes: {} }
+  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), cameraFrustums: true }, frustumsOnly), 'on')
+})
+
+/**
+ * The inputs src/viewer/view-menu.ts reads and writes, standing in for the DOM: each remembers what the menu set on
+ * it, and `click()` does what a click on a checkbox does in a browser: it ticks or clears the box, drops its dash, and
+ * fires `change`. It cannot say how the dash looks; that is left to the browser.
+ */
+class FakeCheckbox {
+  disabled = false
+  checked = false
+  indeterminate = false
+  hidden = false
+  textContent = ''
+  private listeners: Array<(event: { target: FakeCheckbox }) => void> = []
+  addEventListener(type: string, listener: (event: { target: FakeCheckbox }) => void): void {
+    if (type === 'change') this.listeners.push(listener)
+  }
+  click(): void {
+    this.checked = !this.checked
+    this.indeterminate = false
+    for (const listener of this.listeners) listener({ target: this })
+  }
+}
+
+const VIEW_TOGGLE_IDS = {
+  cameraTrail: 'view-toggle-path',
+  scannedImages: 'view-toggle-frustums',
+  detectedObjects: 'view-toggle-detections',
+  hitPoints: 'view-toggle-points',
+  planes: 'view-toggle-floor',
+  splats: 'view-toggle-mesh',
+} as const
+
+/** What `withViewMenu` hands its callback: the boxes, the mounted menu, and the viewer's switches to read and to move. */
+interface ViewMenuRig {
+  boxes: Record<keyof typeof VIEW_TOGGLE_IDS, FakeCheckbox>
+  menu: { sync: () => void }
+  /** The viewer's switches as the menu last wrote them. */
+  read: () => ViewFlagState
+  /** The viewer moving its own switches, as the Splat tools panel does with "Show trained splat". */
+  write: (state: ViewFlagState) => void
+}
+
+/** Mounts the View menu over fake checkboxes, with the viewer's switches starting as `flags`, and runs `run` over them. */
+function withViewMenu(facts: ViewLayerFacts, flags: ViewFlagState, run: (rig: ViewMenuRig) => void): void {
+  const keys = Object.keys(VIEW_TOGGLE_IDS) as Array<keyof typeof VIEW_TOGGLE_IDS>
+  const boxes = Object.fromEntries(keys.map(key => [key, new FakeCheckbox()])) as ViewMenuRig['boxes']
+  const byId = new Map(keys.map(key => [VIEW_TOGGLE_IDS[key], boxes[key]]))
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', {
+    value: { getElementById: (id: string) => byId.get(id) ?? null, querySelector: () => null },
+    configurable: true,
+    writable: true,
+  })
+  try {
+    let current = flags
+    const menu = mountViewMenu({
+      readFlags: () => current,
+      writeFlags: (state) => { current = state },
+      facts: () => facts,
+    })
+    menu.sync()
+    run({ boxes, menu, read: () => current, write: (state) => { current = state } })
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved)
+    else delete (globalThis as unknown as Record<string, unknown>)['document']
+  }
+}
+
+test('the View menu draws a mixed layer as a dash, and a click on it turns the rest on', () => {
+  const facts: ViewLayerFacts = { withContent: { mesh: true, splat: true }, pendingTypes: {} }
+  withViewMenu(facts, { ...emptyViewFlagState(), mesh: true }, ({ boxes, menu, read, write }) => {
+    // The mesh is shown and the trained splat is hidden: the box is not ticked, and shows a dash.
+    assert.equal(boxes.splats.disabled, false)
+    assert.equal(boxes.splats.checked, false)
+    assert.equal(boxes.splats.indeterminate, true)
+    // A layer with no data stays disabled and plain.
+    assert.equal(boxes.planes.disabled, true)
+    assert.equal(boxes.planes.checked, false)
+    assert.equal(boxes.planes.indeterminate, false)
+    // Clicking the dash ticks the box and shows the splat, and the menu reads the result back as settled.
+    boxes.splats.click()
+    assert.deepEqual([read().mesh, read().splat], [true, true])
+    assert.equal(boxes.splats.checked, true)
+    assert.equal(boxes.splats.indeterminate, false)
+    // The Splat tools panel hides the splat on its own: the menu draws the dash again when it reads the viewer.
+    write({ ...read(), splat: false })
+    menu.sync()
+    assert.equal(boxes.splats.checked, false)
+    assert.equal(boxes.splats.indeterminate, true)
+    // Ticked, then cleared: both switches go off, and the box is plain.
+    boxes.splats.click()
+    boxes.splats.click()
+    assert.deepEqual([read().mesh, read().splat], [false, false])
+    assert.equal(boxes.splats.checked, false)
+    assert.equal(boxes.splats.indeterminate, false)
+  })
+})
+
+test('the View menu ticks a layer only when everything it can show is on', () => {
+  const facts: ViewLayerFacts = { withContent: { mesh: true }, pendingTypes: {} }
+  withViewMenu(facts, { ...emptyViewFlagState(), mesh: true }, ({ boxes }) => {
+    // Only the mesh exists here, so the mesh alone settles the box.
+    assert.equal(boxes.splats.checked, true)
+    assert.equal(boxes.splats.indeterminate, false)
+  })
 })
 
 test('show all turns on every layer with data and leaves empty layers off', () => {

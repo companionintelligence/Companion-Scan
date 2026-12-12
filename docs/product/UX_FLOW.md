@@ -261,7 +261,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
     - layers (`#toolbar-layer-count`): how many of the Scene layers rows have something to show in this Place;
     - jobs (`#toolbar-job-count`): finished out of listed, with a progress bar (`#toolbar-job-fill`).
   - The **View** menu (`#view-menu`):
-    - Show all and Hide all, and six layer toggles: Camera trail, Scanned images & frustums, Detected objects, Hit points, Planes, and Splats & photogrammetry. A layer the Place has no data for is disabled and says why (`src/viewer/view-menu.ts`);
+    - Show all and Hide all, and six layer toggles: Camera trail, Scanned images & frustums, Detected objects, Hit points, Planes, and Splats & photogrammetry. A layer the Place has no data for is disabled and says why (`src/viewer/view-menu.ts`). A layer that drives two switches (Splats & photogrammetry: the mesh and the trained splat; Scanned images & frustums) is ticked only when everything it can show is on, shows a dash when only some of it is, and a click on the dash turns the rest on (`tests/unit/node/view_layers.test.ts`);
     - Filter objects (`#view-filter-objects`, e.g. `chair, desk  ·  -wall`);
     - Render mode (`#view-mode-select`: Solid, Points, Wireframe, Semantic);
     - toggles for GIS map (`#view-toggle-map`), Ground grid, Tags and Calibration anchors.
