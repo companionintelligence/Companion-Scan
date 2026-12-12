@@ -231,7 +231,8 @@ const TINY_JPEG = new Uint8Array([
   0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
 ])
 
-async function makeSession(tmp: string, opts?: { frames?: number; withCloud?: boolean; lyingDims?: boolean; skipImageIdx?: number }) {
+/** With `solved`, the capture left no poses: LingBot-Map posed the frames and left its cloud. */
+async function makeSession(tmp: string, opts?: { frames?: number; solved?: boolean; lyingDims?: boolean; skipImageIdx?: number }) {
   const sessionDir = `${tmp}/sess-conv-test`
   await fs.mkdir(sessionDir, { recursive: true })
   const n = opts?.frames ?? 2
@@ -242,13 +243,19 @@ async function makeSession(tmp: string, opts?: { frames?: number; withCloud?: bo
     lines.push(JSON.stringify({
       index: i,
       file,
-      pose: { position: { x: i, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      ...(opts?.solved ? {} : { pose: { position: { x: i, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } }),
       // Optionally lie about dimensions — the converter must trust the JPEG bytes.
       intrinsics: { width: opts?.lyingDims ? 480 : 2, height: opts?.lyingDims ? 480 : 2, fovYDeg: 55 },
     }))
   }
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, lines.join('\n') + '\n')
-  if (opts?.withCloud) {
+  if (opts?.solved) {
+    await fs.writeFile(`${sessionDir}/lingbot-map.poses.json`, JSON.stringify({
+        frames: lines.map((_, i) => ({
+          file: `kf-${String(i).padStart(5, '0')}.jpg`,
+          cameraToWorld: [[1, 0, 0, i], [0, 1, 0, 0], [0, 0, 1, 0]],
+        })),
+      }))
     await fs.writeFile(`${sessionDir}/lingbot-map.point-cloud.ply`, 'ply\nformat binary_little_endian 1.0\nelement vertex 0\nend_header\n')
   }
   return sessionDir
@@ -280,13 +287,13 @@ test('buildBrushDataset trusts real JPEG dimensions over lying metadata', async 
   await fs.rm(tmp, { recursive: true })
 })
 
-test('buildBrushDataset seeds ply_file_path only when the session has a point cloud', async () => {
+test('buildBrushDataset seeds ply_file_path only when the solver that posed the frames left a point cloud', async () => {
   const tmp = await makeTempDir({ prefix: 'splat-conv-' })
   const bare = await buildBrushDataset({ sessionDir: await makeSession(`${tmp}/a`), datasetDir: `${tmp}/ds-a` })
   const bareTransforms = JSON.parse(await fs.readFile(`${bare.datasetDir}/transforms.json`, 'utf8'))
   assertEquals(bareTransforms.ply_file_path, undefined)
 
-  const seeded = await buildBrushDataset({ sessionDir: await makeSession(`${tmp}/b`, { withCloud: true }), datasetDir: `${tmp}/ds-b` })
+  const seeded = await buildBrushDataset({ sessionDir: await makeSession(`${tmp}/b`, { solved: true }), datasetDir: `${tmp}/ds-b` })
   const seededTransforms = JSON.parse(await fs.readFile(`${seeded.datasetDir}/transforms.json`, 'utf8'))
   assert(typeof seededTransforms.ply_file_path === 'string' && seededTransforms.ply_file_path.length > 0)
   // The referenced cloud must resolve relative to transforms.json.
@@ -396,8 +403,8 @@ async function makePoselessSession(tmp: string, files = ['kf-00000.jpg', 'kf-000
 test('buildBrushDataset falls back to lingbot-map.poses.json when records lack pose', async () => {
   const tmp = await makeTempDir({ prefix: 'splat-pose-' })
   const sessionDir = await makePoselessSession(tmp)
-  // Identity cameraToWorld (OpenCV w2c) → the driver inverts + flips Y/Z axes,
-  // yielding the OpenGL c2w diag(1,-1,-1,1). Only kf-00000 is given a pose.
+  // Identity cameraToWorld (OpenCV c2w) → the driver flips the Y/Z axes,
+  // yielding the OpenGL c2w diag(1,-1,-1,1).
   await fs.writeFile(`${sessionDir}/lingbot-map.poses.json`, JSON.stringify({
       frames: [
         { file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] },
@@ -539,6 +546,42 @@ test('runSplatTrain lands the highest-iteration export among decoys', async () =
   await fs.rm(tmp, { recursive: true })
 })
 
+test('a run neither starts from nor lands what an earlier run left in the dataset folder', async () => {
+  const tmp = await makeTempDir({ prefix: 'splat-rerun-' })
+  const sessionDir = await makeSession(tmp)
+  const plyWithVertices = (n: number) =>
+    new TextEncoder().encode(`ply\nformat binary_little_endian 1.0\nelement vertex ${n}\nproperty float x\nend_header\n`)
+  const dataset = `${sessionDir}/brush-dataset`
+  let exports = 1
+  let found: string[] = []
+  const train = async () => {
+    // A longer earlier run, over a seed cloud the session no longer has.
+    await fs.mkdir(`${dataset}/exports`, { recursive: true })
+    await fs.writeFile(`${dataset}/exports/splat_30000.ply`, plyWithVertices(7))
+    await fs.writeFile(`${dataset}/sparse_pc.ply`, plyWithVertices(5))
+    return await runSplatTrain({
+      sessionDir,
+      outputPlyPath: `${tmp}/scan.splat.ply`,
+      brushBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        found = (await fs.readdir(dataset, { recursive: true })).filter((f) => f.endsWith('.ply'))
+        if (exports) await fs.writeFile(`${args[args.indexOf('--export-path') + 1]}/splat_15000.ply`, plyWithVertices(3))
+        return { code: 0, stderr: '' }
+      },
+    })
+  }
+  const result = await train()
+  assertEquals(found, [], 'Brush would start from a .ply it finds here')
+  assertEquals(result.status, 'ok')
+  assertEquals(result.gaussianCount, 3)
+
+  exports = 0
+  const nothing = await train()
+  assertEquals(nothing.status, 'error')
+  assertStringIncludes(nothing.manifest.error ?? '', 'produced no .ply')
+  await fs.rm(tmp, { recursive: true })
+})
+
 // ─── Env-gated real-Brush end-to-end ──────────────────────────────────────────
 
 // Runs ONLY with BRUSH_E2E=1: a ~200-iter real train on a local session.
@@ -618,8 +661,9 @@ test('the default gaussian budget is the one both backends share', () => {
 })
 
 /**
- * A session with one keyframe plus, optionally, a seed cloud — the two inputs
- * the quality verdict measures against.
+ * A session with one keyframe. With `seedPoints`, COLMAP posed it and left that
+ * cloud, which is what the quality verdict measures against. Without, the
+ * capture posed it.
  */
 async function qualitySession(tmp: string, opts?: { seedPoints?: number[][] }): Promise<string> {
   const sessionDir = `${tmp}/sess-quality-test`
@@ -628,10 +672,13 @@ async function qualitySession(tmp: string, opts?: { seedPoints?: number[][] }): 
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, JSON.stringify({
       index: 0,
       file: 'kf-00000.jpg',
-      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      ...(opts?.seedPoints ? {} : { pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } }),
       intrinsics: { width: 2, height: 2, fovYDeg: 55 },
     }) + '\n')
   if (opts?.seedPoints) {
+    await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+        frames: [{ file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }],
+      }))
     await fs.writeFile(`${sessionDir}/colmap.point-cloud.ply`, xyzPly(opts.seedPoints))
   }
   return sessionDir
@@ -722,9 +769,9 @@ test('an ok run carries a quality verdict measured against the seed cloud', asyn
   const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-train.manifest.json`, 'utf8'))
   assertEquals(manifest.quality.degenerate, false)
   assertEquals(manifest.quality.status, 'ready')
-  // This session's single pose came from the keyframe record, so the frame is
-  // metric and the metre gate is the one that applies.
-  assertEquals(manifest.quality.scaleFrame, 'metric')
+  // COLMAP posed this session, so its units are COLMAP's and the ratio to
+  // COLMAP's cloud is the gate that applies.
+  assertEquals(manifest.quality.scaleFrame, 'sfm-relative')
   assert(manifest.quality.extentRatio > 0, 'a seed cloud was present, so a ratio must be reported')
   assertEquals(manifest.remediation, undefined)
   await fs.rm(tmp, { recursive: true })

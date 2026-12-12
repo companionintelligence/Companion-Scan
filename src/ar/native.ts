@@ -15,6 +15,7 @@
  *
  * Fallback: when the native session cannot start, start() gives the same canvas to the
  * `fallback` provider (8th Wall, then WebXR), and every later call is forwarded to it.
+ * Not when the camera was refused: the web runtimes need it too (see start()).
  *
  * The optional members of ARProvider (src/ar/provider.ts) are what the alignment flows read, and a provider that omits one
  * says "no signal": the flow works without it. What this provider says, for each, while the native session runs, and after a
@@ -86,6 +87,7 @@ import {
   assertMatrix16,
   base64ToBytes,
   decodeFloat32Base64,
+  decodeLidarEvent,
   exposureFromNative,
   fovYDegFromProjection,
   intrinsicsFromNative,
@@ -102,6 +104,7 @@ import {
   type NativeFrame,
   type NativeHitSample,
   type NativeHitsEvent,
+  type NativeLidarEvent,
   type NativeListenerHandle,
   type NativePlanesEvent,
   type NativePointsEvent,
@@ -113,12 +116,18 @@ import {
   type ScanARPlugin,
 } from './native-bridge.ts'
 import { readRoomPlanRoom, type RoomPlanRejection } from '../world/room-plan.ts'
+import type { LidarBatch } from '../scene/lidar-cloud.ts'
 import type { RoomPlanRoom } from '../world/types.ts'
 
 /** Hit-test samples per side of the overlay rect. 20 gives a 5% grid, which is enough to place a decal. */
 const HIT_GRID = 20
 /** Feature points held between featurePoints() calls. Past this, new points are dropped. */
 const POINT_BUFFER_LIMIT = 6000
+/**
+ * LiDAR batches held between lidarPoints() calls. The plugin sends one every half second and the scanner reads every 750 ms, so a
+ * call finds one or two; a page that stops reading for a while keeps this many and drops the batches after them.
+ */
+const LIDAR_BUFFER_LIMIT = 8
 /** Vertical field of view used until the first projection arrives: the same fallback 8th Wall uses. */
 const DEFAULT_FOV_Y_DEG = 60
 /** Class on <html> while the native camera shows through the page. */
@@ -152,6 +161,15 @@ export interface NativeRenderer {
   dispose(): void
 }
 
+/** One batch of LiDAR points and the frame epoch it was read in, as NativeARProvider.lidarPoints() hands it over. */
+export interface LidarFrame {
+  batch: LidarBatch
+  /** The epoch of the frame the depth was captured in (src/ar/frame-epoch.ts), not the one current when the batch is read. */
+  epoch: number
+  /** When that frame was captured, in milliseconds on the native clock, or null for an event that carried no time. */
+  timestampMs: number | null
+}
+
 export interface NativeARProviderOptions {
   /** The plugin. Defaults to the shell's ScanAR plugin. null means there is no native layer. */
   plugin?: ScanARPlugin | null
@@ -178,6 +196,13 @@ export interface NativeARProviderOptions {
    * A function is asked at each start, so a Place chosen after the provider was made is the one whose map is used.
    */
   worldMap?: string | (() => string | null | undefined)
+  /**
+   * Start the session with the LiDAR depth layer (ARKit's scene depth, unprojected to points with the camera's colour) where the
+   * phone says it has a scanner (`capabilities().lidar`): the plugin then sends `lidar` events, and lidarPoints() hands them over.
+   * Off by default, and with it off nothing is asked of the plugin that was not before: no listener, no start option. A function is
+   * asked at each start, so the person's choice on the start screen is the one read when the scan begins (src/ar/lidar-layer.ts).
+   */
+  lidar?: boolean | (() => boolean)
 }
 
 function identityPose(): Pose {
@@ -206,8 +231,8 @@ const CAMERA_REFUSED = 'Camera permission was not granted, so AR cannot start.'
  * Capacitor has recorded short of a grant: 'denied' is also what a prompt dismissed with Back leaves behind. Android
  * answers a refusal for good at once, without a dialog. Any answer but a grant ends the start as the plugin's
  * cameraPermissionCallback would, with its words, so start() does not ask again (Capacitor reports a first refusal as
- * 'prompt-with-rationale', not 'denied'). The web runtime the page falls back to still asks for the camera for its own
- * getUserMedia, as it did after the plugin's refusal. A camera already granted, a plugin without Capacitor's permission
+ * 'prompt-with-rationale', not 'denied'). The refusal ends the start there too: start() does not hand it to the web
+ * runtime, whose getUserMedia would ask again. A camera already granted, a plugin without Capacitor's permission
  * methods or a request that itself fails leaves the capabilities as they were. start() then asks as it always has.
  */
 async function capabilitiesOnceCameraAnswered(
@@ -450,6 +475,13 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private fovYDeg = DEFAULT_FOV_Y_DEG
   private aspect = 1
   private pendingPoints: Point3[] = []
+  /** What the LiDAR layer asked for at each start: false unless the person turned it on. */
+  private readonly lidarWanted: () => boolean
+  /** Whether the running native session was started with the LiDAR layer, and so sends `lidar` events. */
+  private lidarRunning = false
+  /** LiDAR batches that arrived since lidarPoints() was last called, each with the epoch of the frame it was read in. */
+  private pendingLidar: LidarFrame[] = []
+  private warnedLidarPayload = false
   private hitGrid: { cols: number; rows: number; samples: NativeHitSample[] } | null = null
   /**
    * Frame epochs of the native session: the same detector the web runtimes use, fed here and nowhere else. Held-back events are
@@ -479,6 +511,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.cancelFrame = options.cancel ?? ((handle) => cancelAnimationFrame(handle as number))
     this.now = options.now ?? (() => performance.now())
     this.depth = options.depth ?? KEYFRAME_DEPTH_ENABLED
+    const lidar = options.lidar
+    this.lidarWanted = typeof lidar === 'function' ? lidar : () => lidar === true
     const wanted = options.worldMap
     this.worldMapSource = typeof wanted === 'function'
       ? () => worldMapNameFor(wanted()) ?? worldMapNameFromPage() ?? null
@@ -487,7 +521,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
         : () => worldMapNameFromPage() ?? null
   }
 
-  /** Why the native session did not start and the web runtime took over. Null while native is running. */
+  /** Why the native session did not start and the web runtime took over, on the latest start. Null while native is running. */
   nativeFailure(): string | null {
     return this.failure
   }
@@ -596,6 +630,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // A stop still on its way to the plugin lands first (see `stopping`).
     if (this.stopping) await this.stopping.catch(() => undefined)
     const stops = this.stops
+    // What an earlier start's failure said is not this start's.
+    this.failure = null
     try {
       await this.startNative(canvas, stops)
     } catch (err) {
@@ -604,6 +640,10 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       // stand in for, and the page has asked for no session.
       if (this.stops !== stops) return
       if (!this.fallback) throw err
+      // A refused camera is not something the web runtime can stand in for: it needs the camera too. On Android its
+      // getUserMedia would only put the camera question to the person again, straight after their "Don't allow". The
+      // refusal goes to the page as it is, which says "Camera access is blocked" (startFailureVerdict, ./preflight.ts).
+      if (err instanceof Error && err.message === CAMERA_REFUSED) throw err
       this.failure = err instanceof Error ? err.message : String(err)
       console.warn('[native-ar] the native session did not start; using the web runtime:', this.failure)
       try {
@@ -671,6 +711,13 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       const planes = await plugin.addListener('planes', (e) => this.onPlanes(scene, e))
       this.handles.push(planes)
     }
+    // The LiDAR layer is asked for only where the person turned it on and the phone says it has a scanner, and only then is anything
+    // listened for or added to the start. Without it the session is the one it was before the layer existed.
+    const lidar = this.lidarWanted() && capabilities?.supported === true && capabilities.lidar === true
+    if (lidar) {
+      const handle = await plugin.addListener('lidar', (e) => this.onLidar(e))
+      this.handles.push(handle)
+    }
     this.worldMapName = this.worldMapSource()
     const sendMap = this.worldMapName !== null && this.worldMapSupported
     // Both plugins refuse a session with depth the device cannot give, which would cost the person the native runtime
@@ -678,15 +725,18 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const depth = this.depth && capabilities?.depth === true
     this.depthSource = capabilities?.engine === 'arkit' || capabilities?.engine === 'arcore' ? capabilities.engine : null
     if (this.stops !== stops) return this.abandonStart()
-    const result = await plugin.start(
-      sendMap
-        ? { depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
-        : { depth, hitGrid: HIT_GRID },
-    )
+    const startOptions: Parameters<ScanARPlugin['start']>[0] = sendMap
+      ? { depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
+      : { depth, hitGrid: HIT_GRID }
+    if (lidar) startOptions.lidar = true
+    const result = await plugin.start(startOptions)
     // A stop() while the plugin was starting (the iOS plugin answers a start with a saved map only once ARKit has taken it or
     // refused it) has asked the plugin to stop after this start: the session it answered with is ending, and is not run here.
     if (this.stops !== stops) return this.abandonStart()
     this.depthRunning = depth
+    this.lidarRunning = lidar
+    this.pendingLidar = []
+    this.warnedLidarPayload = false
     if (this.worldMapName === null) this.worldMapResult = null
     else if (!this.worldMapSupported) this.worldMapResult = 'unsupported'
     else this.worldMapResult = result.worldMap ?? null
@@ -746,6 +796,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)))
     this.nativeRunning = false
     this.depthRunning = false
+    this.lidarRunning = false
+    this.pendingLidar = []
     this.keyframeJpeg = false
     this.roomPlanSupported = false
     this.roomCaptureOpen = false
@@ -890,6 +942,28 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     }
   }
 
+  /**
+   * A `lidar` event: decoded now and filed under the epoch of the frame it was captured in, which `epochAt` finds from the event's
+   * own time. That is right only if the page has seen the frame's pose by now, since a discontinuity is found from the poses: the
+   * plugin sends a batch only on a frame whose pose it has just sent (ScanARPlugin.swift), and the bridge delivers them in order.
+   * Not cleared by a frame shift as the feature points are: those are stamped with the epoch current when they are read, and these
+   * already carry the right one. An event that does not read is dropped, with one line in the log a session.
+   */
+  private onLidar(event: NativeLidarEvent): void {
+    if (!this.sessionEvents || !this.nativeRunning || !this.lidarRunning) return
+    if (this.pendingLidar.length >= LIDAR_BUFFER_LIMIT) return
+    const batch = decodeLidarEvent(event)
+    if (!batch) {
+      if (!this.warnedLidarPayload) {
+        this.warnedLidarPayload = true
+        console.warn('[native-ar] dropped a lidar event that did not read')
+      }
+      return
+    }
+    const timestampMs = frameClockMs(event.timestamp)
+    this.pendingLidar.push({ batch, epoch: this.epochAt(timestampMs), timestampMs })
+  }
+
   /** A `planes` event, recorded in the epoch of the frame it was read in. */
   private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
     if (!this.sessionEvents || !this.nativeRunning || this.nativeScene !== scene) return
@@ -990,6 +1064,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     }
     this.sessionFailure = message
     this.pendingPoints = []
+    this.pendingLidar = []
     this.hitGrid = null
     this.stop()
     const failure: NativeSessionFailure = { message, code, domain, beforeFirstPose }
@@ -1232,6 +1307,22 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const points = this.pendingPoints
     this.pendingPoints = []
     return points.filter((p) => usefulWorldPoint(p, this.pose))
+  }
+
+  /** Whether the running native session is sending LiDAR points: the person turned the layer on, and the phone has the scanner. */
+  lidarActive(): boolean {
+    return !this.delegate && this.nativeRunning && this.lidarRunning
+  }
+
+  /**
+   * The LiDAR batches that arrived since the last call, oldest first, each with the epoch of the frame it was read in. Each is
+   * returned once. Empty for a session that was not started with the layer, and after a hand-over to the web runtime.
+   */
+  lidarPoints(): LidarFrame[] {
+    if (this.delegate || !this.nativeRunning || this.pendingLidar.length === 0) return []
+    const frames = this.pendingLidar
+    this.pendingLidar = []
+    return frames
   }
 
   getPose(): Pose {

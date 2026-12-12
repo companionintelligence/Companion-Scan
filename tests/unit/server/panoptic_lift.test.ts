@@ -700,6 +700,30 @@ test('only POINTS geometry is read — detection boxes are outputs, not evidence
   assertEquals([...positions], [1, 2, 3])
 })
 
+test('the LiDAR depth layer is not in the cloud the lift and place-register read', async () => {
+  // A scan that kept the layer (src/shared/lidar-glb.ts) holds a second POINTS cloud in the same file: a tagged group with a tagged
+  // node for each tracking epoch. The readers' input stays the scanner's feature cloud, as it was before the layer existed.
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const points = (xyz: number[]) => doc.createPrimitive().setMode(Primitive.Mode.POINTS).setAttribute(
+    'POSITION',
+    doc.createAccessor().setType('VEC3').setArray(new Float32Array(xyz)).setBuffer(buffer),
+  )
+  const scene = doc.createScene()
+  scene.addChild(doc.createNode('point-cloud').setMesh(doc.createMesh('pc').addPrimitive(points([1, 2, 3]))).setExtras({ type: 'slam_feature_points' }))
+  const group = doc.createNode('lidar-points').setExtras({ type: 'lidar_depth_points' })
+  group.addChild(doc.createNode('lidar-points-e0').setMesh(doc.createMesh('e0').addPrimitive(points([9, 9, 9, 8, 8, 8]))).setExtras({ type: 'lidar_depth_points', epoch: 0 }))
+  // A child that lost its own extras is still under the tagged group.
+  group.addChild(doc.createNode('lidar-points-e1').setMesh(doc.createMesh('e1').addPrimitive(points([7, 7, 7]))))
+  scene.addChild(group)
+  // And a layer node with no group above it, as the optimize pass may leave one, is the layer by its own tag.
+  scene.addChild(doc.createNode('lidar-points-e2').setMesh(doc.createMesh('e2').addPrimitive(points([6, 6, 6]))).setExtras({ type: 'lidar_depth_points', epoch: 2 }))
+
+  const { positions, count } = collectPointPositions(doc)
+  assertEquals(count, 1)
+  assertEquals([...positions], [1, 2, 3])
+})
+
 test('a document with no POINTS geometry yields an empty cloud rather than throwing', async () => {
   const doc = new Document()
   doc.createScene()
@@ -872,6 +896,27 @@ test('a verified metric frame places objects in real metres, and says how to get
     assert(Math.abs(back.x) < 0.05, `x back in the scan's frame was ${back.x}`)
     assert(Math.abs(back.y) < 0.05, `y back in the scan's frame was ${back.y}`)
     assert(Math.abs(back.z - 12) < 0.05, `z back in the scan's frame was ${back.z}`)
+  })
+})
+
+test('a solved frame is lifted through the lens of its own picture size', async () => {
+  await withTmp(async (tmp) => {
+    const file = 'kf-00000.jpg'
+    const sessionDir = await makeSession(tmp, [{ file }], [{ file, label: 'chair', centroidPx: [650, 480] }])
+    // Most of this session's pictures were taken with the phone the other way, so their lens comes first.
+    await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+      camera: { fx: 500, fy: 500, cx: 480, cy: 360, width: 960, height: 720 },
+      otherCameras: [{ fx: 1450, fy: 1450, cx: 360, cy: 480, width: 720, height: 960 }],
+      frames: [{ file, cameraToWorld: IDENTITY_W2C }],
+    }))
+    await fs.writeFile(`${tmp}/scan.splat-align.manifest.json`, alignManifest())
+    // 290 pixels right of the middle at 1450 pixels a unit: 0.2 across for each unit of depth, 2.4 at 12.
+    const chair = solverSlab(12, 40).map((v, i) => (i % 3 === 0 ? v + 2.4 : v))
+    const detectionsPath = `${tmp}/scan.panoptic.detections.json`
+    const m = await runPanopticLift({ sessionDir, scanGlbPath: `${tmp}/scan.glb`, detectionsPath, _readCloud: cloudSeam(chair) })
+    assertEquals(m.confidentCount, 1, JSON.stringify(m.reasons))
+    const { worldPos } = (await readSidecar(detectionsPath)).detections[0]
+    assert(worldPos && Math.abs(worldPos.x - (10 + 2.4 * ALIGN_SCALE)) < 0.05, `x was ${worldPos?.x}`)
   })
 })
 

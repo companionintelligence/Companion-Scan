@@ -138,75 +138,53 @@ export LINGBOT_MAP_MODEL_PATH=~/models/lingbot-map/lingbot-map.pt
 `LINGBOT_MAP_MODEL_PATH` names a **file**, not a directory — `capabilities.ts`
 probes it as `kind: 'file'` and the worker checks it with `os.path.exists`.
 
-## Known blocker: the worker does not match upstream's API
+## What the worker asks of the model
 
-Steps 1 and 2 above are done on this box and verified. Step 3 was deliberately
-**not** done, because the checkpoint cannot unblock anything yet:
-`scripts/lingbot_map_worker.py` imports and loads a LingBot-Map that the
-published upstream does not have, and its import gate runs *before* the
-checkpoint gate.
+`scripts/lingbot_map_worker.py` builds upstream's `GCTStream` (from
+`gct_stream_window`, or `gct_stream` with `LINGBOT_MAP_MODE=streaming`), loads
+the checkpoint as upstream's `demo.py` does, and calls it once over the sampled
+frames. `tests/unit/python/test_lingbot_manifest_worker.py` pins the rules below
+on a made-up room and a stand-in model with upstream's interface.
 
-Run against the known-good fixture (`sess-video-20260830-033839`, 32 keyframes),
-copied out of `scans/sessions/` first because the worker writes into the session
-directory, with a fully installed torch + lingbot-map venv:
+**The points come from the depth.** Each pixel's depth is carried through the
+lens and the camera the model solved for that frame, which is what upstream's own
+viewer does. The worker used to switch on the model's two point heads and write
+the world points they return, and a head the checkpoint has no weights for answers
+with noise. `lingbot-map.pt` has none: its index lists 2,961 weights, for the
+`aggregator`, the `camera_head` and the `depth_head` (read on 2026-12-11), and the
+`config.json` published with it has both point heads off. Only
+`lingbot-map-stage1.pt` has a `point_head`. The one real run on record, 2,436,672
+points in a 3.7 cm cube, was such a cloud.
 
-```
-$ ~/.venvs/lingbot-map/bin/python scripts/lingbot_map_worker.py \
-    --session-dir <copy>/sess-video-20260830-033839 \
-    --model-path ~/models/lingbot-map/lingbot-map.pt
-[lingbot-map] lingbot_map import failed: No module named 'lingbot_map.models.lingbot_map'
-```
+**A part without weights is an error.** The weights load with `strict=False`, as
+upstream's do, so a few that are missing or unexpected are only counted (`weights`
+in the manifest). When the checkpoint has nothing at all for a part of the model,
+the run stops with that part's name and leaves the last run's files alone. So does
+an answer without a depth, or with cameras that are not numbers.
 
-and the same result through the server's driver
-(`runLingBotMapReconstruction`, `LINGBOT_MAP_PYTHON` set to the venv):
+**The model is built as it was published**: 3D positions on (`enable_3d_rope`,
+which the class has off and upstream's `config.json` and `demo.py` have on) and
+four camera passes (`LINGBOT_MAP_CAMERA_ITERS`). The bounded window and the two
+scale frames are for a 12 GB card (`LINGBOT_MAP_KV_WINDOW`,
+`LINGBOT_MAP_SCALE_FRAMES`); upstream uses 64 and 8. The manifest's
+`params.modelOptions` lists what a run was built with.
 
-```json
-{
-  "status": "skipped",
-  "skippedReason": "lingbot_map import failed: No module named 'lingbot_map.models.lingbot_map'",
-  "exitCode": 0
-}
-```
+**Unsure pixels are left out.** The model rates its depth from 1 up, and only
+pixels above 1.5 become points: upstream's viewer draws the same ones
+(`--confidence-threshold`, `params.confidenceThreshold`; `unsurePoints` counts the
+rest). Every point has the colour of its pixel.
 
-Three separate mismatches, all in `scripts/lingbot_map_worker.py`:
+**The lens is written for the photos.** A frame's `intrinsicsMatrix` is in the
+pixels of the picture the model saw (`imageSize` in the pose file). The file's
+`camera` is the middle guess over the walk, in the photos' own pixels and in the
+shape `colmap.poses.json` has. `splat-train` uses it for a picture that has no lens
+on record, which is every photo and video upload; without it that picture is taken
+to have a 55 degree vertical field of view
+(`tests/unit/server/solved_pose_sources.test.ts`).
 
-1. **The class does not exist.** The worker does
-   `from lingbot_map.models.lingbot_map import LingBotMap`. Upstream has no
-   `lingbot_map/models/lingbot_map.py`; the model is `GCTStream`, defined three
-   times over in `models/gct_stream.py`, `models/gct_stream_window.py` and
-   `models/gct_stream_window_v2.py` — `demo.py` picks between the first two on a
-   `--mode streaming|windowed` flag. The worker's other two imports,
-   `utils/load_fn.load_and_preprocess_images` and
-   `utils/pose_enc.pose_encoding_to_extri_intri`, are correct and import cleanly.
-
-2. **`from_pretrained` is the wrong loader for a `.pt` checkpoint.**
-   `GCTBase` does inherit `PyTorchModelHubMixin`, so `from_pretrained` exists —
-   but it takes a repo id or a HubMixin-format directory, and the HF repo ships
-   raw `.pt` state dicts with no `config.json`. Pointing it at the documented
-   `LINGBOT_MAP_MODEL_PATH` shape raises
-   `HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name'`.
-   Upstream constructs the model explicitly and then
-   `torch.load(path, map_location=device, weights_only=False)` →
-   `load_state_dict(ckpt.get("model", ckpt), strict=False)`.
-
-3. **The default construction path demands FlashInfer.** Calling
-   `GCTStream.from_pretrained('robbyant/lingbot-map')` gets as far as building
-   the model and then raises
-   `RuntimeError: FlashInfer is not available. Please install flashinfer.`
-   `demo.py` avoids this by passing `use_sdpa=True`, which the worker would have
-   to do too (or flashinfer becomes a fourth install step).
-
-A fourth issue is latent rather than blocking: the worker runs
-`model(images)` under a bare `torch.no_grad()` in fp32. Upstream's `demo.py`
-runs under `torch.amp.autocast("cuda", dtype=torch.bfloat16)` *and* casts the
-aggregator trunk to bf16, with a comment putting the saving at 2–3 GB. fp32
-weights alone are 4.3 GiB and this GPU has 12,282 MiB, so 32 frames at 518 px
-are likely to OOM even once the loader is fixed.
-
-The output contract, by contrast, is fine: `forward()` returns exactly the
-`pose_enc` / `world_points` / `world_points_conf` keys the worker reads. It
-returns `images` where the worker looks for `rgb`, but the worker already falls
-back to the preprocessed image tensor, so colours survive.
+None of this has been run with the real model since it was changed. The first run
+on a GPU host should look at the cloud in the editor, at `weights` in the manifest,
+and at how many points `unsurePoints` says were left out.
 
 ## Triggering a reconstruction from the editor
 
@@ -342,6 +320,22 @@ A file is built whole, in memory, on the server's event loop
 (`server/point_cloud_las.ts`): other requests wait while it is built, which grows
 with the point count, and downloads made at once add up in memory.
 
+## Which frames it reconstructs
+
+The model holds every frame it reconstructs in GPU memory at once, so the job
+caps them: `LINGBOT_MAP_MAX_FRAMES`, 16 by default (16 frames took about 17 s on
+a 12 GB RTX 4080 and 24 ran out of memory, measured when the worker still built
+the two point heads, so there may be room for more now). The worker spreads the cap evenly
+over the whole walk, first and last frame included, by the same rule as
+`sampleEvenly` (`src/shared/sample-even.ts`). It used to keep the first 16, so a
+two-minute video was reconstructed from its first seconds. The manifest lists the
+frames it used in `sampledFrames`, beside `frameCount` and `totalCapturedFrames`
+(`tests/unit/python/test_lingbot_manifest_worker.py`).
+
+So the pose file poses only those frames. `splat-train` does not train on so
+small a share without saying so: see "Camera poses are a prerequisite" in
+[`splat-train.md`](splat-train.md).
+
 ## Skipping / error contract
 
 The Python worker is intentionally graceful: every run writes
@@ -352,7 +346,7 @@ artifact carries the explanation:
 |----------|------|----------|
 | `ok` | Inference produced a point cloud | Point + pose counts + sidecar GLB link |
 | `skipped` | torch / lingbot_map not importable, model checkpoint missing, or no keyframes | The `skippedReason` and a `remediation` hint |
-| `error` | Inference crashed | Exception class + message + tail of traceback |
+| `error` | Inference crashed, the checkpoint has no weights for a part of the model, or the answer has no depth | Exception class + message + tail of traceback |
 
 ## Tests
 
@@ -391,7 +385,10 @@ the fetch script.
 - The Python worker has not yet been wired into the optimisation pipeline.
   When the source scan's `.opt.glb` is rebuilt, the `.lingbot.glb` sidecar
   remains valid but is not merged into the optimised file.
-- `cameraToWorld` matrices in `lingbot-map.poses.json` are in the LingBot-Map
+- `cameraToWorld` matrices in `lingbot-map.poses.json` are camera-to-world in
+  OpenCV camera axes, as the model returns them (`colmap.poses.json` uses the
+  same key for a world-to-camera; `server/splat/splat_train_dataset.ts` reads
+  each its own way). They are in the LingBot-Map
   output frame, not Companion-Scan's ENU/Y-up world frame. The viewer renders
   them under the selected scan's transform — gizmo edits move both together,
   but cross-scan alignment requires an `align-scan` pass.

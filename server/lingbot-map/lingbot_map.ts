@@ -15,7 +15,7 @@ import { COMPUTE_DEVICES, type ComputeDevice, isComputeDevice } from '../../src/
 import type { ScanReviewStatus } from '../../src/world/types.ts'
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import { parseLingBotMapPLY } from '../../src/shared/lingbot_map_ply.ts'
-import { openCvW2cToC2w } from '../splat/splat_train_dataset.ts'
+import { readLingbotPoses } from '../splat/splat_train_dataset.ts'
 import { sfmCentresFromPoses } from '../splat/splat_align.ts'
 import {
   budgetFromEnv,
@@ -50,7 +50,10 @@ export interface LingBotMapRunOptions {
   scriptPath: string
   /** Keep every Nth keyframe (default 1). */
   keyframeInterval?: number
-  /** Cap the number of frames fed to the model (default 512). */
+  /**
+   * Most frames fed to the model, spread evenly over the walk by the worker. Falls back to env
+   * LINGBOT_MAP_MAX_FRAMES, then 16 (the worker's own default, 512, is only for running it by hand).
+   */
   maxFrames?: number
   /**
    * Torch backend to ask the worker for; falls back to env LINGBOT_MAP_DEVICE,
@@ -148,8 +151,9 @@ export type LingBotQualityReason = 'too-few-points' | 'collapsed-extent'
 export interface LingBotQualityThresholds {
   /**
    * Points per sampled frame below which the cloud is too sparse to use.
-   * UNTUNED. A healthy run measured about 150,000 points per frame, so this
-   * only catches a cloud that is close to empty.
+   * UNTUNED. A 16:9 frame reaches the model as 518 x 294 pixels, about 150,000,
+   * and the worker keeps the ones whose depth the model is sure enough of, so
+   * this only catches a cloud that is close to empty.
    */
   minPointsPerFrame: number
   /**
@@ -192,7 +196,9 @@ export interface LingBotReconstructionQuality {
  * Judge a finished run. Pure, so the thresholds can be exercised directly.
  *
  * The count check cannot catch a collapse on its own. The run that collapsed
- * into a 3.7 cm cube made 2,436,672 points, which passes any count. The extent
+ * into a 3.7 cm cube made 2,436,672 points, every pixel of its 16 frames, which
+ * passes any count. (The worker took that cloud from a part of the model its
+ * checkpoint has no weights for; it builds the cloud from the depth now.) The extent
  * check is the one that sees it, and it is scale-free (a ratio of two lengths
  * in the same units), so it needs no metre stick.
  */
@@ -294,26 +300,10 @@ async function readCloudSummary(path: string): Promise<{ count: number; extent: 
  * Diagonal of the box around the camera centres the worker solved, in the same
  * units as its cloud. Null when fewer than two cameras were solved, which leaves
  * the walk unmeasured and gives no extent verdict.
- *
- * The matrices are OpenCV world-to-camera (see openCvW2cToC2w), so the centres
- * come from inverting them, the way splat_train_dataset.ts reads this file.
  */
 async function measureCameraBaseline(sessionDir: string): Promise<number | null> {
-  let frames: unknown
-  try {
-    const parsed = JSON.parse(await fs.readFile(`${sessionDir}/lingbot-map.poses.json`, 'utf8')) as { frames?: unknown }
-    frames = parsed.frames
-  } catch {
-    return null
-  }
-  if (!Array.isArray(frames)) return null
-  const poses = new Map<string, number[][]>()
-  for (const frame of frames as Array<{ file?: unknown; cameraToWorld?: unknown } | null>) {
-    if (typeof frame?.file !== 'string') continue
-    const c2w = openCvW2cToC2w(frame.cameraToWorld)
-    if (c2w) poses.set(frame.file, c2w)
-  }
-  const centres = [...sfmCentresFromPoses(poses).values()]
+  const poses = await readLingbotPoses(sessionDir)
+  const centres = poses ? [...sfmCentresFromPoses(poses).values()] : []
   return centres.length >= 2 ? boxDiagonal(centres.flat()) : null
 }
 
@@ -468,7 +458,8 @@ export async function runLingBotMapReconstruction(
     )
   }
 
-  // A frame cap the GPU can actually hold. Measured on a 12 GB 4080: 16 frames
+  // A frame cap the GPU can actually hold, spread evenly over the walk by the
+  // worker (`_sample_frames`). Measured on a 12 GB 4080: 16 frames
   // reconstruct in ~17 s and produce 2.4M points; 24 frames OOM. The job used to
   // pass no cap at all, so it handed the worker every frame in the session (48
   // here) and failed where the same worker succeeds from the CLI. Raise it via

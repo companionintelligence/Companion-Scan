@@ -31,6 +31,10 @@ import {
   COLLAPSED_EXTENT,
   extentFindings,
   extentUnits,
+  isLidarNode,
+  lidarLayerBounds,
+  lidarLayerFindings,
+  lidarLayerSummary,
   pointCloudBounds,
   ROOM_EXTENT_SANITY_M,
 } from '../../../scripts/audit-scan-glb.mjs'
@@ -95,6 +99,161 @@ test('pointCloudBounds counts non-finite positions rather than folding them into
   assert.equal(bounds.nonFinite, 1)
   assert.equal(bounds.count, 2)
   assert.deepEqual(bounds.size, [1, 1, 1])
+})
+
+// ── the LiDAR depth layer ───────────────────────────────────────────────────
+
+/**
+ * A scan with both clouds, built by hand: the feature cloud (`point-cloud`, a 2 m cube) and the LiDAR layer
+ * (src/shared/lidar-glb.ts: a tagged group `lidar-points` with one tagged Points child for each epoch, 8-bit colour and
+ * confidence), the second cloud far away from the first so a count or a bound that mixed them shows.
+ */
+function twoCloudDoc(over: {
+  epochs?: Array<{ epoch: number; count: number }>
+  recorded?: unknown
+  colours?: (epoch: number, count: number) => number
+  confidences?: (epoch: number, count: number) => number
+  wide?: boolean
+  surface?: boolean
+  untaggedChild?: boolean
+} = {}) {
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const accessor = (type: 'VEC3' | 'SCALAR', array: Float32Array | Uint8Array | Uint16Array, normalized = false) =>
+    doc.createAccessor().setType(type === 'VEC3' ? Accessor.Type.VEC3 : Accessor.Type.SCALAR).setArray(array).setNormalized(normalized).setBuffer(buffer)
+
+  const feature = doc.createPrimitive().setMode(Primitive.Mode.POINTS).setAttribute('POSITION', accessor('VEC3', new Float32Array([0, 0, 0, 2, 2, 2, 1, 1, 1])))
+  const scene = doc.createScene()
+  scene.addChild(doc.createNode('point-cloud').setMesh(doc.createMesh('point-cloud').addPrimitive(feature)).setExtras({ type: 'slam_feature_points' }))
+
+  const epochs = over.epochs ?? [{ epoch: 0, count: 4 }, { epoch: 1, count: 3 }]
+  const group = doc.createNode('lidar-points').setExtras({
+    type: 'lidar_depth_points',
+    pointCount: epochs.reduce((sum, e) => sum + e.count, 0),
+    epochs,
+    ...(over.recorded !== undefined ? { pointCount: over.recorded } : {}),
+  })
+  for (const { epoch, count } of epochs) {
+    const positions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) positions.set([100 + epoch * 10 + i, 50, 50 + i], i * 3)
+    const prim = doc.createPrimitive()
+      .setMode(over.surface ? Primitive.Mode.TRIANGLES : Primitive.Mode.POINTS)
+      .setAttribute('POSITION', accessor('VEC3', positions))
+      .setAttribute('COLOR_0', accessor('VEC3', new Uint8Array((over.colours?.(epoch, count) ?? count) * 3), true))
+      .setAttribute('_CONFIDENCE', accessor('SCALAR', new Uint8Array(over.confidences?.(epoch, count) ?? count), true))
+    if (over.wide) prim.setAttribute('_EPOCH', accessor('SCALAR', new Uint16Array(count)))
+    const node = doc.createNode(`lidar-points-e${epoch}`).setMesh(doc.createMesh(`lidar-points-e${epoch}`).addPrimitive(prim))
+    node.setExtras(over.untaggedChild ? {} : { type: 'lidar_depth_points', epoch, count })
+    group.addChild(node)
+  }
+  scene.addChild(group)
+  return doc
+}
+
+test('the LiDAR layer is told by its tag, on a node or above it', () => {
+  const doc = twoCloudDoc()
+  const byName = (name: string) => doc.getRoot().listNodes().find((n) => n.getName() === name)!
+  assert.equal(isLidarNode(byName('lidar-points')), true)
+  assert.equal(isLidarNode(byName('lidar-points-e0')), true)
+  assert.equal(isLidarNode(byName('point-cloud')), false)
+  // A child that lost its own extras is still in the layer: its group is tagged.
+  const untagged = twoCloudDoc({ untaggedChild: true })
+  assert.equal(isLidarNode(untagged.getRoot().listNodes().find((n) => n.getName() === 'lidar-points-e1')!), true)
+  assert.equal(isLidarNode(untagged.getRoot().listNodes().find((n) => n.getName() === 'point-cloud')!), false)
+})
+
+test('the point cloud\'s bounds are the feature cloud\'s alone, and the layer has its own', () => {
+  const doc = twoCloudDoc()
+  const cloud = pointCloudBounds(doc)
+  assert.equal(cloud.count, 3)
+  assert.deepEqual(cloud.size, [2, 2, 2], 'a far-away LiDAR layer does not stretch the cloud\'s extent')
+  const layer = lidarLayerBounds(doc)
+  assert.equal(layer.count, 7)
+  assert.equal(layer.min![0], 100)
+  assert.equal(layer.max![0], 112, 'epoch 1\'s last of three points: 100 + 10 + 2')
+  // A file without the layer has no bounds for it, and its point cloud's are what they were.
+  const plain = quantizedCubeDoc()
+  assert.equal(lidarLayerBounds(plain).count, 0)
+  assert.equal(lidarLayerBounds(plain).size, null)
+  assert.equal(pointCloudBounds(plain).count, 8)
+})
+
+test('a file with no LiDAR layer has no summary, and says nothing about one', () => {
+  assert.equal(lidarLayerSummary(quantizedCubeDoc()), null)
+  assert.deepEqual(lidarLayerFindings(null), [])
+  assert.deepEqual(lidarLayerFindings(null, { sceneExtras: { pointCount: 12 } }), [])
+  assert.deepEqual(lidarLayerFindings(null, { sceneExtras: { lidarPointCount: 0 } }), [])
+})
+
+test('the summary counts the layer\'s points and says what each node holds', () => {
+  const summary = lidarLayerSummary(twoCloudDoc())!
+  assert.equal(summary.vertices, 7)
+  assert.deepEqual(summary.nodes.map((n: { name: string; epoch: number; count: number; colour: number; confidence: number }) =>
+    [n.name, n.epoch, n.count, n.colour, n.confidence]), [['lidar-points-e0', 0, 4, 4, 4], ['lidar-points-e1', 1, 3, 3, 3]])
+  assert.deepEqual(summary.nodes.map((n: { wide: string[] }) => n.wide), [[], []])
+  assert.equal(summary.group.pointCount, 7)
+  assert.deepEqual(summary.notPoints, [])
+})
+
+test('a healthy layer, in a full file or a thinned LOD, draws no finding', () => {
+  const summary = lidarLayerSummary(twoCloudDoc())!
+  assert.deepEqual(lidarLayerFindings(summary, { sceneExtras: { lidarPointCount: 7 } }), [])
+  assert.deepEqual(lidarLayerFindings(summary, { sceneExtras: {} }), [], 'a file whose scene does not say')
+  // A LOD holds fewer points than the scene says, because it is thinned: not a finding.
+  const thinned = lidarLayerSummary(twoCloudDoc({ epochs: [{ epoch: 0, count: 2 }, { epoch: 1, count: 1 }] }))!
+  thinned.group = { ...summary.group }
+  assert.deepEqual(lidarLayerFindings(thinned, { sceneExtras: { lidarPointCount: 7 }, isLod: true }), [])
+})
+
+test('a scene that says it carries the layer and a file that has none is an error', () => {
+  const found = lidarLayerFindings(null, { sceneExtras: { lidarPointCount: 840_000 } })
+  assert.equal(errors(found).length, 1)
+  assert.match(messages(found), /840,000 LiDAR depth points/)
+  assert.match(messages(found), /no LiDAR node/)
+})
+
+test('counts that disagree are errors: the scene against the nodes, the record against the nodes, an epoch against its node', () => {
+  const summary = lidarLayerSummary(twoCloudDoc())!
+  assert.match(messages(lidarLayerFindings(summary, { sceneExtras: { lidarPointCount: 9 } })), /scene says it carries 9 LiDAR depth points, and its LiDAR nodes hold 7/)
+  const recorded = lidarLayerSummary(twoCloudDoc({ recorded: 500 }))!
+  assert.match(messages(lidarLayerFindings(recorded, {})), /record says 500 points, and its nodes hold 7/)
+  const missing = lidarLayerSummary(twoCloudDoc())!
+  missing.group = { ...missing.group, epochs: [...missing.group.epochs, { epoch: 4, count: 10 }] }
+  assert.match(messages(lidarLayerFindings(missing, {})), /lists epoch 4, and no node holds it/)
+  const off = lidarLayerSummary(twoCloudDoc())!
+  off.group = { ...off.group, epochs: [{ epoch: 0, count: 5 }, { epoch: 1, count: 3 }] }
+  assert.match(messages(lidarLayerFindings(off, {})), /epoch 0 holds 5 points, and its node holds 4/)
+  // None of these is judged on a LOD, which is thinned.
+  assert.deepEqual(lidarLayerFindings(summary, { sceneExtras: { lidarPointCount: 9 }, isLod: true }), [])
+  assert.deepEqual(lidarLayerFindings(recorded, { isLod: true }), [])
+})
+
+test('a point without its colour or its confidence is an error, each on its own', () => {
+  const noColour = lidarLayerSummary(twoCloudDoc({ colours: (epoch, count) => epoch === 1 ? count - 1 : count }))!
+  assert.match(messages(lidarLayerFindings(noColour, {})), /"lidar-points-e1" has 3 points and 2 colours/)
+  const noConfidence = lidarLayerSummary(twoCloudDoc({ confidences: (epoch) => epoch === 0 ? 0 : 3 }))!
+  assert.match(messages(lidarLayerFindings(noConfidence, {})), /"lidar-points-e0" has 4 points and 0 confidence values/)
+  // Both hold in a LOD too: a thinned layer is still a layer with a colour and a confidence for each point.
+  assert.equal(errors(lidarLayerFindings(noColour, { isLod: true })).length, 1)
+})
+
+test('a 16-bit custom attribute is an error, because the optimize pass would turn its 0 and 1 into 0 and 65535', () => {
+  const summary = lidarLayerSummary(twoCloudDoc({ wide: true }))!
+  assert.deepEqual(summary.nodes[0].wide, ['_EPOCH'])
+  const found = lidarLayerFindings(summary, {})
+  assert.equal(errors(found).length, 2, 'one for each epoch\'s node')
+  assert.match(messages(found), /16-bit custom attribute \(_EPOCH\)/)
+  assert.match(messages(found), /0 or 65535/)
+})
+
+test('a LiDAR node of surface geometry, a node with no points, and points with no coordinates are each errors', () => {
+  const surface = lidarLayerSummary(twoCloudDoc({ surface: true }))!
+  assert.deepEqual(surface.notPoints, ['lidar-points-e0', 'lidar-points-e1'])
+  assert.match(messages(lidarLayerFindings(surface, {})), /"lidar-points-e0" holds surface geometry, not points/)
+  const empty = lidarLayerSummary(twoCloudDoc({ epochs: [{ epoch: 0, count: 0 }, { epoch: 1, count: 3 }] }))!
+  assert.match(messages(lidarLayerFindings(empty, {})), /"lidar-points-e0" has no points/)
+  const clean = lidarLayerSummary(twoCloudDoc())!
+  assert.match(messages(lidarLayerFindings(clean, { nonFinite: 2 })), /2 LiDAR depth points have non-finite coordinates/)
 })
 
 // ── extent verdicts ─────────────────────────────────────────────────────────

@@ -534,6 +534,30 @@ test('runFloorPlan errors when the worker exits 0 but wrote no plan, or a plan t
   }
 })
 
+test('a run that finds no wall and no room is a skip with the fix, and leaves an earlier plan; walls alone are a plan', async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  const draws = (plan: Record<string, unknown>) => async (_bin: string, args: string[]) => {
+    await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify({ ...PLAN, ...plan }))
+    await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    return { code: 0, stderr: '' }
+  }
+  try {
+    await fs.writeFile(`${tmp}/scan.floor-plan.json`, 'earlier')
+    const empty = await runFloorPlan({ sessionDir: session, ...outputs(tmp), python: RUNNABLE, _spawn: draws({ walls: [], rooms: [], areaM2: 0 }) })
+    assertEquals(empty.status, 'skipped')
+    assertEquals(empty.manifest.skippedReason, 'no wall was found in the point cloud')
+    assertStringIncludes(empty.manifest.remediation ?? '', 'lingbot-map-reconstruct')
+    assertEquals((await readManifest(tmp)).status, 'skipped')
+    assertEquals(await fs.readFile(`${tmp}/scan.floor-plan.json`, 'utf8'), 'earlier')
+    await assertRejects(() => fs.stat(`${tmp}/scan.floor-plan.svg`))
+
+    const open = await runFloorPlan({ sessionDir: session, ...outputs(tmp), python: RUNNABLE, _spawn: draws({ rooms: [], areaM2: 0 }) })
+    assertEquals([open.status, open.manifest.wallCount, open.manifest.roomCount], ['ok', 4, 0])
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
 test('a failed run leaves the plan already beside the scan as it was', async () => {
   const { tmp, session } = await makeSession(TINY_PLY)
   try {

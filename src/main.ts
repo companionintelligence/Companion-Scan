@@ -13,6 +13,8 @@
 import { createEighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
+import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
+import { LidarCloud } from './scene/lidar-cloud.ts'
 import { roomPlanSurfaceCount } from './world/room-plan.ts'
 import { probeNativeAR } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
@@ -98,6 +100,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { newPlaceTypeOptionsHtml } from './project/new-place-type.ts'
+import { redrawGate } from './project/place-sheet-redraw.ts'
 import type { AreaKind, PlaceArea, PlaceType, RoomPlanRoom, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
@@ -716,6 +719,9 @@ async function main() {
   // A read-only page opens no place picker. Scan, upload and tripod sweep all start there, and each one writes.
   requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : placePicker.open
   const pointCloud = new PointCloud(0.05)   // 5 cm voxel deduplication grid
+  // The LiDAR layer's depth points, when the person turned the layer on (src/ar/lidar-layer.ts): its own cloud, since a depth point
+  // is not a feature point and is thinned on its own grid (src/scene/lidar-cloud.ts). Empty, and written nowhere, with the layer off.
+  const lidarCloud = new LidarCloud()
   const poseHistory: Pose[] = []
   const scanner = new RoomScanner()
   // Room-loop drift readout (wave 09/0006). Inert unless ?debug=pose; the
@@ -811,7 +817,7 @@ async function main() {
       // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
       const noServer = appHasNoServer()
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, roomPlan: roomForUpload },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, roomPlan: roomForUpload },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       )
       if (!noServer || !canKeepModels()) return result
@@ -899,6 +905,7 @@ async function main() {
       })
     }
     pointCloud.clear()
+    lidarCloud.clear()
     poseHistory.length = 0
     sessionScanEntry = null
     latestKeyframeCount = 0
@@ -1079,6 +1086,9 @@ async function main() {
     provider = createNativeARProvider({
       fallback: createWebRuntimeProvider,
       worldMap: () => (selectedProject ? `project-${selectedProject.projectId}` : null),
+      // Read at each session's start (src/ar/lidar-layer.ts): off unless the person turned the layer on, and then only on a phone
+      // whose plugin says it has a LiDAR scanner.
+      lidar: () => lidarLayerWanted(),
     })
     overlay.setStatus(nativeProbe.engine === 'arcore' ? 'ARCore ready' : 'ARKit ready')
   } else {
@@ -1150,6 +1160,20 @@ async function main() {
     if (modeLink) modeLink.classList.add('is-hidden')
   } else {
     updateXrModeLink(use8thWall, use8thWall ? immersiveArAdvertised : engineInBundle(desktopApp, buildRuntime))
+  }
+
+  // ── The LiDAR layer's switch ────────────────────────────────────────────────
+  // Offered only where the plugin says this device has a LiDAR scanner (src/ar/lidar-layer.ts), and off until the person turns it
+  // on. It is on the start screen because the plugin is told at the session's start whether to run the scanner's depth.
+  const lidarRow = document.getElementById('lidar-layer-row')
+  const lidarBtn = document.getElementById('lidar-layer-btn')
+  if (lidarRow && lidarBtn && lidarLayerOffered(nativeProbe, nativeActive)) {
+    lidarRow.hidden = false
+    showLidarSwitch(lidarBtn, lidarLayerWanted())
+    lidarBtn.addEventListener('click', () => {
+      rememberLidarLayer(!lidarLayerWanted())
+      showLidarSwitch(lidarBtn, lidarLayerWanted())
+    })
   }
 
   // ── 3b. Preflight — what can this device honestly do, said before the tap ───
@@ -1565,7 +1589,7 @@ async function main() {
       const scanEntry = await ensureSessionScanEntry()
       // With no autosave beside it: one still queued would upload the same scan again and write over this status.
       const result = await withoutAutosave(() => exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
         { download: true, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ))
       if (noServer) {
@@ -1687,7 +1711,7 @@ async function main() {
         return
       }
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -2237,11 +2261,13 @@ async function main() {
     const noServer = appHasNoServer()
     const keptLine = !noServer ? framesLine(tally)
       : canKeepModels() ? 'The 3D model is saved on this phone.' : 'With no Scan server, the 3D points are lost when you stop.'
+    // What the LiDAR layer kept, said where the person decides to save it: it goes into the 3D model, and so wherever that goes.
+    const lidarLine = readOnlyScanner ? null : lidarStopLine(lidarCloud.count, noServer ? 'phone' : 'server')
     const stop = arStopped || await askSheet({
       title: 'Stop scanning?',
       lines: readOnlyScanner
         ? ['This tab only shows the scan.']
-        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), keptLine],
+        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), keptLine, ...(lidarLine ? [lidarLine] : [])],
       confirm: readOnlyScanner ? 'Stop' : waiting ? 'Save now' : 'Save and stop',
       ...(waiting ? { alternative: 'Wait for them, then save' } : {}),
       cancel: 'Keep scanning',
@@ -2525,6 +2551,14 @@ async function main() {
     const held = reanchor.recordingHeld
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
     const added = inserted.length
+    // The LiDAR layer's batches since the last tick (src/ar/native.ts), under the same two rules as the points above: nothing is
+    // kept while tracking is not usable or the scan's frame is in question. They are taken out of the provider whether or not
+    // they are kept, so none waits long enough to be from a pose that is gone. With the layer off there are none.
+    if (provider instanceof NativeARProvider) {
+      for (const lidar of provider.lidarPoints()) {
+        if (trackingUsable && !held) lidarCloud.add(lidar.batch, lidar.epoch)
+      }
+    }
     // A console warning is invisible to someone walking their kitchen. The only
     // on-screen tell that recording had stopped was the #scan-stats counter no
     // longer climbing, in 11px type, while #status-text still read "Tracking".
@@ -2557,7 +2591,8 @@ async function main() {
         // second line with "capture" dangling under the SPARSE chip. The
         // instruction was redundant anyway: the capture button is on screen,
         // 78px across, directly below this panel.
-        overlay.setStatus('Tracking')
+        // With the LiDAR layer on and the scanner's depth running, it says so here, beside the first status the person reads.
+        overlay.setStatus(provider instanceof NativeARProvider && provider.lidarActive() ? LIDAR_TRACKING_STATUS : 'Tracking')
       }
     }
     // One-time notice when the voxel grid starts dropping points to cap memory
@@ -3041,6 +3076,16 @@ function showToggleState(button: HTMLElement, on: boolean): void {
   if (state) state.textContent = on ? 'On' : 'Off'
 }
 
+/** The LiDAR layer's start-screen switch shows whether it is on: its colour, the word in it, aria-checked, and its note. */
+function showLidarSwitch(button: HTMLElement, on: boolean): void {
+  button.setAttribute('aria-checked', String(on))
+  const state = button.querySelector('.start-lidar-state')
+  if (state) state.textContent = on ? 'On' : 'Off'
+  // What it keeps is said once it is on; the note is the switch's description for a screen reader either way.
+  const note = document.getElementById('lidar-layer-note')
+  if (note) note.hidden = !on
+}
+
 /** Whether to take photos by itself while scanning: yes unless the person turned it off. */
 function autoCaptureWanted(): boolean {
   try {
@@ -3173,10 +3218,6 @@ function mountPlacePicker(
   // Set once GPS has first answered (a fix or a refusal; a timeout is not an answer, see GeoTracker.start), after which
   // open() draws the list once.
   let geoAnswered = false
-  // That redraw, held while the person is in something render() would close or empty: render() rebuilds the sheet, which
-  // would close the new-place form or the nearby list and lose what they had typed there or in the new-Area form. It runs
-  // when they leave it, unless a render has run meanwhile.
-  let geoRedrawHeld = false
 
   const sheet = document.createElement('div')
   sheet.id = 'place-sheet'
@@ -3194,18 +3235,21 @@ function mountPlacePicker(
   // The list the last render fetched, or is fetching. A redraw for a new GPS answer (open(), below) reuses it: only
   // the distances change, and a second GET /projects would read as a second open of the sheet.
   let lastList: ReturnType<typeof fetchPlaceList> | null = null
-  // Whether the person is in something render() would close or empty (see geoRedrawHeld). The popups cover the whole
-  // sheet. The new-Area form counts only while its section is open.
+  // Whether the person is in something render() would close or empty. The popups cover the whole sheet. The new-Area
+  // form counts only while its section is open.
   const sheetBusy = (): boolean =>
     sheet.querySelector<HTMLElement>('#place-new-popup')?.hidden === false
     || sheet.querySelector<HTMLElement>('#place-nearby-popup')?.hidden === false
     || (sheet.querySelector<HTMLDetailsElement>('#place-areas')?.open === true
       && sheet.querySelector<HTMLElement>('#place-area-new-form')?.hidden === false)
-  const releaseGeoRedraw = (): void => {
-    if (geoRedrawHeld && !sheet.hidden && !sheetBusy()) void render(true)
-  }
+  // The redraws that come on their own (open(), below) go through this, so one that lands while the person is in a
+  // form or the nearby list waits until they leave it (src/project/place-sheet-redraw.ts).
+  const redraws = redrawGate({ busy: sheetBusy, shown: () => !sheet.hidden, draw: (reuseList) => void render(reuseList, true) })
+  const releaseHeldRedraw = (): void => redraws.release()
+  // What the new-place form says when its name or coordinates can't be used (createPlace, below).
+  const newPlaceIncomplete = 'Enter a project name and valid latitude/longitude.'
   // A fix held back from an open new-place form still fills the form's empty coordinates (and address), so a Save made
-  // before the form closes carries the fix and not blank fields, which save as 0, 0.
+  // before the form closes carries the fix instead of being refused for blank coordinates.
   const fillNewPlaceFromFix = (): void => {
     const fix = geoTracker.snapshot()
     const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')
@@ -3213,14 +3257,18 @@ function mountPlacePicker(
     if (!fix || !lat || !lng || lat.value !== '' || lng.value !== '') return
     lat.value = String(fix.lat)
     lng.value = String(fix.lng)
+    // A Save tapped before the fix came was refused for the blank coordinates. That message no longer applies.
+    const formStatus = sheet.querySelector<HTMLElement>('#place-new-status')
+    if (formStatus?.textContent === newPlaceIncomplete) formStatus.textContent = ''
     const address = sheet.querySelector<HTMLInputElement>('#place-new-address')
     if (address && address.value === '' && fix.address) {
       address.value = fix.address
       address.dispatchEvent(new Event('input'))
     }
   }
-  const render = async (reuseList = false) => {
-    geoRedrawHeld = false
+  // `onItsOwn`: a redraw the gate let through, not one the person asked for.
+  const render = async (reuseList = false, onItsOwn = false) => {
+    redraws.drawn()
     // The one reader of GET /projects (src/project/frame-sync.ts), as the boot's resolveInitialProject() reads it:
     // it gives up after a timeout, and a service worker's queued-offline answer is not a list (F-44, FN-014).
     const list = await (reuseList && lastList ? lastList : (lastList = fetchPlaceList()))
@@ -3228,6 +3276,13 @@ function mountPlacePicker(
     const listed = list.places
     // A frame this phone calibrated and the server does not hold yet stands for the Place's frame, and its row says so.
     const waiting = await projectStore.listPendingFrames().catch(() => [])
+    // Reading the list can take a GET /projects, long enough for the person to open a form or the nearby list. A
+    // redraw that came on its own then waits until they leave it, as it would have if it had come a moment later. The
+    // list it read is kept (lastList), so the held redraw reads it again only if this read failed.
+    if (onItsOwn && !redraws.proceed(reuseList || list.ok)) {
+      fillNewPlaceFromFix()
+      return
+    }
     const unsynced = unsyncedPlaceIds(waiting)
     const projects = listed.map(project => withPendingFrame(project, waiting))
     const fix = geoTracker.snapshot()
@@ -3483,14 +3538,14 @@ function mountPlacePicker(
         if (event.target === popup) close()
       })
     }
-    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close', undefined, releaseGeoRedraw)
+    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close', undefined, releaseHeldRedraw)
 
     // Remember whether the areas section was open, so choosing an area — which
     // re-renders the whole sheet — does not collapse the section the user is
     // working in.
     sheet.querySelector<HTMLDetailsElement>('#place-areas')?.addEventListener('toggle', (event) => {
       areaSectionOpen = (event.currentTarget as HTMLDetailsElement).open
-      if (!areaSectionOpen) releaseGeoRedraw()
+      if (!areaSectionOpen) releaseHeldRedraw()
     })
 
     const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')!
@@ -3510,7 +3565,7 @@ function mountPlacePicker(
     newAddress.addEventListener('input', updateNamePreview)
     newName.addEventListener('input', updateNamePreview)
     updateNamePreview()
-    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), releaseGeoRedraw)
+    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), releaseHeldRedraw)
     sheet.querySelector<HTMLButtonElement>('#place-new-save')?.addEventListener('click', () => {
       void createPlace()
     })
@@ -3541,11 +3596,13 @@ function mountPlacePicker(
       const projectName = newName.value.trim()
       const address = newAddress.value.trim()
       const placeType = sheet.querySelector<HTMLSelectElement>('#place-new-type')?.value as PlaceType | undefined
-      const latitude = Number(lat.value)
-      const longitude = Number(lng.value)
+      // A number field reads '' when it is empty or holds no number. Number('') is 0, which passes the check below:
+      // blank coordinates would save the Place at 0, 0. They count as missing instead.
+      const latitude = lat.value.trim() === '' ? Number.NaN : Number(lat.value)
+      const longitude = lng.value.trim() === '' ? Number.NaN : Number(lng.value)
       const name = composeProjectName(address, projectName)
       if (!name || !placeType || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-        setFormStatus('Enter a project name and valid latitude/longitude.')
+        setFormStatus(newPlaceIncomplete)
         return
       }
       // The fix this sheet was drawn with, or one that came while the form was open (fillNewPlaceFromFix).
@@ -3600,12 +3657,16 @@ function mountPlacePicker(
       sheet.querySelector<HTMLButtonElement>('#place-area-new-btn')?.addEventListener('click', () => {
         newAreaForm.hidden = !newAreaForm.hidden
         if (!newAreaForm.hidden) sheet.querySelector<HTMLInputElement>('#place-area-name')?.focus()
-        else releaseGeoRedraw()
+        else releaseHeldRedraw()
       })
       sheet.querySelector<HTMLButtonElement>('#place-area-save')?.addEventListener('click', () => {
         void createArea()
       })
     }
+
+    // A redraw held while this one was reading the list (the person had opened a form in the sheet it has just
+    // replaced) would otherwise wait for a Close that can no longer come.
+    redraws.release()
 
     async function createArea(): Promise<void> {
       if (!currentSelected) return
@@ -3660,19 +3721,14 @@ function mountPlacePicker(
     const geo = startGeo()
     void render()
     void retryPendingFrames(projectStore, undefined, 'picker').then(({ changed }) => {
-      if (changed && !sheet.hidden) void render()
+      if (changed && !sheet.hidden) redraws.request(false)
     })
     if (!geoAnswered) {
       void geo.then(() => {
         if (geoAnswered) return
         geoAnswered = true
         if (sheet.hidden) return
-        if (!sheetBusy()) {
-          void render(true)
-          return
-        }
-        geoRedrawHeld = true
-        fillNewPlaceFromFix()
+        if (!redraws.request(true)) fillNewPlaceFromFix()
       })
     }
   }

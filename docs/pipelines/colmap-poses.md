@@ -26,15 +26,15 @@ Into the session directory, deliberately mirroring LingBot-Map's outputs:
 
 | File | Contents |
 |---|---|
-| `colmap.poses.json` | `{ tool, frames: [{ file, cameraToWorld }] }` — a 3×4 **world-to-camera** matrix in the **OpenCV** convention per registered frame |
+| `colmap.poses.json` | `{ tool, camera, otherCameras, frames: [{ file, cameraToWorld }] }` — a 3×4 **world-to-camera** matrix in the **OpenCV** convention per registered frame, and the lens COLMAP fitted to each picture size ([below](#the-lens)) |
 | `colmap.point-cloud.ply` | Sparse triangulated cloud (xyz + rgb), used to seed Brush's splat init |
 | `colmap-poses.manifest.json` | Run index — status, registered image count, point count, timing, plus `gravityAligned` and the pre-rotation `upAxis` (see below) |
 
-`cameraToWorld` holding a *world-to-camera* matrix is a misnomer inherited
-from `lingbot_map_worker.py`. It is preserved on purpose: matching the format
-byte-for-byte is what lets `buildBrushDataset` read either provider through
-one already-audited conversion (`openCvW2cToC2w`) rather than growing a
-second pose path (ADR 0001).
+`cameraToWorld` holding a *world-to-camera* matrix is a misnomer: the key comes
+from `lingbot-map.poses.json`, where it is true. It is kept on purpose, so that
+`buildBrushDataset` reads either provider's file through one path (ADR 0001).
+That reader knows which solver wrote the file, and converts COLMAP's matrix with
+`openCvW2cToC2w` and LingBot's with `openCvC2wToOpenGl`.
 
 ## The emitted model is gravity-aligned (world +Y up)
 
@@ -66,7 +66,7 @@ Two consequences to know:
 
 ## The lens
 
-COLMAP starts the session's one camera from the lens its keyframes report (`--ImageReader.camera_params`: the median
+COLMAP starts the session's camera from the lens its keyframes report (`--ImageReader.camera_params`: the median
 focal length and principal point, in the frames' own pixels), through the same prior a joint solve gives each session
 (`colmap_sessions.ts`). The mapper refines the focal length either way, and the poses file records the lens COLMAP
 fitted. Tests in `tests/unit/server/colmap_poses.test.ts`:
@@ -80,6 +80,16 @@ fitted. Tests in `tests/unit/server/colmap_poses.test.ts`:
 - A session that reports no lens, only the AR runtimes' 60 degree placeholder, or a field of view outside 20 to 140
   degrees starts from COLMAP's own guess, a focal length of 1.2 times the longer image side ("a placeholder field of
   view, an implausible one or no lens leaves COLMAP its own starting guess").
+
+**A session held both ways has a camera for each picture size.** COLMAP leaves out a picture whose size is not its
+camera's, says so in its log (`CAMERA_SINGLE_DIM_ERROR`) and exits 0. So a session with pictures of more than one size,
+such as an upload of upright and level photos, is extracted once for each size, each from the lens its own frames
+report. In the poses file `camera` is the lens of most pictures and `otherCameras` holds the rest; the readers take the
+lens of a picture's own size, else of its shape. Measured on 2026-12-11 with Homebrew's COLMAP 4.2.1 and its brute-force
+matcher, on the rendered walk of `tests/unit/server/colmap_toy_sfm.test.ts` with every third picture upright: 28 of 28
+frames registered in 3 runs of 3, both focal lengths within 0.2% and the centres within 0.2 cm of the truth. With one
+camera for all, the same pictures gave 3 and 6 of 28, and the advice to turn on more light. A session solved before the
+change gains its missing photos on a re-run, because its kept `colmap-work/` holds no features of them.
 
 **Changed on 2026-12-03: a field of view counts.** Until then a web scanner session started from COLMAP's own guess
 too, and on Homebrew's COLMAP 4.1.1 that was not safe. On the rendered walk of
@@ -146,6 +156,8 @@ routinely registers a fraction of the frames and discards the model as
 reconstruction substantially — on the reference capture, 11 → 20 of 22
 images and 0.69px → 0.52px mean reprojection error. A failed second pass
 falls back to the first model rather than losing a usable one.
+
+**Matching depends on the session length.** Up to 100 frames every pair is matched (`exhaustive_matcher`: 4,950 pairs for 100 frames). A longer session is frame-ordered, so each frame is matched with the next ten of its session (`matches_importer` over a pair list: 2,945 pairs for 300 frames, where every pair would be 44,850). The manifest's `matching` field records which one ran and how many pairs. The sequence rule leaves out pairs between frames far apart in the walk, so a walk that returns to a room is not joined to its earlier frames by this solve; naming those pairs needs the frames' poses, which this solve does not read. Registration on long sessions has not yet been compared with exhaustive matching on the benchmark corpus. Pinned in `tests/unit/server/colmap_poses.test.ts`.
 
 **COLMAP writes two different layouts.** A fresh `mapper` run emits numbered
 sub-models (`0/`, `1/`, …) and `0` is *not* reliably the largest. A run given

@@ -1,0 +1,125 @@
+/**
+ * The depth table in docs/targets/README.md, held to the code it describes.
+ *
+ * The table says which targets have depth hardware, and what Scan does with it. What the hardware is belongs to the vendors, and the
+ * table names where each fact was read. What Scan does is the build's, and this test reads that from the build, so that a change
+ * which makes a row false fails here and names the row:
+ *
+ *  - The iOS app is iPhone-only, so an iPad runs it in compatibility mode, and the plugin asks ARKit what the device supports
+ *    instead of asking what kind of device it is. Together they are why the iPad row expects the LiDAR switch on a LiDAR iPad
+ *    Pro. Make the app universal, or have the plugin look at the model, and that row is out of date.
+ *  - The Android plugin runs ARCore's automatic depth mode and no other, and does not announce `lidar`.
+ *  - WebXR's `depth-sensing` is asked for only with `?xrscene=on&xrdepth=on`, and nothing in src reads a depth frame.
+ *  - The Quest app (`meta/`) sends no depth, and its consent screen says so.
+ *
+ * What a LiDAR iPad does with the iPhone-only app is for an iPad to say (docs/testing/DEVICE_TESTING.md, Checklist D row 24).
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-docs-depth-targets.test.ts
+ * Also run by npm run test:wave, which matches tests/unit/node/wp-*.test.ts.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { xrSessionInit, xrSessionModeFrom } from '../../../src/ar/xr-session-features.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8').replace(/\r\n/g, '\n')
+
+/** Every file under `dir` (a path from the repo root) whose name ends with one of `extensions`, as paths from the repo root. */
+function filesUnder(dir: string, extensions: string[]): string[] {
+  const found: string[] = []
+  for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+    const path = `${dir}/${entry.name}`
+    if (entry.isDirectory()) {
+      if (!['node_modules', 'build', '.gradle'].includes(entry.name)) found.push(...filesUnder(path, extensions))
+    } else if (extensions.some((extension) => entry.name.endsWith(extension))) {
+      found.push(path)
+    }
+  }
+  return found.sort()
+}
+
+/** Source with its comments taken out. A string literal is kept whole, so a `//` inside one is not read as a comment. */
+function withoutComments(source: string): string {
+  return source.replace(/"(?:\\.|[^"\\\n])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (found) => (found.startsWith('"') ? found : ''))
+}
+
+/** The depth section of the targets page: from its heading to the next second-level heading. */
+function depthSection(): string {
+  const page = read('docs/targets/README.md')
+  const start = page.indexOf('\n## Depth hardware by target\n')
+  assert.notEqual(start, -1, 'docs/targets/README.md has the section "Depth hardware by target"')
+  const rest = page.slice(start + 1)
+  const next = rest.indexOf('\n## ', 1)
+  return next === -1 ? rest : rest.slice(0, next)
+}
+
+const ROW_HINT = 'docs/targets/README.md, "Depth hardware by target"'
+
+test('the depth table has a row for each target that has depth, and every relative link in it resolves', () => {
+  const section = depthSection()
+  for (const row of ['iOS app, iPhone', 'iOS app, iPad', 'Android app, ARCore', 'Web, WebXR', 'Meta Quest app', 'PICO', 'XREAL Aura']) {
+    assert.ok(section.includes(`| ${row}`), `the depth table has a row for ${row}`)
+  }
+  const links = [...section.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!)
+  assert.ok(links.length > 0, 'the section links to the pages its rows rest on')
+  for (const link of links) {
+    if (/^(https?:|#)/.test(link)) continue
+    const path = link.split('#')[0]!
+    assert.ok(existsSync(resolve(ROOT, 'docs/targets', path)), `${link} is a page that exists`)
+  }
+})
+
+test('iOS: the app is iPhone-only, and the plugin asks ARKit what the device supports, not what kind of device it is', () => {
+  const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj')
+  const families = [...project.matchAll(/TARGETED_DEVICE_FAMILY = ([^;]+);/g)].map((match) => match[1]!)
+  assert.ok(families.length > 0, 'the Xcode project sets TARGETED_DEVICE_FAMILY')
+  assert.deepEqual([...new Set(families)], ['1'], `the app is iPhone-only: if it is universal now, the iPad row is out of date (${ROW_HINT})`)
+
+  const swift = filesUnder('mobile/ios/App/App', ['.swift'])
+  assert.ok(swift.length > 0, 'the app has Swift sources')
+  for (const path of swift) {
+    assert.doesNotMatch(
+      withoutComments(read(path)),
+      /userInterfaceIdiom|UIDevice\.current\.model|utsname|hw\.machine/,
+      `${path} looks at the kind of device: the iPad row says the plugin does not (${ROW_HINT})`,
+    )
+  }
+})
+
+test('Android: ARCore depth runs in its automatic mode and no other, and the plugin never announces lidar', () => {
+  const modes = new Set<string>()
+  for (const path of filesUnder('mobile/android/app/src/main', ['.java'])) {
+    for (const match of read(path).matchAll(/DepthMode\.(\w+)/g)) modes.add(match[1]!)
+  }
+  assert.deepEqual([...modes], ['AUTOMATIC'], `the Android plugin uses ARCore's automatic depth mode only: another mode means the Android row is out of date (${ROW_HINT})`)
+
+  const plugin = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java').replace(/\/\/[^\n]*/g, '')
+  assert.doesNotMatch(plugin, /put\("lidar"/, `the Android plugin announces lidar: ARCore does not say what measured its depth (${ROW_HINT})`)
+})
+
+test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and nothing in src reads a depth frame', () => {
+  for (const search of ['', '?xrdepth=on', '?xrscene=on', '?xrscene=on&xrcam=on']) {
+    const init = xrSessionInit(xrSessionModeFrom(search))
+    assert.ok(!init.requiredFeatures.includes('depth-sensing'), `${search || 'an address with no query'} does not require depth-sensing`)
+    assert.ok(!init.optionalFeatures.includes('depth-sensing'), `${search || 'an address with no query'} does not ask for depth-sensing`)
+    assert.equal(init.depthSensing, undefined, `${search || 'an address with no query'} sends no depthSensing preferences`)
+  }
+  const asked = xrSessionInit(xrSessionModeFrom('?xrscene=on&xrdepth=on'))
+  assert.ok(asked.optionalFeatures.includes('depth-sensing'), 'xrscene=on&xrdepth=on asks for depth-sensing')
+
+  const readers = filesUnder('src', ['.ts']).filter((path) => /getDepthInformation|XRCPUDepthInformation|XRWebGLDepthInformation/.test(read(path)))
+  assert.deepEqual(readers, [], `something in src reads a WebXR depth frame: the WebXR row is out of date (${ROW_HINT})`)
+})
+
+test('Quest: the app sends no depth, and its consent screen says so', () => {
+  const mentioning = filesUnder('meta/app/src/main', ['.kt', '.kts', '.java', '.xml']).filter((path) => /depth/i.test(read(path)))
+  assert.deepEqual(
+    mentioning,
+    ['meta/app/src/main/java/com/companionintelligence/scan/quest/ScanConsent.kt'],
+    `something in the Quest app besides its consent text mentions depth: if it reads or sends depth, the Quest row is out of date (${ROW_HINT})`,
+  )
+  assert.match(read(mentioning[0]!), /No room layout, depth images or device details are sent/, 'the consent screen says no depth is sent')
+})

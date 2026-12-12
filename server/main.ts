@@ -116,7 +116,7 @@ import {
 import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } from './scan_index.ts'
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
-import { rangedResponse, readFileRange } from './http_range.ts'
+import { notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
 import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
@@ -264,13 +264,13 @@ import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
 import { holdoutNote } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
-import { runSplatFinish } from './splat/splat_finish.ts'
+import { removeSplatDerivativesOfPreviousRun, runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
 import {
-  type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan, scenePlanSource,
-  sidecarHasRoomPlanes,
+  floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
+  scenePlanHasWall, scenePlanSource, sidecarHasRoomPlanes,
 } from './floor_plan.ts'
 import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
 import {
@@ -398,7 +398,8 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
-import { readFileSync, type Stats, statSync } from 'node:fs'
+import { createReadStream, readFileSync, type Stats, statSync } from 'node:fs'
+import { Readable } from 'node:stream'
 import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { resolvePlacesFile } from './places_file.ts'
@@ -845,7 +846,9 @@ app.use(
       return ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    // MCP-Protocol-Version: the "Connect an AI agent" page tests /api/mcp as an agent would, with the header an agent
+    // sends after initialize. In the app the page's origin is not the server's, so the header has to be allowed here.
+    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version'],
     credentials: true,
   }),
 )
@@ -1509,6 +1512,41 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
 ]
 
 /**
+ * A splat's binary sidecar (`.splat.ply`, `.compressed.ply`, `.sog`), served without reading it whole. These run to
+ * gigabytes, so a Range asks for a part and a read for the whole file streams it. An ETag and Last-Modified let a
+ * browser ask again and get a 304 instead of the bytes.  */
+async function servedBinarySidecar(c: Context, path: string): Promise<Response> {
+  let stat: Stats
+  try {
+    stat = await fs.stat(path)
+  } catch {
+    return c.json({ error: 'Splat artifact not found' }, 404)
+  }
+  if (!stat.isFile()) return c.json({ error: 'Splat artifact not found' }, 404)
+  // no-cache: a browser revalidates on each use. The ETag makes that a 304 while the file is unchanged, and a file that a
+  // retrain or a finish has replaced is never answered from the browser's own copy.
+  const cacheControl = 'private, no-cache'
+  const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`
+  const validators: Record<string, string> = {
+    ETag: etag,
+    'Last-Modified': stat.mtime.toUTCString(),
+    ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+  }
+  if (notModified(c.req.header('if-none-match'), etag)) {
+    return new Response(null, { status: 304, headers: { ...validators, 'Cache-Control': cacheControl } })
+  }
+  return await rangedResponse({
+    rangeHeader: c.req.header('range'),
+    size: stat.size,
+    contentType: 'application/octet-stream',
+    cacheControl,
+    extraHeaders: validators,
+    readRange: (start, length) => readFileRange(path, start, length),
+    streamAll: () => Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>,
+  })
+}
+
+/**
  * A floor-plan SVG may draw with its own inline attributes and nothing else: no script, no fetch, no external image or
  * font. `<img>` never runs an SVG's script, but a person who opens the file from its Download link loads it as a
  * document on this server's origin.
@@ -1525,6 +1563,7 @@ app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.m
   }
   const entry = SPLAT_ARTIFACT_MIME.find(e => filename.endsWith(e.suffix))
   if (!entry) return c.json({ error: 'Invalid splat artifact path' }, 400)
+  if (entry.mime === 'application/octet-stream') return await servedBinarySidecar(c, `${SCANS_DIR}/${filename}`)
   try {
     const data = await readBytes(`${SCANS_DIR}/${filename}`)
     return new Response(servedArtifactBody(entry.mime, data), {
@@ -5531,14 +5570,17 @@ async function _runLingBotMapJob(slug: string, jobId: string, signal?: AbortSign
 /** What a floor-plan job drawn from scene planes says it did, from its manifest. */
 function scenePlanJobResult(manifest: FloorPlanManifest): string {
   const objects = manifest.scene?.objects ?? 0
-  return 'Floor plan drawn from the AR runtime\'s scene planes: the floor\'s outline, the walls, doors and windows, and ' +
+  const drawn = manifest.wallCount === 0
+    ? 'only the part of the floor it tracked, with no walls'
+    : 'the floor\'s outline, the walls, doors and windows'
+  return `Floor plan drawn from the AR runtime's scene planes: ${drawn}, and ` +
     `${objects} object${objects === 1 ? '' : 's'} at their positions. The .floor-plan.json and .svg sidecars are in metres, ` +
     'in the scan frame: derived, not survey-grade.'
 }
 
 /**
  * floor-plan — a 2D plan of the scan (server/floor_plan.ts): from the AR runtime's floor and wall planes when the
- * scan's sidecar has them, else from its LingBot-Map point cloud.
+ * scan's sidecar has a wall among them, else from its LingBot-Map point cloud.
  *
  * Shaped like _runSplatDetectJob: a scan with no session, or a session with no cloud, is a skip the driver words, not
  * a failure here. The plan is a sidecar and nothing else: it adds no layer to the scan and leaves its status alone,
@@ -5566,9 +5608,11 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
       manifestPath: `${SCANS_DIR}/${manifestName}`,
       provenance: { sessionId, scanId: scan.scanId },
     }
-    // A scan whose sidecar has the AR runtime's floor or wall planes is drawn from them: no cloud, no worker, in metres,
-    // with the scan's objects on it (floorPlanFromScenePlanes). Any other is drawn from its LingBot-Map cloud, as before.
-    const fromScene = sidecar !== null && scenePlanSource(sidecar) !== null
+    // A scan whose sidecar has the AR runtime's wall planes is drawn from its planes: no cloud, no worker, in metres, with
+    // the scan's objects on it (floorPlanFromScenePlanes). Any other is drawn from its LingBot-Map cloud; a floor plane
+    // with no wall is the patch the phone tracked, so it is drawn only when there is no cloud.
+    const scene = sidecar === null ? null : scenePlanSource(sidecar)
+    const fromScene = scene !== null && (scenePlanHasWall(scene) || (await floorPlanCloud(sessionPath)) === null)
     const result = fromScene
       ? await floorPlanFromScenePlanes({ sidecar: sidecar!, ...outputs })
       : await runFloorPlan({
@@ -6143,6 +6187,11 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       : SPLAT_BACKEND === 'splatkit'
       ? await runSplatKitTrain(trainOpts)
       : await runSplatTrain(trainOpts)
+    // A splat that trained replaces the one an earlier run made, so the .sog and manifest that run finished no longer
+    // describe the file on disk. They go now, before the commit. A run that did not train keeps them.
+    if (result.status === 'ok') {
+      await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
+    }
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
       let chained: string | null = null
@@ -6150,7 +6199,10 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       if (result.status === 'ok') {
         currentJob.status = 'completed'
         const refined = result.manifest.refinedPoses
-        currentJob.result = splatTrainResult(result.manifest.tool) + (!refined
+        const otherEpoch = result.manifest.otherEpochFrames ?? 0
+        currentJob.result = splatTrainResult(result.manifest.tool) + (otherEpoch > 0
+          ? ` ${otherEpoch} frame(s) from another stretch of tracking were left out: their positions do not line up with the rest.`
+          : '') + (!refined
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`

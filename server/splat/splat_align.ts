@@ -80,6 +80,7 @@ import {
   type KeyframeRecord,
   poseToMatrix,
   readKeyframes,
+  readSolvedPoseFile,
   readSolvedPoses,
   recordHasPose,
 } from './splat_train_dataset.ts'
@@ -403,10 +404,10 @@ export function metricCentresFromKeyframes(
 /**
  * Camera centres from a solved pose file, keyed by keyframe filename.
  *
- * `readSolvedPoses` has already done the OpenCV world-to-camera → OpenGL
- * camera-to-world conversion (`openCvW2cToC2w`), so the centre is just the
+ * `readSolvedPoses` has already turned whatever the solver wrote into an OpenGL
+ * camera-to-world, so the centre is just the
  * translation column — the same quantity `buildBrushDataset` feeds Brush. Not
- * re-deriving it here is the point: one conversion, two consumers (ADR 0001).
+ * re-deriving it here is the point: one reader, two consumers (ADR 0001).
  */
 export function sfmCentresFromPoses(poses: Map<string, number[][]>): Map<string, Vec3Tuple> {
   const out = new Map<string, Vec3Tuple>()
@@ -670,7 +671,7 @@ async function runKnownDistanceTier(
 ): Promise<SplatAlignResult> {
   const kdBase: SplatAlignManifest = { ...base, tool: 'known-distance' }
 
-  const solved = await readSolvedPoses(opts.sessionDir)
+  const solved = await readSolvedPoseFile(opts.sessionDir)
   if (!solved) {
     return await finish(manifestPath, {
       ...kdBase,
@@ -699,11 +700,12 @@ async function runKnownDistanceTier(
   }
 
   const frame = solveKnownDistanceFrame({
-    centres: sfmCentresFromPoses(solved),
+    centres: sfmCentresFromPoses(solved.poses),
     viewpoints,
     measurements: opts.knownDistances ?? [],
-    // Never defaulted to true: an unknown vertical is recorded as unknown.
-    gravityAligned: await readSolveGravity(opts.sessionDir),
+    // Never defaulted to true: an unknown vertical is recorded as unknown. The
+    // flag is about the poses COLMAP turned upright, and no other solver's.
+    gravityAligned: solved.source === 'colmap.poses.json' && (await readSolveGravity(opts.sessionDir)),
   })
   if (!frame.ok) {
     return await finish(manifestPath, {

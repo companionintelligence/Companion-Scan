@@ -91,7 +91,7 @@ test('a splat-train or splat-finish job that fails refreshes the panel, as one t
 })
 
 test('the panel reads the splat manifests past the browser cache, so a run that has just ended is not answered by the one before', () => {
-  // server/main.ts serves /scans artifacts with `Cache-Control: private, max-age=300`. A plain fetch then returns the
+  // server/main.ts serves the splat manifests with `Cache-Control: private, max-age=300`. A plain fetch then returns the
   // manifest the panel read a minute ago, and the refresh a failed job asks for shows "Trained splat ready" again.
   // Seen in a browser: a train that failed at once, inside five minutes of the page's own read, left the panel unchanged.
   assert.match(

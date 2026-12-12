@@ -576,6 +576,29 @@ export interface SplatBlurFilterRecord {
 }
 
 /**
+ * How many of a dataset's frames a pose solver covered, for the keyframes whose records carry no capture-time pose
+ * (photo and video ingest, mostly). Written by the splat dataset builder (server/splat/splat_train_dataset.ts) only when
+ * some frame needed a solver's pose.
+ *
+ * LingBot-Map reconstructs a capped number of frames (16 by default on a 12 GB card), so its pose file can cover a small
+ * share of a long walk. Training on that share alone used to pass silently as a splat of the walk's first seconds; the
+ * builder now asks COLMAP for the rest first, and `partial` says why a run trained on a share anyway.
+ */
+export interface SplatPoseCoverage {
+  /** Usable keyframes that needed a solver pose. */
+  needed: number
+  /** Of those, the ones the pose file covered. */
+  posed: number
+  /** The pose file they came from. */
+  source: 'colmap.poses.json' | 'lingbot-map.poses.json'
+  /**
+   * Present when the run trained on poses that fall short: `posed` was under the floor, or the only solver that posed
+   * these frames judged its own solve unusable. Why, in one sentence.
+   */
+  partial?: string
+}
+
+/**
  * How well a splat draws the frames its trainer kept out of training: a `splat-train` run asked with
  * `payload.evalHoldout` holds out every 8th frame (server/splat/splat_holdout.ts). Raw scores, not colour-corrected
  * ones, so a trainer that reports the corrected kind does not compare. The spec is
@@ -615,6 +638,10 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   frameCount?: number
   /** Present when the sharpness filter was on for this run's dataset. */
   blurFilter?: SplatBlurFilterRecord
+  /** Present when some frame needed a pose solver's pose: how many it covered, and why a short share was used. */
+  poseCoverage?: SplatPoseCoverage
+  /** Present when frames were left out: how many carry a pose from another stretch of tracking than the set's. */
+  otherEpochFrames?: number
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
   /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */

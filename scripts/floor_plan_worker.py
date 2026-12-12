@@ -82,6 +82,16 @@ DISCLAIMERS = {
 }
 METRIC_UNITS = ("m", "m-estimated")
 RNG_SEED = 12345
+# What makes a cell of the grid a wall. The pictures a cloud is made from put a quarter as many points on a wall at twice
+# the distance, so one count of points for the whole room loses the walls it was walked away from. Two things that do not
+# depend on the distance decide instead, each a quarter of the most there is:
+#   - how much of the band's height the cell has points at, of BAND_LEVELS equal parts: a wall fills it, a table top not;
+#   - how many points it has beside the fullest cell within NEAR_M: the middle of a wall, and not the blur around it.
+BAND_LEVELS = 40
+NEAR_M = 0.2
+ENOUGH = 0.25
+# A line that stays this close to a longer one is that wall again: what is left of its blur, or its other face.
+SAME_WALL_M = 0.15
 AXES = ("x", "y", "z")
 EXIT_BAD_INPUT = 2
 
@@ -205,8 +215,8 @@ def estimate_floor_ceiling(heights, bin_m=0.02):
     return floor_z, ceil_z
 
 
-def occupancy_grid(uv, cell):
-    """2cm occupancy grid over the wall band, outlier-trimmed at p1/p99."""
+def occupancy_grid(uv, heights, cell):
+    """2cm occupancy grid of the wall band's walls (BAND_LEVELS, NEAR_M), outlier-trimmed at p1/p99."""
     u0, u1 = np.percentile(uv[:, 0], 1), np.percentile(uv[:, 0], 99)
     v0, v1 = np.percentile(uv[:, 1], 1), np.percentile(uv[:, 1], 99)
     # Cap grid dims: widen the cell if the trimmed extent is enormous.
@@ -220,13 +230,28 @@ def occupancy_grid(uv, cell):
     pts = uv[inside]
     iu = np.clip(((pts[:, 0] - u0) / cell).astype(np.int64), 0, nu - 1)
     iv = np.clip(((pts[:, 1] - v0) / cell).astype(np.int64), 0, nv - 1)
-    counts = np.zeros((nu, nv), dtype=np.int32)
-    np.add.at(counts, (iu, iv), 1)
-    nonzero = counts[counts > 0]
-    if nonzero.size == 0:
+    cells = iu * nv + iv
+    if cells.size == 0:
         return np.zeros((nu, nv), dtype=bool), (u0, v0), cell
-    thr = max(2, int(round(0.25 * np.percentile(nonzero, 95))))
-    return counts >= thr, (u0, v0), cell
+    low, high = heights.min(), heights.max()
+    level = ((heights[inside] - low) * (BAND_LEVELS / max(high - low, 1e-9))).astype(np.int64)
+    filled = np.unique(cells * BAND_LEVELS + np.minimum(level, BAND_LEVELS - 1)) // BAND_LEVELS
+    levels = np.bincount(filled, minlength=nu * nv).reshape(nu, nv)
+    points = np.bincount(cells, minlength=nu * nv).reshape(nu, nv)
+    tall = levels >= max(2, int(round(ENOUGH * np.percentile(levels[levels > 0], 95))))
+    return tall & (points >= ENOUGH * largest_near(points, int(round(NEAR_M / cell)))), (u0, v0), cell
+
+
+def largest_near(grid, reach):
+    """For each cell, the largest value within `reach` cells of it along both axes, its own included."""
+    for axis in (0, 1):
+        rows = np.moveaxis(grid, axis, 0)
+        out = rows.copy()
+        for k in range(1, min(reach, len(rows) - 1) + 1):
+            np.maximum(out[k:], rows[:-k], out=out[k:])
+            np.maximum(out[:-k], rows[k:], out=out[:-k])
+        grid = np.moveaxis(out, 0, axis)
+    return grid
 
 
 def _shift_or(mask):
@@ -314,7 +339,23 @@ def extract_walls(cells_m, min_wall_m, tol=0.05, max_walls=32):
             b = center + direction * t_hi
             walls.append({"a": a, "b": b, "length": length})
     walls.sort(key=lambda w: -w["length"])
-    return walls
+    return without_repeats(walls)
+
+
+def without_repeats(walls):
+    """The walls, longest first, less every line that runs along a longer one (SAME_WALL_M)."""
+    kept = []
+    for wall in walls:
+        if not any(max(distance_to(wall["a"], k), distance_to(wall["b"], k)) <= SAME_WALL_M for k in kept):
+            kept.append(wall)
+    return kept
+
+
+def distance_to(point, wall):
+    """How far a point is from the nearest point of a wall."""
+    along = wall["b"] - wall["a"]
+    t = float(np.clip((point - wall["a"]) @ along / max(along @ along, 1e-12), 0.0, 1.0))
+    return float(np.hypot(*(point - wall["a"] - t * along)))
 
 
 def snap_rectilinear(walls, snap_deg=7.0):
@@ -867,7 +908,7 @@ def main():
     walls_out, rooms_out = [], []
     grid_cell = args.grid_cell_m
     if band.shape[0] >= 100:
-        occ, origin, grid_cell = occupancy_grid(to_plan(band, up), args.grid_cell_m)
+        occ, origin, grid_cell = occupancy_grid(to_plan(band, up), band[:, up], args.grid_cell_m)
         occ = morph_cleanup(occ)
         cells = np.argwhere(occ)
         if cells.shape[0] >= 30:

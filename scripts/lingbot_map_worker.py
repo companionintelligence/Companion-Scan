@@ -4,8 +4,8 @@ Reads a Companion-Scan keyframe session (JPEG sequence + ``keyframes.jsonl``)
 and runs the LingBot-Map ``Geometric Context Transformer`` over the frames to
 produce three sibling artifacts in the same session directory:
 
-    lingbot-map.point-cloud.ply   binary PLY of merged world points
-    lingbot-map.poses.json        per-frame intrinsics + camera-to-world poses
+    lingbot-map.point-cloud.ply   binary PLY of merged world points, coloured from the photos
+    lingbot-map.poses.json        per-frame intrinsics + camera-to-world poses, and one lens for the walk
     lingbot-map.manifest.json     index + run stats (always written)
 
 The script is invoked as a subprocess from the server. Exit codes:
@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
 import os
 import re
 import sys
@@ -41,8 +42,9 @@ from typing import Any, Iterable
 
 
 KEYFRAME_FILE_RE = re.compile(r"^kf-\d{5}\.jpg$")
-DEFAULT_IMAGE_SIZE = 518
-DEFAULT_PATCH_SIZE = 14
+# The model rates its own depth, pixel by pixel, as 1 + exp(x): 1 is no confidence at all. Above 1.5 is what upstream's
+# viewer draws (demo.py, --conf_threshold).
+DEFAULT_CONFIDENCE_THRESHOLD = 1.5
 
 
 @dataclasses.dataclass
@@ -151,10 +153,21 @@ def _write_manifest(session_dir: Path, payload: dict[str, Any]) -> None:
 
 
 def _sample_frames(frames: list[FrameMeta], keyframe_interval: int, max_frames: int) -> list[FrameMeta]:
-    sampled = frames[::max(1, keyframe_interval)]
-    if max_frames > 0:
-        sampled = sampled[:max_frames]
-    return sampled
+    """The frames the model sees: every ``keyframe_interval``-th, then at most ``max_frames`` of those spread
+    evenly over the whole walk, first and last included.
+
+    The rule is ``sampleEvenly`` in src/shared/sample-even.ts, rounding half up as JavaScript's ``Math.round``
+    does, so the two pick the same frames. This used to keep the first ``max_frames``, and the cap is 16 on a
+    12 GB card (server/lingbot-map/lingbot_map.ts), so a 120-frame walk was reconstructed from its first 8 s and
+    a splat trained on those poses covered the same 8 s.
+    """
+    stepped = frames[::max(1, keyframe_interval)]
+    n = len(stepped)
+    if max_frames <= 0 or n <= max_frames:
+        return list(stepped)
+    if max_frames == 1:
+        return [stepped[(n - 1) // 2]]
+    return [stepped[int((i * (n - 1)) / (max_frames - 1) + 0.5)] for i in range(max_frames)]
 
 
 def _try_import_torch() -> tuple[Any, str | None]:
@@ -221,39 +234,29 @@ def _try_import_device_resolver() -> tuple[Any, str | None]:
         return None, f"_torch_device import failed: {e}"
 
 
-def _write_ply(path: Path, xyz: Iterable[tuple[float, float, float]], rgb: Iterable[tuple[int, int, int]] | None) -> int:
-    """Write a binary-little-endian PLY. Returns the number of vertices written."""
-    xyz_list = list(xyz)
-    rgb_list = list(rgb) if rgb is not None else None
-    if rgb_list is not None and len(rgb_list) != len(xyz_list):
-        rgb_list = None
+def _write_ply(path: Path, xyz: Any, rgb: Any) -> int:
+    """Write a binary-little-endian PLY of [n, 3] positions and [n, 3] 0..255 colours. Returns the number of vertices."""
+    import numpy as np
 
-    import struct
-
+    vertices = np.empty(len(xyz), dtype=[("xyz", "<f4", 3), ("rgb", "u1", 3)])
+    vertices["xyz"] = xyz
+    vertices["rgb"] = rgb
     header = [
         "ply",
         "format binary_little_endian 1.0",
-        f"element vertex {len(xyz_list)}",
+        f"element vertex {len(vertices)}",
         "property float x",
         "property float y",
         "property float z",
+        "property uchar red",
+        "property uchar green",
+        "property uchar blue",
+        "end_header\n",
     ]
-    if rgb_list is not None:
-        header.extend([
-            "property uchar red",
-            "property uchar green",
-            "property uchar blue",
-        ])
-    header.append("end_header\n")
-
     with path.open("wb") as fh:
         fh.write("\n".join(header).encode("ascii"))
-        for i, (x, y, z) in enumerate(xyz_list):
-            fh.write(struct.pack("<fff", float(x), float(y), float(z)))
-            if rgb_list is not None:
-                r, g, b = rgb_list[i]
-                fh.write(struct.pack("<BBB", int(r) & 0xFF, int(g) & 0xFF, int(b) & 0xFF))
-    return len(xyz_list)
+        fh.write(vertices.tobytes())
+    return len(vertices)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -273,7 +276,7 @@ def run(args: argparse.Namespace) -> int:
             "device": args.device,
             "keyframeInterval": args.keyframe_interval,
             "maxFrames": args.max_frames,
-            "imageSize": args.image_size,
+            "confidenceThreshold": args.confidence_threshold,
         },
     }
 
@@ -297,6 +300,9 @@ def run(args: argparse.Namespace) -> int:
     sampled = _sample_frames(frames, args.keyframe_interval, args.max_frames)
     base_manifest["frameCount"] = len(sampled)
     base_manifest["totalCapturedFrames"] = len(frames)
+    # Which frames, so a reader can tell a reconstruction of the whole walk from one of part of it.
+    base_manifest["sampling"] = "even"
+    base_manifest["sampledFrames"] = [f.file for f in sampled]
 
     torch, terr = _try_import_torch()
     if torch is None:
@@ -371,6 +377,7 @@ def run(args: argparse.Namespace) -> int:
         # not a HF snapshot, so it is constructed then loaded — and with
         # strict=False, because upstream itself tolerates missing/unexpected keys
         # across its three published checkpoints (lingbot-map, -long, -stage1).
+        # A whole part without weights is another matter: see _parts_without_weights.
         # Build against whatever the installed package actually exposes.
         #
         # Three published surfaces disagree on names and defaults: upstream's
@@ -396,19 +403,31 @@ def run(args: argparse.Namespace) -> int:
             'kv_cache_sliding_window': int(os.environ.get("LINGBOT_MAP_KV_WINDOW", "48")),
             'num_frame_for_scale': int(os.environ.get("LINGBOT_MAP_SCALE_FRAMES", "2")),
             'kv_cache_scale_frames': int(os.environ.get("LINGBOT_MAP_SCALE_FRAMES", "2")),
-            'camera_num_iterations': int(os.environ.get("LINGBOT_MAP_CAMERA_ITERS", "1")),
+            'camera_num_iterations': int(os.environ.get("LINGBOT_MAP_CAMERA_ITERS", "4")),
             'use_sdpa': True,   # FlashInfer is optional upstream; SDPA is the fallback
-            # The whole point of this job is a world point cloud, and this build
-            # defaults enable_point to False — which produced a clean `status: ok`
-            # with pointCount 0 and no error at all, the worst kind of result.
-            # enable_depth already defaults True; enable_camera gives the poses.
-            'enable_point': True,
-            'enable_local_point': True,
+            # As published: the checkpoint's own config.json and upstream's demo.py
+            # both have this on, and the class defaults it to off. It puts the frame
+            # number into the attention between frames, and the weights load either
+            # way, so leaving it out was never an error, only worse poses.
+            'enable_3d_rope': True,
+            # The cloud is built from the depth and the cameras, as upstream's viewer
+            # does. The point heads used to be switched on here, because the world
+            # points they return are the obvious thing to write. But they were
+            # dropped after the first training stage: lingbot-map.pt has no weights
+            # for them, so what they return is noise, and it was written as
+            # `status: ok`.
+            'enable_camera': True,
+            'enable_depth': True,
+            'enable_point': False,
+            'enable_local_point': False,
         }
         kwargs = {k: v for k, v in wanted.items() if k in accepted}
         model = GCTStream(**kwargs)  # type: ignore[operator]
         model_img_size = _inspect.signature(GCTStream.__init__).parameters['img_size'].default
         model_patch = _inspect.signature(GCTStream.__init__).parameters['patch_size'].default
+        # What this run was made with. An option the installed package does not take is not in the list.
+        base_manifest["params"]["imageSize"] = model_img_size
+        base_manifest["params"]["modelOptions"] = kwargs
         print(
             f"[lingbot-map] windowed build: img={model_img_size} patch={model_patch} "
             f"opts={sorted(kwargs)}",
@@ -424,6 +443,13 @@ def run(args: argparse.Namespace) -> int:
             print(f"[lingbot-map] checkpoint missing {len(missing)} key(s)", file=sys.stderr)
         if unexpected:
             print(f"[lingbot-map] checkpoint has {len(unexpected)} unexpected key(s)", file=sys.stderr)
+        base_manifest["weights"] = {"missing": len(missing), "unexpected": len(unexpected)}
+        untrained = _parts_without_weights(model.state_dict(), missing)
+        if untrained:
+            raise RuntimeError(
+                f"the checkpoint {os.path.basename(args.model_path)} has no weights for the model's "
+                f"{', '.join(untrained)}, so its answers would be noise"
+            )
         # Weights stay fp32; mixed precision is applied at the forward pass via
         # autocast below. A blanket `.to(dtype=float16)` was tried first and
         # fails here: this model keeps LayerNorm weights in fp32, so a half input
@@ -443,6 +469,7 @@ def run(args: argparse.Namespace) -> int:
             image_size=model_img_size,
             patch_size=model_patch,
         )
+        pictures = images
         if hasattr(images, "to"):
             images = images.to(device)
 
@@ -460,27 +487,37 @@ def run(args: argparse.Namespace) -> int:
                     )
                 output = model(images)  # type: ignore[operator]
 
-        # ── Extract poses + point cloud from the model output ──────────────
-        # LingBotMap returns a dict with `pose_enc`, `world_points`, and
-        # `world_points_conf`. We are defensive here because future releases
-        # may rename these — the worker degrades to writing a manifest with
-        # whatever it could extract instead of crashing the whole job.
-        pose_enc = _get(output, "pose_enc")
-        world_points = _get(output, "world_points")
-        world_conf = _get(output, "world_points_conf")
-        rgb_tensor = _get(output, "rgb") or images
+        # ── Cameras, lens and point cloud from the model output ────────────
+        # All of it, or an error that names what is not there. Everything is
+        # worked out before the first file is written, so a run that fails here
+        # leaves the last run's files as they were.
+        answer = {key: _get(output, key) for key in ("pose_enc", "depth", "depth_conf")}
+        absent = [key for key, value in answer.items() if value is None]
+        if absent:
+            raise RuntimeError(f"the model returned no {', '.join(absent)}, so there is no point cloud to build")
+        height, width = (int(n) for n in pictures.shape[-2:])
+        # The size of the picture the model saw, not a square: a lens decoded for
+        # 518 x 518 from a 294-row picture has its focal length 1.8 times too long.
+        extri, intri = pose_encoding_to_extri_intri(answer["pose_enc"], (height, width))
+        cameras = _array(extri).reshape(len(sampled), 3, 4)
+        lenses = _array(intri).reshape(len(sampled), 3, 3)
+        if not all(math.isfinite(v) for v in (*cameras.flat, *lenses.flat)):
+            raise RuntimeError("the model returned cameras that are not numbers, so there is no point cloud to build")
+        placed = [_place_photo(_photo_size(session_dir / f.file), width, height, model_patch) for f in sampled]
 
-        poses_payload = _extract_poses(
-            pose_enc=pose_enc,
-            sampled=sampled,
-            image_size=args.image_size,
-            pose_encoding_to_extri_intri=pose_encoding_to_extri_intri,
+        poses_payload = _poses_payload(sampled, cameras, lenses, placed, (width, height))
+        xyz, rgb, unsure = _world_points(
+            depth=_array(answer["depth"]).reshape(len(sampled), height, width),
+            confidence=_array(answer["depth_conf"]).reshape(len(sampled), height, width),
+            cameras=cameras,
+            lenses=lenses,
+            pictures=_array(pictures).reshape(len(sampled), 3, height, width),
+            placed=placed,
+            threshold=args.confidence_threshold,
         )
         (session_dir / "lingbot-map.poses.json").write_text(
-            json.dumps(poses_payload, indent=2), encoding="utf-8"
+            json.dumps(poses_payload, indent=2, allow_nan=False), encoding="utf-8"
         )
-
-        xyz, rgb = _flatten_world_points(world_points, world_conf, rgb_tensor, args.confidence_threshold)
         point_count = _write_ply(session_dir / "lingbot-map.point-cloud.ply", xyz, rgb)
 
         elapsed_ms = int((time.time() - started) * 1000)
@@ -488,6 +525,8 @@ def run(args: argparse.Namespace) -> int:
             **base_manifest,
             "status": "ok",
             "pointCount": point_count,
+            # Pixels with a depth the model was not sure enough of (params.confidenceThreshold).
+            "unsurePoints": unsure,
             "elapsedMs": elapsed_ms,
             "artifacts": {
                 "pointCloud": "lingbot-map.point-cloud.ply",
@@ -520,108 +559,150 @@ def _get(obj: Any, key: str) -> Any:
     return getattr(obj, key, None)
 
 
-def _to_list(tensor: Any) -> list[Any]:
-    if tensor is None:
-        return []
+def _array(tensor: Any) -> Any:
+    """A tensor as a numpy array of ordinary floats, whatever device and precision it is in."""
+    import numpy as np
+
     if hasattr(tensor, "detach"):
-        tensor = tensor.detach().cpu().numpy()
-    if hasattr(tensor, "tolist"):
-        return tensor.tolist()
-    return list(tensor)
+        tensor = tensor.detach().float().cpu().numpy()
+    return np.asarray(tensor)
 
 
-def _extract_poses(
-    *,
-    pose_enc: Any,
+def _parts_without_weights(names: Iterable[str], missing: Iterable[str]) -> list[str]:
+    """The parts of the model (`camera_head`, `depth_head`, ...) the checkpoint has no weight for at all.
+
+    strict=False lets that through, and such a part does not fail: it keeps the random numbers it was built with and
+    answers like any other. Nothing in the answer says so.
+    """
+    absent = set(missing)
+    parts: dict[str, bool] = {}
+    for name in names:
+        part = name.split(".", 1)[0]
+        parts[part] = parts.get(part, False) or name not in absent
+    return sorted(part for part, loaded in parts.items() if not loaded)
+
+
+@dataclasses.dataclass
+class PlacedPhoto:
+    """Where a photo is in the picture the model was given."""
+
+    size: tuple[int, int]
+    """The photo's own width and height."""
+    scale: tuple[float, float]
+    """Picture pixels per photo pixel, across and down."""
+    rows: tuple[int, int]
+    """The rows of the picture that show the photo, first and one past the last."""
+
+
+def _photo_size(path: Path) -> tuple[int, int]:
+    """A photo's width and height, turned as its EXIF orientation says, which is how upstream's loader reads it."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        width, height = img.size
+        return (height, width) if img.getexif().get(0x0112) in (5, 6, 7, 8) else (width, height)
+
+
+def _place_photo(size: tuple[int, int], width: int, height: int, patch: int) -> PlacedPhoto:
+    """What load_and_preprocess_images(mode="crop") does to a photo of this size, in a batch of width x height pictures.
+
+    It scales the photo to the picture's width and to the nearest whole patch in height, keeps the middle when that is
+    taller than wide, and puts white above and below when another photo of the batch is taller.
+    """
+    w, h = size
+    scaled = round(h * (width / w) / patch) * patch
+    shown = min(scaled, width)
+    top = max(0, (height - shown) // 2)
+    return PlacedPhoto(size=size, scale=(width / w, scaled / h), rows=(top, top + shown))
+
+
+def _walk_lens(lenses: Any, placed: list[PlacedPhoto]) -> dict[str, float]:
+    """One lens for the walk, in the photos' own pixels: the `camera` block colmap.poses.json has.
+
+    The model guesses a lens for each photo, and one phone took them all, so this is the middle guess. A walk with
+    photos of two shapes gets the lens of the commoner one, and the reader does not apply it to the others.
+    """
+    from statistics import median
+
+    sizes = [p.size for p in placed]
+    size = max(sizes, key=sizes.count)
+    same = [(lens, p.scale) for lens, p in zip(lenses, placed) if p.size == size]
+    return {
+        "fx": float(median(lens[0][0] / scale[0] for lens, scale in same)),
+        "fy": float(median(lens[1][1] / scale[1] for lens, scale in same)),
+        # The model has the lens look through the middle of its picture, and that is the middle of the photo.
+        "cx": size[0] / 2,
+        "cy": size[1] / 2,
+        "width": size[0],
+        "height": size[1],
+    }
+
+
+def _poses_payload(
     sampled: list[FrameMeta],
-    image_size: int,
-    pose_encoding_to_extri_intri: Any,
+    cameras: Any,
+    lenses: Any,
+    placed: list[PlacedPhoto],
+    picture: tuple[int, int],
 ) -> dict[str, Any]:
-    frames_out: list[dict[str, Any]] = []
-    matrices: list[Any] = []
-    intrinsics: list[Any] = []
-    if pose_enc is not None and pose_encoding_to_extri_intri is not None:
-        try:
-            extri, intri = pose_encoding_to_extri_intri(pose_enc, (image_size, image_size))
-            matrices = _to_list(extri)
-            intrinsics = _to_list(intri)
-            # The decoder returns batched tensors (B=1, N, 3, 4) / (B=1, N, 3, 3);
-            # drop the batch dim so matrices[i] lines up with sampled[i].
-            if len(matrices) == 1 and isinstance(matrices[0], list) and len(matrices[0]) == len(sampled):
-                matrices = matrices[0]
-            if len(intrinsics) == 1 and isinstance(intrinsics[0], list) and len(intrinsics[0]) == len(sampled):
-                intrinsics = intrinsics[0]
-        except Exception as e:
-            print(f"[lingbot-map] pose decode failed, writing capture-time pose only: {e}", file=sys.stderr)
-
-    for i, fm in enumerate(sampled):
-        entry: dict[str, Any] = {
-            "index": fm.index,
-            "file": fm.file,
-            "timestampMs": fm.timestamp_ms,
-            "capturePose": fm.pose,
-            "captureIntrinsics": fm.intrinsics,
-        }
-        if i < len(matrices):
-            entry["cameraToWorld"] = matrices[i]
-        if i < len(intrinsics):
-            entry["intrinsicsMatrix"] = intrinsics[i]
-        frames_out.append(entry)
-    return {"schemaVersion": 1, "frames": frames_out}
+    return {
+        "schemaVersion": 1,
+        "camera": _walk_lens(lenses, placed),
+        # What each `intrinsicsMatrix` is in the pixels of.
+        "imageSize": {"width": picture[0], "height": picture[1]},
+        "frames": [
+            {
+                "index": fm.index,
+                "file": fm.file,
+                "timestampMs": fm.timestamp_ms,
+                "capturePose": fm.pose,
+                "captureIntrinsics": fm.intrinsics,
+                "cameraToWorld": cameras[i].tolist(),
+                "intrinsicsMatrix": lenses[i].tolist(),
+            }
+            for i, fm in enumerate(sampled)
+        ],
+    }
 
 
-def _flatten_world_points(
-    world_points: Any,
-    world_conf: Any,
-    rgb_tensor: Any,
-    confidence_threshold: float,
-) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]] | None]:
-    if world_points is None:
-        return [], None
-    pts = _to_list(world_points)
-    conf = _to_list(world_conf) if world_conf is not None else None
-    rgb_src = _to_list(rgb_tensor) if rgb_tensor is not None else None
+def _world_points(
+    *,
+    depth: Any,
+    confidence: Any,
+    cameras: Any,
+    lenses: Any,
+    pictures: Any,
+    placed: list[PlacedPhoto],
+    threshold: float,
+) -> tuple[Any, Any, int]:
+    """Every pixel the model is sure enough of, as a point in the world with the photo's colour.
 
-    flat_xyz: list[tuple[float, float, float]] = []
-    flat_rgb: list[tuple[int, int, int]] = []
-    has_rgb = rgb_src is not None
+    A pixel's depth is how far it lies in front of the camera, along the axis it looks down. The lens turns that into a
+    place in the camera's own axes (right, down, ahead), and the camera-to-world matrix puts it in the world, as
+    upstream's depth_to_world_coords_points does.
 
-    def walk(node: Any, conf_node: Any, rgb_node: Any) -> None:
-        if isinstance(node, list):
-            if (
-                len(node) == 3
-                and all(isinstance(v, (int, float)) for v in node)
-            ):
-                if conf_node is not None:
-                    c = conf_node if isinstance(conf_node, (int, float)) else None
-                    if c is not None and c < confidence_threshold:
-                        return
-                flat_xyz.append((float(node[0]), float(node[1]), float(node[2])))
-                if has_rgb and isinstance(rgb_node, list) and len(rgb_node) >= 3:
-                    flat_rgb.append((
-                        _norm_rgb(rgb_node[0]),
-                        _norm_rgb(rgb_node[1]),
-                        _norm_rgb(rgb_node[2]),
-                    ))
-                return
-            for i, item in enumerate(node):
-                walk(
-                    item,
-                    conf_node[i] if isinstance(conf_node, list) and i < len(conf_node) else conf_node,
-                    rgb_node[i] if isinstance(rgb_node, list) and i < len(rgb_node) else rgb_node,
-                )
+    Takes [frames, height, width] depth and confidence, [frames, 3, 4] cameras, [frames, 3, 3] lenses and [frames, 3,
+    height, width] pictures in 0..1. Returns positions, 0..255 colours, and how many pixels were left out as unsure.
+    """
+    import numpy as np
 
-    walk(pts, conf, rgb_src)
-    return flat_xyz, (flat_rgb if has_rgb and len(flat_rgb) == len(flat_xyz) else None)
-
-
-def _norm_rgb(v: Any) -> int:
-    if isinstance(v, float) and 0.0 <= v <= 1.0:
-        return int(round(v * 255))
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return 0
+    rows, columns = np.mgrid[0:depth.shape[1], 0:depth.shape[2]]
+    xyz, rgb, unsure = [], [], 0
+    for i, photo in enumerate(placed):
+        seen = np.isfinite(depth[i]) & (depth[i] > 0)
+        seen[:photo.rows[0]] = False
+        seen[photo.rows[1]:] = False
+        keep = seen & (confidence[i] > threshold)
+        unsure += int(seen.sum() - keep.sum())
+        z, lens = depth[i][keep], lenses[i]
+        in_camera = np.stack([
+            (columns[keep] - lens[0, 2]) / lens[0, 0] * z,
+            (rows[keep] - lens[1, 2]) / lens[1, 1] * z,
+            z,
+        ], axis=1)
+        xyz.append(in_camera @ cameras[i][:, :3].T + cameras[i][:, 3])
+        rgb.append(np.clip(np.rint(pictures[i][:, keep].T * 255), 0, 255).astype(np.uint8))
+    return np.concatenate(xyz), np.concatenate(rgb), unsure
 
 
 def _exit_with_parent() -> None:
@@ -661,8 +742,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps", "xpu"])
     p.add_argument("--keyframe-interval", type=int, default=1)
     p.add_argument("--max-frames", type=int, default=512)
-    p.add_argument("--image-size", type=int, default=DEFAULT_IMAGE_SIZE)
-    p.add_argument("--confidence-threshold", type=float, default=0.0)
+    p.add_argument(
+        "--confidence-threshold",
+        type=float,
+        default=DEFAULT_CONFIDENCE_THRESHOLD,
+        help="Leave out a pixel whose depth the model rates at or below this (its scale starts at 1; default %(default)s)",
+    )
     args = p.parse_args(argv)
     return run(args)
 

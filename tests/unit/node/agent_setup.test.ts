@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AGENT_CLIENTS, agentSetup, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
+import { AGENT_CLIENTS, agentEndpoint, agentSetup, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
 import { agentsPageHref } from '../../../src/viewer/share-menu.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -82,6 +82,36 @@ test("the Share menu opens the page for this Place with the edit link's token, e
   assert.equal(agentsPageHref({ viewer: 'https://h.ts.net:5173/editor?world=home&token=viewer-1' }), '/agents.html?world=home&token=viewer-1')
   assert.equal(agentsPageHref(null), '/agents.html')
   assert.equal(agentsPageHref({ editor: 'not a link' }), '/agents.html')
+})
+
+test('the endpoint is on the Scan server the page talks to: its own origin in a browser, the one set in the app', () => {
+  // A browser: the server serves the page. apiBase() is ''.
+  assert.equal(agentEndpoint('', 'https://scan-host.example.ts.net:5173/agents.html?world=w1&token=t1'), 'https://scan-host.example.ts.net:5173/api/mcp')
+  // The Android app: the page is the app's own bundle, which no agent can reach. The server set in the app is named.
+  assert.equal(agentEndpoint('https://scan-host.example.ts.net', 'https://localhost/agents.html?world=w1'), 'https://scan-host.example.ts.net/api/mcp')
+  // iOS serves its bundle from capacitor://localhost.
+  assert.equal(agentEndpoint('https://scan-host.example.ts.net:8443', 'capacitor://localhost/agents.html'), 'https://scan-host.example.ts.net:8443/api/mcp')
+  // The path follows the base as resolveApiUrl() puts it, so the endpoint is on the server the reads go to.
+  assert.equal(agentEndpoint('https://scan-host.example.ts.net/scan', 'https://localhost/agents.html'), 'https://scan-host.example.ts.net/scan/api/mcp')
+})
+
+test('source shape: the page reads the Scan server through apiUrl() signed in as the app is; Back opens the editor file', () => {
+  const page = readFileSync(join(ROOT, 'src/agents/agents-page.ts'), 'utf8')
+  assert.match(page, /const endpoint = agentEndpoint\(apiBase\(\), location\.href\)/)
+  assert.doesNotMatch(page, /location\.origin\}\/api/, 'no endpoint built from the page\'s own origin')
+  assert.match(page, /fetch\(apiUrl\(withToken\(path\)\), \{ credentials: apiCredentials\(\) \}\)/)
+  assert.match(page, /^import '\.\.\/shared\/shell-sign-in\.ts'$/m, 'the app\'s Bearer token rides on the reads')
+  assert.match(page, /withToken\(editorPath\(/, 'Back opens viewer.html in the app, where /editor is not rewritten')
+  assert.match(page, /^back\.href = pageWorld \? .+ : editorPath\(\)$/m, 'with no Place too, not left at agents.html\'s /editor')
+  // Every other request the page makes is to that endpoint.
+  const fetches = [...page.matchAll(/\bfetch\(([^,)]+)/g)].map((m) => m[1])
+  assert.deepEqual(fetches, ['apiUrl(withToken(path', 'endpoint', 'endpoint'])
+})
+
+test('the server lets the page send MCP-Protocol-Version from another origin, as its test does after initialize', () => {
+  const server = readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
+  assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version'\]/)
+  assert.match(readFileSync(join(ROOT, 'src/agents/agents-page.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
 })
 
 test('source shape: the page is built, served beside the editor, and linked from its Share menu', () => {

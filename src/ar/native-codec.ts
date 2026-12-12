@@ -8,6 +8,7 @@ import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
 import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 import type { TrackingStatus } from './tracking-quality.ts'
 import { REASON_RELOCALIZING } from './frame-epoch.ts'
+import type { LidarBatch, LidarSource } from '../scene/lidar-cloud.ts'
 
 export function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64)
@@ -179,4 +180,45 @@ export function exposureFromNative(value: unknown): KeyframeExposure | undefined
 /** A native frame's motion blur in pixels, or undefined for none: the gate then lets the frame through. */
 export function motionBlurFromNative(value: unknown): number | undefined {
   return finite(value) && value >= 0 ? value : undefined
+}
+
+/**
+ * The most points one `lidar` event may carry. The plugin sends a few thousand (a 256 x 192 depth map read at stride 4 is 3,072);
+ * a count past this is not one of its events, and is refused before anything is allocated for it.
+ */
+export const LIDAR_EVENT_POINT_LIMIT = 50_000
+
+/** What the plugin said it unprojected with (NativeLidarEvent), or undefined unless every part reads as what it is. */
+function lidarSourceFromNative(value: Record<string, unknown>): LidarSource | undefined {
+  const { stride, minConfidence, minDepthM, maxDepthM, depthWidth, depthHeight } = value
+  const whole = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1
+  if (!whole(stride) || !whole(depthWidth) || !whole(depthHeight)) return undefined
+  if (minConfidence !== 0 && minConfidence !== 1 && minConfidence !== 2) return undefined
+  if (!finite(minDepthM) || !finite(maxDepthM) || !(minDepthM >= 0) || !(maxDepthM > minDepthM)) return undefined
+  return { stride, minConfidence, minDepthM, maxDepthM, depthWidth, depthHeight }
+}
+
+/**
+ * The points of a `lidar` event (NativeLidarEvent) as the cloud takes them, or null when the event is not one it can read: no
+ * count, a count past LIDAR_EVENT_POINT_LIMIT, a payload that is not base64, or an array whose size is not the count's. A reading that
+ * is partly wrong is not kept in part: the three arrays are one point each, and a short one would pair a position with the wrong
+ * colour. `source` is left out when any of what the plugin said it unprojected with does not read.
+ */
+export function decodeLidarEvent(event: unknown): LidarBatch | null {
+  if (!event || typeof event !== 'object') return null
+  const e = event as Record<string, unknown>
+  const count = e.count
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > LIDAR_EVENT_POINT_LIMIT) return null
+  if (typeof e.xyzBase64 !== 'string' || typeof e.rgbBase64 !== 'string' || typeof e.confidenceBase64 !== 'string') return null
+  try {
+    const xyz = decodeFloat32Base64(e.xyzBase64, count * 3)
+    const rgb = base64ToBytes(e.rgbBase64)
+    const confidence = base64ToBytes(e.confidenceBase64)
+    if (rgb.byteLength !== count * 3 || confidence.byteLength !== count) return null
+    const source = lidarSourceFromNative(e)
+    return { xyz, rgb, confidence, ...(source ? { source } : {}) }
+  } catch {
+    // atob throws on a payload that is not base64, and decodeFloat32Base64 on one of the wrong size.
+    return null
+  }
 }

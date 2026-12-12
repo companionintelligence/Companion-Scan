@@ -398,11 +398,13 @@ rather than becoming a horizontal row of tiny buttons.
 ![Measure tool active](ui-manual/viewer-measure-tool.png)
 
 Click 📏 (button gains `.active`, HUD info reads "Measure: click two points on the
-scan"), then click two points on any mesh/point cloud. A yellow marker pair + line is
+scan"), then click two points on the scan. A yellow marker pair + line is
 drawn with a "3.36 m" pill label that re-projects every frame; a third click starts a
-new measurement, and toggling off clears everything. Raycasts respect object
-visibility and exclude its own overlay (`src/viewer/measure.ts:66-86,104-139`; click
-routing `viewer.ts:225` region). The world is metric ENU, so measurements are
+new measurement, and toggling off clears everything. A point goes only on scan
+geometry: the raycast uses the area tool's `isPickable` (`src/viewer/measure-area-tool.ts`),
+which skips anything not drawn, the editor's overlays and the move tool's gizmo
+(`MeasureTool.handleClick` in `src/viewer/measure.ts`, tested in
+`tests/unit/node/measure_tool.test.ts`; click routing `viewer.ts:225` region). The world is metric ENU, so measurements are
 ground-truth against `expected.json` in tests. The Measure button ships in every build;
 the test hook `window.__measureTool` is set only in a dev build or under `?mock=editor`.
 
@@ -452,7 +454,9 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   scan where applicable and records its job history.
 - **Scene layers**: one checkbox per layer type that has something to show (point cloud,
   meshes, floors, detections, labels, camera path, camera frustums, RGB frames, the 4D person
-  and the calibration anchors; the depth, semantic-mask and splat rows are not listed), with
+  and the calibration anchors, and Depth for a Place with a scan that kept the LiDAR depth
+  layer, which starts hidden; the semantic-mask and splat rows are not listed, and Depth is
+  not either for a Place with no such scan: `tests/unit/node/lidar_layer_editor.test.ts`), with
   counts that read "N items", "N frames", "no frames" or "none" and their provenance;
   toggles drive global layer visibility (`viewer.ts:1182-1215`, counts
   `1305-1325`, visibility model `1329-1372`).

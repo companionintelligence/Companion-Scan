@@ -30,8 +30,8 @@
  *   5. one session solved on its own, as the colmap-poses job solves it: every pair matched (`exhaustive_matcher`, which
  *      no other test here runs), every frame registered on one camera close to the rendered lens, and the solved camera
  *      centres a similarity away from the recorded ones; once with the lens reported as a field of view (the web
- *      scanner) and once in pixels (the iOS app), each COLMAP's starting camera. That session walks the room twice: see
- *      `WALK`.
+ *      scanner) and once in pixels (the iOS app), each COLMAP's starting camera; and once held both ways, a camera for
+ *      each picture size. That session walks the room twice: see `WALK`.
  */
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
@@ -49,7 +49,7 @@ import {
   sim3ToColumnMajor,
 } from '../../../server/register/sim3_chain.ts'
 import { type Vec3Tuple, sfmCentresFromPoses } from '../../../server/splat/splat_align.ts'
-import { readKeyframes, readSolvedPoses } from '../../../server/splat/splat_train_dataset.ts'
+import { readKeyframes, readSolvedCameras, readSolvedPoses } from '../../../server/splat/splat_train_dataset.ts'
 import { ringViews, rotY, sessionTruth, type ToySessionSpec, writeToySession } from './toy_sfm_scene.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -279,9 +279,10 @@ const WALK: ToySessionSpec = {
 for (const lens of [
   { reportFocal: false, says: 'a field of view only, as the web scanner reports it' },
   { reportFocal: true, says: 'fx, fy, cx and cy too, as the iOS app reports them' },
+  { turned: (i: number) => i % 3 === 1, says: 'a field of view, every third picture taken with the phone held upright' },
 ]) {
   test(`COLMAP_E2E: one rendered session solves on its own, every pair matched, every frame registered on a lens near the truth (lens: ${lens.says})`, { skip: !wanted || !located.bin }, async () => {
-    // runColmapPoses, the colmap-poses job's solve: one camera for the session and exhaustive matching, which the joint
+    // runColmapPoses, the colmap-poses job's solve: one camera for each picture size and exhaustive matching, which the joint
     // solve above does not use when the AR poses give it a pair list. The reported lens is COLMAP's starting camera,
     // whether in pixels or as a field of view (`--ImageReader.camera_params`, colmap_poses.test.ts). Before a field of
     // view counted, COLMAP started that session from its own guess, and 6 runs in 10 on 4.1.1 failed the lens or the
@@ -290,7 +291,7 @@ for (const lens of [
     try {
       const spec = WALK
       const frames = spec.views.length
-      const { sessionDir } = await writeToySession(`${dir}/sessions`, spec, { reportFocal: lens.reportFocal })
+      const { sessionDir } = await writeToySession(`${dir}/sessions`, spec, lens)
       const result = await runColmapPoses({ sessionDir, colmapBin: located.bin! })
       assertEquals(result.status, 'ok', result.manifest.error ?? result.manifest.skippedReason)
       assert(result.log.includes('[exhaustive_matcher] exit=0'), 'every pair was matched')
@@ -300,15 +301,15 @@ for (const lens of [
       // COLMAP took the lens as its prior: 4.1.1's feature_extractor logs "Focal Length:    520.00px (Prior)" for each
       // image it reads, and "768.00px", its own guess, without the prior. Checked on the lines of the extractor's log the
       // solve kept (its last 4000 characters); no 3.x log was at hand to say whether 3.x writes the same lines.
-      const extractorLog = result.log.slice(result.log.indexOf('[feature_extractor]'), result.log.indexOf('[exhaustive_matcher]'))
+      const extractorLog = result.log.slice(result.log.indexOf('[feature_extractor'), result.log.indexOf('[exhaustive_matcher]'))
       const focalLines = extractorLog.split('\n').filter((line) => line.includes('Focal Length:'))
       for (const line of focalLines) assert(/Focal Length:\s+520\.00px \(Prior\)/.test(line), `COLMAP did not start from the reported lens: ${line}`)
 
-      // The one camera COLMAP fitted, against the lens the frames were rendered with (1%, as in the first test).
-      const poses = JSON.parse(await fs.readFile(`${sessionDir}/colmap.poses.json`, 'utf8')) as { camera?: { fx: number; width: number; height: number } }
-      assertEquals([poses.camera?.width, poses.camera?.height], [spec.width, spec.height])
-      const lensError = Math.abs(poses.camera!.fx / spec.focalPx - 1)
-      assert(lensError < 0.01, `fitted focal ${poses.camera!.fx} against ${spec.focalPx}`)
+      // The camera COLMAP fitted to each picture size, against the lens the frames were rendered with (1%, as in the first test).
+      const lenses = await readSolvedCameras(sessionDir)
+      const sizes = [[spec.width, spec.height], [spec.height, spec.width]]
+      assertEquals(lenses.map(({ width, height }) => [width, height]), lens.turned ? sizes : [sizes[0]])
+      for (const { fx } of lenses) assert(Math.abs(fx / spec.focalPx - 1) < 0.01, `fitted focal ${fx} against ${spec.focalPx}`)
 
       // Registered is not right: the solved centres must be a similarity away from where the frames say they were. The
       // poses file names frames as the session does, so the keys are put in the session's folder to pair them.

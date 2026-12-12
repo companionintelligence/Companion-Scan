@@ -7,8 +7,10 @@
  *
  * **The "m" suffix is only earned by geometry that arrived metric.** The label
  * (`_draw` below) writes `m` unconditionally, and the raycast accepts any
- * visible `THREE.Mesh`/`THREE.Points` in the scene — it does not ask where the
- * geometry's scale came from. Today that splits three ways:
+ * scan geometry the area tool does (`isPickable`, ./measure-area-tool.ts): a
+ * drawn `THREE.Mesh`/`THREE.Points` that is not an overlay or the move tool's
+ * gizmo. It does not ask where the geometry's scale came from. Today that
+ * splits three ways:
  *
  *  - **GLB scan geometry — metres.** Exported from an AR session whose poses are
  *    already metric (subject to SLAM drift, but in real units). This is the case
@@ -31,6 +33,7 @@
  * Exposed as `window.__measureTool` for automated tests, in a dev build opened with `?mock=editor` only (viewer.ts).
  */
 import * as THREE from 'three'
+import { isPickable } from './measure-area-tool.ts'
 
 const MARKER_RADIUS = 0.025
 const POINTS_THRESHOLD = 0.06
@@ -43,10 +46,14 @@ export class MeasureTool {
   private _lastDistance: number | null = null
   private _raycaster = new THREE.Raycaster()
 
-  constructor(
-    private readonly getScene: () => THREE.Scene | null,
-    private readonly viewport: HTMLElement,
-  ) {
+  // Plain fields, not constructor parameter properties: Node's type stripping cannot load those. The unit tests in
+  // tests/unit/node/measure_tool.test.ts load this file.
+  private readonly getScene: () => THREE.Scene | null
+  private readonly viewport: HTMLElement
+
+  constructor(getScene: () => THREE.Scene | null, viewport: HTMLElement) {
+    this.getScene = getScene
+    this.viewport = viewport
     this._raycaster.params.Points = { threshold: POINTS_THRESHOLD }
   }
 
@@ -95,14 +102,15 @@ export class MeasureTool {
     if (!this._active) return false
     const scene = this.getScene()
     if (!scene) return false
+    this._syncScene()
 
     this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
-    const hits = this._raycaster.intersectObjects(scene.children, true)
-      .filter((h) => (h.object instanceof THREE.Mesh || h.object instanceof THREE.Points)
-        && h.object.visible && !h.object.name.startsWith('measure-'))
-    if (hits.length === 0) return true // consume the click anyway in measure mode
+    // The area tool's rule for what a point may be put on. Among what it passes through is the move tool's invisible
+    // plane, which stays in the scene once the gizmo has been used and sits in front of the floor.
+    const hit = this._raycaster.intersectObjects(scene.children, true).find((h) => isPickable(h.object))
+    if (!hit) return true // consume the click anyway in measure mode
 
-    const point = hits[0].point.clone()
+    const point = hit.point.clone()
     if (this._points.length >= 2) this.clear()
     this._points.push(point)
     this._draw(scene)
@@ -115,6 +123,7 @@ export class MeasureTool {
 
   /** Re-project the distance label each frame (call from the render loop) */
   updateLabel(camera: THREE.Camera): void {
+    this._syncScene()
     if (!this._label || this._points.length !== 2) return
     const mid = this._points[0].clone().add(this._points[1]).multiplyScalar(0.5)
     mid.project(camera)
@@ -127,6 +136,14 @@ export class MeasureTool {
     this._label.classList.remove('is-hidden')
     this._label.style.setProperty('--label-x', `${(mid.x * 0.5 + 0.5) * w}px`)
     this._label.style.setProperty('--label-y', `${(-mid.y * 0.5 + 0.5) * h}px`)
+  }
+
+  /**
+   * The scene was replaced (a Place switch, initWorldScene in viewer.ts): the points, the line and the label belong to
+   * the one that is gone. Without this a point left from the old Place paired with the next tap in the new one.
+   */
+  private _syncScene(): void {
+    if (this._group && this._group.parent !== this.getScene()) this.clear()
   }
 
   private _draw(scene: THREE.Scene): void {

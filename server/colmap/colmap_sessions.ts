@@ -22,9 +22,11 @@
  *
  * ## What a camera cannot be
  *
- * All the images of one camera must have the same size: COLMAP refuses the run otherwise. A session whose frames come
- * in two sizes (a phone turned between portrait and landscape mid-walk) keeps the size most of its frames have, and
- * the rest are left out and reported, {@link planSessionFrames}.
+ * All the images of one camera must have the same size. COLMAP leaves out an image whose size is not its camera's, says
+ * so in its log (`CAMERA_SINGLE_DIM_ERROR`) and exits 0. So a session whose frames come in two sizes (a phone turned
+ * between portrait and landscape mid-walk) keeps the size most of its frames have in a joint solve, and the rest are
+ * left out and reported, {@link planSessionFrames}. A solve of that session alone gives each size a camera of its own,
+ * {@link groupFramesBySize}.
  *
  * Pure: no Node API, no file access.
  */
@@ -79,6 +81,17 @@ export function planSessionFrames(frames: readonly JointFrame[]): PlannedSession
     else skipped.push({ file: frame.file, reason: 'size-mismatch' })
   }
   return { width: chosen.width, height: chosen.height, kept, skipped }
+}
+
+/** The frames of each picture size, the size most of them have first: one camera each in a solve of one session. */
+export function groupFramesBySize(frames: readonly JointFrame[]): PlannedSession[] {
+  const groups: PlannedSession[] = []
+  for (let rest = frames; rest.length > 0;) {
+    const group = planSessionFrames(rest)!
+    groups.push(group)
+    rest = rest.filter((frame) => frame.width !== group.width || frame.height !== group.height)
+  }
+  return groups
 }
 
 /** What COLMAP is told to start a session's camera from. */

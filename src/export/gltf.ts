@@ -7,6 +7,10 @@
  *     Group "Floor_Ground"                  ← one group per floor
  *       Group "Room_Unknown"                ← one group per room
  *         Node  "point-cloud"               ← SLAM feature points (THREE.Points)
+ *         Group "lidar-points"              ← the raw LiDAR depth points, only when the person kept the
+ *                                             layer (./lidar-gltf.ts, ../shared/lidar-glb.ts)
+ *           Node  "lidar-points-e<k>"       ← one THREE.Points for each tracking epoch k: POSITION,
+ *                                             COLOR_0 (camera colour), _CONFIDENCE (normalized bytes)
  *         Node  "camera-path"               ← capture trajectory (THREE.Line)
  *         Node  "floor-plane"               ← estimated horizontal quad
  *         Group "detections"
@@ -37,6 +41,7 @@ import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { PointCloud } from '../scene/pointcloud'
+import type { LidarCloud } from '../scene/lidar-cloud.ts'
 import type { Pose, SceneCapability } from '../ar/provider'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { ScanProvenance } from '../shared/provenance'
@@ -55,6 +60,7 @@ import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
 import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
 import { floorYOfScene, sceneGraphForSidecar, sceneMeshesGroup, scenePlanesGroup } from './scene-gltf.ts'
 import { isSceneObjectVolume } from '../scene/scene-objects.ts'
+import { lidarGroup, lidarSnapshot, type LidarSnapshot } from './lidar-gltf.ts'
 
 // Whether any field of a detection came from a person; it lives with the other detection predicates, and the export's
 // callers have always imported it from here.
@@ -195,6 +201,12 @@ export interface ExportData {
    * and the upload is what it always was.
    */
   roomPlan?: RoomPlanRoom | null
+  /**
+   * The raw LiDAR depth points the walk kept, on an iPhone or iPad with LiDAR with the layer turned on (src/ar/lidar-layer.ts): written as
+   * the `lidar-points` group (./lidar-gltf.ts) and as `lidarPointCount` and `lidar` in the scene extras and the upload's sidecar. Absent,
+   * null or empty: none of that is written, and the scan has exactly the nodes and keys it always had.
+   */
+  lidarCloud?: LidarCloud | null
 }
 
 export interface ExportOptions {
@@ -253,6 +265,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   // The runtime's room structure as it stands, read once, before anything is built, as the detections are below: the
   // file and its sidecar describe one moment of it.
   const roomScene = sceneSnapshotOf(sceneGraph)
+
+  // The LiDAR layer's points as they stand, read once, for the same reason: the group below and the sidecar are made from this one
+  // reading. Null for a scan with none, which writes nothing of the layer.
+  const lidar = lidarSnapshot(data.lidarCloud)
 
   const bb = pointCloud.count > 0 ? pointCloud.boundingBox() : null
   // The floor of the epoch the scan's earliest points are in, from the ground object kept for
@@ -338,6 +354,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     geoFixedAt:      geoFix?.fixedAt      ?? null,
     // Only when the walk recorded one: a caller with none gets the keys it always had.
     ...(geoSession ? { geoSession } : {}),
+    // Only when the person kept the LiDAR layer and the walk recorded points: the keys of a scan without one are the keys it always had.
+    ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
   }
 
   // ── Hierarchy: Scene > Floor group > Room group >Content ────────────────────
@@ -376,6 +394,9 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     cloud.userData = { type: 'slam_feature_points', count: pointCloud.count, roomName, floorName, ...nodeProvenance }
     roomGroup.add(cloud)
   }
+
+  // ── 1b. The raw LiDAR depth points, when the person kept the layer ──────────────────────────────────────────
+  if (lidar) roomGroup.add(lidarGroup(lidar, { roomName, floorName }, nodeProvenance))
 
   // ── 2. Camera trajectory ────────────────────────────────────────────────────
   if (poseHistory.length >= 2) {
@@ -579,13 +600,13 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   const savedLocally = download ? triggerDownload(buffer, filename) : false
   console.log(
     `[export] GLB: ${(buffer.byteLength / 1024).toFixed(0)} KB,`,
-    `${pointCloud.count} pts, ${poseHistory.length} poses, ${boxes.length} objects`,
+    `${pointCloud.count} pts${lidar ? `, ${lidar.count} lidar pts` : ''}, ${poseHistory.length} poses, ${boxes.length} objects`,
   )
 
   let uploadedFilename: string | undefined
   let uploadOutcome: UploadOutcome = 'skipped'
   if (upload) {
-    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId)
+    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
   }
@@ -636,6 +657,8 @@ async function uploadToServer(
    * the uploaded sidecar disagree with what the GLB itself already says.
    */
   serverSessionId: string | null,
+  /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
+  lidar: LidarSnapshot | null,
 ): Promise<{ filename?: string; outcome: UploadOutcome }> {
   const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
   // The generation of the Place's reference the scan was measured against (WP-08), when its calibration names one.
@@ -710,6 +733,9 @@ async function uploadToServer(
       // What the walk recorded: the bearing of the session's +Z (true north) with its spread, the declination, the camera at the fix.
       // Absent when there is none, so a caller that records none sends the keys it always sent.
       ...(geoSession ? { geoSession } : {}),
+      // The LiDAR layer, when the GLB holds one: the count (which the server's layer index reads) and what the layer is. Absent for a
+      // scan without it, so a scan made with the layer off sends the keys it always sent.
+      ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
     })
     const form = new FormData()
     form.append('file', new Blob([buffer], { type: 'model/gltf-binary' }), filename)

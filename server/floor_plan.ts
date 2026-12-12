@@ -53,7 +53,8 @@
  * outline, a wall is the extent of a wall plane along the floor, doors and windows are their own planes, and every
  * object of the scan is put on the plan at its position, with its box's footprint when it has one. It writes the same
  * three files, `tool: 'scene-planes'`, in metres and in the scan frame: plan (u, v) = (x, −z), the worker's axes.
- * `_runFloorPlanJob` (server/main.ts) takes this way whenever the sidecar has a floor or a wall plane.
+ * `_runFloorPlanJob` (server/main.ts) takes this way when the sidecar has a wall plane (`scenePlanHasWall`). A floor plane
+ * with no wall is the patch the phone tracked and not the room, so it is drawn only for a scan with no cloud.
  */
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -487,10 +488,8 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
   }
 
   // 1. The input: the session's LingBot-Map reconstruction. None is a skip that names the step that makes one.
-  const cloudPath = opts.sessionDir && isValidSessionDir(opts.sessionDir)
-    ? `${opts.sessionDir}/${FLOOR_PLAN_INPUT}`
-    : undefined
-  if (!cloudPath || !(await isFile(cloudPath))) {
+  const cloudPath = await floorPlanCloud(opts.sessionDir)
+  if (!cloudPath) {
     return _finish(manifestPath, {
       ...baseManifest,
       status: 'skipped',
@@ -620,6 +619,17 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       }, run.code, run.stderr)
     }
 
+    // A cloud with no wall and no outline in it gives a plan of nothing, which is a skip and not a plan that is ready.
+    if (summary.wallCount === 0 && summary.roomCount === 0) {
+      return _finish(manifestPath, {
+        ...baseManifest,
+        status: 'skipped',
+        skippedReason: 'no wall was found in the point cloud',
+        remediation: 'Scan the room again along its walls, each one in view from floor to ceiling, then run lingbot-map-reconstruct.',
+        timing: { elapsedMs: Date.now() - started },
+      }, 0, run.stderr)
+    }
+
     // The DXF is not part of that test. One the worker did not write is explained, with what the worker printed.
     const dxfText = dxfSkippedReason ? undefined : await fs.readFile(jobDxf, 'utf8').catch(() => undefined)
     if (dxfText === undefined) {
@@ -744,6 +754,13 @@ export function summarizePlan(text: string): FloorPlanSummary | null {
  * `runFloorPlan` reads no cloud from a directory that is not a server session.
  */
 export { isValidSessionDir }
+
+/** The session's LingBot-Map cloud, which the worker draws; null when there is none or this is no server session. */
+export async function floorPlanCloud(sessionDir: string | undefined): Promise<string | null> {
+  if (!sessionDir || !isValidSessionDir(sessionDir)) return null
+  const path = `${sessionDir}/${FLOOR_PLAN_INPUT}`
+  return (await isFile(path)) ? path : null
+}
 
 /** The last lines a worker printed on stderr, which is where it says what went wrong. */
 function stderrTail(stderr: string): string {
@@ -1028,6 +1045,11 @@ function verticalSegment(plane: ScenePlaneInput): { a: [number, number]; b: [num
   if (!(length >= MIN_SEGMENT_M)) return null
   const end = (t: number) => planPointOf({ x: plane.position.x + dx * t, z: plane.position.z + dz * t })
   return { a: end(tMin), b: end(tMax), length, bottom, top }
+}
+
+/** Whether a scene's planes have a wall to draw. A floor plane alone is only the part of the floor that was tracked. */
+export function scenePlanHasWall(scene: ScenePlanSource): boolean {
+  return scene.planes.some((plane) => plane.label === 'wall' && verticalSegment(plane) !== null)
 }
 
 /** The four corners of a box seen from above, in plan coordinates, in order around it. */

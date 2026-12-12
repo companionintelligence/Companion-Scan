@@ -202,16 +202,19 @@ menu's **Splats & photogrammetry** switch drives the same setting
 `tests/unit/node/view_layers.test.ts`). The manifest's splat row says the same:
 `visibleByDefault` is true (`tests/unit/server/layers.test.ts`). It is never a
 layer inside the GLB: the nodes the exporter writes are listed in
-`tests/unit/node/glb_provenance.test.ts`, and none of them is a splat.
+`tests/unit/node/glb_provenance.test.ts` (a kept LiDAR layer adds its own group,
+`tests/unit/node/lidar_layer_glb.test.ts`), and none of them is a splat.
 
 The manifest knows these layer types (`LAYER_ORDER`, `src/world/layers.ts`):
 `points`, `mesh`, `floor`, `detections`, `labels`, `cameraPath`,
 `cameraFrustums`, `rgbFrames`, `depth`, `semanticMasks`, `splat`, `splat4d` and
-`anchor`. It marks six as encoded in the GLB (`points`, `mesh`, `floor`,
-`detections`, `labels`, `cameraPath`), and `depth`, `semanticMasks` and `splat`
-start as reserved entries, with source `future` and no count
-(`tests/unit/server/layers.test.ts`). The editor lists no row for `depth` or
-`semanticMasks`, because it draws neither
+`anchor`. With no LiDAR layer it marks six as encoded in the GLB (`points`,
+`mesh`, `floor`, `detections`, `labels`, `cameraPath`), and `depth`,
+`semanticMasks` and `splat` start as reserved entries, with source `future` and
+no count. A scan that kept the LiDAR layer has a seventh: its `depth` entry is in
+the GLB, with source `glb` and a count (`tests/unit/server/layers.test.ts`). The
+editor lists no row for `semanticMasks`, because it draws none, and a `depth` row
+only for a Place with a scan that kept that layer
 (`tests/unit/server/editor_layer_rows.test.ts`). New processors add a layer or
 sidecar; they never replace raw capture.
 

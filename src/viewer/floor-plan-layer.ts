@@ -125,6 +125,13 @@ export function floorPlanReadyText(units: FloorPlanUnits | undefined, tool: stri
   }
 }
 
+/** What a plan that is there has not got, as a sentence to follow its status line. Empty for one with walls and a room. */
+export function floorPlanMissingText(manifest: Pick<FloorPlanManifest, 'wallCount' | 'roomCount'>): string {
+  if (manifest.wallCount === 0) return ' No wall was found, so its outline and area are only of the part that was seen.'
+  if (manifest.roomCount === 0) return ' Its walls do not close a room, so it has no outline and no area.'
+  return ''
+}
+
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
 
 /** Numbers to the precision the worker rounds to. */
@@ -171,7 +178,7 @@ export function floorPlanPanelView(read: ArtifactRead<FloorPlanManifest>): Floor
   const manifest = read.value
   if (manifest.status === 'ok') {
     return {
-      status: floorPlanReadyText(manifest.units, floorPlanTool(manifest)),
+      status: floorPlanReadyText(manifest.units, floorPlanTool(manifest)) + floorPlanMissingText(manifest),
       stats: floorPlanStatsText(manifest),
       planVersion: manifest.createdAt || 'ok',
     }

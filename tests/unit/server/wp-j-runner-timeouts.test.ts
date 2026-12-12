@@ -147,7 +147,13 @@ test('splat-finish: a splat-transform leg the deadline stopped is reported as a 
       outputCompressedPlyPath: `${tmp}/scan.compressed.ply`,
       nodeBin: process.execPath,
       cliPath,
-      _spawn: () => Promise.resolve({ code: 137, stderr: '', timeoutReason: 'timed out after 1 h' }),
+      // The compressed PLY leg runs first and lands; the deadline stops the SOG leg, so only that leg is named.
+      _spawn: async (_bin, args) => {
+        const out = args[args.length - 1]
+        if (out.endsWith('.sog')) return { code: 137, stderr: '', timeoutReason: 'timed out after 1 h' }
+        await fs.writeFile(out, new Uint8Array(8))
+        return { code: 0, stderr: '' }
+      },
     })
 
     assertEquals(result.status, 'error')

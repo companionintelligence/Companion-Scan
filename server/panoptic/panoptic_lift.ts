@@ -156,6 +156,7 @@ import { resolve } from 'node:path'
 import { getGltfReadIO } from '../pipeline.ts'
 
 import type { PanopticLiftManifest, SplatAlignManifest } from '../../src/world/types.ts'
+import { LIDAR_NODE_TYPE } from '../../src/shared/lidar-glb.ts'
 import { THING_MATCH_RADIUS_M } from '../thing_match.ts'
 import {
   liftRemediation,
@@ -169,10 +170,11 @@ import {
 import {
   deriveIntrinsics,
   type KeyframeRecord,
+  lensForPicture,
   poseToMatrix,
   readJpegDimensions,
   readKeyframes,
-  readSolvedCamera,
+  readSolvedCameras,
   readSolvedPoses,
   recordHasPose,
 } from '../splat/splat_train_dataset.ts'
@@ -656,10 +658,17 @@ const IDENTITY_4: number[][] = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0,
  * `camera-path` node) and triangle meshes (floor plane, detection boxes) are
  * skipped: a detection box is an OUTPUT of a previous stage, and letting it
  * back in as "surface geometry" would let this stage confirm its own guesses.
+ *
+ * The LiDAR depth layer (src/shared/lidar-glb.ts) is left out. A scan that kept one has a second
+ * POINTS cloud in the same file, up to a million points, and this reads the scanner's feature
+ * cloud, as it did before the layer existed, and so do the readers of it: the lift here and
+ * place-register. Whether either should fit against the depth is a decision, not a side effect
+ * of a scan having kept it.
  */
 export function collectPointPositions(doc: Document): { positions: Float32Array; count: number } {
   const xyz: number[] = []
   const walk = (node: ReturnType<Document['createNode']>, parent: number[][]): void => {
+    if (node.getExtras()['type'] === LIDAR_NODE_TYPE) return
     const world = mul4(parent, nodeMatrixRowMajor(node.getMatrix()))
     const mesh = node.getMesh()
     if (mesh) {
@@ -866,7 +875,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
   // video-ingest sessions on disk. `deriveIntrinsics` still owns the rescale
   // to the JPEG's real pixels, so this is one more source for it, not a second
   // lens path (ADR 0001).
-  const solvedCamera = metric ? await readSolvedCamera(sessionDir) : null
+  const solvedCameras = metric ? await readSolvedCameras(sessionDir) : []
 
   // 4. Lift, counting per frame so segmentIndex is stable across re-runs:
   //    splitPanopticSegments preserves the worker's order, and the worker walks
@@ -916,7 +925,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
     if (fromSolved) record.cameraSource = 'solved'
 
     const intr = deriveIntrinsics(
-      (fromSolved ? solvedCamera : null) ?? rec?.intrinsics ?? {},
+      (fromSolved ? lensForPicture(solvedCameras, size.w, size.h) : null) ?? rec?.intrinsics ?? {},
       size.w,
       size.h,
     )

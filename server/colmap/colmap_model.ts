@@ -35,12 +35,12 @@
  * Convention note — this is the part that silently corrupts a reconstruction
  * if you get it wrong. COLMAP stores each image's pose as a quaternion +
  * translation that together form the **world-to-camera** transform in the
- * **OpenCV** axis convention (x-right, y-down, z-forward). That is byte-for-
- * byte the same convention `lingbot_map_worker.py` writes into
- * `lingbot-map.poses.json` under the (misleading) key `cameraToWorld` — see
- * the long comment on `openCvW2cToC2w` in splat_train_dataset.ts. Emitting
- * COLMAP poses in that same shape is therefore deliberate reuse of an
- * already-audited conversion, not a coincidence of field names.
+ * **OpenCV** axis convention (x-right, y-down, z-forward), and it is written
+ * out that way under the key `cameraToWorld`, which is a misnomer here. The key
+ * and the file's shape are `lingbot-map.poses.json`'s, so one reader serves
+ * both; the matrices are not the same (LingBot-Map's really is camera-to-world),
+ * and the reader converts each its own way: `openCvW2cToC2w` and
+ * `openCvC2wToOpenGl` in splat_train_dataset.ts.
  *
  * These parsers are pure (Uint8Array in, plain objects out) so they can be
  * unit-tested without COLMAP installed.
@@ -457,18 +457,22 @@ function worldToCamera3x4(img: ColmapImage): number[][] {
 /**
  * Build the `poses.json` payload from parsed COLMAP images.
  *
- * `cameraToWorld` carries the 3×4 world-to-camera [R|t] matrix — the same
- * OpenCV convention (and the same misleading key name) that
- * `lingbot-map.poses.json` uses, so a single reader and a single conversion
- * serve both producers. `name` is reduced to its basename because COLMAP
+ * `cameraToWorld` carries the 3×4 world-to-camera [R|t] matrix in OpenCV axes.
+ * The shape and the key are `lingbot-map.poses.json`'s, so a single reader serves
+ * both producers; that file's matrix is a camera-to-world, as the key says, and
+ * the reader knows the two apart. `name` is reduced to its basename because COLMAP
  * paths are relative to its own image root, while the dataset builder keys
  * frames by the bare `kf-NNNNN.jpg` filename. A solve over several sessions
  * keeps the folder instead, because the basename is the same in every session:
  * see {@link buildJointPosesJson}.
+ *
+ * `camera` is the lens most of the images were taken with. A session with pictures of more than one size (the phone held
+ * both ways) has a camera for each, and the rest are under `otherCameras`; each is for the pictures of its own size.
  */
-export function buildPosesJson(images: ColmapImage[], tool = 'colmap', camera?: ColmapCamera): {
+export function buildPosesJson(images: ColmapImage[], tool = 'colmap', cameras: readonly ColmapCamera[] = []): {
   tool: string
-  camera?: { fx: number; fy: number; cx: number; cy: number; width: number; height: number }
+  camera?: JointCameraRecord
+  otherCameras?: JointCameraRecord[]
   frames: Array<{ file: string; cameraToWorld: number[][] }>
 } {
   const frames = images.map((img) => ({
@@ -479,17 +483,17 @@ export function buildPosesJson(images: ColmapImage[], tool = 'colmap', camera?: 
   // to these exact images, in this exact model, so splitting them into a second
   // sidecar would let a consumer pair one solver's poses with another's lens.
   // Omitted entirely when COLMAP gave us nothing usable, so a reader can tell
-  // "not solved" from "solved as zero".
-  return camera
-    ? {
-      tool,
-      camera: { fx: camera.fx, fy: camera.fy, cx: camera.cx, cy: camera.cy, width: camera.width, height: camera.height },
-      frames,
-    }
-    : { tool, frames }
+  // "not solved" from "solved as zero". A camera none of the images used was
+  // never fitted: it still holds what COLMAP started from.
+  const uses = (c: ColmapCamera) => images.filter((img) => img.cameraId === c.cameraId).length
+  const [camera, ...otherCameras] = cameras
+    .filter((c) => uses(c) > 0)
+    .sort((a, b) => uses(b) - uses(a))
+    .map(({ fx, fy, cx, cy, width, height }) => ({ fx, fy, cx, cy, width, height }))
+  return { tool, ...(camera ? { camera } : {}), ...(otherCameras.length > 0 ? { otherCameras } : {}), frames }
 }
 
-/** One session's solved lens, as the joint poses file records it. */
+/** A solved lens, as the poses files record it: of one session in a joint solve's, of one picture size in a single one's. */
 export interface JointCameraRecord {
   fx: number
   fy: number
@@ -510,7 +514,7 @@ export interface JointCameraRecord {
  *    same frame's recorded one.
  *  - there is no single `camera` block. The lens of each session is under `cameras`, by the same folder name, because a
  *    reader that took one lens for all of them would be making the mistake this layout exists to remove. A single-session
- *    reader (`readSolvedCamera`) finds no `camera` and falls back to its own derivation, which is right.
+ *    reader (`readSolvedCameras`) finds no `camera` and falls back to its own derivation, which is right.
  */
 export function buildJointPosesJson(
   images: ColmapImage[],

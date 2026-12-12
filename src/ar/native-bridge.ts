@@ -55,6 +55,12 @@ export interface NativeARCapabilities {
    * Android.
    */
   roomPlan?: boolean
+  /**
+   * True when this phone has a LiDAR scanner, so start() can be given `lidar: true` and the plugin then sends `lidar` events
+   * (ARKit's scene depth, ScanARPlugin+Lidar.swift). The iOS app only; absent on Android. Not `depth`: that one says a depth map can
+   * come back with a captured frame, and on Android it is ARCore's estimate.
+   */
+  lidar?: boolean
 }
 
 /**
@@ -201,6 +207,37 @@ export interface NativePointsEvent {
   points: number[]
 }
 
+/**
+ * One batch of LiDAR depth points: ARKit's scene depth (the distances the LiDAR scanner measured) turned into points in the AR
+ * world, each with the colour the camera saw there. iOS only, and only in a session that start() was given `lidar: true` for, on a
+ * phone whose capabilities say `lidar` (ScanARPlugin+Lidar.swift). At most one a half second, and none while tracking is not
+ * normal. Read it with decodeLidarEvent() (./native-codec.ts); NativeARProvider.lidarPoints() hands the decoded batches over.
+ *
+ * Three arrays, base64, in the same order, one entry a point (`count` points):
+ *  - `xyzBase64`: 3 little-endian Float32 a point, metres, in the world frame of the pose events (the frame the page's points and
+ *    detections are in, not the camera's);
+ *  - `rgbBase64`: 3 bytes a point, the camera image's colour at the point's pixel;
+ *  - `confidenceBase64`: 1 byte a point, ARKit's level: 0 low, 1 medium, 2 high.
+ * The rest says what the plugin unprojected with, so the export records what was done and not what the page assumed.
+ */
+export interface NativeLidarEvent {
+  /** When the depth frame was captured: seconds on the native layer's monotonic clock, the same clock as the pose events. */
+  timestamp: number
+  count: number
+  xyzBase64: string
+  rgbBase64: string
+  confidenceBase64: string
+  /** Every Nth depth pixel was read, in both directions. */
+  stride: number
+  /** The lowest ARKit confidence level kept (0 low, 1 medium, 2 high), and the nearest and farthest depth kept, in metres. */
+  minConfidence: number
+  minDepthM: number
+  maxDepthM: number
+  /** The size of the depth map ARKit gave, in pixels. */
+  depthWidth: number
+  depthHeight: number
+}
+
 export interface NativeHitSample {
   hit: boolean
   position?: number[]
@@ -339,7 +376,12 @@ export interface ScanARPlugin {
    */
   checkPermissions?(): Promise<NativePermissions>
   requestPermissions?(options: { permissions: Array<'camera'> }): Promise<NativePermissions>
-  start(options: { depth: boolean; hitGrid: number; worldMap?: string }): Promise<NativeStartResult>
+  /**
+   * `lidar: true` starts the session with ARKit's scene depth and sends `lidar` events (NativeLidarEvent). Only on a phone whose
+   * capabilities say `lidar`, and only ever sent as true: a start that does not want it leaves the key out, so the session is the
+   * one it was before the layer existed.
+   */
+  start(options: { depth: boolean; hitGrid: number; worldMap?: string; lidar?: boolean }): Promise<NativeStartResult>
   stop(): Promise<void>
   captureFrame(options: NativeCaptureOptions): Promise<NativeFrame>
   /** A single hit test at normalised (0..1) coordinates of the overlay rect. */
@@ -409,6 +451,8 @@ export interface ScanARPlugin {
   addListener(event: 'pose', listener: (e: NativePoseEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'points', listener: (e: NativePointsEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'hits', listener: (e: NativeHitsEvent) => void): Promise<NativeListenerHandle>
+  /** The LiDAR depth layer's points, when start() was given `lidar: true` (NativeLidarEvent). iOS only. */
+  addListener(event: 'lidar', listener: (e: NativeLidarEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'tracking', listener: (e: NativeTrackingEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'error', listener: (e: NativeErrorEvent) => void): Promise<NativeListenerHandle>
   /** The session failed and has ended (NativeFailedEvent). iOS only. */
