@@ -431,6 +431,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
     seedPlyPath: dataset.seedPlyPath,
     sessionDir,
     scaleFrame: scaleFrameOf(dataset.posedFrames),
+    poseSource: dataset.poseCoverage?.source,
   })
 
   const manifest: SplatTrainManifestWithQuality = {

@@ -58,7 +58,7 @@
  * on these captures.
  */
 
-import type { ScanReviewStatus } from '../../src/world/types.ts'
+import type { ScanReviewStatus, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { CentreStats } from './splat_ply_stats.ts'
 import { centreStats, fractionOutside, readPlyCentres } from './splat_ply_stats.ts'
 // The one fractional, zero-admitting env rule (server/run_with_deadline.ts), shared with colmap_poses.ts.
@@ -339,6 +339,8 @@ export async function measureSplatQuality(opts: {
   /** Session dir, read for the pose solve's own verdict. */
   sessionDir: string
   scaleFrame: SplatScaleFrame
+  /** The pose file the dataset took solver poses from (`poseCoverage.source`). Absent when it took none. */
+  poseSource?: SplatPoseCoverage['source']
 }): Promise<SplatQuality | null> {
   let splatBytes: Uint8Array
   try {
@@ -371,7 +373,8 @@ export async function measureSplatQuality(opts: {
     seed,
     outsideSeedFraction,
     scaleFrame: opts.scaleFrame,
-    poseQuality: await readPoseQuality(opts.sessionDir),
+    // COLMAP's verdict is about COLMAP's poses, and says nothing of a splat trained on LingBot's.
+    poseQuality: opts.poseSource === 'lingbot-map.poses.json' ? null : await readPoseQuality(opts.sessionDir),
   }, thresholds)
 }
 

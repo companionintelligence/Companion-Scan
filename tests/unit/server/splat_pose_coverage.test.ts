@@ -6,7 +6,8 @@
  * on a 120-frame video gave a splat of the walk's first 8 s with only `frameCount: 16` in the manifest. Now a LingBot
  * file under the coverage floor makes `auto_poses.ts` ask COLMAP for every frame; when COLMAP cannot, or auto-solving is
  * off, the run trains on LingBot's share and records why in `poseCoverage.partial`. A LingBot run judged degenerate is
- * no pose source at all.
+ * no pose source at all, and a COLMAP solve that judged itself unusable (it finishes `ok` and keeps its pose file) is the
+ * last resort: the first version of that repair let the 3 frames of such a solve replace LingBot's 16.
  *
  * Run: node --test tests/unit/server/splat_pose_coverage.test.ts
  */
@@ -181,14 +182,47 @@ test('a LingBot run without a degenerate verdict still supplies its poses', asyn
   }
 })
 
+/** The verdict COLMAP leaves beside its pose file when it placed too little to be used. */
+async function writeUnusableVerdict(dir: string): Promise<void> {
+  await fs.writeFile(`${dir}/colmap-poses.manifest.json`, JSON.stringify({ status: 'ok', quality: { degenerate: true, reasons: ['low-registration-ratio'] } }))
+}
+
+const UNUSABLE = 'COLMAP judged its own solve unusable, and no other solver posed these frames'
+
+test('a COLMAP solve that judged itself unusable is read after LingBot\'s poses, and alone it says what it is', async () => {
+  const { root, dir } = await ingestedSession(10)
+  try {
+    await writePoses(dir, 'colmap.poses.json', [0, 1, 2])
+    await writeUnusableVerdict(dir)
+    const alone = await buildBrushDataset({ sessionDir: dir })
+    assertEquals(alone.frameCount, 3)
+    assertEquals(alone.poseCoverage, { needed: 10, posed: 3, source: 'colmap.poses.json', partial: UNUSABLE })
+
+    await writePoses(dir, 'lingbot-map.poses.json', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assertEquals((await readSolvedPoseFile(dir))?.source, 'lingbot-map.poses.json')
+    const beside = await buildBrushDataset({ sessionDir: dir })
+    assertEquals(beside.frameCount, 10)
+    assertEquals(beside.poseCoverage, { needed: 10, posed: 10, source: 'lingbot-map.poses.json' })
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 type Solve = NonNullable<Parameters<typeof buildDatasetWithAutoPoses>[2]>['solve']
 
-/** A stand-in COLMAP solve: `ok` writes a pose file for `posed`, anything else reports `reason`. */
-function fakeSolve(dir: string, status: 'ok' | 'skipped' | 'error', posed: number[], reason = ''): { solve: Solve; calls: () => number } {
+/** A stand-in COLMAP solve: `ok` writes a pose file for `posed` (`unusable`: and COLMAP's verdict on it), anything else reports `reason`. */
+function fakeSolve(
+  dir: string,
+  status: 'ok' | 'skipped' | 'error',
+  posed: number[],
+  reason = '',
+  unusable = false,
+): { solve: Solve; calls: () => number } {
   let calls = 0
   const solve = (async () => {
     calls++
     if (status === 'ok') await writePoses(dir, 'colmap.poses.json', posed)
+    if (unusable) await writeUnusableVerdict(dir)
     return {
       status,
       manifest: status === 'ok' ? {} : status === 'skipped' ? { skippedReason: reason } : { error: reason },
@@ -224,6 +258,41 @@ test('auto-poses: when COLMAP cannot pose the rest, the run trains on LingBot\'s
     assert(out.ok)
     assertEquals(out.dataset.frameCount, 16)
     assertEquals(out.dataset.poseCoverage?.partial, 'COLMAP could not pose the other frames: COLMAP binary not found: colmap')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('auto-poses: a COLMAP solve that judges itself unusable leaves this run and the next on LingBot\'s share', async () => {
+  const { root, dir } = await ingestedSession(120)
+  try {
+    await writePoses(dir, 'lingbot-map.poses.json', SIXTEEN_OF_120)
+    const colmap = fakeSolve(dir, 'ok', [40, 41, 42], '', true)
+    for (const run of [1, 2]) {
+      const out = await buildDatasetWithAutoPoses({ sessionDir: dir }, true, { solve: colmap.solve })
+      assertEquals(colmap.calls(), run)
+      assert(out.ok)
+      assertEquals(out.dataset.frameCount, 16)
+      assertEquals(out.dataset.poseCoverage, {
+        needed: 120,
+        posed: 16,
+        source: 'lingbot-map.poses.json',
+        partial: 'COLMAP could not pose the other frames: it judged its own solve unusable',
+      })
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('auto-poses: with no other poses the run trains on COLMAP\'s unusable solve, and the manifest says so', async () => {
+  const { root, dir } = await ingestedSession(120)
+  try {
+    const colmap = fakeSolve(dir, 'ok', [40, 41, 42], '', true)
+    const out = await buildDatasetWithAutoPoses({ sessionDir: dir }, true, { solve: colmap.solve })
+    assertEquals(colmap.calls(), 1)
+    assert(out.ok)
+    assertEquals(out.dataset.poseCoverage, { needed: 120, posed: 3, source: 'colmap.poses.json', partial: UNUSABLE })
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

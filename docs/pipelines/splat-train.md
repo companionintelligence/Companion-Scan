@@ -162,11 +162,14 @@ LingBot-Map reconstructs a capped number of frames (`LINGBOT_MAP_MAX_FRAMES`,
 poses a small share of the frames. When it covers less than
 `SPLAT_TRAIN_MIN_POSE_COVERAGE` (0.8 by default) of the frames that carry no
 capture pose, `splat-train` asks COLMAP to pose them all and trains on COLMAP's
-poses. If COLMAP cannot (not installed, or the capture has no parallax), or
-`SPLAT_TRAIN_AUTO_POSES=0`, it trains on LingBot's share as before, and the
-manifest's `poseCoverage` (`needed`, `posed`, `source`, `partial`) says so
-(`tests/unit/server/splat_pose_coverage.test.ts`). A LingBot run that judged its
-own reconstruction degenerate is not a pose source at all.
+poses. If COLMAP cannot (not installed, no parallax in the capture, or a solve it
+judged unusable itself), or `SPLAT_TRAIN_AUTO_POSES=0`, it trains on LingBot's
+share as before, and the manifest's `poseCoverage` (`needed`, `posed`, `source`,
+`partial`) says so (`tests/unit/server/splat_pose_coverage.test.ts`). A LingBot
+run that judged its own reconstruction degenerate is not a pose source at all. A
+COLMAP solve that did is used only when LingBot left no poses, and then `partial`
+says that too. The lens and the seed cloud come from the solver the poses came
+from.
 
 A session that has capture poses trains on them. To train on poses a `pose-refine`
 job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
@@ -648,7 +651,7 @@ right one for a room scan.
 | `error`: `brush exited 0 but produced no .ply in …` | Export landed outside the export dir | `find <session> -name 'splat_*.ply'` — a relative `--export-path` got through. |
 | `error`: `spirula exited 0 but its run record says the run did not complete: …` | Spirula 2026.11.27 or later stopped or failed, and said so in `run.json` | Read the reason after the colon, and the log `run.json` names, then re-run. |
 | `error`: `no camera poses: …` with `SPLAT_TRAIN_AUTO_POSES=0` | Auto-chaining disabled | Queue `colmap-poses` on the session by hand, then re-queue `splat-train`. |
-| `ok`, with `poseCoverage.partial` set | LingBot-Map posed only some of the frames and COLMAP could not pose the rest | The splat covers only the frames in `poseCoverage.posed`. Install COLMAP (or fix what `partial` names), then re-queue `splat-train`. |
+| `ok`, with `poseCoverage.partial` set | LingBot-Map posed only some of the frames and COLMAP could not pose the rest, or COLMAP's own unusable solve was all there was | The splat covers only the frames in `poseCoverage.posed`. Fix what `partial` names (install COLMAP, or capture again with more movement between photos), then re-queue `splat-train`. |
 | `skipped`: `… does not take options the stage passes: …` | The installed COLMAP lacks an option name the stage passes (3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` ones) | Install COLMAP 3.13 or 4.x, or set `COLMAP_BIN` to one ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md#option-names-313-and-4x)). The names are read from the binary's own `-h` before any step runs (`tests/unit/server/splat_train_colmap_args.test.ts`). |
 | `error`: `feature_extractor failed (exit 1): … Failed to parse options …` | An enum value the installed build rejects | COLMAP validates option names *and* enum members strictly and aborts the step. The names, and the SIFT matcher's type (`SIFT` on 3.13, `SIFT_BRUTEFORCE` on 4.x), follow the binary's own `-h`; another value set in `COLMAP_FEATURE_TYPE` or `COLMAP_MATCHER_TYPE` is passed as written, so check it against `colmap feature_extractor -h` or `colmap exhaustive_matcher -h`. |
 | `ok` from `colmap-poses`, but a bad splat | Sparse registration | `ok` only means COLMAP registered *at least one* image. Compare `registeredImages` against `frameCount` in `colmap-poses.manifest.json` — a 17-frame sweep of ours solved only **3 images / 5 points**, which is a capture problem (wide baselines, heavy JPEG compression), not a tooling one. |

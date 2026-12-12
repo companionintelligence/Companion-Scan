@@ -7,6 +7,8 @@
  * both, so every camera LingBot solved but its first was read in the wrong place: a splat trained on its poses, the floor
  * plan and the LAS export all started from that.
  *
+ * And what one solver left goes with that solver's poses: its lens, its cloud as the seed, its verdict on itself.
+ *
  * Run: node --test tests/unit/server/solved_pose_sources.test.ts
  */
 import { test } from 'node:test'
@@ -20,6 +22,8 @@ import {
   readLingbotPoses,
   readSolvedPoses,
 } from '../../../server/splat/splat_train_dataset.ts'
+import { runSplatTrain } from '../../../server/splat/splat_train.ts'
+import { runSpirulaTrain } from '../../../server/splat/spirula_train.ts'
 
 type V3 = [number, number, number]
 
@@ -147,4 +151,94 @@ test('a splat dataset posed by LingBot stands its cameras where LingBot put them
     assertEquals(frames.map((f) => f.file_path), WALK.map((_, i) => `images/${kf(i)}`))
     frames.forEach((f, i) => assertSameCamera(f.transform_matrix, WALK[i]!))
   })
+})
+
+// ─── One solver's lens, cloud and verdict go with its own poses ──────────────
+
+/** A binary xyz PLY of a filled cube `size` units a side. */
+function cube(size: number): Uint8Array {
+  const n = 1000
+  const head = new TextEncoder().encode(
+    `ply\nformat binary_little_endian 1.0\nelement vertex ${n}\nproperty float x\nproperty float y\nproperty float z\nend_header\n`,
+  )
+  const body = new DataView(new ArrayBuffer(n * 12))
+  for (let i = 0; i < n; i++) {
+    ;[i % 10, Math.floor(i / 10) % 10, Math.floor(i / 100)].forEach((v, k) => body.setFloat32(i * 12 + k * 4, (v * size) / 9, true))
+  }
+  return new Uint8Array([...head, ...new Uint8Array(body.buffer)])
+}
+
+const COLMAP_LENS = { fx: 800, fy: 800, cx: 355, cy: 470, width: 720, height: 960 }
+
+/** Both solvers' files. COLMAP's carries its lens and, when `unusable`, its verdict on itself. */
+async function writeBothSolvers(dir: string, unusable: boolean): Promise<void> {
+  await fs.writeFile(`${dir}/lingbot-map.poses.json`, posesOf(lingbotEntry))
+  await fs.writeFile(`${dir}/lingbot-map.point-cloud.ply`, cube(4))
+  await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ ...JSON.parse(posesOf(colmapEntry)), camera: COLMAP_LENS }))
+  await fs.writeFile(`${dir}/colmap.point-cloud.ply`, cube(9))
+  await fs.writeFile(`${dir}/colmap-poses.manifest.json`, JSON.stringify({ status: 'ok', quality: { degenerate: unusable } }))
+}
+
+test('the lens and the seed cloud come from the solver the poses came from', async () => {
+  for (const unusable of [false, true]) {
+    await withWalk(async (dir) => {
+      await writeBothSolvers(dir, unusable)
+      const ds = await buildBrushDataset({ sessionDir: dir })
+      assertEquals(ds.poseCoverage?.source, unusable ? 'lingbot-map.poses.json' : 'colmap.poses.json')
+      assertEquals(new Uint8Array(await fs.readFile(ds.seedPlyPath!)), cube(unusable ? 4 : 9))
+      const { frames } = JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')) as { frames: Array<{ fl_x: number; cx: number }> }
+      const colmapFocal = (COLMAP_LENS.fx * 2) / COLMAP_LENS.width
+      for (const f of frames) assertEquals(Math.abs(f.fl_x - colmapFocal) < 1e-9, !unusable)
+    })
+  }
+})
+
+test('a solver that left no cloud is not given the other solver\'s', async () => {
+  await withWalk(async (dir) => {
+    await writeBothSolvers(dir, false)
+    await fs.rm(`${dir}/colmap.point-cloud.ply`)
+    const ds = await buildBrushDataset({ sessionDir: dir })
+    assertEquals(ds.poseCoverage?.source, 'colmap.poses.json')
+    assertEquals(ds.seedPlyPath, undefined)
+    assertEquals('ply_file_path' in JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')), false)
+  })
+})
+
+test('both trainers judge a splat by the solve it was trained on', async () => {
+  const trainers = {
+    brush: (sessionDir: string, outputPlyPath: string) =>
+      runSplatTrain({
+        sessionDir,
+        outputPlyPath,
+        brushBin: process.execPath,
+        _spawn: async (_bin, args) => {
+          await fs.writeFile(`${args[args.indexOf('--export-path') + 1]}/splat_15000.ply`, cube(4))
+          return { code: 0, stderr: '' }
+        },
+      }),
+    spirula: (sessionDir: string, outputPlyPath: string) =>
+      runSpirulaTrain({
+        sessionDir,
+        outputPlyPath,
+        spirulaBin: process.execPath,
+        _spawn: async (_bin, args) => {
+          const run = `${args[args.indexOf('--output-dir-prefix') + 1]}/run/step-000015000.ckpt`
+          await fs.mkdir(run, { recursive: true })
+          await fs.writeFile(`${run}/splat.ply`, cube(4))
+          return { code: 0, stderr: '' }
+        },
+      }),
+  }
+  for (const [name, train] of Object.entries(trainers)) {
+    await withWalk(async (dir) => {
+      await writeBothSolvers(dir, true)
+      const onLingbot = await train(dir, `${dir}/../scan.splat.ply`)
+      assertEquals([name, onLingbot.status, onLingbot.quality?.reasons], [name, 'ok', []])
+      // Without LingBot's poses the unusable solve is what the splat is trained on, and its verdict is the splat's.
+      await fs.rm(`${dir}/lingbot-map.poses.json`)
+      await fs.writeFile(`${dir}/colmap.point-cloud.ply`, cube(4))
+      const onColmap = await train(dir, `${dir}/../scan.splat.ply`)
+      assertEquals([name, onColmap.status, onColmap.quality?.reasons], [name, 'ok', ['degenerate-poses']])
+    })
+  }
 })

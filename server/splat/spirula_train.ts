@@ -460,6 +460,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
     seedPlyPath: dataset.seedPlyPath,
     sessionDir,
     scaleFrame: scaleFrameOf(dataset.posedFrames),
+    poseSource: dataset.poseCoverage?.source,
   })
 
   const manifest: SpirulaTrainManifest = {

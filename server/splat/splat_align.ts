@@ -80,6 +80,7 @@ import {
   type KeyframeRecord,
   poseToMatrix,
   readKeyframes,
+  readSolvedPoseFile,
   readSolvedPoses,
   recordHasPose,
 } from './splat_train_dataset.ts'
@@ -670,7 +671,7 @@ async function runKnownDistanceTier(
 ): Promise<SplatAlignResult> {
   const kdBase: SplatAlignManifest = { ...base, tool: 'known-distance' }
 
-  const solved = await readSolvedPoses(opts.sessionDir)
+  const solved = await readSolvedPoseFile(opts.sessionDir)
   if (!solved) {
     return await finish(manifestPath, {
       ...kdBase,
@@ -699,11 +700,12 @@ async function runKnownDistanceTier(
   }
 
   const frame = solveKnownDistanceFrame({
-    centres: sfmCentresFromPoses(solved),
+    centres: sfmCentresFromPoses(solved.poses),
     viewpoints,
     measurements: opts.knownDistances ?? [],
-    // Never defaulted to true: an unknown vertical is recorded as unknown.
-    gravityAligned: await readSolveGravity(opts.sessionDir),
+    // Never defaulted to true: an unknown vertical is recorded as unknown. The
+    // flag is about the poses COLMAP turned upright, and no other solver's.
+    gravityAligned: solved.source === 'colmap.poses.json' && (await readSolveGravity(opts.sessionDir)),
   })
   if (!frame.ok) {
     return await finish(manifestPath, {

@@ -424,13 +424,16 @@ test('buildPosesJson carries the solved camera, and omits it when absent', () =>
   assertEquals(buildPosesJson(imgs).camera, undefined)
 })
 
+/** One posed frame: a lens is read only from a file whose poses are. */
+const ONE_FRAME = [{ file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }]
+
 test('readSolvedCamera prefers COLMAP and ignores a camera-less pose file', async () => {
   const dir = await makeTempDir()
   try {
     await fs.writeFile(`${dir}/${POSE_SOURCES[0]}`, JSON.stringify({
       tool: 'colmap',
       camera: { fx: 800, fy: 800, cx: 355, cy: 470, width: 720, height: 960 },
-      frames: [],
+      frames: ONE_FRAME,
     }))
     const cam = await readSolvedCamera(dir)
     assertEquals(cam?.fx, 800)
@@ -438,7 +441,7 @@ test('readSolvedCamera prefers COLMAP and ignores a camera-less pose file', asyn
 
     // A pose file with no camera block must not masquerade as a solved lens.
     const bare = await makeTempDir()
-    await fs.writeFile(`${bare}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', frames: [] }))
+    await fs.writeFile(`${bare}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', frames: ONE_FRAME }))
     assertEquals(await readSolvedCamera(bare), null)
     await fs.rm(bare, { recursive: true })
   } finally {
@@ -455,7 +458,7 @@ test('readSolvedCamera rejects a partial or nonsense camera block', async () => 
       { fx: 800, fy: 800, cx: 355, width: 720, height: 960 },
       { fx: 0, fy: 800, cx: 355, cy: 470, width: 720, height: 960 },
     ]) {
-      await fs.writeFile(`${dir}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', camera: cam, frames: [] }))
+      await fs.writeFile(`${dir}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', camera: cam, frames: ONE_FRAME }))
       assertEquals(await readSolvedCamera(dir), null)
     }
   } finally {

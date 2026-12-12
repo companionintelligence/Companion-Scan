@@ -591,7 +591,10 @@ export interface SplatPoseCoverage {
   posed: number
   /** The pose file they came from. */
   source: 'colmap.poses.json' | 'lingbot-map.poses.json'
-  /** Present when `posed` was under the floor and the run trained on it anyway: why, in one sentence. */
+  /**
+   * Present when the run trained on poses that fall short: `posed` was under the floor, or the only solver that posed
+   * these frames judged its own solve unusable. Why, in one sentence.
+   */
   partial?: string
 }
 
