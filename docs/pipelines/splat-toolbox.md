@@ -434,7 +434,9 @@ noise at high and at standard quality. No real scan, and no Brush or Spirula spl
 Nearly all of it is the `faint` rule: `unseen` took 3, 0 and 1, `oversized` none. Averages over the views, the window
 and the lamp moved by 0.06 dB at most. One view lost 0.3 dB to the three blobs of `unseen`: up through the window at an
 angle the walk never had, where the trained splat is already poor. No view gained more than 0.06 dB, so what this buys is
-a smaller file, not a cleaner picture.
+a smaller file, not a cleaner picture. Through the real finish step on the GPU, the noisy high-quality splat's `.sog`
+went from 7.4 MB to 6.8 MB and its `.compressed.ply` from 24.7 MB to 22.0 MB, and the step took 48 s instead of 31 s
+(one run each).
 
 Two things were measured and left out:
 
