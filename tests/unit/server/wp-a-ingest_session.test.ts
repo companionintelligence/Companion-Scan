@@ -94,3 +94,70 @@ test('without --session-id, two runs on the same clip in the same second get dif
       await fs.rm(work, { recursive: true })
     }
   })
+
+/** Ten seconds of test picture at ten frames a second, encoded by `encode` into `name`, or to a pipe, as a recorder writes. */
+async function makeLongClip(dir: string, name: string, encode: string[], piped = false): Promise<string> {
+  const out = `${dir}/${name}`
+  const made = await runCommand('ffmpeg', {
+    args: ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', ...encode, piped ? 'pipe:1' : out],
+    stdout: 'piped',
+    stderr: 'piped',
+  })
+  assert(made.success, new TextDecoder().decode(made.stderr))
+  if (piped) await fs.writeFile(out, made.stdout)
+  return out
+}
+
+/** Runs the script at two frames a second with room for `maxFrames`, and reads back what it says and what it wrote. */
+async function ingestCapped(work: string, clip: string, maxFrames: number, id: string) {
+  const run = await runIngest([clip, '--session-id', id, '--sessions-dir', `${work}/sessions`, '--scans-dir', work,
+    '--fps', '2', '--max-frames', String(maxFrames), '--min-sharpness', '0'])
+  assertEquals(run.code, 0, run.stderr)
+  const read = async (name: string) => await fs.readFile(`${work}/sessions/${id}/${name}`, 'utf8')
+  return {
+    summary: JSON.parse(run.stdout.trim().split('\n').at(-1)!) as { frameCount: number; fps: number; coveredSeconds: number; truncated: boolean },
+    record: JSON.parse(await read('session.json')) as { durationSeconds: number | null; coveredSeconds: number; truncated: boolean },
+    timestamps: (await read('keyframes.jsonl')).trim().split('\n').map((line) => (JSON.parse(line) as { timestamp: number }).timestamp),
+    stderr: run.stderr,
+  }
+}
+
+test('a clip with more frames than the budget is sampled across all of it, and says how much was covered', { skip: !ffmpegReady }, async () => {
+  const work = await makeTempDir({ prefix: 'wp-a-ingest-' })
+  try {
+    const clips: Array<[string, string]> = [
+      ['sess-video-test-mp4', await makeLongClip(work, 'clip.mp4', ['-pix_fmt', 'yuv420p'])],
+      // As a browser records it: a WebM written to a pipe has no duration in its header.
+      ['sess-video-test-webm', await makeLongClip(work, 'recording.webm', ['-pix_fmt', 'yuv420p', '-c:v', 'libvpx', '-f', 'webm'], true)],
+    ]
+    for (const [id, clip] of clips) {
+      const { summary, record, timestamps, stderr } = await ingestCapped(work, clip, 5, id)
+      assertEquals([summary.frameCount, summary.truncated], [5, false], id)
+      assert(Math.abs(summary.fps - 0.5) < 0.01, `${id}: sampled at ${summary.fps}fps`)
+      assert(timestamps.at(-1)! > 7.5, `${id}: the last keyframe is at ${timestamps.at(-1)}s of ten`)
+      assert(record.durationSeconds !== null && Math.abs(record.durationSeconds - 10) < 0.2, `${id}: ${record.durationSeconds}s`)
+      assert(Math.abs(record.coveredSeconds - record.durationSeconds) < 0.2, `${id}: covered ${record.coveredSeconds}s`)
+      assertEquals([record.truncated, record.coveredSeconds], [false, summary.coveredSeconds], id)
+      assert(stderr.includes('so the whole clip is covered'), stderr)
+    }
+  } finally {
+    await fs.rm(work, { recursive: true })
+  }
+})
+
+test('a clip whose length cannot be read is cut at the budget and says so', { skip: !ffmpegReady }, async () => {
+  const work = await makeTempDir({ prefix: 'wp-a-ingest-' })
+  try {
+    // A raw H.264 stream: no duration, and no times on its packets.
+    const clip = await makeLongClip(work, 'stream.h264', ['-pix_fmt', 'yuv420p', '-f', 'h264'])
+    const cut = await ingestCapped(work, clip, 5, 'sess-video-test-cut')
+    assertEquals([cut.summary.frameCount, cut.summary.truncated, cut.record.durationSeconds], [5, true, null])
+    assertEquals(cut.record.coveredSeconds, 2.5)
+    assert(cut.stderr.includes('were sampled'), cut.stderr)
+
+    const whole = await ingestCapped(work, clip, 300, 'sess-video-test-whole')
+    assertEquals([whole.summary.truncated, whole.record.truncated], [false, false])
+  } finally {
+    await fs.rm(work, { recursive: true })
+  }
+})

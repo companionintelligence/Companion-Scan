@@ -197,12 +197,18 @@ an ordinary phone video into scaled JPEG keyframes and lays them down as a
 capture session the rest of the pipeline understands. The records carry **no
 pose** — poses come later from `lingbot-map-reconstruct`.
 
-Two quality gates run automatically:
+What runs automatically:
 
 - **Adaptive fps** — with no explicit `--fps`, the sample rate adapts to the
   clip length (`ffprobe` duration): `max(2, ceil(40 / seconds))`, capped at 10.
   Short clips still yield ≥40 frames of parallax; long walkthroughs keep the
-  economical 2fps. An explicit `--fps` (or the route's `fps` field) always wins.
+  economical 2fps. An explicit `--fps` (or the route's `fps` field) wins over that.
+- **The whole clip** — the frames are capped at `--max-frames` (300). A clip with
+  more than that at the rate above is sampled more slowly, so the frames span all
+  of it: a ten-minute walkthrough at 0.5 fps. `session.json` and the route's reply
+  say how long the clip is (`durationSeconds`), how much of it was sampled
+  (`coveredSeconds`) and whether any was left out (`truncated`: a clip that holds
+  less than it declares, or one of unknown length that runs past the cap).
 - **Blur gate** — each extracted frame's sharpness (variance of the 3x3
   Laplacian on downscaled grayscale, `scripts/ingest-quality.mjs`) is measured
   and frames under `--min-sharpness` (default 60, env `INGEST_MIN_SHARPNESS`,
@@ -221,12 +227,12 @@ non-interactive capture path.
   ```sh
   node scripts/ingest-video.mjs <video.mp4> --scans-dir <isolated-dir>
   ```
-  Last stdout line is JSON `{ sessionId, frameCount, sessionDir, droppedBlurry, fps }`.
+  Last stdout line is JSON `{ sessionId, frameCount, sessionDir, droppedBlurry, fps, durationSeconds, coveredSeconds, truncated }`.
 - **curl:**
   ```sh
   curl -X POST $BASE/ingest-video \
     -F video=@floor1.mp4 -F name='Downstairs'
-  # → 202 { sessionId, scanId, jobId, frameCount }
+  # → 202 { sessionId, scanId, jobId, frameCount, durationSeconds, coveredSeconds, truncated }
   ```
   The route registers a `scan-<sessionId>` in the `default` world and
   auto-enqueues a `lingbot-map-reconstruct` job. Uploads over

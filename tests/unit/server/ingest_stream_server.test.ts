@@ -13,6 +13,7 @@
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 import { defaultWorldTokens, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
+import { runCommand } from '../../../server/subprocess.ts'
 import * as fs from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { type ClientRequest, createServer, request } from 'node:http'
@@ -207,6 +208,29 @@ test('an upload past INGEST_MAX_CONCURRENT is answered 503 with Retry-After, and
     }
     assertEquals(next.status, 400, 'the next upload is let in')
     assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+const ffmpegReady = await runCommand('ffmpeg', { args: ['-version'], stdout: 'null', stderr: 'null' }).then((out) => out.success, () => false)
+
+test('a walkthrough upload is answered with how long the clip is and how much of it was sampled', { skip: !ffmpegReady }, async () => {
+  const server = await startServer()
+  try {
+    const path = `${server.scansDir}/../walk.mp4`
+    const made = await runCommand('ffmpeg', {
+      args: ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=10', '-pix_fmt', 'yuv420p', path],
+      stdout: 'null',
+      stderr: 'piped',
+    })
+    assert(made.success, new TextDecoder().decode(made.stderr))
+    const form = new FormData()
+    form.set('video', new Blob([await fs.readFile(path)], { type: 'video/mp4' }), 'walk.mp4')
+    const reply = await server.request('POST', '/ingest-video', { body: form })
+    assertEquals(reply.status, 202, reply.text)
+    const { durationSeconds, coveredSeconds, truncated } = reply.json<{ durationSeconds: number; coveredSeconds: number; truncated: boolean }>()
+    assertEquals([Math.round(durationSeconds), Math.round(coveredSeconds), truncated], [3, 3, false])
   } finally {
     await server.stop()
   }

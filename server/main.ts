@@ -2649,10 +2649,22 @@ app.post('/ingest-video', async (c) => {
     const stderr = new TextDecoder().decode(output.stderr).trim()
 
     const lastLine = stdout.split('\n').filter(Boolean).pop() ?? ''
-    let parsed: { sessionId?: string; frameCount?: number; sessionDir?: string } = {}
+    let parsed: {
+      sessionId?: string
+      frameCount?: number
+      sessionDir?: string
+      durationSeconds?: number | null
+      coveredSeconds?: number
+      truncated?: boolean
+    } = {}
     try {
       parsed = JSON.parse(lastLine)
     } catch { /* handled per-mode below */ }
+    // How much of the clip the keyframes were sampled from, for the reply. Nothing when the script did not get that far.
+    const coverage = typeof parsed.truncated === 'boolean'
+      ? { durationSeconds: parsed.durationSeconds ?? null, coveredSeconds: parsed.coveredSeconds, truncated: parsed.truncated }
+      : {}
+    if (parsed.truncated === true) console.warn(`[ingest-video] only the first ${parsed.coveredSeconds}s of this clip were sampled`)
 
     // The two modes disagree about how bad a failed extraction is, and the
     // difference is exactly which artifact is durable.
@@ -2743,6 +2755,7 @@ app.post('/ingest-video', async (c) => {
         frameCount,
         takeId,
         clipUrl: `/sessions/${sessionId}/clip/${clipName}`,
+        ...coverage,
       }, 202)
     }
 
@@ -2758,7 +2771,7 @@ app.post('/ingest-video', async (c) => {
     await completeJobSoon(world.shareSlug, job.jobId)
 
     broadcast({ type: EVENT.VIDEO_INGESTED, sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, scopeOfWorld(world))
-    return c.json({ sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, 202)
+    return c.json({ sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount, ...coverage }, 202)
   } finally {
     // Always drop the TEMP files. In person mode the clip and its pose track
     // have already been copied into the session directory above — that copy is
