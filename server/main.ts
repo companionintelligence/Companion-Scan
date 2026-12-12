@@ -7430,8 +7430,9 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
   }
 }
 
-async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promise<FrameObservation[]> {
-  if (!scan.sessionId) return []
+/** A scan's keyframes, up to `limit` of them, and how many its session's log holds. */
+async function frameObservationsForScan(scan: ScanManifest, limit: number): Promise<{ frames: FrameObservation[]; total: number }> {
+  if (!scan.sessionId) return { frames: [], total: 0 }
 
   // "No such session" and "a session that streamed nothing" both used to
   // return [] silently, which is how four scans pointing at a directory that
@@ -7443,7 +7444,7 @@ async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promis
       `[frames] scan ${scan.scanId} names session '${scan.sessionId}', which has no directory under ` +
       `${SESSIONS_DIR}. Its keyframes are unreachable — the id is stale or was never a server session.`,
     )
-    return []
+    return { frames: [], total: 0 }
   }
 
   let raw = ''
@@ -7451,7 +7452,7 @@ async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promis
     raw = await fs.readFile(`${dir}/keyframes.jsonl`, 'utf8')
   } catch {
     // The session exists and simply streamed nothing. Not an error.
-    return []
+    return { frames: [], total: 0 }
   }
 
   const records: Array<{ meta: Record<string, unknown>; file: string }> = []
@@ -7498,7 +7499,7 @@ async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promis
       },
     })
   }
-  return frames
+  return { frames, total: records.length }
 }
 
 /** Whether a keyframe record's pose has every number, so that what normalisePose gives is not a default. */
@@ -7917,12 +7918,17 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   }
   // A limit that is not a number is no limit at all, not every keyframe line: it gets the default (FN-123).
   const askedLimit = Number(c.req.query('limit')?.trim() || NaN)
-  const limit = Number.isFinite(askedLimit) ? Math.min(2000, Math.max(1, Math.floor(askedLimit))) : 500
-  const frames = await frameObservationsForScan(scan, limit)
+  // With none asked, every frame a session can hold.
+  const limit = Number.isFinite(askedLimit)
+    ? Math.min(MAX_KEYFRAMES_PER_SESSION, Math.max(1, Math.floor(askedLimit)))
+    : MAX_KEYFRAMES_PER_SESSION
+  const { frames, total } = await frameObservationsForScan(scan, limit)
   return c.json({
     scanId: scan.scanId,
     sessionId: scan.sessionId,
     count: frames.length,
+    total,
+    truncated: frames.length < total,
     frames,
   })
 })
@@ -7940,7 +7946,7 @@ app.get('/worlds/:slug/inventory', async (c) => {
   const scans = await Promise.all(world.scans.map(async (scan) => ({
     scan,
     detections: readSidecarDetections((await readScanSidecar(scan.filename))?.['detections']),
-    frames: await frameObservationsForScan(scan, 2000),
+    frames: (await frameObservationsForScan(scan, MAX_KEYFRAMES_PER_SESSION)).frames,
   })))
   const rows = buildInventory(world, scans)
   const headers = { 'Cache-Control': 'private, no-store' }
