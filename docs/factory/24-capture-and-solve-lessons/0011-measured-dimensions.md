@@ -102,7 +102,7 @@ This ticket covers three things:
   - `patchFieldsProblem` and `patchTransformProblem` in `server/world/patch_validate.ts`;
   - the `/worlds/:slug/patches` route, and `applyPatchToWorld` (`server/main.ts`). Confirm a scan patch without a
     transform leaves the scan's placement alone, and add a guard and a test if it does not;
-  - `resolveThingEditsForWorld` (`src/shared/thing_tags.ts`), for how "latest wins" is done for other patches.
+  - `resolveEdits` (`src/shared/thing_tags.ts`), for how "latest wins" is done for other patches.
 - Read `FloorPlanFile`, `FloorPlanWall`, `FloorPlanRoom` and `FloorPlanUnits` in `src/world/manifests.ts`.
 - Check `docs/testing/` for an existing accuracy or measurement checklist to extend, before writing a new file.
 

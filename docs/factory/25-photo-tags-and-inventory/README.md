@@ -23,7 +23,7 @@ Most of the pieces were there. The wave connects them; it adds one shared module
 |---|---|---|
 | Each photo's pose and pinhole | `keyframes.jsonl` per session (`server/wp-a-keyframes.ts`), served as `FrameObservation[]` by `GET /worlds/:slug/frames/:scanId` (`server/main.ts`, `frameObservationsForScan`); JPEGs at `GET /sessions/:id/keyframes/kf-NNNNN.jpg` | None in the data. |
 | Frustum + RGB in the editor | `addFrameObservationLayers` (`src/viewer/viewer.ts`): a camera path, a fixed 0.18 × 0.32 m square pyramid every ~n/48 frames, a separate photo plane every ~n/12 frames | The pyramid ignored the pinhole; the photo sat 0.18 m out while the pyramid ended at 0.32 m; nothing could be clicked. |
-| Tags and their edits | `EditPatch` (`label`, `category`, `notes`, `description`, `facts`) in the world file, replayed by `resolveThingTagsForScan` (`src/shared/thing_tags.ts`); the editor writes through `saveObjectFields` → `POST /worlds/:slug/patches`, which redraws the chip, Items, Things and the Room map | No way to reach a tag from a photo. |
+| Tags and their edits | `EditPatch` (`label`, `category`, `notes`, `description`, `facts`) in the world file, read by `resolveEdits` (`src/shared/thing_tags.ts`); the editor writes through `saveObjectFields` → `POST /worlds/:slug/patches`, which redraws the chip, Items, Things and the Room map | No way to reach a tag from a photo. |
 | Tag ↔ photo link | None recorded. Detections carry `captureIndex`, the phone's IndexedDB counter, not a keyframe index | Solved geometrically (0002): a tag's scan-frame position projected through each keyframe's pose and pinhole lands on the object. Checked on `sess-0dd09841…` (`kf-00000.jpg`): monitor, keyboard, mouse, phone, lamp and sticker all land on the object. |
 | Companion Memory "things" categories | `enum ThingType` in CI-Server `backend/apps/api/src/common/constants.ts:55-86` (30 values, unused by Memory's own code; `ci.inventory.category` is free text). In this repo: seven different vocabularies (`SEMANTIC_TAGS`, `LABEL_CHOICES`, `TAG_CHOICES`, `CORE_LABELS`, `SCENE_TAGS`, `CATEGORY_SUGGESTIONS`, `defaultCategoryForTag`) | No shared list, nothing tied to Memory's. |
 | Unity scan UI quick-tag menu | **Not found.** `unity/aura-scanner/` is a scaffold with no tag UI; no Unity project with a quick-tag menu is on this machine, in any sibling repo under `~/devel/`, or in this repo's history. | Open question 1. |
@@ -106,7 +106,7 @@ Each test is placed in the ticket that owns it.
 
 A tag is an `EditPatch` in the world file, and only there. The photo viewer, the 3D chip, the Items and Things lists,
 the Room map, the inventory route (0005), the Agent MCP (0010) and, in wave 26, the Memory push all read it through
-`resolveThingTagsForScan`. The route and the MCP share one row builder, `buildInventory` (`server/inventory.ts`).
+`resolveEdits`. The route and the MCP share one row builder, `buildInventory` (`server/inventory.ts`).
 Nothing writes a tag back into a GLB, a sidecar or a `Thing` record: those stay the capture's record (the `server/
 pipeline.ts` header keeps detection provenance on glTF nodes, and wave 08 ticket 0009 rejected copying tags into
 Things). So "every related asset updates" means every reader re-reads the log, which the editor already does on each

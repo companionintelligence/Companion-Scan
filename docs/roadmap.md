@@ -94,7 +94,8 @@ known-failures baseline" for what that file is and how the gate uses it.
   than picked from the dropdown.
 - **Whole-Place export** — `export-world` writes one GLB for a Place,
   `<slug>.world.glb`: each scan's GLB under its `localToWorld`, and one node per Thing
-  with its tag in `extras` (`server/world_export.ts`). The editor's Publish step queues it,
+  with its tag in `extras`, people's names, moves and deletions applied
+  (`server/world_export.ts`). The editor's Publish step queues it,
   and `GET /worlds/<slug>/export.glb` serves it, with a viewer's world token wherever strict
   world auth is on. The editor shows no link to the file yet.
 - **Splat toolbox** — train (Brush, GPU-pinned), detect (3D interaction boxes),

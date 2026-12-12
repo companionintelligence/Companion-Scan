@@ -45,9 +45,11 @@ the Agent MCP, CSV for a person.
 - **Photos:** `framesSeeing` per scan that saw the thing, merged best view first by its `score` (now on `FrameSighting`),
   three per row.
 - **Position:** Place frame (`localToWorld`), as the scan recorded it, to the millimetre, with the scan's
-  `placementSource`. A move made in the editor is a node matrix the server does not replay: the row says `moved`.
-  An object whose position the capture only guessed (placement `fallback`: it hit nothing, so it put the object a set
-  distance along its camera's ray) has no position: `null`, and blank x, y and z in the CSV (2026-12-11).
+  `placementSource`. Where a person moved the object, in either editor and on any walk that saw it, the row gives where
+  they put it and says `moved` (2026-12-12: the desktop editor saves that place as `transform.scanPosition` beside the
+  node matrix). A move saved without it gives the recorded position and `moved`. An object whose position the capture
+  only guessed (placement `fallback`: it hit nothing, so it put the object a set distance along its camera's ray) has no
+  position until a person moves it: `null`, and blank x, y and z in the CSV (2026-12-11).
 - **CSV:** `label,category,category_source,tag,notes,description,scan_id,x,y,z,placement,photo_url,photo_u,photo_v,
   confidence,id`, the best photo only, its URL made whole with `clientBaseUrl()`. RFC 4180 quoting, CRLF, UTF-8 with a
   byte-order mark; text starting `=`, `+`, `-`, `@`, tab or return is opened with `'` so a spreadsheet does not run it.
