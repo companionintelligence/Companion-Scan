@@ -317,7 +317,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('estimate_seating', {
     title: 'Estimate seating',
-    description: 'How many people the chairs, sofas, benches and ottomans in a Place seat, by type, with the assumptions used. Pass `guests` to ask whether there is enough.',
+    description: 'How many people the chairs, sofas, benches and ottomans in a Place seat, by type, with the assumptions used. Pass `guests` to ask whether there is enough: `enough` is yes, no, or unsure when it rests on seats that scans outside the Place frame may have counted twice.',
     inputSchema: {
       place: placeArg,
       guests: z.number().int().min(1).max(10000).optional().describe('How many guests to seat.'),

@@ -96,7 +96,7 @@ allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
 | `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label, category, material and colour. |
 | `estimate_floor_area` | m² and ft², with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
-| `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit. |
+| `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure` ([how](#seats-and-repeat-scans)). |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
 | `find_object` | "Where is my drill?" The objects whose label, name, category, brand, model, colour or material match the query (a couch is found as a sofa), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
@@ -137,7 +137,7 @@ file sizes are plain numbers, not figures.
 | `room-planes` | The runtime's floor planes, summed | `measured`, high |
 | `scan-footprint` | The floor the walk saw around its path and the objects it placed | `estimated`, low |
 | `sum-of-scans` | Several placed scans' areas added up, floor that two of them cover counted once | The weakest of the parts; `estimated`, low confidence, when they share floor |
-| `thing-count` | Objects after repeat sightings merged | `estimated`; low confidence when the objects come from more than one frame, since one object may then be counted twice |
+| `thing-count` | Objects after repeat sightings merged | `estimated`; low confidence when the objects come from more than one frame (the Place's, or a walk outside it), since one object may then be counted twice |
 | `seat-rule` | Seats per object by type | `estimated` |
 | `vision-model`, `scene-box`, `measured-fact`, `entered` | A size, weight, capacity or value from the vision model, a box the runtime measured, another recorded measurement, or a person | From the facts' sources; for a size, the weakest side decides |
 | `between-sightings` | How far an object moved: the distance between its last sighting before a date and its last one after | The weaker of the two sightings' |
@@ -152,7 +152,8 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
 
 - **Objects** are Things: the world's stored Things for scans placed in the Place, else `runThingCorrespondence` run in
   memory and never written. A scan not placed in the Place is matched on its own, so two such scans of one room count its
-  objects twice, and the answer says so. A sighting placed by guess (`placement: 'fallback'`) is counted apart unless a
+  objects twice, and the answer says so. The saves of one walk are the exception ([Seats and repeat
+  scans](#seats-and-repeat-scans)). A sighting placed by guess (`placement: 'fallback'`) is counted apart unless a
   person has moved it, and people and hands are left out, after the Understand step too, though its stored Things keep
   them: a stored Thing seen only by guess is no object, and one also seen measured is where it was measured. A placed scan added since the stored
   Things were last matched is named in the notes, since its objects are not counted until they are. The rows are the
@@ -178,6 +179,13 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   Floor that two outlines both cover, on a 10 cm grid in the Place frame, is counted once, and such a sum is `estimated`
   with low confidence. Otherwise, or when the others add less than 1 m² to it, the largest single scan is given, and the
   notes say why. A scan that stands in the wrong place cannot be told from one of another room.
+- <a id="seats-and-repeat-scans"></a>**Seats and repeat scans.** Each save of a walk holds everything the walk has
+  seen so far, under a new camera-frame session. An autosave is taken to be an earlier save of a later one when the two
+  share a session, or more than half of its sightings stand at the very same measured spot in the later one. Saves of one
+  walk are matched together, so what they saw is counted once; an autosave that is not placed, of a walk whose later save
+  is placed, adds nothing to it. Two separate walks that are not placed are still counted apart. `estimate_seating` then
+  also gives `seatsAtLeast`, the seats of the one walk (or the Place frame) that has the most, and `enough` is `yes` only
+  when that alone seats the guests, `no` when all the seats counted do not, and `unsure` in between.
 - **Colours** of objects are the vision model's; the frame palette is k-means over 16 sampled frames, each brightened
   first so a dim room does not read as brown and black.
 - **Areas** are the Place's own hierarchy, as people set it up (`Project.areas`, or the floors and rooms of an older

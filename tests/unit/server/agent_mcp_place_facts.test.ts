@@ -22,6 +22,7 @@ import {
   scanFootprintM2,
   sizeFigure,
   SQFT_PER_M2,
+  walkEnds,
 } from '../../../server/agent_mcp/place_facts.ts'
 import { EVIDENCE_MAX, figure, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
 import { changesSince, findObjects, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
@@ -274,8 +275,8 @@ test('seating: one per chair, a sofa by its length, else 3; beds are listed apar
   assertEquals(seating.seats.evidence.length, 5, 'the sightings of the five seating objects')
   assertEquals(seating.byType.map((l) => [l.label, l.objects.value, l.seats.value]), [['sofa', 2, 7], ['chair', 3, 3]])
   assertEquals(seating.beds.value, 1)
-  assertEquals([seating.guests, seating.enough, seating.shortBy?.value], [30, false, 20])
-  assertEquals(estimateSeating(objects, 8).enough, true)
+  assertEquals([seating.guests, seating.enough, seating.shortBy?.value], [30, 'no', 20])
+  assertEquals(estimateSeating(objects, 8).enough, 'yes')
   assertEquals(estimateSeating(objects).guests, undefined, 'no guest count, no verdict')
 })
 
@@ -557,4 +558,67 @@ test('an object the capture could only guess at counts once a person has moved i
   const headset = [edit('p2', 'thing-chair', { scope: 'thing', scanId: 'walk-a', originTargetId: 'walk-a:chair_001:lod', transform: { position: { x: 4, y: 0.4, z: 1 } } })]
   const [put] = placeObjects({ worldId: 'world-home', ...matched, editPatches: headset }, [walk]).objects
   assertEquals([put!.position.value, put!.position.basis], [{ x: 4, y: 0.4, z: 1 }, 'user'])
+})
+
+/** One save of a walk, as the scanner writes it: all it has seen so far, under the camera-frame session of this save. */
+function save(scanId: string, minute: number, detections: unknown[], extra: { autoSaved?: boolean; placed?: boolean } = {}): ScanInput {
+  const scan = extra.placed ? placed(scanId) : scanManifest({ scanId })
+  return { scan: { ...scan, capturedAt: `2026-11-29T21:${String(minute).padStart(2, '0')}:00.000Z` }, meta: { detections, autoSaved: extra.autoSaved ?? true } }
+}
+
+const chairs = (count: number, z: number) => Array.from({ length: count }, (_, i) => detection('chair', i * 1.5, z))
+
+test('the autosaves of one walk are counted once, though each save has its own camera-frame session (MCP-04)', () => {
+  const first = [...chairs(8, 0), detection('mug', 0, 9, { placement: 'fallback' }), detection('person', 1, 9)]
+  const then = [...first, detection('sofa', 0, 4)]
+  const saves = [save('a', 0, first), save('b', 1, then), save('c', 2, [...then, detection('lamp', 4, 4)], { autoSaved: false })]
+  assertEquals([...walkEnds(saves)], [['b', 'c'], ['a', 'c']])
+  const { objects, unplacedSightings, notes } = placeObjects(world(), saves)
+  assertEquals(labelCounts(objects).map((l) => [l.label, l.count.value, l.count.confidence]), [['chair', 8, 'medium'], ['lamp', 1, 'medium'], ['sofa', 1, 'medium']])
+  assertEquals(unplacedSightings, { mug: 1 })
+  assert(notes.some((n) => n.startsWith('2 autosaves were saved again')), notes.join(' | '))
+  assert(notes.some((n) => n.startsWith('1 sighting of a person')), notes.join(' | '))
+  assert(!notes.some((n) => n.includes('counted twice')), notes.join(' | '))
+  const seating = estimateSeating(objects, 12)
+  assertEquals([seating.seats.value, seating.seatsAtLeast, seating.enough], [11, undefined, 'no'])
+  // The same files with no autosave among them are three walks, as before.
+  assertEquals(countFigure(placeObjects(world(), saves.map((s) => ({ ...s, meta: { ...s.meta, autoSaved: false } }))).objects).confidence, 'low')
+})
+
+test('an autosave no later save holds is counted on its own, and so is one of a save that is only placed where it is not', () => {
+  // Two walks of the same room measure the same chairs a little differently: neither holds the other.
+  const two = [save('a', 0, chairs(2, 0)), save('b', 1, chairs(2, 0.01))]
+  assertEquals([walkEnds(two).size, placeObjects(world(), two).objects.length], [0, 4])
+  // Half of a save's sightings are not most of them.
+  assertEquals(walkEnds([save('a', 0, chairs(4, 0)), save('b', 1, [...chairs(2, 0), ...chairs(2, 7)])]).size, 0)
+  // One camera-frame session is one walk, whatever moved in it.
+  const one = two.map((s) => ({ ...s, scan: { ...s.scan, sessionId: 'sess-walk' } }))
+  assertEquals([...walkEnds(one)], [['a', 'b']])
+  assertEquals(placeObjects(world(), one).objects.length, 2)
+})
+
+test('an autosave that is not placed adds nothing to the placed save that holds it (MCP-04)', () => {
+  const saves = [save('a', 0, chairs(2, 0)), save('b', 1, [...chairs(2, 0), detection('lamp', 4, 4)], { placed: true })]
+  const { objects, notes, scansOutsidePlaceFrame } = placeObjects(world(), saves)
+  assertEquals(objects.map((o) => [o.label, o.position.frame]), [['chair', 'place'], ['chair', 'place'], ['lamp', 'place']])
+  assertEquals(scansOutsidePlaceFrame, ['a'])
+  assert(!notes.some((n) => n.includes('not placed in this Place')), notes.join(' | '))
+  // Until the Understand step has matched the save, its stored Things hold nothing it saw, so the autosave is all there is.
+  const other = save('z', 0, [detection('table', 9, 9)], { placed: true, autoSaved: false })
+  const stored = understand(other)
+  assertEquals(placeObjects(stored, [other, ...saves]).objects.map((o) => o.label), ['chair', 'chair', 'table'])
+})
+
+test('what a person did to an earlier autosave holds for the walk it belongs to', () => {
+  const found = [detection('chair', 1, 1, { objectId: 'chair_001' }), detection('lamp', 4, 4, { objectId: 'lamp_001' })]
+  const saves = [save('a', 0, found), save('b', 1, found)]
+  const editPatches = [edit('p1', 'a:chair_001:lod', { label: 'Reading chair' })]
+  assertEquals(placeObjects({ ...world(), editPatches }, saves).objects.map((o) => [o.label, o.sightings]), [['lamp', 2], ['Reading chair', 2]])
+})
+
+test('seating: seats that walks outside the Place frame may have counted twice make the verdict unsure (MCP-04)', () => {
+  const { objects } = placeObjects(world(), [save('a', 0, chairs(8, 0)), save('b', 1, chairs(8, 0.02))])
+  const seating = estimateSeating(objects, 12)
+  assertEquals([seating.seats.value, seating.seatsAtLeast?.value, seating.enough, seating.shortBy], [16, 8, 'unsure', undefined])
+  assertEquals([estimateSeating(objects, 8).enough, estimateSeating(objects, 20).enough, estimateSeating(objects, 20).shortBy?.value], ['yes', 'no', 4])
 })

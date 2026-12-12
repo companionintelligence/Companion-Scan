@@ -112,7 +112,7 @@ export interface PlaceObjects {
   placementOf(sighting: ThingObservation): ReturnType<typeof placementBasis>
   /** Sightings left out because their scan had no measured position for them (placement 'fallback'), by label. */
   unplacedSightings: Record<string, number>
-  /** Scans that are not in the Place frame: their objects are counted per scan, so one object seen by two of them counts twice. */
+  /** Scans that are not in the Place frame: their objects are counted per walk, so one object seen by two walks counts twice. */
   scansOutsidePlaceFrame: string[]
   /**
    * Placed scans with sightings that the world's stored Things do not hold yet: placed after the Understand step last
@@ -175,17 +175,18 @@ function measuredOnly(
   edited: ReadonlyMap<string, ResolvedObject>,
   unplaced: Record<string, number>,
   people: { count: number },
+  seenBefore: (like: DetectionLike) => boolean,
 ): DetectionLike[] {
   const out: DetectionLike[] = []
   for (const sighting of sightings) {
     if (sighting.person) {
-      people.count += 1
+      if (!seenBefore(sighting.like)) people.count += 1
       continue
     }
     if (sighting.placement === 'fallback') {
       const put = edited.get(objectKey(sighting.like.scanId, sighting.like.targetId))?.position
       if (put) out.push({ ...sighting.like, worldPos: put })
-      else {
+      else if (!seenBefore(sighting.like)) {
         const label = normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label
         unplaced[label] = (unplaced[label] ?? 0) + 1
       }
@@ -342,10 +343,46 @@ function addedThing(row: InventoryRow, frame: PositionFrame): PlaceThing | null 
   return { object, sightings: [], ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
 }
 
+/** The walk whose frame an object that is not in the Place frame stands in (`placeObjects`). */
+const walkFrames = new WeakMap<PlaceObject, string>()
+
+/** Where a sighting stands, exactly as the capture measured it. */
+const spotOf = (at: { x: number; y: number; z: number }) => `${at.x} ${at.y} ${at.z}`
+
+/**
+ * The autosaves a later save of the same walk holds: each one's scan id, with the id of the last save that holds it.
+ *
+ * A later save holds an autosave when the two are of one camera-frame session, or when more than half of the autosave's
+ * sightings stand at the very same measured spot in it, which only the same records saved again do. The second is the
+ * usual case: each save of a streamed walk closes its camera-frame session and opens another. The saves of one walk
+ * share one frame, that of its AR run.
+ */
+export function walkEnds(scans: readonly ScanInput[]): Map<string, string> {
+  const inOrder = scans.filter((input) => Number.isFinite(Date.parse(input.scan.capturedAt ?? ''))).sort(byCapturedAt)
+  const spots = inOrder.map((input) => readSidecarDetections(input.meta['detections']).map((d) => spotOf(d.worldPos)))
+  const held = spots.map((list) => new Set(list))
+  const ends = new Map<string, string>()
+  // Newest first, so a save that is itself held by a later one is resolved before an earlier one asks.
+  for (let i = inOrder.length - 2; i >= 0; i--) {
+    const { scan, meta } = inOrder[i]!
+    if (meta['autoSaved'] !== true) continue
+    for (let j = inOrder.length - 1; j > i; j--) {
+      const later = inOrder[j]!.scan
+      if ((later.capturedAt ?? '') <= (scan.capturedAt ?? '')) break
+      const sameSession = !!scan.sessionId && later.sessionId === scan.sessionId
+      if (!sameSession && spots[i]!.filter((spot) => held[j]!.has(spot)).length * 2 <= spots[i]!.length) continue
+      ends.set(scan.scanId, ends.get(later.scanId) ?? later.scanId)
+      break
+    }
+  }
+  return ends
+}
+
 /**
  * The Place's objects, one per Thing. Scans placed in the Place are matched together (the world's stored Things when it
- * has any, else the matcher in memory); each scan that is not placed is matched on its own, in its own frame. Either way
- * the rows are the inventory's, so a person's names, categories and deletions in the editor hold.
+ * has any, else the matcher in memory). Scans that are not placed are matched a walk at a time (`walkEnds`), in the
+ * walk's own frame. Either way the rows are the inventory's, so a person's names, categories and deletions in the editor
+ * hold.
  */
 export function placeObjects(
   world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> & Partial<Pick<WorldProject, 'editPatches' | 'projectId'>>,
@@ -364,6 +401,19 @@ export function placeObjects(
   }
   const scansNotMatched: string[] = []
   const editPatches = world.editPatches ?? []
+  const ends = walkEnds(scans)
+  const walkOf = (scanId: string) => ends.get(scanId) ?? scanId
+  // The saves of one walk hold the same sightings: one that is left out is counted for the first of them only.
+  const inScan = new Map<string, number>()
+  const inWalk = new Map<string, number>()
+  const seenBefore = (like: DetectionLike) => {
+    const sighting = `${walkOf(like.scanId)} ${like.aiLabel || like.label} ${spotOf(like.worldPos)}`
+    const nth = (inScan.get(`${like.scanId} ${sighting}`) ?? 0) + 1
+    inScan.set(`${like.scanId} ${sighting}`, nth)
+    if (nth <= (inWalk.get(sighting) ?? 0)) return true
+    inWalk.set(sighting, nth)
+    return false
+  }
   /**
    * The objects of these Things and scans as the Place's inventory has them (server/inventory.ts): with what a person set
    * in the editor, and without what they deleted, whose Thing has no row. An object a person placed by hand that no
@@ -394,7 +444,7 @@ export function placeObjects(
 
   if (placed.length > 0) {
     const put = editedObjects(placed, 'place', world.things.length > 0 ? world : undefined)
-    const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), put, unplacedSightings, people) }))
+    const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), put, unplacedSightings, people, seenBefore) }))
     if (world.things.length > 0) {
       // The stored job files every sighting that has a position, those the capture placed by guess too (main.ts
       // `detectionLikesForWorld`). Here a guess is counted apart, as in the run in memory below, which never sees one: its
@@ -417,16 +467,38 @@ export function placeObjects(
       add(result, placed, 'place')
     }
   }
-  for (const input of outside) {
-    // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
-    const likes = measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), editedObjects([input], 'scan'), unplacedSightings, people)
-    const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
-    add(result, [input], 'scan')
+  // An autosave that is not placed, of a walk whose later save is placed, adds nothing to that save, once the save's
+  // sightings are what the Place's objects are made of: in the stored Things when there are any, else in its sidecar.
+  const filed = world.things.length > 0
+    ? new Set(world.thingObservations.map((o) => o.scanId))
+    : new Set(placed.filter((input) => readSidecarDetections(input.meta['detections']).length > 0).map((input) => input.scan.scanId))
+  const placedIds = new Set(placed.map((input) => input.scan.scanId))
+  const inPlacedSave = (scanId: string) => {
+    const end = ends.get(scanId)
+    return end !== undefined && placedIds.has(end) && filed.has(end)
   }
-  if (outside.length > 1 || (outside.length > 0 && placed.length > 0)) {
+  const walks = new Map<string, ScanInput[]>()
+  for (const input of outside) {
+    const walk = walkOf(input.scan.scanId)
+    if (!inPlacedSave(input.scan.scanId)) walks.set(walk, [...(walks.get(walk) ?? []), input])
+  }
+  for (const [walk, saves] of walks) {
+    // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
+    const put = editedObjects(saves, 'scan')
+    const likes = saves.flatMap((input) => measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), put, unplacedSightings, people, seenBefore))
+    const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
+    const from = things.length
+    add(result, saves, 'scan')
+    for (const { object } of things.slice(from)) walkFrames.set(object, walk)
+  }
+  if (ends.size > 0) {
+    notes.push(`${ends.size} autosave${ends.size === 1 ? ' was' : 's were'} saved again by a later save of the same walk, so what ${ends.size === 1 ? 'it' : 'they'} saw is counted once.`)
+  }
+  if (walks.size > 1 || (walks.size > 0 && placed.length > 0)) {
+    const unit = [...walks.values()].every((saves) => saves.length === 1) ? 'scan' : 'walk'
     notes.push(placed.length > 0
-      ? `${outside.length} scan${outside.length === 1 ? ' is' : 's are'} not placed in this Place, so ${outside.length === 1 ? 'it is' : 'each is'} counted on its own, apart from the placed ones: an object seen by two of them is counted twice.`
-      : `${outside.length} scans are not placed in this Place, so each is counted on its own: an object two of them saw is counted twice.`)
+      ? `${walks.size} ${unit}${walks.size === 1 ? ' is' : 's are'} not placed in this Place, so ${walks.size === 1 ? 'it is' : 'each is'} counted on its own, apart from the placed ones: an object seen by two of them is counted twice.`
+      : `${walks.size} ${unit}s are not placed in this Place, so each is counted on its own: an object two of them saw is counted twice.`)
   }
   const leftOut = Object.values(unplacedSightings).reduce((sum, n) => sum + n, 0)
   if (leftOut > 0) {
@@ -451,13 +523,17 @@ export function placeObjects(
   }
 }
 
+/** The frame an object was found in: the Place's, or one walk's own. */
+const frameOf = (object: PlaceObject) =>
+  object.position.frame === 'place' ? 'place' : `walk:${walkFrames.get(object) ?? object.scanIds[0] ?? object.id}`
+
 /**
  * How many objects, as a figure. Its evidence is the objects' sightings. Objects from more than one frame (the Place
- * frame and a scan not placed in it, or two such scans) may be one object counted twice, so such a count is low
+ * frame and a walk not placed in it, or two such walks) may be one object counted twice, so such a count is low
  * confidence.
  */
 export function countFigure(objects: readonly PlaceObject[]): Figure {
-  const frames = new Set(objects.map((o) => (o.position.frame === 'place' ? 'place' : `scan:${o.scanIds[0] ?? o.id}`)))
+  const frames = new Set(objects.map(frameOf))
   return figure(objects.length, 'objects', 'estimated', 'thing-count', frames.size > 1 ? 'low' : 'medium', objects.flatMap((o) => o.observations))
 }
 
@@ -738,8 +814,14 @@ export interface SeatingEstimate {
   byType: SeatingLine[]
   /** Beds are not counted, but they can seat people in a pinch. */
   beds: Figure
+  /**
+   * The seats of the one frame that has the most: the Place frame, or one walk not placed in it. Given when the total
+   * adds up more than one frame, since a seat two of them saw is then in `seats` twice.
+   */
+  seatsAtLeast?: Figure
   guests?: number
-  enough?: boolean
+  /** `yes` when one frame seats them all, `no` when every seat counted still does not, else `unsure`. */
+  enough?: 'yes' | 'no' | 'unsure'
   shortBy?: Figure
   assumptions: string[]
 }
@@ -781,16 +863,22 @@ export function estimateSeating(objects: readonly PlaceObject[], guests?: number
     .sort((a, b) => b.seats.value - a.seats.value || a.label.localeCompare(b.label))
   const seating = [...lines.values()].flatMap((line) => line.objects)
   const seats = byType.reduce((sum, line) => sum + line.seats.value, 0)
+  const byFrame = new Map<string, PlaceObject[]>()
+  for (const object of seating) byFrame.set(frameOf(object), [...(byFrame.get(frameOf(object)) ?? []), object])
+  const mostInOneFrame = [...byFrame.values()]
+    .map((list) => ({ list, seats: list.reduce((sum, object) => sum + seatsFor(SEAT_RULES[kindOf(object)]!, object), 0) }))
+    .reduce((best, frame) => (frame.seats > best.seats ? frame : best), { list: [] as PlaceObject[], seats: 0 })
   const assumptions = [
-    'Counts seating objects the scans found after merging repeat sightings; furniture the scan never saw is missing, and one object seen by two unplaced scans counts twice.',
+    'Counts seating objects the scans found after merging repeat sightings; furniture the scan never saw is missing, and one object seen by two walks that are not placed counts twice.',
     `A sofa seats one adult per ${SEAT_WIDTH_M} m of its length when the vision model estimated its size, else 3; a bench likewise, else 2.`,
     'Beds, the floor and standing room are not counted.',
   ]
   const result: SeatingEstimate = { seats: seatFigure(seats, seating), byType, beds: countFigure(beds), assumptions }
+  if (byFrame.size > 1) result.seatsAtLeast = seatFigure(mostInOneFrame.seats, mostInOneFrame.list)
   if (guests !== undefined && Number.isFinite(guests) && guests > 0) {
     result.guests = Math.round(guests)
-    result.enough = seats >= result.guests
-    if (!result.enough) result.shortBy = seatFigure(result.guests - seats, seating)
+    result.enough = mostInOneFrame.seats >= result.guests ? 'yes' : seats < result.guests ? 'no' : 'unsure'
+    if (result.enough === 'no') result.shortBy = seatFigure(result.guests - seats, seating)
   }
   return result
 }

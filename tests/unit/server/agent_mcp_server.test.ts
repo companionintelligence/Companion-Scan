@@ -239,7 +239,7 @@ test('describe_place answers the square-footage, seating, colour and material qu
 test('estimate_seating says whether 30 guests fit', async () => {
   const client = await connect({ worlds: [HOME] })
   const seating = structured(await client.callTool({ name: 'estimate_seating', arguments: { guests: 30 } }))
-  assertEquals([(seating['seats'] as Structured)['value'], seating['guests'], seating['enough'], (seating['shortBy'] as Structured)['value']], [7, 30, false, 23])
+  assertEquals([(seating['seats'] as Structured)['value'], seating['guests'], seating['enough'], (seating['shortBy'] as Structured)['value']], [7, 30, 'no', 23])
   await client.close()
 })
 

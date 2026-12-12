@@ -46,6 +46,12 @@ Tell the owner, through their agent, why a Place's counts are high and what to d
 
   A superseded scan is listed in `readiness.superseded`, and `placeObjects`, `estimateFloorArea` and
   `estimateSeating` skip it. Its scan entry in `describe_place` stays, with `superseded: true`.
+- **Already in the code (2026-12-12).** Counting no longer waits for this ticket: `walkEnds`
+  (`server/agent_mcp/place_facts.ts`) pairs an autosave with the later save that holds it, and use it for
+  `readiness.superseded` too. A shared `sessionId` alone misses most autosaves, since each save of a streamed walk opens
+  a new camera-frame session, so it also matches the saves' identical sighting positions. For the same reason a later
+  save's floor plan covers only the walk since the one before, so the floor area skips no scan: it counts shared floor
+  once.
 - **No geometry.** A scan with no floor plan, no floor plane and no camera path. Its floor area cannot be measured.
 - **Steps.** `readiness.steps` holds only the steps that apply, in this order. Each is one sentence that names the
   control as `docs/product/UI_MANUAL.md` names it:
