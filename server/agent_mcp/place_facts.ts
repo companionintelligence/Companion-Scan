@@ -92,7 +92,7 @@ function areaIn(units: FrameUnits, value: number, basis: Basis, method: Method, 
 export function sessionUnitNotes(inSession: readonly ScanInput[]): string[] {
   const note = (inputs: readonly ScanInput[], one: string, several: string) => {
     if (inputs.length === 0) return []
-    const names = inputs.slice(0, 5).map((input) => `"${scanLabel(input.scan)}"`).join(', ') + (inputs.length > 5 ? ` and ${inputs.length - 5} more` : '')
+    const names = someNames(inputs.map((input) => scanLabel(input.scan)))
     return [`${names} ${inputs.length === 1 ? one : several}, so lengths and areas from ${inputs.length === 1 ? 'it' : 'them'} are in session units: compare them within one frame, and do not call them metres.`]
   }
   const arbitrary = inSession.filter((input) => scaleKindOfInput(input) === 'arbitrary')
@@ -671,6 +671,11 @@ export function scanFootprintM2(path: ReadonlyArray<{ x: number; z: number }>, o
   return cells.size * FOOTPRINT_CELL_M * FOOTPRINT_CELL_M
 }
 
+/** Names quoted for a note: the first five, and how many more there are. */
+export function someNames(names: readonly string[]): string {
+  return names.slice(0, 5).map((name) => `"${name}"`).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '')
+}
+
 /** A scan's name as an answer carries it. */
 export function scanLabel(scan: ScanManifest): string {
   return labelText(scan.name || scan.filename)
@@ -786,30 +791,30 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
   // Areas in session units cannot be set against square metres, so the largest is taken among the metres when any are.
   const inMetres = perScan.filter((s) => s.area.unit === 'm2')
   const largest = (inMetres.length > 0 ? inMetres : perScan).reduce((a, b) => (b.area.value > a.area.value ? b : a))
-  const notMetres = perScan.filter((s) => s.area.unit !== 'm2').map((s) => `"${s.name}"`)
+  const notMetres = perScan.filter((s) => s.area.unit !== 'm2').map((s) => s.name)
   notes.push(...sessionUnitNotes(scans.filter((input) => scanUnits(input) === 'session' && perScan.some((s) => s.scan === input.scan.scanId && s.area.unit === 'session'))))
   let area: Figure = largest.area
   let combined: FloorAreaEstimate['combined'] = perScan.length > 1 ? 'largest' : 'one-scan'
   if (perScan.length > 1) {
     const allPlaced = scans.every((input) => scanTakesPartInThingMatching(input.scan))
-    const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => `"${s.name}"`)
+    const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => s.name)
     // The reasons not to add up, each only when it holds: one used to be given for the other.
     const reasons = [
       ...(allPlaced ? [] : ['they are not all placed in this Place, so they may cover the same rooms']),
       ...(footprints.length === 0 ? [] : [footprints.length === 1
-        ? `${footprints[0]} has only the rough footprint of its walk, which may take in rooms the others cover`
-        : `${footprints.join(', ')} have only the rough footprints of their walks, which may take in rooms the others cover`]),
-      ...(notMetres.length === 0 ? [] : [`the area of ${notMetres.join(', ')} is not known to be in square metres, so it cannot be added`]),
+        ? `${someNames(footprints)} has only the rough footprint of its walk, which may take in rooms the others cover`
+        : `${someNames(footprints)} have only the rough footprints of their walks, which may take in rooms the others cover`]),
+      ...(notMetres.length === 0 ? [] : [`the area of ${someNames(notMetres)} is not known to be in square metres, so it cannot be added`]),
     ]
     let twice: number | null = null
     if (reasons.length === 0) {
       const outlines = perScan.map((s) => outlinesInPlace(scans.find((input) => input.scan.scanId === s.scan)!, s.area.method))
-      const without = perScan.filter((_, i) => outlines[i] === null).map((s) => `"${s.name}"`)
+      const without = perScan.filter((_, i) => outlines[i] === null).map((s) => s.name)
       twice = without.length === 0 ? floorCountedTwice(outlines as FloorOutlines[]) : null
       if (twice === null) {
         reasons.push(without.length === 0
           ? 'their floor outlines are too large to compare'
-          : `${without.join(', ')} ${without.length === 1 ? 'records' : 'record'} no floor outline, so whether they cover the same floor cannot be told`)
+          : `${someNames(without)} ${without.length === 1 ? 'records' : 'record'} no floor outline, so whether they cover the same floor cannot be told`)
       }
     }
     const total = twice === null ? null : perScan.reduce((sum, s) => sum + s.area.value, 0) - twice

@@ -74,6 +74,30 @@ export type Method = keyof typeof METHODS
 /** Evidence ids listed on one figure at most. */
 export const EVIDENCE_MAX = 12
 
+/**
+ * The most a list in one answer runs to, in characters of its JSON, so an agent takes the answer whole: Claude Code keeps
+ * 25,000 tokens of one tool's output by default, and a longer answer is cut or set aside by the client, not by us.
+ */
+export const LIST_MAX_CHARS = 40_000
+
+/** The most of `items`, from `offset` on, that `limit` lets through and `budget` holds: one at least, so paging moves on. */
+export function pageOf<T>(items: readonly T[], offset = 0, limit = items.length, budget = LIST_MAX_CHARS): T[] {
+  const page: T[] = []
+  let size = 0
+  for (const item of items.slice(offset, offset + limit)) {
+    size += JSON.stringify(item).length
+    if (page.length > 0 && size > budget) break
+    page.push(item)
+  }
+  return page
+}
+
+/** The newest EVIDENCE_MAX of an object's ids, oldest first, as a list carries them, and how many came before. */
+export function newestIds(ids: readonly string[]): { ids: string[]; omitted: number } {
+  const omitted = Math.max(0, ids.length - EVIDENCE_MAX)
+  return { ids: ids.slice(omitted), omitted }
+}
+
 /** The longest label or name an answer carries. */
 export const LABEL_MAX = 120
 

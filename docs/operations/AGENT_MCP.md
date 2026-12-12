@@ -96,11 +96,19 @@ characters, with control and unseen characters removed (`labelText` in `server/a
 value's currency must be a three-letter code. That keeps a planted label short and visible; it does not make one safe to
 follow.
 
+<a id="bounds"></a>**Bounds.** An answer's lists run to about 40,000 characters of JSON, so a client with a limit on tool
+output takes it whole, and the text copy of an answer is the same JSON without indentation. `list_objects` and
+`inventory` list 50 objects unless `limit` says otherwise, fewer when they are long; they and `what_changed` say in
+`truncated` how many come after and take `offset` to go on. `find_object` says the same of its matches. An object lists
+its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitted` for the rest. `describe_place` and
+`count_objects` give the most numerous counts by label when not all fit. `describe_place`, `estimate_floor_area` and
+`what_changed` list the 40 newest scans, and every figure still counts them all.
+
 | Tool | Answers |
 | --- | --- |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
-| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label (see [matching a label](#matching-a-label)), category, material and colour. |
+| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
 | `estimate_floor_area` | m² and ft² (in [session units](#units) when no record says the capture's unit is a metre), with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
 | `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure` ([how](#seats-and-repeat-scans)). |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |

@@ -25,7 +25,7 @@ import {
   type Basis, basisOfFactSource, type Confidence, type Figure, figure, labelText, lowestConfidence, type Method, placementBasis,
   type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
-import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, scanLabel, type ScanInput } from './place_facts.ts'
+import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, scanLabel, type ScanInput, someNames } from './place_facts.ts'
 
 export interface AreaRef {
   area: string
@@ -280,7 +280,7 @@ export function changesSince(
   const matched = (input: ScanInput) => !waiting.has(input.scan.scanId)
   const leftOut = placed.filter((input) => !matched(input))
   if (leftOut.length > 0) {
-    const names = leftOut.map((input) => `"${scanLabel(input.scan)}"`).join(', ')
+    const names = someNames(leftOut.map((input) => scanLabel(input.scan)))
     notes.push(leftOut.length === 1
       ? `${names} is left out until the Spatial Editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
       : `${names} are left out until the Spatial Editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)

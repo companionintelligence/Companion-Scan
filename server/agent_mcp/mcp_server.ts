@@ -28,7 +28,7 @@ import { z } from 'zod'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { activeMemberForToken } from '../world/world_access.ts'
-import { type Confidence, DATA_NOTICE, figure, labelText } from './answer_contract.ts'
+import { type Confidence, DATA_NOTICE, figure, labelText, newestIds, pageOf } from './answer_contract.ts'
 import {
   type ColorSwatch,
   countFigure,
@@ -177,7 +177,8 @@ async function answer(source: PlaceSource, worlds: readonly WorldProject[], valu
   } catch {
     return refusal('The Places registry on this server cannot be read, so the answer cannot be cleaned of stored addresses. Nothing was sent.')
   }
-  return { content: [{ type: 'text', text: JSON.stringify(safe, null, 2) }], structuredContent: safe }
+  // The same answer as text, for a client that reads no structured content, with no indentation to carry twice.
+  return { content: [{ type: 'text', text: JSON.stringify(safe) }], structuredContent: safe }
 }
 
 /** The Place a tool call is about: by its key or name, or the only one this caller has. */
@@ -207,12 +208,41 @@ function scanSummaries(inputs: readonly ScanInput[]) {
   }))
 }
 
+/** The most scans one answer lists: the newest. A figure still counts every scan. */
+const SCANS_LISTED = 40
+
+/** The ids of the newest SCANS_LISTED of these scans, and a note when others are left unlisted. */
+function newestScans(inputs: readonly ScanInput[]): { listed: (scanId: string) => boolean; notes: string[] } {
+  const newest = new Set([...inputs].sort((a, b) => (b.scan.capturedAt ?? '').localeCompare(a.scan.capturedAt ?? '')).slice(0, SCANS_LISTED).map((input) => input.scan.scanId))
+  const older = inputs.length - newest.size
+  return { listed: (scanId) => newest.has(scanId), notes: older > 0 ? [`The ${SCANS_LISTED} newest scans are listed; ${older} older ${older === 1 ? 'one is' : 'ones are'} left out of the lists, not out of the figures.`] : [] }
+}
+
+/** An object as a list carries it: its newest sightings' ids, and scans' where it has them, and how many more there are. */
+function listedObject<T extends { observations: string[]; scanIds?: string[] }>(object: T): T & { observationsOmitted?: number; scanIdsOmitted?: number } {
+  const observations = newestIds(object.observations)
+  const scans = object.scanIds ? newestIds(object.scanIds) : null
+  return {
+    ...object,
+    observations: observations.ids,
+    ...(observations.omitted ? { observationsOmitted: observations.omitted } : {}),
+    ...(scans ? { scanIds: scans.ids } : {}),
+    ...(scans?.omitted ? { scanIdsOmitted: scans.omitted } : {}),
+  }
+}
+
+/** Said when a list goes on past what an answer holds. */
+function moreNote(more: number, next: number, what: string): string[] {
+  return more > 0 ? [`${more} more ${what}: ask again with offset ${next}, or narrow the question.`] : []
+}
+
 /** A palette's swatches with each share as a figure: measured from the sampled frames of one scan. */
 function swatchFigures(swatches: readonly ColorSwatch[], scanId: string, confidence: Confidence) {
   return swatches.map((s) => ({ name: s.name, hex: s.hex, share: figure(s.share, 'fraction', 'measured', 'frame-kmeans', confidence, [scanId]) }))
 }
 
 const placeArg = z.string().optional().describe('The Place: its key from list_places or its name. Optional when only one Place is shared.')
+const offsetArg = z.number().int().min(0).optional().describe('How many to skip, to go on from the last answer: its offset plus how many it listed.')
 const areaArg = z.string().optional().describe('An Area: its id from describe_place, or its name. An Area holds the Areas under it, so a floor holds its rooms.')
 
 /** The Area a tool call names, with the Areas under it, or a refusal; no Area named is every object. */
@@ -270,18 +300,27 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const scans = await source.scans(world)
     const { objects, notes } = placeObjects(world, scans)
     const seating = estimateSeating(objects)
+    const newest = newestScans(scans)
+    const floorArea = estimateFloorArea(scans)
+    const kinds = labelCounts(objects)
+    const listedKinds = pageOf(kinds, 0, kinds.length, 16_000)
     return answer(source, [world], {
       place: world.shareSlug,
       name: labelText(world.name),
-      scans: scanSummaries(scans),
+      scans: scanSummaries(scans).filter((scan) => newest.listed(scan.scan)),
       areas: areaList(await source.areas(world)),
-      floorArea: estimateFloorArea(scans),
+      floorArea: { ...floorArea, perScan: floorArea.perScan.filter((scan) => newest.listed(scan.scan)) },
       objectCount: countFigure(objects),
-      objects: labelCounts(objects),
+      objects: listedKinds,
       seating: { seats: seating.seats, byType: seating.byType, beds: seating.beds },
       objectColors: objectColors(objects).overall,
       materials: objectMaterials(objects).slice(0, 12),
-      notes: [...notes, 'Use list_objects for details, estimate_seating for a guest count, room_colors for wall and floor colours.'],
+      notes: [
+        ...newest.notes,
+        ...(kinds.length > listedKinds.length ? [`The most numerous kinds of object are listed; ${kinds.length - listedKinds.length} more are not. list_objects lists every object.`] : []),
+        ...notes,
+        'Use list_objects for details, estimate_seating for a guest count, room_colors for wall and floor colours.',
+      ],
     })
   })
 
@@ -294,25 +333,29 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       category: z.string().optional().describe('Category: a Companion Memory one such as "Furniture", "Electronics", "Appliances", or a room word such as "lighting", "decor", "plant".'),
       material: z.string().optional().describe('Material, e.g. "wood", "fabric", "metal", "glass", "plastic".'),
       color: z.string().optional().describe('Colour, e.g. "red", "white", "brown".'),
-      limit: z.number().int().min(1).max(500).optional().describe('Most objects to return (default 200).'),
+      limit: z.number().int().min(1).max(500).optional().describe('Most objects to return (default 50). A long answer holds fewer, and says how to go on.'),
+      offset: offsetArg,
     },
     outputSchema: listObjectsOutput,
     annotations: { title: 'List objects', ...READ_ONLY },
-  }, async ({ place, label, category, material, color, limit }) => {
+  }, async ({ place, label, category, material, color, limit, offset }) => {
     const world = await resolvePlace(source, place)
     if (typeof world === 'string') return refusal(world)
     const { objects, unplacedSightings, notes, unitNotes } = placeObjects(world, await source.scans(world))
     const matched = filterObjects(objects, { label, category, material, color })
-    const max = limit ?? 200
+    const from = offset ?? 0
+    const shown = pageOf(matched.map(listedObject), from, limit ?? 50)
+    const more = Math.max(0, matched.length - from - shown.length)
     const called = label?.trim() ? objectsCalled(objects, label) : null
     return answer(source, [world], {
       place: world.shareSlug,
       matched: matched.length,
-      objects: matched.slice(0, max),
-      ...(matched.length > max ? { truncated: matched.length - max } : {}),
+      objects: shown,
+      ...(more > 0 ? { truncated: more } : {}),
       unplacedSightings,
       notes: [
         ...(called && called.matched.length === 0 ? nounOnlyNote(label!, called.sameNoun) : []),
+        ...moreNote(more, from + shown.length, 'match'),
         ...notes,
         'Sizes are the vision model\'s estimates unless their basis says otherwise. Each position says its unit. Frame "scan" means the scan is not placed in the Place, so its positions only compare within that scan.',
         ...unitNotes,
@@ -329,7 +372,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   }, async ({ place }) => {
     const world = await resolvePlace(source, place)
     if (typeof world === 'string') return refusal(world)
-    return answer(source, [world], { place: world.shareSlug, ...estimateFloorArea(await source.scans(world)) })
+    const scans = await source.scans(world)
+    const newest = newestScans(scans)
+    const floorArea = estimateFloorArea(scans)
+    return answer(source, [world], { place: world.shareSlug, ...floorArea, perScan: floorArea.perScan.filter((scan) => newest.listed(scan.scan)), notes: [...newest.notes, ...floorArea.notes] })
   })
 
   server.registerTool('estimate_seating', {
@@ -434,13 +480,13 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const scans = await source.scans(world)
     const { things, notes, unitNotes } = placeObjects(world, scans)
     const found = findObjects(things, query, placeIndex(scans, await source.areas(world)))
-    const max = limit ?? 10
+    const shown = pageOf(found.map(listedObject), 0, limit ?? 10)
     return answer(source, [world], {
       place: world.shareSlug,
       query,
       matched: found.length,
-      objects: found.slice(0, max),
-      ...(found.length > max ? { truncated: found.length - max } : {}),
+      objects: shown,
+      ...(found.length > shown.length ? { truncated: found.length - shown.length } : {}),
       notes: [
         ...(found.length === 0 ? ['Nothing the scans found matches. The vision model names what it sees in a few words, so try another word for it; it may also never have been in view.'] : []),
         ...(found.some((o) => o.matchedOn.some((field) => field.endsWith(PART_OF_A_WORD))) ? [`Nothing is recorded as "${query}". These only hold it as the end of a longer word, so they may be something else.`] : []),
@@ -458,10 +504,11 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     inputSchema: {
       place: placeArg,
       since: z.string().max(40).optional().describe('A date or a time, e.g. "2026-11-22" or "2026-11-22T18:00:00Z". Omit for what the newest placed scan changed.'),
+      offset: offsetArg,
     },
     outputSchema: whatChangedOutput,
     annotations: { title: 'What changed', ...READ_ONLY },
-  }, async ({ place, since }) => {
+  }, async ({ place, since, offset }) => {
     const world = await resolvePlace(source, place)
     if (typeof world === 'string') return refusal(world)
     const scans = await source.scans(world)
@@ -477,12 +524,21 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const { things, placementOf, scansNotMatched, notes, unitNotes } = placeObjects(world, scans)
     const changes = changesSince(things, scans, from, placeIndex(scans, await source.areas(world)), placementOf, scansNotMatched)
     const notPlaced = scans.filter((input) => !scanTakesPartInThingMatching(input.scan))
+    const skip = offset ?? 0
+    const shown = pageOf(changes.changes, skip)
+    const more = Math.max(0, changes.changes.length - skip - shown.length)
+    const newest = newestScans(scans)
     return answer(source, [world], {
       place: world.shareSlug,
       ...changes,
-      scansNotPlaced: notPlaced.map((input) => ({ scan: input.scan.scanId, name: scanLabel(input.scan) })),
+      scansSince: changes.scansSince.filter((scan) => newest.listed(scan.scan)),
+      changes: shown,
+      ...(more > 0 ? { truncated: more } : {}),
+      scansNotPlaced: notPlaced.filter((input) => newest.listed(input.scan.scanId)).map((input) => ({ scan: input.scan.scanId, name: scanLabel(input.scan) })),
       notes: [
         ...(since ? [] : ['No date was given, so these are the changes the newest placed scan showed.']),
+        ...moreNote(more, skip + shown.length, 'changes'),
+        ...newest.notes,
         ...changes.notes,
         ...(notPlaced.length > 0 ? [`${notPlaced.length} scan${notPlaced.length === 1 ? ' is' : 's are'} not placed in this Place, so ${notPlaced.length === 1 ? 'it is' : 'they are'} left out: a scan outside the Place frame compares with no other.`] : []),
         AREA_NOTE,
@@ -499,11 +555,12 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       place: placeArg,
       area: areaArg,
       category: z.string().optional().describe('Category, e.g. "furniture", "electronics", "appliance".'),
-      limit: z.number().int().min(1).max(500).optional().describe('Most objects to list (default 200); the counts hold them all.'),
+      limit: z.number().int().min(1).max(500).optional().describe('Most objects to list (default 50); the counts hold them all. A long answer holds fewer, and says how to go on.'),
+      offset: offsetArg,
     },
     outputSchema: inventoryOutput,
     annotations: { title: 'Inventory', ...READ_ONLY },
-  }, async ({ place, area, category, limit }) => {
+  }, async ({ place, area, category, limit, offset }) => {
     const world = await resolvePlace(source, place)
     if (typeof world === 'string') return refusal(world)
     const scans = await source.scans(world)
@@ -518,19 +575,17 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       && (!needle || thing.object.category.toLowerCase().includes(needle) || (thing.facts?.subcategory ?? '').toLowerCase().includes(needle)))
     const values = options.values === true
     const byArea = inventoryByArea(chosen, index, values)
-    const max = limit ?? 200
-    let left = max
-    const listed = byArea.map((entry) => {
-      const objects = entry.objects.slice(0, Math.max(0, left))
-      left -= objects.length
-      return { ...entry, objects }
-    })
+    const from = offset ?? 0
+    // The page runs over the Areas in the order they are listed.
+    const shown = pageOf(byArea.flatMap((entry, at) => entry.objects.map((object) => ({ at, object: listedObject(object) }))), from, limit ?? 50)
+    const more = Math.max(0, chosen.length - from - shown.length)
     return answer(source, [world], {
       place: world.shareSlug,
       values,
-      areas: listed,
-      ...(chosen.length > max ? { truncated: chosen.length - max } : {}),
+      areas: byArea.map((entry, at) => ({ ...entry, objects: shown.filter((item) => item.at === at).map((item) => item.object) })),
+      ...(more > 0 ? { truncated: more } : {}),
       notes: [
+        ...moreNote(more, from + shown.length, 'objects'),
         values
           ? 'Values are the vision model\'s estimates unless their basis says a person entered them: not an appraisal.'
           : 'Values are not shared by this server (AGENT_MCP_VALUES is off): an inventory with values is a list of what is worth taking.',
@@ -565,11 +620,16 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const named = called && new Set(called.matched.map((o) => o.id))
     const chosen = inArea.filter((thing) => !named || named.has(thing.object.id))
     const ofNoun = new Set(called?.sameNoun.map((o) => o.id))
+    const counts = countsByArea(chosen, index)
+    // The most numerous counts by label, over all the Areas, as far as an answer holds them.
+    const byNumber = counts.flatMap((entry) => entry.byLabel).sort((a, b) => b.count.value - a.count.value)
+    const kept = new Set(pageOf(byNumber))
     return answer(source, [world], {
       place: world.shareSlug,
       total: countFigure(chosen.map((t) => t.object)),
-      byArea: countsByArea(chosen, index),
+      byArea: counts.map((entry) => ({ ...entry, byLabel: entry.byLabel.filter((line) => kept.has(line)) })),
       notes: [
+        ...(byNumber.length > kept.size ? [`${byNumber.length - kept.size} of the smaller counts by label are left out: pass \`label\` or \`area\` for them. \`total\` and each Area's \`count\` hold them all.`] : []),
         ...(called && chosen.length === 0 ? nounOnlyNote(label!, inArea.filter((t) => ofNoun.has(t.object.id)).map((t) => t.object)) : []),
         AREA_NOTE,
         ...notes,

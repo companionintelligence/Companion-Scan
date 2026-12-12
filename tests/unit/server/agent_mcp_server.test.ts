@@ -350,6 +350,76 @@ test('names and labels go out on one line and cut short, in answers that say the
   await client.close()
 })
 
+/** A house walked 42 times, all placed, seeing 120 things of as many kinds; the last walk finds every one 0.5 m along. */
+function busyHouse(walks = 42, things = 120): { house: WorldProject; inputs: ScanInput[] } {
+  const facts = { colors: ['red', 'white'], materials: ['wood', 'metal'], brand: 'Acme', lengthMm: 400, widthMm: 300, heightMm: 200 }
+  const inputs: ScanInput[] = Array.from({ length: walks }, (_, w) => ({
+    scan: placedScan(`busy-${String(w).padStart(2, '0')}`, new Date(Date.UTC(2026, 0, 1 + w * 7)).toISOString()),
+    meta: { detections: Array.from({ length: things }, (_, i) => d(`widget${i}`, (i % 12) * 3 + (w === walks - 1 ? 0.5 : 0), Math.floor(i / 12) * 3, { ...facts, name: `painted widget number ${i}` })) },
+    cameraPath: WALK,
+  }))
+  const matched = runThingCorrespondence(
+    { worldId: 'world-busy', things: [], thingObservations: [] },
+    inputs.flatMap((input) => thingLikesForScan(input.scan, readSidecarDetections(input.meta['detections']))),
+  )
+  return { house: { ...world('busy', 'Busy', inputs.map((input) => input.scan)), things: matched.things, thingObservations: matched.observations } as WorldProject, inputs }
+}
+
+test('a busy Place is answered in bounded pages, with the newest ids of each object (MCP-09, OPENREALITY-05)', async () => {
+  const { house, inputs } = busyHouse()
+  const client = await connect({ source: { ...fakeSource([house]), scans: async () => inputs } })
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args }) as { content: Array<{ text: string }>; structuredContent: Structured }
+    const text = result.content[0]!.text
+    assert(text.length < 50_000 && !text.includes('\n'), `${name}: ${text.length} characters`)
+    assertEquals(JSON.parse(text), result.structuredContent, name)
+    return result.structuredContent
+  }
+  /** Every entry of a paged list, taking `offset` on from each answer until it says none are left. */
+  const pageThrough = async (name: string, args: Record<string, unknown>, listed: (answer: Structured) => Structured[]) => {
+    const ids: unknown[] = []
+    for (let offset = 0, pages = 0; pages < 50; pages++) {
+      const answer = await call(name, { ...args, offset })
+      ids.push(...listed(answer).map((entry) => entry['id']))
+      if (!answer['truncated']) break
+      offset += listed(answer).length
+    }
+    return ids
+  }
+
+  const first = await call('list_objects')
+  const objects = first['objects'] as Structured[]
+  assert(objects.length > 10 && objects.length <= 50, `${objects.length}`)
+  assertEquals([first['matched'], first['truncated']], [120, 120 - objects.length])
+  assert((first['notes'] as string[]).some((note) => note.includes(`offset ${objects.length}`)))
+  const [one] = objects
+  assertEquals([(one!['observations'] as string[]).length, one!['observationsOmitted'], (one!['scanIds'] as string[]).at(-1), one!['scanIdsOmitted']], [12, 30, 'busy-41', 30])
+  assert((one!['observations'] as string[]).includes(((one!['position'] as Structured)['evidence'] as string[])[0]!), 'the sighting that placed it is listed')
+  assertEquals((await call('list_objects', { limit: 5 }))['truncated'], 115)
+  const all = await pageThrough('list_objects', { limit: 500 }, (answer) => answer['objects'] as Structured[])
+  assertEquals([all.length, new Set(all).size], [120, 120])
+
+  const inventory = await pageThrough('inventory', {}, (answer) => (answer['areas'] as Structured[]).flatMap((area) => area['objects'] as Structured[]))
+  assertEquals([inventory.length, new Set(inventory).size], [120, 120])
+  const changes = await pageThrough('what_changed', { since: inputs.at(-1)!.scan.capturedAt }, (answer) => answer['changes'] as Structured[])
+  assertEquals([changes.length, new Set(changes).size], [120, 120])
+  assert(((await call('what_changed'))['truncated'] as number) > 0)
+  await call('find_object', { query: 'widget', limit: 50 })
+
+  const described = await call('describe_place')
+  const floor = await call('estimate_floor_area')
+  assertEquals([(described['scans'] as Structured[]).length, ((described['floorArea'] as Structured)['perScan'] as Structured[]).length, (floor['perScan'] as Structured[]).length], [40, 40, 40])
+  assertEquals((described['scans'] as Structured[]).map((scan) => scan['scan']).sort().slice(0, 1), ['busy-02'], 'the newest are the ones listed')
+  assert((described['notes'] as string[]).some((note) => note.includes('2 older ones are left out')), JSON.stringify(described['notes']))
+  assert((described['notes'] as string[]).some((note) => note.includes('most numerous kinds')))
+  assertEquals((described['objectCount'] as Structured)['value'], 120)
+
+  const counted = await call('count_objects')
+  assertEquals((counted['total'] as Structured)['value'], 120)
+  assert((counted['notes'] as string[]).some((note) => note.includes('smaller counts by label are left out')), JSON.stringify(counted['notes']))
+  await client.close()
+})
+
 test('room_colors gives the object colours and the frame palette', async () => {
   const client = await connect({ worlds: [HOME] })
   const colors = structured(await client.callTool({ name: 'room_colors', arguments: {} }))
@@ -489,7 +559,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
   area: { from: 'describe_place', values: (a) => (a['areas'] as Structured[]).map((area) => area['area']) },
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
-const FREE_INPUTS: Record<string, unknown> = { label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, guests: 4, query: 'chair', since: '2026-11-01' }
+const FREE_INPUTS: Record<string, unknown> = { label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4, query: 'chair', since: '2026-11-01' }
 
 test('every id a tool takes is one another tool returns', async () => {
   const client = await connect({ photos: true, worlds: [HOME] })
