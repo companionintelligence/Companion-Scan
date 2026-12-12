@@ -36,6 +36,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each, sent beside the GLB and stored as `<scan>.crops/<objectId>.jpg`), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
 | **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, ARKit planes in the iOS app, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the iOS app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/ar/native-scene.ts` (the Android and iOS apps' planes, `tests/unit/node/native_scene.test.ts`), `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
 | **A RoomPlan room**, from the iOS app on an iPhone with LiDAR with Room turned on (a prototype, **off by default**): the room's walls, doors, windows, openings and floors as Apple's RoomPlan measured them, each with its size, position, orientation and RoomPlan's confidence, and RoomPlan's data version, the iOS version and the time. The same room geometry the scan's planes describe, measured another way; no furniture, no pictures | With the scan, when the person stops a scan with Room on and keeps the room on RoomPlan's screen | `POST /upload-scan`, as its `roomPlan` part, stored beside the scan as `<scan>.roomplan.json` and served with it | `src/ar/native.ts`, `src/export/gltf.ts`, `server/room_plan.ts`, `tests/unit/server/room_plan.test.ts` |
+| **LiDAR depth points**, from the iOS app on an iPhone or iPad with a LiDAR scanner, with "LiDAR depth points" turned on on the start screen (**off by default**; the switch is shown only on a device with the scanner): about twice a second while the scan tracks, the depth the scanner measured over the camera's view, as points in metres in the scan's own frame (every fourth depth pixel, 0.2 to 5 m away, only readings ARKit rates medium or high), each with the colour the camera saw at that point and ARKit's confidence in it. Points within 2 cm of one already kept are dropped, and the layer holds at most 1,000,000. They show the room's surfaces in colour, so they can show what the camera saw, people, screens and papers included, as a photograph can | While the walk runs they are held in the page's memory only, not in the session the phone saves. When the person stops, and in each autosave, they are written into the scan's GLB as nodes of their own (`lidar-points`, one for each tracking epoch), with a count in the scan's details. From there they go wherever the GLB goes: to your Scan server with the scan, into the optimizer's files and the editor, a Place's world export, a copy the person downloads or shares, and Companion Memory when the owner pushes there (section 7). A page that reloads in the middle of a walk loses them | `POST /upload-scan` (the GLB's `lidar-points` group, and the sidecar's `lidarPointCount` and `lidar`) | `src/ar/lidar-layer.ts`, `src/scene/lidar-cloud.ts`, `src/export/lidar-gltf.ts`, `src/shared/lidar-glb.ts`, `mobile/ios/App/App/ScanARPlugin+Lidar.swift`, `tests/unit/node/lidar_layer_setting.test.ts`, `tests/unit/node/lidar_layer_glb.test.ts` |
 | **Each object's facts**: its name, description, category, brand, model, condition, colours, materials, dimensions, mass, capacity and estimated value, as far as they are known, and for each whether the vision model estimated it, the AR runtime measured it (a furniture box) or a person typed it. Objects a person added by hand, with where they put them | With the scan, when the person exports; the editor's edits each time the person saves one | `POST /upload-scan`, `POST /worlds/:slug/patches` | `src/export/gltf.ts`, `src/viewer/` |
 | One photo per capture, for object detection; the model's answer now includes each object's estimated name, colours, materials, size and weight | When the person captures, in server detection mode (the default). Not sent in on-device mode | `POST /infer` | `src/inference/server.ts`, `src/inference/router.ts` |
 | One object's picture (its crop from a capture, or a render of it), for the model to describe it | When the person asks the editor to fill in an object's details with AI | `POST /infer` with `mode=describe` | `src/viewer/` |
@@ -54,7 +55,7 @@ backups and never sent anywhere. Nothing in the app deletes it; removing the app
 section 10). The Android plugin can keep the pose and
 heading of one origin anchor in `scan-origin-anchor.json` in the app's files directory (`mobile/README.md`), which is left out of
 backup too; nothing in the scanner asks it to yet. With no Scan server saved, the iOS app also keeps each walk's 3D model
-(`Documents/scans/<name>.glb`, and the room RoomPlan took beside it as JSON), left out of iCloud and device backups. It
+(`Documents/scans/<name>.glb`, with its LiDAR depth points when the walk kept them, and the room RoomPlan took beside it as JSON), left out of iCloud and device backups. It
 sends neither anywhere: they leave the phone only when the person shares one, and are deleted from the start screen's list
 or with the app (`mobile/ios/App/App/ScanARPlugin+Models.swift`). The scanner has no analytics, advertising or crash-reporting library: none is in `package.json`, the
 Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`,
@@ -131,6 +132,19 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   by default, and turning it on in a build other people use is a Decision (section 10). Depth is deleted with its frames:
   every deletion below removes the session folder it is in (`tests/unit/server/keyframe_depth.test.ts`). A measured
   depth map, which no app here sends yet, is not in the words either.
+- **The LiDAR depth layer has a switch and words of its own.** It is not a camera frame and not part of the stream above:
+  `KEYFRAME_CONSENT_COPY` does not mention it and its version is not raised. On an iPhone or iPad with a LiDAR scanner the start
+  screen shows a "LiDAR depth points" switch, **off** until the person turns it on, with the line "Saved in the 3D model, in
+  colour." beside it once it is on. When the scan is saved, the Stop question says what was kept: "LiDAR depth: 840,000 points,
+  saved in the 3D model on your server. Sharing the model shares them." ("on this phone" with no server saved) (`lidarStopLine`,
+  `src/ar/lidar-layer.ts`). **These words are a proposal**: the decision is open in section 10. Off, the native plugin is not asked
+  for the scanner's depth, no listener is added, nothing is collected, and the GLB has the nodes it has always had
+  (`tests/unit/node/lidar_layer_glb.test.ts` and `tests/unit/node/lidar_layer_setting.test.ts` hold that, and
+  `tests/unit/node/native_ar_provider.test.ts` that the start options carry no `lidar`). The answer is kept on the device
+  (`localStorage`, `companion-scan-lidar-layer`) and is not tied to a Scan server, as the frame consent is: it says what the
+  model keeps, and the model goes where the person sends it. Turning it off applies from the next scan, because the scanner's depth
+  is chosen when a session starts. The points a scan kept stay in that scan's model until the scan is deleted (section 5): they are
+  in no file but the scan's GLB and the copies made of it, and the sidecar holds only their count and settings.
 - **The default.** Streaming has always been **off** until a person taps Stream: that is the only start in the scanner
   (`src/main.ts`, the `#stream-btn` handler). Decision D15 made it **on by default for a scan in a Place**, and on
   2026-11-29 the owner extended that to **every scan**, in a Place or not. That is
@@ -312,7 +326,7 @@ once what is in it has been handed over.
 - **What a PhysAg3D run sent off the server** (section 7): the frame and the prompt the owner's agent service received, and what the
   GPU host received and made. No deletion here reaches them. Nor does one stop a PhysAg3D worker that outlived the server's time
   limit for its run (it runs in a session of its own): until it is stopped by hand it can write into its case folder again.
-- Copies a person made are theirs: a downloaded GLB, a shared export, and anything pushed to Companion Memory.
+- Copies a person made are theirs: a downloaded GLB (its LiDAR depth points too, when the scan kept them), a shared export, and anything pushed to Companion Memory.
 - Backups of the server's disk are the owner's.
 
 ## 6. Minimisation (5.1.1(iii))
@@ -349,7 +363,7 @@ read for this (the licence bars it and counsel has not answered), so it needs a 
 Optional, and only if the owner turns them on:
 
 - Companion Account sign-in with the Companion Portal.
-- Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB, a splat, the detected objects and
+- Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB (its LiDAR depth points too, when the scan kept them), a splat, the detected objects and
   their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
   address and display address, and the Place's georeference, with each object's description and facts. It sends no camera
   frame.
@@ -444,7 +458,7 @@ Portal still holds the account a person signs in with; the rows say what is coll
 | Photos or videos (keyframes, reference photos, uploads) | Yes | Yes | No | App functionality |
 | Audio data (the sound of a video the person uploads) | Yes | Yes | No | App functionality |
 | Precise location | Yes | Yes | No | App functionality |
-| Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface) | Yes | Yes | No | App functionality |
+| Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface; and the LiDAR depth points of a scan made with that switch on) | Yes | Yes | No | App functionality |
 | Other user content (scans, detected objects, summaries) | Yes | Yes | No | App functionality |
 | Other data: the Place names, addresses and notes | Yes | Yes | No | App functionality |
 | Email address (the Companion Account's, once the person signs in on a server with sign-in on) | Yes | Yes | No | App functionality |
@@ -465,6 +479,11 @@ area a tile host learns from its tiles (section 7). Section 10 lists them for th
 The iOS splat capture adds nothing to these answers: what it captures and makes stays on the phone unless the person shares it
 (section 2).
 
+The LiDAR depth layer (section 2) adds no data type and changes no answer in this table: its points are the depth and colour of the
+room's surfaces, the kind of data the Environment scanning row already answers for the room model, so that row's words now name
+them. Whether Apple's Environment scanning is the right type for coloured depth points, and not also Photos or Videos, is for the owner and
+counsel (section 10).
+
 `PrivacyInfo.xcprivacy` is drafted (`mobile/ios/App/App/`, in the Xcode project's Resources). It declares each row above
 that says Yes as the row has it: collected, linked to the person, not used for tracking, for app functionality. So it answers
 for a developer who hosts (`tests/unit/node/mobile_shell_config.test.ts` keeps it and this table the same). Its required-reason API
@@ -476,7 +495,7 @@ manifests declare no such API. The draft's
 comment lists what the owner must decide (`mobile/README.md`, Not done). What the iOS app sends, and to whom, is set out
 by Apple's data types at the end of section 10, for that decision.
 
-**Google Play Data safety:** the same rows (Play has no type for environment scanning, so the room model would go with the
+**Google Play Data safety:** the same rows (Play has no type for environment scanning, so the room model and the LiDAR depth points would go with the
 other user content). Data shared with third parties: precise location (Nominatim, to look up an address),
 and the approximate map area (a tile host the Scan server names, once the person allows it; section 7). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a
 frame someone picks for a `thing-interactive-asset` job is shared with the owner's agent service and GPU host (section 7), and the
@@ -502,6 +521,7 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
+| The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Stop line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) already names "LiDAR depth"; whether it should also say that the depth can be kept in the 3D model that goes to the Scan server is the owner's. Section 8 quotes older words than that file carries | Owner | Decision, before a build with the switch is given to anyone else |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |
 
 **Draft: what the iOS app sends off the phone, and to whom** (for the decision on `PrivacyInfo.xcprivacy` above). Read
@@ -517,7 +537,7 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 | Scan server | Camera frames (keyframes), a Place's two reference photos, the photos, videos and person clips the person picks, one photo per capture for detection, and an object's picture for the model to describe | As section 2 says; frames only after this device's yes (section 3) | Photos or Videos (`NSPrivacyCollectedDataTypePhotosorVideos`) | Yes | No | Yes |
 | Scan server | The sound in a video the person films or picks to upload; the file is sent as it is (`/ingest-video`, `src/main.ts`) | When the person uploads a video that has sound | Audio Data (`NSPrivacyCollectedDataTypeAudioData`) | Yes | No | Yes |
 | Scan server | Where each scan was taken (latitude, longitude, accuracy, compass bearing), the phone's fix when a Place is created (`POST /projects`, `geoPose`), the position in an exported summary, and a Place's position on the map (`PUT /projects/:id/georeference`, `src/world/georef-client.ts`) | When the person exports a scan or a summary, creates a Place, or sets the Place's position | Precise Location (`NSPrivacyCollectedDataTypePreciseLocation`) | Yes | No | Yes |
-| Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room with the scan it ended; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes and meshes, not depth |
+| Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); with LiDAR depth points on (a start-screen switch on a device with the scanner, off by default), the scan's depth points in colour with ARKit's confidence, in the scan's GLB (section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room and the LiDAR depth points with the scan they were kept for; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes, meshes and the LiDAR depth points, not the keyframe depth maps |
 | Scan server | Scans (point cloud, camera path, floor height), detected objects with their crops, each object's facts, the editor's edits, review comments, session summaries | When the person exports, saves an edit or a review comment, or exports a summary | Other User Content (`NSPrivacyCollectedDataTypeOtherUserContent`) | Yes | No | Yes |
 | Scan server | A Place's name, notes, floors and areas; a scan's street address and a Place's address | When the person creates or edits a Place; with an exported scan | Other Data Types (`NSPrivacyCollectedDataTypeOtherDataTypes`); the addresses may be Physical Address (`NSPrivacyCollectedDataTypePhysicalAddress`) instead, the open question above | Yes | No | As Other Data Types |
 | Scan server | The Companion Account session token, as a Bearer header on every signed-in request; it carries the account's email address, name and id (`sub`), and the server logs the email at sign-in (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | Yes |

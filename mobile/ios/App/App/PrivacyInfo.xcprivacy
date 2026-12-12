@@ -6,7 +6,8 @@
         DRAFT for the owner. NSPrivacyCollectedDataTypes gives the Apple App Privacy answers of
         docs/operations/PRIVACY.md section 9, and tests/unit/node/mobile_shell_config.test.ts keeps the two the
         same: photos or videos, audio data (the sound of a video the person uploads), precise location,
-        environment scanning (the room's planes and meshes a scan carries), other user content, other data,
+        environment scanning (the room's planes and meshes a scan carries, and the LiDAR depth points of a scan
+        made with the start screen's LiDAR switch on, which is off by default), other user content, other data,
         and the Companion Account's email address, name and user id (which sign-in hands the app, on a server
         with sign-in on), each linked to the person, not used for tracking, and for app functionality.
 
