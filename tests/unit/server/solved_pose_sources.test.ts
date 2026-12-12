@@ -27,11 +27,15 @@ import { runSpirulaTrain } from '../../../server/splat/spirula_train.ts'
 
 type V3 = [number, number, number]
 
-/** 2×2 baseline JPEG (SOF0): enough for readJpegDimensions. */
-const TINY_JPEG = new Uint8Array([
-  0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x02,
-  0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
-])
+const TINY_JPEG = jpeg(2, 2)
+
+/** A baseline JPEG header (SOF0) for a picture of this size. */
+function jpeg(w: number, h: number): Uint8Array {
+  return new Uint8Array([
+    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
+  ])
+}
 
 const kf = (i: number) => `kf-${String(i).padStart(5, '0')}.jpg`
 
@@ -204,32 +208,34 @@ test('a solver that left no cloud is not given the other solver\'s', async () =>
   })
 })
 
+/** Both trainers, each writing a splat that fills a 4-unit cube. */
+const TRAINERS = {
+  brush: (sessionDir: string, outputPlyPath: string) =>
+    runSplatTrain({
+      sessionDir,
+      outputPlyPath,
+      brushBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        await fs.writeFile(`${args[args.indexOf('--export-path') + 1]}/splat_15000.ply`, cube(4))
+        return { code: 0, stderr: '' }
+      },
+    }),
+  spirula: (sessionDir: string, outputPlyPath: string) =>
+    runSpirulaTrain({
+      sessionDir,
+      outputPlyPath,
+      spirulaBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        const run = `${args[args.indexOf('--output-dir-prefix') + 1]}/run/step-000015000.ckpt`
+        await fs.mkdir(run, { recursive: true })
+        await fs.writeFile(`${run}/splat.ply`, cube(4))
+        return { code: 0, stderr: '' }
+      },
+    }),
+}
+
 test('both trainers judge a splat by the solve it was trained on', async () => {
-  const trainers = {
-    brush: (sessionDir: string, outputPlyPath: string) =>
-      runSplatTrain({
-        sessionDir,
-        outputPlyPath,
-        brushBin: process.execPath,
-        _spawn: async (_bin, args) => {
-          await fs.writeFile(`${args[args.indexOf('--export-path') + 1]}/splat_15000.ply`, cube(4))
-          return { code: 0, stderr: '' }
-        },
-      }),
-    spirula: (sessionDir: string, outputPlyPath: string) =>
-      runSpirulaTrain({
-        sessionDir,
-        outputPlyPath,
-        spirulaBin: process.execPath,
-        _spawn: async (_bin, args) => {
-          const run = `${args[args.indexOf('--output-dir-prefix') + 1]}/run/step-000015000.ckpt`
-          await fs.mkdir(run, { recursive: true })
-          await fs.writeFile(`${run}/splat.ply`, cube(4))
-          return { code: 0, stderr: '' }
-        },
-      }),
-  }
-  for (const [name, train] of Object.entries(trainers)) {
+  for (const [name, train] of Object.entries(TRAINERS)) {
     await withWalk(async (dir) => {
       await writeBothSolvers(dir, true)
       const onLingbot = await train(dir, `${dir}/../scan.splat.ply`)
@@ -241,4 +247,62 @@ test('both trainers judge a splat by the solve it was trained on', async () => {
       assertEquals([name, onColmap.status, onColmap.quality?.reasons], [name, 'ok', ['degenerate-poses']])
     })
   }
+})
+
+/** Give every keyframe the capture's own pose, as a phone or headset records it. */
+async function addCapturePoses(dir: string, intrinsics?: Record<string, number>): Promise<void> {
+  await fs.writeFile(
+    `${dir}/keyframes.jsonl`,
+    WALK.map(({ centre: [x, y, z] }, i) =>
+      JSON.stringify({ index: i, file: kf(i), intrinsics, pose: { position: { x, y, z }, rotation: { x: 0, y: 0, z: 0, w: 1 } } })
+    ).join('\n') + '\n',
+  )
+}
+
+test('a splat on the capture\'s own poses takes no solver\'s cloud and no solver\'s verdict', async () => {
+  // Either cloud stands in its solver's frame: elsewhere, and at another size.
+  for (const [name, train] of Object.entries(TRAINERS)) {
+    await withWalk(async (dir) => {
+      await writeBothSolvers(dir, true)
+      await addCapturePoses(dir)
+      const { status, quality, manifest } = await train(dir, `${dir}/../scan.splat.ply`)
+      assertEquals([name, status, quality?.scaleFrame, quality?.reasons], [name, 'ok', 'metric', []])
+      assertEquals(quality?.extentRatio, undefined)
+      assertEquals(manifest.poseCoverage, undefined)
+      const dataset = `${dir}/${name}-dataset`
+      assertEquals((await fs.readdir(dataset)).filter((f) => f.endsWith('.ply')), [])
+      assertEquals('ply_file_path' in JSON.parse(await fs.readFile(`${dataset}/transforms.json`, 'utf8')), false)
+    })
+  }
+})
+
+test('the capture\'s poses keep COLMAP\'s lens, unless COLMAP judged that solve unusable', async () => {
+  for (const unusable of [false, true]) {
+    await withWalk(async (dir) => {
+      await writeBothSolvers(dir, unusable)
+      await fs.rm(`${dir}/lingbot-map.poses.json`)
+      await addCapturePoses(dir)
+      const ds = await buildBrushDataset({ sessionDir: dir })
+      const { frames } = JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')) as { frames: Array<{ fl_x: number }> }
+      const colmapFocal = (COLMAP_LENS.fx * 2) / COLMAP_LENS.width
+      for (const f of frames) assertEquals(Math.abs(f.fl_x - colmapFocal) < 1e-9, !unusable)
+    })
+  }
+})
+
+test('a picture taken with the phone turned keeps its own lens beside COLMAP\'s', async () => {
+  await withWalk(async (dir) => {
+    await writeBothSolvers(dir, false)
+    // Upright, upright at another scale, and turned. The recorded lens is square-pixelled, as every client's is.
+    const sizes = [[720, 960], [360, 480], [960, 720], [540, 721]] as const
+    const recorded = { fx: 700, fy: 700, cx: 480, cy: 360, width: 960, height: 720 }
+    for (const [i, [w, h]] of sizes.entries()) await fs.writeFile(`${dir}/${kf(i)}`, jpeg(w, h))
+    await addCapturePoses(dir, recorded)
+    const ds = await buildBrushDataset({ sessionDir: dir })
+    const { frames } = JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')) as {
+      frames: Array<{ fl_x: number; fl_y: number; cx: number; cy: number }>
+    }
+    const lenses = frames.map((f) => [f.fl_x, f.fl_y, f.cx, f.cy].map((v) => Math.round(v)))
+    assertEquals(lenses, [[800, 800, 355, 470], [400, 400, 178, 235], [700, 700, 480, 360], [600, 601, 266, 353]])
+  })
 })

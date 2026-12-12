@@ -42,7 +42,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 
 | File | Purpose |
 |------|---------|
-| `splat_train_dataset.ts` | Session → Nerfstudio `transforms.json` converter (pure, unit-tested). Reads `keyframes.jsonl` + `kf-*.jpg`, derives per-frame intrinsics, builds c2w matrices, links images, seeds init from a LingBot-Map point cloud when present. |
+| `splat_train_dataset.ts` | Session → Nerfstudio `transforms.json` converter (pure, unit-tested). Reads `keyframes.jsonl` + `kf-*.jpg`, derives per-frame intrinsics, builds c2w matrices, links images, seeds init from the point cloud of the solver that posed the frames. |
 | `server/splat/splat_frame_selection.ts` | The opt-in sharpness filter of that dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
 | `server/splat/splat_train.ts` | Server-side driver that builds the dataset, spawns `brush-cli`, locates the exported `.ply`, lands it, and writes a `splat-train` manifest (mirrors `server/lingbot-map/lingbot_map.ts`). |
 | `src/viewer/splat-layer.ts` | Viewer loader that discovers a scan's splat manifest and loads the served `.ply` into a SparkJS `SplatMesh` under the selected scan. |
@@ -171,7 +171,10 @@ COLMAP solve that did is used only when LingBot left no poses, and then `partial
 says that too. The lens and the seed cloud come from the solver the poses came
 from.
 
-A session that has capture poses trains on them. To train on poses a `pose-refine`
+A session that has capture poses trains on them. It has no seed cloud, because a
+solver's cloud is in the solver's own frame and scale, and its splat does not
+inherit COLMAP's verdict. It does use the lens of a COLMAP solve, unless that
+solve judged itself unusable. To train on poses a `pose-refine`
 job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
 It is off by default. See [`pose-refine.md`](pose-refine.md).
 
@@ -198,7 +201,7 @@ session:
 scans/sessions/<id>/brush-dataset/
 ├── transforms.json     fl_x/fl_y/cx/cy/w/h + frames[] (file_path + 4×4 c2w)
 ├── images/kf-*.jpg     symlinked (fallback: copied) from the session
-└── sparse_pc.ply       (optional) copy of lingbot-map.point-cloud.ply for init
+└── sparse_pc.ply       (optional) the cloud of the solver that posed the frames, for init
 ```
 
 Convention notes baked in from the spike:
@@ -210,11 +213,15 @@ Convention notes baked in from the spike:
   Start-Of-Frame marker, never trusted from `keyframes.jsonl` (the phone
   downscales frames, so the recorded dims can drift). `fl_x`/`fl_y` are derived
   from the recorded vertical FOV (or client `fx`/`fy`) scaled to real pixels.
-- **Seeded init.** When a prior `lingbot-map-reconstruct` job left a
-  `lingbot-map.point-cloud.ply`, it is copied in as `sparse_pc.ply` and
-  referenced from `transforms.json` (`ply_file_path`). Brush's PLY importer
-  accepts a plain xyz(+rgb) cloud as SfM init; otherwise Brush random-inits
-  inside the camera frustums.
+- **One lens per picture shape.** COLMAP's solved lens is scaled to a picture of
+  the shape it was solved on. A picture taken with the phone turned keeps the lens
+  recorded with it.
+- **Seeded init.** When COLMAP or LingBot-Map posed the frames and left a point
+  cloud, that solver's cloud is copied in as `sparse_pc.ply` and referenced from
+  `transforms.json` (`ply_file_path`). Brush's PLY importer accepts a plain
+  xyz(+rgb) cloud as SfM init; otherwise Brush random-inits inside the camera
+  frustums. Brush also starts from a lone `.ply` it finds anywhere in the dataset,
+  named there or not, so the last run's seed and `exports/` are removed first.
 
 ## Blurred keyframes (opt-in)
 

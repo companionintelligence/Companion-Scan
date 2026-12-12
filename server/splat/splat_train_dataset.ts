@@ -11,10 +11,13 @@
  *   scans/sessions/<id>/
  *   ├── kf-00000.jpg …            downscaled RGB keyframes
  *   ├── keyframes.jsonl           one JSON record / keyframe (pose + intrinsics)
- *   ├── lingbot-map.point-cloud.ply   (optional) seed cloud from a prior job
- *   └── lingbot-map.poses.json        (optional) LingBot-Map estimated poses —
- *                                     the fallback when keyframes carry no pose
- *                                     (e.g. video-ingest sessions)
+ *   ├── colmap.poses.json, lingbot-map.poses.json
+ *   │                                 (optional) a solver's poses — the fallback
+ *   │                                 when keyframes carry no pose (e.g.
+ *   │                                 video-ingest sessions)
+ *   └── colmap.point-cloud.ply, lingbot-map.point-cloud.ply
+ *                                     (optional) that solver's cloud, the seed
+ *                                     when its poses are the ones in use
  *
  * This module reads that session and writes a `brush-dataset/` subdirectory:
  *
@@ -309,8 +312,10 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   const solved = await readSolvedPoseFile(sessionDir)
   // The solver's fitted lens, if it left one. It describes the CAMERA rather
   // than any single frame, so it applies whether a given frame's pose came from
-  // capture or from the solver. Null on any session solved before colmap-poses
-  // emitted it.
+  // capture or from the solver. Two exceptions: a lens whose solve judged itself
+  // unusable goes with that solve's own poses and no others, and a picture of
+  // another shape (the phone turned sideways) keeps the lens recorded with it.
+  // Null on any session solved before colmap-poses emitted it.
   const solvedCamera = solved?.camera ?? null
   // Refined poses bring their own lens (or hold the recorded one), so the `colmap-poses` lens is not mixed in with them.
   const refined = opts.refinedPoses
@@ -369,7 +374,9 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     // out of the way by taking the solver's, which is what its cx/cy are in.
     const lens = refined
       ? (refined.camera && refined.camera.width === w && refined.camera.height === h ? refined.camera : null)
-      : solvedCamera
+      : solvedCamera && sameShape(solvedCamera, w, h) && (poseFromSolver || !solved?.degenerate)
+      ? solvedCamera
+      : null
     const intr = deriveIntrinsics(
       lens ? { ...(rec.intrinsics ?? {}), ...lens } : (rec.intrinsics ?? {}),
       w,
@@ -462,32 +469,30 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // Counted after the filter: these are dataset frames.
   const refinedFrames = posed.filter((p) => p.refined).length
 
-  // Seed the splat init from a solver's sparse cloud —
-  // Brush's PLY importer accepts a plain xyz(+rgb) cloud as SfM init. When a
-  // solver posed the frames it is that solver's cloud or none: mixing a COLMAP
-  // cloud with LingBot poses (or vice versa) would seed the splat in a
-  // different world frame than the cameras.
-  // With refined poses in use, the one cloud in their frame is the one triangulated with them: the solver clouds below
-  // are in their solvers' own frames.
+  // Seed the splat init from the sparse cloud of the solver that posed the
+  // frames — Brush's PLY importer accepts a plain xyz(+rgb) cloud as SfM init.
+  // That cloud or none: no other is in the cameras' world frame. A COLMAP cloud
+  // under LingBot poses (or vice versa), and either one under the capture's own
+  // poses, is a copy of the room somewhere else and at another size, which the
+  // trainer has to remove again and the splat's verdict would measure it against.
+  // With refined poses in use, the one cloud in their frame is the one
+  // triangulated with them.
   let seedPlyPath: string | undefined
-  const clouds = refinedFrames > 0
-    ? (refined?.seedCloudPath ? [refined.seedCloudPath] : [])
-    : (solved && fromSolver > 0 ? [SEED_CLOUDS[POSE_SOURCES.indexOf(solved.source)]] : SEED_CLOUDS)
-      .map((cloud) => `${sessionDir}/${cloud}`)
+  const seedCloud = refinedFrames > 0
+    ? refined?.seedCloudPath
+    : solved && fromSolver > 0
+    ? `${sessionDir}/${SEED_CLOUDS[POSE_SOURCES.indexOf(solved.source)]}`
+    : null
   // The directory is the last run's too. Its seed must go: Brush starts from a lone .ply in the dataset whether or not
   // transforms.json names it.
   await fs.rm(`${datasetDir}/sparse_pc.ply`, { force: true })
-  for (const cloud of clouds) {
-    // A LingBot cloud its own run judged collapsed is not a seed (F33). The
-    // file is still on disk, so the verdict has to be honoured here.
-    if (cloud.endsWith('/lingbot-map.point-cloud.ply') && (await lingBotCloudCollapsed(sessionDir))) continue
+  if (seedCloud) {
     try {
-      const plyBytes = await readBytes(cloud)
+      const plyBytes = await readBytes(seedCloud)
       seedPlyPath = `${datasetDir}/sparse_pc.ply`
       await fs.writeFile(seedPlyPath, plyBytes)
-      break
     } catch {
-      // try the next producer; none present means Brush random-inits
+      // none present means Brush random-inits
       seedPlyPath = undefined
     }
   }
@@ -778,6 +783,11 @@ function parseSolvedCamera(c: Record<string, unknown> | null | undefined): Solve
   const cy = typeof c['cy'] === 'number' && Number.isFinite(c['cy']) ? c['cy'] : null
   if (fx === null || fy === null || cx === null || cy === null || width === null || height === null) return null
   return { fx, fy, cx, cy, width, height }
+}
+
+/** Whether a picture has the shape a lens was solved on, give or take the pixel a downscale rounds to. */
+function sameShape(lens: SolvedCamera, w: number, h: number): boolean {
+  return Math.abs(w * lens.height - h * lens.width) <= lens.width + lens.height
 }
 
 /** LingBot-Map's own poses, whichever other solver has run: for work on LingBot's own cloud. */
