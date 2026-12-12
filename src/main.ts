@@ -100,6 +100,7 @@ import {
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
 import { newPlaceTypeOptionsHtml } from './project/new-place-type.ts'
+import { redrawGate } from './project/place-sheet-redraw.ts'
 import type { AreaKind, PlaceArea, PlaceType, RoomPlanRoom, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
@@ -3217,10 +3218,6 @@ function mountPlacePicker(
   // Set once GPS has first answered (a fix or a refusal; a timeout is not an answer, see GeoTracker.start), after which
   // open() draws the list once.
   let geoAnswered = false
-  // That redraw, held while the person is in something render() would close or empty: render() rebuilds the sheet, which
-  // would close the new-place form or the nearby list and lose what they had typed there or in the new-Area form. It runs
-  // when they leave it, unless a render has run meanwhile.
-  let geoRedrawHeld = false
 
   const sheet = document.createElement('div')
   sheet.id = 'place-sheet'
@@ -3238,16 +3235,17 @@ function mountPlacePicker(
   // The list the last render fetched, or is fetching. A redraw for a new GPS answer (open(), below) reuses it: only
   // the distances change, and a second GET /projects would read as a second open of the sheet.
   let lastList: ReturnType<typeof fetchPlaceList> | null = null
-  // Whether the person is in something render() would close or empty (see geoRedrawHeld). The popups cover the whole
-  // sheet. The new-Area form counts only while its section is open.
+  // Whether the person is in something render() would close or empty. The popups cover the whole sheet. The new-Area
+  // form counts only while its section is open.
   const sheetBusy = (): boolean =>
     sheet.querySelector<HTMLElement>('#place-new-popup')?.hidden === false
     || sheet.querySelector<HTMLElement>('#place-nearby-popup')?.hidden === false
     || (sheet.querySelector<HTMLDetailsElement>('#place-areas')?.open === true
       && sheet.querySelector<HTMLElement>('#place-area-new-form')?.hidden === false)
-  const releaseGeoRedraw = (): void => {
-    if (geoRedrawHeld && !sheet.hidden && !sheetBusy()) void render(true)
-  }
+  // The redraws that come on their own (open(), below) go through this, so one that lands while the person is in a
+  // form or the nearby list waits until they leave it (src/project/place-sheet-redraw.ts).
+  const redraws = redrawGate({ busy: sheetBusy, shown: () => !sheet.hidden, draw: (reuseList) => void render(reuseList, true) })
+  const releaseHeldRedraw = (): void => redraws.release()
   // What the new-place form says when its name or coordinates can't be used (createPlace, below).
   const newPlaceIncomplete = 'Enter a project name and valid latitude/longitude.'
   // A fix held back from an open new-place form still fills the form's empty coordinates (and address), so a Save made
@@ -3268,8 +3266,9 @@ function mountPlacePicker(
       address.dispatchEvent(new Event('input'))
     }
   }
-  const render = async (reuseList = false) => {
-    geoRedrawHeld = false
+  // `onItsOwn`: a redraw the gate let through, not one the person asked for.
+  const render = async (reuseList = false, onItsOwn = false) => {
+    redraws.drawn()
     // The one reader of GET /projects (src/project/frame-sync.ts), as the boot's resolveInitialProject() reads it:
     // it gives up after a timeout, and a service worker's queued-offline answer is not a list (F-44, FN-014).
     const list = await (reuseList && lastList ? lastList : (lastList = fetchPlaceList()))
@@ -3277,6 +3276,13 @@ function mountPlacePicker(
     const listed = list.places
     // A frame this phone calibrated and the server does not hold yet stands for the Place's frame, and its row says so.
     const waiting = await projectStore.listPendingFrames().catch(() => [])
+    // Reading the list can take a GET /projects, long enough for the person to open a form or the nearby list. A
+    // redraw that came on its own then waits until they leave it, as it would have if it had come a moment later. The
+    // list it read is kept (lastList), so the held redraw reads it again only if this read failed.
+    if (onItsOwn && !redraws.proceed(reuseList || list.ok)) {
+      fillNewPlaceFromFix()
+      return
+    }
     const unsynced = unsyncedPlaceIds(waiting)
     const projects = listed.map(project => withPendingFrame(project, waiting))
     const fix = geoTracker.snapshot()
@@ -3532,14 +3538,14 @@ function mountPlacePicker(
         if (event.target === popup) close()
       })
     }
-    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close', undefined, releaseGeoRedraw)
+    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close', undefined, releaseHeldRedraw)
 
     // Remember whether the areas section was open, so choosing an area — which
     // re-renders the whole sheet — does not collapse the section the user is
     // working in.
     sheet.querySelector<HTMLDetailsElement>('#place-areas')?.addEventListener('toggle', (event) => {
       areaSectionOpen = (event.currentTarget as HTMLDetailsElement).open
-      if (!areaSectionOpen) releaseGeoRedraw()
+      if (!areaSectionOpen) releaseHeldRedraw()
     })
 
     const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')!
@@ -3559,7 +3565,7 @@ function mountPlacePicker(
     newAddress.addEventListener('input', updateNamePreview)
     newName.addEventListener('input', updateNamePreview)
     updateNamePreview()
-    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), releaseGeoRedraw)
+    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), releaseHeldRedraw)
     sheet.querySelector<HTMLButtonElement>('#place-new-save')?.addEventListener('click', () => {
       void createPlace()
     })
@@ -3651,12 +3657,16 @@ function mountPlacePicker(
       sheet.querySelector<HTMLButtonElement>('#place-area-new-btn')?.addEventListener('click', () => {
         newAreaForm.hidden = !newAreaForm.hidden
         if (!newAreaForm.hidden) sheet.querySelector<HTMLInputElement>('#place-area-name')?.focus()
-        else releaseGeoRedraw()
+        else releaseHeldRedraw()
       })
       sheet.querySelector<HTMLButtonElement>('#place-area-save')?.addEventListener('click', () => {
         void createArea()
       })
     }
+
+    // A redraw held while this one was reading the list (the person had opened a form in the sheet it has just
+    // replaced) would otherwise wait for a Close that can no longer come.
+    redraws.release()
 
     async function createArea(): Promise<void> {
       if (!currentSelected) return
@@ -3711,19 +3721,14 @@ function mountPlacePicker(
     const geo = startGeo()
     void render()
     void retryPendingFrames(projectStore, undefined, 'picker').then(({ changed }) => {
-      if (changed && !sheet.hidden) void render()
+      if (changed && !sheet.hidden) redraws.request(false)
     })
     if (!geoAnswered) {
       void geo.then(() => {
         if (geoAnswered) return
         geoAnswered = true
         if (sheet.hidden) return
-        if (!sheetBusy()) {
-          void render(true)
-          return
-        }
-        geoRedrawHeld = true
-        fillNewPlaceFromFix()
+        if (!redraws.request(true)) fillNewPlaceFromFix()
       })
     }
   }
