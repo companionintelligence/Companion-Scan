@@ -303,8 +303,9 @@ export interface PlaceRegisterComparison {
 
 /**
  * Whether a `place-register` job's payload asks for the photo method: `method` is `'sfm'`, which is what the editor's "Check with
- * photos" queues. The server reads it to decide whether to run the photo method when the wall match has proposed, and the editor reads
- * the answer to its request with it: a scan that already has a check queued or running is answered with that job, which does not.
+ * photos" queues. The server reads it to decide whether to run the photo method when the wall match has proposed, and whether a waiting
+ * job does what a request asks (server/world/job_request.ts). The editor reads the answer to its request with it: an older server
+ * answers a scan that already has a check queued or running with that job, which does not ask.
  */
 export function requestsPhotoMethod(payload: WorldJob['payload']): boolean {
   return payload?.['method'] === 'sfm'

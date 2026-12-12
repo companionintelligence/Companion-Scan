@@ -42,6 +42,7 @@
  */
 import type { WorldJob, WorldJobType } from '../../src/world/types.ts'
 import { worldJobTarget } from './world_job_pump.ts'
+import { requestsPhotoMethod } from '../../src/world/register-proposal.ts'
 
 export type JobStarter = 'jobs-api' | 'upload' | 'scan-route' | 'chain' | 'timer' | 'process-scan' | 'delete-route'
 
@@ -149,6 +150,9 @@ const fromZero: Reading = (value) => (typeof value === 'number' && Number.isFini
  * fields in main.ts; a field added there is added here, and the cost of forgetting is only that two requests that
  * differ are taken for one, as they always were.
  */
+/** `method: 'sfm'` asks a `place-register` job to use the camera photos too, read with the runner's own test. */
+const photoMethod: Reading = (value) => (requestsPhotoMethod({ method: value }) ? 'sfm' : undefined)
+
 const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, suffix: string]>>> = {
   // Refined poses, and every 8th frame held out and scored: neither is the plain training that may be waiting.
   'splat-train': [['useRefinedPoses', ':refined'], ['evalHoldout', ':holdout']],
@@ -168,6 +172,7 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
   'panoptic-lift': [['minSegmentPixels', numeric]],
   'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
   'floor-plan': [['minWallM', fromZero]],
+  'place-register': [['method', photoMethod]],
   // One keyframe goes to the service, and the Thing it shows is named in the report: another of either is another asset.
   'thing-interactive-asset': [['keyframe', nonEmptyText], ['thingId', nonEmptyText]],
 }
@@ -221,6 +226,16 @@ export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>)
     return days === undefined ? 'world:purge-dry-run' : `world:purge-dry-run:${days}d`
   }
   return `world${requestSuffix(job.type, job.payload)}`
+}
+
+/**
+ * How the waiting jobs are read when looking for one that already does `request`: each by its own key, with one exception.
+ * A `place-register` job that uses the photos compares the walls first, so it also does a request without them: for such a
+ * request a waiting job is read without its `method`. Not the other way round, which would drop what was asked.
+ */
+export function waitingKeyFor(request: Pick<WorldJob, 'type' | 'payload'>): typeof dedupeKeyFor {
+  if (request.type !== 'place-register' || requestsPhotoMethod(request.payload)) return dedupeKeyFor
+  return (waiting) => dedupeKeyFor({ ...waiting, payload: { ...waiting.payload, method: undefined } })
 }
 
 // ── Chains ───────────────────────────────────────────────────────────────────

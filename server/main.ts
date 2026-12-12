@@ -237,6 +237,7 @@ import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, rev
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
+  waitingKeyFor,
   floorPlanFollowsReconstruct,
   jobNeedsCredential,
   jobNeedsScan,
@@ -4426,7 +4427,7 @@ function findOrCreateWorldJob(
     world.jobs,
     type,
     dedupeKeyFor({ type, scanId, payload }),
-    dedupeKeyFor,
+    waitingKeyFor({ type, payload }),
     (job) => isLostWorldJob(job, worldJobPump),
   )
   if (existing) return { job: existing, created: false }
@@ -7752,7 +7753,8 @@ app.post('/worlds/:slug/jobs', async (c) => {
   const { value: queued } = await updateWorld(slug, (world) => findOrCreateWorldJob(world, type, scanId, payload), { create: false })
   await completeJobSoon(slug, queued.job.jobId)
   // A request for what is already waiting is answered with that job, and says so: the payload on it is the one it was
-  // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so this is the same work, not a stand-in.
+  // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so it does what was asked, not other
+  // work: the same, or for a wall-only alignment check a photo check, which compares the walls first (waitingKeyFor).
   return c.json(queued.created ? queued.job : { ...queued.job, deduped: true }, 202)
 })
 

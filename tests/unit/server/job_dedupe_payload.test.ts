@@ -37,6 +37,7 @@ test('a request that asks for other work is another job', () => {
     ['splat-train', { useRefinedPoses: true }, {}],
     ['splat-train', { evalHoldout: true }, {}],
     ['export-world', { includeGeoPose: true }, {}],
+    ['place-register', { method: 'sfm' }, {}],
     ['keyframe-purge', { days: 7 }, { days: 30 }],
     ['keyframe-purge', { days: 7 }, {}],
   ]
@@ -65,11 +66,15 @@ test('the same request is one job, however it is spelled and wherever it came fr
   // Fields a type does not read do not split it (the existing rule for splat-detect and a holdout flag).
   assertEquals(key('splat-detect', { evalHoldout: true }), key('splat-detect'))
   assertEquals(key('colmap-poses', { prompt: 'chair' }), key('colmap-poses'))
+  // Only `method: 'sfm'` asks for the photos; the runner reads any other spelling as not asking.
+  assertEquals(key('place-register', { method: 'sfm', source: 'viewer', requestedAt: 'now' }), key('place-register', { method: 'sfm' }))
+  assertEquals(key('place-register', { method: 'SFM' }), key('place-register'))
 })
 
 test('a request with none of these fields keeps the key it always had', () => {
   assertEquals(key('splat-detect'), 'target:scan-a')
   assertEquals(key('floor-plan', { source: 'upload-scene-planes' }), 'target:scan-a')
+  assertEquals(key('place-register', { source: 'upload' }), 'target:scan-a')
   assertEquals(key('splat-train', { useRefinedPoses: true }), 'target:scan-a:refined')
   assertEquals(key('splat-train', { useRefinedPoses: true, evalHoldout: true }), 'target:scan-a:refined:holdout')
   assertEquals(key('export-world'), 'world')
@@ -111,6 +116,12 @@ function glb(): Uint8Array<ArrayBuffer> {
 
 type Queued = JobRecord & { deduped?: boolean }
 
+async function queueOn(server: Awaited<ReturnType<typeof startServer>>, body: unknown): Promise<Queued> {
+  const reply = await server.post('/worlds/default/jobs', body)
+  assertEquals(reply.status, 202, `${JSON.stringify(body)}: ${reply.text}\n${server.log()}`)
+  return reply.json<Queued>()
+}
+
 test('POST /worlds/:slug/jobs: another prompt is another job, the same one is the job already waiting', async () => {
   const server = await startServer({}, async (dirs) => {
     // A scan the world takes for one has the capture session its sidecar names.
@@ -119,11 +130,7 @@ test('POST /worlds/:slug/jobs: another prompt is another job, the same one is th
     await fs.writeFile(`${dirs.scansDir}/${SCAN}`, glb())
     await fs.writeFile(`${dirs.scansDir}/${SCAN.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: SESSION, name: 'Dedupe' }))
   })
-  const queue = async (body: unknown): Promise<Queued> => {
-    const reply = await server.post('/worlds/default/jobs', body)
-    assertEquals(reply.status, 202, `${JSON.stringify(body)}: ${reply.text}\n${server.log()}`)
-    return reply.json<Queued>()
-  }
+  const queue = (body: unknown) => queueOn(server, body)
   try {
     await defaultWorldTokens(server)
     const rows = (await server.get('/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
@@ -153,6 +160,46 @@ test('POST /worlds/:slug/jobs: another prompt is another job, the same one is th
     assertEquals((await queue({ type: 'keyframe-purge', payload: { dryRun: true, days: 7 } })).jobId, dry7.jobId)
 
     for (const job of [chairs, tables, dry7, dry30]) await waitForJob(server, 'default', job.jobId)
+  } finally {
+    await server.stop()
+  }
+})
+
+const SCAN_TWO = '1700000000003_dedupe-two.glb'
+
+test('POST /worlds/:slug/jobs: a photo check is not merged into a wall-only one, and does a wall-only one itself', async () => {
+  const server = await startServer({}, async (dirs) => {
+    await fs.mkdir(`${dirs.sessionsDir}/${SESSION}`, { recursive: true })
+    await fs.writeFile(`${dirs.sessionsDir}/${SESSION}/session.json`, JSON.stringify({ sessionId: SESSION }))
+    for (const file of [SCAN, SCAN_TWO]) {
+      await fs.writeFile(`${dirs.scansDir}/${file}`, glb())
+      await fs.writeFile(`${dirs.scansDir}/${file.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: SESSION, name: file }))
+    }
+  })
+  try {
+    await defaultWorldTokens(server)
+    const rows = (await server.get('/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
+    const [one, two] = [SCAN, SCAN_TWO].map((file) => rows.find((row) => row.filename === file)?.scanId)
+    assert(one && two, `the seeded scans are rows: ${JSON.stringify(rows)}\n${server.log()}`)
+
+    await queueOn(server, { type: 'ingest' })
+    await queueOn(server, { type: 'ingest' })
+    const check = (scanId: string, payload?: Record<string, unknown>) => queueOn(server, { type: 'place-register', scanId, payload })
+
+    const walls = await check(one)
+    const photos = await check(one, { method: 'sfm', source: 'viewer' })
+    assert(photos.jobId !== walls.jobId, 'the waiting wall-only check does not use the photos')
+    assertEquals(photos.payload?.['method'], 'sfm', 'and the new job keeps what was asked')
+    assertFalse(photos.deduped)
+    const photosAgain = await check(one, { method: 'sfm' })
+    assertEquals([photosAgain.jobId, photosAgain.deduped], [photos.jobId, true])
+
+    // The other way round is one job: a photo check compares the walls first, and the card shows one check per scan.
+    const photosFirst = await check(two, { method: 'sfm' })
+    const wallsAfter = await check(two)
+    assertEquals([wallsAfter.jobId, wallsAfter.deduped], [photosFirst.jobId, true], 'the waiting photo check does this one too')
+
+    for (const job of [walls, photos, photosFirst]) await waitForJob(server, 'default', job.jobId)
   } finally {
     await server.stop()
   }
