@@ -330,7 +330,7 @@ import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
-import { defaultLayerIndex } from '../src/world/layers.ts'
+import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
 import { recordEpoch } from '../src/shared/keyframe-epoch.ts'
 import { formatSetupBanner } from '../src/shared/model-catalog.ts'
@@ -6174,15 +6174,18 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
         const targetScan = current.scans.find(s => s.scanId === scan.scanId)
         if (targetScan) {
           const existing = targetScan.layerIndex.find(l => l.type === 'splat')
+          // The row says what the editor does: a trained splat that loaded is drawn by default (LAYERS_HIDDEN_BY_DEFAULT).
+          // A row written before that was the default says it again here, once a splat has filled it.
           if (existing) {
             existing.source = 'sidecar'
             existing.count = result.gaussianCount ?? existing.count ?? null
+            existing.visibleByDefault = !LAYERS_HIDDEN_BY_DEFAULT.has('splat')
           } else {
             targetScan.layerIndex.push({
               id: 'layer-splat',
               type: 'splat',
               label: 'Gaussian splat',
-              visibleByDefault: false,
+              visibleByDefault: !LAYERS_HIDDEN_BY_DEFAULT.has('splat'),
               encodedInGlb: false,
               source: 'sidecar',
               count: result.gaussianCount ?? null,

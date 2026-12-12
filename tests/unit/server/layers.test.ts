@@ -1,6 +1,7 @@
 import { assertEquals } from './assert.ts'
 import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT, defaultLayerIndex } from '../../../src/world/layers.ts'
 import type { LayerType } from '../../../src/world/types.ts'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 /**
@@ -39,6 +40,20 @@ test('manifest visibleByDefault matches the editor default for every layer type'
       )
     }
   }
+})
+
+test('a trained splat starts shown: the editor, the reserved row and a row the splat-train job writes say the same', () => {
+  assertEquals(LAYERS_HIDDEN_BY_DEFAULT.has('splat'), false)
+  assertEquals(viewerDefaults().splat, true)
+  // The reserved row (source future, no splat yet) carries the default it will have once a splat fills it.
+  const reserved = defaultLayerIndex({}).find((layer) => layer.type === 'splat')
+  assertEquals(reserved?.source, 'future')
+  assertEquals(reserved?.visibleByDefault, true)
+  // The splat-train job promotes that row, or writes a fresh one, from the same set. server/main.ts starts the server
+  // when it is imported, so this reads its source.
+  const main = readFileSync(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assertEquals(main.includes("existing.visibleByDefault = !LAYERS_HIDDEN_BY_DEFAULT.has('splat')"), true, 'a promoted row')
+  assertEquals(main.includes("visibleByDefault: !LAYERS_HIDDEN_BY_DEFAULT.has('splat'),"), true, 'a fresh row')
 })
 
 test('every hidden-by-default type is a real layer type in LAYER_ORDER', () => {

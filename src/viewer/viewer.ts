@@ -412,7 +412,9 @@ const scanSplatLayers = new Map<string, ScanSplatLayer>()
 // Scans whose trained splat the load budget refused the last time they were asked. No layer is kept for them, and the
 // scan row, Map Quality and the View menu must not read that as "there is no splat" (noteSplatRefusal).
 const refusedSplatScans = new Set<string>()
-let scanSplatVisible = false
+// "Show trained splat". A splat that loaded is drawn, so the switch starts on; the Splat tools line says so when someone
+// unticks it. The layer set in src/world/layers.ts and the manifest rows it writes say the same (LAYERS_HIDDEN_BY_DEFAULT).
+let scanSplatVisible = true
 // The trained splat whose "Trained splat ready" line the Splat tools panel is showing now, so that ticking "Show trained
 // splat" can make that line again: it says whether the splat is hidden (renderSplatReadyStatus).
 let splatReadyLayer: ScanSplatLayer | null = null
@@ -3163,7 +3165,6 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   macSplatPanel?.render()
   const status = document.getElementById('splat-layer-status')
   const stats = document.getElementById('splat-layer-stats')
-  const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
   if (!status || !stats) return
   // Every await below is followed by a check against this: a Place switch while it was in
   // flight makes the result belong to the Place that was left.
@@ -3220,6 +3221,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     } catch (e) {
       if (gen !== worldGen) return
       console.error('[viewer] splat layer fetch failed:', e)
+      showSplatToggleFor(null)
       status.textContent = `Failed to load trained splat: ${e instanceof Error ? e.message : String(e)}`
       stats.textContent = e instanceof SplatLoadError
         ? `Also not requested — ${e.refused.map(describeSplatRefusal).join('; ')}.`
@@ -3248,6 +3250,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     if (gen !== worldGen) return
     if (fourD) {
       // The 4D person row of Scene layers is this layer's one switch (F-19); "Show trained splat" is the static splat's.
+      showSplatToggleFor(layer)
       applySplat4DVisibility(fourD)
       renderLayerPanel()
       const missing = fourD.missingFrames > 0 ? ` · ${fourD.missingFrames} frame(s) missing` : ''
@@ -3266,7 +3269,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   if (!layer) {
     status.textContent = 'No photoreal splat for this scan yet — use “Train splat” below to build one.'
     stats.textContent = ''
-    if (toggle) toggle.checked = false
+    showSplatToggleFor(null)
     return
   }
 
@@ -3276,9 +3279,9 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     const refusal = formatSplatRefusal(layer.refused, layer.finish, m.tool)
     status.textContent = refusal.status
     stats.textContent = refusal.detail
-    if (toggle) toggle.checked = false
+    showSplatToggleFor(layer)
   } else if (m.status === 'ok') {
-    // The splat starts hidden, so the line says so until "Show trained splat" is ticked (setScanSplatVisible).
+    // The line says when the splat is hidden, which it is once "Show trained splat" is unticked (setScanSplatVisible).
     splatReadyLayer = layer
     renderSplatReadyStatus()
     const trainedLine = m.timing?.elapsedMs
@@ -3300,15 +3303,17 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         : ''
     stats.textContent = [trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
     stats.title = layer.alignment ? formatAlignmentStatus(layer.alignment) : ''
-    if (toggle) toggle.checked = scanSplatVisible
+    showSplatToggleFor(layer)
     setSplatDownloadLink(scan, layer)
   } else if (m.status === 'skipped') {
     status.textContent = `Skipped: ${m.skippedReason ?? 'no reason given'}`
     stats.textContent = m.remediation ?? ''
+    showSplatToggleFor(layer)
     setSplatDownloadLink(null)
   } else {
     status.textContent = `Splat train error: ${m.error ?? 'unknown'}`
     stats.textContent = ''
+    showSplatToggleFor(layer)
     setSplatDownloadLink(null)
   }
 
@@ -3339,6 +3344,17 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
       sogLink.hidden = false
     }
   }
+}
+
+/**
+ * "Show trained splat" for the scan the Splat tools panel is showing: ticked when that scan's splat is on screen, which
+ * takes the setting and a splat that loaded. A scan with no splat, one over the load budget, and a skipped or failed run
+ * leave it plain, so a setting that starts on never reads as a splat that is not there. The panel's refresh writes this
+ * reading for every outcome; the setting itself (scanSplatVisible) moves through setScanSplatVisible.
+ */
+function showSplatToggleFor(layer: ScanSplatLayer | null | undefined): void {
+  const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
+  if (toggle) toggle.checked = scanSplatVisible && Boolean(layer?.loaded)
 }
 
 /**
@@ -5482,8 +5498,8 @@ function syncViewMenu(): void {
   setChecked('view-toggle-grid', groundGrid?.visible ?? true)
   setChecked('view-toggle-labels', globalLayerVisible.labels)
   setChecked('view-toggle-anchors', globalLayerVisible.anchor)
-  const splatToggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
-  if (splatToggle) splatToggle.checked = scanSplatVisible
+  // The Splat tools checkbox is not written from here: it reads the splat of the scan the panel shows (showSplatToggleFor),
+  // and this runs on every layer change, over scans with no splat.
   // The six layer toggles are the View menu's own (./view-menu.ts).
   viewMenu.sync()
 }

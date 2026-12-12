@@ -287,8 +287,9 @@ export function formatBytes(bytes: number | null | undefined): string {
 
 /**
  * The Splat tools line for a trained splat that loaded: how many gaussians, from which file, and, when "Show trained
- * splat" is off, that it is not on screen. The editor starts with that switch off, so "ready" alone said a splat was
- * there while the viewport showed none. `shown` is the switch as it stands now: the line is made again when it moves.
+ * splat" is off, that it is not on screen. The editor starts with that switch on, so the hint appears once someone
+ * unticks it; "ready" alone would say a splat was there while the viewport showed none. `shown` is the switch as it
+ * stands now: the line is made again when it moves.
  */
 export function formatSplatReadyStatus(
   layer: Pick<ScanSplatLayer, 'gaussianCount' | 'loadedSource'>,

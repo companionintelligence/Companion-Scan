@@ -196,11 +196,12 @@ Layers are source-preserving and individually toggleable.
 
 A trained Gaussian splat is a sidecar file beside the scan (`<base>.splat.ply`;
 Splat finish adds `.compressed.ply` and `.sog`). The editor shows it through
-**Show trained splat** under Splat tools, and the View menu's **Splats &
-photogrammetry** switch drives the same setting
+**Show trained splat** under Splat tools, which starts ticked, and the View
+menu's **Splats & photogrammetry** switch drives the same setting
 (`tests/unit/node/wp-splat-panel-wiring.test.ts`,
-`tests/unit/node/view_layers.test.ts`). It is never a layer inside the GLB: the
-nodes the exporter writes are listed in
+`tests/unit/node/view_layers.test.ts`). The manifest's splat row says the same:
+`visibleByDefault` is true (`tests/unit/server/layers.test.ts`). It is never a
+layer inside the GLB: the nodes the exporter writes are listed in
 `tests/unit/node/glb_provenance.test.ts`, and none of them is a splat.
 
 The manifest knows these layer types (`LAYER_ORDER`, `src/world/layers.ts`):

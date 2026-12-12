@@ -121,18 +121,20 @@ test('a splat layer with only a mesh turns on the mesh and leaves the splat swit
   assert.equal(viewLayerOn(def, next, facts), true)
 })
 
-test('a splat layer with a mesh and a trained splat reads mixed while only the mesh is shown, which is how a place starts', () => {
+test('a splat layer with a mesh and a trained splat reads on when both are shown, which is how a place starts, and mixed once the splat is unticked', () => {
   const facts: ViewLayerFacts = { withContent: { mesh: true, splat: true }, pendingTypes: {} }
   const def = layer('splats')
-  // The mesh starts shown and the trained splat starts hidden, so a place with both starts with one of the two on.
-  assert.equal(LAYERS_HIDDEN_BY_DEFAULT.has('splat'), true)
+  // The mesh and the trained splat both start shown: neither is in the set of layers that start hidden.
+  assert.equal(LAYERS_HIDDEN_BY_DEFAULT.has('splat'), false)
   assert.equal(LAYERS_HIDDEN_BY_DEFAULT.has('mesh'), false)
-  const start: ViewFlagState = { ...emptyViewFlagState(), mesh: true }
+  const shown: ViewFlagState = { ...emptyViewFlagState(), mesh: true, splat: true }
+  assert.equal(viewLayerCheck(def, shown, facts), 'on')
+  // "Show trained splat" unticked in Splat tools leaves the mesh shown: the box must not say "on" while the splat is hidden.
+  const start: ViewFlagState = { ...shown, splat: false }
   assert.equal(viewLayerCheck(def, start, facts), 'mixed')
   assert.equal(viewLayerOn(def, start, facts), false, 'the box must not say "on" while the splat is hidden')
   // The other half reads mixed too; only both shown, or both hidden, is a settled state.
   assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), splat: true }, facts), 'mixed')
-  assert.equal(viewLayerCheck(def, { ...emptyViewFlagState(), mesh: true, splat: true }, facts), 'on')
   assert.equal(viewLayerCheck(def, emptyViewFlagState(), facts), 'off')
   // A click on the mixed box ticks it, and that turns on the rest. The next click clears both.
   const ticked = setViewLayer(start, def, true, facts)

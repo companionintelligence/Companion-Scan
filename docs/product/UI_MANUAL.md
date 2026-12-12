@@ -465,8 +465,9 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   `splat-train` world job (Brush), shows "Trained splat ready — N gaussians" with
   train timing, and a **Show trained splat** toggle that loads the served `.ply`
   into a SparkJS `SplatMesh` under the scan root (`src/viewer/splat-layer.ts`,
-  `viewer.ts:1027-1084`). The toggle starts off, so until it is ticked the ready line
-  ends "It is hidden: tick “Show trained splat” to see it." (pinned by
+  `viewer.ts:1027-1084`). A splat that loaded is drawn: the toggle starts ticked, and
+  its box reads ticked only over a splat that is on screen. Once it is unticked the
+  ready line ends "It is hidden: tick “Show trained splat” to see it." (pinned by
   `tests/unit/node/wp-splat-load-policy.test.ts` and `wp-splat-panel-wiring.test.ts`).
   Skipped/failed runs surface their reason inline
   ("Skipped: …" / "Splat train error: …") instead of loading anything.

@@ -24,12 +24,12 @@ function fnBody(name: string): string {
   return source.slice(start, end)
 }
 
-test('a trained splat starts hidden, and the panel says so rather than only "ready"', () => {
-  // This pins what the editor does (it has started hidden since the layer was added), not a verdict that it is right.
-  // Showing a loaded splat by default is the other way to make the panel honest: if that is chosen, this line, the
-  // hint in formatSplatReadyStatus and the sentence about "Show trained splat" in docs/product/PLACE_SCAN_DESIGN.md
-  // change together.
-  assert.match(source, /^let scanSplatVisible = false$/m)
+test('a trained splat starts shown, and the panel says it is hidden once "Show trained splat" is unticked', () => {
+  // Showing a loaded splat by default was chosen over keeping it hidden behind a hint. The default is written in three
+  // places that say the same: this switch, the layer set in src/world/layers.ts (so a manifest row says
+  // visibleByDefault: true; tests/unit/server/layers.test.ts) and the sentence about "Show trained splat" in
+  // docs/product/UI_MANUAL.md and docs/product/PLACE_SCAN_DESIGN.md.
+  assert.match(source, /^let scanSplatVisible = true$/m)
   assert.match(
     fnBody('renderSplatReadyStatus'),
     /status\.textContent = formatSplatReadyStatus\(splatReadyLayer, scanSplatVisible\)/,
@@ -38,6 +38,19 @@ test('a trained splat starts hidden, and the panel says so rather than only "rea
   assert.match(panel, /\} else if \(m\.status === 'ok'\) \{\n[^\n]*\n\s*splatReadyLayer = layer\n\s*renderSplatReadyStatus\(\)/)
   // No second writer of the ready line that leaves the hint out.
   assert.doesNotMatch(source, /textContent = `Trained splat ready/)
+})
+
+test('"Show trained splat" in the panel is ticked only over a splat that is drawn, and a layer change does not rewrite it', () => {
+  // The switch starts on, so the box cannot be written from the switch alone: a scan with no splat, one over the load
+  // budget, and a skipped or failed run would read as a splat that is shown.
+  assert.match(fnBody('showSplatToggleFor'), /toggle\.checked = scanSplatVisible && Boolean\(layer\?\.loaded\)/)
+  const panel = fnBody('refreshSplatLayerPanel')
+  // Every way a refresh can end says what the box reads: a failed load, a 4D sequence, no splat, one refused, one ready,
+  // a skipped run and a failed one.
+  assert.equal((panel.match(/showSplatToggleFor\(/g) ?? []).length, 7)
+  assert.doesNotMatch(panel, /toggle\.checked/)
+  // syncViewMenu runs on every layer change, over scans with no splat: the panel's box is not its to write.
+  assert.doesNotMatch(fnBody('syncViewMenu'), /splat-layer-toggle|splatToggle/)
 })
 
 test('ticking "Show trained splat", in the panel or in the View menu, redoes the line and the panel checkbox', () => {
