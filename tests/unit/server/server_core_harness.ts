@@ -131,6 +131,8 @@ function baseEnv(root: string): Record<string, string> {
     PANOPTIC_DIR: `${root}/no-tool`,
     SENSENOVA_DIR: `${root}/no-tool`,
     BRUSH_BIN: `${root}/no-tool/brush`,
+    // Not the solver that scripts/native/build-splat-solver.mjs leaves in the checkout, which a Mac that built it would find.
+    SPLATKIT_BIN: `${root}/no-tool/scan-splat-solve`,
     COLMAP_BIN: `${root}/no-tool/colmap`,
   }
 }

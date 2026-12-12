@@ -32,13 +32,18 @@ public final class SplatSolver: @unchecked Sendable {
         }
     }
 
-    public enum Failure: Error, CustomStringConvertible {
+    public enum Failure: Error, Equatable, CustomStringConvertible {
         case noStorage(needed: Int64)
+        /// Training ended, but the splat has hardly any Gaussians of its own: `foreground` outside the background shell.
+        case emptySplat(foreground: Int, minimum: Int)
 
         public var description: String {
             switch self {
             case .noStorage(let needed):
                 return "Not enough free storage: about \(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)) is needed."
+            case .emptySplat(let foreground, let minimum):
+                return "The splat came out empty: training made \(foreground) Gaussians of the scene, and at least \(minimum) are needed. "
+                    + "The capture probably saw too little. Go round something with texture, in even light, with the camera moving."
             }
         }
     }
@@ -56,7 +61,7 @@ public final class SplatSolver: @unchecked Sendable {
     public var evalHoldoutEvery = 0
     /// For a program that can end itself: called on `queue` with the first MLX error, before MLX carries on to arrays
     /// it never computed, which crashes when one is read. It must not return. Without it, the error is thrown when the
-    /// solve's work returns, if it gets that far.
+    /// solve's work returns, if it gets that far. An app sets `terminatingOnMLXError`.
     public var onMLXError: (@Sendable (String) -> Never)?
 
     private let lock = NSLock()
@@ -67,6 +72,25 @@ public final class SplatSolver: @unchecked Sendable {
         self.store = store
         self.pending = pending
         self.settings = settings
+    }
+
+    /// An `onMLXError` for an app. It writes down what failed beside the recovery copy (`PendingCapture.markFailed`), so the
+    /// next launch can say why the solve ended, and then ends the process without running its exit handlers, which a
+    /// failed GPU command can leave hanging or crashing in MLX's and Metal's teardown. `terminate` is for tests.
+    public static func terminatingOnMLXError(
+        pending: PendingCapture,
+        terminate: @escaping @Sendable (Int32) -> Never = { _exit($0) }
+    ) -> @Sendable (String) -> Never {
+        { message in
+            pending.markFailed(SplatSolver.readableMessage(message))
+            terminate(1)
+        }
+    }
+
+    /// An error's text for the person. MLX ends its messages with the source file that raised them, a path on the
+    /// machine that built the library.
+    public static func readableMessage(_ error: Any) -> String {
+        "\(error)".replacingOccurrences(of: " at /.*:[0-9]+$", with: "", options: .regularExpression)
     }
 
     /// Stops the solve at its next checkpoint. The completion gets `SolveGate.Cancelled`. The recovery copy stays;
@@ -90,6 +114,10 @@ public final class SplatSolver: @unchecked Sendable {
             if cancelRequested { SolveGate.cancel() }
             lock.unlock()
             let result = Result { try run(scene: scene, resumed: resumed, events: events) }
+            // Why it ended, beside the recovery copy it left, for the next launch to say. A cancel is not a failure.
+            if case .failure(let error) = result, !(error is SolveGate.Cancelled) {
+                pending.markFailed(Self.readableMessage(error))
+            }
             lock.lock()
             running = false
             SolveGate.clearCancel()
@@ -107,7 +135,9 @@ public final class SplatSolver: @unchecked Sendable {
         if let limit = settings.cacheLimitBytes { MLX.Memory.cacheLimit = limit }
         defer { MLX.Memory.cacheLimit = cacheLimit }
 
-        // The recovery copy, which also lets training release the frames from memory.
+        // The recovery copy, which also lets training release the frames from memory. A resumed one keeps it, and the
+        // note of why the last try stopped goes: this try writes its own if it stops too.
+        if resumed { pending.clearFailure() }
         var dataset: CaptureDatasetFiles? = resumed ? scene.savedDataset : nil
         if !resumed {
             let url = try pending.prepare()
@@ -145,7 +175,7 @@ public final class SplatSolver: @unchecked Sendable {
         try withError {
             try reportingMLXErrors {
                 try SolveGate.checkpoint()
-                let geometry = CaptureTraining.prepareGeometry(scene: scene, log: note)
+                let geometry = try CaptureTraining.prepareGeometry(scene: scene, log: note)
                 try SolveGate.checkpoint()
                 let cap = settings.gaussianCap
                 _ = try CaptureTraining.train(
@@ -170,9 +200,15 @@ public final class SplatSolver: @unchecked Sendable {
 
         progress.startExport()
         events.progress(progress)
-        let record = try SplatPackager.package(
-            id: id, store: store, createdAt: started, frameCount: frameCount, iterations: iterations,
-            duration: Date().timeIntervalSince(started))
+        let record: SplatRecord
+        do {
+            record = try SplatPackager.package(
+                id: id, store: store, createdAt: started, frameCount: frameCount, iterations: iterations,
+                duration: Date().timeIntervalSince(started))
+        } catch {
+            log.write("=== not finished: \(Self.readableMessage(error)) ===")
+            throw error
+        }
         finished = true
         log.write(String(format: "=== done in %.0f s: %d gaussians ===", record.durationSeconds, record.gaussianCount))
         log.close()

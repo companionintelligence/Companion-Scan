@@ -635,6 +635,64 @@ was gone after the solve, and iOS logged a disk-writes report for the app (no ac
 
 Not checked: *View*, *Share*, a pause in the background, heat over a longer solve, and a phone with less memory.
 
+## The splat solve on a Mac, with a synthetic capture, 2026-12-11
+
+The solver the iPhone app and the Mac app share (`mobile/ios/SplatKit`, the command `scan-splat-solve`), built and run
+on an M2 Max (macOS and Xcode 27.2) from `main` after #387. **No real capture took part.** Every number is from the
+package's own synthetic scene: a textured box rendered into 60 frames of 480 x 360, with exact poses
+(`SessionFolderTests/testExportASyntheticSession`, 60 frames).
+
+- `node scripts/native/build-splat-solver.mjs` built it in 2 min 19 s, and `scan-splat-solve --check` answered
+  *supported* on this Mac (exit 0).
+- The solver's end-to-end tests (`TEST_RUNNER_SPLATKIT_E2E=1 ... -only-testing:SplatSolveTests/SplatSolveEndToEndTests`)
+  passed. A capture became a splat of 26,000 Gaussians (20,000 and the 6,000 of the background shell) in 40 s at the
+  test's small settings, and a cancelled solve left no splat and kept its recovery copy for a resume. The test checks
+  counts, the order of the stages and the scene's centre and size, not picture quality.
+- The command on the exported session, run one at a time with `--holdout 8`: 8 of the 60 frames kept out of training and
+  scored. The scores are the trainer's raw ones, not its colour-corrected pair.
+
+| Quality | Iterations | Gaussians (6,000 are the shell) | Time | Held-out PSNR / SSIM | Training PSNR / SSIM | Peak memory |
+|---|---|---|---|---|---|---|
+| High | 12,000 | 195,849 | 196 s | 27.31 dB / 0.915 | 28.94 dB / 0.943 | 4.7 GB |
+| High | 12,000 | 196,641 | 215 s | 27.16 dB / 0.916 | 28.66 dB / 0.943 | 4.7 GB |
+| High | 12,000 | 203,565 | 208 s | 27.50 dB / 0.917 | 29.12 dB / 0.946 | 4.5 GB |
+| Standard | 500 | 293,659 | 14 s | 26.92 dB / 0.888 | 27.17 dB / 0.891 | 2.9 GB |
+
+Every run exited 0 and wrote a PLY, an SPZ and a view SPZ. The thermal state stayed *nominal* or *fair*. The Mac was in
+ordinary use, with other programs open, so the times are indicative, not a benchmark. High took about 15 times as long
+as Standard for 0.2 to 0.6 dB more. The desktop app asks for High.
+
+### The same scene again, with the guards
+
+The guards (the empty-splat floor, the errors in place of the traps, the note of a failed solve) were then added, the
+command was rebuilt, and the same session was solved again, one run at a time. The command of `main` was rebuilt as well
+and run twice at High, with one run of the guarded command between them, to see whether anything moved:
+
+| Command | Quality | Gaussians | Time | Held-out PSNR / SSIM | Peak memory |
+|---|---|---|---|---|---|
+| With the guards | Standard | 295,712 | 12 s | 26.97 dB / 0.887 | 2.9 GB |
+| With the guards | High | 196,244 | 251 s | 27.02 dB / 0.913 | 4.8 GB |
+| With the guards | High | 202,954 | 228 s | 26.87 dB / 0.912 | 4.3 GB |
+| With the guards | High | 196,401 | 231 s | 27.24 dB / 0.915 | 4.4 GB |
+| `main`, rebuilt | High | 193,008 | 213 s | 25.29 dB / 0.909 | 4.4 GB |
+| `main`, rebuilt | High | 192,835 | 260 s | 27.00 dB / 0.914 | 4.8 GB |
+
+All exited 0. With every number masked, the log of a solve with the guards has the same lines as the log of one without
+them, except for the folder it wrote to and the lines that set a speed against the baseline. So the guards left the path
+that works as it was.
+
+The eight runs at High (three in the first table, five here) scored 25.3 to 27.5 dB on the held-out frames. Seven of
+them span 26.9 to 27.5 dB. The odd one is a run of `main` that scored 1.1 dB higher after
+the trainer's colour correction (for the others it moved the score by -0.1 to +0.2 dB), so its colours sat off from the
+pictures it was scored against; why was not looked into. The Gaussians at High vary by 6% between runs. So a difference
+of a dB or less between two runs of one scene is not evidence of anything, and a held-out number from one run of a real
+capture is a rough reading, not a measurement.
+
+Not checked: a real capture (a room's noise, light and pose drift, and the size of splat it asks for), a signed build on
+a phone and its memory limit, more than 60 frames in this run, Brush or Spirula on a Linux GPU, and the handler for a GPU
+error (`SplatSolver.terminatingOnMLXError`: a test shows it writes its note before the app ends, with a stand-in for the
+ending; no MLX failure was provoked, on a Mac or on a phone).
+
 ## Browser AR on an Android tablet, 2026-12-08
 
 The scanner at `/` on a Galaxy Tab S8 Ultra (Android 16, Chrome 158, ARCore 1.57), served over USB from the one-client build (#362),

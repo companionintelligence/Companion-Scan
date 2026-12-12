@@ -82,7 +82,11 @@ private struct StartScreen: View {
                     if !SplatSolveSupport.isSupported {
                         Card { Label(SplatSolveSupport.unsupportedReason, systemImage: "exclamationmark.triangle.fill").font(.footnote) }
                     }
-                    if let pending = model.pendingCapture { pendingCard(pending) }
+                    if let pending = model.pendingCapture {
+                        pendingCard(pending)
+                    } else if let failure = model.lastFailure {
+                        failureCard(failure)
+                    }
                     if model.supportsHighQuality { qualityPicker }
                     if model.screen == .requestingCamera {
                         ProgressView("Waiting for the camera…").frame(maxWidth: .infinity)
@@ -152,6 +156,10 @@ private struct StartScreen: View {
             Label("A capture was not finished", systemImage: "clock.arrow.circlepath").font(.headline)
             Text("\(pending.frameCount) frames, \(pending.date.formatted(date: .abbreviated, time: .shortened)). They are on this iPhone.")
                 .font(.footnote)
+            if let failure = model.lastFailure {
+                Text("The last try stopped: \(failure.message)")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
             HStack {
                 Button("Make its splat") { model.resumePending() }
                     .buttonStyle(.borderedProminent).foregroundStyle(SplatTheme.onAccent)
@@ -164,6 +172,16 @@ private struct StartScreen: View {
             Button("Discard", role: .destructive) { model.discardPending() }
         } message: {
             Text("Its frames are deleted. This cannot be undone.")
+        }
+    }
+
+    /// A solve that ended without a splat and left no capture to try again, so there is nothing else to say why.
+    private func failureCard(_ failure: PendingCapture.Failure) -> some View {
+        Card {
+            Label("The last splat was not made", systemImage: "xmark.octagon").font(.headline)
+            Text(failure.message).font(.footnote).textSelection(.enabled)
+            Button("Dismiss") { model.dismissLastFailure() }
+                .buttonStyle(.bordered)
         }
     }
 

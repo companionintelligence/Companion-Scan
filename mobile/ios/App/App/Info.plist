@@ -69,9 +69,9 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan uses the camera to capture room walkthrough frames and LiDAR depth for on-device 3D reconstruction, and to upload captures to your configured Companion Server when modeling or object labeling is enabled.</string>
+	<string>Scan uses the camera to follow the phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The optional Room scan also uses LiDAR. If you add your own Scan server, Scan can send photos and walkthrough videos there to build 3D models and name objects.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Scan connects to your Companion Server on the local network when you enter a local server address.</string>
+	<string>Scan connects to your Scan server on the local network when you enter a local server address.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Scan records where each walkthrough was taken and looks up its street address.</string>
 	<key>NSMicrophoneUsageDescription</key>

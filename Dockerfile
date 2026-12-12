@@ -78,7 +78,7 @@ COPY src/geo/tile-source.ts ./src/geo/tile-source.ts
 
 # Runtime worker scripts. The Python workers (lingbot-map, splat-detect) and
 # the Brush trainer need GPU-capable hosts — install them on the host and point
-# LINGBOT_MAP_PYTHON / SPLAT_DETECT_PYTHON / SPLAT_TRAIN_BIN at them; the jobs
+# LINGBOT_MAP_PYTHON / SPLAT_DETECT_PYTHON / BRUSH_BIN at them; the jobs
 # degrade gracefully (skippedReason) when the binaries are absent.
 # NOTE: these are spawned by server/main.ts at runtime, so their own imports must be
 # here too — ingest-{video,photos}.mjs both `import './ingest-quality.mjs'`.

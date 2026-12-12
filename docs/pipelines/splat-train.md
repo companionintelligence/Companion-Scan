@@ -364,7 +364,8 @@ scans/
 ├── <base>.glb                       ←  original SLAM scan from the mobile app
 ├── <base>.splat.ply                 ←  trained Gaussian splat (this integration)
 ├── <base>.compressed.ply            ←  optional compressed variant (if Brush emits one)
-└── <base>.splat-train.manifest.json ←  run index: status/gaussianCount/params/timing
+├── <base>.splat-train.manifest.json ←  run index: status/gaussianCount/params/timing
+└── <base>.splat-train.log           ←  SplatKit only: the solver's own log of the run that made the splat
 ```
 
 and inside the session:
@@ -373,9 +374,10 @@ and inside the session:
 scans/sessions/<sessionId>/brush-dataset/…   ←  the Nerfstudio dataset Brush trained on
 ```
 
-All three sidecars are served through the gated `/scans/…` route via a suffix
-allowlist (`.splat.ply`, `.compressed.ply`, `.splat-train.manifest.json`), with
-the same path-traversal guard as the `.glb` route.
+The sidecars are served through the gated `/scans/…` route via a suffix
+allowlist (`.splat.ply`, `.compressed.ply`, `.splat-train.manifest.json`, `.splat-train.log`), with
+the same path-traversal guard as the `.glb` route. The same list is what a scan's deletion takes beside it, so the
+log goes with its scan. A log is served with the server paths in it cut to file names, as a manifest is.
 
 ## Skipping / error contract
 
@@ -384,7 +386,7 @@ The driver never hard-crashes the server; every run writes a manifest:
 | `status` | When | UI shows |
 |----------|------|----------|
 | `ok` | The trainer produced a `.ply` | Gaussian count + splat layer link |
-| `skipped` | `BRUSH_BIN` (or `SPIRULA_BIN`) missing/unrunnable, the scan has no keyframes, or a pose solve was needed and COLMAP is absent | `skippedReason` + a `remediation` hint |
+| `skipped` | `BRUSH_BIN` (or `SPIRULA_BIN`, or `SPLATKIT_BIN`) missing/unrunnable, the scan has no keyframes, a pose solve was needed and COLMAP is absent, or `scan-splat-solve` exits 3 (this machine cannot solve) | `skippedReason` + a `remediation` hint |
 | `error` | Dataset build failed, the trainer exited non-zero, or no `.ply` was exported | Error message + stderr tail |
 
 Every `error` branch puts a diagnosis on the **manifest**, not only in the
@@ -428,6 +430,50 @@ turned 180° about Z; the editor places it by the scan's placement, with no spla
 `tool: "splatkit"`). The `splat-detect` boxes are not yet turned the same way, so on a SplatKit splat they sit
 rotated. A walk needs at least 12 sharp frames and has to move round what it shows: turning on the spot
 gives no depth.
+
+How the command's result becomes a manifest (`server/splat/splatkit_train.ts`):
+
+| It exits | Meaning | `status` |
+|---|---|---|
+| 0, with a `done` event | Solved | `ok`, with `<base>.splat.ply`, the manifest and the log below |
+| 3 | This machine cannot solve: not Apple silicon, a build missing its resource bundles, or a GPU that will not run it | `skipped`, with the command's own words as `skippedReason` and how to build it, or switch back to Brush, as `remediation`. Nothing is wrong with the capture |
+| 1, 2, 130, or no `done` event | Failed, refused the capture (too few frames), or was stopped. A failure includes a capture whose every frame was dropped, and a splat with fewer than 1,000 Gaussians of its own (outside the 6,000 of the background shell), which the command refuses to call a splat | `error`, with its words. Its work folder stays in the session folder, with `solve.log` in it |
+
+- **Its log is kept.** On a solve, its `solve.log` is copied to `<base>.splat-train.log` before its work folder goes
+  (cut from the front past 1 MB), and the manifest's `solveLog` names it. A run of the same scan that follows and
+  skips or fails removes the old one, so a log is never left beside the manifest of a run it does not belong to.
+- **Refined poses are not used.** The command trains from the poses the phone recorded and refines them itself. A
+  request with `useRefinedPoses` is answered with `refinedPoses: { used: false, … }` on the manifest, and the job's
+  result says so, as it does for the other two trainers.
+
+### Held-out scores (opt-in)
+
+A `splat-train` job asked with `payload.evalHoldout === true` keeps every 8th frame out of training and scores the
+splat on them. It is off unless asked, because the splat then trains on 7 frames in 8, so it is not the one a person
+would otherwise get, and a held-out run is its own job: it is not deduped with a plain run waiting for the same scan.
+The spec is `docs/factory/24-capture-and-solve-lessons/0002-splat-quality-scores.md`; only SplatKit does it so far.
+
+- **SplatKit.** The command is run with `--holdout 8`. Its `done` event carries `holdout.heldOut.{psnr, ssim}` and
+  `holdout.training.{psnr, ssim}`, and its log says how many frames it held out. The manifest gets `holdout`
+  (`SplatHoldoutScores`, `src/world/manifests.ts`): PSNR rounded to 0.01, SSIM to 0.001, the frame counts, the
+  training scores beside them (a wide gap means overfitting), `lpips: null` with `missing: ['lpips']`, and
+  `computedBy: 'trainer'`. A run that was asked and has no scores, or no frame counts, gets `holdoutError` instead,
+  one sentence, and stays `ok`: the training worked. A run that was not asked has neither field and the same
+  arguments as before.
+- **Brush and Spirula** ignore the request, and the job's result says that the scores were asked for and not measured.
+- **The scores are raw**, not colour-corrected. The trainer prints a colour-corrected pair beside them, and Scan3D
+  reports only the corrected kind, so the two do not compare. Compare scores only within one scene.
+- **On the Mac app,** the solve is run with `--holdout` only when `SPLATKIT_HOLDOUT` is set in the app's environment:
+  `1` or `true` for one frame in eight, or a number from 2 to 1000. The scores come back with the summary and are in
+  the solver's log; the editor does not show them yet.
+
+### What SplatKit has been shown to do
+
+Only on synthetic captures, on one Mac: a 60-frame session solved at `high` in 3 to 4½ minutes (eight runs; the held-out
+PSNR was 26.9 to 27.5 dB in seven and 25.3 dB in one), and at `standard` in 12 to 14 seconds with 26.9 to 27.0 dB. The
+runs, their numbers and what they did not check are in
+[DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#the-splat-solve-on-a-mac-with-a-synthetic-capture-2026-12-11). No
+real capture has been solved by it.
 
 ### Licensing — process invocation only
 
@@ -577,6 +623,13 @@ npm run test:splat:unit
 # The Spirula backend's unit tests on their own. `npm run test:server` sweeps the
 # whole directory and picks them up too.
 node --test tests/unit/server/spirula_train.test.ts
+
+# The SplatKit backend with the command stood in, and the held-out scores it records. No Mac needed.
+node --experimental-strip-types --no-warnings --test tests/unit/server/splatkit_train.test.ts tests/unit/server/splat_holdout.test.ts
+
+# The SplatKit solver itself, on an Apple silicon Mac: the package's tests, and its GPU ones only when asked.
+# See mobile/ios/SplatKit/VENDORED.md, "Building and testing".
+cd mobile/ios/SplatKit && TEST_RUNNER_SPLATKIT_E2E=1 xcodebuild test -scheme SplatKit-Package -destination 'platform=macOS'
 
 # Real brush-cli, ~200 iterations, on a session already on this box. Opt-in:
 # it needs a GPU and a built Brush, so it is skipped unless BRUSH_E2E=1.

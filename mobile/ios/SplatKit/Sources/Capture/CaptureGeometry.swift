@@ -186,8 +186,8 @@ extension CaptureTraining {
         // frame set and lens undistortion stay as BA left them, so only the poses differ.
         revertToARKitPoses: Bool = false,
         log: (String) -> Void = { print($0) }
-    ) -> CaptureGeometry {
-        precondition(!scene.frames.isEmpty, "CapturedScene has no frames")
+    ) throws -> CaptureGeometry {   // Companion Scan: throws CaptureTrainingError where upstream stopped the process.
+        guard !scene.frames.isEmpty else { throw CaptureTrainingError.noFrames }   // Companion Scan
         logIntake(scene: scene, log: log)
 
         // [timing] Diagnostic log of per-phase preprocessing wall-clock.
@@ -199,7 +199,7 @@ extension CaptureTraining {
             tMark = now
         }
 
-        let intake = filterFrames(
+        let intake = try filterFrames(   // Companion Scan: try
             scene: scene, frameQualityFilter: frameQualityFilter,
             opticalFlowDiagnostics: opticalFlowDiagnostics, flowSoftWeight: flowSoftWeight, log: log)
         phaseMs("intake(outlier+quality+flow)")

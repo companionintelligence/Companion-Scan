@@ -278,6 +278,27 @@ test('F-29: with SPLAT_BACKEND=spirula the splat-train worker is spirula', async
   }
 })
 
+test('F-29: with SPLAT_BACKEND=splatkit and no solver on the machine, splat-train is a skip that says how to build it', async () => {
+  // The harness points SPLATKIT_BIN at nothing, so this holds on a Mac that has built the solver into its checkout too.
+  const server = await startServer({ SPLAT_BACKEND: 'splatkit' }, seedFrames)
+  try {
+    await defaultWorldTokens(server)
+    const frames = (await server.get('/worlds/default')).json<{ scans: Row[] }>().scans.find((row) => row.filename === FRAMES_SCAN)!
+    // Asked for refined poses and held-out scores too. A run that does not start gives neither, and says why it did not start.
+    const queued = await queue(server, 'default', { type: 'splat-train', scanId: frames.scanId, payload: { useRefinedPoses: true, evalHoldout: true } })
+    const job = await waitForJob(server, 'default', queued.jobId)
+    assertEquals(job.workerId, 'splatkit')
+    assertEquals(job.status, 'completed', server.log())
+    assertMatch(job.result ?? '', /^Splat train skipped: SplatKit solver \(scan-splat-solve\) not found/)
+    assertEquals(job.artifacts?.map((artifact) => artifact.type), ['splat-skip'])
+    assertMatch(String(job.artifacts?.[0]?.metadata?.['remediation']), /build-splat-solver\.mjs/)
+    const manifest = (await server.get(`/scans/${FRAMES_SCAN.replace(/\.glb$/, '')}.splat-train.manifest.json`)).json<Record<string, unknown>>()
+    assertEquals([manifest['tool'], manifest['status']], ['splatkit', 'skipped'])
+  } finally {
+    await server.stop()
+  }
+})
+
 test('F-27: past the pump\'s deadline a job that can stop does, and says why', async () => {
   const server = await startServer({ WORLD_JOB_DEADLINE_MS: '50' })
   try {
