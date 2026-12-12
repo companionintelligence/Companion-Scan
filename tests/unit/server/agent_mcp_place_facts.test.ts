@@ -73,6 +73,9 @@ const LIVING_ROOM = [
 const world = (things: Thing[] = [], thingObservations: ThingObservation[] = []): Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> =>
   ({ worldId: 'world-home', things, thingObservations })
 
+/** A rectangle's outline on the floor: x from `left` to `right`, z from `near` to `far`. */
+const rect = (left: number, right: number, near: number, far: number): Array<[number, number]> => [[left, near], [right, near], [right, far], [left, far]]
+
 test('repeat sightings of one object merge, and a guessed position is counted apart', () => {
   const scan: ScanInput = { scan: scanManifest({ scanId: 'scan-living' }), meta: { detections: LIVING_ROOM } }
   const { objects, unplacedSightings, scansOutsidePlaceFrame, notes } = placeObjects(world(), [scan])
@@ -342,10 +345,46 @@ test('floor area: scans not placed together are not added up; the largest is giv
   const area = estimateFloorArea([a, b])
   assertEquals([area.area?.value, area.combined, area.area?.evidence], [60, 'largest', ['a']])
   assert(area.notes.some((n) => n.includes('"Ground floor"') && n.includes('not added up')))
-  const together = estimateFloorArea([{ ...a, scan: { ...placed('a') } }, { ...b, scan: { ...placed('b') } }])
+  const together = estimateFloorArea([
+    { ...a, scan: { ...placed('a') }, floorPlan: { ...a.floorPlan!, outlines: [rect(0, 10, 0, 6)] } },
+    { ...b, scan: { ...placed('b') }, floorPlan: { ...b.floorPlan!, outlines: [rect(20, 25, 0, 3)] } },
+  ])
   assertEquals([together.area?.value, together.combined, together.area?.method], [75, 'sum', 'sum-of-scans'], 'placed scans with plans are summed')
   assertEquals([together.area?.basis, together.area?.evidence], ['estimated', ['a', 'b']], 'the weakest part decides the basis')
   assertEquals(together.perScan.map((s) => [s.scan, s.area.value]), [['a', 60], ['b', 15]])
+})
+
+/** `localToWorld` of a scan that stands `x` metres along the Place's x axis. */
+const shifted = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]
+
+test('floor area: floor two placed scans both cover is counted once, and such a sum is not called measured (MCP-03)', () => {
+  const plan = (scanId: string, outline: Array<[number, number]>, areaM2: number, x = 0): ScanInput =>
+    ({ scan: { ...placed(scanId), name: scanId, localToWorld: shifted(x) }, meta: {}, floorPlan: { areaM2, roomCount: 1, units: 'm', outlines: [outline] } })
+  // One 8 m by 5 m flat, scanned three times.
+  const thrice = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), plan('b', rect(0, 8, 0, 5), 40), plan('c', rect(0, 8, 0, 5), 40)])
+  assertEquals([thrice.area?.value, thrice.combined, thrice.area?.method], [40, 'largest', 'floor-plan'])
+  assert(thrice.notes.some((n) => n.includes('less than 1 m² of floor it does not have')), thrice.notes.join(' | '))
+  // The second scan's own frame starts 6 m along the Place: 2 m by 5 m of it is floor the first has.
+  const overlapping = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), plan('b', rect(0, 6, 0, 5), 30, 6)])
+  assertEquals([overlapping.area?.value, overlapping.combined, overlapping.area?.basis, overlapping.area?.confidence], [60, 'sum', 'estimated', 'low'])
+  assert(overlapping.notes.some((n) => n.includes('less the 10 m²')), overlapping.notes.join(' | '))
+  // Two rooms side by side add up as before, as measured as their plans.
+  const apart = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), plan('b', rect(0, 6, 0, 5), 30, 8)])
+  assertEquals([apart.area?.value, apart.combined, apart.area?.basis, apart.area?.confidence], [70, 'sum', 'measured', 'medium'])
+  // Without an outline there is no telling which floor a scan covers, so it is not added.
+  const blind = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), { scan: placed('b'), meta: {}, floorPlan: { areaM2: 30, roomCount: 1, units: 'm' } }])
+  assertEquals([blind.area?.value, blind.combined], [40, 'largest'])
+  assert(blind.notes.some((n) => n.includes('records no floor outline')), blind.notes.join(' | '))
+})
+
+test("floor area: the runtime's floor planes are compared where they stand in the Place (MCP-03)", () => {
+  const scan = (scanId: string, x: number): ScanInput => ({
+    scan: placed(scanId),
+    meta: { sceneGraph: { planes: [{ semanticLabel: 'floor', areaM2: 12, pose: { position: { x, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, polygon: [[-2, -1.5], [2, -1.5], [2, 1.5], [-2, 1.5]] }] } },
+  })
+  assertEquals(estimateFloorArea([scan('a', 0), scan('b', 0)]).area?.value, 12)
+  assertEquals(estimateFloorArea([scan('a', 0), scan('b', 2)]).area?.value, 18)
+  assertEquals(estimateFloorArea([scan('a', 0), scan('b', 10)]).area?.value, 24)
 })
 
 test('floor area: nothing to measure says so', () => {

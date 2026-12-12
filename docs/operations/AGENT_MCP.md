@@ -136,7 +136,7 @@ file sizes are plain numbers, not figures.
 | `floor-plan` | The floor-plan job's room outlines | `measured` when the plan is in metres; `estimated` for the runtime's estimate of metres, for a scan that recorded no scale (low confidence, taken as metres), and for a plan that does not say. A plan in its point cloud's own units is left out. |
 | `room-planes` | The runtime's floor planes, summed | `measured`, high |
 | `scan-footprint` | The floor the walk saw around its path and the objects it placed | `estimated`, low |
-| `sum-of-scans` | Several placed scans' areas added up | The weakest of the parts |
+| `sum-of-scans` | Several placed scans' areas added up, floor that two of them cover counted once | The weakest of the parts; `estimated`, low confidence, when they share floor |
 | `thing-count` | Objects after repeat sightings merged | `estimated`; low confidence when the objects come from more than one frame, since one object may then be counted twice |
 | `seat-rule` | Seats per object by type | `estimated` |
 | `vision-model`, `scene-box`, `measured-fact`, `entered` | A size, weight, capacity or value from the vision model, a box the runtime measured, another recorded measurement, or a person | From the facts' sources; for a size, the weakest side decides |
@@ -174,8 +174,10 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
 - **Floor area**, per scan, from the best source it has: the floor-plan job's plan, then the runtime's floor planes, then
   the floor the walk saw (grid cells near the path, near objects placed by depth, and along the line of sight to them).
   The last is a rough, low-confidence figure, usually under the true area, and says so. Scans are added up only when all
-  are placed in the Place and none is a footprint; otherwise the largest is given, and the notes say which of the two
-  held.
+  are placed in the Place, none is a footprint and each records its floor outline (the plan's rooms, or the planes).
+  Floor that two outlines both cover, on a 10 cm grid in the Place frame, is counted once, and such a sum is `estimated`
+  with low confidence. Otherwise, or when the others add less than 1 m² to it, the largest single scan is given, and the
+  notes say why. A scan that stands in the wrong place cannot be told from one of another room.
 - **Colours** of objects are the vision model's; the frame palette is k-means over 16 sampled frames, each brightened
   first so a dim room does not read as brown and black.
 - **Areas** are the Place's own hierarchy, as people set it up (`Project.areas`, or the floors and rooms of an older

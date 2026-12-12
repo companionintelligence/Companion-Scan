@@ -10,13 +10,13 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
-import type { FloorPlanUnits, PlaceArea, Project, WorldProject } from '../../src/world/types.ts'
+import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
 import { summarizePlan } from '../floor_plan.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
-import { brightenFrame, type ColorSwatch, dominantColors, type ScanInput } from './place_facts.ts'
+import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
 import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
 
 export interface FilePlaceSourceDeps {
@@ -58,6 +58,21 @@ const PHOTO_MAX_PX = 1024
 
 const KEYFRAME_RE = /^kf-(\d+)\.jpe?g$/i
 const UNITS: ReadonlySet<string> = new Set<FloorPlanUnits>(['m', 'm-estimated', 'session', 'cloud'])
+
+/**
+ * A plan's rooms as floor outlines in the scan's frame: plan (u, v) is the scan's (x, −z) (FloorPlanFile). Undefined for
+ * a plan drawn in another frame, or with no outline to read.
+ */
+function roomOutlines(plan: Partial<FloorPlanFile>): FloorOutlines | undefined {
+  if (plan.frame !== 'scan' || plan.upAxis !== 'y' || !Array.isArray(plan.rooms)) return undefined
+  const outlines: Array<Array<[number, number]>> = []
+  for (const room of plan.rooms) {
+    const points = Array.isArray(room?.polygon) ? room.polygon : []
+    if (points.length < 3 || !points.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return undefined
+    outlines.push(points.map(([u, v]): [number, number] => [u, -v]))
+  }
+  return outlines.length > 0 ? outlines : undefined
+}
 
 async function readJson(file: string): Promise<unknown> {
   try {
@@ -142,13 +157,15 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         const text = await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8')
         const summary = summarizePlan(text)
         // What the plan's numbers are in (FloorPlanFile.units): the area is square metres only when they are metres.
-        const units = (JSON.parse(text) as { units?: unknown }).units
+        const plan = JSON.parse(text) as Partial<FloorPlanFile>
         if (summary) {
+          const outlines = roomOutlines(plan)
           floorPlan = {
             areaM2: summary.areaM2,
             roomCount: summary.roomCount,
             ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
-            ...(typeof units === 'string' && UNITS.has(units) ? { units: units as FloorPlanUnits } : {}),
+            ...(typeof plan.units === 'string' && UNITS.has(plan.units) ? { units: plan.units } : {}),
+            ...(outlines ? { outlines } : {}),
           }
         }
       } catch { /* no floor plan */ }

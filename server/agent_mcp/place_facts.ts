@@ -22,12 +22,14 @@
  * redaction (server/assist/assist_redaction.ts) before an agent sees it.
  */
 import { createHash } from 'node:crypto'
+import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
 import { objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
-import { identityMatrix } from '../../src/world/geo.ts'
+import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type {
   FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
+import { scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
 import { type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
@@ -43,13 +45,19 @@ export interface ScanInput {
   scan: ScanManifest
   /** The upload sidecar (`<base>.json`), or `{}` when there is none. */
   meta: Record<string, unknown>
-  /** The floor-plan job's headline numbers (`<base>.floor-plan.json`), when it has run, with the units the plan is in. */
-  floorPlan?: { areaM2: number; roomCount: number; disclaimer?: string; units?: FloorPlanUnits } | null
+  /**
+   * The floor-plan job's headline numbers (`<base>.floor-plan.json`), when it has run, with the units the plan is in.
+   * `outlines` are its rooms' floor outlines as (x, z) in the scan's frame, when the plan is drawn in that frame.
+   */
+  floorPlan?: { areaM2: number; roomCount: number; disclaimer?: string; units?: FloorPlanUnits; outlines?: FloorOutlines } | null
   /** Where the camera went, on the floor plane (x, z), in the scan's own frame. */
   cameraPath?: ReadonlyArray<{ x: number; z: number }>
   /** How many camera frames the scan's session keeps: get_scan_photo's `frame` runs from 0 to one less. */
   frameCount?: number
 }
+
+/** Floor outlines, each a polygon of (x, z) points on the floor. */
+export type FloorOutlines = ReadonlyArray<ReadonlyArray<readonly [number, number]>>
 
 export type PositionFrame = 'place' | 'scan'
 
@@ -560,11 +568,64 @@ function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
   }
 }
 
+/** Cell size for comparing the floor two scans cover, metres. */
+const OUTLINE_CELL_M = 0.1
+/** Cells one outline's bounding box may hold before outlines are not compared: 100 m square. */
+const OUTLINE_CELLS_MAX = 1_000_000
+
+/** A scan's floor outlines in the Place frame: its plan's rooms, else the runtime's floor planes. Null when not recorded. */
+function outlinesInPlace(input: ScanInput, method: Method): FloorOutlines | null {
+  let outlines: FloorOutlines = []
+  if (method === 'floor-plan') outlines = input.floorPlan?.outlines ?? []
+  else if (method === 'room-planes') {
+    const floors = scenePlanSource(input.meta)?.planes.filter((plane) => plane.label === 'floor') ?? []
+    // Every plane the area counts must have its outline, else some floor would be compared with nothing.
+    const counted = (input.meta['sceneGraph'] as { planes: Array<{ semanticLabel?: unknown }> }).planes.filter((plane) => plane?.semanticLabel === 'floor')
+    if (floors.length >= counted.length) outlines = floors.map((plane) => plane.outline.map((p): [number, number] => [p.x, p.z]))
+  }
+  if (outlines.length === 0) return null
+  const matrix = input.scan.localToWorld && input.scan.localToWorld.length === 16 ? input.scan.localToWorld : identityMatrix()
+  return outlines.map((polygon) => polygon.map(([x, z]): [number, number] => {
+    const at = transformPoint(matrix, { x, y: 0, z })
+    return [at.x, at.z]
+  }))
+}
+
+/** The grid cells whose middle one of the outlines holds. Null when an outline is too large to compare. */
+function outlineCells(outlines: FloorOutlines): Set<string> | null {
+  const cells = new Set<string>()
+  for (const polygon of outlines) {
+    const xs = polygon.map(([x]) => Math.floor(x / OUTLINE_CELL_M))
+    const zs = polygon.map(([, z]) => Math.floor(z / OUTLINE_CELL_M))
+    const [left, right, near, far] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+    if (!((right - left + 1) * (far - near + 1) <= OUTLINE_CELLS_MAX)) return null
+    for (let i = left; i <= right; i++) {
+      for (let j = near; j <= far; j++) {
+        if (pointInPolygon((i + 0.5) * OUTLINE_CELL_M, (j + 0.5) * OUTLINE_CELL_M, polygon)) cells.add(`${i},${j}`)
+      }
+    }
+  }
+  return cells
+}
+
+/** How much of the scans' floor adding them up would count more than once, in m². Null when they cannot be compared. */
+function floorCountedTwice(scans: readonly FloorOutlines[]): number | null {
+  const all = new Set<string>()
+  let summed = 0
+  for (const outlines of scans) {
+    const cells = outlineCells(outlines)
+    if (!cells) return null
+    summed += cells.size
+    for (const cell of cells) all.add(cell)
+  }
+  return (summed - all.size) * OUTLINE_CELL_M * OUTLINE_CELL_M
+}
+
 /**
  * How much floor the Place has. Per scan, the best source it has: a floor plan, then the runtime's floor planes, then
- * the footprint of the walk. The Place's figure is the sum only when every scan is placed in the Place and none came
- * from the footprint; otherwise scans may cover the same rooms, so it is the largest single scan, said as such, with
- * whichever of the two reasons held.
+ * the footprint of the walk. The Place's figure adds the scans up only when every scan is placed in the Place, none
+ * came from the footprint and each records its floor outline; floor that two outlines both cover is counted once. Else,
+ * and when the others add no floor to it, it is the largest single scan, said as such, with the reason.
  */
 export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimate {
   const perScan: ScanArea[] = []
@@ -594,34 +655,49 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
   if (perScan.length === 0) {
     return { area: null, combined: 'none', perScan, notes: [...notes, 'No scan has a floor plan, floor planes or a recorded walk to measure.'] }
   }
-  const allPlaced = scans.every((input) => scanTakesPartInThingMatching(input.scan))
-  const anyFootprint = perScan.some((s) => s.area.method === 'scan-footprint')
-  let area: Figure
-  let combined: FloorAreaEstimate['combined']
-  if (allPlaced && !anyFootprint && perScan.length > 1) {
-    const parts = perScan.map((s) => s.area)
-    area = areaFigure(
-      parts.reduce((sum, part) => sum + part.value, 0),
-      weakestBasis(parts.map((part) => part.basis)),
-      'sum-of-scans',
-      lowestConfidence(parts.map((part) => part.confidence)),
-      perScan.map((s) => s.scan),
-    )
-    combined = 'sum'
-    notes.push(`The sum of ${perScan.length} scans placed in this Place; rooms scanned twice would count twice.`)
-  } else {
-    const largest = perScan.reduce((a, b) => (b.area.value > a.area.value ? b : a))
-    area = largest.area
-    combined = perScan.length > 1 ? 'largest' : 'one-scan'
-    if (perScan.length > 1) {
-      // The reasons the rule above found, each only when it holds: one used to be given for the other.
-      const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => `"${s.name}"`)
-      const reasons = [
-        ...(allPlaced ? [] : ['they are not all placed in this Place, so they may cover the same rooms']),
-        ...(footprints.length === 0 ? [] : [footprints.length === 1
-          ? `${footprints[0]} has only the rough footprint of its walk, which may take in rooms the others cover`
-          : `${footprints.join(', ')} have only the rough footprints of their walks, which may take in rooms the others cover`]),
-      ]
+  const largest = perScan.reduce((a, b) => (b.area.value > a.area.value ? b : a))
+  let area: Figure = largest.area
+  let combined: FloorAreaEstimate['combined'] = perScan.length > 1 ? 'largest' : 'one-scan'
+  if (perScan.length > 1) {
+    const allPlaced = scans.every((input) => scanTakesPartInThingMatching(input.scan))
+    const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => `"${s.name}"`)
+    // The reasons not to add up, each only when it holds: one used to be given for the other.
+    const reasons = [
+      ...(allPlaced ? [] : ['they are not all placed in this Place, so they may cover the same rooms']),
+      ...(footprints.length === 0 ? [] : [footprints.length === 1
+        ? `${footprints[0]} has only the rough footprint of its walk, which may take in rooms the others cover`
+        : `${footprints.join(', ')} have only the rough footprints of their walks, which may take in rooms the others cover`]),
+    ]
+    let twice: number | null = null
+    if (reasons.length === 0) {
+      const outlines = perScan.map((s) => outlinesInPlace(scans.find((input) => input.scan.scanId === s.scan)!, s.area.method))
+      const without = perScan.filter((_, i) => outlines[i] === null).map((s) => `"${s.name}"`)
+      twice = without.length === 0 ? floorCountedTwice(outlines as FloorOutlines[]) : null
+      if (twice === null) {
+        reasons.push(without.length === 0
+          ? 'their floor outlines are too large to compare'
+          : `${without.join(', ')} ${without.length === 1 ? 'records' : 'record'} no floor outline, so whether they cover the same floor cannot be told`)
+      }
+    }
+    const total = twice === null ? null : perScan.reduce((sum, s) => sum + s.area.value, 0) - twice
+    if (total !== null && total - largest.area.value >= 1) {
+      const parts = perScan.map((s) => s.area)
+      // Under a square metre is the grid's own error where two rooms meet, not a room scanned twice.
+      const shared = twice! >= 1
+      area = areaFigure(
+        total,
+        shared ? 'estimated' : weakestBasis(parts.map((part) => part.basis)),
+        'sum-of-scans',
+        shared ? 'low' : lowestConfidence(parts.map((part) => part.confidence)),
+        perScan.map((s) => s.scan),
+      )
+      combined = 'sum'
+      notes.push(shared
+        ? `The sum of ${perScan.length} scans placed in this Place, less the ${round(twice!, 1)} m² that more than one of them covers, as far as their placement is right.`
+        : `The sum of ${perScan.length} scans placed in this Place. Their floor outlines do not overlap, as far as their placement is right.`)
+    } else if (total !== null) {
+      notes.push(`The largest single scan ("${largest.name}"): the others add less than 1 m² of floor it does not have, so they are not added to it.`)
+    } else {
       notes.push(`The largest single scan ("${largest.name}"). The scans are not added up because ${reasons.join(', and because ')}.`)
     }
   }
