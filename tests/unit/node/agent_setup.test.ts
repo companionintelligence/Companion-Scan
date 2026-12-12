@@ -91,6 +91,8 @@ test('the endpoint is on the Scan server the page talks to: its own origin in a 
   assert.equal(agentEndpoint('https://scan-host.example.ts.net', 'https://localhost/agents.html?world=w1'), 'https://scan-host.example.ts.net/api/mcp')
   // iOS serves its bundle from capacitor://localhost.
   assert.equal(agentEndpoint('https://scan-host.example.ts.net:8443', 'capacitor://localhost/agents.html'), 'https://scan-host.example.ts.net:8443/api/mcp')
+  // The path follows the base as resolveApiUrl() puts it, so the endpoint is on the server the reads go to.
+  assert.equal(agentEndpoint('https://scan-host.example.ts.net/scan', 'https://localhost/agents.html'), 'https://scan-host.example.ts.net/scan/api/mcp')
 })
 
 test('source shape: the page reads the Scan server through apiUrl() signed in as the app is; Back opens the editor file', () => {
@@ -100,6 +102,7 @@ test('source shape: the page reads the Scan server through apiUrl() signed in as
   assert.match(page, /fetch\(apiUrl\(withToken\(path\)\), \{ credentials: apiCredentials\(\) \}\)/)
   assert.match(page, /^import '\.\.\/shared\/shell-sign-in\.ts'$/m, 'the app\'s Bearer token rides on the reads')
   assert.match(page, /withToken\(editorPath\(/, 'Back opens viewer.html in the app, where /editor is not rewritten')
+  assert.match(page, /^back\.href = pageWorld \? .+ : editorPath\(\)$/m, 'with no Place too, not left at agents.html\'s /editor')
   // Every other request the page makes is to that endpoint.
   const fetches = [...page.matchAll(/\bfetch\(([^,)]+)/g)].map((m) => m[1])
   assert.deepEqual(fetches, ['apiUrl(withToken(path', 'endpoint', 'endpoint'])

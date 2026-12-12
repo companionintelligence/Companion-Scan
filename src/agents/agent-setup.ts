@@ -47,10 +47,11 @@ const DEFAULT_NAME = 'companion-scan'
  * The agent MCP endpoint as an agent reaches it: `/api/mcp` on the Scan server the page talks to. `server` is that
  * server's origin (apiBase(), src/shared/api-base.ts), or '' when the server is the page's own origin, as in a browser.
  * `page` is the page's address. In the app the page comes from the app's own bundle (`https://localhost` on Android),
- * which no agent can reach, so the server set in the app is the one to name.
+ * which no agent can reach, so the server set in the app is the one to name. The path goes after `server` as
+ * resolveApiUrl() puts it there, so the endpoint and the page's reads always name the same server.
  */
 export function agentEndpoint(server: string, page: string): string {
-  return new URL('/api/mcp', server || page).href
+  return new URL(server ? `${server}/api/mcp` : '/api/mcp', page).href
 }
 
 /** The URL with the key as `?token=`, for a client that cannot send a header (ChatGPT's no-authentication mode). */

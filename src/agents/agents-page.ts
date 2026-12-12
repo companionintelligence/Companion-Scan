@@ -9,8 +9,9 @@
  * transport an agent uses, so a green result means an agent with this key gets these answers.
  *
  * In a browser the Scan server serves this page, so its paths are the server's. The app opens the page from its own
- * bundle instead, so every read and the endpoint go through apiUrl() to the Scan server set in the app, carrying the
- * app's sign-in as the editor's requests do: importing src/shared/shell-sign-in.ts puts it on them.
+ * bundle instead, so every read goes through apiUrl() to the Scan server set in the app, carrying the app's sign-in as
+ * the editor's requests do: importing src/shared/shell-sign-in.ts puts it on them. The endpoint (agentEndpoint) names
+ * that same server.
  */
 import { apiBase, apiCredentials, apiUrl, editorPath } from '../shared/api-base.ts'
 import '../shared/shell-sign-in.ts'
@@ -279,7 +280,8 @@ testButton.addEventListener('click', () => { void testConnection() })
 
 document.getElementById('endpoint')!.textContent = endpoint
 const back = document.getElementById('back-to-editor') as HTMLAnchorElement
-if (pageWorld) back.href = withToken(editorPath(`?world=${encodeURIComponent(pageWorld)}`))
+// Set with no Place too: agents.html's own href is /editor, which the app's bundle answers with the scanner.
+back.href = pageWorld ? withToken(editorPath(`?world=${encodeURIComponent(pageWorld)}`)) : editorPath()
 document.getElementById('questions')!.replaceChildren(...EXAMPLE_QUESTIONS.map((q) => Object.assign(document.createElement('li'), { textContent: `“${q}”` })))
 
 renderTabs()

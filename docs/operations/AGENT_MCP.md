@@ -31,7 +31,9 @@ agent's model provider. Read [What an agent's model can see](#what-an-agents-mod
 The Vite dev and preview servers pass `/api/mcp` through (`vite.config.ts`), so the agent can use the page's HTTPS address
 (`https://<host>:5173/api/mcp`), the one the setup page shows. In the phone and desktop apps the page comes from the
 app's own bundle, which no agent can reach, so it names the Scan server set in the app instead (`agentEndpoint`,
-`src/agents/agent-setup.ts`). The server's CORS rules let it send `MCP-Protocol-Version` from there for its test.
+`src/agents/agent-setup.ts`; tested in `tests/unit/node/agent_setup.test.ts` and
+`tests/mock-agents-page-app-server.spec.ts`). The server's CORS rules let it send `MCP-Protocol-Version` from there for
+its test (the same two tests).
 
 ## Keys
 
