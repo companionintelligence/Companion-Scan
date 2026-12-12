@@ -151,8 +151,9 @@ export type LingBotQualityReason = 'too-few-points' | 'collapsed-extent'
 export interface LingBotQualityThresholds {
   /**
    * Points per sampled frame below which the cloud is too sparse to use.
-   * UNTUNED. A healthy run measured about 150,000 points per frame, so this
-   * only catches a cloud that is close to empty.
+   * UNTUNED. A 16:9 frame reaches the model as 518 x 294 pixels, about 150,000,
+   * and the worker keeps the ones whose depth the model is sure enough of, so
+   * this only catches a cloud that is close to empty.
    */
   minPointsPerFrame: number
   /**
@@ -195,7 +196,9 @@ export interface LingBotReconstructionQuality {
  * Judge a finished run. Pure, so the thresholds can be exercised directly.
  *
  * The count check cannot catch a collapse on its own. The run that collapsed
- * into a 3.7 cm cube made 2,436,672 points, which passes any count. The extent
+ * into a 3.7 cm cube made 2,436,672 points, every pixel of its 16 frames, which
+ * passes any count. (The worker took that cloud from a part of the model its
+ * checkpoint has no weights for; it builds the cloud from the depth now.) The extent
  * check is the one that sees it, and it is scale-free (a ratio of two lengths
  * in the same units), so it needs no metre stick.
  */

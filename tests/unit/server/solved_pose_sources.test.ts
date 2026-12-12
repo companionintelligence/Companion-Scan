@@ -306,3 +306,25 @@ test('a picture taken with the phone turned keeps its own lens beside COLMAP\'s'
     assertEquals(lenses, [[800, 800, 355, 470], [400, 400, 178, 235], [700, 700, 480, 360], [600, 601, 266, 353]])
   })
 })
+
+test('LingBot\'s lens stands in for one nobody recorded, and for no other', async () => {
+  await withWalk(async (dir) => {
+    const camera = { fx: 900, fy: 900, cx: 640, cy: 360, width: 1280, height: 720 }
+    await fs.writeFile(`${dir}/lingbot-map.poses.json`, JSON.stringify({ ...JSON.parse(posesOf(lingbotEntry)), camera }))
+    // An upload's photo, the same with the phone turned, and two pictures whose device said what lens it had.
+    const pictures = [
+      { size: [640, 360] },
+      { size: [360, 640] },
+      { size: [640, 360], intrinsics: { width: 640, height: 360, fovYDeg: 40 } },
+      { size: [640, 360], intrinsics: { width: 640, height: 360, fx: 500, fy: 500 } },
+    ]
+    for (const [i, { size: [w, h] }] of pictures.entries()) await fs.writeFile(`${dir}/${kf(i)}`, jpeg(w!, h!))
+    const records = pictures.map(({ intrinsics }, i) => JSON.stringify({ index: i, file: kf(i), intrinsics }))
+    await fs.writeFile(`${dir}/keyframes.jsonl`, records.join('\n') + '\n')
+    const ds = await buildBrushDataset({ sessionDir: dir })
+    const { frames } = JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')) as { frames: Array<{ fl_x: number; fl_y: number }> }
+    const focal = (rows: number, degrees: number) => rows / 2 / Math.tan((degrees * Math.PI) / 360)
+    const want = [450, focal(640, 55), focal(360, 40), 500]
+    want.forEach((f, i) => [frames[i]!.fl_x, frames[i]!.fl_y].forEach((got) => assertAlmostEquals(got, f, 1e-9)))
+  })
+})

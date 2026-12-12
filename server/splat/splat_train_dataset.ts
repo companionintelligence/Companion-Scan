@@ -310,13 +310,6 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // Pose fallback for pose-less sessions (photo/video ingest): the one solver
   // this dataset takes poses from, and its lens and cloud with them.
   const solved = await readSolvedPoseFile(sessionDir)
-  // The solver's fitted lens, if it left one. It describes the CAMERA rather
-  // than any single frame, so it applies whether a given frame's pose came from
-  // capture or from the solver. Two exceptions: a lens whose solve judged itself
-  // unusable goes with that solve's own poses and no others, and a picture of
-  // another shape (the phone turned sideways) keeps the lens recorded with it.
-  // Null on any session solved before colmap-poses emitted it.
-  const solvedCamera = solved?.camera ?? null
   // Refined poses bring their own lens (or hold the recorded one), so the `colmap-poses` lens is not mixed in with them.
   const refined = opts.refinedPoses
   // `viewPose` is the pose before refinement, which is what the sharpness filter groups views by.
@@ -374,9 +367,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     // out of the way by taking the solver's, which is what its cx/cy are in.
     const lens = refined
       ? (refined.camera && refined.camera.width === w && refined.camera.height === h ? refined.camera : null)
-      : solvedCamera && sameShape(solvedCamera, w, h) && (poseFromSolver || !solved?.degenerate)
-      ? solvedCamera
-      : null
+      : solverLens(solved, rec, poseFromSolver, w, h)
     const intr = deriveIntrinsics(
       lens ? { ...(rec.intrinsics ?? {}), ...lens } : (rec.intrinsics ?? {}),
       w,
@@ -723,7 +714,7 @@ export interface SolvedPoseFile {
   source: PoseSource
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
-  /** The file's own lens (COLMAP's fit). Null when it has none, as LingBot-Map's never has. */
+  /** The file's own lens: COLMAP's fit, or LingBot-Map's estimate. Null in a file from before its solver wrote one. */
   camera: SolvedCamera | null
   /** True for a COLMAP solve that judged itself unusable, which is read only when there is no other. */
   degenerate: boolean
@@ -766,7 +757,7 @@ export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPose
  * comes from the same solver as the poses it is paired with — mixing them would
  * describe one solver's cameras with another's lens. Returns null when that file
  * carries no camera block, which is the normal case for a session solved
- * before this was written and for LingBot-Map.
+ * before its solver wrote one.
  */
 export async function readSolvedCamera(sessionDir: string): Promise<SolvedCamera | null> {
   return (await readSolvedPoseFile(sessionDir))?.camera ?? null
@@ -788,6 +779,29 @@ function parseSolvedCamera(c: Record<string, unknown> | null | undefined): Solve
 /** Whether a picture has the shape a lens was solved on, give or take the pixel a downscale rounds to. */
 function sameShape(lens: SolvedCamera, w: number, h: number): boolean {
   return Math.abs(w * lens.height - h * lens.width) <= lens.width + lens.height
+}
+
+/**
+ * The solver's lens for one `w` x `h` picture, or null to go by the one recorded with it.
+ *
+ * A lens describes the camera rather than any single frame, so it applies whether the frame's pose came from capture or
+ * from the solver, but only to a picture of the shape it was solved on: one taken with the phone turned keeps its own.
+ * COLMAP fitted its lens to these very pictures, which beats the recorded field of view, unless the solve judged itself
+ * unusable: then the lens goes with that solve's own poses and no others. LingBot-Map's is a network's estimate, better
+ * than the default a photo or video upload would get and no better than what a device recorded.
+ */
+function solverLens(
+  solved: SolvedPoseFile | null,
+  rec: KeyframeRecord,
+  posedBySolver: boolean,
+  w: number,
+  h: number,
+): SolvedCamera | null {
+  const lens = solved?.camera
+  if (!lens || !sameShape(lens, w, h)) return null
+  if (solved.source === 'colmap.poses.json') return posedBySolver || !solved.degenerate ? lens : null
+  const { fx, fy, fovYDeg } = rec.intrinsics ?? {}
+  return [fx, fy, fovYDeg].some(isPositive) ? null : lens
 }
 
 /** LingBot-Map's own poses, whichever other solver has run: for work on LingBot's own cloud. */

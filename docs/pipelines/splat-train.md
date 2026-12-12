@@ -215,7 +215,8 @@ Convention notes baked in from the spike:
   from the recorded vertical FOV (or client `fx`/`fy`) scaled to real pixels.
 - **One lens per picture shape.** COLMAP's solved lens is scaled to a picture of
   the shape it was solved on. A picture taken with the phone turned keeps the lens
-  recorded with it.
+  recorded with it. LingBot-Map's lens is an estimate, so it is used only for a
+  picture with no lens on record; a photo or video upload has none.
 - **Seeded init.** When COLMAP or LingBot-Map posed the frames and left a point
   cloud, that solver's cloud is copied in as `sparse_pc.ply` and referenced from
   `transforms.json` (`ply_file_path`). Brush's PLY importer accepts a plain
