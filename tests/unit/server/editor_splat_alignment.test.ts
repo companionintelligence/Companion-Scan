@@ -16,6 +16,7 @@ function align(over: Partial<Align> = {}): Align {
     status: 'ok',
     projectTransform: IDENTITY,
     scale: 0.5,
+    scaleKind: 'metric',
     residualM: 0.02,
     correspondenceCount: 12,
     params: { maxResidualM: 0.1, minCorrespondences: 6 },

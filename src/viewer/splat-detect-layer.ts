@@ -20,15 +20,22 @@
  * positions + text so the caller can create them.
  */
 import * as THREE from 'three'
-import type { ScanManifest, SplatDetectManifest as ServerSplatDetectManifest } from '../world/types'
-import { type DetectObject, parseDetectObjects } from '../world/detect-objects'
-import { scanArtifactBase } from './splat-layer'
+import type { ScanManifest, SplatDetectManifest as ServerSplatDetectManifest } from '../world/types.ts'
+import { type DetectObject, parseDetectObjects } from '../world/detect-objects.ts'
+import {
+  fetchScanSplatAlign,
+  resolveSplatPlacement,
+  scanArtifactBase,
+  splatManifestUrl,
+  type SplatPlace,
+  type SplatTrainManifest,
+} from './splat-layer.ts'
 
 // The interactions.json shape + parser moved to ../world/detect-objects.ts so
 // the server-side memory push can read the same sidecar without type-importing
 // this file (it imports `three`) — ADR 0001/0002. Re-exported here because
 // this module has been the import point for both since they were written.
-export { type DetectObject, type DetectObjectRecord, parseDetectObjects, parseDetectRecords } from '../world/detect-objects'
+export { type DetectObject, type DetectObjectRecord, parseDetectObjects, parseDetectRecords } from '../world/detect-objects.ts'
 
 /**
  * Viewer-side read of a splat-detect manifest — the real server type
@@ -47,15 +54,16 @@ export type SplatDetectManifest = Omit<ServerSplatDetectManifest, 'schemaVersion
 
 export interface DetectLabelMarker {
   text: string
-  position: THREE.Vector3
+  /** The box the caption names, which says where the caption stands. */
+  object: THREE.Object3D
 }
 
 export interface ScanDetectLayer {
   scanId: string
   manifest: SplatDetectManifest
-  /** Wireframe-box group, ready to attach under the scan root. */
+  /** Wireframe-box group, ready to attach under the scan root. It carries the splat's own placement there. */
   boxesGroup: THREE.Group
-  /** Label text + world-space anchor for each detected object. */
+  /** Label text and box for each detected object. */
   labels: DetectLabelMarker[]
   objectCount: number
 }
@@ -102,12 +110,26 @@ export function buildDetectBoxes(objects: DetectObject[]): {
     box.userData['label'] = obj.label
     box.userData['detectIndex'] = i
     group.add(box)
-    labels.push({
-      text: obj.label,
-      position: new THREE.Vector3(obj.position.x, obj.position.y, obj.position.z),
-    })
+    labels.push({ text: obj.label, object: box })
   }
   return { group, labels }
+}
+
+/**
+ * The detector reads the splat's own file, so its boxes are in that file's frame and take the splat's placement
+ * (./splat-layer.ts). With no trained splat it ran on LingBot's cloud, and they stay in the cloud's frame.
+ */
+async function placeWithSplat(
+  boxes: THREE.Group,
+  scan: ScanManifest,
+  fetcher: (url: string) => Promise<Response>,
+  place: SplatPlace,
+): Promise<void> {
+  const response = await fetcher(splatManifestUrl(scan))
+  if (!response.ok) return
+  const train = (await response.json()) as SplatTrainManifest
+  if (train.status !== 'ok') return
+  resolveSplatPlacement(train, await fetchScanSplatAlign(scan, train, fetcher), scan, place).place(boxes)
 }
 
 /**
@@ -119,6 +141,7 @@ export function buildDetectBoxes(objects: DetectObject[]): {
 export async function fetchScanDetectLayer(
   scan: ScanManifest,
   fetcher: (url: string) => Promise<Response> = fetch,
+  place: SplatPlace = {},
 ): Promise<ScanDetectLayer | null> {
   const manifestResp = await fetcher(detectManifestUrl(scan))
   if (!manifestResp.ok) return null
@@ -141,6 +164,7 @@ export async function fetchScanDetectLayer(
     console.warn('[splat-detect] interactions parse failed:', e)
   }
   const { group, labels } = buildDetectBoxes(objects)
+  if (objects.length > 0 && manifest.input !== 'lingbot-point-cloud') await placeWithSplat(group, scan, fetcher, place)
   return {
     scanId: scan.scanId,
     manifest,
