@@ -499,16 +499,20 @@ class ThePosesFile(RoomCase):
             with self.subTest(size=size):
                 self.run_worker(self.walk(size, size))
                 lens = self.poses()["camera"]
+                self.assertNotIn("otherCameras", self.poses())
                 want = {"fx": FOCAL, "fy": FOCAL, "cx": size[0] / 2, "cy": size[1] / 2, "width": size[0], "height": size[1]}
                 self.assertEqual(lens.keys(), want.keys())
                 for key, value in want.items():
                     self.assertAlmostEqual(lens[key], value, delta=1e-2)
 
-    def test_a_walk_with_photos_of_two_shapes_gives_the_lens_of_the_commoner(self):
+    def test_a_walk_with_photos_of_two_shapes_gives_a_lens_for_each_the_commoner_first(self):
         self.run_worker(self.walk(self.LANDSCAPE, self.PORTRAIT, self.PORTRAIT, focals=(1000, 880, 920)))
-        lens = self.poses()["camera"]
-        self.assertEqual((lens["width"], lens["height"]), self.PORTRAIT)
-        self.assertAlmostEqual(lens["fy"], FOCAL, delta=1e-2)
+        poses = self.poses()
+        self.assertEqual(len(poses["otherCameras"]), 1)
+        for lens, size, focal in ((poses["camera"], self.PORTRAIT, FOCAL), (poses["otherCameras"][0], self.LANDSCAPE, 1000)):
+            self.assertEqual((lens["width"], lens["height"]), size)
+            self.assertAlmostEqual(lens["fx"], focal, delta=1e-2)
+            self.assertAlmostEqual(lens["fy"], focal, delta=1e-2)
 
     def test_one_poor_guess_does_not_move_the_lens(self):
         room = self.walk(self.LANDSCAPE, self.LANDSCAPE, self.LANDSCAPE)

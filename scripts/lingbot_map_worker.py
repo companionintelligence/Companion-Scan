@@ -5,7 +5,7 @@ and runs the LingBot-Map ``Geometric Context Transformer`` over the frames to
 produce three sibling artifacts in the same session directory:
 
     lingbot-map.point-cloud.ply   binary PLY of merged world points, coloured from the photos
-    lingbot-map.poses.json        per-frame intrinsics + camera-to-world poses, and one lens for the walk
+    lingbot-map.poses.json        per-frame intrinsics + camera-to-world poses, and a lens for each size of photo
     lingbot-map.manifest.json     index + run stats (always written)
 
 The script is invoked as a subprocess from the server. Exit codes:
@@ -639,26 +639,27 @@ def _place_photo(size: tuple[int, int], width: int, height: int, patch: int) -> 
     return PlacedPhoto(size=size, scale=(width / w, scaled / h), rows=(top, top + shown))
 
 
-def _walk_lens(lenses: Any, placed: list[PlacedPhoto]) -> dict[str, float]:
-    """One lens for the walk, in the photos' own pixels: the `camera` block colmap.poses.json has.
+def _walk_lenses(lenses: Any, placed: list[PlacedPhoto]) -> list[dict[str, float]]:
+    """A lens for each size of photo in the walk, the commonest size first, in the photos' own pixels.
 
-    The model guesses a lens for each photo, and one phone took them all, so this is the middle guess. A walk with
-    photos of two shapes gets the lens of the commoner one, and the reader does not apply it to the others.
+    The model guesses a lens for each photo, and one phone took them all, so each is the middle guess for its size.
     """
     from statistics import median
 
     sizes = [p.size for p in placed]
-    size = max(sizes, key=sizes.count)
-    same = [(lens, p.scale) for lens, p in zip(lenses, placed) if p.size == size]
-    return {
-        "fx": float(median(lens[0][0] / scale[0] for lens, scale in same)),
-        "fy": float(median(lens[1][1] / scale[1] for lens, scale in same)),
-        # The model has the lens look through the middle of its picture, and that is the middle of the photo.
-        "cx": size[0] / 2,
-        "cy": size[1] / 2,
-        "width": size[0],
-        "height": size[1],
-    }
+    walk = []
+    for size in sorted(dict.fromkeys(sizes), key=sizes.count, reverse=True):
+        same = [(lens, p.scale) for lens, p in zip(lenses, placed) if p.size == size]
+        walk.append({
+            "fx": float(median(lens[0][0] / scale[0] for lens, scale in same)),
+            "fy": float(median(lens[1][1] / scale[1] for lens, scale in same)),
+            # The model has the lens look through the middle of its picture, and that is the middle of the photo.
+            "cx": size[0] / 2,
+            "cy": size[1] / 2,
+            "width": size[0],
+            "height": size[1],
+        })
+    return walk
 
 
 def _poses_payload(
@@ -668,9 +669,12 @@ def _poses_payload(
     placed: list[PlacedPhoto],
     picture: tuple[int, int],
 ) -> dict[str, Any]:
+    lens, *others = _walk_lenses(lenses, placed)
     return {
         "schemaVersion": 1,
-        "camera": _walk_lens(lenses, placed),
+        # As colmap.poses.json has them. The phone held the other way is another lens: its width and height change places.
+        "camera": lens,
+        **({"otherCameras": others} if others else {}),
         # What each `intrinsicsMatrix` is in the pixels of.
         "imageSize": {"width": picture[0], "height": picture[1]},
         "frames": [

@@ -730,8 +730,8 @@ export interface SolvedPoseFile {
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
   /**
-   * The file's own lenses, the one of most pictures first: COLMAP's fit for each picture size, or LingBot-Map's one
-   * estimate. Empty in a file from before its solver wrote one.
+   * The file's own lenses, the one of most pictures first: COLMAP's fit or LingBot-Map's estimate for each picture
+   * size. Empty in a file from before its solver wrote one.
    */
   cameras: SolvedCamera[]
   /** True for a COLMAP solve that judged itself unusable, which is read only when there is no other. */
