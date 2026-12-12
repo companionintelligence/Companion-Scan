@@ -846,7 +846,9 @@ app.use(
       return ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    // MCP-Protocol-Version: the "Connect an AI agent" page tests /api/mcp as an agent would, with the header an agent
+    // sends after initialize. In the app the page's origin is not the server's, so the header has to be allowed here.
+    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version'],
     credentials: true,
   }),
 )
