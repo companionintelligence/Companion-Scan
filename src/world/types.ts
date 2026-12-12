@@ -1545,6 +1545,13 @@ export interface WorldJob {
   worldId: string
   type: WorldJobType
   status: WorldJobStatus
+  /**
+   * What a settled job came to when `status` is not the whole answer. `'skipped'`: the runner could not run its tool and
+   * did nothing. The job still completes, so a poller waiting for `completed` or `failed` finishes; the reason is in
+   * `result` and in its `…-skip` artifact. Absent for a job that did its work and for one that failed, and absent on jobs
+   * written before the field existed, whose skip is still the artifact. The server sets it where it writes a job.
+   */
+  outcome?: 'skipped'
   scanId?: string
   workerId?: string
   capabilities: string[]

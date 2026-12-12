@@ -197,7 +197,8 @@ Without a device:
 - The job queue is one worker, and it shares the box with the vision model.
 - Six job types have no worker. They complete with a result that starts `No-op:` and a report
   artifact, and change nothing. Several runners complete as `skipped`, with a hint, when their
-  tool is not configured.
+  tool is not configured: the job's status reads `completed`, and its `outcome` reads `skipped`
+  (`server/world/job_outcome.ts`, `tests/unit/server/job_outcome_route.test.ts`).
 - With sign-in off, which is the default, anyone who can reach the server can read and write
   scans. `SCAN_REQUIRE_AUTH=1` is no way to protect such a server: it puts the session guard on
   the data, write and compute routes, and with sign-in off nobody can get a session, so those

@@ -105,6 +105,7 @@ import {
   worldJobTarget,
   WorldJobPump,
 } from './world/world_job_pump.ts'
+import { stampJobOutcome } from './world/job_outcome.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
 import { isServerSessionId, newServerSessionId, resolveSessionDir, sessionDirPath } from './session_id.ts'
@@ -6806,6 +6807,8 @@ async function commitWorldJob<T>(
     const job = world.jobs.find(j => j.jobId === jobId)
     if (!job) return null
     const out = mutate(job, world)
+    // A skip is a completed job that did nothing: say so in the job, whichever runner wrote it.
+    stampJobOutcome(job)
     // A failed job's words are served to anyone who can read the world, so a server path in them is cut to its file
     // name (FN-118). The runner's manifest on disk and the server log keep the whole message.
     if (job.status === 'failed') {
@@ -6977,8 +6980,10 @@ function jobFailureReason(job: WorldJob, world: WorldProject, preflight: JobPref
   // non-empty string, so preflight passed and the job failed later inside the
   // runner, where the message is about a missing path instead of about the
   // thing the user can actually do something about.
+  // The scan is already a row of the world, so there is no export left to start streaming before: the advice is for the
+  // next capture. "Camera frames" is the row of the scanner's panel that sends them (src/ui/keyframe-consent-ui.ts).
   if (KEYFRAME_JOB_TYPES.includes(job.type) && scan && (!scan.sessionId || preflight.keyframeDirExists === false)) {
-    return `${job.type} requires RGB keyframe observations. Start keyframe streaming before export.`
+    return `${job.type} requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.`
   }
   if (KEYFRAME_JOB_TYPES.includes(job.type) && preflight.stationCaptureBlock) {
     return preflight.stationCaptureBlock

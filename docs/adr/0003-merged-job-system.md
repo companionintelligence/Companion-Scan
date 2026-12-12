@@ -72,6 +72,18 @@ No schema changes to `src/world/types.ts` beyond adding `'optimize-scan'` to the
 `WorldJobType` union (`types.ts:16-28`). Everything else this ADR requires is
 scheduling/persistence *behavior* in `main.ts`, not new shape.
 
+#### Amended: a job that did nothing says so
+
+The four statuses stand. A runner that cannot run its tool (no GPU, no model, no interpreter) still completes its job,
+with a `…-skip` artifact and a result that begins "X skipped:", because every poller in the apps and the tests waits
+for `completed` or `failed`, and a fifth terminal status would leave them waiting. That left `completed` meaning "done"
+and "did nothing" at once. `WorldJob` therefore gained one optional field, `outcome`, whose only value is `'skipped'`. It
+is set in `commitWorldJob`, the one place every runner's write goes through, from the skip artifact the runner already
+leaves (`server/world/job_outcome.ts`), and cleared if the job is written again without it. A job that did its work or
+failed has no `outcome`. Jobs written before the field keep their artifact, and readers that derive a skip from it
+(`jobSkip` in `src/shared/capture-review.ts`) read both. Whether to make it a status of its own, at the price of
+updating every poller, is left to the owner.
+
 ### `WorldJobType` gains `'optimize-scan'`, verbatim
 
 Add the literal `'optimize-scan'` to `WorldJobType` — reusing `Job['type']`'s exact
