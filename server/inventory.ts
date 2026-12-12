@@ -5,10 +5,13 @@
  *
  * It reads only what the editor's Items list reads, and stores nothing (ADR 0001):
  *
- * - **Rows.** The editor's rule (inventoryItems in src/viewer/viewer.ts): once thing correspondence has run, a row per
- *   Thing and one per object a person added that no Thing claims; before it has, a row per object of every scan. A
- *   scan's objects are its sidecar's detections, under the editor's ids (`thingLikesForScan` in ./thing_match.ts), and
- *   the objects people added (`userObjectsForScan`).
+ * - **Rows.** Once thing correspondence has run, a row per Thing, and one per object no Thing holds a sighting of: one a
+ *   person added, and what a scan saw that matching has not met (a scan added since the job last ran, a scan outside
+ *   the Place frame, which takes no part in matching, and an object whose position the capture only guessed). Those
+ *   rows have no `thingId`. Before the job has run, a row per object of every scan. A scan's objects are its sidecar's
+ *   detections, under the editor's ids (`thingLikesForScan` in ./thing_match.ts), and the objects people added
+ *   (`userObjectsForScan`). The editor's Items list (inventoryItems in src/viewer/viewer.ts) is the rule this started
+ *   from, and lists only the Things and the objects people added once the job has run: it is a reader of its own.
  * - **Fields.** The patch log, replayed as the editor replays it: `patchesForScan`, `editTargetPatches` and
  *   `resolveThingTagsForScan` (src/shared/thing_tags.ts). A hidden or deleted object (`visible: false`) is left out.
  * - **Category.** Companion Memory's spelling (`thingCategoryFor`, src/shared/thing-categories.ts): a person's, else the
@@ -16,7 +19,9 @@
  * - **Photos.** The keyframes that see the thing (`framesSeeing`, src/shared/frame-projection.ts), best view first.
  *
  * Positions are in the Place frame (each scan's `localToWorld`), as the scan recorded them: a move made in the editor is
- * a matrix on a scene node, which this does not replay, so such a row says `moved`.
+ * a matrix on a scene node, which this does not replay, so such a row says `moved`. An object whose position the capture
+ * only guessed (placement 'fallback': nothing was hit, so it was put a set distance along the camera's ray) is a row with
+ * no position, and thing matching files no Thing from it (`withoutGuessedSightings` in ./thing_match.ts).
  *
  * It is the one place a world's objects are read with their edits. The route (server/main.ts) and the Agent MCP's object
  * tools (placeObjects in ./agent_mcp/place_facts.ts) both build their rows here; the MCP passes the Things it matched in
@@ -40,7 +45,7 @@ import type {
   EditPatch, FrameObservation, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectOrigin, ScanManifest, ScanPlacementSource, Thing,
   ThingObservation, Vec3,
 } from '../src/world/types.ts'
-import { normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
+import { isGuessedPlacement, latestSighting, normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
 import type { SidecarDetection } from './world/sidecar_detections.ts'
 
 export const INVENTORY_SCHEMA_VERSION = 1
@@ -108,7 +113,7 @@ export interface InventoryRow {
   scanId: string
   /** Every scan that saw it. */
   scanIds: string[]
-  /** In the Place frame, metres, to the millimetre. */
+  /** In the Place frame, metres, to the millimetre. Null for an object the capture could only guess the position of. */
   position: Vec3 | null
   /** How the scan was placed in the Place (its calibration, GPS and compass, or the default grid). */
   placement: ScanPlacementSource | null
@@ -137,6 +142,8 @@ interface ScanObject {
   origin: ObjectOrigin
   /** Placed by a person (origin 'user', placement 'manual'): in the editor, or as a tag in the scanner. */
   manual: boolean
+  /** The capture only guessed where it stands (`isGuessedPlacement`): `placePos` is a bearing, not a place. */
+  guessed: boolean
   /** In the scan's own frame: the frame its keyframes are in. */
   scanPos: Vec3
   placePos: Vec3
@@ -174,6 +181,7 @@ function readScan(input: InventoryScan, world: InventoryWorld, observationIndex:
       confidence: detection.confidence,
       origin: detection.origin ?? 'vision',
       manual: detection.origin === 'user' && detection.placement === 'manual',
+      guessed: isGuessedPlacement(detection.placement),
       scanPos: detection.worldPos,
       placePos: like.worldPos,
     })
@@ -188,6 +196,7 @@ function readScan(input: InventoryScan, world: InventoryWorld, observationIndex:
       confidence: null,
       origin: 'user',
       manual: true,
+      guessed: false,
       scanPos: added.position,
       placePos: transformPoint(matrix, added.position),
     })
@@ -286,7 +295,8 @@ function objectRow(read: ReadScan, object: ScanObject, photoLimit: number): Inve
     origin: object.origin,
     scanId: object.scanId,
     scanIds: [object.scanId],
-    position: roundVec(object.placePos),
+    // A guess is no position: a capture that hit nothing puts an object 2 m along its ray, at the camera's height.
+    position: object.guessed ? null : roundVec(object.placePos),
     placement: read.input.scan.placementSource ?? null,
     moved: read.moved.has(object.targetId),
     confidence: object.confidence,
@@ -305,8 +315,7 @@ function thingRow(
   movedTo: Vec3 | undefined,
   photoLimit: number,
 ): InventoryRow {
-  const latest = seen.reduce<ThingObservation | null>(
-    (best, observation) => (!best || (observation.observedAt ?? '') > (best.observedAt ?? '') ? observation : best), null)
+  const latest = latestSighting(seen) ?? null
   const read = latest ? reads.get(latest.scanId) : undefined
   const object = latest ? read?.objects.get(latest.targetId) : undefined
   const tag: ResolvedThingTag = (latest ? read?.tags.get(latest.targetId) : undefined) ?? {}
@@ -355,7 +364,8 @@ function compareRows(a: InventoryRow, b: InventoryRow): number {
 /**
  * The inventory of a world: its rows, sorted. `byThing` makes the rows the Things' even when there are none: a caller
  * that matched the scans in memory (the Agent MCP) passes what it matched, and an empty match is no objects, not a row per
- * sighting.
+ * sighting. It also leaves out the objects no Thing holds (apart from those a person placed), which that caller
+ * reports in its own words.
  */
 export function buildInventory(
   world: InventoryWorld,
@@ -388,8 +398,13 @@ export function buildInventory(
     if (seen.length === 0 && thing.origin !== 'user') continue
     rows.push(thingRow(thing, seen, reads, movedThings.get(thing.thingId)?.position, photoLimit))
   }
-  // An object placed by hand that no Thing claims is a row of its own, as in the editor's Items list (isUserObject).
-  rows.push(...visibleObjects((_read, object) => object.manual && !claimed.has(`${object.scanId}\n${object.targetId}`)))
+  // An object no Thing holds a sighting of is a row of its own. One placed by hand always is (the editor's Items list, isUserObject).
+  // What a scan saw that matching has not met is too, unless the caller counts Things (`byThing`: the Agent MCP matched the
+  // scans itself, and says what it left out): a scan added since the job last ran, a scan outside the Place frame, and an
+  // object whose position the capture only guessed. A Place with Things must not hide them: their scans' objects were all
+  // listed until the first Thing was made.
+  rows.push(...visibleObjects((_read, object) =>
+    !claimed.has(`${object.scanId}\n${object.targetId}`) && (object.manual || !options.byThing)))
   return rows.sort(compareRows)
 }
 

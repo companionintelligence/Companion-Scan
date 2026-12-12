@@ -33,8 +33,11 @@ the Agent MCP, CSV for a person.
   patches with: `patchesForScan` (a patch naming the scan by file name is the scan's) and `editTargetPatches` (an old
   patch naming the GLB node is the LOD's), from `src/viewer/` to `src/shared/thing_tags.ts`. `object-edits.ts`
   re-exports the second, so its importers did not change.
-- **Rows follow the editor's Items list** (`inventoryItems`): once Things exist, a row per Thing and per object placed by
-  hand that no Thing claims; before, a row per object of every scan. A `visible: false` object is left out.
+- **Rows started from the editor's Items list** (`inventoryItems`): once Things exist, a row per Thing and per object placed by
+  hand that no Thing claims; before, a row per object of every scan. A `visible: false` object is left out. Amended
+  2026-12-11: once Things exist, a row also for every other object no Thing holds a sighting of (`thingId: null`): a walk
+  added since the job last ran, a scan outside the Place frame, an object whose position the capture only guessed. The
+  rule hid them until someone pressed Understand, and a scan that was never calibrated never showed at all.
 - **Category:** `facts.category` (Memory's `ci.inventory.category`), through `thingCategoryFor`: the person's, else the
   scan's (or the Thing's merged facts), else suggested from the person's name, then the scan's. `categorySource` says
   which. Text that is not exactly Memory's spelling is kept as `categoryAsWritten` (the facts rule stores `electronics`).
@@ -43,6 +46,8 @@ the Agent MCP, CSV for a person.
   three per row.
 - **Position:** Place frame (`localToWorld`), as the scan recorded it, to the millimetre, with the scan's
   `placementSource`. A move made in the editor is a node matrix the server does not replay: the row says `moved`.
+  An object whose position the capture only guessed (placement `fallback`: it hit nothing, so it put the object a set
+  distance along its camera's ray) has no position: `null`, and blank x, y and z in the CSV (2026-12-11).
 - **CSV:** `label,category,category_source,tag,notes,description,scan_id,x,y,z,placement,photo_url,photo_u,photo_v,
   confidence,id`, the best photo only, its URL made whole with `clientBaseUrl()`. RFC 4180 quoting, CRLF, UTF-8 with a
   byte-order mark; text starting `=`, `+`, `-`, `@`, tab or return is opened with `'` so a spreadsheet does not run it.
@@ -54,10 +59,16 @@ the Agent MCP, CSV for a person.
 
 ## Open questions & answers
 
-- Q: Include things with no measured position (`placement: 'fallback'`)? — A: as built, they are rows like any other,
-  since the editor lists them. The row carries no flag for it yet. OPEN for the owner.
+- Q: Include things with no measured position (`placement: 'fallback'`)? — A (2026-12-11): they are rows, with no
+  position. As built first, they were rows like any other, so a chair a capture could only guess stood 2 m ahead of the
+  camera at eye height in the list, the CSV and what Companion Memory was sent. The correspondence job files no Thing
+  from one either (`withoutGuessedSightings` in `server/thing_match.ts`), and says how many it left out. This is the
+  server's list: the editor's Items list (`src/viewer/viewer.ts`) is a separate reader and has not changed.
 - Q: Once Things exist, a scan outside the Place frame takes no part in matching, so its detections are in neither the
-  editor's Items list nor this one. — OPEN: kept the editor's rule so both lists agree; changing it changes both.
+  editor's Items list nor this one. — A (2026-12-11): this one lists them, as rows no Thing holds, with the scan's own
+  `placement` so a reader can tell how it was placed. The first answer kept the editor's rule so both lists agreed, and
+  the lists then dropped every object of such a scan as soon as the Place had its first Thing. The editor's Items list
+  (`src/viewer/viewer.ts`) has not changed, so the two lists differ until it follows.
 - Q: Photo URLs need the session route, which is not behind the world token today (`GET /sessions/:id/keyframes/:file`).
   — OPEN: a separate finding; this route only names the URLs.
 - Q: Frames of another tracking epoch are in another frame. — OPEN, as in 0002: no epoch filter yet.
@@ -77,7 +88,7 @@ None stored. `InventoryRow` is a response shape, declared in `server/inventory.t
 
 - [x] Route, JSON and CSV.
 - [x] One id rule and one patch replay, shared with the editor.
-- [x] Rows follow the editor's Items list for the same Place.
+- [x] Rows follow the editor's Items list for the same Place (and, since 2026-12-11, list what no Thing holds as well).
 
 ## Tests
 

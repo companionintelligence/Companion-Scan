@@ -358,7 +358,9 @@ import {
 } from './vps/vps_map_deletion.ts'
 import { createVpsWorkerClient } from './vps/vps_worker.ts'
 import {
-  runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike, type ScanDetectionInput,
+  guessedSightingsNote, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan,
+  type DetectionLike, withoutGuessedSightings,
+  type ScanDetectionInput,
 } from './thing_match.ts'
 import { readSidecarDetections } from './world/sidecar_detections.ts'
 import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv } from './inventory.ts'
@@ -3770,6 +3772,34 @@ async function mutateWorldFiles(
   return updated
 }
 
+/**
+ * Takes out of `world` what only scans it no longer holds saw (pruneThingsToScans in server/thing_match.ts): their sightings,
+ * the Things no other scan saw (and a Thing's patches with it), and what the Things that stay took from them. A scan is held
+ * under the id its row has and the one an older build gave it (legacyScanId), the pair a scan's sightings are filed under.
+ *
+ * Deleting a scan used to leave its sightings in the file, where they went on being the Things' positions, last-seen scan,
+ * facts and description, and the thing correspondence job read them back in every time it ran. Every way a scan leaves a world
+ * calls this: the delete, a delete of all, and `refreshWorldScans`, which also covers a file that went from disk, a scan filed
+ * under another Place, and a world that still holds what an earlier build left. Returns whether anything went. The caller writes
+ * the world, under its lock (ADR 0004).
+ */
+function dropWhatGoneScansSaw(world: WorldProject): boolean {
+  const held = new Set(world.scans.flatMap(scan => [scan.scanId, legacyScanId(scan)]))
+  const pruned = pruneThingsToScans(world, held)
+  if (!pruned.changed) return false
+  world.things = pruned.things
+  world.thingObservations = pruned.observations
+  dropThingPatches(world, pruned.droppedThingIds)
+  return true
+}
+
+/** A person's edits of a Thing go with the Thing: a patch of scope `thing` that names a Thing no longer in the world is no edit of anything. */
+function dropThingPatches(world: WorldProject, thingIds: readonly string[]): void {
+  if (thingIds.length === 0) return
+  const gone = new Set(thingIds)
+  world.editPatches = (world.editPatches ?? []).filter(patch => !(patch.scope === 'thing' && gone.has(patch.targetId)))
+}
+
 async function removeScanFromWorlds(filename: string): Promise<number> {
   // Derived, not looked up from a single shared value: the scan row is about
   // to be filtered out, and this must also work for a world whose entry was
@@ -3795,13 +3825,17 @@ async function removeScanFromWorlds(filename: string): Promise<number> {
     world.scans = world.scans.filter(scan => scan.filename !== filename)
     const lostRow = world.scans.length !== before.scans
     // The scan's own patches go. A Thing's patch made while this scan was selected stays while another scan still sees
-    // the Thing, without this scan's id in it (server/world/scan_removal_patches.ts). A deleted scan's observations stay
-    // in the file, so only this scan's and those of the scans still here count, under either id a row may have given them.
+    // the Thing, without this scan's id in it (server/world/scan_removal_patches.ts). Only this scan's observations and
+    // those of the scans still here count, under either id a row may have given them: a world file an earlier build wrote
+    // can still hold the observations of a scan deleted before, which are not sightings.
     const heldScanIds = new Set(world.scans.flatMap(scan => [scan.scanId, legacyScanId(scan)]))
     const observations = (world.thingObservations ?? [])
       .filter(observation => isRemovedScanId(observation.scanId) || heldScanIds.has(observation.scanId))
     const patches = patchesAfterScanRemoval(world.editPatches, observations, { filename, isRemovedScanId })
     world.editPatches = patches.patches
+    // After the patches, which count the sightings of the scan being deleted. Its sightings go from the file with it, and
+    // every Thing that lost one is made again from the sightings it has left.
+    const droppedSightings = dropWhatGoneScansSaw(world)
     world.comments = (world.comments ?? []).filter(comment => !isRemovedScanId(comment.scanId ?? undefined))
     world.jobs = world.jobs.filter(job => {
       if (!job.scanId) return true
@@ -3817,6 +3851,7 @@ async function removeScanFromWorlds(filename: string): Promise<number> {
     // hold the placement ADR 0011 keeps for it, which names the scan and has to go with it.
     return lostRow
       || patches.changed
+      || droppedSightings
       || (world.comments ?? []).length !== before.comments
       || world.jobs.length !== before.jobs
   }, { strict: true })
@@ -3843,8 +3878,11 @@ async function removeAllScansFromWorlds(): Promise<number> {
       world.editPatches = world.editPatches.filter(patch => patch.scope !== 'scan' && patch.scanId == null)
       world.comments = (world.comments ?? []).filter(comment => comment.scanId == null)
     }
+    // No scan is held, so no Thing a scan saw stays; a Thing a person placed does.
+    const droppedSightings = dropWhatGoneScansSaw(world)
     // Written back whenever something was taken out, and not only when a row was: see removeScanFromWorlds.
     return hadScans
+      || droppedSightings
       || world.editPatches.length !== before.patches
       || (world.comments ?? []).length !== before.comments
       || world.jobs.length !== before.jobs
@@ -4142,6 +4180,11 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
   // What a calibration puts a scan at is where the Place's georeference carries it, so that is what a reset returns to.
   const calibrating = worldPlacing.context(world, place)
   if (stampFirstSightPlacements(world, (filename) => worldOrigin.calibratedPlacement(worldOrigin.placementFactsFor(placement, filename), calibrating))) changed = true
+
+  // What the scans this world no longer holds saw (one that was deleted, that went from disk, that was filed under another Place,
+  // or that an earlier build left behind) is not the world's to keep. After the hand-over and the additions above, which decide
+  // which scans it holds.
+  if (dropWhatGoneScansSaw(world)) changed = true
 
   warnOnScanIdCollision(world)
 
@@ -4977,24 +5020,32 @@ async function _runThingCorrespondenceJob(slug: string, jobId: string, signal?: 
     const world = await loadWorld(slug)
     const detections = await detectionLikesForWorld(world)
     stopIfOverdue(signal)
-    const result = runThingCorrespondence(world, detections)
+    // A position the capture only guessed is not a place (`isGuessedPlacement`): those sightings are not filed, and an earlier run's are taken out.
+    const measured = withoutGuessedSightings(world, detections)
+    const guessedLeftOut = detections.length - measured.detections.length
+    const result = runThingCorrespondence({ worldId: world.worldId, things: measured.things, thingObservations: measured.observations }, measured.detections)
     // Scans left out because they are not in the Place frame (D6): the Things below do not include theirs, and the job says so.
     const scansLeftOut = world.scans.filter(scan => !scanTakesPartInThingMatching(scan)).length
 
     await commitWorldJob(slug, jobId, (currentJob, current) => {
       current.things = result.things
       current.thingObservations = result.observations
+      dropThingPatches(current, measured.droppedThingIds)
+      // A scan taken out of the world while this ran has no row in `current`, and what it saw does not come back with the result.
+      dropWhatGoneScansSaw(current)
       currentJob.progress = 1
       currentJob.status = 'completed'
-      currentJob.result = jobResultFor(currentJob) + scansLeftOutNote(scansLeftOut)
+      currentJob.result = jobResultFor(currentJob) + scansLeftOutNote(scansLeftOut) + guessedSightingsNote(guessedLeftOut)
       currentJob.artifacts = [
         {
           type: 'thing-correspondence-summary',
           label: 'Thing correspondence summary',
           metadata: {
-            things: result.things.length,
-            observations: result.observations.length,
+            things: current.things.length,
+            observations: current.thingObservations.length,
             scansLeftOut,
+            // Only when there were some, as the sentence in the result is: a job with no guess has the summary it always had.
+            ...(guessedLeftOut > 0 ? { guessedLeftOut } : {}),
           },
         },
         ...result.artifacts,
@@ -5097,8 +5148,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
 
 /**
  * The `detections` array gltf.ts writes alongside the plain `labels` list, as thing correspondence takes them: label,
- * confidence and position, and from 0.2.2 the GLB node's objectId, the AI label, the description and the facts
- * (server/world/sidecar_detections.ts reads and checks them).
+ * confidence and position, how the capture found the position (`placement`), and from 0.2.2 the GLB node's objectId, the
+ * AI label, the description and the facts (server/world/sidecar_detections.ts reads and checks them).
  */
 function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
   return readSidecarDetections(value).map((detection) => ({
@@ -5106,6 +5157,7 @@ function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
     confidence: detection.confidence,
     worldPos: detection.worldPos,
     ...(detection.objectId ? { objectId: detection.objectId } : {}),
+    ...(detection.placement ? { placement: detection.placement } : {}),
     ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
     ...(detection.description ? { description: detection.description } : {}),
     ...(detection.facts ? { facts: detection.facts, factSources: detection.factSources } : {}),
@@ -5113,9 +5165,10 @@ function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
 }
 
 /**
- * Detections for thing correspondence: only those with a measured position. A scan exported before
- * gltf.ts recorded positions keeps its labels but gets no Things, because any position given to it
- * would be invented.
+ * Detections for thing correspondence: every one with a position, each saying how the capture found it
+ * (`placement`). A scan exported before gltf.ts recorded positions keeps its labels but gets no Things,
+ * because any position given to it would be invented. A position the capture only guessed ('fallback') is
+ * listed here, so the job can say it left it out, and is not matched (`withoutGuessedSightings`).
  */
 async function detectionLikesForWorld(world: WorldProject): Promise<DetectionLike[]> {
   const detections: DetectionLike[] = []

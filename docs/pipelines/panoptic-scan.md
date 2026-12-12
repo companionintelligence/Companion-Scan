@@ -213,17 +213,18 @@ within `THING_MATCH_RADIUS_M` (0.75 m). The label is filed under the capture can
 a wall: one physical wall is tens of metres of surface, so it would land as
 dozens of "Thing"s at 0.75 m spacing.
 
-That is not just untidy. `thing_match` **throws** at `MAX_THINGS_PER_WORLD`, and
-nothing prunes `world.things` — `removeScanFromWorlds` filters scans,
-editPatches, comments and jobs and never touches things. So piping stuff into
-fusion could permanently wedge a world's JSON, and deleting the offending scan
-would not undo it.
+That is not just untidy. `thing_match` **throws** at `MAX_THINGS_PER_WORLD`, so
+piping stuff into fusion would stop the job for the whole world until the
+offending scan was deleted. Deleting it takes the Things only it saw out of the
+world's file (`dropWhatGoneScansSaw` in `server/main.ts`; until 2026-12-11
+nothing pruned `world.things`, and a delete did not undo it), but the job
+fails first, and nobody should have to delete a scan to get it running.
 
 So the worker reports each segment's own `isThing` (from the checkpoint's label
 metadata — never a table hand-copied into this repo), and
 `splitPanopticSegments` keeps the two apart. A segment whose flag is **unknown
 counts as stuff**: mis-filing a chair as stuff loses one visible detection,
-while mis-filing a wall as a thing pushes toward that un-prunable ceiling.
+while mis-filing a wall as a thing pushes toward that ceiling.
 
 ## `thingCount` is a count of sightings, not of objects
 
@@ -565,8 +566,7 @@ scale rather than on the single `curtain` pair available today.
 50 thing segments from 8 frames is 6.25/frame; at the shipped
 `DEFAULT_MAX_FRAMES` of 64 that is ~400 segments per session before fusion.
 Segments landing at scattered wrong depths do not fuse at 0.75 m, so each
-becomes a new Thing — against a ceiling that **throws** and that nothing prunes
-(see above). At the measured pass rate this session yields ~32 candidate
+becomes a new Thing — against a ceiling that **throws** (see above). At the measured pass rate this session yields ~32 candidate
 positions instead of ~400.
 
 ### A no-parallax dome must not produce confident nonsense
