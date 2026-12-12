@@ -73,8 +73,8 @@ See `splat-train.md` for the full viewer wiring.
 
 **What:** CPU structure-from-motion. Feature-extract → exhaustive match → a
 two-pass mapper, writing `colmap.poses.json` and a sparse seed cloud into the
-session dir in the same format LingBot-Map uses, so `buildBrushDataset` reads
-either provider through one path (ADR 0001). The emitted model is
+session dir, files of the same shape as LingBot-Map's, so `buildBrushDataset`
+reads either provider through one path (ADR 0001). The emitted model is
 gravity-aligned to world +Y up, because SfM carries no gravity reference.
 
 **When:** the session has no per-frame poses — every `photo-ingest` and
