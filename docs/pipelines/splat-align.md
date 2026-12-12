@@ -23,14 +23,22 @@ So a trained splat could be rendered, but not measured, not placed beside its
 own mesh, and not fused with a second visit to the same Place. **Any claim of
 real-world dimensions from a splat alone is false.**
 
-The metre stick was already in the session. The *same* keyframes COLMAP solved
-also carry capture-time AR poses, and a calibrated scan carries
-`ScanCalibration.sessionToProject` — whose `two-point-ground` tier is backed by
-a physically measured `separationM`. That measurement is the only evidence the
-session's units really are metres. Two descriptions of one physical camera
-path — one in SfM units, one in metres — and Umeyama (1991) recovers the 7-DoF
-similarity between them in closed form: rotation (3), translation (3), uniform
-scale (1).
+The metre stick is the session itself. The *same* keyframes COLMAP solved also
+carry capture-time AR poses, and a calibrated scan carries
+`ScanCalibration.sessionToProject` and what one of its units is worth
+(`scaleKind`, `src/world/scale-mode.ts`): a metre from WebXR and the apps, an
+estimate of one from 8th Wall's absolute scale, and nothing from its responsive
+scale. A two-point calibration's `separationM` is measured by that same runtime,
+so it cannot turn an arbitrary unit into metres. Two descriptions of one
+physical camera path — one in SfM units, one in the session's — and Umeyama
+(1991) recovers the 7-DoF similarity between them in closed form: rotation (3),
+translation (3), uniform scale (1)
+(`tests/unit/server/splat_align.test.ts`).
+
+The fit goes from the solver's frame into the Place, so it is for a splat in the
+solver's frame. A splat trained on the phone's poses already stands where its
+scan does, and takes no fit (`src/world/splat-frame.ts`,
+`tests/unit/server/splat_placement.test.ts`).
 
 ## What it reads and writes
 
@@ -49,7 +57,7 @@ Correspondences are paired **by filename**, not by index — the two providers
 register different subsets of frames.
 
 Manifest fields (`SplatAlignManifest`, `src/world/manifests.ts`):
-`tool: 'umeyama'`, `projectTransform`, `scale`, `residualM`,
+`tool: 'umeyama'`, `projectTransform`, `scale`, `scaleKind`, `residualM`,
 `correspondenceCount`, `calibrationMethod`, plus the `PipelineManifestBase`
 envelope.
 
@@ -74,22 +82,27 @@ curl -X POST http://localhost:8000/worlds/default/jobs \
   -d '{"type":"splat-align","scanId":"<scan-id>"}'
 ```
 
-On success the job reports `1 SfM unit = <scale> m` with the residual in cm
-and the camera count behind it.
+On success the job reports the metres per scan unit ("about" when the metres
+are the runtime's estimate) with the residual in cm and the camera count behind
+it.
 
 ## What consumes it
 
-- **The viewer** (`src/viewer/splat-layer.ts`). When a trustworthy fit exists,
-  the `SplatMesh`'s local transform is set from `projectTransform` so the splat
-  stands in metric project space; otherwise the mesh is left as authored and
-  the panel says why. `formatAlignmentStatus()` writes either
-  *"Aligned to project space at metric scale — 1 SfM unit = …"* or
-  *"Unaligned — arbitrary SfM scale (reason)"*. The readout never shows a bare
-  number without naming its frame.
+- **The viewer** (`src/viewer/splat-layer.ts`, `resolveSplatPlacement`). The
+  splat hangs under its scan's root, which already carries the scan's
+  calibration, so the mesh's local transform is the fit with that calibration
+  taken out: it stands where the fit says, moves with the scan, and in a
+  georeferenced Place keeps the bearing turn. A splat in the phone's frame gets
+  no fit. Without a usable fit the mesh is left as authored and the panel says
+  why. The readout never shows a bare number without naming its frame, and says
+  when the unit is not metres. `splat-detect` boxes take the same placement
+  (`tests/unit/server/splat_placement.test.ts`).
 - **memory-push** (`server/memory_push.ts`), which ships the fit to CI-Server
   as the event's `spatial_frame`. Detected-object extents are converted into
-  project-frame lengths **only** when that frame says a length can be converted
-  at all.
+  project-frame lengths **only** when the fit is for the frame the boxes are in
+  and its unit is metres or an estimate of them. A scan calibrated in the AR
+  runtime's own unit has its lengths labelled `arbitrary`, not `m`, and sends no
+  millimetres (`tests/unit/server/memory_push.test.ts`).
 
 Note what is *not* wired: the editor's two-click measure tool
 (`src/viewer/measure.ts`) still writes an `m` suffix unconditionally and does
@@ -100,11 +113,13 @@ not consult this manifest. Its own header documents the gap.
 A wrong scale is worse than no scale: it silently makes every downstream
 distance, fusion and measurement wrong while looking fine. So every one of
 these is a `skipped` manifest with a remediation, never an `ok` and never a
-crash:
+crash (`tests/unit/server/splat_align.test.ts`):
 
 | Refusal | Why |
 |---|---|
 | No calibration, or `method: 'uncalibrated'` | Nothing establishes what a metre is in this session. The AR runtime's own units are unverified, and claiming metres from them is exactly the unbacked claim ADR 0005 rule 3 forbids. |
+| `scaleKind` is `arbitrary`, or was never recorded | The camera path is in a unit that is not a metre, or one nobody can vouch for. A tape measure between two capture spots still sizes it. |
+| The splat was trained on the phone's poses (`poseFrame: 'capture'`), or on both kinds (`'mixed'`) | A capture-framed splat already stands where its scan does, and a fit would move it away. No single fit places a mixed one. |
 | No solved poses in the session | Remediation points at `colmap-poses` — CPU, no GPU needed. |
 | No keyframe carries a capture-time pose | A pose-less (photo/video ingest) session has no metric camera path to fit against at all. |
 | Fewer than 4 paired centres (`DEFAULT_MIN_CORRESPONDENCES`) | Three points fix a similarity exactly, so four is the first count where `residualM` is a measurement rather than arithmetic that is zero by construction. |

@@ -16,10 +16,12 @@ and are served back through the
 outputs are the exception — they belong to the *session*, not the scan, and
 stay in `scans/sessions/<id>/`.
 
-> **A splat is unitless until `splat-align` says otherwise.** Monocular SfM
-> recovers geometry only up to an unknown scale factor, so nothing between
-> **Solve poses** and **Finish** produces a measurement. Real-world dimensions
-> come from the **Align** stage alone, and only for a calibrated scan.
+> **A splat is only as measured as the poses it was trained on.** Trained on the
+> phone's poses (a live scan), it stands where its scan does, in the capture's
+> unit, which is metres only if the AR runtime measured in metres. Trained on
+> solved poses (photos, video), it has no unit: monocular SfM recovers geometry
+> only up to an unknown scale factor, and the **Align** stage sizes and places it,
+> for a calibrated scan (`tests/unit/server/splat_placement.test.ts`).
 
 ---
 
@@ -152,7 +154,10 @@ and writes a `splat-detect` manifest.
 **When:** a scan has a trained `<base>.splat.ply` (preferred), **or** a session
 point cloud (`lingbot-map.point-cloud.ply`) that the driver first converts to a
 3DGS-attribute PLY via `pointcloud_to_gs.py`. So you can detect even before a
-full Brush train has run.
+full Brush train has run. The manifest's `input` says which it was: the boxes are
+in that one's frame, so the editor places boxes found on a splat where it places
+the splat (`tests/unit/server/splat_detect.test.ts`,
+`tests/unit/server/splat_placement.test.ts`).
 
 **Tuning:** camera coverage (`SPLAT_DETECT_QUALITY` low/medium/high) and the
 clustering knobs (`SPLAT_DETECT_MIN_VOTES` / `_SCORE_THRESHOLD` / `_MIN_PEAK_SCORE`,
@@ -369,27 +374,28 @@ stderr tail. `GET /capabilities` reports node and the CLI as the
 
 ## Align — Umeyama similarity fit
 
-**What:** the only stage that puts metres into a splat.
+**What:** the stage that sizes and places a splat trained on solved poses.
 `server/splat/splat_align.ts` fits a 7-DoF similarity (rotation, translation,
 uniform scale) between the SfM camera centres and the *same* cameras expressed
 in the Place's metric frame, and writes
 `<base>.splat-align.manifest.json` carrying a row-major `projectTransform`,
 the `scale`, the RMS `residualM`, and the `calibrationMethod` behind it.
 
-**When:** on a scan whose `ScanCalibration` has a real measured tier. The fit
-itself needs only solved poses plus that calibration — it never reads the
-`.ply` — so it can run before or after training; the manifest is simply named
-after the splat it describes. **It is not auto-chained**: unlike
-`splat-finish`, you queue it.
+**When:** on a calibrated scan whose unit is metres, or the runtime's estimate
+of them (`scaleKind`). The fit itself needs only solved poses plus that
+calibration — it never reads the `.ply` — so it can run before or after
+training; the manifest is simply named after the splat it describes. **It is not
+auto-chained**: unlike `splat-finish`, you queue it.
 
 **How**
 - **curl:** `-d '{"type":"splat-align","scanId":"scan-<id>"}'`
 
-**It refuses rather than guesses.** An uncalibrated scan, a missing pose solve,
-fewer than 4 paired cameras, a straight-line capture, a non-positive scale, or
-a residual over 0.25 m all produce a `skipped` manifest with a remediation. A
-wrong scale is worse than no scale — it makes every downstream distance wrong
-while looking fine.
+**It refuses rather than guesses.** An uncalibrated scan, a unit that is not
+metres or was never recorded, a splat already trained on the phone's poses, a
+missing pose solve, fewer than 4 paired cameras, a straight-line capture, a
+non-positive scale, or a residual over 0.25 m all produce a `skipped` manifest
+with the reason (`tests/unit/server/splat_align.test.ts`). A wrong scale is worse than no scale — it makes every
+downstream distance wrong while looking fine.
 
 **Env:** none. Thresholds are exported constants in `splat_align.ts`.
 
