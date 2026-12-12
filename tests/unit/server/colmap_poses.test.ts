@@ -43,7 +43,7 @@ import {
   resolveQualityThresholds,
   runColmapPoses,
 } from '../../../server/colmap/colmap_poses.ts'
-import { deriveIntrinsics, openCvW2cToC2w, POSE_SOURCES, readSolvedCamera, SEED_CLOUDS } from '../../../server/splat/splat_train_dataset.ts'
+import { deriveIntrinsics, openCvW2cToC2w, POSE_SOURCES, readSolvedCameras, SEED_CLOUDS } from '../../../server/splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
@@ -415,19 +415,31 @@ test('camera model param counts match COLMAP', () => {
 
 test('buildPosesJson carries the solved camera, and omits it when absent', () => {
   const imgs = parseImagesBin(encodeImagesBin([{ id: 1, q: [1, 0, 0, 0], t: [0, 0, 0], cam: 1, name: 'kf-00000.jpg' }]))
-  const withCam = buildPosesJson(imgs, 'colmap', {
+  const withCam = buildPosesJson(imgs, 'colmap', [{
     cameraId: 1, modelId: 2, width: 720, height: 960, fx: 812.5, fy: 812.5, cx: 358.1, cy: 483.7,
-  })
+  }])
   assertEquals(withCam.camera?.fx, 812.5)
   assertEquals(withCam.camera?.cx, 358.1)
+  assertEquals('otherCameras' in withCam, false)
   // Absent means "not solved" — distinguishable from solved-as-zero.
   assertEquals(buildPosesJson(imgs).camera, undefined)
+})
+
+test('buildPosesJson keeps a lens for each picture size, the one of most pictures first', () => {
+  const imgs = parseImagesBin(encodeImagesBin([7, 4, 4].map((cam, i) => (
+    { id: i + 1, q: [1, 0, 0, 0], t: [0, 0, 0], cam, name: `kf-0000${i}.jpg` }))))
+  // Camera 9 belongs to pictures COLMAP did not place, so it still holds the guess it was given.
+  const cameras = [[7, 640, 480, 500], [9, 300, 300, 360], [4, 480, 640, 510]].map(([cameraId, width, height, f]) => (
+    { cameraId: cameraId!, modelId: 2, width: width!, height: height!, fx: f!, fy: f!, cx: width! / 2, cy: height! / 2 }))
+  const { camera, otherCameras } = buildPosesJson(imgs, 'colmap', cameras)
+  assertEquals(camera, { fx: 510, fy: 510, cx: 240, cy: 320, width: 480, height: 640 })
+  assertEquals(otherCameras, [{ fx: 500, fy: 500, cx: 320, cy: 240, width: 640, height: 480 }])
 })
 
 /** One posed frame: a lens is read only from a file whose poses are. */
 const ONE_FRAME = [{ file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }]
 
-test('readSolvedCamera prefers COLMAP and ignores a camera-less pose file', async () => {
+test('readSolvedCameras prefers COLMAP and ignores a camera-less pose file', async () => {
   const dir = await makeTempDir()
   try {
     await fs.writeFile(`${dir}/${POSE_SOURCES[0]}`, JSON.stringify({
@@ -435,21 +447,19 @@ test('readSolvedCamera prefers COLMAP and ignores a camera-less pose file', asyn
       camera: { fx: 800, fy: 800, cx: 355, cy: 470, width: 720, height: 960 },
       frames: ONE_FRAME,
     }))
-    const cam = await readSolvedCamera(dir)
-    assertEquals(cam?.fx, 800)
-    assertEquals(cam?.cx, 355)
+    assertEquals((await readSolvedCameras(dir)).map(({ fx, cx }) => [fx, cx]), [[800, 355]])
 
     // A pose file with no camera block must not masquerade as a solved lens.
     const bare = await makeTempDir()
     await fs.writeFile(`${bare}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', frames: ONE_FRAME }))
-    assertEquals(await readSolvedCamera(bare), null)
+    assertEquals(await readSolvedCameras(bare), [])
     await fs.rm(bare, { recursive: true })
   } finally {
     await fs.rm(dir, { recursive: true })
   }
 })
 
-test('readSolvedCamera rejects a partial or nonsense camera block', async () => {
+test('readSolvedCameras rejects a partial or nonsense camera block', async () => {
   const dir = await makeTempDir()
   try {
     // Missing cy, and a zero focal length: either would silently produce a
@@ -459,7 +469,13 @@ test('readSolvedCamera rejects a partial or nonsense camera block', async () => 
       { fx: 0, fy: 800, cx: 355, cy: 470, width: 720, height: 960 },
     ]) {
       await fs.writeFile(`${dir}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', camera: cam, frames: ONE_FRAME }))
-      assertEquals(await readSolvedCamera(dir), null)
+      assertEquals(await readSolvedCameras(dir), [])
+    }
+    // One such block among several costs the others nothing, and neither does a list that is none.
+    const good = { fx: 800, fy: 800, cx: 355, cy: 470, width: 720, height: 960 }
+    for (const [otherCameras, count] of [[[null, { fx: 1 }, good], 2], [{}, 1]] as const) {
+      await fs.writeFile(`${dir}/${POSE_SOURCES[0]}`, JSON.stringify({ tool: 'colmap', camera: good, otherCameras, frames: ONE_FRAME }))
+      assertEquals((await readSolvedCameras(dir)).length, count)
     }
   } finally {
     await fs.rm(dir, { recursive: true })
@@ -1120,33 +1136,48 @@ function jpegHeader(width: number, height: number): Uint8Array {
   return new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x01, 0x01, 0x11, 0x00])
 }
 
-/** The feature_extractor call of a solve over 4 frames whose keyframes.jsonl records carry `intrinsics`. */
-async function extractionArgs(intrinsics: (i: number) => Record<string, unknown>): Promise<string[]> {
+/**
+ * The feature_extractor calls of a solve over one frame of each size, whose keyframes.jsonl records carry `intrinsics`:
+ * the arguments of each, and the frames its image list names. The call numbered `failing` exits 1.
+ */
+async function extractionCalls(
+  sizes: ReadonlyArray<readonly [number, number]>,
+  intrinsics: (i: number) => Record<string, unknown>,
+  failing?: number,
+): Promise<{ calls: Array<{ args: string[]; files: string[] | null }>; error: string | undefined }> {
   const dir = await makeTempDir()
   const sessionDir = `${dir}/sess-photo-lens`
   await fs.mkdir(sessionDir)
   const lines: string[] = []
-  for (let i = 0; i < 4; i++) {
+  for (const [i, [width, height]] of sizes.entries()) {
     const file = `kf-${String(i).padStart(5, '0')}.jpg`
-    await fs.writeFile(`${sessionDir}/${file}`, jpegHeader(960, 1280))
+    await fs.writeFile(`${sessionDir}/${file}`, jpegHeader(width, height))
     lines.push(JSON.stringify({ index: i, file, intrinsics: intrinsics(i) }))
   }
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, lines.join('\n') + '\n')
-  let seen: string[] = []
+  const calls: Array<{ args: string[]; files: string[] | null }> = []
   try {
-    await runColmapPoses({
+    const { manifest } = await runColmapPoses({
       sessionDir,
       colmapBin: process.execPath,
       _spawn: async (_bin, args) => {
-        if (args[0] === 'feature_extractor') seen = args
-        return { code: 1, stderr: 'stop after extraction' }
+        if (args[0] !== 'feature_extractor') return { code: 1, stderr: 'stop after extraction' }
+        const at = args.indexOf('--image_list_path')
+        calls.push({ args, files: at < 0 ? null : (await fs.readFile(args[at + 1]!, 'utf8')).trimEnd().split('\n') })
+        return { code: calls.length - 1 === failing ? 1 : 0, stderr: '' }
       },
     })
-    assertEquals(seen[0], 'feature_extractor', 'the solve got as far as extracting features')
-    return seen
+    return { calls, error: manifest.error }
   } finally {
     await fs.rm(dir, { recursive: true })
   }
+}
+
+/** The one feature_extractor call of a solve over 4 frames of one size. */
+async function extractionArgs(intrinsics: (i: number) => Record<string, unknown>): Promise<string[]> {
+  const { calls } = await extractionCalls(Array.from({ length: 4 }, () => [960, 1280] as const), intrinsics)
+  assertEquals(calls.map((call) => call.files), [null], 'one call, over every frame in the folder')
+  return calls[0]!.args
 }
 
 /** The value of `--ImageReader.camera_params` in a feature_extractor call, or null when it has none. */
@@ -1191,6 +1222,59 @@ test('a placeholder field of view, an implausible one or no lens leaves COLMAP i
   assertEquals(cameraParamsOf(implausible), null, 'an implausible field of view is not passed to COLMAP as a lens')
   const none = await extractionArgs(() => ({}))
   assertEquals(cameraParamsOf(none), null, 'no lens reported, no prior')
+})
+
+test('a session held both ways is extracted once for each picture size, each on a camera and a lens of its own', async () => {
+  // COLMAP leaves out a picture whose size is not its camera's, so one call over all of them would lose the rest.
+  const upright = [960, 1280] as const, level = [1280, 960] as const
+  const sizes = [upright, level, level, [900, 900], level, upright] as const
+  const { calls } = await extractionCalls(sizes, (i) => (i === 3 ? {} : { width: sizes[i]![0], height: sizes[i]![1], fx: 1000 + i, fy: 1000 + i }))
+  assertEquals(calls.map(({ files, args }) => [files, cameraParamsOf(args)]), [
+    [['kf-00001.jpg', 'kf-00002.jpg', 'kf-00004.jpg'], '1002,640,480,0'],
+    [['kf-00000.jpg', 'kf-00005.jpg'], '1002.5,480,640,0'],
+    [['kf-00003.jpg'], null],
+  ])
+  const valueOf = (args: string[], option: string) => args[args.indexOf(option) + 1]
+  for (const { args } of calls) assertEquals(valueOf(args, '--ImageReader.single_camera'), '1')
+  assertEquals(new Set(calls.map(({ args }) => valueOf(args, '--database_path'))).size, 1, 'one database, so the sizes are matched with each other')
+})
+
+test('a picture size COLMAP fails on ends the solve and is named', async () => {
+  const { calls, error } = await extractionCalls([[1280, 960], [1280, 960], [960, 1280], [300, 300]], () => ({}), 1)
+  assertEquals(calls.length, 2)
+  assert(error?.includes('960x1280'), error)
+})
+
+test('the poses file of a session held both ways holds the lens of each picture size', async () => {
+  const dir = await makeTempDir()
+  const sessionDir = `${dir}/sess-photo-both`
+  await fs.mkdir(sessionDir)
+  try {
+    const images = Array.from({ length: 6 }, (_, i) => (
+      { id: i + 1, q: [1, 0, 0, 0], t: [i, 0, 0], cam: i % 3 === 0 ? 1 : 2, name: `kf-${String(i).padStart(5, '0')}.jpg` }))
+    for (const { name, cam } of images) await fs.writeFile(`${sessionDir}/${name}`, cam === 1 ? jpegHeader(960, 1280) : jpegHeader(1280, 960))
+    const result = await runColmapPoses({
+      sessionDir,
+      colmapBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        if (args[0] === 'mapper') {
+          const model = `${args[args.indexOf('--output_path') + 1]}/0`
+          await fs.mkdir(model, { recursive: true })
+          await fs.writeFile(`${model}/images.bin`, encodeImagesBin(images))
+          await fs.writeFile(`${model}/points3D.bin`, encodePoints3DBin(5000))
+          await fs.writeFile(`${model}/cameras.bin`, encodeCamerasBin([
+            { id: 1, model: 0, w: 960, h: 1280, params: [1001, 480, 640] },
+            { id: 2, model: 0, w: 1280, h: 960, params: [1002, 640, 480] },
+          ]))
+        }
+        return { code: 0, stderr: '' }
+      },
+    })
+    assertEquals([result.status, result.registeredImages], ['ok', 6])
+    assertEquals((await readSolvedCameras(sessionDir)).map(({ fx, width, height }) => [fx, width, height]), [[1002, 1280, 960], [1001, 960, 1280]])
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
 })
 
 /**

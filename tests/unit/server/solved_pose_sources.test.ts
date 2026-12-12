@@ -307,6 +307,21 @@ test('a picture taken with the phone turned keeps its own lens beside COLMAP\'s'
   })
 })
 
+test('each picture takes the lens COLMAP fitted to its own size, else to its shape', async () => {
+  await withWalk(async (dir) => {
+    await writeBothSolvers(dir, false)
+    const solve = JSON.parse(await fs.readFile(`${dir}/colmap.poses.json`, 'utf8')) as object
+    const turned = { fx: 840, fy: 840, cx: 474, cy: 363, width: 960, height: 720 }
+    const small = { fx: 420, fy: 420, cx: 181, cy: 242, width: 360, height: 480 }
+    await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({ ...solve, otherCameras: [turned, small] }))
+    for (const [i, [w, h]] of ([[720, 960], [960, 720], [360, 480], [480, 360]] as const).entries()) await fs.writeFile(`${dir}/${kf(i)}`, jpeg(w, h))
+    const ds = await buildBrushDataset({ sessionDir: dir })
+    const { frames } = JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')) as { frames: Array<{ fl_x: number; cx: number; cy: number }> }
+    const lenses = frames.map((f) => [f.fl_x, f.cx, f.cy].map((v) => Math.round(v * 10) / 10))
+    assertEquals(lenses, [[800, 355, 470], [840, 474, 363], [420, 181, 242], [420, 237, 181.5]])
+  })
+})
+
 test('LingBot\'s lens stands in for one nobody recorded, and for no other', async () => {
   await withWalk(async (dir) => {
     const camera = { fx: 900, fy: 900, cx: 640, cy: 360, width: 1280, height: 720 }

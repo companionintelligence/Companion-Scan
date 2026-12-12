@@ -729,8 +729,11 @@ export interface SolvedPoseFile {
   source: PoseSource
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
-  /** The file's own lens: COLMAP's fit, or LingBot-Map's estimate. Null in a file from before its solver wrote one. */
-  camera: SolvedCamera | null
+  /**
+   * The file's own lenses, the one of most pictures first: COLMAP's fit for each picture size, or LingBot-Map's one
+   * estimate. Empty in a file from before its solver wrote one.
+   */
+  cameras: SolvedCamera[]
   /** True for a COLMAP solve that judged itself unusable, which is read only when there is no other. */
   degenerate: boolean
 }
@@ -760,7 +763,8 @@ export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPose
 }
 
 /**
- * The solver's own camera intrinsics, when the pose file carries them.
+ * The solver's own camera intrinsics, when the pose file carries them: one lens for each size of picture it was given
+ * ({@link lensForPicture} picks a picture's).
  *
  * COLMAP fits f, cx, cy to the actual uploaded images, which beats
  * `deriveIntrinsics`'s fallback in two ways that matter: the fallback has only
@@ -770,17 +774,18 @@ export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPose
  *
  * Read from the file `readSolvedPoses` takes the poses from, so the lens always
  * comes from the same solver as the poses it is paired with — mixing them would
- * describe one solver's cameras with another's lens. Returns null when that file
+ * describe one solver's cameras with another's lens. Empty when that file
  * carries no camera block, which is the normal case for a session solved
  * before its solver wrote one.
  */
-export async function readSolvedCamera(sessionDir: string): Promise<SolvedCamera | null> {
-  return (await readSolvedPoseFile(sessionDir))?.camera ?? null
+export async function readSolvedCameras(sessionDir: string): Promise<SolvedCamera[]> {
+  return (await readSolvedPoseFile(sessionDir))?.cameras ?? []
 }
 
-/** A pose file's `camera` block, or null when it has none or not one a lens could have. */
-function parseSolvedCamera(c: Record<string, unknown> | null | undefined): SolvedCamera | null {
-  if (!c) return null
+/** A lens of a pose file, or null when it is not one a lens could have. */
+function parseSolvedCamera(value: unknown): SolvedCamera | null {
+  if (!value || typeof value !== 'object') return null
+  const c = value as Record<string, unknown>
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)
   const fx = num(c['fx']), fy = num(c['fy']), width = num(c['width']), height = num(c['height'])
   // cx/cy may legitimately sit anywhere inside the frame, so they are only
@@ -794,6 +799,14 @@ function parseSolvedCamera(c: Record<string, unknown> | null | undefined): Solve
 /** Whether a picture has the shape a lens was solved on, give or take the pixel a downscale rounds to. */
 function sameShape(lens: SolvedCamera, w: number, h: number): boolean {
   return Math.abs(w * lens.height - h * lens.width) <= lens.width + lens.height
+}
+
+/**
+ * The lens for a `w` x `h` picture: the one solved on pictures of that size, else on pictures of that shape, else none.
+ * A lens solved with the phone held the other way is no guide to where a turned picture's middle or edges are.
+ */
+export function lensForPicture(cameras: readonly SolvedCamera[], w: number, h: number): SolvedCamera | null {
+  return cameras.find((lens) => lens.width === w && lens.height === h) ?? cameras.find((lens) => sameShape(lens, w, h)) ?? null
 }
 
 /**
@@ -812,8 +825,8 @@ function solverLens(
   w: number,
   h: number,
 ): SolvedCamera | null {
-  const lens = solved?.camera
-  if (!lens || !sameShape(lens, w, h)) return null
+  const lens = solved && lensForPicture(solved.cameras, w, h)
+  if (!lens) return null
   if (solved.source === 'colmap.poses.json') return posedBySolver || !solved.degenerate ? lens : null
   const { fx, fy, fovYDeg } = rec.intrinsics ?? {}
   return [fx, fy, fovYDeg].some(isPositive) ? null : lens
@@ -825,14 +838,14 @@ export async function readLingbotPoses(sessionDir: string): Promise<Map<string, 
 }
 
 /** One solver's file: its poses, each matrix converted as that solver means it, and its lens. Null when it poses no frame. */
-async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'camera'> | null> {
+async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'cameras'> | null> {
   let raw: string
   try {
     raw = await fs.readFile(`${sessionDir}/${source}`, 'utf8')
   } catch {
     return null
   }
-  let parsed: { camera?: Record<string, unknown>; frames?: Array<{ file?: string; cameraToWorld?: unknown }> }
+  let parsed: { camera?: unknown; otherCameras?: unknown; frames?: Array<{ file?: string; cameraToWorld?: unknown }> }
   try {
     parsed = JSON.parse(raw) as typeof parsed
   } catch {
@@ -845,7 +858,9 @@ async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pic
     const c2w = POSE_CONVERSIONS[source](frame.cameraToWorld)
     if (c2w) poses.set(frame.file, c2w)
   }
-  return poses.size > 0 ? { poses, camera: parseSolvedCamera(parsed.camera) } : null
+  if (poses.size === 0) return null
+  const others: unknown[] = Array.isArray(parsed.otherCameras) ? parsed.otherCameras : []
+  return { poses, cameras: [parsed.camera, ...others].map(parseSolvedCamera).filter((lens) => lens !== null) }
 }
 
 /**

@@ -220,10 +220,10 @@ Convention notes baked in from the spike:
   Start-Of-Frame marker, never trusted from `keyframes.jsonl` (the phone
   downscales frames, so the recorded dims can drift). `fl_x`/`fl_y` are derived
   from the recorded vertical FOV (or client `fx`/`fy`) scaled to real pixels.
-- **One lens per picture shape.** COLMAP's solved lens is scaled to a picture of
-  the shape it was solved on. A picture taken with the phone turned keeps the lens
-  recorded with it. LingBot-Map's lens is an estimate, so it is used only for a
-  picture with no lens on record; a photo or video upload has none.
+- **One lens per picture shape.** COLMAP solves a lens for each picture size. A
+  picture takes the one solved on its own size, else the one solved on its shape,
+  scaled, else the lens recorded with it. LingBot-Map's lens is an estimate, so it
+  is used only for a picture with no lens on record; a photo or video upload has none.
 - **Seeded init.** When COLMAP or LingBot-Map posed the frames and left a point
   cloud, that solver's cloud is copied in as `sparse_pc.ply` and referenced from
   `transforms.json` (`ply_file_path`). Brush's PLY importer accepts a plain

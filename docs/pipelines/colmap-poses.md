@@ -26,7 +26,7 @@ Into the session directory, deliberately mirroring LingBot-Map's outputs:
 
 | File | Contents |
 |---|---|
-| `colmap.poses.json` | `{ tool, frames: [{ file, cameraToWorld }] }` — a 3×4 **world-to-camera** matrix in the **OpenCV** convention per registered frame |
+| `colmap.poses.json` | `{ tool, camera, otherCameras, frames: [{ file, cameraToWorld }] }` — a 3×4 **world-to-camera** matrix in the **OpenCV** convention per registered frame, and the lens COLMAP fitted to each picture size ([below](#the-lens)) |
 | `colmap.point-cloud.ply` | Sparse triangulated cloud (xyz + rgb), used to seed Brush's splat init |
 | `colmap-poses.manifest.json` | Run index — status, registered image count, point count, timing, plus `gravityAligned` and the pre-rotation `upAxis` (see below) |
 
@@ -66,7 +66,7 @@ Two consequences to know:
 
 ## The lens
 
-COLMAP starts the session's one camera from the lens its keyframes report (`--ImageReader.camera_params`: the median
+COLMAP starts the session's camera from the lens its keyframes report (`--ImageReader.camera_params`: the median
 focal length and principal point, in the frames' own pixels), through the same prior a joint solve gives each session
 (`colmap_sessions.ts`). The mapper refines the focal length either way, and the poses file records the lens COLMAP
 fitted. Tests in `tests/unit/server/colmap_poses.test.ts`:
@@ -80,6 +80,16 @@ fitted. Tests in `tests/unit/server/colmap_poses.test.ts`:
 - A session that reports no lens, only the AR runtimes' 60 degree placeholder, or a field of view outside 20 to 140
   degrees starts from COLMAP's own guess, a focal length of 1.2 times the longer image side ("a placeholder field of
   view, an implausible one or no lens leaves COLMAP its own starting guess").
+
+**A session held both ways has a camera for each picture size.** COLMAP leaves out a picture whose size is not its
+camera's, says so in its log (`CAMERA_SINGLE_DIM_ERROR`) and exits 0. So a session with pictures of more than one size,
+such as an upload of upright and level photos, is extracted once for each size, each from the lens its own frames
+report. In the poses file `camera` is the lens of most pictures and `otherCameras` holds the rest; the readers take the
+lens of a picture's own size, else of its shape. Measured on 2026-12-11 with Homebrew's COLMAP 4.2.1 and its brute-force
+matcher, on the rendered walk of `tests/unit/server/colmap_toy_sfm.test.ts` with every third picture upright: 28 of 28
+frames registered in 3 runs of 3, both focal lengths within 0.2% and the centres within 0.2 cm of the truth. With one
+camera for all, the same pictures gave 3 and 6 of 28, and the advice to turn on more light. A session solved before the
+change gains its missing photos on a re-run, because its kept `colmap-work/` holds no features of them.
 
 **Changed on 2026-12-03: a field of view counts.** Until then a web scanner session started from COLMAP's own guess
 too, and on Homebrew's COLMAP 4.1.1 that was not safe. On the rendered walk of

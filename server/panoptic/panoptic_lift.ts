@@ -170,10 +170,11 @@ import {
 import {
   deriveIntrinsics,
   type KeyframeRecord,
+  lensForPicture,
   poseToMatrix,
   readJpegDimensions,
   readKeyframes,
-  readSolvedCamera,
+  readSolvedCameras,
   readSolvedPoses,
   recordHasPose,
 } from '../splat/splat_train_dataset.ts'
@@ -874,7 +875,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
   // video-ingest sessions on disk. `deriveIntrinsics` still owns the rescale
   // to the JPEG's real pixels, so this is one more source for it, not a second
   // lens path (ADR 0001).
-  const solvedCamera = metric ? await readSolvedCamera(sessionDir) : null
+  const solvedCameras = metric ? await readSolvedCameras(sessionDir) : []
 
   // 4. Lift, counting per frame so segmentIndex is stable across re-runs:
   //    splitPanopticSegments preserves the worker's order, and the worker walks
@@ -924,7 +925,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
     if (fromSolved) record.cameraSource = 'solved'
 
     const intr = deriveIntrinsics(
-      (fromSolved ? solvedCamera : null) ?? rec?.intrinsics ?? {},
+      (fromSolved ? lensForPicture(solvedCameras, size.w, size.h) : null) ?? rec?.intrinsics ?? {},
       size.w,
       size.h,
     )

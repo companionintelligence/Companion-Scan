@@ -87,7 +87,7 @@ Every option spelling the code passes was checked against this build's own
 
 | Subcommand | Options the code passes |
 |---|---|
-| `feature_extractor` | `--ImageReader.single_camera`, `--ImageReader.camera_model`, `--ImageReader.camera_params` (when the keyframes report a lens: [colmap-poses.md](../pipelines/colmap-poses.md#the-lens)), `--FeatureExtraction.type`, `--FeatureExtraction.use_gpu`, `--SiftExtraction.max_image_size` (`--FeatureExtraction.max_image_size` on 4.x) |
+| `feature_extractor` | `--image_list_path` (one call for each picture size, where a session has several), `--ImageReader.single_camera`, `--ImageReader.camera_model`, `--ImageReader.camera_params` (when the keyframes report a lens: [colmap-poses.md](../pipelines/colmap-poses.md#the-lens)), `--FeatureExtraction.type`, `--FeatureExtraction.use_gpu`, `--SiftExtraction.max_image_size` (`--FeatureExtraction.max_image_size` on 4.x) |
 | `exhaustive_matcher` | `--FeatureMatching.type` (`SIFT`; `SIFT_BRUTEFORCE` on 4.x), `--FeatureMatching.use_gpu` |
 | `mapper` | `--Mapper.init_min_num_inliers`, `--Mapper.abs_pose_min_num_inliers`, `--Mapper.min_num_matches`, `--Mapper.init_min_tri_angle`, `--Mapper.tri_min_angle` |
 
