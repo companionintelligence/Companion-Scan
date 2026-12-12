@@ -576,12 +576,34 @@ backends also build into different directories (`brush-dataset/` vs
 
 ### Output layout
 
-Spirula has no export flag. It writes checkpoints as
+Spirula has no export flag. 2026.8.28, the build run here, writes checkpoints as
 `<output-dir-prefix>/<name>/step-<9 digits>.ckpt/{state.tar,splat.ply}`, and
 `splat.ply` is a standard INRIA 3DGS PLY (`element vertex N`, `f_dc_*`,
 `f_rest_*`) — so the same `countPlyVertices` reads it and the same viewer loads
-it. The driver picks the highest-numbered checkpoint that actually contains a
-`splat.ply`.
+it.
+
+2026.11.27 and later (from their docs, `docs/ply-exports.md` and
+`docs/run-records.md` at that tag; no such build has run here yet) save
+`<name>.ply` and `<name>.tar` beside `config.json`, or
+`<name>_step-<9 digits>.ply` when every save is kept, prune the `step-*.ckpt`
+folders, and record the run in `<name>/run.json`. The driver reads either
+layout, newest first: `run.ply`, then the highest `run_step-<n>.ply`, then the
+highest `step-<n>.ckpt/splat.ply`. Before this, it knew only the old layout, so
+every run on 2026.11.27 ended in "produced no splat".
+
+When `run.json` is there, it decides rather than the exit code. A run it records
+as `completed` with `final_checkpoint: true` is landed even on a non-zero exit,
+with `exitWarning` in the manifest: the 2026.11.27 macOS build exits 134 after its
+last save (upstream issue #518). A run it records as `running`, `stopped` or
+`failed` is not landed, even on exit 0. The record is copied into the manifest's
+`run` field, so the manifest names the build that trained the splat
+(`run.spirulaVersion`).
+
+The driver deletes its run folder (`spirula-dataset/spirula-out/run`) before each
+run, so a run can never land the splat an earlier one left there; a later
+release would also write a re-run into `run_2` rather than over `run`. The last
+run's splat is already in `scans/`, and Scan never resumes a Spirula run, so
+nothing it uses is lost (`tests/unit/server/spirula_train.test.ts`).
 
 Two flags are passed unconditionally and are not exposed as options:
 `--disable-viewer 1 --keep-viewer-alive 0`. Spirula defaults
@@ -619,6 +641,7 @@ right one for a room scan.
 | `skipped`: `only N keyframe(s) in session` | Fewer than 3 frames | Capture more, walking between viewpoints. |
 | `error`: `brush exited 1: … no usable training views …` | The dataset's `images/` entries do not resolve | Should be impossible now (see the absolute-paths section). Check `ls -lL <session>/brush-dataset/images/` for dangling links. |
 | `error`: `brush exited 0 but produced no .ply in …` | Export landed outside the export dir | `find <session> -name 'splat_*.ply'` — a relative `--export-path` got through. |
+| `error`: `spirula exited 0 but its run record says the run did not complete: …` | Spirula 2026.11.27 or later stopped or failed, and said so in `run.json` | Read the reason after the colon, and the log `run.json` names, then re-run. |
 | `error`: `no camera poses: …` with `SPLAT_TRAIN_AUTO_POSES=0` | Auto-chaining disabled | Queue `colmap-poses` on the session by hand, then re-queue `splat-train`. |
 | `ok`, with `poseCoverage.partial` set | LingBot-Map posed only some of the frames and COLMAP could not pose the rest | The splat covers only the frames in `poseCoverage.posed`. Install COLMAP (or fix what `partial` names), then re-queue `splat-train`. |
 | `skipped`: `… does not take options the stage passes: …` | The installed COLMAP lacks an option name the stage passes (3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` ones) | Install COLMAP 3.13 or 4.x, or set `COLMAP_BIN` to one ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md#option-names-313-and-4x)). The names are read from the binary's own `-h` before any step runs (`tests/unit/server/splat_train_colmap_args.test.ts`). |

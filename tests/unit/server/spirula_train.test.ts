@@ -16,6 +16,7 @@ import { assert } from './assert.ts'
 import {
   buildSpirulaArgs,
   findSpirulaPly,
+  readSpirulaRunRecord,
   resolveSpirulaParams,
   runSpirulaTrain,
   SPIRULA_CAMERA_MODEL,
@@ -289,7 +290,7 @@ test('runSpirulaTrain reports an ok-but-empty run rather than a false success', 
   })
 
   assertEquals(result.status, 'error')
-  assert(result.manifest.error?.includes('produced no splat.ply'))
+  assert(result.manifest.error?.includes('produced no splat PLY'))
   await fs.rm(tmp, { recursive: true })
 })
 
@@ -389,4 +390,138 @@ test('a sprawling Spirula splat is flagged with the same reason code', async () 
   assertEquals(result.quality?.degenerate, true)
   assert(result.quality?.reasons.includes('sprawls-beyond-seed'))
   await fs.rm(tmp, { recursive: true })
+})
+
+// ─── 2026.11.27 and later: <run>.ply beside config.json, and run.json ────────
+//
+// From Spirula's docs at the v2026.11.27 tag (docs/ply-exports.md, docs/run-records.md); no binary of that build has
+// run against this driver. The old finder knew only step-<n>.ckpt/splat.ply, so every run on that build ended in
+// "produced no splat".
+
+const TINY_PLY = 'ply\nformat binary_little_endian 1.0\nelement vertex 3\nproperty float x\nend_header\n'
+
+test('findSpirulaPly reads the run-named layout first, then kept steps, then step folders', async () => {
+  const tmp = await makeTempDir({ prefix: 'spirula-layout-' })
+  try {
+    await fs.mkdir(`${tmp}/step-000099000.ckpt`, { recursive: true })
+    await fs.writeFile(`${tmp}/step-000099000.ckpt/splat.ply`, 'ply\n')
+    for (const step of ['000005000', '000015000', '000010000']) await fs.writeFile(`${tmp}/run_step-${step}.ply`, 'ply\n')
+    // A save still under its .tmp name is not published yet.
+    await fs.writeFile(`${tmp}/run_step-000020000.ply.tmp`, 'ply\n')
+    assertEquals(await findSpirulaPly(tmp), { path: `${tmp}/run_step-000015000.ply`, step: 15000 })
+    await fs.writeFile(`${tmp}/run.ply`, 'ply\n')
+    assertEquals(await findSpirulaPly(tmp), { path: `${tmp}/run.ply`, step: null })
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('readSpirulaRunRecord keeps the documented fields and refuses a record without a status', async () => {
+  const tmp = await makeTempDir({ prefix: 'spirula-record-' })
+  try {
+    assertEquals(await readSpirulaRunRecord(tmp), null)
+    await fs.writeFile(`${tmp}/run.json`, JSON.stringify({
+      status: 'stopped', error: null, final_step: 9000, num_iterations: 15000, final_checkpoint: true,
+      spirula_version: '2026.11.27 (59da73c)', num_splats: 'many',
+    }))
+    assertEquals(await readSpirulaRunRecord(tmp), {
+      status: 'stopped', finalCheckpoint: true, finalStep: 9000, numIterations: 15000, spirulaVersion: '2026.11.27 (59da73c)',
+    })
+    await fs.writeFile(`${tmp}/run.json`, JSON.stringify({ final_checkpoint: true }))
+    assertEquals(await readSpirulaRunRecord(tmp), null)
+    await fs.writeFile(`${tmp}/run.json`, '{ half a file')
+    assertEquals(await readSpirulaRunRecord(tmp), null)
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true })
+  }
+})
+
+type SpawnResult = { code: number; stderr: string; stdout?: string; timeoutReason?: string | null }
+
+/** A fake 2026.11.27 run: writes run.ply (unless `ply` is false) and run.json, then answers `result`. */
+function spawnNewLayout(record: Record<string, unknown> | null, result: SpawnResult, ply = true) {
+  return async (_bin: string, args: string[]): Promise<SpawnResult> => {
+    const runDir = `${args[args.indexOf('--output-dir-prefix') + 1]}/run`
+    await fs.mkdir(runDir, { recursive: true })
+    await fs.writeFile(`${runDir}/config.json`, '{}')
+    if (ply) await fs.writeFile(`${runDir}/run.ply`, TINY_PLY)
+    if (record) await fs.writeFile(`${runDir}/run.json`, JSON.stringify(record))
+    return result
+  }
+}
+
+const COMPLETED = {
+  status: 'completed', error: null, final_step: 15000, num_iterations: 15000, final_checkpoint: true,
+  spirula_version: '2026.11.27 (59da73c)',
+}
+
+async function trainWith(spawn: ReturnType<typeof spawnNewLayout>, prepare?: (sessionDir: string) => Promise<void>) {
+  const tmp = await makeTempDir({ prefix: 'spirula-new-layout-' })
+  const sessionDir = `${tmp}/sess-test-layout`
+  await writeTinySession(sessionDir)
+  if (prepare) await prepare(sessionDir)
+  const result = await runSpirulaTrain({
+    sessionDir,
+    outputPlyPath: `${tmp}/scan.splat.ply`,
+    spirulaBin: process.execPath,
+    _spawn: spawn,
+  })
+  const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-train.manifest.json`, 'utf8'))
+  await fs.rm(tmp, { recursive: true, force: true })
+  return { result, manifest }
+}
+
+test('a 2026.11.27 run lands run.ply, and the manifest keeps its run record', async () => {
+  const { result, manifest } = await trainWith(spawnNewLayout(COMPLETED, { code: 0, stderr: '' }))
+  assertEquals(result.status, 'ok')
+  assertEquals(result.gaussianCount, 3)
+  assertEquals(manifest.run, {
+    status: 'completed', finalCheckpoint: true, finalStep: 15000, numIterations: 15000, spirulaVersion: '2026.11.27 (59da73c)',
+  })
+  assertEquals(manifest.exitWarning, undefined)
+})
+
+test('a run recorded complete is kept when Spirula then exits 134, with a warning', async () => {
+  // Upstream issue #518: the 2026.11.27 macOS build aborts at process exit after its last save.
+  const { result, manifest } = await trainWith(spawnNewLayout(COMPLETED, { code: 134, stderr: 'Abort trap: 6' }))
+  assertEquals(result.status, 'ok')
+  assertEquals(result.gaussianCount, 3)
+  assertStringIncludes(manifest.exitWarning, 'spirula exited 134 after its run record marked the run completed')
+})
+
+test('a non-zero exit is still an error when the run record does not say completed', async () => {
+  // Killed outright: run.json still says running.
+  const { result, manifest } = await trainWith(spawnNewLayout(
+    { ...COMPLETED, status: 'running', final_step: 4000, final_checkpoint: false },
+    { code: 137, stderr: '', timeoutReason: 'ran past SPIRULA_TIMEOUT_MS' },
+  ))
+  assertEquals(result.status, 'error')
+  assertStringIncludes(manifest.error, 'ran past SPIRULA_TIMEOUT_MS and was stopped')
+  assertStringIncludes(manifest.error, 'its run record: running at step 4000 of 15000')
+})
+
+test('exit 0 with a run recorded as stopped or failed lands nothing', async () => {
+  const stopped = await trainWith(spawnNewLayout({ ...COMPLETED, status: 'stopped', final_step: 9000 }, { code: 0, stderr: '' }))
+  assertEquals(stopped.result.status, 'error')
+  assertStringIncludes(stopped.manifest.error, 'did not complete: stopped at step 9000 of 15000')
+  const failed = await trainWith(spawnNewLayout({ ...COMPLETED, status: 'failed', error: 'device lost' }, { code: 0, stderr: '' }))
+  assertStringIncludes(failed.manifest.error, 'failed at step 15000 of 15000: device lost')
+  const noFinal = await trainWith(spawnNewLayout({ ...COMPLETED, final_checkpoint: false }, { code: 0, stderr: '' }))
+  assertEquals(noFinal.result.status, 'error')
+  assertStringIncludes(noFinal.manifest.error, 'completed at step 15000 of 15000, without its final checkpoint')
+})
+
+test('a run never lands the splat an earlier run left in the run folder', async () => {
+  const stale = async (sessionDir: string) => {
+    const runDir = `${sessionDir}/spirula-dataset/spirula-out/run`
+    await fs.mkdir(`${runDir}/step-000030000.ckpt`, { recursive: true })
+    await fs.writeFile(`${runDir}/run.ply`, TINY_PLY)
+    await fs.writeFile(`${runDir}/step-000030000.ckpt/splat.ply`, TINY_PLY)
+    await fs.writeFile(`${runDir}/run.json`, JSON.stringify(COMPLETED))
+  }
+  // This run saved nothing: the earlier run's splat must not pass as its own.
+  const { result, manifest } = await trainWith(spawnNewLayout(null, { code: 0, stderr: '' }, false), stale)
+  assertEquals(result.status, 'error')
+  assertStringIncludes(manifest.error, 'produced no splat PLY')
+  assertEquals(manifest.run, undefined)
 })
