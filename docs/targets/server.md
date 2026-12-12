@@ -18,8 +18,8 @@ their own; each is pointed at a Scan server by its https address.
   app over HTTPS and proxies the API routes, in development (`npm run dev`) and in production
   (`vite preview`, [DEPLOY.md](../operations/DEPLOY.md)).
 - **One job system.** Every background job is a `WorldJob`, run by the single-flight pump in
-  `server/world/world_job_pump.ts`, with crash recovery, dedupe and bounded history
-  ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
+  `server/world/world_job_pump.ts`, with crash recovery, dedupe, bounded history and a check for a job
+  that nothing runs ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
   (`server/pipeline.ts`: quantization, Draco and point-cloud LODs). There are twenty-four job
   types, and a client may queue twenty-three of them by name (all but `optimize-scan`). Eighteen
   have a runner; six (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`,
@@ -153,16 +153,24 @@ the multi-arch image to GHCR, and a run from `main` moves `:latest`.
   [README.md](../../README.md#first-run-setup-status-and-settings). Where each external tool is
   found, and how to install it, is in
   [README.md](../../README.md#reconstruction-toolchain-all-optional).
-- Stopping the server stops the Python workers it started, with what they started: each runs in a
-  process group of its own, which the server stops on SIGINT, SIGTERM, SIGHUP and exit. A server
+- Stopping the server stops the workers and native tools it started, with what they started: each
+  runs in a process group of its own, which the server stops on SIGINT, SIGTERM, SIGHUP and exit.
+  That is every child a runner starts under a deadline (`groupRunsByDefault` in
+  `server/run_with_deadline.ts`, which `server/main.ts` calls at boot): the Python workers, and
+  Brush, Spirula, splat-transform and COLMAP with them, PhysAg3D's `execute.py` aside. A server
   killed outright leaves a record of each in `WORKER_GROUPS_DIR` (`.runtime/worker-groups/` by
   default), and the next start stops any still running before it requeues their jobs, and logs
   `[workers] stopped process group …` (`tests/unit/server/worker_groups_server.test.ts`). The
   workers also stop as soon as the server that started them is gone: the repo's own (panoptic,
   LingBot-Map, floor plan) by themselves, splat-detect's and SenseNova's under
   `server/exit_with_parent.ts` (`tests/unit/server/process_groups.test.ts`,
-  `tests/unit/python/test_exit_with_parent.py`). Not covered: PhysAg3D's `execute.py`, the native
-  tools (COLMAP, Brush, Spirula; SplatKit stops itself) and Windows.
+  `tests/unit/python/test_exit_with_parent.py`). The native tools have no such watcher (SplatKit
+  stops itself): a server killed outright leaves one running until the next start, which stops it
+  from its record before it requeues the job (`tests/unit/server/native_tool_stop.test.ts`).
+  Not covered: PhysAg3D's `execute.py`, which stops its own worker at its budget and runs in a
+  session no group stop reaches, a tool that ignores SIGTERM and SIGKILL (the next start logs
+  `could not stop`), a tool started by a server from before this, which left no record, and
+  Windows.
 
 Ask a running box what it has: `GET /health` reports the inference engine, and `GET /capabilities`
 (or `node server/capabilities.ts` from a shell) reports every external
@@ -197,7 +205,8 @@ Without a device:
 - The job queue is one worker, and it shares the box with the vision model.
 - Six job types have no worker. They complete with a result that starts `No-op:` and a report
   artifact, and change nothing. Several runners complete as `skipped`, with a hint, when their
-  tool is not configured.
+  tool is not configured: the job's status reads `completed`, and its `outcome` reads `skipped`
+  (`server/world/job_outcome.ts`, `tests/unit/server/job_outcome_route.test.ts`).
 - With sign-in off, which is the default, anyone who can reach the server can read and write
   scans. `SCAN_REQUIRE_AUTH=1` is no way to protect such a server: it puts the session guard on
   the data, write and compute routes, and with sign-in off nobody can get a session, so those

@@ -541,6 +541,13 @@ gates that stage when textured reconstruction meshes arrive.
 Verify the pipeline standalone with `npm run smoke:pipeline` (plain Node, no
 model or AR hardware required).
 
+A GLB that is a **Gaussian splat** (it declares `KHR_gaussian_splatting`, or its points carry that extension's
+rotation, scale and opacity attributes) is not optimized: `quantize()` fails on those vertex attributes, and a quantized
+or voxel-thinned splat is a different splat. `optimizeScan` returns such a file as it came, with `skipped` saying why, and
+the job completes as skipped (`outcome: 'skipped'`, an `optimize-scan-skip` artifact) with nothing written beside the
+upload. The editor draws it as plain points; importing a splat GLB needs a GLB reader that the locked splat-transform
+does not have (`tests/unit/server/pipeline_splat_glb.test.ts`).
+
 ### Progressive Loading (Companion Scan Spatial Editor)
 
 `loadScanIntoWorld` checks `/scans/:filename/manifest` first: when artifacts

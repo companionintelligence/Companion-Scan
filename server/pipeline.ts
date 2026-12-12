@@ -88,6 +88,11 @@ export interface PipelineResult {
   lods: PipelineArtifact[]
   stats: PipelineStats
   stages: PipelineStageLog[]
+  /**
+   * Why nothing was optimized, when the file is one the optimizer must not touch (a Gaussian splat). `optimized.bytes`
+   * is then the input itself, with no previews, and a caller has no output to write.
+   */
+  skipped?: string
 }
 
 export interface PipelineOptions {
@@ -169,6 +174,21 @@ export async function optimizeScan(
   const doc = await stage(stages, 'parse', () => io.readBinary(glb))
   const stats: PipelineStats = { ...collectStats(doc), sourceBytes: glb.byteLength }
 
+  // A Gaussian splat stored as a GLB is points whose rotation, scale and opacity are vertex attributes of their own.
+  // quantize() throws on a semantic it does not know, and a quantized or thinned splat is a different splat, so the file
+  // is returned as it came, and the caller is told why.
+  const splat = gaussianSplatting(glb, doc)
+  if (splat) {
+    stages.push({ name: 'gaussian-splat', ok: true, ms: 0, note: `skipped — ${splat} left as uploaded` })
+    return {
+      optimized: { bytes: glb, draco: false, quantized: false },
+      lods: [],
+      stats,
+      stages,
+      skipped: `this GLB is a Gaussian splat (${splat}). Optimizing it would flatten it to plain points, so it was left as uploaded. The editor draws it as points, and importing a splat GLB is not supported yet`,
+    }
+  }
+
   // Stamped before any transform, not after the write, so it is subject to the
   // same preservation guarantees as everything the exporter wrote — and so the
   // tests exercise the real path rather than a post-write patch.
@@ -248,6 +268,25 @@ export async function optimizeScan(
     stats,
     stages,
   }
+}
+
+/** The name every glTF Gaussian-splat extension starts with, and, with a colon, the attributes a splat's points carry. */
+const GAUSSIAN_SPLATTING = 'KHR_gaussian_splatting'
+
+/**
+ * The Gaussian-splat extension a GLB uses, as the name its JSON declares, or null for an ordinary scan. A file that
+ * does not declare it but whose points carry its attributes is one too: writers differ, and `quantize()` fails on the
+ * attributes, not on the declaration.
+ */
+function gaussianSplatting(glb: Uint8Array, doc: Document): string | null {
+  const declared = declaredExtensions(glb).filter((name) => name.startsWith(GAUSSIAN_SPLATTING))
+  if (declared.length > 0) return declared.join(', ')
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.listSemantics().some((semantic) => semantic.startsWith(`${GAUSSIAN_SPLATTING}:`))) return GAUSSIAN_SPLATTING
+    }
+  }
+  return null
 }
 
 /**
