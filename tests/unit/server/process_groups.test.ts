@@ -50,12 +50,40 @@ async function deadPid(): Promise<number> {
   return child.pid
 }
 
-/** Starts the stand-in server, and returns it with the pids of its worker and of the worker's child. */
+/**
+ * Starts the stand-in server, and returns it with the pids of its worker and of the worker's child. Without `exit` the
+ * server runs until it is stopped, and this file does not end while it runs: the caller stops it, pass or fail.
+ */
 async function startServer(dir: string, mode?: 'exit'): Promise<{ server: SpawnedCommand; worker: number; child: number }> {
   const server = await spawnCommand(process.execPath, { args: [SERVER, dir, ...(mode ? [mode] : [])], stdin: 'null', stdout: 'piped' })
-  const [worker, child] = (await firstLine(server.stdout)).split(' ').map(Number)
-  assert(Number.isSafeInteger(worker) && Number.isSafeInteger(child), 'the stand-in server printed its worker and its child')
-  return { server, worker: worker!, child: child! }
+  try {
+    const [worker, child] = (await firstLine(server.stdout)).split(' ').map(Number)
+    assert(Number.isSafeInteger(worker) && Number.isSafeInteger(child), 'the stand-in server printed its worker and its child')
+    return { server, worker: worker!, child: child! }
+  } catch (error) {
+    // SIGTERM, not SIGKILL: the server then stops its worker and the worker's child itself. Left running, they would hold
+    // this run's stderr, and it would not end.
+    server.kill('SIGTERM')
+    throw error
+  }
+}
+
+/**
+ * Waits up to ten seconds for the server's record of group `pid` in `dir`. The server writes it in the background
+ * (`spawnCommand`), so on a busy machine the line with the pids can get here first. Read, not listed: the file is there
+ * before its contents are, and a server killed in between leaves a record that names nothing. The caller asserts what
+ * is there.
+ */
+async function recordWritten(dir: string, pid: number): Promise<void> {
+  const until = Date.now() + 10_000
+  while (Date.now() < until) {
+    try {
+      JSON.parse(await fs.readFile(`${dir}/${pid}.json`, 'utf8'))
+      return
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
 }
 
 test('the Python workers this repo ships are started in a group of their own, with a stdin pipe to watch', () => {
@@ -123,6 +151,7 @@ for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]
       assert(await gone(worker), `worker ${worker} outlived the server`)
       assert(await gone(child), `the worker's child ${child} outlived the server`)
     } finally {
+      server.kill('SIGKILL')
       for (const pid of [worker, child]) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -137,6 +166,7 @@ test('a server that exits stops its worker and the worker\'s child', { skip }, a
     assert(await gone(worker), `worker ${worker} outlived the server`)
     assert(await gone(child), `the worker's child ${child} outlived the server`)
   } finally {
+    server.kill('SIGKILL')
     for (const pid of [worker, child]) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
     await fs.rm(dir, { recursive: true, force: true })
   }
@@ -146,6 +176,7 @@ test('a worker a killed server left running is stopped by the next one, from the
   const dir = await makeTempDir({ prefix: 'process-groups-' })
   const { server, worker, child } = await startServer(dir)
   try {
+    await recordWritten(dir, worker)
     assertEquals(await fs.readdir(dir), [`${worker}.json`], 'the server keeps a record of its running worker')
     process.kill(server.pid, 'SIGKILL')
     assertEquals((await server.status).code, 137)
@@ -160,6 +191,7 @@ test('a worker a killed server left running is stopped by the next one, from the
     assert(await gone(child), `the worker's child ${child} was left running`)
     assertEquals(await fs.readdir(dir), [], 'the record is removed')
   } finally {
+    server.kill('SIGKILL')
     for (const pid of [worker, child]) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
     await fs.rm(dir, { recursive: true, force: true })
   }
