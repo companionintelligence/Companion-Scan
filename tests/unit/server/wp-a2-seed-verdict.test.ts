@@ -1,11 +1,12 @@
 /**
  * WP-A2 (F33): a LingBot cloud that its own run judged collapsed must not seed
  * the splat. The file stays on disk, so the dataset builder has to read the
- * verdict. Only an explicit degenerate verdict rejects the cloud.
+ * verdict. Only an explicit degenerate verdict rejects the cloud. The cloud goes
+ * with the poses (solved_pose_sources.test.ts), so the verdict costs both.
  *
  * Run: node --test tests/unit/server/wp-a2-seed-verdict.test.ts
  */
-import { assertEquals } from './assert.ts'
+import { assertEquals, assertRejects } from './assert.ts'
 import { buildBrushDataset, lingBotCloudCollapsed, SEED_CLOUDS } from '../../../server/splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -50,7 +51,7 @@ test('seed verdict: an unreadable manifest is not rejected', async () => {
   })
 })
 
-test('seed verdict: the LingBot cloud is still the seed of last resort, in the same order as before', () => {
+test('seed verdict: the solver clouds are listed in the order of their pose files', () => {
   assertEquals(SEED_CLOUDS, ['colmap.point-cloud.ply', 'lingbot-map.point-cloud.ply'])
 })
 
@@ -63,8 +64,8 @@ const TINY_JPEG = new Uint8Array([
 ])
 
 /**
- * A session with two posed keyframes, a LingBot cloud and no COLMAP cloud, so
- * the LingBot cloud is the only seed candidate. `manifest` null = no manifest.
+ * A session with two keyframes that only LingBot posed, and its cloud, so the
+ * LingBot cloud is the only seed candidate. `manifest` null = no manifest.
  */
 async function datasetSession(tmp: string, manifest: unknown | null): Promise<string> {
   const sessionDir = `${tmp}/sess-seed-verdict`
@@ -72,15 +73,12 @@ async function datasetSession(tmp: string, manifest: unknown | null): Promise<st
   for (const file of ['kf-00000.jpg', 'kf-00001.jpg']) {
     await fs.writeFile(`${sessionDir}/${file}`, TINY_JPEG)
   }
-  const lines = [0, 1].map((i) =>
-    JSON.stringify({
-      index: i,
-      file: `kf-${String(i).padStart(5, '0')}.jpg`,
-      pose: { position: { x: i, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-      intrinsics: { width: 2, height: 2, fovYDeg: 55 },
-    })
-  )
+  const files = [0, 1].map((i) => `kf-${String(i).padStart(5, '0')}.jpg`)
+  const lines = files.map((file, index) => JSON.stringify({ index, file, intrinsics: { width: 2, height: 2, fovYDeg: 55 } }))
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, lines.join('\n') + '\n')
+  await fs.writeFile(`${sessionDir}/lingbot-map.poses.json`, JSON.stringify({
+      frames: files.map((file, i) => ({ file, cameraToWorld: [[1, 0, 0, i], [0, 1, 0, 0], [0, 0, 1, 0]] })),
+    }))
   await fs.writeFile(`${sessionDir}/lingbot-map.point-cloud.ply`, 'ply\nformat binary_little_endian 1.0\nelement vertex 0\nend_header\n')
   if (manifest !== null) {
     await fs.writeFile(`${sessionDir}/lingbot-map.manifest.json`, JSON.stringify(manifest))
@@ -97,7 +95,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-test('seed verdict: a degenerate LingBot manifest leaves the LingBot seed file absent from the dataset', async () => {
+test('seed verdict: a degenerate LingBot manifest keeps its poses and its cloud out of the dataset', async () => {
   const tmp = await makeTempDir({ prefix: 'wp-a2-seed-dataset-' })
   try {
     const sessionDir = await datasetSession(tmp, {
@@ -105,13 +103,8 @@ test('seed verdict: a degenerate LingBot manifest leaves the LingBot seed file a
       quality: { degenerate: true, status: 'needs-rescan' },
     })
     const datasetDir = `${tmp}/brush-dataset`
-    const result = await buildBrushDataset({ sessionDir, datasetDir })
-
-    assertEquals(result.frameCount, 2, 'the frames themselves are still written')
-    assertEquals(result.seedPlyPath, undefined)
+    await assertRejects(() => buildBrushDataset({ sessionDir, datasetDir }), Error, 'no camera poses')
     assertEquals(await exists(`${datasetDir}/sparse_pc.ply`), false)
-    const transforms = JSON.parse(await fs.readFile(`${datasetDir}/transforms.json`, 'utf8'))
-    assertEquals(transforms.ply_file_path, undefined)
   } finally {
     await fs.rm(tmp, { recursive: true })
   }
@@ -125,6 +118,7 @@ test('seed verdict: the same session with a ready LingBot verdict seeds the data
     const datasetDir = `${tmp}/brush-dataset`
     const result = await buildBrushDataset({ sessionDir, datasetDir })
 
+    assertEquals(result.frameCount, 2)
     assertEquals(result.seedPlyPath, `${datasetDir}/sparse_pc.ply`)
     assertEquals(await exists(`${datasetDir}/sparse_pc.ply`), true)
     const transforms = JSON.parse(await fs.readFile(`${datasetDir}/transforms.json`, 'utf8'))

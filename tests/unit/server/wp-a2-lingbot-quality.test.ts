@@ -135,14 +135,14 @@ function plyFile(points: Array<[number, number, number]>): Uint8Array {
   return out
 }
 
-/** `frames` camera poses walking `step` metres apart along x, as OpenCV world-to-camera rows. */
+/** `frames` camera poses walking `step` metres apart along x, as LingBot writes them: OpenCV camera-to-world rows. */
 function posesJson(frames: number, step: number): string {
   return JSON.stringify({
     schemaVersion: 1,
     frames: Array.from({ length: frames }, (_, i) => ({
       index: i,
       file: `kf-${String(i).padStart(5, '0')}.jpg`,
-      cameraToWorld: [[1, 0, 0, -i * step], [0, 1, 0, 0], [0, 0, 1, 0]],
+      cameraToWorld: [[1, 0, 0, i * step], [0, 1, 0, 0], [0, 0, 1, 0]],
     })),
   })
 }
@@ -265,6 +265,36 @@ test('lingbot run: a healthy cloud stays ok, and the manifest records its verdic
       const manifest = JSON.parse(await fs.readFile(`${fixture.sessionDir}/lingbot-map.manifest.json`, 'utf8'))
       assertEquals(manifest.status, 'ok')
       assertEquals(manifest.quality.status, 'ready')
+    } finally {
+      await fs.rm(fixture.root, { recursive: true })
+    }
+  })
+
+test('lingbot run: a camera that only turned covered no distance, wherever it stood', { skip: isWindows || SH === null }, async () => {
+    // Sixteen cameras at one point, 5 units from LingBot's origin, turning all the way round. Read the wrong way round
+    // (as a world-to-camera) their centres lie on a circle 10 units across, and a small healthy cloud passes for a
+    // collapsed one.
+    const turning = JSON.stringify({
+      frames: Array.from({ length: 16 }, (_, i) => {
+        const [c, s] = [Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)]
+        return { file: `kf-${String(i).padStart(5, '0')}.jpg`, cameraToWorld: [[c, 0, s, 5], [0, 1, 0, 0], [-s, 0, c, 0]] }
+      }),
+    })
+    const fixture = await fixtureSession({
+      'cloud.ply': plyFile(roomCloud(2000).map(([x, y, z]) => [x / 10, y / 10, z / 10])),
+      'poses.json': turning,
+      'manifest.json': manifestJson(2000, 16),
+    })
+    try {
+      const result = await runLingBotMapReconstruction({
+        sessionDir: fixture.sessionDir,
+        scriptPath: fixture.worker,
+        python: SH!,
+        device: 'cpu',
+      })
+      assertEquals(result.status, 'ok', `expected ok, got ${result.status}: ${result.error}`)
+      assertEquals(result.quality?.cameraBaseline, null)
+      assertEquals(result.quality?.degenerate, false)
     } finally {
       await fs.rm(fixture.root, { recursive: true })
     }

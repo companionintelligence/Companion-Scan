@@ -591,7 +591,10 @@ export interface SplatPoseCoverage {
   posed: number
   /** The pose file they came from. */
   source: 'colmap.poses.json' | 'lingbot-map.poses.json'
-  /** Present when `posed` was under the floor and the run trained on it anyway: why, in one sentence. */
+  /**
+   * Present when the run trained on poses that fall short: `posed` was under the floor, or the only solver that posed
+   * these frames judged its own solve unusable. Why, in one sentence.
+   */
   partial?: string
 }
 
@@ -637,6 +640,8 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   blurFilter?: SplatBlurFilterRecord
   /** Present when some frame needed a pose solver's pose: how many it covered, and why a short share was used. */
   poseCoverage?: SplatPoseCoverage
+  /** Present when frames were left out: how many carry a pose from another stretch of tracking than the set's. */
+  otherEpochFrames?: number
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
   /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */

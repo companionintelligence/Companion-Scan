@@ -11,10 +11,13 @@
  *   scans/sessions/<id>/
  *   ├── kf-00000.jpg …            downscaled RGB keyframes
  *   ├── keyframes.jsonl           one JSON record / keyframe (pose + intrinsics)
- *   ├── lingbot-map.point-cloud.ply   (optional) seed cloud from a prior job
- *   └── lingbot-map.poses.json        (optional) LingBot-Map estimated poses —
- *                                     the fallback when keyframes carry no pose
- *                                     (e.g. video-ingest sessions)
+ *   ├── colmap.poses.json, lingbot-map.poses.json
+ *   │                                 (optional) a solver's poses — the fallback
+ *   │                                 when keyframes carry no pose (e.g.
+ *   │                                 video-ingest sessions)
+ *   └── colmap.point-cloud.ply, lingbot-map.point-cloud.ply
+ *                                     (optional) that solver's cloud, the seed
+ *                                     when its poses are the ones in use
  *
  * This module reads that session and writes a `brush-dataset/` subdirectory:
  *
@@ -46,6 +49,7 @@ import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
 import type { SplatBlurFilterRecord, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
+import { majorityEpoch, recordEpoch } from '../../src/shared/keyframe-epoch.ts'
 import { blurFilterSettings, filterSessionFrames } from './splat_frame_selection.ts'
 import { numFromEnv } from '../run_with_deadline.ts'
 
@@ -250,6 +254,11 @@ export interface BuildDatasetResult {
    * `fromSolver === 0` makes the whole frame metric.
    */
   posedFrames: { fromCapture: number; fromSolver: number }
+  /**
+   * Frames left out because their capture pose is from another stretch of tracking than the rest of the set's, so the two
+   * are in different coordinate frames. Not in `droppedFrames`: nothing is wrong with these but where they say they are.
+   */
+  otherEpochFrames: number
   /** Of the `fromCapture` frames, those given a refined pose ({@link BuildDatasetOptions.refinedPoses}). They are in the capture's frame. */
   refinedFrames: number
   /** Present when some frame needed a solver pose: how many the pose file covered, before the sharpness filter. */
@@ -304,17 +313,15 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
 
   await fs.mkdir(imagesDir, { recursive: true })
 
-  // Pose fallback for pose-less sessions (photo/video ingest): a solved
-  // per-frame pose set, loaded lazily on the first record without one.
-  // `undefined` = not yet loaded, `null` = load attempted and unavailable.
-  let solved: SolvedPoseFile | null | undefined
-  // The solver's fitted lens, if a pose job left one. Loaded once and eagerly,
-  // unlike the poses: it describes the CAMERA rather than any single frame, so
-  // it applies whether a given frame's pose came from capture or from the
-  // solver. Null on any session solved before colmap-poses emitted it.
-  const solvedCamera = await readSolvedCamera(sessionDir)
+  // Pose fallback for pose-less sessions (photo/video ingest): the one solver
+  // this dataset takes poses from, and its lens and cloud with them.
+  const solved = await readSolvedPoseFile(sessionDir)
   // Refined poses bring their own lens (or hold the recorded one), so the `colmap-poses` lens is not mixed in with them.
   const refined = opts.refinedPoses
+  // Capture poses share a coordinate frame only while tracking held, so the set takes them from the stretch with the most
+  // posed frames: the rule of the other readers that place frames together (src/shared/keyframe-epoch.ts).
+  const epoch = majorityEpoch(records.filter(recordHasPose).map(recordEpoch))
+  let otherEpoch = 0
   // `viewPose` is the pose before refinement, which is what the sharpness filter groups views by.
   let posed: Array<{ file: string; fromSolver: boolean; refined: boolean; viewPose: number[][]; frame: NerfstudioFrame }> = []
   let dropped = 0
@@ -330,10 +337,13 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     let poseFromSolver = false
     let better: number[][] | undefined
     if (recordHasPose(rec)) {
+      if (recordEpoch(rec) !== epoch) {
+        otherEpoch++
+        continue
+      }
       better = refined?.poses.get(file)
       transform = poseToMatrix(rec.pose ?? {})
     } else {
-      if (solved === undefined) solved = await readSolvedPoseFile(sessionDir)
       const fallback = solved?.poses.get(file)
       if (!fallback) {
         dropped++
@@ -371,7 +381,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     // out of the way by taking the solver's, which is what its cx/cy are in.
     const lens = refined
       ? (refined.camera && refined.camera.width === w && refined.camera.height === h ? refined.camera : null)
-      : solvedCamera
+      : solverLens(solved, rec, poseFromSolver, w, h)
     const intr = deriveIntrinsics(
       lens ? { ...(rec.intrinsics ?? {}), ...lens } : (rec.intrinsics ?? {}),
       w,
@@ -410,17 +420,19 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
 
   // How much of the walk the solver's file poses. Counted before the sharpness filter, which only ever leaves out
   // frames that were posed. Only LingBot-Map's file is held to the floor: it reconstructs a capped number of frames by
-  // design, while COLMAP was given every frame and registered what it could.
+  // design, while COLMAP was given every frame and registered what it could. A COLMAP solve that judged itself unusable
+  // is used only when nothing else posed the scan; the run goes on with it, and says so.
   let poseCoverage: SplatPoseCoverage | undefined
-  if (solved) {
-    const solverFrames = posed.filter((p) => p.fromSolver).length
-    const needed = solverFrames + droppedNoPose
+  const solverFrames = posed.filter((p) => p.fromSolver).length
+  const needed = solverFrames + droppedNoPose
+  if (solved && needed > 0) {
     poseCoverage = { needed, posed: solverFrames, source: solved.source }
+    if (solved.degenerate) poseCoverage.partial = 'COLMAP judged its own solve unusable, and no other solver posed these frames'
     const floor = Math.min(
       1,
       opts.minSolverPoseCoverage ?? numFromEnv('SPLAT_TRAIN_MIN_POSE_COVERAGE', DEFAULT_MIN_SOLVER_POSE_COVERAGE),
     )
-    if (solved.source === 'lingbot-map.poses.json' && needed > 0 && solverFrames < floor * needed) {
+    if (solved.source === 'lingbot-map.poses.json' && solverFrames < floor * needed) {
       if (opts.partialPosesReason) {
         poseCoverage.partial = opts.partialPosesReason
       } else {
@@ -462,28 +474,30 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // Counted after the filter: these are dataset frames.
   const refinedFrames = posed.filter((p) => p.refined).length
 
-  // Seed the splat init from whichever solver produced a sparse cloud —
-  // Brush's PLY importer accepts a plain xyz(+rgb) cloud as SfM init. Ordered
-  // to match POSE_SOURCES so the cloud comes from the same solver as the poses
-  // it is expressed in: mixing a COLMAP cloud with LingBot poses (or vice
-  // versa) would seed the splat in a different world frame than the cameras.
-  // With refined poses in use, the one cloud in their frame is the one triangulated with them: the solver clouds below
-  // are in their solvers' own frames.
+  // Seed the splat init from the sparse cloud of the solver that posed the
+  // frames — Brush's PLY importer accepts a plain xyz(+rgb) cloud as SfM init.
+  // That cloud or none: no other is in the cameras' world frame. A COLMAP cloud
+  // under LingBot poses (or vice versa), and either one under the capture's own
+  // poses, is a copy of the room somewhere else and at another size, which the
+  // trainer has to remove again and the splat's verdict would measure it against.
+  // With refined poses in use, the one cloud in their frame is the one
+  // triangulated with them.
   let seedPlyPath: string | undefined
-  const clouds = refinedFrames > 0
-    ? (refined?.seedCloudPath ? [refined.seedCloudPath] : [])
-    : SEED_CLOUDS.map((cloud) => `${sessionDir}/${cloud}`)
-  for (const cloud of clouds) {
-    // A LingBot cloud its own run judged collapsed is not a seed (F33). The
-    // file is still on disk, so the verdict has to be honoured here.
-    if (cloud.endsWith('/lingbot-map.point-cloud.ply') && (await lingBotCloudCollapsed(sessionDir))) continue
+  const seedCloud = refinedFrames > 0
+    ? refined?.seedCloudPath
+    : solved && fromSolver > 0
+    ? `${sessionDir}/${SEED_CLOUDS[POSE_SOURCES.indexOf(solved.source)]}`
+    : null
+  // The directory is the last run's too. Its seed must go: Brush starts from a lone .ply in the dataset whether or not
+  // transforms.json names it.
+  await fs.rm(`${datasetDir}/sparse_pc.ply`, { force: true })
+  if (seedCloud) {
     try {
-      const plyBytes = await readBytes(cloud)
+      const plyBytes = await readBytes(seedCloud)
       seedPlyPath = `${datasetDir}/sparse_pc.ply`
       await fs.writeFile(seedPlyPath, plyBytes)
-      break
     } catch {
-      // try the next producer; none present means Brush random-inits
+      // none present means Brush random-inits
       seedPlyPath = undefined
     }
   }
@@ -512,6 +526,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     droppedFrames: dropped,
     ...(blurFilter ? { blurFilter } : {}),
     posedFrames: { fromCapture, fromSolver },
+    otherEpochFrames: otherEpoch,
     refinedFrames,
     ...(poseCoverage ? { poseCoverage } : {}),
   }
@@ -646,28 +661,56 @@ export function poseToMatrix(pose: NonNullable<KeyframeRecord['pose']>): number[
  * COLMAP comes first deliberately: it is the CPU solver, so it is the one that
  * can actually have run on an arbitrary host, and when both exist the COLMAP
  * model is the one with a measured reprojection error behind it. Both files
- * share a format — see `openCvW2cToC2w` — so this is a lookup order, not two
- * code paths (ADR 0001).
+ * have one shape, so this is a lookup order and not two code paths (ADR 0001);
+ * only what their matrices mean differs, see `POSE_CONVERSIONS`.
  */
 export const POSE_SOURCES = ['colmap.poses.json', 'lingbot-map.poses.json'] as const
+
+type PoseSource = (typeof POSE_SOURCES)[number]
+
+/**
+ * How to read each solver's `cameraToWorld` matrix. The key is the same and the matrix is not: LingBot-Map's is a
+ * camera-to-world, COLMAP's a world-to-camera. Chosen by file name, so a session solved before this was right is read
+ * correctly too.
+ */
+const POSE_CONVERSIONS: Record<PoseSource, (matrix: unknown) => number[][] | null> = {
+  'colmap.poses.json': openCvW2cToC2w,
+  'lingbot-map.poses.json': openCvC2wToOpenGl,
+}
 
 /** Seed point clouds, ordered to match POSE_SOURCES so frames agree. */
 export const SEED_CLOUDS = ['colmap.point-cloud.ply', 'lingbot-map.point-cloud.ply'] as const
 
 /**
- * True when the LingBot run that wrote its cloud judged that cloud degenerate.
+ * True when a solver's manifest says its own run came out degenerate.
  * Only an explicit `quality.degenerate: true` counts: a manifest from before the
  * verdict existed, or one that cannot be read, is not rejected on that account.
  */
-export async function lingBotCloudCollapsed(sessionDir: string): Promise<boolean> {
+async function judgedDegenerate(manifestPath: string): Promise<boolean> {
   try {
-    const manifest = JSON.parse(await fs.readFile(`${sessionDir}/lingbot-map.manifest.json`, 'utf8')) as {
-      quality?: { degenerate?: unknown }
-    }
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as { quality?: { degenerate?: unknown } }
     return manifest.quality?.degenerate === true
   } catch {
     return false
   }
+}
+
+/** True when the LingBot run that wrote its cloud judged that cloud degenerate. */
+export async function lingBotCloudCollapsed(sessionDir: string): Promise<boolean> {
+  return await judgedDegenerate(`${sessionDir}/lingbot-map.manifest.json`)
+}
+
+/**
+ * The pose files to read for this session, best first: POSE_SOURCES, with two exceptions. A COLMAP solve that judged
+ * itself unusable keeps its pose file (`colmap-poses.manifest.json`, `quality.degenerate`) and comes last, so it is read
+ * only when LingBot left no poses; otherwise the 3 of 120 frames it placed replace the 16 LingBot did, in this run and
+ * in every later one. A collapsed LingBot run is no source at all.
+ */
+async function poseSourceOrder(sessionDir: string): Promise<Array<{ source: PoseSource; degenerate: boolean }>> {
+  const colmap = { source: POSE_SOURCES[0], degenerate: await judgedDegenerate(`${sessionDir}/colmap-poses.manifest.json`) }
+  if (await lingBotCloudCollapsed(sessionDir)) return [colmap]
+  const lingbot = { source: POSE_SOURCES[1], degenerate: false }
+  return colmap.degenerate ? [lingbot, colmap] : [colmap, lingbot]
 }
 
 /**
@@ -681,30 +724,47 @@ export async function readSolvedPoses(sessionDir: string): Promise<Map<string, n
   return (await readSolvedPoseFile(sessionDir))?.poses ?? null
 }
 
-/** A solver's per-frame poses, with the file they came from. */
+/** One solver's answer: its per-frame poses, the file they came from, and the lens it fitted with them. */
 export interface SolvedPoseFile {
-  source: (typeof POSE_SOURCES)[number]
+  source: PoseSource
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
+  /**
+   * The file's own lenses, the one of most pictures first: COLMAP's fit for each picture size, or LingBot-Map's one
+   * estimate. Empty in a file from before its solver wrote one.
+   */
+  cameras: SolvedCamera[]
+  /** True for a COLMAP solve that judged itself unusable, which is read only when there is no other. */
+  degenerate: boolean
+}
+
+/** A solver's fitted lens, in the pixels of the images it was given. */
+export interface SolvedCamera {
+  fx: number
+  fy: number
+  cx: number
+  cy: number
+  width: number
+  height: number
 }
 
 /**
- * The first usable pose file in POSE_SOURCES order, and its name. A LingBot run that judged its own reconstruction
+ * The first usable pose file in `poseSourceOrder`, and its name. A LingBot run that judged its own reconstruction
  * collapsed (`quality.degenerate`, see `lingBotCloudCollapsed`) leaves its pose file on disk; its cameras are no better
  * than the cloud the seed step and the cloud route already refuse, so that file is skipped and a session with no other
  * poses reads as having none, which is what lets `auto_poses.ts` solve them with COLMAP.
  */
 export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPoseFile | null> {
-  for (const name of POSE_SOURCES) {
-    if (name === 'lingbot-map.poses.json' && (await lingBotCloudCollapsed(sessionDir))) continue
-    const poses = await readPoseFile(`${sessionDir}/${name}`)
-    if (poses) return { source: name, poses }
+  for (const { source, degenerate } of await poseSourceOrder(sessionDir)) {
+    const file = await readPoseFile(sessionDir, source)
+    if (file) return { source, ...file, degenerate }
   }
   return null
 }
 
 /**
- * The solver's own camera intrinsics, when the pose file carries them.
+ * The solver's own camera intrinsics, when the pose file carries them: one lens for each size of picture it was given
+ * ({@link lensForPicture} picks a picture's).
  *
  * COLMAP fits f, cx, cy to the actual uploaded images, which beats
  * `deriveIntrinsics`'s fallback in two ways that matter: the fallback has only
@@ -712,88 +772,136 @@ export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPose
  * describes a different frustum than the pixels that were uploaded), and it can
  * only ever put the principal point at dead centre.
  *
- * Read in the same POSE_SOURCES order as `readSolvedPoses`, so the lens always
+ * Read from the file `readSolvedPoses` takes the poses from, so the lens always
  * comes from the same solver as the poses it is paired with — mixing them would
- * describe one solver's cameras with another's lens. Returns null when no
- * source carries a camera block, which is the normal case for a session solved
- * before this was written and for LingBot-Map.
+ * describe one solver's cameras with another's lens. Empty when that file
+ * carries no camera block, which is the normal case for a session solved
+ * before its solver wrote one.
  */
-export async function readSolvedCamera(
-  sessionDir: string,
-): Promise<{ fx: number; fy: number; cx: number; cy: number; width: number; height: number } | null> {
-  for (const name of POSE_SOURCES) {
-    let raw: string
-    try {
-      raw = await fs.readFile(`${sessionDir}/${name}`, 'utf8')
-    } catch {
-      continue
-    }
-    let parsed: { camera?: Record<string, unknown> }
-    try {
-      parsed = JSON.parse(raw) as typeof parsed
-    } catch {
-      continue
-    }
-    const c = parsed.camera
-    if (!c) continue
-    const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)
-    const fx = num(c['fx']), fy = num(c['fy']), width = num(c['width']), height = num(c['height'])
-    // cx/cy may legitimately sit anywhere inside the frame, so they are only
-    // required to be finite — not positive-nonzero like a focal length.
-    const cx = typeof c['cx'] === 'number' && Number.isFinite(c['cx']) ? c['cx'] : null
-    const cy = typeof c['cy'] === 'number' && Number.isFinite(c['cy']) ? c['cy'] : null
-    if (fx === null || fy === null || cx === null || cy === null || width === null || height === null) continue
-    return { fx, fy, cx, cy, width, height }
-  }
-  return null
+export async function readSolvedCameras(sessionDir: string): Promise<SolvedCamera[]> {
+  return (await readSolvedPoseFile(sessionDir))?.cameras ?? []
 }
 
-/** Back-compat alias — the LingBot-only entry point this used to expose. */
+/** A lens of a pose file, or null when it is not one a lens could have. */
+function parseSolvedCamera(value: unknown): SolvedCamera | null {
+  if (!value || typeof value !== 'object') return null
+  const c = value as Record<string, unknown>
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)
+  const fx = num(c['fx']), fy = num(c['fy']), width = num(c['width']), height = num(c['height'])
+  // cx/cy may legitimately sit anywhere inside the frame, so they are only
+  // required to be finite — not positive-nonzero like a focal length.
+  const cx = typeof c['cx'] === 'number' && Number.isFinite(c['cx']) ? c['cx'] : null
+  const cy = typeof c['cy'] === 'number' && Number.isFinite(c['cy']) ? c['cy'] : null
+  if (fx === null || fy === null || cx === null || cy === null || width === null || height === null) return null
+  return { fx, fy, cx, cy, width, height }
+}
+
+/** Whether a picture has the shape a lens was solved on, give or take the pixel a downscale rounds to. */
+function sameShape(lens: SolvedCamera, w: number, h: number): boolean {
+  return Math.abs(w * lens.height - h * lens.width) <= lens.width + lens.height
+}
+
+/**
+ * The lens for a `w` x `h` picture: the one solved on pictures of that size, else on pictures of that shape, else none.
+ * A lens solved with the phone held the other way is no guide to where a turned picture's middle or edges are.
+ */
+export function lensForPicture(cameras: readonly SolvedCamera[], w: number, h: number): SolvedCamera | null {
+  return cameras.find((lens) => lens.width === w && lens.height === h) ?? cameras.find((lens) => sameShape(lens, w, h)) ?? null
+}
+
+/**
+ * The solver's lens for one `w` x `h` picture, or null to go by the one recorded with it.
+ *
+ * A lens describes the camera rather than any single frame, so it applies whether the frame's pose came from capture or
+ * from the solver, but only to a picture of the shape it was solved on: one taken with the phone turned keeps its own.
+ * COLMAP fitted its lens to these very pictures, which beats the recorded field of view, unless the solve judged itself
+ * unusable: then the lens goes with that solve's own poses and no others. LingBot-Map's is a network's estimate, better
+ * than the default a photo or video upload would get and no better than what a device recorded.
+ */
+function solverLens(
+  solved: SolvedPoseFile | null,
+  rec: KeyframeRecord,
+  posedBySolver: boolean,
+  w: number,
+  h: number,
+): SolvedCamera | null {
+  const lens = solved && lensForPicture(solved.cameras, w, h)
+  if (!lens) return null
+  if (solved.source === 'colmap.poses.json') return posedBySolver || !solved.degenerate ? lens : null
+  const { fx, fy, fovYDeg } = rec.intrinsics ?? {}
+  return [fx, fy, fovYDeg].some(isPositive) ? null : lens
+}
+
+/** LingBot-Map's own poses, whichever other solver has run: for work on LingBot's own cloud. */
 export async function readLingbotPoses(sessionDir: string): Promise<Map<string, number[][]> | null> {
-  return await readPoseFile(`${sessionDir}/lingbot-map.poses.json`)
+  return (await readPoseFile(sessionDir, 'lingbot-map.poses.json'))?.poses ?? null
 }
 
-async function readPoseFile(path: string): Promise<Map<string, number[][]> | null> {
+/** One solver's file: its poses, each matrix converted as that solver means it, and its lens. Null when it poses no frame. */
+async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'cameras'> | null> {
   let raw: string
   try {
-    raw = await fs.readFile(path, 'utf8')
+    raw = await fs.readFile(`${sessionDir}/${source}`, 'utf8')
   } catch {
     return null
   }
-  let parsed: { frames?: Array<{ file?: string; cameraToWorld?: unknown }> }
+  let parsed: { camera?: unknown; otherCameras?: unknown; frames?: Array<{ file?: string; cameraToWorld?: unknown }> }
   try {
     parsed = JSON.parse(raw) as typeof parsed
   } catch {
     return null
   }
   if (!Array.isArray(parsed.frames)) return null
-  const out = new Map<string, number[][]>()
+  const poses = new Map<string, number[][]>()
   for (const frame of parsed.frames) {
     if (typeof frame?.file !== 'string') continue
-    const c2w = openCvW2cToC2w(frame.cameraToWorld)
-    if (c2w) out.set(frame.file, c2w)
+    const c2w = POSE_CONVERSIONS[source](frame.cameraToWorld)
+    if (c2w) poses.set(frame.file, c2w)
   }
-  return out.size > 0 ? out : null
+  if (poses.size === 0) return null
+  const others: unknown[] = Array.isArray(parsed.otherCameras) ? parsed.otherCameras : []
+  return { poses, cameras: [parsed.camera, ...others].map(parseSolvedCamera).filter((lens) => lens !== null) }
 }
 
 /**
- * Convert a pose-file `cameraToWorld` entry into the row-major
+ * Convert a LingBot-Map `cameraToWorld` entry into the row-major
  * 4×4 OpenGL/Blender camera-to-world matrix Nerfstudio/Brush expect.
  *
- * Convention (verified against the sources, not the key name):
- *   - scripts/lingbot_map_worker.py writes the `extri` tensor from LingBot's
- *     `pose_encoding_to_extri_intri` UNMODIFIED under the key "cameraToWorld".
- *   - lingbot_map/utils/pose_enc.py documents that tensor as a 3×4 [R|t]
- *     "camera from world" transform in the OpenCV coordinate system
- *     (x-right, y-down, z-forward) — i.e. it is actually WORLD-TO-CAMERA
- *     despite the JSON key. (src/viewer/lingbot-map.ts only draws the
- *     translation column as an approximate path, so it never disambiguated.)
+ * The key is true of this solver. scripts/lingbot_map_worker.py stores the
+ * output of LingBot's `pose_encoding_to_extri_intri` unmodified, and that is a
+ * camera-to-world in OpenCV axes (x-right, y-down, z-forward):
+ * p_world = R·p_camera + t, with t the camera's centre. Its own demo.py says so
+ * in code, by inverting that output once to get a world-to-camera. Its docstring
+ * called it "camera from world" until commit b9dd1b1de5 (2026-10-14) corrected
+ * the wording. This reader had gone by the docstring and inverted a matrix that
+ * was already the right way round, which misplaced every camera but the first
+ * (the one LingBot puts at its origin).
+ *
+ * So only the camera axes change, OpenCV → OpenGL: negate the Y and Z basis
+ * columns. The world frame stays that of lingbot-map.point-cloud.ply, so NO
+ * world-axis flip.
+ *
+ * Accepts nested 3×4 / 4×4 rows or a flat row-major 12/16 array; returns null
+ * for anything else.
+ */
+export function openCvC2wToOpenGl(matrix: unknown): number[][] | null {
+  const m = normaliseMatrixRows(matrix)
+  if (!m) return null
+  return [...m.map((row) => [row[0], -row[1], -row[2], row[3]]), [0, 0, 0, 1]]
+}
+
+/**
+ * Convert a COLMAP `cameraToWorld` entry into the same matrix.
+ *
+ * For this solver the key is a misnomer: COLMAP holds each image's pose as a
+ * WORLD-TO-CAMERA [R|t] in OpenCV axes, and `buildPosesJson`
+ * (server/colmap/colmap_model.ts) writes it as it is.
  *
  * So the conversion here is:
  *   1. invert the OpenCV w2c:      c2w_cv = [Rᵀ | -Rᵀ·t]
  *   2. OpenCV → OpenGL camera axes: negate the Y and Z basis columns
  *      (c2w_gl = c2w_cv · diag(1, -1, -1, 1)) — same world frame as the
- *      lingbot-map.point-cloud.ply seed cloud, so NO world-axis flip.
+ *      colmap.point-cloud.ply seed cloud, so NO world-axis flip.
  *
  * Accepts nested 3×4 / 4×4 rows or a flat row-major 12/16 array; returns null
  * for anything else.

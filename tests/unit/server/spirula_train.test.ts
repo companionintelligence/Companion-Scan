@@ -170,8 +170,11 @@ test('runSpirulaTrain rejects an invalid session dir without spawning', async ()
   await fs.rm(tmp, { recursive: true })
 })
 
-/** Minimal one-keyframe session: a 2x2 baseline JPEG plus a posed record. */
-async function writeTinySession(sessionDir: string): Promise<void> {
+/**
+ * Minimal one-keyframe session: a 2x2 baseline JPEG plus a record the capture
+ * posed, or, given `colmapCloud`, one that COLMAP posed, leaving that cloud.
+ */
+async function writeTinySession(sessionDir: string, colmapCloud?: Uint8Array): Promise<void> {
   await fs.mkdir(sessionDir, { recursive: true })
   const jpeg = new Uint8Array([
     0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x02,
@@ -181,9 +184,14 @@ async function writeTinySession(sessionDir: string): Promise<void> {
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, JSON.stringify({
       index: 0,
       file: 'kf-00000.jpg',
-      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      ...(colmapCloud ? {} : { pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } }),
       intrinsics: { width: 2, height: 2, fovYDeg: 55 },
     }) + '\n')
+  if (!colmapCloud) return
+  await fs.writeFile(`${sessionDir}/colmap.point-cloud.ply`, colmapCloud)
+  await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+      frames: [{ file: 'kf-00000.jpg', cameraToWorld: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] }],
+    }))
 }
 
 test('runSpirulaTrain lands the PLY + writes an ok manifest via an injected spawn', async () => {
@@ -349,8 +357,7 @@ test('a zero-gaussian checkpoint is an error, exactly as it is for Brush', async
 test('an ok Spirula run carries a verdict under the SAME manifest key as Brush', async () => {
   const tmp = await makeTempDir({ prefix: 'spirula-quality-' })
   const sessionDir = `${tmp}/sess-test-quality`
-  await writeTinySession(sessionDir)
-  await fs.writeFile(`${sessionDir}/colmap.point-cloud.ply`, xyzPly([[0, 0, 0], [10, 0, 0], [0, 10, 0], [0, 0, 10], [10, 10, 10]]))
+  await writeTinySession(sessionDir, xyzPly([[0, 0, 0], [10, 0, 0], [0, 10, 0], [0, 0, 10], [10, 10, 10]]))
   const rows: number[][] = []
   for (let i = 0; i < 2000; i++) rows.push([(i % 11), ((i / 11 | 0) % 11), ((i / 121 | 0) % 11)])
 
@@ -375,8 +382,7 @@ test('an ok Spirula run carries a verdict under the SAME manifest key as Brush',
 test('a sprawling Spirula splat is flagged with the same reason code', async () => {
   const tmp = await makeTempDir({ prefix: 'spirula-sprawl-' })
   const sessionDir = `${tmp}/sess-test-sprawl`
-  await writeTinySession(sessionDir)
-  await fs.writeFile(`${sessionDir}/colmap.point-cloud.ply`, xyzPly([[0, 0, 0], [1, 1, 1], [0, 1, 0], [1, 0, 1]]))
+  await writeTinySession(sessionDir, xyzPly([[0, 0, 0], [1, 1, 1], [0, 1, 0], [1, 0, 1]]))
   const rows: number[][] = []
   for (let i = 0; i < 2000; i++) rows.push([(i % 200), ((i * 7) % 200), ((i * 13) % 200)])
 

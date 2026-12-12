@@ -16,9 +16,10 @@
  * A LingBot-Map pose file that covers too few frames (`PartialPosesError`: LingBot
  * reconstructs a capped number of frames, 16 by default) is repaired the same
  * way: COLMAP poses every frame and its file is read first. When COLMAP cannot
- * (not installed, no parallax) or auto-solving is off, the run trains on
- * LingBot's share as it always did, and the manifest's `poseCoverage.partial`
- * says so instead of the run passing as a splat of the whole walk.
+ * (not installed, no parallax, or a solve it judged unusable itself) or
+ * auto-solving is off, the run trains on LingBot's share as it always did, and
+ * the manifest's `poseCoverage.partial` says so instead of the run passing as a
+ * splat of the whole walk.
  */
 import { type BuildDatasetOptions, buildBrushDataset, isPartialPosesError } from './splat_train_dataset.ts'
 import { runColmapPoses } from '../colmap/colmap_poses.ts'
@@ -91,6 +92,10 @@ export async function buildDatasetWithAutoPoses(
   try {
     return { ok: true, dataset: await build(datasetOpts) }
   } catch (second) {
+    // COLMAP finished, judged its own solve unusable, and so is read after LingBot's file, which is still too short.
+    if (isPartialPosesError(second)) {
+      return await buildPartial(build, datasetOpts, 'COLMAP could not pose the other frames: it judged its own solve unusable')
+    }
     return { ok: false, failure: classify(second) }
   }
 }

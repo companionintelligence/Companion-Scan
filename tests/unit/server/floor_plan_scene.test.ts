@@ -18,6 +18,7 @@ import {
   floorPlanFromScenePlanes,
   planPointOf,
   SCENE_PLAN_DISCLAIMER,
+  scenePlanHasWall,
   scenePlanSource,
   sidecarHasRoomPlanes,
   summarizePlan,
@@ -216,8 +217,11 @@ test('no plan from a scene with no floor or wall plane, and a "wall" that lies f
   assertEquals(scenePlanSource({ sceneGraph: 'planes' }), null)
   assertEquals(scenePlanSource({ sceneGraph: { planes: [horizontalPlane('t', 'table', 0.7, ROOM_CORNERS)] } }), null)
   const flatWall = { ...horizontalPlane('w', 'wall', 0, ROOM_CORNERS) }
-  const plan = buildScenePlan(scenePlanSource({ sceneGraph: { planes: [flatWall, horizontalPlane('f', 'floor', 0, ROOM_CORNERS)] } })!)
+  const flat = scenePlanSource({ sceneGraph: { planes: [flatWall, horizontalPlane('f', 'floor', 0, ROOM_CORNERS)] } })!
+  const plan = buildScenePlan(flat)
   assertEquals(plan.wallCount, 0)
+  assertFalse(scenePlanHasWall(flat))
+  assert(scenePlanHasWall(scenePlanSource(roomSidecar())!))
   assertEquals(plan.ceilingZ, null, 'no ceiling plane and no ceilingY: the ceiling is not known')
   assertEquals(plan.ceilingHeightM, null)
   assertFalse('source' in plan, 'a scene that names no runtime is not said to be from one')

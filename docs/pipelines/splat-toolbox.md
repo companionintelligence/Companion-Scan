@@ -73,8 +73,8 @@ See `splat-train.md` for the full viewer wiring.
 
 **What:** CPU structure-from-motion. Feature-extract → exhaustive match → a
 two-pass mapper, writing `colmap.poses.json` and a sparse seed cloud into the
-session dir in the same format LingBot-Map uses, so `buildBrushDataset` reads
-either provider through one path (ADR 0001). The emitted model is
+session dir, files of the same shape as LingBot-Map's, so `buildBrushDataset`
+reads either provider through one path (ADR 0001). The emitted model is
 gravity-aligned to world +Y up, because SfM carries no gravity reference.
 
 **When:** the session has no per-frame poses — every `photo-ingest` and
@@ -135,8 +135,9 @@ while listing `brush-cli` as an available bin. Full setup in
 
 Invariants preserved by the dataset converter: Nerfstudio `camera_model` is
 **PERSPECTIVE**, and poses are emitted as OpenGL camera-to-world with **no extra
-axis flip** (LingBot's `cameraToWorld` is treated as OpenCV world-to-camera and
-converted).
+axis flip** (a solver's poses are converted to that first: LingBot's
+`cameraToWorld` is a camera-to-world in OpenCV axes, COLMAP's a world-to-camera
+under the same key).
 
 ---
 
@@ -415,10 +416,22 @@ library and numpy: no torch, no GPU) on the session's
 1. a height histogram along that frame's Y → floor and ceiling heights,
 2. the wall band (floor + 0.4 to ceiling − 0.3) rasterised into a 2 cm
    occupancy grid (wider cells past 4096 a side),
-3. a morphological clean-up, then seeded-RANSAC line fits → wall segments,
-   snapped to the dominant frame when within about 7°,
-4. an outline: a rectangle from the outermost snapped walls, else the convex
-   hull of the wall cells → area, perimeter, ceiling height.
+3. the cells of that grid that are wall: those with points at enough of the
+   band's height, and at least a quarter of the points of the fullest cell
+   within 0.2. Neither depends on how far away the camera was, so a wall at the
+   end of a room that was walked at the other end is still a wall
+   (`tests/unit/python/test_floor_plan_dxf.py`),
+4. a morphological clean-up, then seeded-RANSAC line fits → wall segments,
+   snapped to the dominant frame when within about 7°; a line that stays within
+   0.15 of a longer one is the same wall again and is dropped,
+5. an outline: a rectangle from the outermost snapped walls, else the convex
+   hull of the wall cells → area, perimeter, ceiling height. A room that is not
+   a rectangle gets the rectangle around it, so its area reads too large.
+
+A scan whose AR runtime reported wall planes is drawn from those instead, with
+no cloud and no worker (`floorPlanFromScenePlanes`). A floor plane with no wall
+is only the patch the phone tracked, so it is drawn for a scan that has no cloud
+and the editor says what it is (`tests/unit/server/floor_plan_scene.test.ts`).
 
 The plan is drawn looking down, right-handed (x to the right, −z up the page),
 so it is the room seen from above and not its mirror image.
@@ -608,8 +621,8 @@ of the script; put `scripts/_exit_with_parent.py` beside it, or the worker says
 on stderr that it will not stop if the server is killed,
 `tests/unit/python/test_exit_with_parent.py`), `FLOORPLAN_TIMEOUT_MS` (default
 600000). No cloud, a cloud its LingBot run judged degenerate, a capture the cloud
-cannot be fitted to, an interpreter that is not found, a missing worker or an
-interpreter without numpy → a `skipped` manifest with the fix; a worker crash, a
+cannot be fitted to, a cloud with no wall in it, an interpreter that is not found,
+a missing worker or an interpreter without numpy → a `skipped` manifest with the fix; a worker crash, a
 timeout or a run
 that wrote no plan (the JSON and SVG) → an `error` manifest with the stderr tail. A failed run
 leaves the plan files already there; its manifest records the failure, as

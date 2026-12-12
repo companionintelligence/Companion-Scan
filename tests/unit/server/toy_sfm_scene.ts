@@ -355,7 +355,7 @@ export interface ToySessionOnDisk {
   files: string[]
   /** The pose each keyframe record carries: camera-to-world in the session's own frame, with the noise. */
   recorded: Array<{ position: V3; rotation: M3 }>
-  /** The vertical field of view each record carries, degrees. */
+  /** The vertical field of view each record carries, degrees, but for a turned frame's. */
   fovYDeg: number
 }
 
@@ -366,18 +366,19 @@ export interface ToySessionOnDisk {
  * the others', for the test that a session COLMAP cannot tie is not registered.
  * Each record reports the lens as a field of view, as the web scanner does. `reportFocal` adds it in pixels too, fx, fy,
  * cx and cy marked perFrame, as the iOS app reports it (tests/unit/server/ios_keyframes.test.ts).
+ * `turned` names the frames taken with the phone held the other way: the same view, its width and height swapped.
  */
 export async function writeToySession(
   parent: string,
   spec: ToySessionSpec,
-  options: { mirrorImages?: boolean; reportFocal?: boolean } = {},
+  options: { mirrorImages?: boolean; reportFocal?: boolean; turned?: (i: number) => boolean } = {},
 ): Promise<ToySessionOnDisk> {
   const sessionDir = `${parent}/${spec.sessionId}`
   await fs.mkdir(sessionDir, { recursive: true })
   const truth = sessionTruth(spec)
   const toSession = transpose(truth.rotation)
   const next = mulberry32(spec.seed)
-  const fovYDeg = (2 * Math.atan(spec.height / (2 * spec.focalPx)) * 180) / Math.PI
+  const fovYDegOf = (height: number) => (2 * Math.atan(height / (2 * spec.focalPx)) * 180) / Math.PI
   const lines: string[] = []
   const files: string[] = []
   const recorded: ToySessionOnDisk['recorded'] = []
@@ -385,8 +386,9 @@ export async function writeToySession(
   for (let i = 0; i < spec.views.length; i++) {
     const view = spec.views[i]!
     const file = `kf-${String(i).padStart(5, '0')}.jpg`
-    const rendered = renderView(spec, view)
-    const jpeg = await encodeJpeg(options.mirrorImages ? mirrorRgba(rendered, spec.width, spec.height) : rendered, spec.width, spec.height)
+    const [width, height] = options.turned?.(i) ? [spec.height, spec.width] : [spec.width, spec.height]
+    const rendered = renderView({ width, height, focalPx: spec.focalPx }, view)
+    const jpeg = await encodeJpeg(options.mirrorImages ? mirrorRgba(rendered, width, height) : rendered, width, height)
     await fs.writeFile(`${sessionDir}/${file}`, jpeg)
 
     // Place -> session: x_s = R^T (x_p - t) / unit; the orientation turns by R^T and is not scaled.
@@ -408,19 +410,19 @@ export async function writeToySession(
       pose: { position: { x: position[0], y: position[1], z: position[2] }, rotation: { x, y, z, w } },
       epoch: 0,
       intrinsics: {
-        fovYDeg,
-        aspect: spec.width / spec.height,
-        width: spec.width,
-        height: spec.height,
-        sourceWidth: spec.width,
-        sourceHeight: spec.height,
+        fovYDeg: fovYDegOf(height),
+        aspect: width / height,
+        width,
+        height,
+        sourceWidth: width,
+        sourceHeight: height,
         // The pinhole the frames were rendered with (renderView): square pixels, the principal point at the centre.
-        ...(options.reportFocal ? { fx: spec.focalPx, fy: spec.focalPx, cx: spec.width / 2, cy: spec.height / 2, perFrame: true } : {}),
+        ...(options.reportFocal ? { fx: spec.focalPx, fy: spec.focalPx, cx: width / 2, cy: height / 2, perFrame: true } : {}),
       },
       bytes: jpeg.byteLength,
       receivedAt: 1_700_000_000_000 + i * 1000,
     }))
   }
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, lines.join('\n') + '\n')
-  return { sessionDir, files, recorded, fovYDeg }
+  return { sessionDir, files, recorded, fovYDeg: fovYDegOf(spec.height) }
 }

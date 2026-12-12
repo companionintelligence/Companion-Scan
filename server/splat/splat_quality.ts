@@ -46,11 +46,11 @@
  *     054518 seed cloud measures 20.7 x 10.8 x 17.4 in a room that is nothing
  *     like 20 m across. What IS meaningful is the ratio to the seed cloud, which
  *     is scale-invariant: both are in the same arbitrary frame.
- *   - Capture-time device poses (WebXR/8th Wall) ARE metric, and such a session
- *     often has no seed cloud at all (sess-a7e2f642's dataset has 17 posed
- *     frames and no `ply_file_path`), so there is nothing to take a ratio
- *     against — but the absolute metre check the repo already uses for scan
- *     GLBs applies directly.
+ *   - Capture-time device poses (WebXR/8th Wall) ARE metric, and a dataset on
+ *     them has no seed cloud at all (a solver's is in the solver's frame, so
+ *     the builder leaves it out), so there is nothing to take a ratio against —
+ *     but the absolute metre check the repo already uses for scan GLBs applies
+ *     directly.
  *
  * Applying either check to the other kind of session is the mistake this file
  * exists to avoid: it is the same error as testing a scale-free SfM pose
@@ -58,7 +58,7 @@
  * on these captures.
  */
 
-import type { ScanReviewStatus } from '../../src/world/types.ts'
+import type { ScanReviewStatus, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { CentreStats } from './splat_ply_stats.ts'
 import { centreStats, fractionOutside, readPlyCentres } from './splat_ply_stats.ts'
 // The one fractional, zero-admitting env rule (server/run_with_deadline.ts), shared with colmap_poses.ts.
@@ -339,6 +339,8 @@ export async function measureSplatQuality(opts: {
   /** Session dir, read for the pose solve's own verdict. */
   sessionDir: string
   scaleFrame: SplatScaleFrame
+  /** The pose file the dataset took solver poses from (`poseCoverage.source`). Absent when it took none. */
+  poseSource?: SplatPoseCoverage['source']
 }): Promise<SplatQuality | null> {
   let splatBytes: Uint8Array
   try {
@@ -371,7 +373,8 @@ export async function measureSplatQuality(opts: {
     seed,
     outsideSeedFraction,
     scaleFrame: opts.scaleFrame,
-    poseQuality: await readPoseQuality(opts.sessionDir),
+    // COLMAP's verdict is about COLMAP's poses, and says nothing of a splat trained on LingBot's or the capture's.
+    poseQuality: opts.poseSource === 'colmap.poses.json' ? await readPoseQuality(opts.sessionDir) : null,
   }, thresholds)
 }
 

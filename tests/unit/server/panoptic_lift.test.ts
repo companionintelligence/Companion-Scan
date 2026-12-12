@@ -899,6 +899,27 @@ test('a verified metric frame places objects in real metres, and says how to get
   })
 })
 
+test('a solved frame is lifted through the lens of its own picture size', async () => {
+  await withTmp(async (tmp) => {
+    const file = 'kf-00000.jpg'
+    const sessionDir = await makeSession(tmp, [{ file }], [{ file, label: 'chair', centroidPx: [650, 480] }])
+    // Most of this session's pictures were taken with the phone the other way, so their lens comes first.
+    await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+      camera: { fx: 500, fy: 500, cx: 480, cy: 360, width: 960, height: 720 },
+      otherCameras: [{ fx: 1450, fy: 1450, cx: 360, cy: 480, width: 720, height: 960 }],
+      frames: [{ file, cameraToWorld: IDENTITY_W2C }],
+    }))
+    await fs.writeFile(`${tmp}/scan.splat-align.manifest.json`, alignManifest())
+    // 290 pixels right of the middle at 1450 pixels a unit: 0.2 across for each unit of depth, 2.4 at 12.
+    const chair = solverSlab(12, 40).map((v, i) => (i % 3 === 0 ? v + 2.4 : v))
+    const detectionsPath = `${tmp}/scan.panoptic.detections.json`
+    const m = await runPanopticLift({ sessionDir, scanGlbPath: `${tmp}/scan.glb`, detectionsPath, _readCloud: cloudSeam(chair) })
+    assertEquals(m.confidentCount, 1, JSON.stringify(m.reasons))
+    const { worldPos } = (await readSidecar(detectionsPath)).detections[0]
+    assert(worldPos && Math.abs(worldPos.x - (10 + 2.4 * ALIGN_SCALE)) < 0.05, `x was ${worldPos?.x}`)
+  })
+})
+
 test('the frame declaration survives a rotated alignment — it is the inverse, not the transform again', async () => {
   await withTmp(async (tmp) => {
     // The fixture above cannot tell R from R-transpose, because its rotation is

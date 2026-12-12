@@ -269,8 +269,8 @@ import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
 import {
-  type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan, scenePlanSource,
-  sidecarHasRoomPlanes,
+  floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
+  scenePlanHasWall, scenePlanSource, sidecarHasRoomPlanes,
 } from './floor_plan.ts'
 import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
 import {
@@ -5568,14 +5568,17 @@ async function _runLingBotMapJob(slug: string, jobId: string, signal?: AbortSign
 /** What a floor-plan job drawn from scene planes says it did, from its manifest. */
 function scenePlanJobResult(manifest: FloorPlanManifest): string {
   const objects = manifest.scene?.objects ?? 0
-  return 'Floor plan drawn from the AR runtime\'s scene planes: the floor\'s outline, the walls, doors and windows, and ' +
+  const drawn = manifest.wallCount === 0
+    ? 'only the part of the floor it tracked, with no walls'
+    : 'the floor\'s outline, the walls, doors and windows'
+  return `Floor plan drawn from the AR runtime's scene planes: ${drawn}, and ` +
     `${objects} object${objects === 1 ? '' : 's'} at their positions. The .floor-plan.json and .svg sidecars are in metres, ` +
     'in the scan frame: derived, not survey-grade.'
 }
 
 /**
  * floor-plan — a 2D plan of the scan (server/floor_plan.ts): from the AR runtime's floor and wall planes when the
- * scan's sidecar has them, else from its LingBot-Map point cloud.
+ * scan's sidecar has a wall among them, else from its LingBot-Map point cloud.
  *
  * Shaped like _runSplatDetectJob: a scan with no session, or a session with no cloud, is a skip the driver words, not
  * a failure here. The plan is a sidecar and nothing else: it adds no layer to the scan and leaves its status alone,
@@ -5603,9 +5606,11 @@ async function _runFloorPlanJob(slug: string, jobId: string, signal?: AbortSigna
       manifestPath: `${SCANS_DIR}/${manifestName}`,
       provenance: { sessionId, scanId: scan.scanId },
     }
-    // A scan whose sidecar has the AR runtime's floor or wall planes is drawn from them: no cloud, no worker, in metres,
-    // with the scan's objects on it (floorPlanFromScenePlanes). Any other is drawn from its LingBot-Map cloud, as before.
-    const fromScene = sidecar !== null && scenePlanSource(sidecar) !== null
+    // A scan whose sidecar has the AR runtime's wall planes is drawn from its planes: no cloud, no worker, in metres, with
+    // the scan's objects on it (floorPlanFromScenePlanes). Any other is drawn from its LingBot-Map cloud; a floor plane
+    // with no wall is the patch the phone tracked, so it is drawn only when there is no cloud.
+    const scene = sidecar === null ? null : scenePlanSource(sidecar)
+    const fromScene = scene !== null && (scenePlanHasWall(scene) || (await floorPlanCloud(sessionPath)) === null)
     const result = fromScene
       ? await floorPlanFromScenePlanes({ sidecar: sidecar!, ...outputs })
       : await runFloorPlan({
@@ -6192,7 +6197,10 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       if (result.status === 'ok') {
         currentJob.status = 'completed'
         const refined = result.manifest.refinedPoses
-        currentJob.result = splatTrainResult(result.manifest.tool) + (!refined
+        const otherEpoch = result.manifest.otherEpochFrames ?? 0
+        currentJob.result = splatTrainResult(result.manifest.tool) + (otherEpoch > 0
+          ? ` ${otherEpoch} frame(s) from another stretch of tracking were left out: their positions do not line up with the rest.`
+          : '') + (!refined
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`

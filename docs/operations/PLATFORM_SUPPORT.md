@@ -119,6 +119,9 @@ at `b0771b4` with `npm start`:
   COLMAP's own guess. The rendered walk goes round the room twice, at two distances from the
   walls, because one loop alone did not solve on its own when tried by hand that day: 14 views
   gave no model, and 28 views a model of 14 (the note on `WALK` in that test).
+- On 2026-12-11 Homebrew's COLMAP 4.2.1 passed all 9 `COLMAP_E2E=1` tests there are by now, one of
+  them the same walk with every third picture upright. Its matchers abort in faiss, and the server
+  then runs them without it ([COLMAP_SETUP.md](COLMAP_SETUP.md)).
 
 ## Operating systems
 
@@ -127,7 +130,7 @@ at `b0771b4` with `npm start`:
 | API server (Node) + Vite frontend | **VERIFIED** | **VERIFIED** on one M2 Max, 2026-12-02 (above): HTTPS through Vite, detection on Ollama, the unit suite, and the Unity iPhone app's calls for one scan, on the happy path | UNVERIFIED | UNVERIFIED |
 | Tool resolution (`server/capabilities.ts`) | **VERIFIED** | **VERIFIED** for the tools it found, 2026-12-02 (above): all on `PATH` but the bundled splat-transform CLI. The home-directory fallbacks are untested on a Mac | UNVERIFIED | UNVERIFIED — both branches unit-tested, never run on Windows |
 | ffmpeg / ffprobe ingest | **VERIFIED** (7.0.2) | UNVERIFIED (`brew install ffmpeg` lands on PATH) | UNVERIFIED | UNVERIFIED |
-| COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | **VERIFIED on rendered rooms** with Homebrew's COLMAP 4.1.1 (`brew install colmap`, built without CUDA), 2026-12-02 and 2026-12-03 (above): the joint solve, the single-session solve of the colmap-poses job, the photo method of `place-register` and the pose refinement. 4.x names two options differently from 3.13, and the stages pass the names the binary lists ([COLMAP_SETUP.md](COLMAP_SETUP.md#option-names-313-and-4x); `tests/unit/server/colmap_options.test.ts`). No real capture has been solved on a Mac | UNVERIFIED | UNVERIFIED |
+| COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | **VERIFIED on rendered rooms** with Homebrew's COLMAP 4.1.1 and 4.2.1 (`brew install colmap`, built without CUDA), 2026-12-02 to 2026-12-11 (above): the joint solve, the single-session solve of the colmap-poses job, the photo method of `place-register` and the pose refinement. 4.x names two options differently from 3.13, and the stages pass the names the binary lists ([COLMAP_SETUP.md](COLMAP_SETUP.md#option-names-313-and-4x); `tests/unit/server/colmap_options.test.ts`). No real capture has been solved on a Mac | UNVERIFIED | UNVERIFIED |
 | Brush splat training | **VERIFIED** — one session, from a synthetic walkthrough video, trained end to end on 2026-08-30 (15k iterations, 37.5 MB `.ply`, 166 s; ADR 0007), and the probe found and version-stamped it | UNVERIFIED (needs Metal) | UNVERIFIED | UNVERIFIED |
 | Spirula splat training | **VERIFIED** (binary + version only) | **Known not to work** — releases are `ubuntu-vulkan-x86_64` | Known not to work | UNVERIFIED |
 | Panoptic / splat-detect / LingBot-Map workers | **VERIFIED** (panoptic venv only) | Panoptic and LingBot-Map UNVERIFIED. splat-detect **known not to work** as set up here: [its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA | As on Apple Silicon | UNVERIFIED |

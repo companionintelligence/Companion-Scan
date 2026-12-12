@@ -1,7 +1,7 @@
 /**
  * The tracking epoch of keyframe records, as the server and the editor read it. A session's frames are in one coordinate
  * frame only while the runtime's tracking holds (src/ar/frame-epoch.ts), so a reader that places frames together uses
- * one epoch's (server/register/session_priors.ts, src/viewer/mac-splat-plan.ts).
+ * one epoch's (server/register/session_priors.ts, server/splat/splat_train_dataset.ts, src/viewer/mac-splat-plan.ts).
  *
  * Node-API-free (ADR 0002): both runtimes import it.
  */

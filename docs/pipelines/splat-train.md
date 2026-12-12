@@ -42,7 +42,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 
 | File | Purpose |
 |------|---------|
-| `splat_train_dataset.ts` | Session → Nerfstudio `transforms.json` converter (pure, unit-tested). Reads `keyframes.jsonl` + `kf-*.jpg`, derives per-frame intrinsics, builds c2w matrices, links images, seeds init from a LingBot-Map point cloud when present. |
+| `splat_train_dataset.ts` | Session → Nerfstudio `transforms.json` converter (pure, unit-tested). Reads `keyframes.jsonl` + `kf-*.jpg`, derives per-frame intrinsics, builds c2w matrices, links images, seeds init from the point cloud of the solver that posed the frames. |
 | `server/splat/splat_frame_selection.ts` | The opt-in sharpness filter of that dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
 | `server/splat/splat_train.ts` | Server-side driver that builds the dataset, spawns `brush-cli`, locates the exported `.ply`, lands it, and writes a `splat-train` manifest (mirrors `server/lingbot-map/lingbot_map.ts`). |
 | `src/viewer/splat-layer.ts` | Viewer loader that discovers a scan's splat manifest and loads the served `.ply` into a SparkJS `SplatMesh` under the selected scan. |
@@ -150,22 +150,31 @@ auto-chains one (`SPLAT_TRAIN_AUTO_POSES=0` to opt out):
 | COLMAP | `colmap-poses` | `colmap.poses.json` + `colmap.point-cloud.ply` | CPU only |
 | LingBot-Map | `lingbot-map-reconstruct` | `lingbot-map.poses.json` + `lingbot-map.point-cloud.ply` | GPU |
 
-Both write the same format, so `buildBrushDataset` reads either through one
-path (ADR 0001); COLMAP is tried first because it is the one that can run
-anywhere. See [`colmap-poses.md`](colmap-poses.md).
+Both files have the same shape, so `buildBrushDataset` reads either through one
+path (ADR 0001). Their matrices do not mean the same thing (COLMAP's are
+world-to-camera, LingBot's camera-to-world), and the reader converts each its own
+way (`tests/unit/server/solved_pose_sources.test.ts`). COLMAP is tried first
+because it is the one that can run anywhere. See
+[`colmap-poses.md`](colmap-poses.md).
 
 LingBot-Map reconstructs a capped number of frames (`LINGBOT_MAP_MAX_FRAMES`,
 16 by default), spread over the whole walk, so on a long walk its pose file
 poses a small share of the frames. When it covers less than
 `SPLAT_TRAIN_MIN_POSE_COVERAGE` (0.8 by default) of the frames that carry no
 capture pose, `splat-train` asks COLMAP to pose them all and trains on COLMAP's
-poses. If COLMAP cannot (not installed, or the capture has no parallax), or
-`SPLAT_TRAIN_AUTO_POSES=0`, it trains on LingBot's share as before, and the
-manifest's `poseCoverage` (`needed`, `posed`, `source`, `partial`) says so
-(`tests/unit/server/splat_pose_coverage.test.ts`). A LingBot run that judged its
-own reconstruction degenerate is not a pose source at all.
+poses. If COLMAP cannot (not installed, no parallax in the capture, or a solve it
+judged unusable itself), or `SPLAT_TRAIN_AUTO_POSES=0`, it trains on LingBot's
+share as before, and the manifest's `poseCoverage` (`needed`, `posed`, `source`,
+`partial`) says so (`tests/unit/server/splat_pose_coverage.test.ts`). A LingBot
+run that judged its own reconstruction degenerate is not a pose source at all. A
+COLMAP solve that did is used only when LingBot left no poses, and then `partial`
+says that too. The lens and the seed cloud come from the solver the poses came
+from.
 
-A session that has capture poses trains on them. To train on poses a `pose-refine`
+A session that has capture poses trains on them. It has no seed cloud, because a
+solver's cloud is in the solver's own frame and scale, and its splat does not
+inherit COLMAP's verdict. It does use the lens of a COLMAP solve, unless that
+solve judged itself unusable. To train on poses a `pose-refine`
 job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
 It is off by default. See [`pose-refine.md`](pose-refine.md).
 
@@ -192,7 +201,7 @@ session:
 scans/sessions/<id>/brush-dataset/
 ├── transforms.json     fl_x/fl_y/cx/cy/w/h + frames[] (file_path + 4×4 c2w)
 ├── images/kf-*.jpg     symlinked (fallback: copied) from the session
-└── sparse_pc.ply       (optional) copy of lingbot-map.point-cloud.ply for init
+└── sparse_pc.ply       (optional) the cloud of the solver that posed the frames, for init
 ```
 
 Convention notes baked in from the spike:
@@ -200,15 +209,27 @@ Convention notes baked in from the spike:
 - **No axis flip.** Companion-Scan / WebXR / three.js poses are already in the
   OpenGL/Blender camera-to-world convention Nerfstudio expects. The pose
   position + quaternion drop straight into the 4×4 `transform_matrix`.
+- **One stretch of tracking.** Frames taken before and after the AR runtime lost
+  its place, or moved its origin, carry positions that do not line up. Each frame
+  says which stretch it is from (`epoch`), and the set takes the stretch with the
+  most posed frames, as `pose-refine` and the Mac solver do. The manifest's
+  `otherEpochFrames` and the job's result say how many were left out
+  (`tests/unit/server/splat_train_epochs.test.ts`). To use the whole walk, capture
+  it again without a break in tracking.
 - **Real image dims.** Frame width/height are read from the actual JPEG's
   Start-Of-Frame marker, never trusted from `keyframes.jsonl` (the phone
   downscales frames, so the recorded dims can drift). `fl_x`/`fl_y` are derived
   from the recorded vertical FOV (or client `fx`/`fy`) scaled to real pixels.
-- **Seeded init.** When a prior `lingbot-map-reconstruct` job left a
-  `lingbot-map.point-cloud.ply`, it is copied in as `sparse_pc.ply` and
-  referenced from `transforms.json` (`ply_file_path`). Brush's PLY importer
-  accepts a plain xyz(+rgb) cloud as SfM init; otherwise Brush random-inits
-  inside the camera frustums.
+- **One lens per picture shape.** COLMAP solves a lens for each picture size. A
+  picture takes the one solved on its own size, else the one solved on its shape,
+  scaled, else the lens recorded with it. LingBot-Map's lens is an estimate, so it
+  is used only for a picture with no lens on record; a photo or video upload has none.
+- **Seeded init.** When COLMAP or LingBot-Map posed the frames and left a point
+  cloud, that solver's cloud is copied in as `sparse_pc.ply` and referenced from
+  `transforms.json` (`ply_file_path`). Brush's PLY importer accepts a plain
+  xyz(+rgb) cloud as SfM init; otherwise Brush random-inits inside the camera
+  frustums. Brush also starts from a lone `.ply` it finds anywhere in the dataset,
+  named there or not, so the last run's seed and `exports/` are removed first.
 
 ## Blurred keyframes (opt-in)
 
@@ -645,7 +666,7 @@ right one for a room scan.
 | `error`: `brush exited 0 but produced no .ply in …` | Export landed outside the export dir | `find <session> -name 'splat_*.ply'` — a relative `--export-path` got through. |
 | `error`: `spirula exited 0 but its run record says the run did not complete: …` | Spirula 2026.11.27 or later stopped or failed, and said so in `run.json` | Read the reason after the colon, and the log `run.json` names, then re-run. |
 | `error`: `no camera poses: …` with `SPLAT_TRAIN_AUTO_POSES=0` | Auto-chaining disabled | Queue `colmap-poses` on the session by hand, then re-queue `splat-train`. |
-| `ok`, with `poseCoverage.partial` set | LingBot-Map posed only some of the frames and COLMAP could not pose the rest | The splat covers only the frames in `poseCoverage.posed`. Install COLMAP (or fix what `partial` names), then re-queue `splat-train`. |
+| `ok`, with `poseCoverage.partial` set | LingBot-Map posed only some of the frames and COLMAP could not pose the rest, or COLMAP's own unusable solve was all there was | The splat covers only the frames in `poseCoverage.posed`. Fix what `partial` names (install COLMAP, or capture again with more movement between photos), then re-queue `splat-train`. |
 | `skipped`: `… does not take options the stage passes: …` | The installed COLMAP lacks an option name the stage passes (3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` ones) | Install COLMAP 3.13 or 4.x, or set `COLMAP_BIN` to one ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md#option-names-313-and-4x)). The names are read from the binary's own `-h` before any step runs (`tests/unit/server/splat_train_colmap_args.test.ts`). |
 | `error`: `feature_extractor failed (exit 1): … Failed to parse options …` | An enum value the installed build rejects | COLMAP validates option names *and* enum members strictly and aborts the step. The names, and the SIFT matcher's type (`SIFT` on 3.13, `SIFT_BRUTEFORCE` on 4.x), follow the binary's own `-h`; another value set in `COLMAP_FEATURE_TYPE` or `COLMAP_MATCHER_TYPE` is passed as written, so check it against `colmap feature_extractor -h` or `colmap exhaustive_matcher -h`. |
 | `ok` from `colmap-poses`, but a bad splat | Sparse registration | `ok` only means COLMAP registered *at least one* image. Compare `registeredImages` against `frameCount` in `colmap-poses.manifest.json` — a 17-frame sweep of ours solved only **3 images / 5 points**, which is a capture problem (wide baselines, heavy JPEG compression), not a tooling one. |

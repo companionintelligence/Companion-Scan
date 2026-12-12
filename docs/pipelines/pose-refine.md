@@ -105,7 +105,8 @@ the only check on it.
 ## Frames that keep their recorded pose
 
 Frames of another tracking epoch or image size, frames without a full pose, and frames that are not inliers. A
-training on refined poses mixes them with the refined ones, which share the capture frame.
+training on refined poses leaves out the other epochs' frames, as any training does, and mixes the rest with the refined
+ones, which share the capture frame.
 
 A session is **skipped** when its unit is not a metre (`scaleMode` is 8th Wall responsive scale, or absolute scale
 not ready), when it has fewer than 8 posed frames, when a calibrated session's reported lenses disagree, or when

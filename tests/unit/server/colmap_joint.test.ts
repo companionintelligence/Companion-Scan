@@ -24,6 +24,7 @@ import {
   cameraParamsArg,
   countSessionModels,
   deriveSessionCameraPrior,
+  groupFramesBySize,
   jointReaderArgs,
   PLACEHOLDER_FOV_Y_DEG,
   PLAUSIBLE_FOV_Y_DEG,
@@ -33,7 +34,7 @@ import { exhaustivePairCount, type MatchingPlan } from '../../../server/register
 import { frameKey, sessionCentres } from '../../../server/register/session_priors.ts'
 import { sim3ToRowMajor } from '../../../server/register/sim3_chain.ts'
 import { pairByFilename, sfmCentresFromPoses } from '../../../server/splat/splat_align.ts'
-import { readKeyframes, readSolvedCamera, readSolvedPoses } from '../../../server/splat/splat_train_dataset.ts'
+import { readKeyframes, readSolvedCameras, readSolvedPoses } from '../../../server/splat/splat_train_dataset.ts'
 import {
   encodeCamerasBin,
   encodeImagesBin,
@@ -718,7 +719,7 @@ test('the poses are keyed by the whole path, so two sessions\' first frames are 
     const solved = await readSolvedPoses(outDir)
     assert(solved)
     assertEquals([...solved.keys()].sort()[0], 'sess-aaaa/kf-00000.jpg')
-    assertEquals(await readSolvedCamera(outDir), null)
+    assertEquals(await readSolvedCameras(outDir), [])
 
     // The solved centres and each session's recorded centres share their keys, so pairByFilename pairs frame for frame.
     const solverCentres = sfmCentresFromPoses(solved)
@@ -1482,6 +1483,11 @@ test('the size of a session\'s camera is the size most of its frames have, the s
   assertEquals(plan.skipped.map((s) => s.file).sort(), ['a', 'c', 'e'])
   assertEquals(plan.kept.map((f) => f.file), ['b', 'd'])
   assertEquals(planSessionFrames([]), null)
+
+  // A solve of the session alone keeps every size, the one of most frames first.
+  const groups = groupFramesBySize([...frames, { file: 'f', width: 720, height: 1280 }])
+  assertEquals(groups.map((g) => [g.width, g.height, g.kept.map((f) => f.file).join('')]), [[720, 1280, 'acf'], [1280, 720, 'bd'], [640, 480, 'e']])
+  assertEquals(groupFramesBySize([]), [])
 })
 
 test('countSessionModels separates joined, another model and nowhere', () => {

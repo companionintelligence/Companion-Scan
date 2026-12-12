@@ -412,6 +412,31 @@ test('an unknown vertical is recorded as unknown, not assumed upright', async ()
   }
 })
 
+test('COLMAP\'s word on which way is up is not given to LingBot\'s poses', async () => {
+  const root = await makeTempDir()
+  const sessionDir = `${root}/sess-known-distance-lingbot`
+  const frames = [
+    { file: 'kf-00000.jpg', station: 0, solved: [0, 0, 0] as Vec3Tuple },
+    { file: 'kf-00001.jpg', station: 0, solved: [0, 0, 0] as Vec3Tuple },
+    { file: 'kf-00002.jpg', station: 1, solved: [4, 0, 0] as Vec3Tuple },
+    { file: 'kf-00003.jpg', station: 1, solved: [4, 0, 0] as Vec3Tuple },
+  ]
+  // COLMAP turned its own poses upright and judged them unusable, so LingBot's are the ones measured.
+  await writeStationSession(sessionDir, frames, { gravityAligned: true })
+  await fs.writeFile(`${sessionDir}/colmap-poses.manifest.json`, JSON.stringify({ status: 'ok', gravityAligned: true, quality: { degenerate: true } }))
+  await fs.writeFile(`${sessionDir}/lingbot-map.poses.json`, JSON.stringify({
+    frames: frames.map((f) => ({ file: f.file, cameraToWorld: [[1, 0, 0, 2 * f.solved[0]], [0, 1, 0, 0], [0, 0, 1, 0]] })),
+  }))
+  try {
+    const r = await runSplatAlign({ sessionDir, knownDistances: [{ from: 'station-0', to: 'station-1', metres: 2 }] })
+    assertEquals(r.status, 'ok', r.manifest.skippedReason ?? '')
+    assertEquals(r.manifest.knownDistance?.solvedSeparation, 8)
+    assertEquals(r.manifest.determined, { scale: true, up: false, heading: false, origin: false })
+  } finally {
+    await fs.rm(root, { recursive: true })
+  }
+})
+
 test('a walkthrough capture is told what is unsupported, not half-sized', async () => {
   const root = await makeTempDir()
   const sessionDir = `${root}/sess-known-distance-walk`

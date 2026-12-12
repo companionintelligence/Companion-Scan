@@ -11,11 +11,11 @@
  * which means a scan can reconstruct end-to-end on a laptop.
  *
  * Per ADR 0001 this deliberately does **not** invent a new pose format: it
- * writes `colmap.poses.json` in the exact shape `lingbot-map.poses.json`
- * already uses (OpenCV world-to-camera 3×4 under the key `cameraToWorld`),
- * and a `colmap.point-cloud.ply` seed cloud mirroring
- * `lingbot-map.point-cloud.ply`. One reader and one conversion in
- * splat_train_dataset.ts serve both producers.
+ * writes `colmap.poses.json` in the shape `lingbot-map.poses.json` already
+ * uses (a 3×4 per frame under the key `cameraToWorld`, though COLMAP's is an
+ * OpenCV world-to-camera), and a `colmap.point-cloud.ply` seed cloud mirroring
+ * `lingbot-map.point-cloud.ply`. One reader in splat_train_dataset.ts serves
+ * both producers.
  *
  * The two-pass mapper is not incidental. A single `colmap mapper` run over a
  * handheld indoor capture routinely registers a fraction of the frames and
@@ -78,9 +78,9 @@ import type { ScanReviewStatus } from '../../src/world/types.ts'
 // translation column of `cameraToWorld` is NOT the camera centre, and reading
 // it directly gives a plausible, wrong answer.
 import { viewpointsFromKeyframes, type Viewpoint } from '../capture/known_distance.ts'
-import { openCvW2cToC2w, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
+import { type KeyframeRecord, openCvW2cToC2w, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
 // The camera prior a joint solve gives each session, from its keyframe records.
-import { cameraParamsArg, deriveSessionCameraPrior } from './colmap_sessions.ts'
+import { cameraParamsArg, deriveSessionCameraPrior, groupFramesBySize, type JointFrame } from './colmap_sessions.ts'
 import { sfmCentresFromPoses, type Vec3Tuple } from '../splat/splat_align.ts'
 // A solve over several sessions keys its frames by `<sessionId>/kf-NNNNN.jpg`; `cameraCentres` and
 // `measureSessionBaseline` take an option for that layout and nothing else here knows about it.
@@ -797,15 +797,26 @@ export async function defaultSpawn(
  * Runs one COLMAP step and says how it ended: null on success, otherwise a sentence for the manifest. Every step's
  * output is appended to `logs`. Shared by the single-session solve and the joint one, so both report a failure in
  * the same words.
+ *
+ * COLMAP matches SIFT features on a CPU through the faiss library, and some builds abort in it: Homebrew's COLMAP 4.2.1
+ * with faiss 1.16.1 does on the first pictures it matches (macOS, 2026-12-11). A matcher that faiss brought down is run
+ * again on COLMAP's own brute-force matcher, which compares every feature and needs no faiss.
  */
 export function createStepRunner(
   spawn: NonNullable<ColmapPosesRunOptions['_spawn']>,
   colmapBin: string,
   logs: string[],
 ): (label: string, args: string[]) => Promise<string | null> {
+  const run = async (label: string, args: string[]) => {
+    const ended = await spawn(colmapBin, args)
+    logs.push(`[${label}] exit=${ended.code}${ended.timeoutReason ? ` (${ended.timeoutReason})` : ''}\n${ended.stderr}`)
+    return ended
+  }
   return async (label, args) => {
-    const { code, stderr, timeoutReason } = await spawn(colmapBin, args)
-    logs.push(`[${label}] exit=${code}${timeoutReason ? ` (${timeoutReason})` : ''}\n${stderr}`)
+    let { code, stderr, timeoutReason } = await run(label, args)
+    if (code !== 0 && !timeoutReason && /^(exhaustive_matcher|matches_importer)$/.test(args[0] ?? '') && /\bfaiss\b/.test(stderr)) {
+      ;({ code, stderr, timeoutReason } = await run(label, [...args, '--SiftMatching.cpu_brute_force_matcher', '1']))
+    }
     if (code === 0) return null
     if (timeoutReason) return `${label} ${timeoutReason} and was stopped`
     // Carry COLMAP's own last words into the message that reaches the manifest.
@@ -950,23 +961,24 @@ export function growMapperArgs(database: string, imagePath: string, inputPath: s
  * in pixels, and 10 runs of 10 came out right: the focal length 0.1% off and the centres 1.85 cm from the recorded ones,
  * which carry 1 cm of noise on each axis.
  */
-async function reportedLensArgs(sessionDir: string, frameName: string): Promise<string[]> {
-  const all = await readKeyframes(sessionDir)
+function reportedLensArgs(all: readonly KeyframeRecord[], size: { width: number; height: number }): string[] {
   const measured = all.filter((record) => {
     const { fx, fy } = record.intrinsics ?? {}
     return typeof fx === 'number' && fx > 0 && typeof fy === 'number' && fy > 0
   })
   const records = measured.length > 0 ? measured : all
-  if (records.length === 0) return []
-  let size: ReturnType<typeof readJpegDimensions> = null
-  try {
-    size = readJpegDimensions(await readBytes(`${sessionDir}/${frameName}`))
-  } catch {
-    // Unreadable here, unreadable to COLMAP too: it says why.
-  }
-  if (!size) return []
-  const params = cameraParamsArg(deriveSessionCameraPrior('', records, { width: size.w, height: size.h }))
+  const params = cameraParamsArg(deriveSessionCameraPrior('', records, size))
   return params ? ['--ImageReader.camera_params', params] : []
+}
+
+/** The size of each frame, without those whose JPEG header cannot be read: the dataset builder reads the same header and drops them. */
+async function frameSizes(sessionDir: string, names: readonly string[]): Promise<JointFrame[]> {
+  const frames: JointFrame[] = []
+  for (const file of names) {
+    const size = readJpegDimensions(await readBytes(`${sessionDir}/${file}`))
+    if (size) frames.push({ file, width: size.w, height: size.h })
+  }
+  return frames
 }
 
 export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<ColmapPosesResult> {
@@ -1103,11 +1115,31 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
 
   const step = createStepRunner(spawn, params.colmapBin, logs)
 
-  // One camera for every image: one session is one phone. A solve over several sessions gives each folder its own
+  // One camera for the pictures of one size: one session is one phone, and turning it changes the size. COLMAP leaves out
+  // a picture whose size is not its camera's and exits 0 all the same, so a session held both ways is extracted once for
+  // each size, into the one database. A solve over several sessions gives each folder its own camera
   // (`runColmapJointPoses`), which is why the reader options are the part the caller chooses.
-  const reader = ['--ImageReader.single_camera', '1', ...await reportedLensArgs(sessionDir, frameNames[0]!)]
-  let err = await step('feature_extractor', featureExtractorArgs(spelled, db, imagesDir, reader))
-  if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
+  const records = await readKeyframes(sessionDir)
+  const sizes = groupFramesBySize(await frameSizes(sessionDir, frameNames))
+  const oneCamera = ['--ImageReader.single_camera', '1']
+  const extractions: Array<{ label: string; reader: string[] }> = []
+  if (sizes.length <= 1) {
+    extractions.push({ label: 'feature_extractor', reader: [...oneCamera, ...(sizes[0] ? reportedLensArgs(records, sizes[0]) : [])] })
+  } else {
+    for (const size of sizes) {
+      const files = size.kept.map((frame) => frame.file)
+      const label = `${size.width}x${size.height}`
+      const listPath = `${work}/images-${label}.txt`
+      await fs.writeFile(listPath, files.join('\n') + '\n')
+      const own = records.filter((record) => record.file !== undefined && files.includes(record.file))
+      extractions.push({ label: `feature_extractor(${label})`, reader: ['--image_list_path', listPath, ...oneCamera, ...reportedLensArgs(own, size)] })
+    }
+  }
+  let err: string | null = null
+  for (const { label, reader } of extractions) {
+    err = await step(label, featureExtractorArgs(spelled, db, imagesDir, reader))
+    if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
+  }
 
   // Matching. Up to MAX_EXHAUSTIVE_IMAGES frames, every pair. A longer session is frame-ordered (its keyframes are in
   // capture order), so each frame is matched with the next SEQUENCE_WINDOW of them: about ten pairs a frame, not n(n-1)/2
@@ -1194,15 +1226,15 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   //
   // Absent or unparseable cameras.bin is not fatal: omitting the block puts
   // consumers back on the old fallback rather than failing a good reconstruction.
-  let camera: ColmapCamera | undefined
+  let cameras: ColmapCamera[] = []
   try {
-    camera = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`))[0]
+    cameras = parseCamerasBin(await readBytes(`${modelDir}/cameras.bin`))
   } catch {
-    camera = undefined
+    // No lens is recorded.
   }
 
   const posesPath = `${sessionDir}/colmap.poses.json`
-  await fs.writeFile(posesPath, JSON.stringify(buildPosesJson(images, 'colmap', camera), null, 2))
+  await fs.writeFile(posesPath, JSON.stringify(buildPosesJson(images, 'colmap', cameras), null, 2))
 
   let pointCloudPath: string | undefined
   let pointCount = 0

@@ -500,7 +500,8 @@ was right.
 ## Slice 2 prerequisites seen in the code
 
 - `runColmapPoses` passes `--ImageReader.single_camera 1` to `feature_extractor`
-  and matches exhaustively. That is right for the one session it solves, and it
+  (once for each picture size, where a session has several) and matches
+  exhaustively. That is right for the one session it solves, and it
   is unchanged (a golden test pins its command lines and its files). Across
   sessions it was wrong, and exhaustive matching does not scale to a Place's
   worth of keyframes: `runColmapJointPoses` is the answer, see below.

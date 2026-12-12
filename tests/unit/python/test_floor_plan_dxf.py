@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the DXF writer in scripts/floor_plan_worker.py.
+"""Unit tests for scripts/floor_plan_worker.py: its DXF writer, and which walls it finds in a walked room.
 
     python3 -I -B -m unittest discover -s tests/unit/python -p test_floor_plan_dxf.py
 
@@ -7,7 +7,7 @@ Each drawing is parsed back from its text: the sections and the layer table, the
 their coordinates against the plan's own, what the text says about units, and that the DXF and the SVG of one plan are
 the same way up. The writer uses the standard library only, so those tests run without numpy (an empty module stands
 in for the import at the top of the worker). The runs of the whole worker, from a point cloud to its files, including
-a DXF that cannot be written, need numpy and are skipped without it.
+a DXF that cannot be written, need numpy and are skipped without it, and so are the rooms of WallsOfAWalkedRoom.
 """
 import contextlib
 import importlib.util
@@ -435,6 +435,68 @@ class WorkerRun(unittest.TestCase):
                 worker.main()
             self.assertIn("floor-plan: DXF not written:", said.getvalue())
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["cloud.ply", "plan.json", "plan.svg"])
+
+
+def walked_cloud(room, cameras, furniture=(), noise=0.0, rays=40000):
+    """The points a walk gives: each camera puts as many on what it sees near as on what it sees far.
+
+    Boxes are (x0, y0, z0, x1, y1, z1) in metres, Y up. The room is seen from inside. `noise` is a share of the distance.
+    """
+    np = worker.np
+    rng = np.random.default_rng(3)
+    points = []
+    for camera in np.asarray(cameras, dtype=float):
+        way = rng.normal(size=(rays, 3))
+        way /= np.linalg.norm(way, axis=1, keepdims=True)
+        reach = None
+        for box in (room, *furniture):
+            faces = (np.reshape(box, (2, 3)) - camera)[:, None] / way
+            enters, leaves = faces.min(axis=0).max(axis=1), faces.max(axis=0).min(axis=1)
+            if reach is None:
+                reach = leaves
+            else:
+                hit = (enters < leaves) & (enters > 0)
+                reach = np.where(hit, np.minimum(reach, enters), reach)
+        points.append(camera + way * (reach * (1 + noise * rng.normal(size=rays)))[:, None])
+    return np.concatenate(points)
+
+
+@unittest.skipUnless(HAS_NUMPY, "numpy is not installed for this interpreter")
+class WallsOfAWalkedRoom(unittest.TestCase):
+    ROUND = [(2 + 1.1 * math.cos(a), 1.45, 1.5 + 0.8 * math.sin(a)) for a in (2 * math.pi * k / 16 for k in range(16))]
+
+    def plan(self, cloud):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            header = (
+                "ply\nformat binary_little_endian 1.0\n"
+                f"element vertex {len(cloud)}\nproperty float x\nproperty float y\nproperty float z\nend_header\n"
+            )
+            (out / "cloud.ply").write_bytes(header.encode("ascii") + cloud.astype("<f4").tobytes())
+            subprocess.run([sys.executable, str(WORKER), "--ply", str(out / "cloud.ply"), "--out-json", str(out / "plan.json"),
+                            "--out-svg", str(out / "plan.svg"), "--up-axis", "y", "--units", "m"], check=True, capture_output=True)
+            return json.loads((out / "plan.json").read_text())
+
+    def test_a_room_walked_at_one_end_has_its_far_wall(self):
+        cameras = [(0.8 + 3.7 * k / 15, 1.45, 1.5 + 0.4 * math.sin(k)) for k in range(16)]
+        plan = self.plan(walked_cloud((0, 0, 0, 9, 2.6, 3), cameras, noise=0.005))
+        self.assertAlmostEqual(plan["areaM2"], 27, delta=0.5)
+        self.assertEqual(plan["wallCount"], 4)
+        for wall, length in zip(plan["walls"], (9, 9, 3, 3)):
+            self.assertAlmostEqual(wall["lengthM"], length, delta=0.2)
+
+    def test_the_blur_of_a_noisy_cloud_is_not_a_second_wall(self):
+        plan = self.plan(walked_cloud((0, 0, 0, 4, 2.5, 3), self.ROUND, noise=0.03))
+        self.assertEqual(plan["wallCount"], 4)
+        self.assertAlmostEqual(plan["areaM2"], 12, delta=0.3)
+
+    def test_a_table_top_is_not_a_wall(self):
+        table = (1.3, 0.72, 1.0, 2.7, 0.76, 2.0)
+        plan = self.plan(walked_cloud((0, 0, 0, 4, 2.5, 3), self.ROUND, [table]))
+        for wall in plan["walls"]:
+            middle = (wall["x1"] + wall["x2"]) / 2, (wall["y1"] + wall["y2"]) / 2
+            self.assertTrue(min(abs(middle[0]), abs(middle[0] - 4), abs(middle[1]), abs(middle[1] + 3)) < 0.1, wall)
+        self.assertEqual(plan["wallCount"], 4)
 
 
 if __name__ == "__main__":
