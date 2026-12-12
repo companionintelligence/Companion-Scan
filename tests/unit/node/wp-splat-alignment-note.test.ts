@@ -104,6 +104,13 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     macSplatPanel: null,
     setSplatDownloadLink: () => {},
     refreshSplatDetectPanel: () => {},
+    // What leaving a Place also touches.
+    scanPanelIdleText: [],
+    setText: (id: string, text: string) => { element(id).textContent = text },
+    floorPlanPanelScanId: null,
+    floorPlanFiles: new Map(),
+    showFloorPlanFiles: () => {},
+    showLasDownloads: () => {},
   }
   const code = stripTypeScriptTypes([
     topLevelLine('let scanSplatVisible'),
@@ -114,10 +121,12 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     topLevelFunction('showSplatToggleFor'),
     topLevelFunction('setScanSplatVisible'),
     topLevelFunction('refreshSplatLayerPanel'),
-  ].join('\n')) + '\nreturn { choose: refreshSplatLayerPanel, showSplat: setScanSplatVisible }'
+    topLevelFunction('resetScanOverlayPanels'),
+  ].join('\n')) + '\nreturn { choose: refreshSplatLayerPanel, showSplat: setScanSplatVisible, leavePlace: resetScanOverlayPanels }'
   const run = new Function(...Object.keys(scope), code)(...Object.values(scope)) as {
     choose: (scanId: string) => Promise<void>
     showSplat: (visible: boolean) => void
+    leavePlace: () => void
   }
   return {
     ...run,
@@ -161,6 +170,18 @@ test('the warning leaves as soon as another scan is chosen, and the switch does 
   ui.showSplat(false)
   ui.showSplat(true)
   assert.equal(ui.warning(), null, 'b has no splat')
+})
+
+test('leaving the Place takes the warning with it', async () => {
+  // A Place with no scans chooses nothing, so only leaving the old one can take its warning down.
+  const ui = editor({ a: trainedSplat(UNMEASURED) })
+  await ui.choose('a')
+  assert.equal(ui.warning(), WARNING)
+  ui.leavePlace()
+  assert.equal(ui.warning(), null)
+  ui.showSplat(false)
+  ui.showSplat(true)
+  assert.equal(ui.warning(), null, 'nothing is chosen in the new Place')
 })
 
 test('no panel that can be closed holds the warning', () => {
