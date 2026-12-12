@@ -78,7 +78,7 @@ func fail(_ code: String, _ message: String, exitCode: Int32) -> Never {
 
 /// MLX ends an error's text with the source file that raised it, a path on the machine that built the solver.
 func readable(_ error: Any) -> String {
-    "\(error)".replacingOccurrences(of: " at /.*:[0-9]+$", with: "", options: .regularExpression)
+    SplatSolver.readableMessage(error)
 }
 
 // MARK: - Arguments

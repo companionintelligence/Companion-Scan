@@ -90,6 +90,9 @@ splat. What it keeps on the phone:
   person stops and discards it. It stays when training fails or the app is ended mid-training, and the splat screen then
   offers to train it again or discard it. A phone without room for it trains without one (`SplatSolver.swift`,
   `PendingCapture.swift`);
+- beside it, a short note of why the last solve stopped: the text of the error (a GPU error, too little storage, a capture it
+  could not use) and the time, in `last-solve-failed.json`. The splat screen shows it. It goes with the capture, or when the
+  person dismisses it (`PendingCapture.swift`, `SolveGuardTests.swift`);
 - during training, temporary files (depth maps with small colour pictures) in the app's temporary folder. A run iOS ends can
   leave them there until the splat screen is next opened;
 - each finished splat in `Documents/splats/<id>/`, left out of backups too: the PLY and SPZ, a picture of the model and its
@@ -428,11 +431,13 @@ tracking: there is no code that does either.
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
   it has not been seen on a device with this build (see below).
 - The iOS splat capture shows the live camera full screen while it captures, with the number of frames it has.
-- The iOS camera prompt (`NSCameraUsageDescription`) reads "Scan uses the camera to record the walkthrough of a room." It does not
-  say that photos can be sent to a Scan server. **Decision:** change it before submission to something like "Scan uses the
-  camera to record the walkthrough of a room. If you allow it, photos from the camera are also sent to your Scan server to build
-  3D models." It is not edited here because it changes the shipped iOS app. The splat capture asks with the same words, which
-  speak only of a room, so the new words should cover it too.
+- The iOS camera prompt (`NSCameraUsageDescription`, `mobile/ios/App/App/Info.plist`) reads "Scan uses the camera to follow the
+  phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The optional Room scan
+  also uses LiDAR. If you add your own Scan server, Scan can send photos and walkthrough videos there to build 3D models and
+  name objects." The same words show when the on-device splat capture and the file picker's Take Photo or Video ask for the
+  camera, so they cover all three, and they make the upload depend on a server the person adds. They claim no LiDAR depth:
+  keyframe depth is off unless a build sets `VITE_ENABLE_KEYFRAME_DEPTH=true` (`src/capture/keyframe-depth-feature.ts`), and the
+  splat capture turns it off. A build that turns it on must change these words and `KEYFRAME_CONSENT_COPY_VERSION` with it.
 
 ## 9. Store answers (DRAFT, after section 1)
 
@@ -493,7 +498,6 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 | The App Privacy and Data safety answers for a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`), and a check of the Companion Account rows section 9 drafts as collected (email address, name, user ID) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
 | What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking, Google Fonts and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
 | The retention period (section 4), default today: keep | Owner | Decision |
-| `NSCameraUsageDescription` text (section 8) | Owner | Decision, then an edit in `mobile/ios` |
 | A scan-delete control in the editor, and whether Things and their observations stay after their scan is deleted (section 5) | Owner | Decision |
 | One keyframe session per scan, so that a walk's frames are one thing to delete (audit W4-4, section 5) | Engineering | Before default-on ships widely |
 | Counsel's read of the engine licence and of section 7 (D16) | Counsel | Gates every listing |

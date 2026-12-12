@@ -6,6 +6,8 @@
  *   - `/scans/<base>.panoptic-lift.manifest.json` and `/scans/<base>.panoptic.detections.json`
  *     (src/viewer/panoptic-layer.ts) through the scan artifact allowlist, which deletion also takes.
  *   - A served JSON file has the server paths its runner wrote cut to file names.
+ *   - `/scans/<base>.splat-train.log`, the SplatKit solver's log of its run, is served as text with the same cut, and goes
+ *     with the scan.
  */
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import { removeScanFiles } from '../../../server/scan_deletion.ts'
@@ -47,7 +49,7 @@ test('scan deletion takes panoptic-lift\'s two files whatever suffixes it is giv
   }
 })
 
-test('the COLMAP manifest and poses, and the panoptic-lift sidecars, are served; the sidecars go with the scan', async (t) => {
+test('the COLMAP manifest and poses, the panoptic-lift sidecars and the SplatKit log are served; the sidecars go with the scan', async (t) => {
   let root = ''
   const server = await startServer({}, async ({ root: r, scansDir, sessionsDir }) => {
     root = r
@@ -64,6 +66,12 @@ test('the COLMAP manifest and poses, and the panoptic-lift sidecars, are served;
     await fs.writeFile(`${sessionsDir}/${SESSION}/colmap.point-cloud.ply`, 'ply')
     await fs.writeFile(`${scansDir}/${BASE}.glb`, glb())
     await fs.writeFile(`${scansDir}/${BASE}.panoptic.detections.json`, '[{"label":"chair"}]')
+    // What scan-splat-solve's solve.log holds: its stages, and the folder it wrote the splat into.
+    await fs.writeFile(`${scansDir}/${BASE}.splat-train.log`, [
+      'CapturedScene: 60 frames @ 480x360, 0 sparse points',
+      `wrote 195849 gaussians to ${sessionsDir}/${SESSION}/splatkit-out-1/.work/splats/splat-1/splat-1.ply`,
+      '=== done in 196 s: 195849 gaussians ===',
+    ].join('\n'))
     await fs.writeFile(`${scansDir}/${BASE}.panoptic-lift.manifest.json`, JSON.stringify({
       status: 'ok',
       confidentCount: 1,
@@ -100,12 +108,23 @@ test('the COLMAP manifest and poses, and the panoptic-lift sidecars, are served;
       assertFalse(manifest.text.includes(root))
     })
 
-    await t.test('deleting the scan takes both sidecars', async () => {
+    await t.test('the SplatKit log is served as text, with no server path in it', async () => {
+      const reply = await server.get(`/scans/${BASE}.splat-train.log`)
+      assertEquals(reply.status, 200, why('splat-train.log'))
+      assertEquals(reply.headers.get('content-type'), 'text/plain; charset=utf-8')
+      assert(reply.text.includes('wrote 195849 gaussians to splat-1.ply'), 'the folder is cut to the file name')
+      assertFalse(reply.text.includes(root), 'no server path')
+      assert(reply.text.includes('CapturedScene: 60 frames @ 480x360'), 'the rest is as it was written')
+    })
+
+    await t.test('deleting the scan takes its sidecars, the SplatKit log with them', async () => {
       const deleted = await server.request('DELETE', `/scans/${BASE}.glb`)
       assertEquals(deleted.status, 200, why('DELETE /scans'))
       const left = await filesUnder(server.scansDir)
       assertFalse(left.some((name) => name.startsWith(`${BASE}.panoptic`)), `left: ${left}`)
+      assertFalse(left.some((name) => name.startsWith(`${BASE}.splat-train`)), `left: ${left}`)
       assertEquals((await server.get(`/scans/${BASE}.panoptic-lift.manifest.json`)).status, 404)
+      assertEquals((await server.get(`/scans/${BASE}.splat-train.log`)).status, 404)
     })
   } finally {
     await server.stop()

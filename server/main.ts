@@ -262,6 +262,7 @@ import { runSplatAlign } from './splat/splat_align.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
+import { holdoutNote } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
 import { runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
@@ -1462,6 +1463,7 @@ app.get('/jobs/:id', async (c) => {
 //                                       meta.json + WebP textures — splat-finish)
 //   <base>.compressed.ply               SuperSplat compressed PLY (splat-finish)
 //   <base>.splat-train.manifest.json    train run index (status/gaussianCount/params)
+//   <base>.splat-train.log              the SplatKit solver's log of that run, kept beside its manifest (splatkit_train.ts)
 //   <base>.splat-finish.manifest.json   finish run index (status/sizes/timing)
 //   <base>.interactions.json            splat-analyzer 3D object boxes + interactions
 //   <base>.splat-detect.manifest.json   detect run index (status/objectCount/prompt)
@@ -1480,6 +1482,8 @@ app.get('/jobs/:id', async (c) => {
 // plainer `.interactions.json`/`.floor-plan.json` suffixes so the more specific one wins.
 const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
   { suffix: '.splat-train.manifest.json', mime: 'application/json' },
+  // Text, served with the server paths in it cut to file names, as a manifest's are (the log names the folder it solved in).
+  { suffix: '.splat-train.log', mime: 'text/plain; charset=utf-8' },
   { suffix: '.splat-detect.manifest.json', mime: 'application/json' },
   { suffix: '.splat-finish.manifest.json', mime: 'application/json' },
   { suffix: '.splat-align.manifest.json', mime: 'application/json' },
@@ -1514,7 +1518,7 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
   const filename = c.req.param('filename')
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)
@@ -1523,7 +1527,7 @@ app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.m
   if (!entry) return c.json({ error: 'Invalid splat artifact path' }, 400)
   try {
     const data = await readBytes(`${SCANS_DIR}/${filename}`)
-    return new Response(entry.mime === 'application/json' ? servedJsonArtifact(data) : data, {
+    return new Response(servedArtifactBody(entry.mime, data), {
       headers: {
         'Content-Type': entry.mime,
         ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
@@ -1921,6 +1925,13 @@ function servedJsonArtifact(data: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuff
   }
   const cut = jsonWithoutServerPaths(parsed)
   return cut.changed ? JSON.stringify(cut.value, null, 2) : data
+}
+
+/** A scan sidecar's body as it is served: a JSON file with its server paths cut, a text file likewise, anything else as it is. */
+function servedArtifactBody(mime: string, data: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> | string {
+  if (mime === 'application/json') return servedJsonArtifact(data)
+  if (mime.startsWith('text/plain')) return withoutServerPaths(new TextDecoder().decode(data))
+  return data
 }
 
 // GET /sessions/:id/clip/:file — the durable person clip.
@@ -6118,6 +6129,9 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       sessionDir: sessionPath,
       // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
       useRefinedPoses: payload?.['useRefinedPoses'] === true,
+      // Opt-in, from the request: hold every 8th frame out and score the splat on them. Only SplatKit does so far
+      // (docs/pipelines/splat-train.md — Held-out scores); the other two ignore it.
+      evalHoldout: payload?.['evalHoldout'] === true,
       outputPlyPath,
       outputCompressedPlyPath,
       manifestPath,
@@ -6140,7 +6154,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
-          : ` Refined poses were asked for and not used: ${refined.reason}.`)
+          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(trainOpts.evalHoldout, result.manifest)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []

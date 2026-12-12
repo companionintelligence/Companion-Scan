@@ -15,7 +15,7 @@
  * right, not that a real room will register.
  *
  *   COLMAP_E2E=1 node --test \
- *     --filter COLMAP_E2E tests/unit/server/colmap_toy_sfm.test.ts
+ *     --test-name-pattern=COLMAP_E2E tests/unit/server/colmap_toy_sfm.test.ts
  *
  * What it checks, in the order a registration depends on it:
  *   1. every frame of every session registers in ONE model, each session on a camera of its own, and each fitted

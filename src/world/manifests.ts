@@ -575,6 +575,32 @@ export interface SplatBlurFilterRecord {
   skippedReason?: string
 }
 
+/**
+ * How well a splat draws the frames its trainer kept out of training: a `splat-train` run asked with
+ * `payload.evalHoldout` holds out every 8th frame (server/splat/splat_holdout.ts). Raw scores, not colour-corrected
+ * ones, so a trainer that reports the corrected kind does not compare. The spec is
+ * docs/factory/24-capture-and-solve-lessons/0002-splat-quality-scores.md.
+ */
+export interface SplatHoldoutScores {
+  /** One frame in `every` was kept out of training. */
+  every: number
+  heldOutFrames: number
+  trainingFrames: number
+  /** The keyframe files held out, when the trainer names them. */
+  heldOutFiles?: string[]
+  /** On the held-out frames. Null when the trainer gives none (then `missing` names it). */
+  psnr: number | null
+  ssim: number | null
+  lpips: number | null
+  /** On the training frames, when the trainer reports them (SplatKit does). A wide gap means overfitting. */
+  training?: { psnr: number | null; ssim: number | null }
+  missing?: Array<'psnr' | 'ssim' | 'lpips'>
+  computedBy: 'trainer' | 'server'
+  /** Raw scores. Scan3D reports colour-corrected ones, so the two do not compare. */
+  colourCorrected: false
+  trainerVersion: string | null
+}
+
 /** splat_train.ts's manifest — the Brush CLI driver. */
 export interface SplatTrainManifest extends PipelineManifestBase {
   tool: 'brush'
@@ -591,6 +617,10 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   blurFilter?: SplatBlurFilterRecord
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
+  /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */
+  holdout?: SplatHoldoutScores
+  /** Asked for and not measured: why, in one sentence. Present instead of `holdout`, never beside it. */
+  holdoutError?: string
   params: {
     brushBin: string
     device: string

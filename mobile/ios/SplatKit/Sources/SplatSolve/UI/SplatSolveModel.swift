@@ -39,6 +39,8 @@ final class SplatSolveModel: ObservableObject {
     @Published private(set) var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published private(set) var splats: [SplatRecord] = []
     @Published private(set) var pendingCapture: PendingCapture.Item?
+    /// Why the last solve ended without a splat, when it wrote that down (the GPU failed, or the solve threw).
+    @Published private(set) var lastFailure: PendingCapture.Failure?
     @Published private(set) var stopping = false
     /// A message on the start screen: the camera refused, a capture that stopped early or failed.
     @Published var notice: String?
@@ -81,6 +83,7 @@ final class SplatSolveModel: ObservableObject {
     func refresh() {
         splats = configuration.store.list()
         pendingCapture = configuration.pending.item()
+        lastFailure = configuration.pending.lastFailure()
     }
 
     // MARK: - Capture
@@ -249,6 +252,9 @@ final class SplatSolveModel: ObservableObject {
         let solver = SplatSolver(store: configuration.store, pending: configuration.pending, settings: settings)
         // The guided capture locks exposure and white balance a second after it starts.
         solver.exposureLocked = true
+        // A failed GPU command: write down why beside the recovery copy, then end the app, as MLX would on the next
+        // array it reads. The start screen shows the note on the next launch.
+        solver.onMLXError = SplatSolver.terminatingOnMLXError(pending: configuration.pending)
         self.solver = solver
         let events = SplatSolver.Events(
             progress: { [weak self] value in DispatchQueue.main.async { self?.progress = value } },
@@ -304,6 +310,12 @@ final class SplatSolveModel: ObservableObject {
     func discardPending() {
         configuration.pending.remove()
         if case .failed = screen { screen = .start }
+        refresh()
+    }
+
+    /// Forgets the note of why the last solve ended and keeps the capture.
+    func dismissLastFailure() {
+        configuration.pending.clearFailure()
         refresh()
     }
 

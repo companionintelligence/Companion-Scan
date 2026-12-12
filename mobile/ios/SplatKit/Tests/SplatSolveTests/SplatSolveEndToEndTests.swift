@@ -26,11 +26,11 @@ final class SplatSolveEndToEndTests: XCTestCase {
         if let scratch { try? FileManager.default.removeItem(at: scratch) }
     }
 
-    private func makeSolver(iterations: Int) -> SplatSolver {
+    private func makeSolver(iterations: Int, gaussianCap: Int = 20_000) -> SplatSolver {
         let solver = SplatSolver(
             store: SplatStore(root: scratch.appendingPathComponent("splats")),
             pending: PendingCapture(root: scratch.appendingPathComponent("pending")),
-            settings: SolveSettings(maxFrames: 100, targetMaxDim: SyntheticCapture.width, gaussianCap: 20_000))
+            settings: SolveSettings(maxFrames: 100, targetMaxDim: SyntheticCapture.width, gaussianCap: gaussianCap))
         solver.iterationsOverride = iterations
         return solver
     }
@@ -119,5 +119,27 @@ final class SplatSolveEndToEndTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(paused), 3)
         XCTAssertEqual(record.frameCount, scene.frames.count)
         XCTAssertNil(again.pending.item())
+    }
+
+    func testASplatWithNothingInItIsRefusedAndTheCaptureStaysForAnotherTry() throws {
+        let scene = SyntheticCapture.scene(frameCount: 24)
+        // Room for 300 Gaussians: the training runs, and its splat has fewer of its own than a splat needs.
+        let solver = makeSolver(iterations: 100, gaussianCap: 300)
+        let result = solve(solver, scene: scene)
+        XCTAssertThrowsError(try result.get()) { error in
+            guard case .emptySplat(let foreground, let minimum)? = error as? SplatSolver.Failure else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertLessThan(foreground, minimum)
+        }
+        XCTAssertTrue(solver.store.list().isEmpty)
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: solver.store.root.path)) ?? [], [],
+                       "the refused splat's files are gone")
+        let item = try XCTUnwrap(solver.pending.item(), "the frames stay, to try again")
+        XCTAssertEqual(item.frameCount, scene.frames.count)
+        XCTAssertTrue(try XCTUnwrap(solver.pending.lastFailure()).message.contains("came out empty"))
+        let log = try String(contentsOf: solver.pending.root.appendingPathComponent("solve.log"), encoding: .utf8)
+        XCTAssertTrue(log.contains("=== not finished:"), "the log says it did not finish")
+        XCTAssertFalse(log.contains("=== done"), "and does not say it did")
     }
 }
