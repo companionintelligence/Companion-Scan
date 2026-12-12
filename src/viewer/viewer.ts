@@ -1050,7 +1050,9 @@ async function loadWorldProject(): Promise<void> {
       const newest = scopedWorld.scans
         .filter(scan => loadedScans.get(scan.scanId)?.loaded)
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
-      if (newest) selectScan(newest.scanId, true, false)
+      // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
+      if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
+      else if (newest) selectScan(newest.scanId, true, false)
       else fitCamera(worldGroup)
     } else {
       const placeholder = document.getElementById('viewer-placeholder')!
@@ -3962,6 +3964,25 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
   // The map rings the same selection.
   mapPanel.refresh()
   macSplatPanel?.render()
+  renderJobTypeHint()
+}
+
+/**
+ * The scans have loaded and something was picked meanwhile. Each scan that loaded after the pick reset the editor's own
+ * record of it (editor.setScene), and a scan picked before its geometry arrived has not been shown yet.
+ */
+function keepSelection(newestScanId: string | undefined): void {
+  if (selectedTransformTarget) {
+    editor.selectObject(selectedTransformTarget)
+    return
+  }
+  if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) {
+    selectScan(selectedScanId, true, false)
+    return
+  }
+  // The picked scan has no geometry to frame. Frame the newest one without picking it.
+  const newest = newestScanId ? loadedScans.get(newestScanId) : undefined
+  if (newest) fitCamera(newest.root)
 }
 
 /**
@@ -5459,12 +5480,20 @@ async function queueSelectedJob(): Promise<void> {
   setTimeout(() => { void refreshJobs() }, 1000)
 }
 
-/** The line under the Advanced queue's job select: whether the job runs on the selected scan or the whole Place. */
+/**
+ * Which scan the job buttons act on: the line by each group of them, and the one under the Advanced queue's job select,
+ * which also says when a job runs for the whole Place.
+ */
 function renderJobTypeHint(): void {
+  const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
+  // Hidden while nothing is selected: the buttons then ask for a scan.
+  for (const target of document.querySelectorAll<HTMLElement>('.job-target')) {
+    target.textContent = scan ? `Runs on the selected scan, ${scan.name || scan.scanId}.` : ''
+    target.hidden = !scan
+  }
   const select = document.getElementById('job-type') as HTMLSelectElement | null
   const hint = document.getElementById('job-type-hint')
   if (!select || !hint) return
-  const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
   if (!jobRequiresScan(select.value)) {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
