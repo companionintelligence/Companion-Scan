@@ -65,7 +65,9 @@ import type {
 } from '../src/world/types.ts'
 import { renderFloorPlanSvg } from './floor_plan_svg.ts'
 import { readObjectBox, readQuat, readSidecarDetections, readVec3, type SidecarDetection } from './world/sidecar_detections.ts'
-import { asScaleMode, type ScaleKind, scaleKindOfMode } from '../src/world/scale-mode.ts'
+import { asScaleMode, type ScaleKind, scaleKindOfMode, scaleKindOfScan } from '../src/world/scale-mode.ts'
+
+export { scaleKindOfScan }
 import { displayPathOf, locateTool, runnerToolLookup, toolSkip } from './exec_probe.ts'
 import { ESTIMATES_NOTE, type PlanEstimates, planTextWithEstimates, readPlanEstimates } from './floor_plan_openings.ts'
 import { makeTempDir } from './fs_util.ts'
@@ -130,14 +132,6 @@ export const NO_AR_POSES_REMEDIATION =
 const REFIT_REMEDIATION =
   'Run lingbot-map-reconstruct on this scan again. If it repeats, the AR tracking or the reconstruction is off for ' +
   'this capture: re-scan the room.'
-
-/**
- * What one unit of a scan's AR session is worth, as its calibration recorded it: its `scaleKind`, else the kind of its
- * `scaleMode`. Both are stamped by a calibration (`stampScale`, src/ar/engine-config.ts), so a scan with none has neither.
- */
-export function scaleKindOfScan(scan: Pick<ScanManifest, 'scaleKind' | 'scaleMode'>): ScaleKind | undefined {
-  return scan.scaleKind ?? (scan.scaleMode !== undefined ? scaleKindOfMode(scan.scaleMode) : undefined)
-}
 
 /**
  * Whether a scan carries no calibration, from its sidecar (`<base>.json`): it names no tier in the flat summary

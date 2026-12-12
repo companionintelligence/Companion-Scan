@@ -5240,6 +5240,8 @@ async function _runSplatAlignJob(slug: string, jobId: string): Promise<void> {
         // The statement that the scan is in no Place frame (the record's, or the flat key that outlives a replaced record) goes
         // with the calibration, so the fit does not call it placed in the Place.
         if (asOutsidePlaceFrame(candidate, raw['calibrationOutsidePlaceFrame'])) calibration = { ...calibration, outsidePlaceFrame: true } as ScanCalibration
+        // And the unit the sidecar records for it, under the flat keys or the record's: the fit is only made in metres.
+        calibration = { ...calibration, ...calibrationScaleFromMeta(raw) } as ScanCalibration
       }
     } catch {
       // No sidecar, or malformed JSON — indistinguishable from "not calibrated" here,
@@ -5321,10 +5323,12 @@ async function _runSplatAlignJob(slug: string, jobId: string): Promise<void> {
         const determined = result.manifest.determined
         const placed = determined?.heading === true && determined?.origin === true
         const residualText = `${((result.residualM ?? 0) * 100).toFixed(1)} cm`
+        // 8th Wall's absolute scale is the runtime's estimate of metres, not a measurement of them.
+        const about = result.manifest.scaleKind === 'estimated-metric' ? 'about ' : ''
         currentJob.result = placed
-          ? `Scan measured and placed in this Place — ${result.scale?.toFixed(4) ?? '?'} m per scan unit, ` +
+          ? `Scan measured and placed in this Place — ${about}${result.scale?.toFixed(4) ?? '?'} m per scan unit, ` +
             `off by ${residualText} across ${result.correspondenceCount ?? 0} camera position(s).`
-          : `Scan now has real-world size — ${result.scale?.toFixed(4) ?? '?'} m per scan unit, ` +
+          : `Scan now has real-world size — ${about}${result.scale?.toFixed(4) ?? '?'} m per scan unit, ` +
             `off by ${residualText} across ${result.correspondenceCount ?? 0} camera position(s). ` +
             'Which way it faces and where it sits are still unset, so set them in the World Editor ' +
             'before this scan can be placed alongside another.'
@@ -5352,7 +5356,8 @@ async function _runSplatAlignJob(slug: string, jobId: string): Promise<void> {
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        currentJob.result = `Splat alignment skipped: ${result.manifest.skippedReason ?? 'unknown reason'}`
+        currentJob.result = `Splat alignment skipped: ${result.manifest.skippedReason ?? 'unknown reason'}` +
+          (result.manifest.remediation ? ` — ${result.manifest.remediation}` : '')
         currentJob.artifacts = [{
           type: 'splat-align-skip',
           label: 'Splat alignment skipped',

@@ -234,6 +234,7 @@ test('runSpirulaTrain lands the PLY + writes an ok manifest via an injected spaw
   assertEquals(manifest.status, 'ok')
   assertEquals(manifest.gaussianCount, 3)
   assertEquals(manifest.frameCount, 1)
+  assertEquals(manifest.poseFrame, 'capture')
   assertEquals(manifest.sessionId, 'sess-test-wxyz')
   assert(typeof manifest.timing?.elapsedMs === 'number')
   await fs.rm(tmp, { recursive: true })

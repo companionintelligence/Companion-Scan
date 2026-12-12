@@ -21,7 +21,9 @@ interaction zones for WebXR").
 - ⚠️ Boxes live in the **editor only**, not the AR scanner or the scan's semantic tags
 - ⚠️ Coordinate frame of `interactions.json` vs our world frame unvalidated on a real room
 - ℹ️ The **memory push does ship the boxes** — `server/memory_push.ts` sends each object's
-  extent (m + whole mm), rotation, peak score and vote count to CI-Server, because
+  extent (m + whole mm; no millimetres from a scan in the AR runtime's own unit,
+  `tests/unit/server/memory_push.test.ts`),
+  rotation, peak score and vote count to CI-Server, because
   `ci.inventory`'s `length_mm`/`width_mm`/`height_mm` columns have nothing else to
   populate them from. Every push carries an `object_extents` block declaring
   `frame: splat_local`, `world_frame_aligned: false`, `calibrated: false` and the

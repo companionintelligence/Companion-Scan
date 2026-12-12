@@ -69,6 +69,8 @@ import type {
   Vec3,
 } from '../src/world/types.ts'
 import { type DetectObjectRecord, parseDetectRecords } from '../src/world/detect-objects.ts'
+import { asScaleKind, type ScaleKind, scaleKindOfScan } from '../src/world/scale-mode.ts'
+import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
 import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/object-facts.ts'
 import * as fs from 'node:fs/promises'
@@ -453,6 +455,34 @@ function placementTransform(align: SplatAlignManifest | null): number[] | null {
 }
 
 /**
+ * A scan calibrated in the AR runtime's own unit (src/world/scale-mode.ts). Nothing measured in that unit is sent as metres
+ * or millimetres. A scan that records no unit is labelled as it always was.
+ */
+function inRuntimeUnit(scan: ScanManifest): boolean {
+  return scaleKindOfScan(scan) === 'arbitrary'
+}
+
+/**
+ * The unit a splat-align fit gives the numbers in this push, or null when it says nothing about them. The fit carries the
+ * pose solver's frame into the Place, so it is not for a splat trained on the phone's poses (src/world/splat-frame.ts), and
+ * a fit to a session in the AR runtime's own unit is not metres (src/world/scale-mode.ts). A tape measure sizes any session.
+ */
+function fitUnit(
+  align: SplatAlignManifest | null,
+  scan: ScanManifest,
+  train: SplatTrainManifest | null,
+  detect: SplatDetectManifest | null,
+): ScaleKind | null {
+  if (!align) return null
+  // With no trained splat, or detections made on LingBot's cloud for want of one, the numbers are the solver's own.
+  const solversOwn = train?.status !== 'ok' || detect?.input === 'lingbot-point-cloud'
+  const frame = solversOwn ? 'solver' : splatPoseFrame(train, align)
+  if (frame === 'capture' || frame === 'mixed') return null
+  const unit = align.tool === 'known-distance' ? 'metric' : asScaleKind(align.scaleKind) ?? scaleKindOfScan(scan)
+  return unit === 'metric' || unit === 'estimated-metric' ? unit : null
+}
+
+/**
  * The fit, only if it may be trusted to convert a length. Every gate here is a
  * number the aligner itself recorded — none of them is a default standing in
  * for a measurement that was never made.
@@ -580,22 +610,28 @@ function spatialFrame(
   align: SplatAlignManifest | null,
   scan: ScanManifest,
   fit: MetricFit | null,
+  unit: ScaleKind | null,
   place: PushDeps['place'],
 ) {
   const params = align?.params ?? ({} as SplatAlignManifest['params'])
+  // A fit of another frame than the numbers here, or in a unit that is not metres, converts nothing (`fitUnit`).
+  const numbers = unit ? align : null
   return {
-    units: 'm',
+    // A fit is metres. Without one the project frame is in the scan's own unit.
+    units: !fit && inRuntimeUnit(scan) ? 'arbitrary' : 'm',
     frame: 'project',
     /** Only true when the fit converged, scaled positively, and measured itself inside tolerance. */
     metric: fit !== null,
     /** Multiply a splat/SfM-space length by this to get metres. */
-    scale: align?.scale ?? null,
+    scale: numbers?.scale ?? null,
     /** RMS of the fitted correspondence, in metres. Large = the fit is wrong, not imprecise. */
-    residual_m: align?.residualM ?? null,
+    residual_m: numbers?.residualM ?? null,
+    /** `estimated-metric` when the metres are the AR runtime's estimate of them (8th Wall absolute scale). */
+    ...(fit ? { scale_kind: unit } : {}),
     max_residual_m: params.maxResidualM ?? null,
     correspondence_count: align?.correspondenceCount ?? null,
     min_correspondences: params.minCorrespondences ?? null,
-    project_transform: placementTransform(align),
+    project_transform: placementTransform(numbers),
     transform_convention:
       'row-major 4x4 mapping the splat/SfM frame into the Place project frame, scale already folded in',
     /** Which calibration tier supplied the metric side of the fit. */
@@ -674,7 +710,7 @@ function meshObjectProvenance(scan: ScanManifest, hasExtents: boolean) {
   return {
     source: 'capture sidecar <base>.json (detections resolved to world space during the walkthrough)',
     frame: 'scan_world',
-    units: 'm',
+    units: inRuntimeUnit(scan) ? 'arbitrary' : 'm',
     convention:
       'world_pos is the detection centroid in the scan world frame — the same frame localToWorld '
       + 'places on Earth. Most entries are points, not volumes. extent_m (full side lengths along the '
@@ -738,9 +774,9 @@ function wholeMillimetres(extent: Vec3): Vec3 | null {
  * transformed position beside an untransformed quaternion reads as one pose
  * while being two, and nothing in the payload would say so.
  */
-function eventObject(d: DetectObjectRecord, fit: MetricFit | null) {
+function eventObject(d: DetectObjectRecord, fit: MetricFit | null, runtimeUnit: boolean) {
   const extentM = positiveExtent(d.scale)
-  const extentMm = extentM ? wholeMillimetres(extentM) : null
+  const extentMm = extentM && !runtimeUnit ? wholeMillimetres(extentM) : null
   const extentMetric = fit && extentM ? scaleVec(extentM, fit.scale) : null
   const positionProject = fit?.transform ? applyTransform(fit.transform, d.position) : null
   // A box with no rotation has no orientation in either frame, so
@@ -796,11 +832,11 @@ function detectorProvenance(manifest: SplatDetectManifest | null) {
  * A consumer that reads an extent without reading this block would be treating
  * an uncalibrated detector's bounding box as a tape-measure reading.
  */
-function extentProvenance(manifest: SplatDetectManifest | null, fit: MetricFit | null) {
+function extentProvenance(manifest: SplatDetectManifest | null, fit: MetricFit | null, runtimeUnit: boolean) {
   return {
     source: 'splat-analyzer interactions.json (oriented 3D bounding boxes)',
     frame: 'splat_local',
-    units: 'm',
+    units: runtimeUnit ? 'arbitrary' : 'm',
     convention:
       'position = box centre; rotation = xyzw quaternion; extent_m = full side lengths '
       + "along the box's own axes, so x/y/z carry no length/width/height meaning. "
@@ -836,7 +872,10 @@ function extentProvenance(manifest: SplatDetectManifest | null, fit: MetricFit |
       + "frame's alignment to the world/ENU frame this event's `location` uses is "
       + 'unvalidated, and splat-detect has never been validated on a furnished room '
       + '(docs/pipelines/SPLAT_DETECT_ROADMAP.md, phases 1 and 3). An extent is a bounding volume, '
-      + "not the object's own volume.",
+      + "not the object's own volume."
+      + (runtimeUnit
+        ? " This scan is in the AR runtime's own unit: extent_m is not metres here, and no extent_mm is sent."
+        : ''),
     detector: detectorProvenance(manifest),
   }
 }
@@ -922,7 +961,6 @@ export async function pushScanToMemory(
     readTextFile,
     `${deps.scansDir}/${base}.splat-align.manifest.json`,
   )
-  const fit = metricFit(alignManifest)
 
   // 4. Detections sidecar (written by the splat-detect job) — optional, and its
   //    manifest alongside it, which records how the detector was parameterised.
@@ -944,7 +982,10 @@ export async function pushScanToMemory(
     detections.map((d) => (d.label ?? '').trim()).filter(Boolean),
   )].sort()
 
-  const objects = detections.filter((d) => d.label).map((d) => eventObject(d, fit))
+  const unit = fitUnit(alignManifest, scan, trainManifest, detectManifest)
+  const fit = unit ? metricFit(alignManifest) : null
+  const runtimeUnit = inRuntimeUnit(scan)
+  const objects = detections.filter((d) => d.label).map((d) => eventObject(d, fit, runtimeUnit))
   const extentCount = objects.filter((o) => 'extent_m' in o).length
 
   // 5. The capture-time detections from the upload sidecar — the other
@@ -972,7 +1013,9 @@ export async function pushScanToMemory(
     typeof trainManifest?.gaussianCount === 'number'
       ? `Gaussian splat: ${trainManifest.gaussianCount.toLocaleString()} gaussians.`
       : null,
-    fit ? `Metric scale solved (RMS ${fit.residualM.toFixed(3)} m).` : null,
+    fit
+      ? `${unit === 'estimated-metric' ? 'Estimated metric' : 'Metric'} scale solved (RMS ${fit.residualM.toFixed(3)} m).`
+      : null,
   ].filter(Boolean)
 
   const event = {
@@ -996,7 +1039,7 @@ export async function pushScanToMemory(
       objects,
       // Only when there is geometry to qualify — a label-and-position-only
       // sidecar ships exactly as it did before.
-      ...(extentCount ? { object_extents: extentProvenance(detectManifest, fit) } : {}),
+      ...(extentCount ? { object_extents: extentProvenance(detectManifest, fit, runtimeUnit) } : {}),
       // The trained splat. Omitted entirely when neither pipeline stage ran, so
       // a mesh-only scan's payload is byte-for-byte what it always was.
       ...(splatArtifacts.length || trainManifest || finishManifest
@@ -1005,7 +1048,7 @@ export async function pushScanToMemory(
       // What this scan measures in. Present whenever there is something real to
       // say about scale — an alignment fit, or the scan's own calibration tier.
       ...(alignManifest || scan.calibrationMethod || deps.place?.georeference
-        ? { spatial_frame: spatialFrame(alignManifest, scan, fit, deps.place) }
+        ? { spatial_frame: spatialFrame(alignManifest, scan, fit, unit, deps.place) }
         : {}),
       // Capture-time detections: label + world position + confidence per Thing,
       // qualified by their own frame block for the same reason the splat boxes are.

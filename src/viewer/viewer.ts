@@ -51,7 +51,7 @@ import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer } from './splat-layer'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
   placementVerdictForRead,
@@ -2810,6 +2810,11 @@ async function isReconstructedOk(scan: ScanManifest): Promise<boolean> {
   }
 }
 
+/** What of the open Place a splat's fit is placed through (./splat-layer.ts, `resolveSplatPlacement`). */
+function splatPlace(): SplatPlace {
+  return { georeference: world?.georeference, spatialFrame: currentProject?.spatialFrame }
+}
+
 /** True when the scan's trained-splat manifest exists and is ok. */
 async function isSplatOk(scan: ScanManifest): Promise<boolean> {
   const cached = scanSplatLayers.get(scan.scanId)
@@ -3220,6 +3225,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         scan,
         (url) => fetch(withAccessToken(url), { cache: 'no-cache' }),
         withAccessToken,
+        { place: splatPlace() },
       )
       if (gen !== worldGen) {
         // Loaded for the Place that was left: free its mesh rather than leave it on the GPU.
@@ -3438,9 +3444,15 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
   if (!layer) {
     const gen = worldGen
     try {
-      const fetched = await fetchScanDetectLayer(scan, (url) => fetch(withAccessToken(url)))
+      // `no-cache` for the reason the splat panel gives: what just ran has to be what is read.
+      const fetched = await fetchScanDetectLayer(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }), splatPlace())
       // A Place switch while this loaded: its boxes and captions belong to the Place that was left.
       if (gen !== worldGen) {
+        if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
+        return
+      }
+      // Another refresh attached this scan's boxes while this one loaded: that one's are on screen.
+      if (scanDetectLayers.has(scanId)) {
         if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
         return
       }
@@ -3458,7 +3470,12 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
         for (const marker of layer.labels) {
           // Gated on the boxes' group, so #splat-detect-toggle hides the captions with the boxes (FN-066), as the
           // panoptic chips are gated on theirs.
-          createLabel(marker.text, marker.position, { scanId, layerType: 'labels', visibilityGate: layer.boxesGroup })
+          createLabel(marker.text, marker.object.getWorldPosition(new THREE.Vector3()), {
+            object: marker.object,
+            scanId,
+            layerType: 'labels',
+            visibilityGate: layer.boxesGroup,
+          })
         }
       }
     } catch (e) {
@@ -3480,6 +3497,21 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
   } else {
     status.textContent = `Detect error: ${m.error ?? 'unknown'}`
   }
+}
+
+/** Take a scan's detect boxes and captions out of the world, so the next read places them afresh. */
+function discardDetectLayer(scanId: string): void {
+  const layer = scanDetectLayers.get(scanId)
+  if (!layer) return
+  const boxes = new Set(layer.labels.map(marker => marker.object))
+  labels = labels.filter((label) => {
+    if (!label.object || !boxes.has(label.object)) return true
+    label.el.remove()
+    return false
+  })
+  layer.boxesGroup.removeFromParent()
+  disposeOverlayGeometry(layer.boxesGroup)
+  scanDetectLayers.delete(scanId)
 }
 
 function setScanDetectVisible(visible: boolean): void {
@@ -6724,14 +6756,20 @@ async function connectServerEvents(): Promise<void> {
         // A failed run writes its manifest too, and the panel says why it failed ("Splat train error: …"; a failed finish
         // run is the reason a splat that was too big stays out). Either way the cached layer is the run before's, so it is
         // dropped and the panel asks the server again.
-        if ((t === 'splat-train' || t === 'splat-finish') && (wj.status === 'completed' || wj.status === 'failed') && wj.scanId) {
+        if ((t === 'splat-train' || t === 'splat-finish' || t === 'splat-align') && (wj.status === 'completed' || wj.status === 'failed') && wj.scanId) {
+          // The detect boxes stand where the splat does, which a train can change and a fit moves. Boxes found in the
+          // LingBot cloud stay with the cloud.
+          const movesBoxes = t !== 'splat-finish' && wj.status === 'completed'
+          if (movesBoxes && scanDetectLayers.get(wj.scanId)?.manifest.input !== 'lingbot-point-cloud') {
+            discardDetectLayer(wj.scanId)
+          }
           const existing = scanSplatLayers.get(wj.scanId)
           if (existing) disposeScanSplatLayer(existing)
           scanSplatLayers.delete(wj.scanId)
           if (selectedScanId === wj.scanId) void refreshSplatLayerPanel(wj.scanId)
         }
         if (t === 'splat-detect' && wj.status === 'completed' && wj.scanId) {
-          scanDetectLayers.delete(wj.scanId)
+          discardDetectLayer(wj.scanId)
           if (selectedScanId === wj.scanId) void refreshSplatDetectPanel(wj.scanId)
         }
         if (t === 'panoptic-lift' && wj.status === 'completed' && wj.scanId) {

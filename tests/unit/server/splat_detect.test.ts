@@ -197,6 +197,8 @@ test('runSplatDetect lands interactions.json + writes an ok manifest via injecte
   assertEquals(manifest.status, 'ok')
   assertEquals(manifest.objectCount, 2)
   assertEquals(manifest.prompt, 'chair, table')
+  // Whose frame the boxes are in, which decides what may move them.
+  assertEquals(manifest.input, 'splat')
   assertEquals(manifest.scanId, 'scan-1')
   await fs.rm(tmp, { recursive: true })
 })
@@ -231,6 +233,7 @@ test('runSplatDetect converts a session point cloud when no trained splat exists
 
   assert(sawConvert, 'expected the driver to convert the point cloud first')
   assertEquals(result.status, 'ok')
+  assertEquals(result.manifest.input, 'lingbot-point-cloud')
   assertEquals(result.objectCount, 1)
   await fs.rm(tmp, { recursive: true })
 })

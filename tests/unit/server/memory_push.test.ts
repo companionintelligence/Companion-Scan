@@ -615,6 +615,8 @@ const TRAIN_MANIFEST = {
   plyPath: 'room.splat.ply',
   gaussianCount: 412_003,
   frameCount: 87,
+  // Trained on solved poses, the one kind of splat a fit moves (src/world/splat-frame.ts).
+  poseFrame: 'solver',
 }
 
 /** And what splat_finish.ts lands after compressing it. */
@@ -643,6 +645,7 @@ const ALIGN_MANIFEST = {
   createdAt: '2026-08-01T11:15:00.000Z',
   plyPath: 'room.splat.ply',
   calibrationMethod: 'two-point-ground',
+  scaleKind: 'metric',
   projectTransform: [
     0, 0, 2, 3,
     0, 2, 0, 0.5,
@@ -1457,6 +1460,106 @@ test("push: with a splat fit the scan's tier fills scan_calibration_method only,
 })
 
 // ── Status route ──────────────────────────────────────────────────────────────
+
+// ── What the fit may not be applied to ───────────────────────────────────────
+
+/** One push with a fit on disk: the detections' boxes, the frame block and the description, as Memory receives them. */
+async function pushedWithFit(
+  scan: ScanManifest,
+  sidecars: Record<string, unknown>,
+  { detectManifest = true }: { detectManifest?: boolean } = {},
+) {
+  const srv = await stubServer()
+  const dir = await tempScans('full', { detectManifest, sidecars })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), scan, { scansDir: dir })
+    const event = srv.seen.eventBody!.events[0]
+    return {
+      result,
+      description: event.description as string,
+      frame: event.payload.spatial_frame as Record<string, unknown>,
+      sofa: objectsIn(event)[0],
+    }
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+}
+
+/** Nothing in the event converts a splat length to metres, and nothing in it says it was done. */
+function assertNotMetric(pushed: Awaited<ReturnType<typeof pushedWithFit>>) {
+  assertEquals(pushed.result.spatialFrameMetric, false)
+  assertEquals(pushed.frame.metric, false)
+  assertEquals(pushed.frame.scale, null)
+  assertEquals(pushed.frame.project_transform, null)
+  assertEquals('scale_kind' in pushed.frame, false)
+  assertEquals('extent_metric_m' in pushed.sofa, false)
+  assertEquals('position_project' in pushed.sofa, false)
+  assertEquals(/metric/i.test(pushed.description), false, pushed.description)
+}
+
+test("push: a fit is not applied to a splat trained on the phone's poses", async () => {
+  const fit = { 'room.splat-align.manifest.json': ALIGN_MANIFEST }
+  for (const train of [{ poseFrame: 'capture' }, { poseFrame: 'mixed' }, { poseFrame: undefined, tool: 'splatkit' }]) {
+    assertNotMetric(await pushedWithFit(SCAN, { ...fit, 'room.splat-train.manifest.json': { ...TRAIN_MANIFEST, ...train } }))
+  }
+  // A train from before the frame was recorded, whose phone posed every picture: an ok camera fit says it had those poses.
+  assertNotMetric(await pushedWithFit(SCAN, { ...fit, 'room.splat-train.manifest.json': { ...TRAIN_MANIFEST, poseFrame: undefined } }))
+})
+
+test("push: an arbitrary or unrecorded unit is never sent as metres, and an estimated one says so", async () => {
+  const train = { 'room.splat-train.manifest.json': TRAIN_MANIFEST }
+  // What an older align run wrote: no unit of its own, so the scan's record is asked.
+  const { scaleKind: _, ...older } = ALIGN_MANIFEST
+  const push = (align: object, scan: ScanManifest = SCAN) =>
+    pushedWithFit(scan, { ...train, 'room.splat-align.manifest.json': align })
+
+  assertNotMetric(await push(older, { ...SCAN, scaleMode: 'responsive-unconfigured' }))
+  assertNotMetric(await push(older, { ...SCAN, scaleKind: 'arbitrary' }))
+  assertNotMetric(await push(older))
+  assertNotMetric(await push({ ...ALIGN_MANIFEST, scaleKind: 'arbitrary' }, { ...SCAN, scaleKind: 'metric' }))
+
+  assertEquals((await push(older, { ...SCAN, scaleKind: 'metric' })).frame.scale_kind, 'metric')
+  const estimated = await push(older, { ...SCAN, scaleMode: 'absolute-ready' })
+  assertEquals(estimated.frame.metric, true)
+  assertEquals(estimated.frame.scale_kind, 'estimated-metric')
+  assert(estimated.description.includes('Estimated metric scale'), estimated.description)
+  // A tape measure sizes a scan whatever its runtime's unit was.
+  const taped = await push({ ...older, tool: 'known-distance' }, { ...SCAN, scaleKind: 'arbitrary' })
+  assertEquals(taped.frame.scale_kind, 'metric')
+})
+
+test("push: nothing from a scan in the AR runtime's own unit is labelled metres or millimetres", async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('full', {
+    detectManifest: true,
+    sidecars: { 'room.json': { detections: [{ label: 'sofa', confidence: 0.9, worldPos: { x: 1, y: 0, z: 2 } }] } },
+  })
+  try {
+    const scan: ScanManifest = { ...SCAN, scaleKind: 'arbitrary', calibrationMethod: 'two-point-ground' }
+    await pushScanToMemory(cfgFor(srv.base), scan, { scansDir: dir })
+    const event = srv.seen.eventBody!.events[0]
+    const units = (block: string) => (event.payload[block] as Record<string, unknown>).units
+    assertEquals(units('spatial_frame'), 'arbitrary')
+    assertEquals(units('object_extents'), 'arbitrary')
+    assertEquals(units('mesh_object_frame'), 'arbitrary')
+    for (const object of objectsIn(event)) assertEquals('extent_mm' in object, false, 'no millimetres')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test("push: boxes found on LingBot's cloud are in the solver's frame, so the fit carries them", async () => {
+  const sidecars = {
+    'room.splat-align.manifest.json': ALIGN_MANIFEST,
+    'room.splat-train.manifest.json': { ...TRAIN_MANIFEST, poseFrame: 'capture' },
+    'room.splat-detect.manifest.json': { ...DETECT_MANIFEST, input: 'lingbot-point-cloud' },
+  }
+  const onCloud = await pushedWithFit(SCAN, sidecars, { detectManifest: false })
+  assertEquals(onCloud.frame.metric, true)
+  assert('extent_metric_m' in onCloud.sofa, 'the box is carried into the Place')
+})
 
 test('GET /memory/status: reports disabled with actionable guidance', async () => {
   const app = new Hono()

@@ -171,6 +171,12 @@ COLMAP solve that did is used only when LingBot left no poses, and then `partial
 says that too. The lens and the seed cloud come from the solver the poses came
 from.
 
+The manifest's `poseFrame` records whose poses the splat was trained on, which is
+the frame it comes out in: `capture` (the phone's), `solver`, or `mixed` when some
+pictures had a capture pose and others a solved one
+(`tests/unit/server/splat_train.test.ts`, `tests/unit/server/spirula_train.test.ts`,
+`tests/unit/server/splatkit_train.test.ts`).
+
 A session that has capture poses trains on them. It has no seed cloud, because a
 solver's cloud is in the solver's own frame and scale, and its splat does not
 inherit COLMAP's verdict. It does use the lens of a COLMAP solve, unless that
@@ -461,8 +467,7 @@ use (`mobile/ios/SplatKit`). Build it once with `node scripts/native/build-splat
 toolchain), or point `SPLATKIT_BIN` at it. `SPLATKIT_QUALITY` is `high` (default) or `standard`. It reads the session's
 frames and the phone's ARKit poses directly, so no COLMAP solve runs. The splat is in the capture's own frame (metres),
 turned 180° about Z; the editor places it by the scan's placement, with no splat-align job (the train manifest says
-`tool: "splatkit"`). The `splat-detect` boxes are not yet turned the same way, so on a SplatKit splat they sit
-rotated. A walk needs at least 12 sharp frames and has to move round what it shows: turning on the spot
+`tool: "splatkit"`), and turns its `splat-detect` boxes with it. A walk needs at least 12 sharp frames and has to move round what it shows: turning on the spot
 gives no depth.
 
 How big its `.ply` is: 248 bytes a gaussian, whatever degree the solver trained at, because it zero-fills the
@@ -733,14 +738,16 @@ in CI, but the served-`.ply` → `SplatMesh` data path is identical to a real ru
   `sess-a7e2f642` (17 posed keyframes) → **92,216 gaussians, 14 MB `.ply`,
   79.6 s** at the default 15,000 iterations / SH degree 2 / 1280 px. Only
   `BRUSH_BIN`'s default path was needed; nothing was configured.
-- **The splat has no metres.** Brush inherits the pose solver's frame, and
-  monocular SfM is scale-blind — COLMAP's output is correct only up to an
-  unknown scale factor, at an arbitrary origin. `colmap-poses` gravity-aligns
-  the model (world +Y up), which fixes orientation but not size. Metres come
-  only from the separate, explicitly-queued `splat-align` job, which fits a
-  7-DoF similarity against a *calibrated* scan — and which skips outright when
-  the scan is uncalibrated. Until that has run and reported an `ok`, treat any
-  dimension read off a splat as unitless. See
+- **A splat is in the frame of what posed its pictures** (`poseFrame`). Trained
+  on the phone's poses, as every live scan is, it stands where the scan does, in
+  the capture's unit: metres from WebXR and the apps, an estimate from 8th Wall's
+  absolute scale, and no unit from its responsive scale
+  (`tests/unit/server/splat_placement.test.ts`).
+- **A splat trained on solved poses has no metres.** Monocular SfM is
+  scale-blind — COLMAP's output is correct only up to an unknown scale factor, at
+  an arbitrary origin. `colmap-poses` gravity-aligns the model (world +Y up),
+  which fixes orientation but not size. It takes the separate, explicitly-queued
+  `splat-align` job to place and size it. See
   [`splat-align.md`](splat-align.md).
 - The trained splat is attached under the scan's root transform, so gizmo edits
   move it with the scan. Precise cross-scan alignment still needs an

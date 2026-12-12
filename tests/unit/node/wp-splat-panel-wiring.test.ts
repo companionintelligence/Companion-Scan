@@ -74,16 +74,20 @@ test('the line is made again only for the splat the panel is showing: a new sele
   assert.match(fnBody('renderSplatReadyStatus'), /if \(status && splatReadyLayer\)/)
 })
 
-test('a splat-train or splat-finish job that fails refreshes the panel, as one that completes does', () => {
+test('a splat-train, splat-finish or splat-align job that fails refreshes the panel, as one that completes does', () => {
   const events = fnBody('connectServerEvents')
-  const at = events.indexOf("(t === 'splat-train' || t === 'splat-finish')")
-  assert.notEqual(at, -1, 'the world-job handler has a splat-train / splat-finish branch')
+  const at = events.indexOf("(t === 'splat-train' || t === 'splat-finish' || t === 'splat-align')")
+  assert.notEqual(at, -1, 'the world-job handler has a splat-train / splat-finish / splat-align branch')
   const block = events.slice(at, events.indexOf('\n        }\n', at))
   // Both ends: a failed run writes an error manifest, and the panel reads "Splat train error: …" from it.
   assert.match(
     block,
-    /^\(t === 'splat-train' \|\| t === 'splat-finish'\) && \(wj\.status === 'completed' \|\| wj\.status === 'failed'\) && wj\.scanId\) \{/,
+    /^\(t === 'splat-train' \|\| t === 'splat-finish' \|\| t === 'splat-align'\) && \(wj\.status === 'completed' \|\| wj\.status === 'failed'\) && wj\.scanId\) \{/,
   )
+  // The detect boxes stand where the splat does, so a run that can move the splat drops them too. Ones found in the
+  // LingBot cloud do not move with it.
+  assert.match(block, /const movesBoxes = t !== 'splat-finish' && wj\.status === 'completed'/)
+  assert.match(block, /if \(movesBoxes && scanDetectLayers\.get\(wj\.scanId\)\?\.manifest\.input !== 'lingbot-point-cloud'\) \{\s*discardDetectLayer\(wj\.scanId\)/)
   // The cached layer belongs to the run before: it is dropped, then the panel asks the server again.
   assert.match(block, /disposeScanSplatLayer\(existing\)[\s\S]*scanSplatLayers\.delete\(wj\.scanId\)[\s\S]*refreshSplatLayerPanel\(wj\.scanId\)/)
   // The panel shows a failed run's reason from the manifest, so there is something to read.
@@ -96,8 +100,25 @@ test('the panel reads the splat manifests past the browser cache, so a run that 
   // Seen in a browser: a train that failed at once, inside five minutes of the page's own read, left the panel unchanged.
   assert.match(
     fnBody('refreshSplatLayerPanel'),
-    /fetchScanSplatLayer\(\s*scan,\s*\(url\) => fetch\(withAccessToken\(url\), \{ cache: 'no-cache' \}\),\s*withAccessToken,?\s*\)/,
+    /fetchScanSplatLayer\(\s*scan,\s*\(url\) => fetch\(withAccessToken\(url\), \{ cache: 'no-cache' \}\),\s*withAccessToken,\s*\{ place: splatPlace\(\) \},?\s*\)/,
   )
+  assert.match(
+    fnBody('refreshSplatDetectPanel'),
+    /fetchScanDetectLayer\(scan, \(url\) => fetch\(withAccessToken\(url\), \{ cache: 'no-cache' \}\), splatPlace\(\)\)/,
+  )
+})
+
+test('a detect box and its caption stand where the box is under the scan, and leave together', () => {
+  // The boxes take the splat's placement under the scan's root, so a caption reads its box's place in the world, not the
+  // numbers in the sidecar.
+  assert.match(
+    fnBody('refreshSplatDetectPanel'),
+    /createLabel\(marker\.text, marker\.object\.getWorldPosition\(new THREE\.Vector3\(\)\), \{\s*object: marker\.object,/,
+  )
+  // A run that moves or replaces the boxes takes the old ones out first, or both would be drawn.
+  assert.match(fnBody('discardDetectLayer'), /label\.el\.remove\(\)[\s\S]*layer\.boxesGroup\.removeFromParent\(\)/)
+  assert.match(fnBody('connectServerEvents'), /t === 'splat-detect' && wj\.status === 'completed' && wj\.scanId\) \{\s*discardDetectLayer\(wj\.scanId\)/)
+  assert.match(source, /^function splatPlace\(\): SplatPlace \{\n  return \{ georeference: world\?\.georeference, spatialFrame: currentProject\?\.spatialFrame \}\n\}$/m)
 })
 
 test('the advice for a splat that was refused is given the trainer that made it', () => {

@@ -14,8 +14,8 @@
  *   /scans/<base>.compressed.ply              SuperSplat compressed PLY
  *   /scans/<base>.splat-finish.manifest.json  run index (status/sizes)
  *
- * The `splat-align` world job adds the transform that gives the splat a real
- * size and position:
+ * The `splat-align` world job adds the transform that gives a splat trained on a
+ * pose solver's poses a real size and position:
  *
  *   /scans/<base>.splat-align.manifest.json   Umeyama fit (transform/scale/residual)
  *
@@ -29,25 +29,27 @@
  * caller can attach it under the selected scan's root (so the transform gizmo
  * moves the splat with the rest of the scan) and drive a visibility toggle.
  *
- * When the align fit is present and trustworthy, the mesh's local transform is
- * set from it, so the splat lands in the *same* space as the scan's GLB geometry
- * (which viewer.ts places directly under that same root) at true metric scale —
- * a splat and its mesh in one room, at one size, comparable by eye. When it is
- * absent or untrustworthy the mesh is left exactly as authored, in structure-
- * from-motion's arbitrary units, and `alignment` says so; per ADR 0005 rule 3
- * and wave 04 (`capture-path-truthfulness`), the UI must never imply a metric
- * placement it does not have.
+ * Most splats are trained on the poses the phone recorded, so they are in the
+ * scan's own frame already and only SplatKit's half turn is undone
+ * (../world/splat-frame.ts says which frame a splat is in). A solver-framed one
+ * takes the align fit, less the part the scan's root already carries, so it
+ * lands in the *same* space as the scan's GLB geometry. When there is no fit to
+ * trust the mesh is left as authored and `alignment` says so; per ADR 0005
+ * rule 3 and wave 04 (`capture-path-truthfulness`), the UI must never imply a
+ * metric placement, or a unit of metres, that it does not have.
  *
  * The manual URL/file panel from PR#9 is untouched — this is the automatic,
  * per-scan surface that mirrors the LingBot-Map overlay.
  */
+import * as THREE from 'three'
 import type {
+  ProjectGeoreference,
   ScanManifest,
   SplatTrainManifest as ServerSplatTrainManifest,
   SplatFinishManifest as ServerSplatFinishManifest,
   SplatAlignManifest as ServerSplatAlignManifest,
 } from '../world/types.ts'
-import { loadSplat, disposeSplat, applyRowMajorTransform, type LoadedSplat, type SplatSource } from './splat-viewer.ts'
+import { loadSplat, disposeSplat, matrix4FromRowMajor, type LoadedSplat, type SplatSource } from './splat-viewer.ts'
 import {
   checkSplatBudget,
   detectSplatDeviceClass,
@@ -58,7 +60,10 @@ import {
   type SplatRefusal,
 } from './splat-budget.ts'
 import { apiUrl } from '../shared/api-base.ts'
-import { isMatrix16 } from '../world/mat4.ts'
+import { isMatrix16, mat4Close } from '../world/mat4.ts'
+import { placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef.ts'
+import { asScaleKind, scaleKindOfScan, type ScaleKind } from '../world/scale-mode.ts'
+import { splatPoseFrame, type SplatTrainFacts } from '../world/splat-frame.ts'
 
 /**
  * Viewer-side read of a splat-train manifest — the real server type
@@ -99,6 +104,15 @@ export type SplatAlignManifest = Omit<ServerSplatAlignManifest, 'timing' | 'para
   params?: { minCorrespondences?: number; maxResidualM?: number }
 }
 
+/** What a splat's lengths are worth when they are not simply metres. */
+export type SplatSize = 'estimated' | 'arbitrary' | 'unrecorded'
+
+function splatSize(kind: ScaleKind | undefined): SplatSize | undefined {
+  if (kind === 'metric') return undefined
+  if (kind === 'estimated-metric') return 'estimated'
+  return kind ?? 'unrecorded'
+}
+
 /** Which served artifact actually backs the loaded SplatMesh. */
 export type SplatLayerSource = 'sog' | 'compressed-ply' | 'ply'
 
@@ -112,7 +126,7 @@ export type SplatLayerSource = 'sog' | 'compressed-ply' | 'ply'
  * forbids. If a fit's accuracy was never measured, or was measured and failed,
  * the splat does not get moved. `capture` is not that: the splat was trained
  * in the scan's own frame, so it is where the scan's geometry is, with no fit
- * to trust.
+ * to trust. `size` is absent when the lengths are metres.
  */
 export type SplatAlignment =
   | {
@@ -145,13 +159,14 @@ export type SplatAlignment =
      * booleans (see `resolveSplatAlignment`).
      */
     determined: { scale: boolean; up: boolean; heading: boolean; origin: boolean }
+    size?: SplatSize
   }
   | {
-    /**
-     * Trained from the phone's own ARKit poses (SplatKit, server/splat/splatkit_train.ts): already in the scan's
-     * session frame, in metres.
-     */
+    /** Trained on the poses the phone recorded: already in the scan's session frame, in the scan's own unit. */
     state: 'capture'
+    size?: SplatSize
+    /** Some pictures were posed by a solver, in another frame: parts of the splat may be out of place. */
+    mixed?: true
   }
   | {
     state: 'unaligned'
@@ -190,12 +205,20 @@ export interface ScanSplatLayer {
   gaussianCount: number
 }
 
-/** What {@link fetchScanSplatLayer} takes from its surroundings; the tests replace both. */
+/** What {@link fetchScanSplatLayer} takes from its surroundings; the tests replace the first two. */
 export interface SplatLoadPolicy {
   /** Defaults to what the primary pointer says (`detectSplatDeviceClass`). */
   deviceClass?: SplatDeviceClass
   /** Defaults to `loadSplat`. */
   load?: (source: SplatSource) => Promise<LoadedSplat>
+  /** The scan's Place, whose georeference turn the scan's root holds and a fit's placement must see past. */
+  place?: SplatPlace
+}
+
+/** What of a scan's Place a fit is placed through (`placeFrameToSceneFor`, src/world/georef.ts). */
+export interface SplatPlace {
+  georeference?: Pick<ProjectGeoreference, 'bearingDeg'> | null
+  spatialFrame?: { method?: unknown; frameId?: unknown } | null
 }
 
 /**
@@ -355,7 +378,7 @@ export function formatMetres(metres: number | null | undefined): string {
  * against" — never as 0, which would reject everything, and never as Infinity,
  * which would accept everything.
  */
-export function resolveSplatAlignment(align: SplatAlignManifest | undefined): SplatAlignment {
+export function resolveSplatAlignment(align: SplatAlignManifest | undefined, scanUnit?: ScaleKind): SplatAlignment {
   if (!align) {
     // Deliberately not "the align job has not run": a 404 here is equally
     // produced by a manifest the server does not serve (`.splat-align.manifest.json`
@@ -425,6 +448,10 @@ export function resolveSplatAlignment(align: SplatAlignManifest | undefined): Sp
     }
   }
 
+  // A tape measure is metres whatever the scan says. A camera-path fit is in the unit of the poses it was fitted to:
+  // what the run recorded, or for a run from before it did, what the scan says.
+  const size = align.tool === 'known-distance' ? undefined : splatSize(asScaleKind(align.scaleKind) ?? scanUnit)
+
   return {
     state: 'aligned',
     scale,
@@ -433,6 +460,7 @@ export function resolveSplatAlignment(align: SplatAlignManifest | undefined): Sp
     correspondenceCount,
     calibrationMethod: align.calibrationMethod,
     determined,
+    ...(size ? { size } : {}),
   }
 }
 
@@ -445,6 +473,9 @@ export function resolveSplatAlignment(align: SplatAlignManifest | undefined): Sp
  * Sized:     "Shown at real-world size — 1 scan unit = 48.0 cm, residual 0.1 cm over 17 cameras. Which way it faces and where it sits are not set yet."
  * Unaligned: "Unaligned — arbitrary SfM scale (no splat-align manifest available — the align job has not run, or is not served yet)."
  * Capture:   "Placed by the phone's tracking, at real size."
+ *
+ * A unit that is estimated, arbitrary or unrecorded says so instead, and no length is quoted in one that is not, or is
+ * not known to be, the metre.
  *
  * The middle case is not a shade of the first. A capture sized by one measured
  * real-world distance has a TRUE scale and an arbitrary heading and origin, so
@@ -463,21 +494,110 @@ export function resolveSplatAlignment(align: SplatAlignManifest | undefined): Sp
 export function formatAlignmentStatus(alignment: SplatAlignment | undefined): string {
   if (!alignment) return ''
   if (alignment.state === 'unaligned') return `Unaligned — arbitrary SfM scale (${alignment.reason}).`
-  if (alignment.state === 'capture') return "Placed by the phone's tracking, at real size."
+  if (alignment.state === 'capture') return formatCaptureStatus(alignment)
   const cameras = typeof alignment.correspondenceCount === 'number'
     ? ` over ${alignment.correspondenceCount} cameras`
     : ''
   const via = alignment.calibrationMethod ? ` via ${alignment.calibrationMethod} calibration` : ''
+  const unplaced = !alignment.determined.heading || !alignment.determined.origin
+  const missing = 'Which way it faces and where it sits are not set yet.'
+  if (alignment.size === 'arbitrary' || alignment.size === 'unrecorded') {
+    const unit = alignment.size === 'arbitrary'
+      ? "The scan is in the AR runtime's own unit, so sizes here are not metres."
+      : 'The scan does not record its unit, so sizes here are not known to be metres.'
+    return `Placed against the scan${cameras}${via}. ${unit}${unplaced ? ` ${missing}` : ''}`
+  }
+  const about = alignment.size === 'estimated' ? 'about ' : ''
   // Size alone is the smaller claim, so it gets the smaller sentence — and it
   // says what is still missing, because "not placed" is the fact a reader needs
   // before trusting this scan next to another one.
-  if (!alignment.determined.heading || !alignment.determined.origin) {
-    return `Shown at real-world size — 1 scan unit = ${formatMetres(alignment.scale)}, ` +
-      `residual ${formatMetres(alignment.residualM)}${cameras}. ` +
-      'Which way it faces and where it sits are not set yet.'
+  if (unplaced) {
+    return `Shown at ${about}real-world size — 1 scan unit = ${about}${formatMetres(alignment.scale)}, ` +
+      `residual ${formatMetres(alignment.residualM)}${cameras}. ${missing}`
   }
-  return `Aligned to project space at metric scale — 1 SfM unit = ${formatMetres(alignment.scale)}, ` +
+  return `Aligned to project space at ${about}metric scale — 1 SfM unit = ${about}${formatMetres(alignment.scale)}, ` +
     `residual ${formatMetres(alignment.residualM)}${cameras}${via}.`
+}
+
+function formatCaptureStatus({ size, mixed }: { size?: SplatSize; mixed?: true }): string {
+  const placed = size === undefined
+    ? "Placed by the phone's tracking, at real size."
+    : size === 'estimated'
+    ? "Placed by the phone's tracking, at about real size: the AR runtime estimated its scale."
+    : size === 'arbitrary'
+    ? "Placed by the phone's tracking. It is in the AR runtime's own unit, not metres."
+    : "Placed by the phone's tracking. The scan does not record its unit, so its size is not known to be metres."
+  return mixed
+    ? `${placed} Some of its pictures were posed by a solver, in another frame, so parts of it may be out of place. ` +
+      'Record the room again with tracking held, then train again.'
+    : placed
+}
+
+/** A verdict, and the transform that goes with it for whatever stands in the splat's frame: its mesh, and detection boxes. */
+export interface SplatPlacement {
+  alignment: SplatAlignment
+  /** Sets the local transform of an object that goes under the scan's root. */
+  place: (object: THREE.Object3D) => void
+}
+
+/**
+ * Where a splat goes under its scan's root, which already holds the scan's own frame: its calibration, the Place's
+ * georeference turn and any move by hand.
+ *
+ * A splat trained on the phone's poses is in that frame already, and SplatKit's PLY is it turned half a turn about Z
+ * (mobile/ios/SplatKit/Sources/SplatSolve/Core/SplatGeometry.swift). A solver-framed splat takes splat-align's fit, which
+ * goes from the solver to the Place, so what is left to apply under the root is inverse(calibration) x fit.
+ */
+export function resolveSplatPlacement(
+  manifest: SplatTrainFacts,
+  align: SplatAlignManifest | undefined,
+  scan: ScanManifest,
+  place?: SplatPlace,
+): SplatPlacement {
+  const stay = () => {}
+  const frame = splatPoseFrame(manifest, align)
+  if (frame === 'capture' || frame === 'mixed') {
+    // SplatKit's poses are ARKit's, whose unit is the metre whatever the scan's calibration recorded.
+    const size = splatSize(scaleKindOfScan(scan) ?? (manifest.tool === 'splatkit' ? 'metric' : undefined))
+    return {
+      alignment: { state: 'capture', ...(size ? { size } : {}), ...(frame === 'mixed' ? { mixed: true as const } : {}) },
+      place: manifest.tool === 'splatkit' ? (object) => { object.rotation.z = Math.PI } : stay,
+    }
+  }
+  const alignment = resolveSplatAlignment(align, scaleKindOfScan(scan))
+  if (alignment.state !== 'aligned') return { alignment, place: stay }
+  const local = fitUnderScan(alignment.projectTransform, align?.tool, scan, place)
+  if (!local) {
+    return {
+      alignment: { state: 'unaligned', reason: "splat-align's projectTransform is singular and cannot be decomposed into a placement" },
+      place: stay,
+    }
+  }
+  return { alignment, place: (object) => { local.decompose(object.position, object.quaternion, object.scale) } }
+}
+
+/** `projectTransform` is ROW-major (`matrix4FromRowMajor`). Null when the result cannot be taken apart into a placement. */
+function fitUnderScan(
+  projectTransform: readonly number[],
+  tool: SplatAlignManifest['tool'] | undefined,
+  scan: ScanManifest,
+  place: SplatPlace | undefined,
+): THREE.Matrix4 | null {
+  let local = matrix4FromRowMajor(projectTransform)
+  const placement = scan.calibratedLocalToWorld ?? scan.localToWorld
+  if (isMatrix16(placement)) {
+    const calibration = new THREE.Matrix4().fromArray(
+      sessionToProjectOfPlacement(placement, placeFrameToSceneFor(place?.georeference, scan, place?.spatialFrame)),
+    )
+    // A tape fit is itself the scan's calibration once the world has placed the scan by it. Until then the scan stands
+    // by GPS or on the grid, which holds none of the fit, so all of it is applied.
+    if (tool !== 'known-distance' || mat4Close(calibration.elements, local.elements, 1e-6)) {
+      if (Math.abs(calibration.determinant()) < 1e-12) return null
+      local = calibration.invert().multiply(local)
+    }
+  }
+  const determinant = local.determinant()
+  return Number.isFinite(determinant) && Math.abs(determinant) >= 1e-12 ? local : null
 }
 
 /**
@@ -592,6 +712,26 @@ export function formatSplatRefusal(
 }
 
 /**
+ * The splat-align run that may move a splat, when there is one. A splat in the phone's frame takes no fit, and one left by
+ * another run would move it wrongly, so for one of those none is read.
+ */
+export async function fetchScanSplatAlign(
+  scan: ScanManifest,
+  train: SplatTrainFacts,
+  fetcher: (url: string) => Promise<Response>,
+): Promise<SplatAlignManifest | undefined> {
+  const frame = splatPoseFrame(train)
+  if (frame === 'capture' || frame === 'mixed') return undefined
+  try {
+    const response = await fetcher(splatAlignManifestUrl(scan))
+    return response.ok ? (await response.json()) as SplatAlignManifest : undefined
+  } catch {
+    // align manifest unavailable — the splat still renders, just unaligned
+    return undefined
+  }
+}
+
+/**
  * Fetch a scan's splat-train manifest and, when it succeeded, load the trained
  * splat into a SplatMesh. Returns null when the scan has no manifest yet (the
  * splat-train job hasn't run). The caller decides where to attach the mesh.
@@ -616,11 +756,11 @@ export function formatSplatRefusal(
  *
  * The returned mesh is not raycastable (see below).
  *
- * When a splat-align manifest exists and its fit is trustworthy, the mesh's
- * local transform is set from it so the splat stands in metric project space.
- * Otherwise the mesh is left as authored and `alignment` carries the reason —
- * see `resolveSplatAlignment` for what "trustworthy" means and why an
- * unmeasured fit counts as untrustworthy.
+ * The mesh's local transform is set for a parent that is the scan's root (see
+ * `resolveSplatPlacement`). A solver-framed splat with no fit to trust is left
+ * as authored and `alignment` carries the reason — see `resolveSplatAlignment`
+ * for what "trustworthy" means and why an unmeasured fit counts as
+ * untrustworthy.
  *
  * `fetcher` is injectable so callers can add an access token / route it at a
  * test server, mirroring fetchLingBotMapArtifacts.
@@ -634,7 +774,7 @@ export async function fetchScanSplatLayer(
    * the server's origin alone (`apiUrl`).
    */
   resolveUrl: (path: string) => string = apiUrl,
-  { deviceClass = detectSplatDeviceClass(), load = loadSplat }: SplatLoadPolicy = {},
+  { deviceClass = detectSplatDeviceClass(), load = loadSplat, place }: SplatLoadPolicy = {},
 ): Promise<ScanSplatLayer | null> {
   const manifestResp = await fetcher(splatManifestUrl(scan))
   if (!manifestResp.ok) return null
@@ -670,17 +810,7 @@ export async function fetchScanSplatLayer(
   // Discover the (optional) splat-align fit. Fetched here rather than after the
   // load so that the artifact preference chain below stays exactly as it was —
   // alignment decides *where* the splat goes, never *which* file is fetched.
-  // A SplatKit splat needs no fit, and one left by an earlier trainer's run would move it wrongly, so none is read.
-  const inCaptureFrame = manifest.tool === 'splatkit'
-  let align: SplatAlignManifest | undefined
-  if (!inCaptureFrame) {
-    try {
-      const alignResp = await fetcher(splatAlignManifestUrl(scan))
-      if (alignResp.ok) align = (await alignResp.json()) as SplatAlignManifest
-    } catch {
-      // align manifest unavailable — the splat still renders, just unaligned
-    }
-  }
+  const align = await fetchScanSplatAlign(scan, manifest, fetcher)
 
   // Preferred load order: web-optimized SOG → compressed PLY → raw PLY.
   const finished: Array<{ url: string; source: SplatLayerSource }> = []
@@ -734,34 +864,18 @@ export async function fetchScanSplatLayer(
   // this skips work without changing what a tap picks or measures.
   loaded.mesh.raycastable = false
 
-  // Place the splat in the Place's metric frame when — and only when — the fit
-  // earns it. `applyRowMajorTransform` owns the row-major/column-major handling
-  // (see its doc comment: a transposed similarity renders happily and is wrong),
-  // and can still refuse a matrix that parsed but is singular, in which case the
-  // honest answer flips back to 'unaligned' rather than leaving a verdict that
-  // claims a placement the mesh did not receive.
-  //
-  // The fit is computed against the trained splat but applies to whichever
-  // artifact loaded: splat-finish re-encodes the gaussians, it never re-frames
-  // them, so .sog and .compressed.ply carry the raw .ply's coordinates.
-  let alignment: SplatAlignment = inCaptureFrame ? { state: 'capture' } : resolveSplatAlignment(align)
-  if (alignment.state === 'capture') {
-    // SplatKit's PLY is the ARKit session frame turned half a turn about Z (SplatGeometry.swift), and the mesh sits
-    // under the scan's root, which already places that frame: turning it back is the whole placement.
-    loaded.mesh.rotation.z = Math.PI
-  } else if (alignment.state === 'aligned' && !applyRowMajorTransform(loaded, alignment.projectTransform)) {
-    alignment = {
-      state: 'unaligned',
-      reason: "splat-align's projectTransform is singular and cannot be decomposed into a placement",
-    }
-  }
+  // The frame is that of the trained splat and applies to whichever artifact
+  // loaded: splat-finish re-encodes the gaussians, it never re-frames them, so
+  // .sog and .compressed.ply carry the raw .ply's coordinates.
+  const placement = resolveSplatPlacement(manifest, align, scan, place)
+  placement.place(loaded.mesh)
 
   return {
     scanId: scan.scanId,
     manifest,
     finish,
     align,
-    alignment,
+    alignment: placement.alignment,
     loaded,
     plyUrl: loadedFrom.url,
     loadedSource: loadedFrom.source,
