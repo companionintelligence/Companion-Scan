@@ -65,7 +65,7 @@ const held = (...ids: string[]): ReadonlySet<string> => new Set(ids)
 test('a lamp whose newest sighting is in a deleted scan is last seen where the scans that are left saw it', () => {
   const world = understood()
   assertEquals(world.things.length, 1)
-  // The state the finding was made in: the lamp's last sighting, its place and the scan it names are the deleted walk's.
+  // How it used to stay: the lamp's last sighting, its place and the scan it names are the deleted walk's.
   const stored: Thing = { ...world.things[0]!, position: at(3.6), lastSeenScanId: 'walk-2', changeKind: 'moved' }
 
   const pruned = pruneThingsToScans({ things: [stored], thingObservations: world.thingObservations }, held('walk-1', 'walk-3'), LATER)

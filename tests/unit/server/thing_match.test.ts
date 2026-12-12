@@ -458,7 +458,7 @@ function seenOn(scanId: string, name: string, x: number, day: number, label = 'c
 }
 
 test('a chair that drifts 0.6 m between four scans is one Thing, and it is where the last scan saw it', () => {
-  // The audit's probe: seen at 0, 0.6, 1.2 and 1.8 m, the Thing stayed at 0 and the third sighting became a second chair.
+  // Seen at 0, 0.6, 1.2 and 1.8 m, the Thing used to stay at 0, so the third sighting, 1.2 m from it, became a second chair.
   let world = emptyWorld()
   const positions: number[] = []
   for (const [i, scanId] of ['scan-a', 'scan-b', 'scan-c', 'scan-d'].entries()) {

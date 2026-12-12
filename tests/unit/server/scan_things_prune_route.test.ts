@@ -37,7 +37,7 @@ test('a scan deleted, the lamp it saw last is last seen in the scans that are le
     const lamp = world.things.find((thing) => thing.canonicalLabel === 'lamp')!
     assertEquals(world.things.length, 2, 'a lamp and the sofa')
     assertEquals(world.thingObservations.length, 4)
-    // The state the audit found it in: the newest walk, which is the one that is going, is what the lamp was last seen in and called.
+    // How it used to stay after a delete: the newest walk, which is the one that is going, is what the lamp was last seen in and called.
     assertEquals(lamp.facts?.name, DELETED_NAME)
     assertEquals(lamp.description, 'a brass lamp, scratched')
     // And where the newest walk saw it (by when it was captured: the files were written in another order) is where it stands.
