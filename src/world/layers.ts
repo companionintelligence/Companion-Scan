@@ -25,8 +25,11 @@ export const LAYER_ORDER: LayerType[] = [
  * which is the opposite of what the manifest recorded. One set, both readers
  * (ADR 0001).
  *
- * `rgbFrames`/`depth`/`semanticMasks`/`splat` are heavy or usually absent;
+ * `rgbFrames`/`depth`/`semanticMasks` are heavy or usually absent;
  * `anchor` is a deliberate alignment aid, not core scan geometry.
+ *
+ * `splat` is not in it: a trained splat that loaded is drawn, so the editor's switch for it ("Show trained splat",
+ * `scanSplatVisible` in src/viewer/viewer.ts) starts on, and the manifest's splat row says `visibleByDefault: true`.
  *
  * `detections` (the detection bounds) starts hidden too. The editor had two switches for it, the HUD's Bounds button
  * (off by default) and the Detections row (on), and drew the bounds only when both were on, so they started hidden
@@ -38,7 +41,6 @@ export const LAYERS_HIDDEN_BY_DEFAULT: ReadonlySet<LayerType> = new Set<LayerTyp
   'rgbFrames',
   'depth',
   'semanticMasks',
-  'splat',
   'splat4d',
   'anchor',
 ])
@@ -89,7 +91,9 @@ export function defaultLayerIndex(meta: Record<string, unknown>): LayerManifest[
     // have an rgbFrames sidecar), but it no longer forces the layer visible: the
     // editor has never shown RGB frames by default, so claiming otherwise here
     // made the manifest describe a view the app does not render.
-    const visibleByDefault = !LAYERS_HIDDEN_BY_DEFAULT.has(type) && !future
+    // A reserved (`future`) row carries its type's default too: it says how the layer starts once something fills it,
+    // which for the static splat is shown. Every type then agrees with the editor (tests/unit/server/layers.test.ts).
+    const visibleByDefault = !LAYERS_HIDDEN_BY_DEFAULT.has(type)
     return {
       id: `layer-${type}`,
       type,
@@ -164,7 +168,10 @@ export type ViewLayerKey = 'cameraTrail' | 'scannedImages' | 'detectedObjects' |
 export interface ViewLayerDef {
   key: ViewLayerKey
   label: string
-  /** The flags this layer switches together, in the order its checkbox reads them. */
+  /**
+   * The flags this layer switches together. Its checkbox reads every one that has data in this place
+   * (viewLayerCheck): ticked when all of them are on, a dash when only some are.
+   */
   flags: readonly ViewFlag[]
   /** Shown beside the toggle when this place has no data for the layer. */
   emptyReason: string
@@ -258,13 +265,29 @@ export function viewLayerStatus(def: ViewLayerDef, facts: ViewLayerFacts): ViewL
   return { available: false, reason: withheld ? def.withheldReason! : def.emptyReason }
 }
 
+/** How a layer's checkbox reads: all of what it can show is on, only some of it is (a dash), or none of it is. */
+export type ViewLayerCheck = 'on' | 'mixed' | 'off'
+
 /**
- * Whether a layer's checkbox is on. It reads the first of the layer's flags that has data here,
- * so a layer with only frustums (no images) reads its frustum flag, and a layer with no data is never on.
+ * How a layer's checkbox reads. It looks at every one of the layer's flags that has data here, not at the first of
+ * them. "Splats & photogrammetry" drives the mesh and the trained splat, and the two can disagree (the mesh shown and
+ * "Show trained splat" unticked), so a box that read the mesh alone said "on" while the splat was off. A flag with no
+ * data is left out: it cannot be shown, so a layer with only frustums (no images) reads its frustum flag, and a layer
+ * with no data is never on.
+ */
+export function viewLayerCheck(def: ViewLayerDef, state: ViewFlagState, facts: ViewLayerFacts): ViewLayerCheck {
+  const withData = def.flags.filter(flag => flagHasData(flag, facts))
+  const shown = withData.filter(flag => state[flag]).length
+  if (shown === 0) return 'off'
+  return shown === withData.length ? 'on' : 'mixed'
+}
+
+/**
+ * Whether a layer's checkbox is ticked: everything the layer can show here is on. A "mixed" layer is not ticked, so
+ * a click on it ticks it, and setViewLayer() then turns on the rest.
  */
 export function viewLayerOn(def: ViewLayerDef, state: ViewFlagState, facts: ViewLayerFacts): boolean {
-  const flag = def.flags.find(candidate => flagHasData(candidate, facts))
-  return flag !== undefined && state[flag]
+  return viewLayerCheck(def, state, facts) === 'on'
 }
 
 /**

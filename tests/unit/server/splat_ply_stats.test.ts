@@ -12,6 +12,7 @@ import {
   centreStats,
   fractionOutside,
   parsePlyHeader,
+  plyShDegree,
   readPlyCentres,
   seedCoverage,
 } from '../../../server/splat/splat_ply_stats.ts'
@@ -80,6 +81,40 @@ test('parsePlyHeader refuses what it cannot stride: no z, a list, big-endian', (
     'ply\nformat binary_big_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n',
   )
   assertEquals(parsePlyHeader(bigEndian), null)
+})
+
+/** The columns of a 3DGS PLY with `restColumns` of f_rest, in the order the writers give them. */
+function gaussianProps(restColumns: number): [string, string][] {
+  const names = [
+    'x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2',
+    ...Array.from({ length: restColumns }, (_, i) => `f_rest_${i}`),
+    'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
+  ]
+  return names.map((name): [string, string] => ['float', name])
+}
+
+test('plyShDegree reads the degree a 3DGS PLY holds from its f_rest columns', () => {
+  const degreeOf = (restColumns: number) => plyShDegree(parsePlyHeader(binaryPly(gaussianProps(restColumns), []))!)
+  assertEquals(degreeOf(0), 0)
+  assertEquals(degreeOf(9), 1)
+  assertEquals(degreeOf(24), 2)
+  assertEquals(degreeOf(45), 3)
+})
+
+test('plyShDegree says nothing rather than guess: a count that fits no degree, no colour, or no SH at all', () => {
+  const header = (props: [string, string][]) => parsePlyHeader(binaryPly(props, []))!
+  assertEquals(plyShDegree(header(gaussianProps(44))), null)
+  assertEquals(plyShDegree(header(gaussianProps(46))), null)
+  // xyz alone, as the seed point clouds are.
+  assertEquals(plyShDegree(header([['float', 'x'], ['float', 'y'], ['float', 'z']])), null)
+  // f_rest columns with no f_dc colour: not a 3DGS file.
+  assertEquals(plyShDegree(header(gaussianProps(45).filter(([, name]) => !name.startsWith('f_dc_')))), null)
+})
+
+test('a PLY zero-filled to degree 3, as SplatKit writes it, reads as degree 3 and strides 248 bytes', () => {
+  const header = parsePlyHeader(binaryPly(gaussianProps(45), []))!
+  assertEquals(plyShDegree(header), 3)
+  assertEquals(header.stride, 248)
 })
 
 test('readPlyCentres decodes coordinates past intervening properties', () => {

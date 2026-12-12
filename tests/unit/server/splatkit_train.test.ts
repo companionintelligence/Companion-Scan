@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildSplatKitArgs, lastSplatKitEvent, runSplatKitTrain } from '../../../server/splat/splatkit_train.ts'
+import { buildSplatKitArgs, lastSplatKitEvent, runSplatKitTrain, type SplatKitTrainResult } from '../../../server/splat/splatkit_train.ts'
 
 const SESSION = 'sess-00000000-0000-4000-8000-000000000001'
 
@@ -23,6 +23,42 @@ async function sessionFolder(): Promise<{ root: string, sessionDir: string }> {
 
 /** A PLY header that says it holds `count` gaussians. */
 const ply = (count: number) => `ply\nformat binary_little_endian 1.0\nelement vertex ${count}\nproperty float x\nend_header\n`
+
+/**
+ * A PLY header with the columns SplatKit's writer gives each gaussian, `restColumns` of them f_rest. The writer always
+ * gives 45, zero-filled past the degree it trained at, so 45 is what a real solve leaves; the other counts stand in for
+ * a writer that drops the padding.
+ */
+const gaussianPly = (count: number, restColumns: number) => {
+  const names = [
+    'x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2',
+    ...Array.from({ length: restColumns }, (_, i) => `f_rest_${i}`),
+    'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
+  ]
+  return `ply\nformat binary_little_endian 1.0\nelement vertex ${count}\n${names.map((name) => `property float ${name}\n`).join('')}end_header\n`
+}
+
+/** Runs a solve whose command writes `plyText`, and returns the result with the manifest the run left beside the PLY. */
+async function solveWriting(plyText: string): Promise<{ result: SplatKitTrainResult, onDisk: { params: Record<string, unknown> } }> {
+  const { root, sessionDir } = await sessionFolder()
+  try {
+    const result = await runSplatKitTrain({
+      sessionDir,
+      outputPlyPath: join(root, 'scan.splat.ply'),
+      splatkitBin: '/nonexistent/scan-splat-solve',
+      _spawn: async (_bin, args) => {
+        const folder = args[args.indexOf('--out') + 1]!
+        await mkdir(folder, { recursive: true })
+        await writeFile(join(folder, 'splat.ply'), plyText)
+        return { code: 0, stdout: '{"event":"done","gaussians":7,"frames":30}', stderr: '' }
+      },
+    })
+    const onDisk = JSON.parse(await readFile(join(root, 'scan.splat-train.manifest.json'), 'utf8')) as { params: Record<string, unknown> }
+    return { result, onDisk }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
 
 test('the command is run on the session, into a folder of its own, at High, ending with the server', () => {
   assert.deepEqual(buildSplatKitArgs('/s', '/o', 'high'), ['--session', '/s', '--out', '/o', '--quality', 'high', '--exit-with-parent'])
@@ -65,6 +101,32 @@ test('a solve lands the PLY, says splatkit made it, and leaves no work folder', 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('the manifest records the SH degree the PLY holds: 3 for what SplatKit writes, whatever degree it trained at', async () => {
+  const { result, onDisk } = await solveWriting(gaussianPly(7, 45))
+  assert.equal(result.status, 'ok')
+  assert.equal(result.manifest.params.shDegree, 3)
+  assert.equal(onDisk.params['shDegree'], 3)
+  // What was recorded before stays.
+  assert.equal(onDisk.params['quality'], 'high')
+  assert.equal(onDisk.params['splatkitBin'], '/nonexistent/scan-splat-solve')
+})
+
+test('a PLY with fewer f_rest columns records the degree it has, so the editor\'s size estimate follows the file', async () => {
+  for (const [restColumns, degree] of [[24, 2], [9, 1], [0, 0]] as const) {
+    const { onDisk } = await solveWriting(gaussianPly(7, restColumns))
+    assert.equal(onDisk.params['shDegree'], degree, `${restColumns} f_rest columns`)
+  }
+})
+
+test('a header that does not say what it holds leaves the degree out rather than guessing one', async () => {
+  const { result, onDisk } = await solveWriting(ply(42))
+  assert.equal(result.status, 'ok')
+  assert.equal('shDegree' in result.manifest.params, false)
+  assert.equal('shDegree' in onDisk.params, false)
+  // The count at least is read, as before.
+  assert.equal(result.gaussianCount, 42)
 })
 
 test('a refusal keeps the command\'s own words, and its folder for the log', async () => {

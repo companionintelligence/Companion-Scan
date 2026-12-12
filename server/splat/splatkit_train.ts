@@ -23,6 +23,7 @@ import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import { readBytes } from '../fs_util.ts'
 import { budgetFromEnv, finishRun, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
 import { countPlyVertices, isValidSessionDir, stderrTail } from './splat_train.ts'
+import { parsePlyHeader, plyShDegree } from './splat_ply_stats.ts'
 import { SPLAT_HOLDOUT_EVERY, splatKitHoldout } from './splat_holdout.ts'
 import type { SplatTrainResult, SplatTrainStatus } from './splat_train.ts'
 import type { SplatTrainManifest } from '../../src/world/types.ts'
@@ -35,7 +36,17 @@ const MAX_KEPT_LOG_CHARS = 1_000_000
 
 export type SplatKitTrainManifest = Omit<SplatTrainManifest, 'tool' | 'params'> & {
   tool: 'splatkit'
-  params: { splatkitBin: string, quality: 'standard' | 'high' }
+  params: {
+    splatkitBin: string
+    quality: 'standard' | 'high'
+    /**
+     * The spherical-harmonics degree the PLY holds, read from its header (plyShDegree), so the editor can size the raw
+     * file before it asks for it. Absent when the header does not say. It is the file's degree, not the trainer's: the
+     * trainer defaults to degree 2 and writes the file zero-filled to degree 3 (PLYWriter.swift), so a SplatKit PLY
+     * reads 3 and weighs 248 bytes a gaussian whatever it trained at. The `done` line carries no degree to record.
+     */
+    shDegree?: number
+  }
   /** Basename (relative to SCANS_DIR) of the command's log, kept beside this manifest when the run solved. */
   solveLog?: string
 }
@@ -191,9 +202,13 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
   await fs.rm(outDir, { recursive: true, force: true })
 
   const frames = Number(event['frames'])
+  // What the file holds, from its header: the editor sizes a raw PLY from this before it requests it.
+  const header = parsePlyHeader(ply)
+  const shDegree = header ? plyShDegree(header) : null
   const manifest: SplatKitTrainManifest = {
     ...base,
     status: 'ok',
+    ...(shDegree === null ? {} : { params: { ...base.params, shDegree } }),
     plyPath: opts.outputPlyPath.split('/').pop(),
     gaussianCount,
     ...(Number.isFinite(frames) ? { frameCount: frames } : {}),

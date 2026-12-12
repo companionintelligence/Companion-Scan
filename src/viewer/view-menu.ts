@@ -13,12 +13,12 @@ import {
   VIEW_LAYERS,
   setAllViewLayers,
   setViewLayer,
-  viewLayerOn,
+  viewLayerCheck,
   viewLayerStatus,
   type ViewFlagState,
   type ViewLayerFacts,
   type ViewLayerKey,
-} from '../world/layers'
+} from '../world/layers.ts'
 
 /** The View menu checkbox each layer drives (viewer.html, #view-menu). */
 const VIEW_LAYER_TOGGLE_IDS: Readonly<Record<ViewLayerKey, string>> = {
@@ -50,8 +50,12 @@ export function mountViewMenu(deps: ViewMenuDeps): ViewMenu {
       const status = viewLayerStatus(def, facts)
       const control = document.getElementById(VIEW_LAYER_TOGGLE_IDS[def.key]) as HTMLInputElement | null
       if (control) {
+        const check = viewLayerCheck(def, flags, facts)
         control.disabled = !status.available
-        control.checked = status.available && viewLayerOn(def, flags, facts)
+        control.checked = check === 'on'
+        // Only some of what the layer shows is on, as with the mesh shown and the trained splat hidden: the box
+        // shows a dash, and a click ticks it, which turns the rest on (setViewLayer), like any "select all" box.
+        control.indeterminate = check === 'mixed'
       }
       document.querySelector<HTMLElement>(`[data-view-layer="${def.key}"]`)?.classList.toggle('is-disabled', !status.available)
       const reason = document.getElementById(`view-reason-${def.key}`)

@@ -187,17 +187,36 @@ Layers are source-preserving and individually toggleable.
 | Camera trail | Ordered camera poses through a session. |
 | Image frustums | Pyramids showing where captured images were taken. |
 | Scanned images | RGB thumbnails/textures associated with posed keyframes. |
-| Hit points | Raw or filtered SLAM/depth observations. |
+| Hit points | Raw or filtered SLAM feature points: the GLB's `point-cloud` node. No depth map is written into the GLB. |
 | Ground planes | Detected floors and other planar surfaces. |
 | Scanned objects | Source mesh or object geometry. |
 | Things and tags | Detections, persistent Things, labels, and optional bounds. |
 | Semantic masks | Per-pixel/panoptic outputs linked to source frames. |
 | Reconstruction | Dense mesh/point cloud, Gaussian splat, and related sidecars. |
 
-The current manifest types (`points`, `mesh`, `floor`, `detections`, `labels`,
-`cameraPath`, `cameraFrustums`, `rgbFrames`, `depth`, `semanticMasks`, `splat`)
-implement this contract. New processors add a layer or sidecar; they never
-replace raw capture.
+A trained Gaussian splat is a sidecar file beside the scan (`<base>.splat.ply`;
+Splat finish adds `.compressed.ply` and `.sog`). The editor shows it through
+**Show trained splat** under Splat tools, whose switch starts on (its box is ticked only over a splat that loaded), and the View
+menu's **Splats & photogrammetry** switch drives the same setting
+(`tests/unit/node/wp-splat-panel-wiring.test.ts`,
+`tests/unit/node/view_layers.test.ts`). The manifest's splat row says the same:
+`visibleByDefault` is true (`tests/unit/server/layers.test.ts`). It is never a
+layer inside the GLB: the nodes the exporter writes are listed in
+`tests/unit/node/glb_provenance.test.ts` (a kept LiDAR layer adds its own group,
+`tests/unit/node/lidar_layer_glb.test.ts`), and none of them is a splat.
+
+The manifest knows these layer types (`LAYER_ORDER`, `src/world/layers.ts`):
+`points`, `mesh`, `floor`, `detections`, `labels`, `cameraPath`,
+`cameraFrustums`, `rgbFrames`, `depth`, `semanticMasks`, `splat`, `splat4d` and
+`anchor`. With no LiDAR layer it marks six as encoded in the GLB (`points`,
+`mesh`, `floor`, `detections`, `labels`, `cameraPath`), and `depth`,
+`semanticMasks` and `splat` start as reserved entries, with source `future` and
+no count. A scan that kept the LiDAR layer has a seventh: its `depth` entry is in
+the GLB, with source `glb` and a count (`tests/unit/server/layers.test.ts`). The
+editor lists no row for `semanticMasks`, because it draws none, and a `depth` row
+only for a Place with a scan that kept that layer
+(`tests/unit/server/editor_layer_rows.test.ts`). New processors add a layer or
+sidecar; they never replace raw capture.
 
 ## Processing Contract
 

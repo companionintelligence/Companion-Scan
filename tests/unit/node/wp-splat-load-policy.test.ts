@@ -17,8 +17,10 @@ import { readFileSync } from 'node:fs'
 import {
   fetchScanSplatLayer,
   formatAlignmentStatus,
+  formatSplatReadyStatus,
   formatSplatRefusal,
   isSplatRefused,
+  SPLATKIT_STANDARD_GAUSSIAN_CAP,
   SplatLoadError,
   type SplatLoadPolicy,
 } from '../../../src/viewer/splat-layer.ts'
@@ -31,6 +33,7 @@ import {
 } from '../../../src/viewer/splat-budget.ts'
 import type { LoadedSplat } from '../../../src/viewer/splat-viewer.ts'
 import { qualityBlurb, QUALITY_TIER_BLURBS } from '../../../src/viewer/quality-tier.ts'
+import { parsePlyHeader, plyShDegree } from '../../../server/splat/splat_ply_stats.ts'
 import type { ScanManifest } from '../../../src/world/types.ts'
 
 const SCAN = { scanId: 'scan-1', filename: 'home.glb' } as ScanManifest
@@ -359,7 +362,8 @@ async function refusalFor(deviceClass: SplatDeviceClass, train: object, finish: 
   assert.deepEqual(requested, [])
   assert.ok(layer && isSplatRefused(layer), 'an ok run with every file refused is not a drawn splat')
   assert.equal(layer.manifest.status, 'ok')
-  return formatSplatRefusal(layer.refused, layer.finish)
+  // As the editor calls it: the advice names the trainer that made the splat.
+  return formatSplatRefusal(layer.refused, layer.finish, layer.manifest.tool)
 }
 
 test('a loaded splat is not read as refused, even when a heavier or lighter file was', async () => {
@@ -398,6 +402,95 @@ test('over the byte budget after finish: each file with its size against the lim
   assert.match(said.detail, /compressed \.ply: 300\.0 MB, over the 100\.0 MB limit/)
   assert.match(said.detail, /already compressed.*run “Train splat” again/)
   assert.match(said.detail, /A desktop browser has a higher limit\./)
+})
+
+test('a SplatKit splat that is too big is pointed at SplatKit\'s own setting, not at Brush\'s or Spirula\'s', async () => {
+  const cap = `${SPLATKIT_STANDARD_GAUSSIAN_CAP.toLocaleString()} gaussians`
+  // Too many gaussians for the device.
+  const many = await refusalFor(
+    'desktop',
+    trainManifest({ tool: 'splatkit', gaussianCount: SPLAT_BUDGETS.desktop.maxSplats + 1 }),
+    404,
+  )
+  assert.match(many.detail, /Compressing keeps the gaussian count\. For a smaller splat, set SPLATKIT_QUALITY=standard on the server/)
+  // Too heavy even after it was compressed.
+  const heavy = await refusalFor(
+    'phone',
+    trainManifest({ tool: 'splatkit' }),
+    finishManifest({ sogBytes: 150 * MIB, compressedBytes: 300 * MIB }),
+  )
+  assert.match(heavy.detail, /It is already compressed\. For a smaller splat, set SPLATKIT_QUALITY=standard on the server/)
+  for (const said of [many, heavy]) {
+    assert.ok(said.detail.includes(`it keeps at most ${cap}`), said.detail)
+    assert.match(said.detail, /High keeps more\), then run “Train splat” again\./)
+    assert.doesNotMatch(said.detail, /BRUSH_MAX_SPLATS|SPIRULA_CAP_MAX/)
+  }
+  // A manifest that names no trainer, or Brush or Spirula, keeps the advice it had.
+  for (const tool of [undefined, 'brush', 'spirula']) {
+    const said = await refusalFor(
+      'desktop',
+      trainManifest({ ...(tool ? { tool } : {}), gaussianCount: SPLAT_BUDGETS.desktop.maxSplats + 1 }),
+      404,
+    )
+    assert.ok(
+      said.detail.includes(
+        `set BRUSH_MAX_SPLATS (SPIRULA_CAP_MAX for Spirula) on the server to ${SPLAT_BUDGETS.desktop.maxSplats.toLocaleString()} or fewer`,
+      ),
+      said.detail,
+    )
+    assert.doesNotMatch(said.detail, /SPLATKIT_QUALITY/)
+  }
+})
+
+test('a SplatKit splat that is only too heavy as a raw .ply is told to compress it, as any trainer\'s is', async () => {
+  // What the server's default (High) leaves on a Mac with 11 GB or more: 600,000 gaussians, recorded as the degree-3 file it is.
+  const said = await refusalFor(
+    'phone',
+    trainManifest({ tool: 'splatkit', gaussianCount: 600_000, params: { quality: 'high', shDegree: 3 } }),
+    404,
+  )
+  assert.equal(
+    said.status,
+    'Trained splat not shown — raw .ply: about 141.9 MB, over the 100.0 MB limit on phones and tablets.',
+  )
+  assert.match(said.detail, /compress it: in the Project tab/)
+  assert.doesNotMatch(said.detail, /SPLATKIT_QUALITY|BRUSH_MAX_SPLATS/)
+})
+
+test('the size estimate is exact for a SplatKit file: its header says degree 3, which weighs 248 bytes a gaussian', () => {
+  // The columns SplatKit's writer gives a gaussian (PLYWriter.swift): 45 f_rest, zero-filled past the degree it trained at.
+  const names = [
+    'x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2',
+    ...Array.from({ length: 45 }, (_, i) => `f_rest_${i}`),
+    'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
+  ]
+  const header = parsePlyHeader(new TextEncoder().encode(
+    `ply\nformat binary_little_endian 1.0\nelement vertex 1\n${names.map((name) => `property float ${name}\n`).join('')}end_header\n`,
+  ))!
+  const degree = plyShDegree(header)
+  assert.equal(degree, 3)
+  assert.equal(estimateRawPlyBytes(1, degree!), header.stride)
+  assert.equal(header.stride, 248)
+  // The degree it trained at is not the one to record: 600,000 gaussians read as degree 2 come to 98.4 MB, under the
+  // phone limit, when the file is 148.8 MB and is refused.
+  assert.ok(estimateRawPlyBytes(600_000, 2) < SPLAT_BUDGETS.phone.maxBytes)
+  assert.ok(estimateRawPlyBytes(600_000, 3) > SPLAT_BUDGETS.phone.maxBytes)
+})
+
+test('the SplatKit cap the advice names is the one in the SplatKit source, and a splat that size fits a phone', () => {
+  const sources = new URL('../../../mobile/ios/SplatKit/Sources/', import.meta.url)
+  const preset = readFileSync(new URL('Capture/CaptureTraining+AppPreset.swift', sources), 'utf8')
+  const declared = /static let defaultGaussianCap = ([\d_]+)/.exec(preset)?.[1]
+  assert.equal(Number(declared?.replaceAll('_', '')), SPLATKIT_STANDARD_GAUSSIAN_CAP)
+  // Standard quality on a Mac with 7 GB or more is that cap (SolveSettings.forDevice).
+  const settings = readFileSync(new URL('SplatSolve/Core/SolveSettings.swift', sources), 'utf8')
+  assert.match(
+    settings,
+    /physicalMemory >= 7_000_000_000 \{\s*return SolveSettings\([^)]*gaussianCap: CaptureTraining\.AppPreset\.defaultGaussianCap/,
+  )
+  // At that cap the raw file, which is degree 3, is under both phone limits, so the setting does cure the refusal.
+  assert.ok(SPLATKIT_STANDARD_GAUSSIAN_CAP <= SPLAT_BUDGETS.phone.maxSplats)
+  assert.ok(estimateRawPlyBytes(SPLATKIT_STANDARD_GAUSSIAN_CAP, 3) <= SPLAT_BUDGETS.phone.maxBytes)
 })
 
 test('a raw-only splat over the byte budget: the size is marked as an estimate, and finish is the way out', async () => {
@@ -467,4 +560,29 @@ test('a SplatKit splat is turned back into the phone\'s frame, whatever an older
   assert.deepEqual(layer?.alignment, { state: 'capture' })
   assert.equal(formatAlignmentStatus(layer?.alignment), "Placed by the phone's tracking, at real size.")
   assert.ok(!asked.includes('home.splat-align.manifest.json'), 'no fit is read for it')
+})
+
+// ─── What the editor says about a splat that loaded ──────────────────────────
+
+test('a loaded splat is ready, and its line says it is hidden while "Show trained splat" is off', () => {
+  const gaussians = (246_838).toLocaleString()
+  const layer = { gaussianCount: 246_838, loadedSource: 'ply' as const }
+  assert.equal(formatSplatReadyStatus(layer, true), `Trained splat ready — ${gaussians} gaussians.`)
+  assert.equal(
+    formatSplatReadyStatus(layer, false),
+    `Trained splat ready — ${gaussians} gaussians. It is hidden: tick “Show trained splat” to see it.`,
+  )
+  // The file that loaded stays in the line, hidden or shown.
+  for (const shown of [true, false]) {
+    assert.match(formatSplatReadyStatus({ gaussianCount: 5, loadedSource: 'sog' }, shown), /gaussians \(web-optimized \.sog\)\./)
+    assert.match(formatSplatReadyStatus({ gaussianCount: 5, loadedSource: 'compressed-ply' }, shown), /gaussians \(compressed \.ply\)\./)
+  }
+})
+
+test('the hint names the checkbox viewer.html puts on screen', () => {
+  const hint = formatSplatReadyStatus({ gaussianCount: 1, loadedSource: 'ply' }, false)
+  const names = [...hint.matchAll(/“([^”]+)”/g)].map((match) => match[1]!)
+  assert.deepEqual(names, ['Show trained splat'])
+  const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
+  assert.match(page, /id="splat-layer-toggle"[^>]*\/>\s*<span>Show trained splat<\/span>/)
 })
