@@ -612,22 +612,84 @@ async function startFailureOf(nativeMessage: string, fallbackError: Error): Prom
   }
 }
 
-test('when the web runtime cannot start either, a refused camera is what the person is told, whichever runtime refused it', async () => {
-  // The Android plugin's own message for a refused permission (ScanARPlugin.java, cameraPermissionCallback) and the one the
-  // WebXR provider rejects with in a WebView, which has nothing to do with the camera.
-  const nativeRefused = 'Camera permission was not granted, so AR cannot start.'
-  const webUnsupported = new Error('WebXR not supported on this device')
+/** The Android plugin's own message for a refused camera (ScanARPlugin.java, cameraPermissionCallback). */
+const NATIVE_REFUSED = 'Camera permission was not granted, so AR cannot start.'
+
+test('a camera the Android plugin was refused ends the start there: the web runtime, which needs the camera too, is not tried', async () => {
+  // Trying it would put Android's camera question to the person a second time, straight after their "Don't allow".
+  const plugin = fakePlugin()
+  plugin.startFails = NATIVE_REFUSED
+  let fallbackBuilt = 0
+  const provider = new NativeARProvider(options(plugin, {
+    fallback: async () => {
+      fallbackBuilt += 1
+      return webProvider({ pose: 1 })
+    },
+  }))
+  const thrown = await provider.start(fakeCanvas()).then(() => null, (e: unknown) => e as Error)
+  assert.equal(thrown?.message, NATIVE_REFUSED)
+  assert.equal(fallbackBuilt, 0)
+  assert.equal(provider.activeRuntime(), 'idle')
+  assert.equal(provider.webRuntime(), null)
+  assert.equal(provider.nativeFailure(), null, 'no web runtime took over')
+  assert.equal(plugin.removed, 7, 'the native listeners are removed')
+  assert.equal(startFailureVerdict(thrown, { appShell: true }).headline, 'Camera access is blocked', 'the page says what happened')
+
+  // Allowed in Settings afterwards, the next start runs natively: nothing of the refusal is kept.
+  plugin.startFails = null
+  await provider.start(fakeCanvas())
+  assert.equal(provider.activeRuntime(), 'native')
+  assert.equal(fallbackBuilt, 0)
+})
+
+test('nativeFailure() is about the latest start: what an earlier one said is dropped when native is tried again', async () => {
+  const plugin = fakePlugin()
+  plugin.startFails = 'ARCore could not create a session: the session could not be created'
+  let fallbacks = 0
+  const provider = new NativeARProvider(options(plugin, {
+    fallback: async () => {
+      fallbacks += 1
+      throw new Error('WebXR not supported on this device')
+    },
+  }))
+  const warn = console.warn
+  console.warn = () => undefined
+  try {
+    await provider.start(fakeCanvas()).catch(() => undefined)
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(fallbacks, 1)
+  assert.match(provider.nativeFailure() ?? '', /ARCore could not create a session/)
+  plugin.startFails = NATIVE_REFUSED
+  await assert.rejects(provider.start(fakeCanvas()), /Camera permission was not granted/)
+  assert.equal(provider.nativeFailure(), null, 'the refusal is not reported as the earlier failure')
+  plugin.startFails = null
+  await provider.start(fakeCanvas())
+  assert.equal(provider.activeRuntime(), 'native')
+  assert.equal(provider.nativeFailure(), null)
+})
+
+test('a native failure that only mentions permission still hands over to the web runtime', async () => {
+  // Only the plugin's own refusal ends the start. Anything else, however worded, is something the web runtime may get past.
+  const plugin = fakePlugin()
+  plugin.startFails = 'ARCore could not create a session: permission to the camera HAL was lost'
+  const web = webProvider({ pose: 3 })
+  const provider = new NativeARProvider(options(plugin, { fallback: async () => web }))
+  const warn = console.warn
+  console.warn = () => undefined
+  try {
+    await provider.start(fakeCanvas())
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(provider.webRuntime(), web)
+})
+
+test('when the web runtime cannot start either, a refused camera is what the person is told', async () => {
   const verdictOf = (e: unknown) => startFailureVerdict(e).headline
-  assert.notEqual(verdictOf(new Error(nativeRefused)), verdictOf(webUnsupported), 'the two failures read differently, so which one is reported matters')
-
-  const native = await startFailureOf(nativeRefused, webUnsupported)
-  assert.equal(verdictOf(native.thrown), verdictOf(new Error(nativeRefused)), 'native refused the camera, the web runtime merely has no WebXR here')
-  assert.equal(native.thrown.message, nativeRefused)
-  assert.equal(native.thrown.cause, webUnsupported, 'the web runtime\'s failure is kept, as the cause')
-  assert.equal(native.provider.nativeFailure(), nativeRefused)
-
-  // The other order: native fails for a reason the person cannot fix, and the web runtime is refused the camera. The refusal is
-  // the one thing they can do something about, so it is the one reported.
+  // Native fails for a reason the person cannot fix. Then the web runtime is refused the camera. The refusal is the one thing
+  // they can do something about, so it is the one reported.
   const nativeBroken = 'ARCore could not create a session: the session could not be created'
   const webRefused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })
   assert.notEqual(verdictOf(new Error(nativeBroken)), verdictOf(webRefused))

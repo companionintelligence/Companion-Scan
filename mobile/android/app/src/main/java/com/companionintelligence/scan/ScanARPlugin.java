@@ -63,7 +63,8 @@ import java.util.List;
  *
  * Camera permission: start() asks for android.permission.CAMERA through Capacitor's permission
  * alias "camera" before it opens the session. A refusal rejects start() with "Camera permission was
- * not granted", and the page then starts the web runtime. (On iOS there is no such step: ARKit asks for
+ * not granted". The start ends there: the web runtime needs the camera too, so the page does not try it
+ * (NativeARProvider.start in src/ar/native.ts). (On iOS there is no such step: ARKit asks for
  * the camera itself when the session runs, and a refusal arrives as the `failed` event.)
  *
  * Planes: plane finding is on (horizontal and vertical), and besides serving the hit tests the planes

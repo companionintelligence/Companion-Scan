@@ -254,10 +254,17 @@ for (const refusal of ['denied', 'prompt-with-rationale'] as const) {
   test(`a camera refused there (${refusal}) ends the start with the plugin's own words, without asking a second time`, async () => {
     // Capacitor reports a first refusal as 'prompt-with-rationale'. start() would ask again for that, so it is a refusal here.
     const { plugin, calls } = androidBeforeGrant(refusal)
-    const provider = new NativeARProvider(providerOptions(plugin, { depth: true }))
+    // The app's provider has the web runtime behind it. It is not tried: its getUserMedia would ask a second time too.
+    let fallbackBuilt = 0
+    const fallback = async () => {
+      fallbackBuilt += 1
+      throw new Error('the web runtime was started')
+    }
+    const provider = new NativeARProvider(providerOptions(plugin, { depth: true, fallback }))
     await assert.rejects(provider.start(fakeCanvas()), /Camera permission was not granted, so AR cannot start\./)
     assert.deepEqual(calls, ['check', 'request camera'])
     assert.equal(plugin.started, 0)
+    assert.equal(fallbackBuilt, 0)
   })
 }
 
