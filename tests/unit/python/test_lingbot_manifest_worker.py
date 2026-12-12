@@ -29,6 +29,7 @@ import io
 import json
 import math
 import os
+import pickle
 import sys
 import tempfile
 import types
@@ -392,7 +393,14 @@ class RoomCase(unittest.TestCase):
         made = {}
         checkpoint = self.session / "lingbot-map.pt"
         checkpoint.write_bytes(b"")
-        torch = types.SimpleNamespace(load=lambda *_, **__: dict.fromkeys(weights), no_grad=contextlib.nullcontext,
+
+        def load(_path, **how):
+            made["load"] = how
+            if isinstance(weights, Exception):
+                raise weights
+            return dict.fromkeys(weights)
+
+        torch = types.SimpleNamespace(load=load, no_grad=contextlib.nullcontext,
                                       complex64="complex64", complex128="complex128")
         upstream = {
             "GCTStream": model_class(room, made, answer),
@@ -530,6 +538,10 @@ class TheModelIsBuiltAsPublished(RoomCase):
         code, manifest, _ = self.run_worker(self.walk(self.LANDSCAPE))
         self.assertEqual((code, manifest["status"], manifest.get("error")), (0, "ok", None))
 
+    def test_from_a_checkpoint_that_may_not_run_code_as_it_is_read(self):
+        _, _, made = self.run_worker(self.walk(self.LANDSCAPE))
+        self.assertIs(made["load"]["weights_only"], True)
+
     def test_the_memory_saving_options_still_apply(self):
         env = {"LINGBOT_MAP_CAMERA_ITERS": "1", "LINGBOT_MAP_KV_WINDOW": "24", "LINGBOT_MAP_SCALE_FRAMES": "3"}
         _, _, made = self.run_worker(self.walk(self.LANDSCAPE), env=env)
@@ -555,6 +567,11 @@ class NoiseIsAnError(RoomCase):
             with self.subTest(part=part):
                 manifest = self.assert_error(part, weights=[n for n in PUBLISHED if not n.startswith(part)])
                 self.assertGreaterEqual(manifest["weights"]["missing"], 1)
+
+    def test_a_checkpoint_that_holds_more_than_weights(self):
+        torchs_words = "Re-running `torch.load` with `weights_only` set to `False` will likely succeed"
+        manifest = self.assert_error("the checkpoint lingbot-map.pt", weights=pickle.UnpicklingError(torchs_words))
+        self.assertNotIn("weights_only", manifest["error"], "the reader is not told how to switch the check off")
 
     def test_some_weights_missing_from_a_part_is_recorded_and_not_an_error(self):
         _, manifest, _ = self.run_worker(self.walk(self.LANDSCAPE), weights=[*PUBLISHED[1:], "point_head.scratch"])

@@ -33,6 +33,7 @@ import dataclasses
 import json
 import math
 import os
+import pickle
 import re
 import sys
 import time
@@ -436,7 +437,16 @@ def run(args: argparse.Namespace) -> int:
 
         # map_location="cpu" + mmap: the fork loads this way so the 4.6 GB archive is
         # not materialised on the GPU (or in RAM) before load_state_dict picks it apart.
-        ckpt = torch.load(args.model_path, map_location="cpu", weights_only=False, mmap=True)
+        # weights_only: the file is a pickle, which can run code as it is read, and
+        # upstream's demo lets it. The published checkpoints hold nothing but tensors.
+        try:
+            ckpt = torch.load(args.model_path, map_location="cpu", weights_only=True, mmap=True)
+        except pickle.UnpicklingError as e:
+            # torch's own message tells the reader how to switch this check off.
+            raise RuntimeError(
+                f"the checkpoint {os.path.basename(args.model_path)} could not be read as weights alone, so it was "
+                "not used. Download it again from huggingface.co/robbyant/lingbot-map."
+            ) from e
         state_dict = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else ckpt
         missing, unexpected = model.load_state_dict(state_dict, strict=False)
         if missing:
