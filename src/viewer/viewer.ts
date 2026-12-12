@@ -3194,7 +3194,14 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     status.textContent = 'Loading trained splat…'
     stats.textContent = ''
     try {
-      const fetched = await fetchScanSplatLayer(scan, (url) => fetch(withAccessToken(url)), withAccessToken)
+      // `no-cache`: the server lets a browser keep anything under /scans for five minutes (`private, max-age=300`), so a
+      // plain fetch right after a job ends can answer with the manifest of the run before it. A train that failed at
+      // once, inside five minutes of the last read, left "Trained splat ready" on screen.
+      const fetched = await fetchScanSplatLayer(
+        scan,
+        (url) => fetch(withAccessToken(url), { cache: 'no-cache' }),
+        withAccessToken,
+      )
       if (gen !== worldGen) {
         // Loaded for the Place that was left: free its mesh rather than leave it on the GPU.
         if (fetched) disposeScanSplatLayer(fetched)

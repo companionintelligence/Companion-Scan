@@ -77,6 +77,16 @@ test('a splat-train or splat-finish job that fails refreshes the panel, as one t
   assert.match(fnBody('refreshSplatLayerPanel'), /`Splat train error: \$\{m\.error \?\? 'unknown'\}`/)
 })
 
+test('the panel reads the splat manifests past the browser cache, so a run that has just ended is not answered by the one before', () => {
+  // server/main.ts serves /scans artifacts with `Cache-Control: private, max-age=300`. A plain fetch then returns the
+  // manifest the panel read a minute ago, and the refresh a failed job asks for shows "Trained splat ready" again.
+  // Seen in a browser: a train that failed at once, inside five minutes of the page's own read, left the panel unchanged.
+  assert.match(
+    fnBody('refreshSplatLayerPanel'),
+    /fetchScanSplatLayer\(\s*scan,\s*\(url\) => fetch\(withAccessToken\(url\), \{ cache: 'no-cache' \}\),\s*withAccessToken,?\s*\)/,
+  )
+})
+
 test('the advice for a splat that was refused is given the trainer that made it', () => {
   // The Brush and Spirula size settings do nothing to a SplatKit run, so the panel passes the manifest's `tool` along
   // (formatSplatRefusal picks the setting by it; wp-splat-load-policy.test.ts pins the wording).
