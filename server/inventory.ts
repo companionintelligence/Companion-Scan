@@ -16,7 +16,9 @@
  * - **Photos.** The keyframes that see the thing (`framesSeeing`, src/shared/frame-projection.ts), best view first.
  *
  * Positions are in the Place frame (each scan's `localToWorld`), as the scan recorded them: a move made in the editor is
- * a matrix on a scene node, which this does not replay, so such a row says `moved`.
+ * a matrix on a scene node, which this does not replay, so such a row says `moved`. An object whose position the capture
+ * only guessed (placement 'fallback': nothing was hit, so it was put a set distance along the camera's ray) is a row with
+ * no position, and thing matching files no Thing from it (`withoutGuessedSightings` in ./thing_match.ts).
  *
  * It is the one place a world's objects are read with their edits. The route (server/main.ts) and the Agent MCP's object
  * tools (placeObjects in ./agent_mcp/place_facts.ts) both build their rows here; the MCP passes the Things it matched in
@@ -40,7 +42,7 @@ import type {
   EditPatch, FrameObservation, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectOrigin, ScanManifest, ScanPlacementSource, Thing,
   ThingObservation, Vec3,
 } from '../src/world/types.ts'
-import { latestSighting, normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
+import { isGuessedPlacement, latestSighting, normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
 import type { SidecarDetection } from './world/sidecar_detections.ts'
 
 export const INVENTORY_SCHEMA_VERSION = 1
@@ -108,7 +110,7 @@ export interface InventoryRow {
   scanId: string
   /** Every scan that saw it. */
   scanIds: string[]
-  /** In the Place frame, metres, to the millimetre. */
+  /** In the Place frame, metres, to the millimetre. Null for an object the capture could only guess the position of. */
   position: Vec3 | null
   /** How the scan was placed in the Place (its calibration, GPS and compass, or the default grid). */
   placement: ScanPlacementSource | null
@@ -137,6 +139,8 @@ interface ScanObject {
   origin: ObjectOrigin
   /** Placed by a person (origin 'user', placement 'manual'): in the editor, or as a tag in the scanner. */
   manual: boolean
+  /** The capture only guessed where it stands (`isGuessedPlacement`): `placePos` is a bearing, not a place. */
+  guessed: boolean
   /** In the scan's own frame: the frame its keyframes are in. */
   scanPos: Vec3
   placePos: Vec3
@@ -174,6 +178,7 @@ function readScan(input: InventoryScan, world: InventoryWorld, observationIndex:
       confidence: detection.confidence,
       origin: detection.origin ?? 'vision',
       manual: detection.origin === 'user' && detection.placement === 'manual',
+      guessed: isGuessedPlacement(detection.placement),
       scanPos: detection.worldPos,
       placePos: like.worldPos,
     })
@@ -188,6 +193,7 @@ function readScan(input: InventoryScan, world: InventoryWorld, observationIndex:
       confidence: null,
       origin: 'user',
       manual: true,
+      guessed: false,
       scanPos: added.position,
       placePos: transformPoint(matrix, added.position),
     })
@@ -286,7 +292,8 @@ function objectRow(read: ReadScan, object: ScanObject, photoLimit: number): Inve
     origin: object.origin,
     scanId: object.scanId,
     scanIds: [object.scanId],
-    position: roundVec(object.placePos),
+    // A guess is no position: a capture that hit nothing puts an object 2 m along its ray, at the camera's height.
+    position: object.guessed ? null : roundVec(object.placePos),
     placement: read.input.scan.placementSource ?? null,
     moved: read.moved.has(object.targetId),
     confidence: object.confidence,

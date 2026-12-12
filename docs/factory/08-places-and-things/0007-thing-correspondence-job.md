@@ -378,6 +378,16 @@ Justified against file-size growth:
   `Thing` with zero observations, and that left a deleted scan's objects, positions and
   facts in the world's export and in what the Agent MCP answered.
 
+- Q: What does the matcher do with a sighting whose position the capture only guessed (`placement: 'fallback'`)? —
+  A (2026-12-11): nothing. A capture that hit nothing puts an object a set distance along its camera's ray, at the
+  camera's height: a bearing, not a place. `detectionsFromMeta` used to drop the sidecar's `placement` on the way, so
+  such a sighting made a `Thing` 2 m ahead at eye height, which the inventory, the world export and Companion Memory
+  then stated as where the object is. The sidecar's placement now travels (`ScanDetectionInput` and `DetectionLike`
+  carry it), and the job sets those sightings aside before matching (`withoutGuessedSightings`): no `Thing` is made
+  of one, none is joined or moved by one, and the observations and `Thing`s an earlier run filed from them are taken
+  out (a `Thing` a person made stays), so a world made before is made right by the next run. The job's result says how
+  many it left out. The scan keeps the object: its sidecar and the inventory still list it, with no position.
+
 ## Files impacted
 
 New:

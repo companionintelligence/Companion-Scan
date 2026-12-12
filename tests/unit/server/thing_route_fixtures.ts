@@ -49,6 +49,10 @@ export const TWO_POINT = {
 export interface Found {
   label: string
   at: Vec3
+  /** The GLB node's name, as a sidecar from 0.2.2 on gives it (the object's id is `<scanId>:<objectId>:lod`). */
+  objectId?: string
+  /** How the capture found `at` (`depth`, `hit-test`, `fallback` ...). */
+  placement?: string
   facts?: Record<string, unknown>
   description?: string
 }
@@ -72,6 +76,8 @@ export function sidecar(walk: Walk): Record<string, unknown> {
   const where = enuToGeodetic({ lat: 51.5007, lng: -0.1246, altitudeM: 0 }, { east: 5, north: 5, up: 0 })
   const detections = walk.found.map((item) => ({
     label: item.label, confidence: 0.9, worldPos: item.at,
+    ...(item.objectId ? { objectId: item.objectId } : {}),
+    ...(item.placement ? { placement: item.placement } : {}),
     ...(item.facts ? { facts: item.facts } : {}),
     ...(item.description ? { description: item.description } : {}),
   }))

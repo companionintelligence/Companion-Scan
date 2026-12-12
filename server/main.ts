@@ -355,7 +355,8 @@ import {
 } from './vps/vps_map_deletion.ts'
 import { createVpsWorkerClient } from './vps/vps_worker.ts'
 import {
-  pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan, type DetectionLike,
+  guessedSightingsNote, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan,
+  type DetectionLike, withoutGuessedSightings,
   type ScanDetectionInput,
 } from './thing_match.ts'
 import { readSidecarDetections } from './world/sidecar_detections.ts'
@@ -3780,11 +3781,15 @@ function dropWhatGoneScansSaw(world: WorldProject): boolean {
   if (!pruned.changed) return false
   world.things = pruned.things
   world.thingObservations = pruned.observations
-  if (pruned.droppedThingIds.length > 0) {
-    const gone = new Set(pruned.droppedThingIds)
-    world.editPatches = (world.editPatches ?? []).filter(patch => !(patch.scope === 'thing' && gone.has(patch.targetId)))
-  }
+  dropThingPatches(world, pruned.droppedThingIds)
   return true
+}
+
+/** A person's edits of a Thing go with the Thing: a patch of scope `thing` that names a Thing no longer in the world is no edit of anything. */
+function dropThingPatches(world: WorldProject, thingIds: readonly string[]): void {
+  if (thingIds.length === 0) return
+  const gone = new Set(thingIds)
+  world.editPatches = (world.editPatches ?? []).filter(patch => !(patch.scope === 'thing' && gone.has(patch.targetId)))
 }
 
 async function removeScanFromWorlds(filename: string): Promise<number> {
@@ -4983,18 +4988,22 @@ async function _runThingCorrespondenceJob(slug: string, jobId: string, signal?: 
     const world = await loadWorld(slug)
     const detections = await detectionLikesForWorld(world)
     stopIfOverdue(signal)
-    const result = runThingCorrespondence(world, detections)
+    // A position the capture only guessed is not a place (`isGuessedPlacement`): those sightings are not filed, and an earlier run's are taken out.
+    const measured = withoutGuessedSightings(world, detections)
+    const guessedLeftOut = detections.length - measured.detections.length
+    const result = runThingCorrespondence({ worldId: world.worldId, things: measured.things, thingObservations: measured.observations }, measured.detections)
     // Scans left out because they are not in the Place frame (D6): the Things below do not include theirs, and the job says so.
     const scansLeftOut = world.scans.filter(scan => !scanTakesPartInThingMatching(scan)).length
 
     await commitWorldJob(slug, jobId, (currentJob, current) => {
       current.things = result.things
       current.thingObservations = result.observations
+      dropThingPatches(current, measured.droppedThingIds)
       // A scan taken out of the world while this ran has no row in `current`, and what it saw does not come back with the result.
       dropWhatGoneScansSaw(current)
       currentJob.progress = 1
       currentJob.status = 'completed'
-      currentJob.result = jobResultFor(currentJob) + scansLeftOutNote(scansLeftOut)
+      currentJob.result = jobResultFor(currentJob) + scansLeftOutNote(scansLeftOut) + guessedSightingsNote(guessedLeftOut)
       currentJob.artifacts = [
         {
           type: 'thing-correspondence-summary',
@@ -5003,6 +5012,8 @@ async function _runThingCorrespondenceJob(slug: string, jobId: string, signal?: 
             things: current.things.length,
             observations: current.thingObservations.length,
             scansLeftOut,
+            // Only when there were some, as the sentence in the result is: a job with no guess has the summary it always had.
+            ...(guessedLeftOut > 0 ? { guessedLeftOut } : {}),
           },
         },
         ...result.artifacts,
@@ -5105,8 +5116,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
 
 /**
  * The `detections` array gltf.ts writes alongside the plain `labels` list, as thing correspondence takes them: label,
- * confidence and position, and from 0.2.2 the GLB node's objectId, the AI label, the description and the facts
- * (server/world/sidecar_detections.ts reads and checks them).
+ * confidence and position, how the capture found the position (`placement`), and from 0.2.2 the GLB node's objectId, the
+ * AI label, the description and the facts (server/world/sidecar_detections.ts reads and checks them).
  */
 function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
   return readSidecarDetections(value).map((detection) => ({
@@ -5114,6 +5125,7 @@ function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
     confidence: detection.confidence,
     worldPos: detection.worldPos,
     ...(detection.objectId ? { objectId: detection.objectId } : {}),
+    ...(detection.placement ? { placement: detection.placement } : {}),
     ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
     ...(detection.description ? { description: detection.description } : {}),
     ...(detection.facts ? { facts: detection.facts, factSources: detection.factSources } : {}),
@@ -5121,9 +5133,10 @@ function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
 }
 
 /**
- * Detections for thing correspondence: only those with a measured position. A scan exported before
- * gltf.ts recorded positions keeps its labels but gets no Things, because any position given to it
- * would be invented.
+ * Detections for thing correspondence: every one with a position, each saying how the capture found it
+ * (`placement`). A scan exported before gltf.ts recorded positions keeps its labels but gets no Things,
+ * because any position given to it would be invented. A position the capture only guessed ('fallback') is
+ * listed here, so the job can say it left it out, and is not matched (`withoutGuessedSightings`).
  */
 async function detectionLikesForWorld(world: WorldProject): Promise<DetectionLike[]> {
   const detections: DetectionLike[] = []

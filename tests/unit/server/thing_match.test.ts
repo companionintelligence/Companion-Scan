@@ -5,11 +5,14 @@ import {
   mergeThingFacts,
   normalizeThingLabel,
   runThingCorrespondence,
+  guessedSightingsNote,
+  isGuessedPlacement,
   scansLeftOutNote,
   scanTakesPartInThingMatching,
   THING_MATCH_RADIUS_M,
   THING_SAME_SCAN_RADIUS_M,
   thingLikesForScan,
+  withoutGuessedSightings,
 } from '../../../server/thing_match.ts'
 import type { Thing, ThingObservation } from '../../../src/world/types.ts'
 import { readFileSync } from 'node:fs'
@@ -180,6 +183,20 @@ test('the job says how many scans it left out, in plain words and only when ther
   assertEquals(scansLeftOutNote(12), ' 12 scans were left out: they are not in the Place frame.')
   // A count that is not one says nothing rather than something false.
   for (const count of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) assertEquals(scansLeftOutNote(count), '', String(count))
+})
+
+test('the job says how many sightings it left out because the scan could not measure them, only when there were some', () => {
+  assertEquals(guessedSightingsNote(0), '')
+  assertEquals(guessedSightingsNote(1), ' 1 sighting was left out: the scan could not measure where it stood.')
+  assertEquals(guessedSightingsNote(3), ' 3 sightings were left out: the scan could not measure where they stood.')
+  for (const count of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) assertEquals(guessedSightingsNote(count), '', String(count))
+})
+
+test('only the fallback placement is a guess', () => {
+  assertEquals(isGuessedPlacement('fallback'), true)
+  for (const placement of ['scene-volume', 'scene-mesh', 'scene-plane', 'depth', 'hit-test', 'point-cloud', 'manual', undefined] as const) {
+    assertEquals(isGuessedPlacement(placement), false, String(placement))
+  }
 })
 
 // ── Facts, descriptions and the AI label (0.2.2) ─────────────────────────────
@@ -542,4 +559,83 @@ test('a scan placed again since the last run moves its Thing, and the Thing is r
   assertEquals(again.things[0]!.changeKind, 'moved')
   assertEquals(again.things[0]!.firstSeenScanId, 'scan-a')
   assertEquals(again.things[0]!.lastSeenScanId, 'scan-b')
+})
+
+// ── A position a capture guessed is no position ──────────────────────────────
+
+/** One sighting whose position the capture guessed (nothing was hit, so it put the object a set distance along its ray). */
+const guessedAt = (scanId: string, name: string, x: number, label = 'chair') => ({ ...seenAt(scanId, name, x, label), placement: 'fallback' as const })
+
+test('thingLikesForScan carries where each position came from, and says nothing for a detection that did not say', () => {
+  const likes = thingLikesForScan({ scanId: 'scan-a', sessionId: 's', capturedAt: NOW, localToWorld: null }, [
+    { label: 'chair', worldPos: at(0), objectId: 'chair_001', placement: 'fallback' },
+    { label: 'sofa', worldPos: at(2), objectId: 'sofa_001', placement: 'depth' },
+    { label: 'lamp', worldPos: at(4), objectId: 'lamp_001' },
+  ])
+  assertEquals(likes.map((like) => like.placement), ['fallback', 'depth', undefined])
+  assertEquals('placement' in likes[2]!, false)
+})
+
+test('a sighting the capture guessed the position of is set aside: no Thing is made of it, and the measured ones are matched as before', () => {
+  const split = withoutGuessedSightings(emptyWorld(), [seenAt('scan-a', 'sofa_001', 3, 'sofa'), guessedAt('scan-a', 'chair_001', 6), seenAt('scan-a', 'lamp_001', 9, 'lamp')], NOW)
+  assertEquals(split.detections.map((d) => d.targetId), ['scan-a:sofa_001:lod', 'scan-a:lamp_001:lod'])
+  assertEquals(split.droppedThingIds, [])
+  const result = runThingCorrespondence({ worldId: 'w', things: split.things, thingObservations: split.observations }, split.detections, NOW)
+  assertEquals(result.things.map((t) => t.canonicalLabel).sort(), ['lamp', 'sofa'])
+})
+
+test('a guess cannot join a Thing a measured sighting made, move it, or be the Thing\'s position', () => {
+  const first = runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0)], NOW)
+  // The next walk could not measure the chair: it guessed it 0.4 m on.
+  const split = withoutGuessedSightings(carried(first), [guessedAt('scan-b', 'chair_001', 0.4)], NOW)
+  const result = runThingCorrespondence({ worldId: 'w', things: split.things, thingObservations: split.observations }, split.detections, NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(result.observations.length, 1)
+  assertEquals(result.things[0]!.position, at(0))
+  assertEquals(result.things[0]!.lastSeenScanId, 'scan-a')
+})
+
+test('a sighting an earlier run filed that this run\'s scan says was a guess is taken out, with the Thing only it held', () => {
+  // What a world made before the placement was read looks like: the guess filed as a Thing, and as a second sighting of another.
+  const filed = runThingCorrespondence(emptyWorld(), [
+    seenOn('scan-a', 'chair_001', 0, 10), seenOn('scan-b', 'chair_001', 0.3, 11), seenOn('scan-b', 'rug_001', 5, 11, 'rug'),
+  ], NOW)
+  assertEquals([filed.things.length, filed.observations.length], [2, 3])
+  const split = withoutGuessedSightings(carried(filed), [
+    { ...seenOn('scan-b', 'chair_001', 0.3, 11), placement: 'fallback' as const },
+    { ...seenOn('scan-b', 'rug_001', 5, 11, 'rug'), placement: 'fallback' as const },
+    seenOn('scan-a', 'chair_001', 0, 10),
+  ], NOW)
+  assertEquals(split.droppedThingIds.length, 1, 'the rug was only ever a guess')
+  assertEquals(split.things.map((t) => t.canonicalLabel), ['chair'])
+  assertEquals(split.observations.map((o) => o.scanId), ['scan-a'])
+  // The chair is where the measured sighting put it, and was last seen in the scan that measured it.
+  assertEquals([split.things[0]!.position, split.things[0]!.lastSeenScanId, split.things[0]!.observationIds.length], [at(0), 'scan-a', 1])
+  assertEquals(split.detections.map((d) => d.targetId), ['scan-a:chair_001:lod'])
+})
+
+test('a Thing a person made keeps standing when the only sighting of it was a guess', () => {
+  const made: Thing = {
+    thingId: 'thing-made', worldId: 'w', canonicalLabel: 'chair', representativeTargetId: 'scan-a:chair_001:lod', position: at(0),
+    firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: ['obs-1'], createdAt: NOW, updatedAt: NOW, origin: 'user',
+  }
+  const sighting: ThingObservation = {
+    observationId: 'obs-1', thingId: 'thing-made', scanId: 'scan-a', sessionId: null, targetId: 'scan-a:chair_001:lod', label: 'chair',
+    canonicalLabel: 'chair', confidence: 0.9, worldPos: at(2), observedAt: NOW, origin: 'matcher',
+  }
+  const split = withoutGuessedSightings({ things: [made], thingObservations: [sighting] }, [guessedAt('scan-a', 'chair_001', 2)], NOW)
+  assertEquals(split.droppedThingIds, [])
+  assertEquals(split.things.map((t) => t.thingId), ['thing-made'])
+  assertEquals(split.things[0]!.position, at(0), 'where the person put it')
+  assertEquals(split.observations, [])
+})
+
+test('with no guess in the scans, the world and the detections come back as they went in', () => {
+  const world = carried(runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0)], NOW))
+  const detections = [seenAt('scan-b', 'chair_001', 0.1)]
+  const split = withoutGuessedSightings(world, detections, NOW)
+  assertEquals(split.things === world.things, true)
+  assertEquals(split.observations === world.thingObservations, true)
+  assertEquals(split.detections, detections)
+  assertEquals(split.droppedThingIds, [])
 })

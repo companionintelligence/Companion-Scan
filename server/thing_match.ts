@@ -2,7 +2,7 @@ import { identityMatrix, transformPoint } from '../src/world/geo.ts'
 import { isInPlaceFrame, type PlaceFrameFacts } from '../src/world/frame-generations.ts'
 import { type FactsWithSources, isFactsEmpty, mergeFacts, OBJECT_FACT_KEYS, sourcesFor } from '../src/shared/object-facts.ts'
 import type {
-  ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingChangeKind, ThingObservation, Vec3, WorldProject,
+  ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingChangeKind, ThingObservation, Vec3, WorldProject,
 } from '../src/world/types.ts'
 import { CORE_LABELS, normalizeDetections } from './prompt.ts'
 
@@ -65,6 +65,8 @@ export interface DetectionLike {
   confidence?: number | null
   worldPos: Vec3
   observedAt?: string | null
+  /** How the capture found `worldPos`, when the sidecar says (`isGuessedPlacement`). */
+  placement?: ObjectPlacement
   /**
    * The vision model's label when a person relabelled the object on the phone. Matching uses it, so a relabel ("Gran's
    * chair") does not file the object as a new kind of Thing; the observation keeps `label`, the name the person gave.
@@ -106,6 +108,18 @@ export function scansLeftOutNote(count: number): string {
   return count === 1
     ? ' 1 scan was left out: it is not in the Place frame.'
     : ` ${count} scans were left out: they are not in the Place frame.`
+}
+
+/**
+ * The sentence a Thing-matching job adds to its result when sightings were left out because the capture could not
+ * measure where the object stood (a guess is no position), so the job list says why a Place has fewer Things than a scan
+ * has objects. Nothing at all when none was.
+ */
+export function guessedSightingsNote(count: number): string {
+  if (!Number.isInteger(count) || count < 1) return ''
+  return count === 1
+    ? ' 1 sighting was left out: the scan could not measure where it stood.'
+    : ` ${count} sightings were left out: the scan could not measure where they stood.`
 }
 
 /**
@@ -190,10 +204,21 @@ export interface ScanDetectionInput {
   worldPos: Vec3
   /** The GLB node's objectId, when the sidecar names it. */
   objectId?: string
+  /** How the capture found `worldPos`, when the sidecar says (`isGuessedPlacement`). */
+  placement?: ObjectPlacement
   aiLabel?: string
   description?: string
   facts?: ObjectFacts
   factSources?: ObjectFactSources
+}
+
+/**
+ * A position the capture guessed. A capture that hit nothing (no depth, no scene, no surface under the tap) puts an
+ * object a set distance along its camera's ray, at the camera's height: that is a bearing, not a place, and filed as
+ * one it is a chair floating 1.4 m up, 2 m ahead. Only the 'fallback' placement is one.
+ */
+export function isGuessedPlacement(placement: ObjectPlacement | undefined): boolean {
+  return placement === 'fallback'
 }
 
 /**
@@ -223,6 +248,7 @@ export function thingLikesForScan(
       confidence: detection.confidence,
       worldPos: transformPoint(matrix, detection.worldPos),
       observedAt: scan.capturedAt,
+      ...(detection.placement ? { placement: detection.placement } : {}),
       ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
       ...(detection.description ? { description: detection.description } : {}),
       ...(detection.facts && !isFactsEmpty(detection.facts)
@@ -351,7 +377,7 @@ export function thingStateFrom(
 export interface ThingPruneResult {
   things: Thing[]
   observations: ThingObservation[]
-  /** The Things taken out, because no scan the world holds saw them. */
+  /** The Things taken out, because no sighting of them was left. */
   droppedThingIds: string[]
   changed: boolean
 }
@@ -388,24 +414,22 @@ function thingFromSightings(thing: Thing, seen: readonly ThingObservation[], now
 }
 
 /**
- * What a world keeps of the scans it no longer holds: nothing. The sightings of a scan that has been deleted, or filed
- * under another Place, go, and each Thing that lost one is made again from the sightings it has left, so the scan's
- * positions, capture date, facts and description stop being the Thing's. A Thing no remaining scan saw goes with them,
- * unless a person made it (`origin: 'user'`). `heldScanIds` are the ids the world's scans have and had (both
- * `scanId` and `legacyScanId`). Pure: the arguments are not changed, and nothing is returned changed when there was
- * nothing to take out, so running it again is a no-op.
+ * The Things of a world with some of their sightings taken out: those `keep` says no to. Each Thing that lost one is made
+ * again from the sightings it has left (`thingFromSightings`), and a Thing none is left of goes, unless a person made it
+ * (`origin: 'user'`). Pure: the arguments are not changed, and nothing is returned changed when there was nothing to
+ * take out, so running it again is a no-op.
  */
-export function pruneThingsToScans(
+export function pruneThingSightings(
   world: { things?: Thing[]; thingObservations?: ThingObservation[] },
-  heldScanIds: ReadonlySet<string>,
+  keep: (sighting: ThingObservation) => boolean,
   now = new Date().toISOString(),
 ): ThingPruneResult {
   const things = world.things ?? []
   const stored = world.thingObservations ?? []
-  const observations = stored.filter(observation => heldScanIds.has(observation.scanId))
+  const observations = stored.filter(keep)
   if (observations.length === stored.length) return { things, observations: stored, droppedThingIds: [], changed: false }
 
-  const lost = new Set(stored.filter(observation => !heldScanIds.has(observation.scanId)).map(observation => observation.thingId))
+  const lost = new Set(stored.filter(observation => !keep(observation)).map(observation => observation.thingId))
   const left = new Map<string, ThingObservation[]>()
   for (const observation of observations) {
     const bucket = left.get(observation.thingId)
@@ -424,6 +448,53 @@ export function pruneThingsToScans(
     else kept.push(thingFromSightings(thing, seen, now))
   }
   return { things: kept, observations, droppedThingIds, changed: true }
+}
+
+/**
+ * What a world keeps of the scans it no longer holds: nothing. The sightings of a scan that has been deleted, or filed
+ * under another Place, go, and each Thing that lost one is made again from the sightings it has left, so the scan's
+ * positions, capture date, facts and description stop being the Thing's. A Thing no remaining scan saw goes with them,
+ * unless a person made it. `heldScanIds` are the ids the world's scans have and had (both `scanId` and `legacyScanId`).
+ */
+export function pruneThingsToScans(
+  world: { things?: Thing[]; thingObservations?: ThingObservation[] },
+  heldScanIds: ReadonlySet<string>,
+  now = new Date().toISOString(),
+): ThingPruneResult {
+  return pruneThingSightings(world, observation => heldScanIds.has(observation.scanId), now)
+}
+
+export interface MeasuredSightings {
+  things: Thing[]
+  observations: ThingObservation[]
+  /** The detections that may be matched: those whose position the capture measured. */
+  detections: DetectionLike[]
+  /** The Things taken out, because only a guess had put them anywhere. */
+  droppedThingIds: string[]
+}
+
+/**
+ * Sets aside the sightings whose position the capture only guessed (`isGuessedPlacement`): they are not matched to a
+ * Thing, they do not make one, and an earlier run's sighting of the same object (an observation of the same scan and
+ * target) is taken out of the world with each Thing that only it held, unless a person made it, so a world filed before the
+ * placement was read is made right by the next run. What stays is matched as before. Nothing about a guess is lost
+ * from the scan: its sidecar still lists the object, and the inventory lists it with no position. Pure; the arguments
+ * come back as they went in when no detection is a guess.
+ */
+export function withoutGuessedSightings(
+  world: { things: Thing[]; thingObservations: ThingObservation[] },
+  detections: readonly DetectionLike[],
+  now = new Date().toISOString(),
+): MeasuredSightings {
+  const guessed = new Set(detections.filter(detection => isGuessedPlacement(detection.placement)).map(naturalKey))
+  if (guessed.size === 0) return { things: world.things, observations: world.thingObservations, detections: [...detections], droppedThingIds: [] }
+  const pruned = pruneThingSightings(world, observation => !guessed.has(`${observation.scanId}:${observation.targetId}`), now)
+  return {
+    things: pruned.things,
+    observations: pruned.observations,
+    detections: detections.filter(detection => !isGuessedPlacement(detection.placement)),
+    droppedThingIds: pruned.droppedThingIds,
+  }
 }
 
 /** What one run of the matcher works on: the Things and sightings it started with, and what it adds. */

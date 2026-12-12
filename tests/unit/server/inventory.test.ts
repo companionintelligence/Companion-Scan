@@ -83,6 +83,22 @@ test('before correspondence, every object of every scan is a row, in the Place f
   assertEquals(byId(rows, `${SCAN}:lamp_001:lod`).photos, [])
 })
 
+test('an object whose position the capture only guessed is a row with no position, and a blank place in the CSV', () => {
+  const guessed = scan(SCAN, [
+    detection('sofa', 'sofa_001', 0, -2, { placement: 'depth' }),
+    detection('chair', 'chair_001', 0, -2, { placement: 'fallback' }),
+    detection('lamp', 'lamp_001', -3, 2),
+  ], [])
+  const rows = buildInventory({}, [guessed])
+  assertEquals(rows.length, 3, 'a guess is still an object the scan saw')
+  assertEquals(byId(rows, `${SCAN}:chair_001:lod`).position, null)
+  assertEquals(byId(rows, `${SCAN}:sofa_001:lod`).position, { x: 10, y: 0.5, z: -2 })
+  assertEquals(byId(rows, `${SCAN}:lamp_001:lod`).position, { x: 7, y: 0.5, z: 2 }, 'a detection that did not say how it was placed is not called a guess')
+  const csv = inventoryCsv(rows).slice(1).split('\r\n')
+  const chair = csv.find((line) => line.includes('chair_001'))!
+  assert(chair.startsWith(`chair,Furniture,suggested,,,,${SCAN},,,,place-frame,`), chair)
+})
+
 test('a category is Memory\'s spelling, and the row says whether a person, the scan or the name gave it', () => {
   const rows = buildInventory({}, [DESK])
   const monitor = byId(rows, MONITOR)
