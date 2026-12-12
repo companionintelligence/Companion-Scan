@@ -71,6 +71,21 @@ export type Method = keyof typeof METHODS
 /** Evidence ids listed on one figure at most. */
 export const EVIDENCE_MAX = 12
 
+/** The longest label or name an answer carries. */
+export const LABEL_MAX = 120
+
+/** Characters that change how text reads without showing: zero-width and direction marks, and Unicode tag characters. */
+const UNSEEN = /[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+
+/**
+ * A label or name as the agent server sends it: one line, no control or unseen characters, cut at LABEL_MAX. A vision
+ * model wrote it from what a camera saw, or a person or their device typed it, so an agent reads it as data.
+ */
+export function labelText(value: string): string {
+  const line = value.replace(UNSEEN, '').replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim()
+  return line.length > LABEL_MAX ? `${line.slice(0, LABEL_MAX - 1)}\u2026` : line
+}
+
 export interface Converted {
   value: number
   unit: Unit

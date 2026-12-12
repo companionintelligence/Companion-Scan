@@ -119,7 +119,8 @@ function fakeSource(worlds: WorldProject[]): PlaceSource {
     photo: async (_w, _scan, frame) => (frame !== undefined && frame >= 10
       ? null
       : { mimeType: 'image/jpeg', base64: Buffer.from('jpeg').toString('base64'), caption: `Frame ${frame ?? 5} (of 0 to 9).`, scanId: 'scan-home', frame: frame ?? 5, frames: 10 }),
-    modelLinks: async (w) => [{ label: `${w.name} (whole Place)`, path: `/worlds/${w.shareSlug}/export.glb`, format: 'world-glb', bytes: 1000 }],
+    modelLinks: async (w) => [{ label: `${w.name} (whole Place)`, path: `/api/mcp/models/${w.shareSlug}/place.glb`, format: 'world-glb' }],
+    scanModels: async () => [],
     // The real redaction, with this test's stored address and key, so the tests see what an agent would.
     redact: async (value) => redactForAssist(value, ['viewer-0000aaaa-1111-2222-3333-444455556666'], ['12 Example Lane']),
   }
@@ -295,7 +296,8 @@ test("get_3d_model gives server paths, never this server's address", async () =>
   const client = await connect({ worlds: [HOME] })
   const answer = structured(await client.callTool({ name: 'get_3d_model', arguments: {} }))
   const files = answer['files'] as Array<Structured>
-  assertEquals([files[0]!['path'], files[0]!['url']], ['/worlds/home/export.glb', undefined])
+  // The redaction, which cuts a server file path to its name, leaves this link whole.
+  assertEquals([files[0]!['path'], files[0]!['url']], ['/api/mcp/models/home/place.glb', undefined])
   await client.close()
 })
 

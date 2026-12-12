@@ -14,9 +14,10 @@ import type { FloorPlanUnits, PlaceArea, Project, WorldProject } from '../../src
 import { redactForAssist } from '../assist/assist_redaction.ts'
 import { summarizePlan } from '../floor_plan.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
+import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
 import { brightenFrame, type ColorSwatch, dominantColors, type ScanInput } from './place_facts.ts'
-import type { ModelLink, PlacePhoto, PlaceSource } from './mcp_server.ts'
+import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
 
 export interface FilePlaceSourceDeps {
   worldsDir: string
@@ -179,6 +180,24 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     return registry
   }
 
+  /** The GLB each of this Place's scans is drawn from: the optimized copy when there is one, as the world export reads it. */
+  async function scanModels(world: WorldProject): Promise<StoredModel[]> {
+    const models: StoredModel[] = []
+    for (const { scan } of await scanInputsCached(world)) {
+      const manifest = await readJson(path.join(deps.scansDir, `${baseOf(scan.filename)}.manifest.json`)) as { artifacts?: { optimized?: { filename?: unknown } } } | null
+      const optimized = manifest?.artifacts?.optimized?.filename
+      for (const name of [typeof optimized === 'string' && /^[^\\/.][^\\/]*\.glb$/i.test(optimized) ? optimized : scan.filename, scan.filename]) {
+        const file = path.join(deps.scansDir, name)
+        try {
+          const stat = await fs.stat(file)
+          models.push({ scan, bytes: stat.size, read: () => fs.readFile(file) })
+          break
+        } catch { /* a session-backed scan with no GLB */ }
+      }
+    }
+    return models
+  }
+
   /** The scan a frame question is about: the named one, else the newest that still has keyframes; only this Place's. */
   async function framesFor(world: WorldProject, scanId?: string): Promise<{ scanId: string; name: string; dir: string; files: string[] } | null> {
     const own = (await scanInputsCached(world)).map((input) => input.scan)
@@ -294,29 +313,15 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       return redactForAssist(value, secrets, [...new Set(addresses.filter((a): a is string => typeof a === 'string'))])
     },
 
+    scanModels,
+
     async modelLinks(world): Promise<ModelLink[]> {
-      const links: ModelLink[] = []
-      // The export can hold a copy of a scan being deleted, and its route serves none until that deletion has run.
-      const exportWithheld = world.scans.some((scan) => typeof scan?.filename === 'string' && deps.beingDeleted?.(scan) === 'scan')
-      if (!exportWithheld) {
-        try {
-          const stat = await fs.stat(path.join(deps.worldsDir, `${world.shareSlug}.world.glb`))
-          links.push({ label: `${world.name} (whole Place)`, path: `/worlds/${encodeURIComponent(world.shareSlug)}/export.glb`, format: 'world-glb', bytes: stat.size })
-        } catch { /* no export yet */ }
-      }
-      for (const { scan } of await scanInputsCached(world)) {
-        try {
-          const stat = await fs.stat(path.join(deps.scansDir, scan.filename))
-          // The world's own route, which takes the Place's key as the export's does. /scans/:filename needs a Companion
-          // session once sign-in is on, and an agent's key is never one.
-          links.push({
-            label: scan.name || scan.filename,
-            path: `/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.filename)}`,
-            format: 'scan-glb',
-            bytes: stat.size,
-          })
-        } catch { /* a session-backed scan with no GLB */ }
-      }
+      // Files of the agent's own, written from an allowlist when they are fetched (./model_export.ts): the stored ones
+      // hold where a scan was taken, values, descriptions and crops.
+      const base = `/api/mcp/models/${encodeURIComponent(world.shareSlug)}`
+      const models = await scanModels(world)
+      const links: ModelLink[] = models.map(({ scan }) => ({ label: scan.name || scan.filename, path: `${base}/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb' }))
+      if (models.some(({ scan }) => scanTakesPartInThingMatching(scan))) links.unshift({ label: `${world.name} (whole Place)`, path: `${base}/place.glb`, format: 'world-glb' })
       return links
     },
   }

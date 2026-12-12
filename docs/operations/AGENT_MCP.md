@@ -102,7 +102,7 @@ allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
 | `inventory` | Object facts by Area: category, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label and Area ("How many chairs are in the living room?"). |
-| `get_3d_model` | Paths of the whole-Place glTF export (when one was made) and each scan's GLB, both routes of the Place's world (`/worlds/<place>/export.glb` and `/worlds/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off (`tests/unit/server/agent_mcp_routes.test.ts`). One key per request there: a header that lists several Places' keys is not taken. |
+| `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
 
 Every id a tool takes is one another tool returns: `place` from `list_places`, `scan`, `frame` and `area` from
@@ -208,7 +208,7 @@ counts, each with its basis, method and confidence; the colour palette of the fr
 files. Objects' values only with `AGENT_MCP_VALUES=1`. Positions are metres in the Place's own frame (or one scan's),
 never a position on the Earth.
 
-**Never copied into an answer:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
+**Never copied into an answer or a model file:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
 this server's address or host name, GPS positions and the georeference, member tokens and member records (only the expiry
 of the agent's own key), comments and edit notes, and scans filed under another Place. A world that is no Place's (the
 default world) answers only for scans filed under none, whatever its file lists: a default world built by an older
@@ -228,6 +228,24 @@ commenter and scanner tokens and Companion sessions are refused, so an agent's c
 write. The owner can revoke any key, the view-only link's too ([Keys](#keys)).
 
 To keep everything on your own machines, use an agent that runs a local model.
+
+## The 3D model files
+
+The stored scan GLBs and the whole-Place export hold where a scan was taken, object values, descriptions, photo crops and
+the walk's path, so none of them is given to an agent. The paths `get_3d_model` gives write a new file on each request
+(`server/agent_mcp/model_export.ts`), with the same keys as `/api/mcp`, holding only:
+
+- surfaces and points (no lines: the walk's path and the boxes' outlines are lines);
+- per object, its label and kind in the node's extras, and on its box whether the AR runtime measured its size
+  (`sizeMeasured`); its value and currency only with `AGENT_MCP_VALUES=1`;
+- the kind of a wall, floor or other surface the AR runtime knows;
+- textures and vertex colours only with `AGENT_MCP_PHOTOS=1`, since they come from camera frames.
+
+What a person hid or deleted is not in it, their names and moves are applied, and people and hands are left out. A scan
+not placed in the Place keeps its own frame (`"frame": "scan"` on its node) and is not in the whole-Place file. A file
+over 32 MiB leaves its point clouds out (`pointsLeftOut` in the scene extras); one still over it, or one that would be
+built from more than 256 MiB of stored scans, is refused. Tests: `tests/unit/server/agent_mcp_model_export.test.ts` and
+`agent_mcp_routes.test.ts`.
 
 ## Scan assist and this endpoint
 

@@ -406,7 +406,8 @@ import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from '
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
 import { createReadStream, readFileSync, type Stats, statSync } from 'node:fs'
 import { Readable } from 'node:stream'
-import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
+import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest, type PlaceSource } from './agent_mcp/mcp_server.ts'
+import { handleAgentModelRequest } from './agent_mcp/model_export.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { resolvePlacesFile } from './places_file.ts'
 
@@ -7467,9 +7468,9 @@ function normaliseIntrinsics(value: unknown): FrameObservation['intrinsics'] {
 // comma-separated; in `?token=` only with AGENT_MCP_URL_KEYS=1, for ChatGPT. Every answer is cut by the scan assist
 // redaction, so it needs the Places registry, which PROJECTS_FILE (declared further down) names, read per request.
 if (AGENT_MCP) {
-  app.all('/api/mcp', async (c) => {
-    const queryKey = c.req.query('token')
-    const tokens = agentMcpTokens(queryKey, c.req.header('authorization'), AGENT_MCP_URL_KEYS)
+  // The reads a request's keys open, or the 401 an agent gets without a usable one.
+  const agentReads = async (queryKey: string | undefined, authorization: string | undefined): Promise<PlaceSource | Response> => {
+    const tokens = agentMcpTokens(queryKey, authorization, AGENT_MCP_URL_KEYS)
     if (tokens.length === 0) {
       return agentMcpUnauthorized(queryKey
         ? 'A key in the URL is off on this server: send it as Authorization: Bearer, or set AGENT_MCP_URL_KEYS=1 for ChatGPT.'
@@ -7491,7 +7492,23 @@ if (AGENT_MCP) {
     if ((await source.places()).length === 0) {
       return agentMcpUnauthorized('This key opens no Place on this server. It must be a Place\'s agent key or view-only link token, and it may have expired or been revoked.')
     }
-    return handleAgentMcpRequest(c.req.raw, { source, photos: AGENT_MCP_PHOTOS, values: AGENT_MCP_VALUES, version: PACKAGE_VERSION })
+    return source
+  }
+  const agentOptions = (source: PlaceSource) => ({ source, photos: AGENT_MCP_PHOTOS, values: AGENT_MCP_VALUES, version: PACKAGE_VERSION })
+
+  app.all('/api/mcp', async (c) => {
+    const source = await agentReads(c.req.query('token'), c.req.header('authorization'))
+    return source instanceof Response ? source : handleAgentMcpRequest(c.req.raw, agentOptions(source))
+  })
+  // The files get_3d_model names, written from an allowlist on each request (server/agent_mcp/model_export.ts): the stored
+  // GLBs hold where a scan was taken, values, descriptions and crops. The same keys as /api/mcp.
+  app.get('/api/mcp/models/:place/place.glb', async (c) => {
+    const source = await agentReads(c.req.query('token'), c.req.header('authorization'))
+    return source instanceof Response ? source : handleAgentModelRequest(agentOptions(source), c.req.param('place'), null)
+  })
+  app.get('/api/mcp/models/:place/scans/:filename', async (c) => {
+    const source = await agentReads(c.req.query('token'), c.req.header('authorization'))
+    return source instanceof Response ? source : handleAgentModelRequest(agentOptions(source), c.req.param('place'), c.req.param('filename'))
   })
 }
 

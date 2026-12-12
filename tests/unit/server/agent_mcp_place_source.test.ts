@@ -44,7 +44,9 @@ before(async () => {
   sessionsDir = path.join(scansDir, 'sessions')
   await fs.mkdir(worldsDir, { recursive: true })
   await fs.mkdir(path.join(sessionsDir, 'sess-scan-home'), { recursive: true })
-  await fs.writeFile(path.join(worldsDir, 'home.json'), JSON.stringify(worldFile('home', 'Home', ['scan-home'], '2026-11-30T02:00:00.000Z')))
+  const home = worldFile('home', 'Home', ['scan-home'], '2026-11-30T02:00:00.000Z')
+  Object.assign(home.scans[0]!, { calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' })
+  await fs.writeFile(path.join(worldsDir, 'home.json'), JSON.stringify(home))
   await fs.writeFile(path.join(worldsDir, 'office.json'), JSON.stringify(worldFile('office', 'Office', ['scan-office'], '2026-11-29T02:00:00.000Z')))
   // A Place's own world, listing one scan still filed under it and one since moved to another Place.
   const placeWorld = { ...worldFile('project-p1', '12 Example Lane-Home', ['scan-mine', 'scan-moved'], '2026-11-28T02:00:00.000Z'), projectId: 'p1', members: [{ memberId: 'm1', role: 'viewer', token: 'viewer-1111bbbb-2222-3333-4444-555566667777', createdAt: '2026-11-01T00:00:00.000Z', expiresAt: null }] }
@@ -168,15 +170,35 @@ test('frames are numbered by their place among the kept frames, so a gap in the 
   assertEquals(await src.photo(office!, 'scan-office', 2), null)
 })
 
-test('model links: the whole-Place export when there is one, and each scan GLB on disk', async () => {
-  const src = source(['home', 'office'])
-  const [home, office] = await src.places()
-  // Both are the world's own routes, which take the Place's key; /scans/ needs a Companion session once sign-in is on.
+test('model links: the agent\'s own files, the whole Place only when a scan is placed in it, and each scan with a GLB', async () => {
+  const src = source(['home', 'office', 'default'])
+  const [home, office, unplaced] = await src.places()
+  // Routes of the agent server's, which write the file from an allowlist: never the stored export or GLB.
   assertEquals((await src.modelLinks(home!)).map((l) => [l.format, l.path, l.bytes]), [
-    ['world-glb', '/worlds/home/export.glb', 2048],
-    ['scan-glb', '/worlds/home/scans/scan-home.glb', 4096],
+    ['world-glb', '/api/mcp/models/home/place.glb', undefined],
+    ['scan-glb', '/api/mcp/models/home/scans/scan-home.glb', undefined],
   ])
-  assertEquals(await src.modelLinks(office!), [], 'no export and no GLB on disk')
+  assertEquals(await src.modelLinks(office!), [], 'no GLB on disk')
+  assertEquals((await src.modelLinks(unplaced!)).map((l) => l.format), ['scan-glb'], 'its scan is not placed, so there is no whole Place')
+})
+
+test('a model is read from the optimized copy when the scan has one, and never from a path its manifest names', async () => {
+  const manifest = path.join(scansDir, 'scan-home.manifest.json')
+  const optimized = path.join(scansDir, 'scan-home.opt.glb')
+  const read = async () => {
+    const [model] = await source(['home']).scanModels((await source(['home']).places())[0]!)
+    return [model!.bytes, (await model!.read()).byteLength]
+  }
+  await fs.writeFile(optimized, Buffer.alloc(100))
+  try {
+    for (const [filename, bytes] of [['scan-home.opt.glb', 100], ['../scan-home.opt.glb', 4096], ['gone.glb', 4096]] as const) {
+      await fs.writeFile(manifest, JSON.stringify({ artifacts: { optimized: { filename } } }))
+      assertEquals(await read(), [bytes, bytes], filename)
+    }
+  } finally {
+    await fs.rm(manifest, { force: true })
+    await fs.rm(optimized, { force: true })
+  }
 })
 
 test('a scan whose deletion has been asked for is neither read nor named, nor is the export that may hold a copy of it (C-01)', async () => {
@@ -185,7 +207,8 @@ test('a scan whose deletion has been asked for is neither read nor named, nor is
   assertEquals(await src.scans(home!), [])
   assertEquals(await src.palette(home!), null, 'nor are its frames')
   assertEquals(await src.photo(home!, 'scan-home', 0), null)
-  assertEquals(await src.modelLinks(home!), [], 'the export route serves none until the deletion has run (main.ts)')
+  assertEquals(await src.modelLinks(home!), [])
+  assertEquals(await src.scanModels(home!), [], 'nor is its GLB read for a file')
 })
 
 test('a scan whose session\'s frames are being deleted is described without them, and its model is still linked', async () => {
