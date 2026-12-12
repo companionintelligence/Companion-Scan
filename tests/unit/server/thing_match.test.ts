@@ -7,9 +7,12 @@ import {
   runThingCorrespondence,
   scansLeftOutNote,
   scanTakesPartInThingMatching,
+  THING_MATCH_RADIUS_M,
+  THING_SAME_SCAN_RADIUS_M,
   thingLikesForScan,
 } from '../../../server/thing_match.ts'
 import type { Thing, ThingObservation } from '../../../src/world/types.ts'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 test('normalizes common object synonyms', () => {
@@ -280,4 +283,152 @@ test('a sighting with no facts and no description adds neither key', () => {
   assertEquals('description' in result.observations[0]!, false)
   assertEquals(result.things[0]!.facts, undefined)
   assertEquals(result.things[0]!.description, undefined)
+})
+
+// ── One scan's sightings are different objects (matching is one-to-one) ──────
+
+const NOW = '2026-12-01T00:00:00Z'
+const emptyWorld = (): { worldId: string; things: Thing[]; thingObservations: ThingObservation[] } => ({ worldId: 'w', things: [], thingObservations: [] })
+const carried = (result: { things: Thing[]; observations: ThingObservation[] }) => ({ worldId: 'w', things: result.things, thingObservations: result.observations })
+
+/** One sighting in one scan, `x` metres along the room. */
+function seenAt(scanId: string, name: string, x: number, label = 'chair', observedAt = NOW) {
+  return { scanId, sessionId: null, targetId: `${scanId}:${name}:lod`, label, confidence: 0.9, worldPos: at(x), observedAt }
+}
+
+test('two chairs 0.5 m apart in one scan are two Things, not one that moved', () => {
+  const result = runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 0.5)], NOW)
+  assertEquals(result.things.length, 2)
+  assertEquals(result.things.map((t) => t.changeKind), ['new', 'new'])
+  assertEquals(result.observations.map((o) => o.thingId), result.things.map((t) => t.thingId))
+})
+
+test('four dining chairs 0.55 m apart are four Things, and a rescan keeps four', () => {
+  const row = (scanId: string) => [0, 1, 2, 3].map((i) => seenAt(scanId, `chair_00${i + 1}`, i * 0.55))
+  const first = runThingCorrespondence(emptyWorld(), row('scan-a'), NOW)
+  assertEquals(first.things.length, 4)
+  const second = runThingCorrespondence(carried(first), row('scan-b'), NOW)
+  assertEquals(second.things.length, 4)
+  assertEquals(second.observations.length, 8)
+  assertEquals(second.things.map((t) => t.observationIds.length), [2, 2, 2, 2])
+})
+
+test('one chair seen again a few centimetres away in the same scan is still one Thing', () => {
+  const result = runThingCorrespondence(emptyWorld(), [
+    seenAt('scan-a', 'chair_001', 1.0),
+    seenAt('scan-a', 'chair_002', 1.1),
+    seenAt('scan-a', 'office_chair_003', 1.05, 'office chair'),
+  ], NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(result.things[0]!.observationIds.length, 3)
+})
+
+test('a sighting between two known chairs goes to the nearer one, and no rescan makes another Thing', () => {
+  const first = runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 1.0)], NOW)
+  assertEquals(first.things.length, 2)
+  let world = carried(first)
+  for (const scanId of ['scan-b', 'scan-c', 'scan-d']) {
+    const result = runThingCorrespondence(world, [seenAt(scanId, 'chair_001', 0.4)], NOW)
+    assertEquals(result.things.length, 2, `${scanId} made another Thing`)
+    world = carried(result)
+  }
+  const [near, far] = first.things as [Thing, Thing]
+  const scansOf = (thingId: string) => world.thingObservations.filter((o) => o.thingId === thingId).map((o) => o.scanId)
+  assertEquals(scansOf(near.thingId), ['scan-a', 'scan-b', 'scan-c', 'scan-d'])
+  assertEquals(scansOf(far.thingId), ['scan-a'])
+})
+
+test('an ambiguous sighting is still reported, nearest candidate first, with the Thing it was given to', () => {
+  const first = runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 1.0)], NOW)
+  const result = runThingCorrespondence(carried(first), [seenAt('scan-b', 'chair_001', 0.6)], NOW)
+  const flagged = result.artifacts.filter((a) => a.type === 'thing-ambiguity')
+  assertEquals(flagged.length, 1)
+  const [near, far] = first.things as [Thing, Thing]
+  assertEquals(flagged[0]!.metadata['candidates'], [far.thingId, near.thingId])
+  assertEquals(flagged[0]!.metadata['chosen'], far.thingId)
+  assertEquals(result.things.length, 2)
+})
+
+test('two sightings of one scan never share a Thing beyond the capture\'s merge radius, a known Thing included', () => {
+  // A known chair at 0. This scan sees two chairs, 0.1 m and 0.7 m from it and 0.6 m apart: both are inside the
+  // match radius of the known one, and only the nearer is it.
+  const first = runThingCorrespondence(emptyWorld(), [seenAt('scan-a', 'chair_001', 0)], NOW)
+  const result = runThingCorrespondence(carried(first), [seenAt('scan-b', 'chair_001', 0.1), seenAt('scan-b', 'chair_002', 0.7)], NOW)
+  assertEquals(result.things.length, 2)
+  const known = first.things[0]!
+  assertEquals(
+    result.observations.filter((o) => o.thingId === known.thingId).map((o) => o.targetId),
+    ['scan-a:chair_001:lod', 'scan-b:chair_001:lod'],
+  )
+})
+
+test('a pair of chairs an older run fused is split on the next run, each sighting keeping its id', () => {
+  // What the old matcher stored for two chairs 0.5 m apart in one scan: one Thing holding both sightings.
+  const thing: Thing = {
+    thingId: 'thing-fused', worldId: 'w', canonicalLabel: 'chair', representativeTargetId: 'scan-a:chair_001:lod', position: at(0),
+    firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: ['obs-1', 'obs-2'], createdAt: NOW, updatedAt: NOW,
+    origin: 'matcher', changeKind: 'moved',
+  }
+  const sighting = (observationId: string, name: string, x: number): ThingObservation => ({
+    observationId, thingId: 'thing-fused', scanId: 'scan-a', sessionId: null, targetId: `scan-a:${name}:lod`, label: 'chair',
+    canonicalLabel: 'chair', confidence: 0.9, worldPos: at(x), observedAt: NOW, origin: 'matcher',
+  })
+  const stored = { worldId: 'w', things: [thing], thingObservations: [sighting('obs-1', 'chair_001', 0), sighting('obs-2', 'chair_002', 0.5)] }
+  const result = runThingCorrespondence(stored, [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 0.5)], NOW)
+  assertEquals(result.things.length, 2)
+  assertEquals(result.observations.map((o) => o.observationId), ['obs-1', 'obs-2'])
+  assertEquals(new Set(result.observations.map((o) => o.thingId)).size, 2)
+  const kept = result.things.find((t) => t.thingId === 'thing-fused')!
+  assertEquals(kept.observationIds, ['obs-1'])
+  const other = result.things.find((t) => t.thingId !== 'thing-fused')!
+  assertEquals(other.observationIds, ['obs-2'])
+})
+
+test('a second run over the same scans changes no identity', () => {
+  const row = (scanId: string) => [0, 1, 2, 3].map((i) => seenAt(scanId, `chair_00${i + 1}`, i * 0.55))
+  const first = runThingCorrespondence(emptyWorld(), [...row('scan-a'), ...row('scan-b')], NOW)
+  const again = runThingCorrespondence(carried(first), [...row('scan-a'), ...row('scan-b')], NOW)
+  assertEquals(again.things.map((t) => t.thingId), first.things.map((t) => t.thingId))
+  assertEquals(again.observations.map((o) => [o.observationId, o.thingId]), first.observations.map((o) => [o.observationId, o.thingId]))
+})
+
+/** What an older run stored for two chairs of one scan 0.5 m apart: one Thing holding both sightings. */
+function fusedPair(overrides: { representativeTargetId?: string; secondOrigin?: 'matcher' | 'user' } = {}) {
+  const thing: Thing = {
+    thingId: 'thing-fused', worldId: 'w', canonicalLabel: 'chair', representativeTargetId: overrides.representativeTargetId ?? 'scan-a:chair_001:lod',
+    position: at(0), firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: ['obs-1', 'obs-2'], createdAt: NOW, updatedAt: NOW,
+    origin: 'matcher', changeKind: 'moved',
+  }
+  const sighting = (observationId: string, name: string, x: number, origin: 'matcher' | 'user'): ThingObservation => ({
+    observationId, thingId: 'thing-fused', scanId: 'scan-a', sessionId: null, targetId: `scan-a:${name}:lod`, label: 'chair',
+    canonicalLabel: 'chair', confidence: 0.9, worldPos: at(x), observedAt: NOW, origin,
+  })
+  return {
+    worldId: 'w',
+    things: [thing],
+    thingObservations: [sighting('obs-1', 'chair_001', 0, 'matcher'), sighting('obs-2', 'chair_002', 0.5, overrides.secondOrigin ?? 'matcher')],
+  }
+}
+
+test('splitting a fused pair leaves the sighting the Thing began with on it, whatever order the sidecar lists them in', () => {
+  const stored = fusedPair({ representativeTargetId: 'scan-a:chair_002:lod' })
+  const result = runThingCorrespondence(stored, [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 0.5)], NOW)
+  assertEquals(result.things.length, 2)
+  assertEquals(result.things.find((t) => t.thingId === 'thing-fused')!.observationIds, ['obs-2'])
+  assertEquals(result.observations.find((o) => o.observationId === 'obs-1')!.thingId === 'thing-fused', false)
+})
+
+test('a sighting a person pinned to a Thing is not split off it', () => {
+  const result = runThingCorrespondence(fusedPair({ secondOrigin: 'user' }), [seenAt('scan-a', 'chair_001', 0), seenAt('scan-a', 'chair_002', 0.5)], NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(result.things[0]!.observationIds, ['obs-1', 'obs-2'])
+})
+
+test('the same-scan radius is the capture\'s own merge radius, and narrower than the match radius', () => {
+  // src/spatial/resolver.ts imports three.js and cannot be imported here, so the figure is read from its source.
+  const source = readFileSync(new URL('../../../src/spatial/resolver.ts', import.meta.url), 'utf8')
+  const found = /^const DEDUP_RADIUS_M = ([0-9.]+)/m.exec(source)
+  assertEquals(found !== null, true, 'DEDUP_RADIUS_M is no longer declared as `const DEDUP_RADIUS_M = <metres>` in src/spatial/resolver.ts')
+  assertEquals(THING_SAME_SCAN_RADIUS_M, Number(found![1]))
+  assertEquals(THING_SAME_SCAN_RADIUS_M < THING_MATCH_RADIUS_M, true)
 })

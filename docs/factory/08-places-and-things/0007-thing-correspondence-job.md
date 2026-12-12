@@ -206,22 +206,25 @@ A `Thing` records `label` (the most recent non-empty observed label) plus
 `labelHistory`, so the drift is preserved rather than overwritten. The match itself is
 made on the canonical form; the display label is whatever was seen last.
 
-**Uniqueness / ambiguity.** For an observation *o* in session B and a candidate set
-*C* = every `Thing` whose last known position is within `THING_MATCH_RADIUS_M` of *o*
-and whose canonical label is equivalent:
+**Uniqueness / ambiguity.** *Amended 2026-12-11.* The first version of this rule left an observation with two
+candidates unmatched and gave it a new `Thing`. That made one more candidate each time, so a room with two known
+chairs gained a `Thing` at every rescan; and with one candidate it fused two chairs 0.5 m apart into one `Thing`
+that "moved". A scan lists each object it found once, so the matcher works one scan at a time and the rules follow
+from that. For an observation *o* of scan B, with *C* = every `Thing` whose position is within `THING_MATCH_RADIUS_M`
+of *o*, whose canonical label is equivalent, and that holds no other observation of B:
 
-- `|C| == 0` → *o* starts a new `Thing`.
-- `|C| == 1` → match.
-- `|C| >= 2` → **leave unmatched and surface it.** Do not pick the nearest. Do not
-  break the tie by confidence, recency, or label specificity. The unmatched observation
-  gets its own fresh `Thing` — every observation always has a `thingId`, so 0008 can
-  still render it — and the ambiguity is recorded both in the job's `result` string and
-  as a `thing-ambiguity` artifact entry naming the observation and its candidates, so a
-  person can see it and correct it. Two dining chairs 0.5 m apart is the canonical case,
-  and guessing there is exactly how a wrong tag gets propagated for the rest of time.
+- `|C| >= 1` → *o* goes to the nearest of *C*. Two candidates are no reason to make a third `Thing`; the ambiguity is
+  recorded as a `thing-ambiguity` artifact that names the observation, its candidates (nearest first) and the `Thing`
+  it was given to, so a person can see it and correct it.
+- `|C| == 0` → *o* joins a `Thing` that B already has only when it is within `THING_SAME_SCAN_RADIUS_M` (0.4 m, the
+  capture's own merge radius) of an observation that `Thing` holds, which is the same object seen again. Otherwise
+  it starts a new `Thing`.
 
-Matching is greedy over observations sorted by ascending distance to their single
-candidate, and a `Thing` may claim at most one observation per scan.
+Matching is greedy over (observation, `Thing`) pairs sorted by ascending distance; at equal distance the observation
+that comes first in the sidecar wins, then the `Thing` filed first. A `Thing` claims at most one observation per scan,
+apart from the same-object rule above. A run also tells apart a pair that an older run fused: a `Thing` does not keep
+two observations of one scan further apart than `THING_SAME_SCAN_RADIUS_M`. The one it began with stays and the other
+takes a `Thing` of its own, each keeping its `observationId`, unless a person pinned it (`origin: 'user'`).
 
 ### The outcome vocabulary
 
@@ -470,8 +473,8 @@ No changes to `WorldDetection`, `DetectObject`, `FurnitureItem`, `EditPatch`, or
 - [ ] The job is idempotent under rules R1–R4: a second run over unchanged input changes
       nothing but `updatedAt`
 - [ ] A user-origin observation link survives a matcher re-run untouched
-- [ ] Ambiguous observations (two or more candidates in radius) are left unmatched and
-      named in the job's `result` and artifacts
+- [ ] Ambiguous observations (two or more candidates in radius) go to the nearest candidate and
+      are named in a `thing-ambiguity` artifact, nearest candidate first (amended 2026-12-11)
 - [ ] Label drift across `chair` / `armchair` / `seat` resolves to one `Thing`, with the
       drift preserved in `labelHistory`
 - [ ] `deno task check`, `deno task test`, `npm run verify` all pass
@@ -495,9 +498,11 @@ Deno, in `thing_match.test.ts` (registered in `deno.json:8`):
       in session 2, reports `removed`
 - [ ] The same absence **without** nearby coverage within `THING_COVERAGE_RADIUS_M` is
       omitted from the change list entirely — asserted as absent, not as `removed`
-- [ ] Ambiguity is left unmatched — two `chair` observations 0.5 m apart in session A,
-      one `chair` between them in session B → B's observation joins neither existing
-      Thing; it gets its own, and the ambiguity is reported
+- [ ] Ambiguity goes to the nearest — two `chair` observations 0.5 m apart in session A,
+      one `chair` between them in session B → B's observation joins the nearer Thing, no
+      `Thing` is made, and the ambiguity is reported (amended 2026-12-11)
+- [ ] Two `chair` observations 0.5 m apart in one scan are two `Thing`s, however the
+      scans before it are arranged (amended 2026-12-11)
 - [ ] The job is idempotent across two runs — run the matcher twice over the same input
       and assert the resulting `things` / `thingObservations` are deep-equal apart from
       `updatedAt` (rule R4), including that every `thingId` and `observationId` is
@@ -529,7 +534,8 @@ npm run verify
       the world file's `things` and `thingObservations` are byte-identical apart from
       `updatedAt`
 - [ ] Given two candidate Things within the match radius of one observation, When the
-      matcher runs, Then it matches neither and the job's `result` names the ambiguity
+      matcher runs, Then it matches the nearer and a `thing-ambiguity` artifact names
+      both (amended 2026-12-11)
 - [ ] Given a user has corrected a correspondence, When the job re-runs, Then the
       correction stands
 - [ ] Given the job crashes mid-run, When the server restarts and boot recovery requeues
@@ -544,11 +550,14 @@ npm run verify
 - **Risk:** A false match silently rewrites history, and 0009 will then propagate a tag
   along it into every future visit. **A wrong match is strictly worse than no match** —
   no match leaves two Things a person can merge later; a wrong match asserts a fact
-  nobody asked to verify. — **Mitigation:** Bias the heuristic toward not matching, and
-  say so in the code: the uniqueness rule (`|C| >= 2` → no match) is not a tiebreak
-  fallback, it is the point. Never guess the nearest. Never break ties. Ship the
-  ambiguity in the job result so a person sees it. The whole design accepts more
-  duplicate Things in exchange for fewer wrong ones.
+  nobody asked to verify. — **Mitigation:** Bias the heuristic toward not matching. Two
+  sightings of one scan are never one `Thing` beyond the capture's merge radius, a
+  `Thing` is claimed once per scan, and a sighting with two candidates goes to the nearer
+  and ships the ambiguity as an artifact so a person sees it. *Amended 2026-12-11:* the
+  first version refused to pick the nearest and made a new `Thing` instead; each new
+  `Thing` was one more candidate, so every rescan made another and a room's inventory
+  grew without bound. A nearest guess that is wrong costs one correction; a `Thing` made
+  at every rescan costs one per rescan.
 - **Risk:** Label instability from the VLM (`chair` → `armchair` → `seat`) breaks
   exact-label matching and splits one object into three Things — which then look like a
   `removed` plus an `added` in the editor. — **Mitigation:** the three-tier

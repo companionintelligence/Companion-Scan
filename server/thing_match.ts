@@ -9,6 +9,14 @@ import { CORE_LABELS, normalizeDetections } from './prompt.ts'
 export const THING_MATCH_RADIUS_M = 0.75
 export const THING_MOVED_MIN_M = 0.15
 export const THING_COVERAGE_RADIUS_M = 3.0
+/**
+ * How far apart two sightings of one scan may be and still be one object: the capture's own merge radius (DEDUP_RADIUS_M in
+ * src/spatial/resolver.ts, which imports three.js and so cannot be imported here). A scan lists an object once, so two records
+ * of one kind closer than this are the same object seen again, and two further apart are two objects, however near both are
+ * to a Thing already on file. THING_MATCH_RADIUS_M is wider because it must also cover an object that was moved and the
+ * alignment error between two scans; neither is at work inside one scan.
+ */
+export const THING_SAME_SCAN_RADIUS_M = 0.4
 export const MAX_THINGS_PER_WORLD = 5000
 
 /**
@@ -277,6 +285,187 @@ function bestDescription(
   return best?.description
 }
 
+/** What one run of the matcher works on: the Things and sightings it started with, and what it adds. */
+interface MatchRun {
+  worldId: string
+  things: Map<string, Thing>
+  observations: Map<string, ThingObservation>
+  artifacts: ThingMatchResult['artifacts']
+  now: string
+}
+
+const naturalKey = (detection: Pick<DetectionLike, 'scanId' | 'targetId'>): string => `${detection.scanId}:${detection.targetId}`
+
+/**
+ * Files a detection as an observation of `thing`, under the id its natural key already has. The sighting's facts are the
+ * scan sidecar's, with what a person gave the old row laid under them, so a re-run against a sidecar that lost a person's
+ * value (an older export of the same walk) does not lose it.
+ */
+function writeObservation(run: MatchRun, detection: DetectionLike, thing: Thing): void {
+  const key = naturalKey(detection)
+  const existing = run.observations.get(key)
+  const observationId = existing?.observationId ?? `thing-obs-${crypto.randomUUID()}`
+  const facts = mergeFacts(
+    { facts: detection.facts ?? {}, sources: detection.factSources ?? {} },
+    userFactsOf(existing?.facts, existing?.factSources),
+  )
+  const description = detection.description ?? existing?.description
+  const observation: ThingObservation = {
+    observationId,
+    thingId: thing.thingId,
+    scanId: detection.scanId,
+    sessionId: detection.sessionId,
+    targetId: detection.targetId,
+    label: detection.label,
+    canonicalLabel: normalizeThingLabel(detection.aiLabel || detection.label),
+    confidence: detection.confidence ?? null,
+    worldPos: detection.worldPos,
+    observedAt: detection.observedAt ?? null,
+    origin: existing?.origin ?? 'matcher',
+    ...(description ? { description } : {}),
+    ...(!isFactsEmpty(facts.facts) ? { facts: facts.facts, factSources: facts.sources } : {}),
+  }
+  // A sighting that changes Thing leaves the first one's list.
+  if (existing && existing.thingId !== thing.thingId) {
+    const previous = run.things.get(existing.thingId)
+    if (previous) previous.observationIds = previous.observationIds.filter(id => id !== observationId)
+  }
+  run.observations.set(key, observation)
+  if (!thing.observationIds.includes(observationId)) thing.observationIds.push(observationId)
+}
+
+/**
+ * One scan's detections, matched to the Things on file. A scan lists each object it found once, so its sightings are
+ * different objects, and the rules follow from that:
+ *
+ *  1. A sighting already on file keeps its Thing. A Thing does not keep two of them further apart than
+ *     THING_SAME_SCAN_RADIUS_M: a pair an older run fused (two chairs 0.5 m apart) is told apart again, the sighting the
+ *     Thing began with staying and the other taking a Thing of its own. A sighting a person pinned (origin 'user') is
+ *     never moved.
+ *  2. A new sighting goes to the nearest Thing of its kind within THING_MATCH_RADIUS_M that holds no other sighting of
+ *     this scan, the nearest pair of sighting and Thing first. Two candidates are not a reason to make a third Thing
+ *     (that made a new one at every rescan, since each new Thing was one more candidate): the nearer wins, and the
+ *     ambiguity is recorded.
+ *  3. What is left joins a Thing this scan already has only when it is within THING_SAME_SCAN_RADIUS_M of a sighting
+ *     that Thing holds, which is the same object seen again. Otherwise it is a new Thing.
+ */
+function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void {
+  const { things, observations } = run
+  const kindOf = (detection: DetectionLike): string => detection.aiLabel || detection.label
+
+  // 1. Sightings on file. `anchors` is where each Thing's sightings of this scan stand, for rule 3.
+  const onFile = new Map<string, DetectionLike[]>()
+  const filed = new Set<DetectionLike>()
+  for (const detection of group) {
+    const existing = observations.get(naturalKey(detection))
+    if (!existing || !things.has(existing.thingId)) continue
+    filed.add(detection)
+    const list = onFile.get(existing.thingId)
+    if (list) list.push(detection)
+    else onFile.set(existing.thingId, [detection])
+  }
+  const anchors = new Map<string, Vec3[]>()
+  const released = new Set<DetectionLike>()
+  for (const [thingId, sightings] of onFile) {
+    const thing = things.get(thingId)!
+    const ordered = [...sightings].sort((a, b) => Number(b.targetId === thing.representativeTargetId) - Number(a.targetId === thing.representativeTargetId))
+    const kept: Vec3[] = []
+    for (const detection of ordered) {
+      const pinned = observations.get(naturalKey(detection))!.origin === 'user'
+      if (kept.length > 0 && !pinned && nearestDistance(detection.worldPos, kept) > THING_SAME_SCAN_RADIUS_M) {
+        released.add(detection)
+        continue
+      }
+      kept.push(detection.worldPos)
+      writeObservation(run, detection, thing)
+    }
+    anchors.set(thingId, kept)
+  }
+  const claim = (thing: Thing, at: Vec3): void => {
+    const held = anchors.get(thing.thingId)
+    if (held) held.push(at)
+    else anchors.set(thing.thingId, [at])
+  }
+  const fresh = group.filter(detection => !filed.has(detection) || released.has(detection))
+
+  // 2. The nearest pairs of new sighting and free Thing first.
+  const order = new Map([...things.keys()].map((id, index) => [id, index]))
+  const free = [...things.values()].filter(thing => !anchors.has(thing.thingId))
+  const pairs: Array<{ index: number; thing: Thing; d: number }> = []
+  const candidates = new Map<number, Thing[]>()
+  fresh.forEach((detection, index) => {
+    const found = thingCandidates(free, kindOf(detection), detection.worldPos)
+    if (found.length > 1) candidates.set(index, found)
+    for (const thing of found) pairs.push({ index, thing, d: distance(thing.position, detection.worldPos) })
+  })
+  pairs.sort((a, b) => a.d - b.d || a.index - b.index || order.get(a.thing.thingId)! - order.get(b.thing.thingId)!)
+  const matched = new Map<number, Thing>()
+  const taken = new Set<string>()
+  for (const pair of pairs) {
+    if (matched.has(pair.index) || taken.has(pair.thing.thingId)) continue
+    matched.set(pair.index, pair.thing)
+    taken.add(pair.thing.thingId)
+  }
+
+  // Each new sighting in turn: its match, else the same object seen again (3), else a Thing of its own.
+  fresh.forEach((detection, index) => {
+    let thing = matched.get(index)
+    if (thing) {
+      const moved = distance(thing.position, detection.worldPos) >= THING_MOVED_MIN_M
+      thing.lastSeenScanId = detection.scanId
+      thing.updatedAt = run.now
+      thing.changeKind = moved ? 'moved' : 'matched'
+    } else {
+      let nearest = Infinity
+      for (const [thingId, positions] of anchors) {
+        const held = things.get(thingId)!
+        if (!sameThingKind(held.canonicalLabel, kindOf(detection))) continue
+        const d = nearestDistance(detection.worldPos, positions)
+        if (d <= THING_SAME_SCAN_RADIUS_M && d < nearest) {
+          nearest = d
+          thing = held
+        }
+      }
+    }
+    if (!thing) {
+      if (things.size >= MAX_THINGS_PER_WORLD) throw new Error(`World has more than ${MAX_THINGS_PER_WORLD} things`)
+      thing = {
+        thingId: `thing-${crypto.randomUUID()}`,
+        worldId: run.worldId,
+        canonicalLabel: normalizeThingLabel(kindOf(detection)),
+        representativeTargetId: detection.targetId,
+        position: detection.worldPos,
+        firstSeenScanId: detection.scanId,
+        lastSeenScanId: detection.scanId,
+        observationIds: [],
+        createdAt: run.now,
+        updatedAt: run.now,
+        origin: 'matcher',
+        changeKind: 'new',
+      }
+      things.set(thing.thingId, thing)
+    }
+    claim(thing, detection.worldPos)
+    writeObservation(run, detection, thing)
+
+    const found = candidates.get(index)
+    if (found) {
+      run.artifacts.push({
+        type: 'thing-ambiguity',
+        label: `Ambiguous ${normalizeThingLabel(kindOf(detection))}`,
+        metadata: {
+          scanId,
+          targetId: detection.targetId,
+          candidates: [...found]
+            .sort((a, b) => distance(a.position, detection.worldPos) - distance(b.position, detection.worldPos) || order.get(a.thingId)! - order.get(b.thingId)!)
+            .map(candidate => candidate.thingId),
+          chosen: thing.thingId,
+        },
+      })
+    }
+  })
+}
+
 export function runThingCorrespondence(
   world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'>,
   detections: DetectionLike[],
@@ -285,66 +474,16 @@ export function runThingCorrespondence(
   const things = new Map(world.things.map(thing => [thing.thingId, { ...thing, observationIds: [...thing.observationIds] }]))
   const observations = new Map(world.thingObservations.map(obs => [`${obs.scanId}:${obs.targetId}`, { ...obs }]))
   const artifacts: ThingMatchResult['artifacts'] = []
+  const run: MatchRun = { worldId: world.worldId, things, observations, artifacts, now }
 
+  // One scan at a time, in the order the scans first appear.
+  const byScan = new Map<string, DetectionLike[]>()
   for (const detection of detections) {
-    // What kind of thing it is: the vision model's label when a person relabelled it, so the relabel does not split it.
-    const kindLabel = detection.aiLabel || detection.label
-    const canonical = normalizeThingLabel(kindLabel)
-    const naturalKey = `${detection.scanId}:${detection.targetId}`
-    const existingObservation = observations.get(naturalKey)
-    const existingThing = existingObservation ? things.get(existingObservation.thingId) : null
-    let thing = existingThing ?? uniqueCandidate([...things.values()], kindLabel, detection.worldPos)
-
-    if (!thing) {
-      if (things.size >= MAX_THINGS_PER_WORLD) throw new Error(`World has more than ${MAX_THINGS_PER_WORLD} things`)
-      thing = {
-        thingId: `thing-${crypto.randomUUID()}`,
-        worldId: world.worldId,
-        canonicalLabel: canonical,
-        representativeTargetId: detection.targetId,
-        position: detection.worldPos,
-        firstSeenScanId: detection.scanId,
-        lastSeenScanId: detection.scanId,
-        observationIds: [],
-        createdAt: now,
-        updatedAt: now,
-        origin: 'matcher',
-        changeKind: 'new',
-      }
-      things.set(thing.thingId, thing)
-    } else if (!existingThing) {
-      const moved = distance(thing.position, detection.worldPos) >= THING_MOVED_MIN_M
-      thing.lastSeenScanId = detection.scanId
-      thing.updatedAt = now
-      thing.changeKind = moved ? 'moved' : 'matched'
-    }
-
-    const observationId = existingObservation?.observationId ?? `thing-obs-${crypto.randomUUID()}`
-    // The sighting's facts as its scan's sidecar gives them, with what a person gave the old row laid under them, so a
-    // re-run against a sidecar that lost a person's value (an older export of the same walk) does not lose it.
-    const facts = mergeFacts(
-      { facts: detection.facts ?? {}, sources: detection.factSources ?? {} },
-      userFactsOf(existingObservation?.facts, existingObservation?.factSources),
-    )
-    const description = detection.description ?? existingObservation?.description
-    const observation: ThingObservation = {
-      observationId,
-      thingId: thing.thingId,
-      scanId: detection.scanId,
-      sessionId: detection.sessionId,
-      targetId: detection.targetId,
-      label: detection.label,
-      canonicalLabel: canonical,
-      confidence: detection.confidence ?? null,
-      worldPos: detection.worldPos,
-      observedAt: detection.observedAt ?? null,
-      origin: existingObservation?.origin ?? 'matcher',
-      ...(description ? { description } : {}),
-      ...(!isFactsEmpty(facts.facts) ? { facts: facts.facts, factSources: facts.sources } : {}),
-    }
-    observations.set(naturalKey, observation)
-    if (!thing.observationIds.includes(observationId)) thing.observationIds.push(observationId)
+    const group = byScan.get(detection.scanId)
+    if (group) group.push(detection)
+    else byScan.set(detection.scanId, [detection])
   }
+  for (const [scanId, group] of byScan) matchScan(run, scanId, group)
 
   // Each Thing's facts and description, from all of its observations (this run's and the ones kept from before).
   const byThing = new Map<string, ThingObservation[]>()
@@ -364,29 +503,16 @@ export function runThingCorrespondence(
     if (description) thing.description = description
   }
 
-  for (const detection of detections) {
-    const kindLabel = detection.aiLabel || detection.label
-    const canonical = normalizeThingLabel(kindLabel)
-    const matches = thingCandidates([...things.values()], kindLabel, detection.worldPos)
-    if (matches.length > 1) {
-      artifacts.push({
-        type: 'thing-ambiguity',
-        label: `Ambiguous ${canonical}`,
-        metadata: { scanId: detection.scanId, targetId: detection.targetId, candidates: matches.map(t => t.thingId) },
-      })
-    }
-  }
-
   return { things: [...things.values()], observations: [...observations.values()], artifacts }
-}
-
-/** The one Thing near `pos` of the same kind as a sighting labelled `label`, or null when there is none or several. */
-function uniqueCandidate(things: Thing[], label: string, pos: Vec3): Thing | null {
-  const candidates = thingCandidates(things, label, pos)
-  return candidates.length === 1 ? candidates[0] : null
 }
 
 function distance(a: Vec3, b: Vec3): number {
   return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
+}
+
+function nearestDistance(pos: Vec3, among: readonly Vec3[]): number {
+  let best = Infinity
+  for (const other of among) best = Math.min(best, distance(pos, other))
+  return best
 }
 
