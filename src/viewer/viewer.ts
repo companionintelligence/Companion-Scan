@@ -146,10 +146,13 @@ import {
   hiddenObjects,
   layerCountText,
   layerHasContent,
+  layerIndexHasDepth,
   layersWithContent,
   listedLayerTypes,
+  pointsLayerOf,
   unhidePatch,
   visibilitySaveKey,
+  type DrawnLayers,
   type HiddenObject,
   type LayerContent,
 } from './layer-rows'
@@ -2266,7 +2269,9 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
     const name = `${obj.name} ${data['tag'] ?? ''} ${data['label'] ?? ''}`.toLowerCase()
 
     if (obj instanceof THREE.Points) {
-      addLayerNode(layers, 'points', obj)
+      // The LiDAR depth layer is a point cloud of its own, tagged by the exporter (src/shared/lidar-glb.ts), and it is the
+      // Depth layer, not the Point cloud: the feature points have their switch, and this has the Depth row's.
+      addLayerNode(layers, pointsLayerOf(obj.userData), obj)
     } else if (obj instanceof THREE.Mesh) {
       // The runtime's room planes are the Planes layer, its meshes the Meshes layer (./scene-nodes.ts). The marker of an
       // object added by hand is an object's mesh, whatever its label says ("floor lamp").
@@ -2283,10 +2288,15 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
   return layers
 }
 
+/**
+ * The scan's feature point cloud: what the distance LOD thins, the HUD counts and the alignment checks fit. The LiDAR depth
+ * layer is not in it. It is up to a million points under a switch of its own, and counting it here would change the
+ * HUD's number and put it through a per-frame bounding box pass for a layer that starts hidden.
+ */
 function collectPoints(root: THREE.Object3D): THREE.Points[] {
   const points: THREE.Points[] = []
   root.traverse((obj) => {
-    if (obj instanceof THREE.Points) points.push(obj)
+    if (obj instanceof THREE.Points && pointsLayerOf(obj.userData) === 'points') points.push(obj)
   })
   return points
 }
@@ -5090,8 +5100,8 @@ function renderLayerPanel(): void {
   list.innerHTML = ''
 
   // The rows: every layer the editor draws, without the static splat (Splat tools has its controls) and without
-  // Depth and Semantic masks, which nothing draws yet (./layer-rows.ts, F-19).
-  for (const type of listedLayerTypes()) {
+  // Semantic masks, which nothing draws yet, or Depth, unless a scan carries a LiDAR layer (./layer-rows.ts, F-19).
+  for (const type of listedLayerTypes(drawnLayers())) {
     const row = document.createElement('label')
     row.className = 'layer-item'
     row.dataset['layer'] = type
@@ -5415,6 +5425,16 @@ async function refreshJobs(): Promise<void> {
   renderWorldPanel()
 }
 
+/**
+ * What the Place has that gives an otherwise unlisted layer its row: today the LiDAR depth layer, when a scan's manifest
+ * says its GLB carries one, or a loaded scan's GLB has the node (./layer-rows.ts).
+ */
+function drawnLayers(): DrawnLayers {
+  const inManifest = world?.scans.some((scan) => layerIndexHasDepth(scan.layerIndex)) ?? false
+  const inScene = [...loadedScans.values()].some((scan) => (scan.layerNodes.get('depth')?.size ?? 0) > 0)
+  return { depth: inManifest || inScene }
+}
+
 /** What the Place's scans hold for one layer: the counts their manifests report, and the objects loaded in the scene. */
 function layerContent(type: LayerType): LayerContent {
   const manifestCounts = world?.scans
@@ -5473,7 +5493,7 @@ function renderToolbarSummary(queueJobs: WorldJob[]): void {
   setText('toolbar-project-name', world.name)
   setText('toolbar-scan-count', String(world.scans.length))
   // How many layer rows have something to show in this Place, not the number of layer types there are (F-19).
-  setText('toolbar-layer-count', String(layersWithContent(layerContent)))
+  setText('toolbar-layer-count', String(layersWithContent(layerContent, drawnLayers())))
   // Job progress: the jobs finished out of every job the Place has, with a bar.
   setText('toolbar-job-count', `${finished} / ${queueJobs.length}`)
   const fill = document.getElementById('toolbar-job-fill')
@@ -5608,7 +5628,8 @@ function applyLayerVisibility(): void {
 
 function layerVisibilityFor(type: LayerType, pointsAllowedByMode: boolean, meshesAllowedByMode: boolean): boolean {
   if (!globalLayerVisible[type]) return false
-  if (type === 'points') return pointsAllowedByMode
+  // Depth is a point cloud, so it goes with the point cloud's view modes (not drawn in wireframe).
+  if (type === 'points' || type === 'depth') return pointsAllowedByMode
   if (type === 'mesh' || type === 'floor' || type === 'detections') return meshesAllowedByMode
   return true
 }

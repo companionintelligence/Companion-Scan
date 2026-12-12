@@ -1,7 +1,7 @@
 /**
  * What the LiDAR layer looks like in a scan's GLB, in one place: the exporter writes it (src/export/lidar-gltf.ts), the editor
- * finds it (src/viewer/viewer.ts), and the scan audit checks it (scripts/audit-scan-glb.mjs, which reads these names as text, since
- * it is plain JavaScript and cannot import this).
+ * finds it (src/viewer/layer-rows.ts `pointsLayerOf`, used by src/viewer/viewer.ts), and the scan audit checks it
+ * (scripts/audit-scan-glb.mjs, which imports the tag from here).
  *
  * The layer is a group `lidar-points` in the room group, beside `point-cloud`, with one THREE.Points child for each tracking epoch the
  * walk had (`lidar-points-e0`, `lidar-points-e1`, …). The epochs are separate nodes because the AR world is not the same one after a
