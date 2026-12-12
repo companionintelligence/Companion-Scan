@@ -164,6 +164,25 @@ test('what changed since the 10th: the lamp moved 0.5 m, the drill went, the pla
   assert(changes.notes.some((n) => n.includes('1 object was seen for the first time in parts of the Place no earlier scan walked near')), changes.notes.join(' | '))
 })
 
+test('what changed: a thing that moved or appeared and then went is gone, and one gone before the date is no change since it (MCP-06)', () => {
+  // A walk of the living room on the 25th finds only the sofa.
+  const s4: ScanInput = { scan: placedScan('s4', '2026-11-25T18:00:00.000Z', 'area-living'), meta: { detections: [d('sofa', 1, 0.4, 1, 'scene-volume')] }, cameraPath: LIVING_WALK }
+  const scans = [...SCANS, s4]
+  const { things, placementOf } = placeObjects(WORLD, scans)
+  const since = (date: string) => Object.fromEntries(changesSince(things, scans, Date.parse(date), placeIndex(scans, AREAS), placementOf).changes.map((c) => [c.label, c]))
+
+  const tenth = since('2026-11-10')
+  assertEquals(Object.keys(tenth).sort(), ['drill', 'lamp', 'plant'])
+  assertEquals([tenth['lamp']!.change, tenth['lamp']!.at.scan, tenth['lamp']!.movedBy?.value, tenth['lamp']!.evidence.length], ['removed', 's4', 0.5, 3])
+  assertEquals([tenth['plant']!.change, tenth['plant']!.at.scan, tenth['plant']!.movedBy], ['removed', 's4', undefined])
+  assertEquals([tenth['drill']!.change, tenth['drill']!.at.scan], ['removed', 's2'])
+
+  // Since the 22nd the lamp and the plant went; the drill was gone before then, and the lamp's move was before then.
+  const later = since('2026-11-22')
+  assertEquals(Object.keys(later).sort(), ['lamp', 'plant'])
+  assertEquals([later['lamp']!.change, later['lamp']!.at.scan, later['lamp']!.movedBy], ['removed', 's4', undefined])
+})
+
 test('what changed: nothing to compare before the first placed scan or after the last', () => {
   const { things, index, placementOf } = place()
   const early = changesSince(things, SCANS, Date.parse('2026-10-01'), index, placementOf)

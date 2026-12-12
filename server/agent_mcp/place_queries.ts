@@ -11,9 +11,10 @@
  *
  * **Changes** compare sightings in the Place frame only: a scan not placed in the Place has positions no other scan's
  * compare with. They are worked out from the sightings and their dates, with the matcher's own thresholds
- * (server/thing_match.ts): moved when two sightings are at least THING_MOVED_MIN_M apart; gone when a later scan's walk
- * passed within THING_COVERAGE_RADIUS_M of where it stood and did not see it; new when an earlier scan's walk passed that
- * close and did not see it. A Thing's stored `changeKind` says only what the last matching run did, so it is not used
+ * (server/thing_match.ts): moved when two sightings are at least THING_MOVED_MIN_M apart; gone when a scan walked after
+ * it was last seen passed within THING_COVERAGE_RADIUS_M of where it stood and did not see it, even if it had moved or
+ * appeared since the date asked about (one gone before that date did not change since); new when an earlier scan's walk
+ * passed that close and did not see it. A Thing's stored `changeKind` says only what the last matching run did, so it is not used
  * for a question about a date, and nothing sets `removed` yet. A placed scan the stored Things do not hold yet (placed
  * after the Understand step last ran) is left out until the step runs again, and the answer names it.
  */
@@ -299,7 +300,8 @@ export function changesSince(
     return result
   }
   const walksBefore = comparedBefore.map((input) => ({ input, walk: walkInPlace(input) }))
-  const walksAfter = comparedAfter.map((input) => ({ input, walk: walkInPlace(input) }))
+  // Every compared walk, oldest first.
+  const walks = [...walksBefore, ...comparedAfter.map((input) => ({ input, walk: walkInPlace(input) }))]
   let firstSeenUnwalked = 0
   for (const thing of things) {
     const o = thing.object
@@ -309,21 +311,34 @@ export function changesSince(
     const later = dated.filter((s) => timeOf(s.observedAt) >= since)
     const area = index.area(thing)
     const base = { id: o.id, label: o.label, ...(o.name ? { name: o.name } : {}), area: area ? areaRef(area) : null }
-    if (earlier.length > 0 && later.length > 0) {
-      const was = earlier.at(-1)!, now = later.at(-1)!
+    const last = dated.at(-1)
+    if (!last) continue
+    /** How far it went from where it was at `since`, or nothing under the matcher's threshold. */
+    const movement = () => {
+      const was = earlier.at(-1), now = later.at(-1)
+      if (!was || !now) return null
       const moved = distance3(was.worldPos, now.worldPos)
-      if (moved < THING_MOVED_MIN_M) continue
+      if (moved < THING_MOVED_MIN_M) return null
       const a = placementOf(was), b = placementOf(now)
-      const movedBy = lengthFigure(units, round(moved), weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
+      return lengthFigure(units, round(moved), weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
+    }
+    // Gone: a walk made after anything last saw it (a sighting a person hid included) passed where it stood.
+    const seenAt = Math.max(...[...dated, ...(thing.hidden ?? [])].map((s) => timeOf(s.observedAt)).filter(Number.isFinite))
+    const passer = walks.find(({ input, walk }) => timeOf(input.scan.capturedAt) > seenAt && walkedNear(walk, last.worldPos))
+    if (passer) {
+      // Gone before the date already: nothing about it changed since.
+      if (timeOf(passer.input.scan.capturedAt) < since) continue
+      const movedBy = movement()
+      result.changes.push({
+        ...base, change: 'removed', at: scanRef(passer.input), position: o.position, ...(movedBy ? { movedBy } : {}), confidence: 'low',
+        evidence: [...(movedBy ? [movedBy.evidence[0]!] : []), last.observationId, passer.input.scan.scanId],
+      })
+    } else if (earlier.length > 0 && later.length > 0) {
+      const movedBy = movement()
+      if (!movedBy) continue
+      const now = later.at(-1)!
       const scan = index.scans.get(now.scanId)
       result.changes.push({ ...base, change: 'moved', at: scan ? scanRef(scan) : index.lastSeen(thing), position: o.position, movedBy, confidence: movedBy.confidence, evidence: movedBy.evidence })
-    } else if (earlier.length > 0) {
-      // A later walk saw it, and a person hid that sighting: it is not gone.
-      if (thing.hidden?.some((s) => timeOf(s.observedAt) >= since)) continue
-      const last = earlier.at(-1)!
-      const passer = walksAfter.find(({ walk }) => walkedNear(walk, last.worldPos))
-      if (!passer) continue
-      result.changes.push({ ...base, change: 'removed', at: scanRef(passer.input), position: o.position, confidence: 'low', evidence: [last.observationId, passer.input.scan.scanId] })
     } else if (later.length > 0) {
       // An earlier walk saw it, and a person hid that sighting: it is not new.
       if (thing.hidden?.some((s) => timeOf(s.observedAt) < since)) continue
@@ -339,7 +354,7 @@ export function changesSince(
   }
   result.changes.sort((a, b) => (b.at.capturedAt ?? '').localeCompare(a.at.capturedAt ?? '') || a.change.localeCompare(b.change) || a.label.localeCompare(b.label))
   if (result.changes.some((c) => c.change !== 'moved')) {
-    notes.push(`An object is called gone when a later scan's walk passed within ${THING_COVERAGE_RADIUS_M} m of where it stood without the vision model seeing it, and new when an earlier walk passed that close without seeing it. The vision model misses things, so both are guesses to check, not facts.`)
+    notes.push(`An object is called gone when a later scan's walk passed within ${THING_COVERAGE_RADIUS_M} m of where it stood without the vision model seeing it, even if it had moved or appeared since that date first, and new when an earlier walk passed that close without seeing it. The vision model misses things, so both are guesses to check, not facts.`)
   }
   if (result.changes.some((c) => c.change === 'moved')) {
     notes.push(`An object moved when two sightings of it are at least ${THING_MOVED_MIN_M} ${units === 'session' ? 'session units' : 'm'} apart; a position from a depth reading or a hit test is a point on its surface, so a short move can be the sightings, not the object.`)

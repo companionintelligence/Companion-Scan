@@ -212,9 +212,10 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   (`server/agent_mcp/place_queries.ts`, `tests/unit/server/agent_mcp_place_queries.test.ts`).
 - **Changes** compare only scans placed in the Place, by their capture dates, using the matcher's thresholds
   (`server/thing_match.ts`). An object *moved* when its last sighting before the date and its last one after are at
-  least 0.15 m apart. It is *gone* when a later scan's walk passed within 3 m of where it stood without the vision model
-  seeing it, and *new* when an earlier walk passed that close without seeing it; both are low-confidence guesses, since
-  the vision model misses things. An object first seen where no earlier walk went is not called new, and the answer
+  least 0.15 m apart. It is *gone* (`removed`) when a scan walked after it was last seen passed within 3 m of where it
+  stood without the vision model seeing it, even if it had moved or appeared since the date first; one gone before the
+  date did not change since. It is *new* when an earlier walk passed that close without seeing it. Both are
+  low-confidence guesses, since the vision model misses things. An object first seen where no earlier walk went is not called new, and the answer
   counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
   `changeKind` says only what the last matching run did, so it is not used for a question about a date. A placed scan
   added since the Understand step last ran is left out of the comparison until the step runs again, and the notes name
