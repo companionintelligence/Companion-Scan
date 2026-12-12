@@ -66,14 +66,14 @@ extension CaptureTraining {
         opticalFlowDiagnostics: CaptureOpticalFlow.Parameters,
         flowSoftWeight: CaptureOpticalFlow.WeightParameters,
         log: (String) -> Void
-    ) -> IntakeResult {
+    ) throws -> IntakeResult {   // Companion Scan: throws CaptureTrainingError where upstream stopped the process.
         // If frames with abnormal translation (1e6+ m) from e.g. ARKit loop closure misfires slip
         // in, the scene scale blows up and breaks everything downstream, so exclude them before BA.
         let cleanScene = filterPoseOutliers(scene: scene, log: log)
         if cleanScene.frames.count < scene.frames.count {
             log("CapturedScene after outlier filter: \(cleanScene.frames.count) frames")
         }
-        precondition(!cleanScene.frames.isEmpty, "all frames filtered out as outliers (pose corruption)")
+        guard !cleanScene.frames.isEmpty else { throw CaptureTrainingError.everyFrameHadACorruptPose }   // Companion Scan
         let qualityScene = CaptureFrameQualityFilter.filter(
             scene: cleanScene,
             parameters: frameQualityFilter,
@@ -82,7 +82,7 @@ extension CaptureTraining {
         if qualityScene.frames.count < cleanScene.frames.count {
             log("CapturedScene after quality filter: \(qualityScene.frames.count) frames")
         }
-        precondition(!qualityScene.frames.isEmpty, "all frames filtered out by quality filter")
+        guard !qualityScene.frames.isEmpty else { throw CaptureTrainingError.everyFrameFailedTheQualityFilter }   // Companion Scan
         let flowSummary = CaptureOpticalFlow.analyze(
             frames: qualityScene.frames,
             parameters: opticalFlowDiagnostics,

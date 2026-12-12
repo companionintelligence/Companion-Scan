@@ -360,15 +360,9 @@ pub async fn splat_solve_run(
             return Err(error("bad-frame", "The frames have not arrived."));
         }
         let log = fs::File::create(current.dir.join("solver.log")).map_err(|e| io_error("The log could not be made", e))?;
+        let holdout = splat_input::holdout_every(std::env::var(splat_input::HOLDOUT_ENV).ok().as_deref());
         let child = Command::new(path)
-            .arg("--session")
-            .arg(current.dir.join("session"))
-            .arg("--out")
-            .arg(current.dir.join("out"))
-            // A Mac has the time and memory for it; the solver falls back to standard under 12 GB.
-            .arg("--quality")
-            .arg("high")
-            .arg("--exit-with-parent")
+            .args(splat_input::solver_args(&current.dir.join("session"), &current.dir.join("out"), holdout))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(log)
@@ -416,6 +410,8 @@ fn settle(
             "frames": done.get("frames"),
             "iterations": done.get("iterations"),
             "seconds": done.get("seconds"),
+            // The held-out and training PSNR and SSIM, when the solve was asked for them (null otherwise).
+            "holdout": done.get("holdout"),
         }));
     }
     if mine {
@@ -531,5 +527,50 @@ pub fn register(builder: Builder<Wry>) -> Builder<Wry> {
 pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     if let RunEvent::Exit = event {
         app.state::<Solver>().abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    /// A job whose solver has just exited, in a folder that holds the three files a finished solve leaves.
+    fn finished_job(name: &str) -> (Jobs, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("splat-solve-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("out")).unwrap();
+        for output in [Output::Ply, Output::Spz, Output::View] {
+            fs::write(dir.join("out").join(output.file_name()), b"x").unwrap();
+        }
+        let job = Job {
+            id: "job".to_string(),
+            dir: dir.clone(),
+            expected: BTreeSet::new(),
+            received: BTreeSet::new(),
+            bytes: 0,
+            phase: Phase::Running,
+            solver: None,
+            cancelled: false,
+            name: None,
+        };
+        (Arc::new(Mutex::new(Some(job))), dir)
+    }
+
+    #[test]
+    fn a_finished_solve_hands_on_the_scores_it_printed_and_null_when_it_printed_none() {
+        let scored = json!({
+            "event": "done", "gaussians": 42, "frames": 60, "iterations": 12000, "seconds": 196.2, "name": "splat-x",
+            "holdout": { "heldOut": { "psnr": 27.308, "ssim": 0.9151 }, "training": { "psnr": 28.936, "ssim": 0.9432 } },
+        });
+        let plain = json!({ "event": "done", "gaussians": 42, "frames": 60, "iterations": 12000, "seconds": 196.2, "name": "splat-y" });
+        for (name, done, expected) in [("scored", scored.clone(), scored["holdout"].clone()), ("plain", plain, Value::Null)] {
+            let (jobs, dir) = finished_job(name);
+            let outcome = Outcome { done: Some(done), error: None };
+            let summary = settle(&jobs, "job", &dir, Ok(ExitStatus::from_raw(0)), outcome).unwrap();
+            assert_eq!(summary["holdout"], expected, "{name}");
+            assert_eq!(summary["gaussians"], json!(42), "{name}");
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }

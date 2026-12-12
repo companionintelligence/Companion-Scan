@@ -22,8 +22,9 @@ Not vendored: the app (`App/`), `SplatViewerKit` and its `StepMesh` Rust library
 
 Every changed line is marked `Companion Scan`. The changes let the app pause a solve while it is not
 on screen (iOS does not allow GPU work then, and MLX ends the process when a command buffer fails)
-and cancel one, which upstream cannot, and let the Mac's solve of a server session match frames the
-way bundle adjustment does.
+and cancel one, which upstream cannot, let the Mac's solve of a server session match frames the
+way bundle adjustment does, and let a capture that cannot be trained fail with a reason, which the
+app shows and keeps the frames for, where upstream ends the process.
 
 | File | Change |
 | --- | --- |
@@ -34,6 +35,8 @@ way bundle adjustment does.
 | `Sources/Trainer/Geometry/BundleAdjustment.swift` | `waitWhilePaused()` per iteration; a cancelled solve stops refining. |
 | `Sources/Trainer/GaussianModel.swift`, `Sources/Trainer/Resources/Slang/knn_grid.metal` | The grid neighbour search runs in chunks of 40,000 queries, each its own command buffer: one dispatch over 600k points was stopped by macOS. The `.metal` file is edited by hand (two reserved `grid_dims` entries: first query, query count). |
 | `Sources/Capture/CaptureBA.swift` | `waitWhilePaused()` per frame of the ORB extraction; `fundamentalMatrix` is public, for `ImageFeatureTracks`. |
+| `Sources/Capture/CaptureTrainingError.swift` | Added: why a capture cannot be trained. |
+| `Sources/Capture/CaptureTraining+Intake.swift`, `CaptureGeometry.swift`, `CaptureTraining+Seed.swift`, `CaptureTraining.swift` | Four preconditions that ended the process (a capture with no frames, every frame dropped as a pose outlier, every frame dropped by the quality filter, no seed clouds) throw a `CaptureTrainingError` instead. So `prepareGeometry`, `filterFrames`, `captureLiDAROrSyntheticSeed` and `concatenateSeedClouds` throw, and `train` passes the error on. |
 
 ## Wide-angle loop closure (FlexGlue)
 
@@ -59,7 +62,9 @@ to server sessions, which have none of ARKit's feature points: `SessionFolder` r
 the server's rules for pose and lens, and `ImageFeatureTracks` tracks points through the images for
 bundle adjustment, in place of ARKit's. The command also ends at the first MLX error with that
 error's message (`SplatSolver.onMLXError`): MLX reports a failed GPU command and carries on, and
-the trainer then reads an array that was never computed, which crashes.
+the trainer then reads an array that was never computed, which crashes. The iPhone app sets the same
+hook with `SplatSolver.terminatingOnMLXError`, which first writes the message beside the recovery
+copy (`PendingCapture.markFailed`), so the next launch can say why the solve ended.
 
 ## Building and testing
 

@@ -323,14 +323,14 @@ public enum CaptureTraining {
         // seed and converge via sh0 gradients. The seed point cloud (millions of points with MVS) is
         // only used for init, so take it inside the closure and release it before training (kept
         // during training it stays on the GPU).
-        let model: GaussianModel = {
+        let model: GaussianModel = try {   // Companion Scan: try, the seed builder throws
             let mvsCloud = geometry.takeSeedCloud()
             // MVS is already deduplicated at voxelDedupSize (3mm). If the fusion voxel (1cm) is
             // coarser, fusing with other points regroups MVS points onto the 1cm grid and thins
             // them out heavily, so match the fusion voxel to the MVS dedup width.
             let fusionVoxelSize = Swift.min(
                 seedFusionVoxelSize, geometry.mvsVoxelSize ?? seedFusionVoxelSize)
-            let (positions, colors) = captureLiDAROrSyntheticSeed(
+            let (positions, colors) = try captureLiDAROrSyntheticSeed(   // Companion Scan: try
                 scene: workingScene, sceneScale: sceneScale,
                 syntheticSparseCount: syntheticSparseCount, seed: seed,
                 extraSeedClouds: mvsCloud.map { [$0] } ?? [],

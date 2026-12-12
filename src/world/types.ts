@@ -46,6 +46,11 @@ export type WorldJobType =
    * See server/colmap/pose_refine.ts.
    */
   | 'pose-refine'
+  /**
+   * Train a Gaussian splat for a scan's session. Opt-ins come from the request's payload: `useRefinedPoses` (the poses a
+   * `pose-refine` job accepted) and `evalHoldout` (hold every 8th frame out and score the splat on them, so far by
+   * SplatKit alone). See docs/pipelines/splat-train.md.
+   */
   | 'splat-train'
   | 'splat-align'
   | 'splat-detect'
@@ -1858,6 +1863,7 @@ export type {
   ColmapPosesManifest,
   SplatAlignManifest,
   SplatTrainManifest,
+  SplatHoldoutScores,
   SplatBlurFilterRecord,
   SplatDetectManifest,
   PanopticScanManifest,

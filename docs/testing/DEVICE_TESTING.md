@@ -649,13 +649,40 @@ package's own synthetic scene: a textured box rendered into 60 frames of 480 x 3
 | High | 12,000 | 203,565 | 208 s | 27.50 dB / 0.917 | 29.12 dB / 0.946 | 4.5 GB |
 | Standard | 500 | 293,659 | 14 s | 26.92 dB / 0.888 | 27.17 dB / 0.891 | 2.9 GB |
 
-Every run exited 0 and wrote a PLY, an SPZ and a view SPZ. The thermal state stayed *nominal* or *fair*. Three runs at
-High differ by 0.3 dB in held-out PSNR and 4% in Gaussians, so a smaller difference between two runs of one scene is
-not evidence of anything. High took about 15 times as long as Standard for 0.2 to 0.6 dB more. The desktop app asks for
-High.
+Every run exited 0 and wrote a PLY, an SPZ and a view SPZ. The thermal state stayed *nominal* or *fair*. The Mac was in
+ordinary use, with other programs open, so the times are indicative, not a benchmark. High took about 15 times as long
+as Standard for 0.2 to 0.6 dB more. The desktop app asks for High.
+
+### The same scene again, with the guards
+
+The guards (the empty-splat floor, the errors in place of the traps, the note of a failed solve) were then added, the
+command was rebuilt, and the same session was solved again, one run at a time. The command of `main` was rebuilt as well
+and run twice at High, with one run of the guarded command between them, to see whether anything moved:
+
+| Command | Quality | Gaussians | Time | Held-out PSNR / SSIM | Peak memory |
+|---|---|---|---|---|---|
+| With the guards | Standard | 295,712 | 12 s | 26.97 dB / 0.887 | 2.9 GB |
+| With the guards | High | 196,244 | 251 s | 27.02 dB / 0.913 | 4.8 GB |
+| With the guards | High | 202,954 | 228 s | 26.87 dB / 0.912 | 4.3 GB |
+| With the guards | High | 196,401 | 231 s | 27.24 dB / 0.915 | 4.4 GB |
+| `main`, rebuilt | High | 193,008 | 213 s | 25.29 dB / 0.909 | 4.4 GB |
+| `main`, rebuilt | High | 192,835 | 260 s | 27.00 dB / 0.914 | 4.8 GB |
+
+All exited 0. With every number masked, the log of a solve with the guards has the same lines as the log of one without
+them, except for the folder it wrote to and the lines that set a speed against the baseline. So the guards left the path
+that works as it was.
+
+The eight runs at High (three in the first table, five here) scored 25.3 to 27.5 dB on the held-out frames. Seven of
+them span 26.9 to 27.5 dB. The odd one is a run of `main` that scored 1.1 dB higher after
+the trainer's colour correction (for the others it moved the score by -0.1 to +0.2 dB), so its colours sat off from the
+pictures it was scored against; why was not looked into. The Gaussians at High vary by 6% between runs. So a difference
+of a dB or less between two runs of one scene is not evidence of anything, and a held-out number from one run of a real
+capture is a rough reading, not a measurement.
 
 Not checked: a real capture (a room's noise, light and pose drift, and the size of splat it asks for), a signed build on
-a phone and its memory limit, more than 60 frames in this run, and Brush or Spirula on a Linux GPU.
+a phone and its memory limit, more than 60 frames in this run, Brush or Spirula on a Linux GPU, and the handler for a GPU
+error (`SplatSolver.terminatingOnMLXError`: a test shows it writes its note before the app ends, with a stand-in for the
+ending; no MLX failure was provoked, on a Mac or on a phone).
 
 ## Browser AR on an Android tablet, 2026-12-08
 

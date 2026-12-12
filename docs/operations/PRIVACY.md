@@ -90,6 +90,9 @@ splat. What it keeps on the phone:
   person stops and discards it. It stays when training fails or the app is ended mid-training, and the splat screen then
   offers to train it again or discard it. A phone without room for it trains without one (`SplatSolver.swift`,
   `PendingCapture.swift`);
+- beside it, a short note of why the last solve stopped: the text of the error (a GPU error, too little storage, a capture it
+  could not use) and the time, in `last-solve-failed.json`. The splat screen shows it. It goes with the capture, or when the
+  person dismisses it (`PendingCapture.swift`, `SolveGuardTests.swift`);
 - during training, temporary files (depth maps with small colour pictures) in the app's temporary folder. A run iOS ends can
   leave them there until the splat screen is next opened;
 - each finished splat in `Documents/splats/<id>/`, left out of backups too: the PLY and SPZ, a picture of the model and its
