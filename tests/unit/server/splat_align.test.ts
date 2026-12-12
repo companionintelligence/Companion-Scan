@@ -424,6 +424,7 @@ const CALIBRATION: ScanCalibration = {
   residualM: 0.01,
   toleranceM: 0.05,
   anchorBearingDeg: null,
+  scaleKind: 'metric',
 }
 
 interface Frame {
@@ -679,6 +680,68 @@ test('a session directory that is not a server session id is an error, not a ski
     const r = await runSplatAlign({ sessionDir, calibration: CALIBRATION })
     assertEquals(r.status, 'error')
     assertEquals(r.manifest.error, 'invalid session directory')
+  } finally {
+    await fs.rm(root, { recursive: true })
+  }
+})
+
+// ─── What a fit may be made of, and what it may be made for ──────────────────
+
+test('runSplatAlign fits metres only: an arbitrary or unrecorded unit is skipped with the next step', async () => {
+  const root = await makeTempDir()
+  const sessionDir = `${root}/sess-align-unit`
+  await writeSession(sessionDir, framesFor(CLOUD))
+  const run = (scale: Partial<ScanCalibration>) => {
+    const { scaleKind: _, ...bare } = CALIBRATION
+    return runSplatAlign({ sessionDir, calibration: { ...bare, ...scale } as ScanCalibration })
+  }
+  try {
+    // 8th Wall's responsive scale: two tapped points and their separation are in the same made-up unit as the path.
+    const arbitrary = await run({ scaleMode: 'responsive-unconfigured' })
+    assertEquals(arbitrary.status, 'skipped')
+    assert(arbitrary.manifest.skippedReason!.includes('not metres'), arbitrary.manifest.skippedReason!)
+    assert(arbitrary.manifest.remediation!.includes('Scan the room again'), arbitrary.manifest.remediation!)
+    assertEquals(arbitrary.manifest.projectTransform, undefined, 'no transform is published for a consumer to apply')
+    assertEquals(arbitrary.manifest.scale, undefined)
+    assertEquals((await run({ scaleKind: 'arbitrary' })).status, 'skipped')
+
+    const unrecorded = await run({})
+    assertEquals(unrecorded.status, 'skipped')
+    assert(unrecorded.manifest.skippedReason!.includes('does not record'), unrecorded.manifest.skippedReason!)
+
+    const estimated = await run({ scaleMode: 'absolute-ready' })
+    assertEquals(estimated.manifest.scaleKind, 'estimated-metric')
+    const native = await run({ scaleMode: 'native-metric' })
+    assertEquals(native.manifest.scaleKind, 'metric')
+  } finally {
+    await fs.rm(root, { recursive: true })
+  }
+})
+
+test('runSplatAlign makes no fit for a splat trained on the poses the phone recorded', async () => {
+  const root = await makeTempDir()
+  const sessionDir = `${root}/sess-align-frame`
+  await writeSession(sessionDir, framesFor(CLOUD))
+  const plyPath = `${root}/scan.splat.ply`
+  const run = async (train: Record<string, unknown>) => {
+    await fs.writeFile(`${root}/scan.splat-train.manifest.json`, JSON.stringify({ status: 'ok', tool: 'brush', ...train }))
+    return await runSplatAlign({ sessionDir, calibration: CALIBRATION, plyPath })
+  }
+  try {
+    const captured = await run({ poseFrame: 'capture' })
+    assertEquals(captured.status, 'skipped')
+    assert(captured.manifest.skippedReason!.includes('needs no fit'), captured.manifest.skippedReason!)
+    assertEquals(captured.manifest.projectTransform, undefined)
+    // A run from before the frame was recorded says it through its quality verdict.
+    assertEquals((await run({ quality: { scaleFrame: 'metric' } })).status, 'skipped')
+
+    const mixed = await run({ poseFrame: 'mixed' })
+    assertEquals(mixed.status, 'skipped')
+    assert(mixed.manifest.remediation!.includes('train the splat again'), mixed.manifest.remediation!)
+
+    assertEquals((await run({ poseFrame: 'solver' })).status, 'ok')
+    // A train that did not land a splat says nothing about the one on disk.
+    assertEquals((await run({ status: 'error', poseFrame: 'capture' })).status, 'ok')
   } finally {
     await fs.rm(root, { recursive: true })
   }

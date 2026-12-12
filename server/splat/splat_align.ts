@@ -8,15 +8,21 @@
  * rendered, but not measured, not placed beside its own mesh, and not fused
  * with a second visit to the same Place.
  *
- * The missing metre stick was already in the session. The *same* keyframes
- * that COLMAP solved also carry capture-time AR poses in the session's own
- * units, and a calibrated scan carries `ScanCalibration.sessionToProject`,
- * whose two-point-ground tier is backed by a physically measured
- * `separationM` (ADR 0005) — that measurement is the evidence the AR
- * session's units really are metres. Two descriptions of one physical camera
- * path: one in SfM units, one in metres. Umeyama (1991) recovers the 7-DoF
- * similarity between them in closed form — rotation (3), translation (3),
+ * The metre stick is the session itself. The *same* keyframes that COLMAP
+ * solved also carry capture-time AR poses in the session's own units, and a
+ * calibrated scan carries `ScanCalibration.sessionToProject` and what that unit
+ * is worth (`scaleKind`, src/world/scale-mode.ts): metres for WebXR and the
+ * native apps, an estimate of them for 8th Wall's absolute scale, and no unit
+ * at all for its responsive scale. Only the first two are fitted to. A
+ * two-point calibration's `separationM` is measured by the same runtime, so it
+ * does not turn its unit into metres. Two descriptions of one physical camera
+ * path: one in SfM units, one in the session's. Umeyama (1991) recovers the
+ * 7-DoF similarity between them in closed form — rotation (3), translation (3),
  * uniform scale (1).
+ *
+ * The fit goes from the solver's frame to the Place, so it is for a splat in the
+ * solver's frame. One trained on the phone's poses already stands where its
+ * scan does (src/world/splat-frame.ts), and is skipped.
  *
  * Per ADR 0001 this reuses rather than reinvents:
  *   - the SfM side comes from `readSolvedPoses()` in splat_train_dataset.ts,
@@ -69,6 +75,8 @@
  */
 
 import type { ScanCalibration, SplatAlignManifest } from '../../src/world/types.ts'
+import { asScaleKind, asScaleMode, type ScaleKind, scaleKindOfMode } from '../../src/world/scale-mode.ts'
+import { type SplatPoseFrame, splatPoseFrame, type SplatTrainFacts } from '../../src/world/splat-frame.ts'
 import { isValidSessionDir } from '../run_with_deadline.ts'
 import {
   type DistanceMeasurement,
@@ -512,8 +520,43 @@ export async function runSplatAlign(opts: SplatAlignRunOptions): Promise<SplatAl
       ...base,
       status: 'skipped',
       skippedReason: 'scan has no calibrated metric frame — nothing establishes what a metre is in this session',
+      remediation: 'Run the two-point ground calibration on this scan, then re-run splat-align.',
+    }, started)
+  }
+
+  // The unit, which a calibration's own two points cannot vouch for.
+  const unit = calibrationUnit(opts.calibration)
+  if (unit !== 'metric' && unit !== 'estimated-metric') {
+    return await finish(manifestPath, {
+      ...base,
+      status: 'skipped',
+      skippedReason: unit === 'arbitrary'
+        ? "this scan is in the AR runtime's own unit, not metres, so a fit to its camera path would measure nothing"
+        : 'this scan does not record what its unit is, so a fit to its camera path cannot be called metres',
       remediation:
-        'Run the two-point ground calibration on this scan (it carries a physically measured separation), then re-run splat-align.',
+        'Scan the room again where one unit is a metre: in the Companion Scan app, or in Chrome or on a Quest (WebXR); ' +
+        '?scale=absolute gives estimated metres. Photos from tripod spots with one tape-measured distance work too.',
+    }, started)
+  }
+
+  // The frame of the splat this run is for.
+  const frame = await trainedFrame(opts.plyPath)
+  if (frame === 'capture') {
+    return await finish(manifestPath, {
+      ...base,
+      status: 'skipped',
+      skippedReason:
+        'the splat was trained on the poses the phone recorded, so it already stands where its scan does and needs no fit',
+    }, started)
+  }
+  if (frame === 'mixed') {
+    return await finish(manifestPath, {
+      ...base,
+      status: 'skipped',
+      skippedReason:
+        'the splat was trained partly on the poses the phone recorded and partly on solved ones, which are two frames, ' +
+        'so no single fit can place it',
+      remediation: 'Record the room again with tracking held throughout, then train the splat again.',
     }, started)
   }
 
@@ -632,6 +675,7 @@ export async function runSplatAlign(opts: SplatAlignRunOptions): Promise<SplatAl
     residualM: fit.residualM,
     residualSource: 'camera-path',
     correspondenceCount,
+    scaleKind: unit,
     // All four, and the only tier that can say so: a whole calibrated camera
     // path constrains every degree of freedom at once. Stated rather than left
     // absent so a consumer can branch on one field across both tiers instead of
@@ -765,6 +809,8 @@ async function runKnownDistanceTier(
   const manifest: SplatAlignManifest = {
     ...kdBase,
     status: 'ok',
+    // A tape measure.
+    scaleKind: 'metric',
     projectTransform,
     scale: frame.scale,
     residualM: frame.residualM,
@@ -806,6 +852,24 @@ export function transpose4(m: number[]): number[] {
 
 /** The shared session-dir check (server/run_with_deadline.ts), re-exported under the name this module always had. */
 export { isValidSessionDir }
+
+/** The unit a calibration records, from either of its two fields. A sidecar is untrusted JSON, so each is checked. */
+function calibrationUnit(calibration: ScanCalibration): ScaleKind | undefined {
+  const mode = asScaleMode(calibration.scaleMode)
+  return asScaleKind(calibration.scaleKind) ?? (mode && scaleKindOfMode(mode))
+}
+
+/** The frame of the splat at `plyPath`, from the train manifest beside it. Undefined when there is none to read. */
+async function trainedFrame(plyPath: string | undefined): Promise<SplatPoseFrame | undefined> {
+  if (!plyPath?.endsWith('.splat.ply')) return undefined
+  try {
+    const path = plyPath.replace(/\.splat\.ply$/, '.splat-train.manifest.json')
+    const train = JSON.parse(await fs.readFile(path, 'utf8')) as (SplatTrainFacts & { status?: unknown }) | null
+    return train?.status === 'ok' ? splatPoseFrame(train) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * `<base>.splat-align.manifest.json` beside the splat when there is one (the
