@@ -6621,6 +6621,23 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     const result = await optimizeScan(glb, { provenance: { scanId: scanIdFor(filename) } })
     // optimizeScan (server/pipeline.ts) cannot stop part way; its outputs are not written once the deadline has passed.
     stopIfOverdue(signal)
+    if (result.skipped) {
+      // A file the optimizer must not touch (a Gaussian splat): it stays as it was uploaded, and nothing is written
+      // beside it, not even a copy of it under the optimized name. The job says so, as every runner that does nothing does.
+      console.log(`[world-jobs] ${filename}: optimize skipped, ${result.skipped}`)
+      await commitWorldJob(slug, jobId, (currentJob) => {
+        currentJob.status = 'completed'
+        currentJob.result = `Optimize skipped: ${result.skipped}`
+        currentJob.artifacts = [{
+          type: 'optimize-scan-skip',
+          label: `${filename} was left as uploaded`,
+          metadata: { skippedReason: result.skipped, stages: result.stages },
+        }]
+        currentJob.progress = 1
+        currentJob.updatedAt = new Date().toISOString()
+      })
+      return
+    }
     const base = filename.replace(/\.glb$/, '')
 
     const optimizedName = `${base}.opt.glb`
