@@ -110,7 +110,8 @@ function worldFixture(): Record<string, unknown> {
 /** The URLs of the scan requests the page made: its optimization-manifest and GLB fetches. */
 const scanRequests = new WeakMap<Page, string[]>()
 
-async function mockWorldApi(page: Page, options: { refuseSaves?: boolean } = {}): Promise<CapturedPatch[]> {
+async function mockWorldApi(page: Page, options: { refuseSaves?: boolean; world?: () => Record<string, unknown> } = {}): Promise<CapturedPatch[]> {
+  const worldOf = options.world ?? worldFixture
   const captured: CapturedPatch[] = []
   const scans: string[] = []
   scanRequests.set(page, scans)
@@ -137,12 +138,12 @@ async function mockWorldApi(page: Page, options: { refuseSaves?: boolean } = {})
         body: JSON.stringify({
           ok: true,
           patch: { ...body, patchId: `patch-${captured.length}`, worldId: 'world-headset', createdAt: new Date().toISOString() },
-          world: worldFixture(),
+          world: worldOf(),
         }),
       })
       return
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(worldFixture()) })
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(worldOf()) })
   })
   return captured
 }
@@ -267,5 +268,115 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect(page.locator('#xr-status')).toHaveAttribute('data-tone', 'error')
     await expect(page.locator('#enter-vr')).toBeDisabled()
     expect(captured).toEqual([])
+  })
+})
+
+// ─── A person's edits, over two walks ───────────────────────────────────────
+
+/** Where each thing stands in the Place frame. Both walks saw all three. */
+const STANDS = { chair: [0, 1.2, -1.5], dog: [-1.5, 1.2, -1.5], lamp: [1.5, 1.4, -1.5] } as const
+type Item = keyof typeof STANDS
+/** Walk B's frame sits 5 m south of the Place's. */
+const WALKS = [
+  { scanId: 'scan-a', capturedAt: '2026-11-01T10:00:00.000Z', south: 0 },
+  { scanId: 'scan-b', capturedAt: '2026-11-02T10:00:00.000Z', south: 5 },
+] as const
+const lodOf = (scanId: string, item: Item): string => `${scanId}:${item}_001:lod`
+
+/** A scan's GLB with one box-named node per thing, at its place in that walk's frame. */
+function walkGlb(south: number): Buffer {
+  const positions = Buffer.from(new Float32Array([-0.1, -0.1, 0, 0.1, -0.1, 0, 0, 0.1, 0]).buffer)
+  const items = Object.keys(STANDS) as Item[]
+  let json = Buffer.from(JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: items.map((_, index) => index) }],
+    nodes: items.map((item) => ({
+      name: `${item}_001`, mesh: 0, translation: [STANDS[item][0], STANDS[item][1], STANDS[item][2] - south],
+      extras: { label: item, objectId: `${item}_001` },
+    })),
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [-0.1, -0.1, 0], max: [0.1, 0.1, 0] }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.length }],
+    buffers: [{ byteLength: positions.length }],
+  }))
+  json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)])
+  const header = Buffer.alloc(12)
+  header.write('glTF', 0)
+  header.writeUInt32LE(2, 4)
+  header.writeUInt32LE(12 + 8 + json.length + 8 + positions.length, 8)
+  const jsonHeader = Buffer.alloc(8)
+  jsonHeader.writeUInt32LE(json.length, 0)
+  jsonHeader.write('JSON', 4)
+  const binHeader = Buffer.alloc(8)
+  binHeader.writeUInt32LE(positions.length, 0)
+  binHeader.write('BIN\0', 4)
+  return Buffer.concat([header, jsonHeader, json, binHeader, positions])
+}
+
+/** The desktop editor's edits on each walk's own boxes, and a headset name that was later cleared. */
+function editedWorld(): Record<string, unknown> {
+  const base = worldFixture()
+  const [scanA] = base['scans'] as Array<Record<string, unknown>>
+  const [thingA] = base['things'] as Array<Record<string, unknown>>
+  const [observationA] = base['thingObservations'] as Array<Record<string, unknown>>
+  const items = Object.keys(STANDS) as Item[]
+  const at = (item: Item) => ({ x: STANDS[item][0], y: STANDS[item][1], z: STANDS[item][2] })
+  const onWalk = (scanId: string, item: Item, fields: Record<string, unknown>, n: number) =>
+    ({ patchId: `patch-${n}`, worldId: 'world-headset', scope: 'object', scanId, targetId: lodOf(scanId, item), createdAt: `2026-11-03T09:00:0${n}.000Z`, ...fields })
+  const onThing = (item: Item, fields: Record<string, unknown>, n: number) =>
+    ({ patchId: `patch-${n}`, worldId: 'world-headset', scope: 'thing', scanId: 'scan-b', targetId: `thing-${item}`, originTargetId: lodOf('scan-b', item), createdAt: `2026-11-03T09:00:0${n}.000Z`, ...fields })
+  return {
+    ...base,
+    scans: WALKS.map(({ scanId, capturedAt, south }) => ({ ...scanA, scanId, filename: `${scanId}.glb`, glbUrl: `/scans/${scanId}.glb`, name: scanId, capturedAt, localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, south, 1] })),
+    things: items.map((item) => ({ ...thingA, thingId: `thing-${item}`, canonicalLabel: item, position: at(item), representativeTargetId: lodOf('scan-a', item), firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-b', observationIds: [`obs-${item}-a`, `obs-${item}-b`] })),
+    // The later walk's sightings are filed first: only the capture times order them.
+    thingObservations: [...WALKS].reverse().flatMap(({ scanId, capturedAt }) => items.map((item) => ({
+      ...observationA, observationId: `obs-${item}-${scanId.slice(-1)}`, thingId: `thing-${item}`, scanId, targetId: lodOf(scanId, item), label: item, canonicalLabel: item, worldPos: at(item), observedAt: capturedAt,
+    }))),
+    editPatches: [
+      onWalk('scan-a', 'chair', { label: 'Reading chair' }, 1),
+      onWalk('scan-b', 'chair', { visible: false }, 2),
+      onWalk('scan-a', 'dog', { visible: false }, 3),
+      onWalk('scan-b', 'dog', { visible: false }, 4),
+      onThing('lamp', { label: 'Throne' }, 5),
+      onThing('lamp', { label: null }, 6),
+      onWalk('scan-a', 'lamp', { transform: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.8, 1.4, -1.5, 1], scanPosition: { x: 0.8, y: 1.4, z: -1.5 } } }, 7),
+    ],
+  }
+}
+
+interface XrWorldHook {
+  markers: () => Array<{ thingId: string; label: string; position: { x: number; y: number; z: number }; scanId: string; originTargetId: string | null }>
+  boxes: () => Array<{ scan: string; objectId: string; visible: boolean; at: [number, number, number] }>
+}
+
+test.describe('headset world editor after two walks', () => {
+  test.setTimeout(90_000)
+
+  test('markers and boxes show what a person set on either walk, and nothing they deleted', async ({ page }) => {
+    await mockWorldApi(page, { world: editedWorld })
+    for (const { scanId, south } of WALKS) {
+      const glb = walkGlb(south)
+      await page.route(new RegExp(`/scans/${scanId}\\.glb(\\?.*)?$`), (route) => route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: glb }))
+    }
+    await page.goto(`/xr-world.html?world=${SLUG}&token=${TOKEN}&mock=webxr`)
+    await expect(page.locator('#xr-status')).toContainText('2 things in "Headset fixture"', { timeout: 30_000 })
+
+    const hook = <K extends keyof XrWorldHook>(name: K) => page.evaluate((key) =>
+      (window as unknown as { __xrWorldTest: XrWorldHook }).__xrWorldTest[key](), name) as Promise<ReturnType<XrWorldHook[K]>>
+    expect(await hook('markers')).toEqual([
+      { thingId: 'thing-chair', label: 'Reading chair', position: { x: 0, y: 1.2, z: -1.5 }, scanId: 'scan-a', originTargetId: lodOf('scan-a', 'chair') },
+      { thingId: 'thing-lamp', label: 'lamp', position: { x: 0.8, y: 1.4, z: -1.5 }, scanId: 'scan-b', originTargetId: lodOf('scan-b', 'lamp') },
+    ])
+    const boxes = await hook('boxes')
+    expect(boxes.map((box) => [box.scan, box.objectId, box.visible])).toEqual([
+      ['scan-a', 'chair_001', true], ['scan-a', 'dog_001', false], ['scan-a', 'lamp_001', true],
+      ['scan-b', 'chair_001', false], ['scan-b', 'dog_001', false], ['scan-b', 'lamp_001', true],
+    ])
+    // The lamp was moved in the first walk: it stands there in both.
+    for (const box of boxes.filter((entry) => entry.objectId === 'lamp_001')) {
+      box.at.forEach((value, axis) => expect(value, box.scan).toBeCloseTo([0.8, 1.4, -1.5][axis]!, 5))
+    }
   })
 })

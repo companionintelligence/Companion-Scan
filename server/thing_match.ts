@@ -1,11 +1,13 @@
 import { identityMatrix, transformPoint } from '../src/world/geo.ts'
 import { isInPlaceFrame, type PlaceFrameFacts } from '../src/world/frame-generations.ts'
 import { type FactsWithSources, isFactsEmpty, mergeFacts, OBJECT_FACT_KEYS, sourcesFor } from '../src/shared/object-facts.ts'
+import { earliestSighting, latestSighting } from '../src/shared/thing_tags.ts'
 import type {
   ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingChangeKind, ThingObservation, Vec3, WorldProject,
 } from '../src/world/types.ts'
 import { CORE_LABELS, normalizeDetections } from './prompt.ts'
 
+export { earliestSighting, latestSighting }
 export const THING_MATCH_RADIUS_M = 0.75
 export const THING_MOVED_MIN_M = 0.15
 export const THING_COVERAGE_RADIUS_M = 3.0
@@ -309,33 +311,6 @@ function bestDescription(
     }
   }
   return best?.description
-}
-
-/** When a sighting was made, as a number; a sighting with no usable time is older than any that has one. */
-function sightingTime(sighting: Pick<ThingObservation, 'observedAt'>): number {
-  const time = Date.parse(sighting.observedAt ?? '')
-  return Number.isNaN(time) ? -Infinity : time
-}
-
-/**
- * The sighting made last: by the time its scan was captured, and of equal times the one filed first, as the editor's Things
- * rows and the inventory's pick it (src/viewer/viewer.ts, server/inventory.ts), so that the three name the same scan.
- */
-export function latestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
-  let latest: T | undefined
-  for (const sighting of sightings) {
-    if (!latest || sightingTime(sighting) > sightingTime(latest)) latest = sighting
-  }
-  return latest
-}
-
-/** The sighting made first: by the time its scan was captured, and of equal times the one filed first. */
-export function earliestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
-  let earliest: T | undefined
-  for (const sighting of sightings) {
-    if (!earliest || sightingTime(sighting) < sightingTime(earliest)) earliest = sighting
-  }
-  return earliest
 }
 
 /**

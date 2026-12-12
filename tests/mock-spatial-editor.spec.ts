@@ -20,6 +20,8 @@ const WORLD_ID = 'world-default'
 const SCAN_ID = 'chair-scan'
 const GLB_PATH = '/scans/chair-scan.glb'
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+/** The id the editor gives the chair's box when it is a detection. */
+const CHAIR_LOD = `${SCAN_ID}:chair_001:lod`
 const GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
 const STAMP = '2026-11-16T10:00:00.000Z'
 
@@ -43,16 +45,18 @@ const JOBS = [
 interface MockState {
   patches: Array<Record<string, unknown>>
   posted: Array<Record<string, unknown>>
+  /** Set for a scan whose box is a detection a Thing claims: the box's GLB node, the scan's placement, the Thing. */
+  matched?: boolean
 }
 
-/** A binary glTF with one triangle in a node named "chair". */
-function syntheticGlb(): Buffer {
+/** A binary glTF with one triangle in a node named "chair". `matched`: the node is a detection, as the scanner writes it. */
+function syntheticGlb(matched = false): Buffer {
   const positions = Buffer.from(new Float32Array([0, 0, 0, 0.5, 0, 0, 0, 0.5, 0]).buffer)
   let json = Buffer.from(JSON.stringify({
     asset: { version: '2.0' },
     scene: 0,
     scenes: [{ nodes: [0] }],
-    nodes: [{ name: 'chair', mesh: 0 }],
+    nodes: [matched ? { name: 'chair_001', mesh: 0, extras: { label: 'chair', objectId: 'chair_001' } } : { name: 'chair', mesh: 0 }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
     accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [0.5, 0.5, 0] }],
     bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.length }],
@@ -88,7 +92,7 @@ function worldFixture(state: MockState, links: Record<string, string>): Record<s
       name: 'Chair scan',
       glbUrl: GLB_PATH,
       geoPose: GEO,
-      localToWorld: IDENTITY,
+      localToWorld: state.matched ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1] : IDENTITY,
       accuracyM: null,
       geoDistanceM: null,
       capturedAt: null,
@@ -97,8 +101,12 @@ function worldFixture(state: MockState, links: Record<string, string>): Record<s
       layerIndex: LAYER_INDEX,
       status: 'ready',
     }],
-    things: [],
-    thingObservations: [],
+    things: state.matched
+      ? [{ thingId: 'thing-chair', worldId: WORLD_ID, canonicalLabel: 'chair', representativeTargetId: CHAIR_LOD, position: { x: 10.25, y: 0.25, z: 0 }, firstSeenScanId: SCAN_ID, lastSeenScanId: SCAN_ID, observationIds: ['obs-chair'], createdAt: STAMP, updatedAt: STAMP, origin: 'matcher' }]
+      : [],
+    thingObservations: state.matched
+      ? [{ observationId: 'obs-chair', thingId: 'thing-chair', scanId: SCAN_ID, targetId: CHAIR_LOD, label: 'chair', canonicalLabel: 'chair', confidence: 0.9, worldPos: { x: 10.25, y: 0.25, z: 0 }, observedAt: STAMP, origin: 'matcher' }]
+      : [],
     members: [],
     comments: [],
     jobs: JOBS,
@@ -109,9 +117,9 @@ function worldFixture(state: MockState, links: Record<string, string>): Record<s
   }
 }
 
-async function mockPlace(page: Page, links: Record<string, string>): Promise<MockState> {
-  const state: MockState = { patches: [], posted: [] }
-  const glb = syntheticGlb()
+async function mockPlace(page: Page, links: Record<string, string>, matched = false): Promise<MockState> {
+  const state: MockState = { patches: [], posted: [], matched }
+  const glb = syntheticGlb(matched)
   const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 
   await page.route(/\/projects(\?.*)?$/, (route) => json(route, []))
@@ -371,5 +379,36 @@ test.describe('Spatial Editor v1', () => {
     expect(state.posted[4]['visible']).toBe(true)
     await expect.poll(() => firstMeshVisible(page)).toBe(true)
     await expect(page.locator('#hidden-objects-section')).toBeHidden()
+  })
+})
+
+interface MoveHooks {
+  selectFirstLod: (scanId: string) => { objectId: string } | null
+  nudgeAndSave: (dx: number, dy: number, dz: number) => Promise<boolean>
+}
+
+test.describe('moving a matched object', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  test.setTimeout(120_000)
+
+  test('a move says where it put the object, and puts its Thing there', async ({ page }) => {
+    const state = await mockPlace(page, LINKS, true)
+    await openEditor(page)
+    await expect.poll(() => page.evaluate((scanId) => (window as unknown as { __editorTest: MoveHooks }).__editorTest.selectFirstLod(scanId)?.objectId ?? null, SCAN_ID), { timeout: 30_000 }).toBe(CHAIR_LOD)
+    const nudge = (dx: number) => page.evaluate((x) => (window as unknown as { __editorTest: MoveHooks }).__editorTest.nudgeAndSave(x, 0, 0), dx)
+
+    await nudge(1)
+    await expect.poll(() => state.posted.length).toBe(2)
+    // The box's centre, 0.25 m into the triangle, a metre along: in the scan's frame on the object, and in the Place's too
+    // on the Thing.
+    expect(state.posted[0]).toMatchObject({ scope: 'object', scanId: SCAN_ID, targetId: CHAIR_LOD, transform: { scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
+    expect(state.posted[1]).toEqual({ scope: 'thing', scanId: SCAN_ID, targetId: 'thing-chair', originTargetId: CHAIR_LOD, transform: { position: { x: 11.25, y: 0.25, z: 0 }, scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
+
+    // A save that moves nothing says nothing about where the object is.
+    await nudge(0)
+    await expect.poll(() => state.posted.length).toBe(3)
+    await page.waitForTimeout(500)
+    expect(state.posted.length).toBe(3)
+    expect((state.posted[2] as { transform: Record<string, unknown> }).transform).not.toHaveProperty('scanPosition')
   })
 })

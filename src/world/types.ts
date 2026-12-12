@@ -1261,6 +1261,12 @@ export interface TransformPatch {
   rotation?: Quat
   scale?: Vec3
   matrix?: number[]
+  /**
+   * On an object patch that moved the object: the middle of its box (a hand-added object's tip) in its scan's frame,
+   * metres. The matrix is local to a scene node, so readers without the scene cannot tell where it put the object. The
+   * Thing patch the desktop editor posts with it carries the same, beside `position` in the Place frame.
+   */
+  scanPosition?: Vec3
 }
 
 /**
@@ -1304,8 +1310,8 @@ export interface EditPatch {
   scope: 'scan' | 'object' | 'point-selection' | 'layer' | 'world' | 'thing'
   /**
    * For scope 'thing', `transform.position` moves the Thing in the Place frame (the
-   * frame of Thing.position) and `label` relabels it. The latest of each wins; see
-   * resolveThingEditsForWorld() in src/shared/thing_tags.ts.
+   * frame of Thing.position) and `label` relabels it. resolveEdits() in
+   * src/shared/thing_tags.ts reads what the patches of every scope come to.
    */
   transform?: TransformPatch
   /** `null` is an explicit clear: the target falls back to its AI label. Absent keeps the current label. */

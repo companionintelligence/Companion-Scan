@@ -4,7 +4,7 @@
  * The patches that are about the scan go with it: its placement, its notes, every object patch made on it. A Thing's
  * patch (scope 'thing') is different. It is made while one scan is selected, and records that scan as its `scanId`
  * (and the object it was made on there as `originTargetId`), but it is about the Thing, and it applies to the Thing in
- * every scan that sees it (resolveThingTagsForScan in src/shared/thing_tags.ts, docs 0009-tags-follow-things). Deleting
+ * every scan that sees it (resolveEdits in src/shared/thing_tags.ts, docs 0009-tags-follow-things). Deleting
  * the scan it happened to be made in used to delete it too, so a relabel vanished from every other scan of the Thing.
  *
  * Now a Thing's patch stays while the Thing has an observation in another scan the world still holds, with the deleted

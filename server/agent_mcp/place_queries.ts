@@ -305,11 +305,15 @@ export function changesSince(
       const scan = index.scans.get(now.scanId)
       result.changes.push({ ...base, change: 'moved', at: scan ? scanRef(scan) : index.lastSeen(thing), position: o.position, movedBy, confidence: movedBy.confidence, evidence: movedBy.evidence })
     } else if (earlier.length > 0) {
+      // A later walk saw it, and a person hid that sighting: it is not gone.
+      if (thing.hidden?.some((s) => timeOf(s.observedAt) >= since)) continue
       const last = earlier.at(-1)!
       const passer = walksAfter.find(({ walk }) => walkedNear(walk, last.worldPos))
       if (!passer) continue
       result.changes.push({ ...base, change: 'removed', at: scanRef(passer.input), position: o.position, confidence: 'low', evidence: [last.observationId, passer.input.scan.scanId] })
     } else if (later.length > 0) {
+      // An earlier walk saw it, and a person hid that sighting: it is not new.
+      if (thing.hidden?.some((s) => timeOf(s.observedAt) < since)) continue
       const first = later[0]!
       const looker = walksBefore.find(({ walk }) => walkedNear(walk, first.worldPos))
       if (!looker) {

@@ -33,15 +33,18 @@ import * as fs from 'node:fs/promises'
 import type { ReviewJob } from '../../src/shared/capture-review.ts'
 import { jobOutcome, suggestNextActions } from '../../src/shared/capture-suggestions.ts'
 import { jobOutcomeText } from '../../src/shared/placeholder-jobs.ts'
-import { buildThingObservationIndex, resolveThingEditsForWorld, resolveThingTagsForScan } from '../../src/shared/thing_tags.ts'
+import { objectKey, patchesForScan, resolveEdits, userObjectsForScan, type ResolvedEdits } from '../../src/shared/thing_tags.ts'
+import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import { asScaleKind, type ScaleKind } from '../../src/world/scale-mode.ts'
-import type { Project, ScanManifest, Thing, ThingObservation, WorldJob, WorldProject } from '../../src/world/types.ts'
+import type { Project, ScanManifest, Thing, Vec3, WorldJob, WorldProject } from '../../src/world/types.ts'
 import { calibrationScaleFromMeta } from '../calibration_fields.ts'
 import { readCaptureReview, sessionIdOf } from '../capture/capture_review_route.ts'
 import { isNotFound } from '../fs_util.ts'
 import { safeSlug } from '../scan_id.ts'
 import { SESSION_ID_RE } from '../session_id.ts'
 import { loadSessionIndex, type SessionIndex } from '../scan_index.ts'
+import { thingLikesForScan } from '../thing_match.ts'
+import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import { activeMemberForToken, worldRequestTokens } from '../world/world_access.ts'
 import { scanProjectId } from '../world/world_membership.ts'
 import { redactForAssist } from './assist_redaction.ts'
@@ -308,55 +311,96 @@ function jobSummary({ job, scan }: PlaceJobs['jobs'][number]) {
 
 const round = (value: number): number => Math.round(value * 1000) / 1000
 
-/** The Things of this Place that a scan still in it observed, or that a person made, with the person's own edits applied. */
-function thingsOf({ world, scans }: Opened) {
+/** What a person did to the things and objects of the listed scans (resolveEdits, src/shared/thing_tags.ts). */
+function editsOf({ world, scans }: Opened): ResolvedEdits {
+  return resolveEdits({
+    things: Array.isArray(world.things) ? world.things : [],
+    thingObservations: Array.isArray(world.thingObservations) ? world.thingObservations : [],
+    editPatches: Array.isArray(world.editPatches) ? world.editPatches : [],
+  }, scans.map(({ row }) => row))
+}
+
+/**
+ * The Things of this Place that a scan still in it observed, or that a person made, and the objects a person added by hand
+ * that no Thing holds, with the person's own names, tags, moves and deletions applied. Their notes and descriptions are
+ * not sent.
+ */
+function thingsOf({ world, scans }: Opened, edits: ResolvedEdits) {
   const byScanId = new Map(scans.map((scan) => [scan.row.scanId, scan]))
   const things: Thing[] = Array.isArray(world.things) ? world.things : []
-  const observations = (Array.isArray(world.thingObservations) ? world.thingObservations : [])
-    .filter((observation) => byScanId.has(observation.scanId))
-  const index = buildThingObservationIndex(observations)
-  const patches = (Array.isArray(world.editPatches) ? world.editPatches : []).filter((patch) => patch.scope === 'thing')
-  const moved = resolveThingEditsForWorld(patches, things)
-  // The editor's own rules for a label and its clear (resolveThingTagsForScan), asked once per Thing: each Thing is
-  // presented as the one observation of itself.
-  const asItself = new Map(things.map((thing) => [thing.thingId, [{ targetId: thing.thingId, scanId: '' } as ThingObservation]]))
-  const tags = resolveThingTagsForScan(patches.filter((patch) => asItself.has(patch.targetId)), things, asItself, '')
+
+  const listed = (at: Vec3 | undefined, scanIds: readonly string[]) => {
+    const kinds = [...new Set(scanIds.map((scanId) => scaleKindOf(byScanId.get(scanId))))]
+    // In the Place's own frame, not on Earth. `scaleKind` says what its unit is worth; scans that disagree, or none,
+    // make it unknown.
+    return at
+      ? { x: round(at.x), y: round(at.y), z: round(at.z), frame: 'place' as const, scaleKind: kinds.length === 1 ? kinds[0]! : 'unknown' as const }
+      : null
+  }
 
   const out = []
   for (const thing of things) {
     if (thing.projectId && thing.projectId !== world.projectId) continue
-    const seen = index.get(thing.thingId) ?? []
-    if (seen.length === 0 && thing.origin !== 'user') continue
+    const edit = edits.things.get(thing.thingId)!
+    // A sighting a person hid or deleted no longer counts, and a Thing whose every sighting is gone is not listed.
+    const seen = edit.sightings
+    if (edit.gone || (seen.length === 0 && thing.origin !== 'user')) continue
     const scanIds = [...new Set(seen.map((observation) => observation.scanId))]
-    const kinds = [...new Set(scanIds.map((scanId) => scaleKindOf(byScanId.get(scanId))))]
-    const position = moved.get(thing.thingId)?.position ?? thing.position
-    const userLabel = tags.get(thing.thingId)?.label
     const confidences = seen.map((observation) => observation.confidence).filter((value): value is number => typeof value === 'number')
     out.push({
-      thingId: thing.thingId,
-      label: userLabel ?? thing.canonicalLabel,
-      labelSource: userLabel ? 'user' : 'detector',
-      category: tags.get(thing.thingId)?.category ?? null,
+      thingId: thing.thingId as string | null,
+      label: edit.tag.label ?? thing.canonicalLabel,
+      labelSource: edit.tag.label ? 'user' : 'detector',
+      category: edit.tag.category ?? null,
       origin: thing.origin,
       changeKind: thing.changeKind ?? null,
-      // In the Place's own frame, not on Earth. `scaleKind` says what its unit is worth; scans that disagree, or none,
-      // make it unknown.
-      position: position
-        ? { x: round(position.x), y: round(position.y), z: round(position.z), frame: 'place', scaleKind: kinds.length === 1 ? kinds[0]! : 'unknown' as const }
-        : null,
+      position: listed(edit.position ?? thing.position, scanIds),
       scanIds,
       observationCount: seen.length,
       maxConfidence: confidences.length > 0 ? Math.max(...confidences) : null,
     })
   }
+
+  const claimed = new Set((Array.isArray(world.thingObservations) ? world.thingObservations : [])
+    .map((observation) => objectKey(observation.scanId, observation.targetId)))
+  const patches = Array.isArray(world.editPatches) ? world.editPatches : []
+  for (const { row } of scans) {
+    const matrix = row.localToWorld?.length === 16 ? row.localToWorld : identityMatrix()
+    for (const added of userObjectsForScan(patchesForScan(patches, row), row.scanId)) {
+      const key = objectKey(row.scanId, added.targetId)
+      const edit = edits.objects.get(key)
+      if (claimed.has(key) || edit?.hidden) continue
+      out.push({
+        thingId: null,
+        objectId: added.targetId,
+        label: edit?.tag.label ?? added.label,
+        labelSource: 'user',
+        category: edit?.tag.category ?? null,
+        origin: 'user' as const,
+        changeKind: null,
+        position: listed(edit?.position ?? transformPoint(matrix, added.position), [row.scanId]),
+        scanIds: [row.scanId],
+        observationCount: 1,
+        maxConfidence: null,
+      })
+    }
+  }
   return out
 }
 
-/** The labels the scanner itself recorded for one scan, counted. No position: it is in that scan's session frame. */
-function detectionsOf(scan: PlaceScan) {
+/**
+ * The labels the scanner itself recorded for one scan, counted, without those a person hid or deleted. No position: it is
+ * in that scan's session frame.
+ */
+function detectionsOf(scan: PlaceScan, edits: ResolvedEdits) {
   const stored = scan.meta['detections']
+  // The ids thing matching and the editor give the recorded detections, so a deleted one is left out.
+  const recorded = thingLikesForScan({ scanId: scan.row.scanId, sessionId: scan.row.sessionId }, readSidecarDetections(stored))
+  let next = 0
   const labels = new Map<string, { count: number; maxConfidence: number | null }>()
   for (const item of Array.isArray(stored) ? stored : []) {
+    const like = readSidecarDetections([item]).length > 0 ? recorded[next++] : undefined
+    if (like && edits.objects.get(objectKey(scan.row.scanId, like.targetId))?.hidden) continue
     const record = item && typeof item === 'object' ? item as Record<string, unknown> : null
     const label = record?.['label']
     if (typeof label !== 'string' || !label) continue
@@ -380,7 +424,8 @@ export function registerAssistRoutes(app: Hono, deps: AssistRouteDeps): void {
     const opened = await open(c, deps)
     if (opened instanceof Response) return opened
     const jobs = await placeJobs(opened, deps)
-    const things = thingsOf(opened)
+    const edits = editsOf(opened)
+    const things = thingsOf(opened, edits)
     return c.json(redactForAssist({
       schemaVersion: ASSIST_SCHEMA_VERSION,
       observedAt: new Date().toISOString(),
@@ -388,7 +433,7 @@ export function registerAssistRoutes(app: Hono, deps: AssistRouteDeps): void {
       scans: opened.scans.map(scanSummary),
       things: things.slice(0, ASSIST_MAX_THINGS),
       thingsTruncated: things.length > ASSIST_MAX_THINGS,
-      detections: opened.scans.map(detectionsOf),
+      detections: opened.scans.map((scan) => detectionsOf(scan, edits)),
       jobs: jobs.jobs.slice(0, ASSIST_MAX_JOBS).map(jobSummary),
       jobsTruncated: jobs.jobs.length > ASSIST_MAX_JOBS,
       jobHistoryComplete: jobs.complete,

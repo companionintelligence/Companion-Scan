@@ -45,13 +45,14 @@ const TRANSFORM_PARTS = [
   ['position', ['x', 'y', 'z']],
   ['rotation', ['x', 'y', 'z', 'w']],
   ['scale', ['x', 'y', 'z']],
+  ['scanPosition', ['x', 'y', 'z']],
 ] as const
 
 /**
  * Why a patch body's `transform` may not be stored, or null when it may. A whole scan's matrix must be a
  * valid placement (checkPlacementMatrix); any other target's must be a sound matrix and may be
- * resized along one axis (checkTransformMatrix). Position, rotation and scale, where present, must be
- * real numbers: JSON has no NaN, so one that was NaN arrives as null and is caught here too.
+ * resized along one axis (checkTransformMatrix). Position, rotation, scale and scanPosition, where present,
+ * must be real numbers: JSON has no NaN, so one that was NaN arrives as null and is caught here too.
  *
  * A patch with no `transform` (a label, a note, a visibility change) has nothing to check.
  */
@@ -236,10 +237,10 @@ export function parseRevertRequest(text: string): RevertRequest {
 
 /**
  * The transform a patch stores: only what an EditPatch transform is made of (a matrix, a position, a rotation, a
- * size), and in each of those only the numbers it is made of. Call it on a transform that
+ * size, where a move put the object), and in each of those only the numbers it is made of. Call it on a transform that
  * {@link patchTransformProblem} found nothing wrong with. Anything else the request carried is left out, so a patch
  * stays the size of its matrix however much a request sent, and every reader of the world file only ever finds the
- * four parts it knows.
+ * parts it knows.
  */
 export function cleanTransform(transform: unknown): TransformPatch | undefined {
   if (transform === undefined || transform === null || typeof transform !== 'object' || Array.isArray(transform)) return undefined

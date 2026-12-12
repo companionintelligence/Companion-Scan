@@ -462,3 +462,39 @@ test('redaction cuts credentials, hosts and paths, and bounds a long string', ()
   assertEquals(cut('x'.repeat(ASSIST_TEXT_MAX + 50)).length, ASSIST_TEXT_MAX + 1)
   assertEquals(cut('scan-11_bad is a viewer-level read'), 'scan-11_bad is a viewer-level read')
 })
+
+/** A person's edits on one walk's objects (the desktop editor's) hold in the list, whichever walk saw the object last. */
+test('assist reads: names, deletions, moves and objects added by hand, over two walks', async () => {
+  const server = await startServer({ SCAN_ASSIST: '1' }, async (dirs) => {
+    await assistFixtures(dirs)
+    const path = `${dirs.worldsDir}/${SLUG_A}.json`
+    const world = JSON.parse(await fs.readFile(path, 'utf8'))
+    // 11_bad was walked a day after 10_good: its sighting of the table is the later one.
+    const later = '2026-11-21T10:00:00.000Z'
+    world.scans.find((scan: Any) => scan.scanId === 'scan-11_bad').capturedAt = later
+    for (const observation of world.thingObservations) if (observation.scanId === 'scan-11_bad') observation.observedAt = later
+    const onGood = (fields: Record<string, unknown>) => ({ worldId: 'w', scope: 'object', scanId: 'scan-10_good', ...fields })
+    world.editPatches.push(
+      onGood({ patchId: 'p4', targetId: 'thing-mixed-target', label: 'dining table', transform: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 5, 1], scanPosition: { x: 5, y: 0, z: 5 } } }),
+      // The chair's own walk deleted it; the second of the walk's two recorded chairs too.
+      onGood({ patchId: 'p5', targetId: 'thing-chair-target', visible: false }),
+      onGood({ patchId: 'p6', targetId: 'scan-10_good:chair_002:lod', visible: false }),
+      { patchId: 'p7', worldId: 'w', scope: 'object', scanId: 'scan-11_bad', targetId: 'scan-11_bad:user-0001', label: 'bookshelf', create: { kind: 'object', origin: 'user' }, transform: { position: { x: 1, y: 0.5, z: -2 } } },
+    )
+    await fs.writeFile(path, JSON.stringify(world))
+  })
+  try {
+    const { body } = await read(server, PLACE)
+    assertEquals(body.things.map((thing: Any) => [thing.thingId, thing.label, thing.labelSource]), [
+      ['thing-mixed', 'dining table', 'user'],
+      ['thing-cleared', 'lamp', 'detector'],
+      [null, 'bookshelf', 'user'],
+    ])
+    const [table, , shelf] = body.things
+    assertEquals([table.position.x, table.position.z, table.observationCount], [5, 5, 2])
+    assertEquals([shelf.objectId, shelf.scanIds, shelf.origin, shelf.position.x, shelf.position.z], ['scan-11_bad:user-0001', ['scan-11_bad'], 'user', 1, -2])
+    assertEquals(body.detections[0], { scanId: 'scan-10_good', labels: [{ label: 'chair', count: 1, maxConfidence: 0.8 }] })
+  } finally {
+    await server.stop()
+  }
+})

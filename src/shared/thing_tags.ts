@@ -1,5 +1,12 @@
+import { identityMatrix, transformPoint } from '../world/geo.ts'
 import type { EditPatch, EditPatchCreate, ObjectFacts, Thing, ThingObservation, Vec3 } from '../world/types.ts'
 import { OBJECT_FACT_KEYS } from './object-facts.ts'
+
+/**
+ * What a person did to a Place's things and objects, read from the patch log. `resolveEdits` is the one reading of it:
+ * the inventory and its CSV, the agent server, the world export, the assist list, the headset editor and the Spatial
+ * Editor's lists and 3D view all call it, so a name, a move or a deletion means the same in each.
+ */
 
 /**
  * What the patch log says a person set on one object, field by field. A field that is absent was never set, or was
@@ -32,42 +39,11 @@ export function buildThingObservationIndex(
   return index
 }
 
-export function resolveThingTagsForScan(
-  patches: EditPatch[],
-  things: Thing[],
-  observationIndex: Map<string, ThingObservation[]>,
-  scanId: string,
-): Map<string, ResolvedThingTag> {
-  const thingIds = new Set(things.map(thing => thing.thingId))
-  const resolved = new Map<string, ResolvedThingTag>()
-
-  for (const patch of patches) {
-    if (patch.scope === 'thing') {
-      if (thingIds.has(patch.targetId)) {
-        for (const observation of observationIndex.get(patch.targetId) ?? []) {
-          if (observation.scanId !== scanId) continue
-          applyPatch(resolved, observation.targetId, patch)
-        }
-      } else if (patch.scanId === scanId && patch.originTargetId) {
-        applyPatch(resolved, patch.originTargetId, patch)
-      }
-      continue
-    }
-
-    if (patch.scope === 'object') {
-      if (patch.scanId && patch.scanId !== scanId) continue
-      applyPatch(resolved, patch.targetId, patch)
-    }
-  }
-
-  return resolved
-}
-
 /** The text fields a patch can set or clear. `category` and `notes` are typed as text, but the route keeps a `null`. */
 const TEXT_FIELDS = ['category', 'label', 'notes', 'description'] as const
 
 /**
- * Fold one patch into the fields resolved so far for a target. Per text field:
+ * The fields resolved so far with one patch folded in. Per text field:
  *
  *   null       clears it, so the target falls back to its own value (its AI label, its scan's description)
  *   a string   sets it, unless the string is empty
@@ -78,8 +54,8 @@ const TEXT_FIELDS = ['category', 'label', 'notes', 'description'] as const
  * `facts` is folded key by key the same way: a value sets the key, `null` takes an earlier value back out, and a key
  * the patch does not name is left as it was.
  */
-function applyPatch(resolved: Map<string, ResolvedThingTag>, targetId: string, patch: EditPatch): void {
-  const next: ResolvedThingTag = { ...(resolved.get(targetId) ?? {}) }
+function foldTag(resolved: ResolvedThingTag, patch: EditPatch): ResolvedThingTag {
+  const next: ResolvedThingTag = { ...resolved }
   for (const field of TEXT_FIELDS) {
     const value = (patch as { [K in typeof field]?: string | null })[field]
     if (value === null) delete next[field]
@@ -97,50 +73,222 @@ function applyPatch(resolved: Map<string, ResolvedThingTag>, targetId: string, p
     if (Object.keys(facts).length > 0) next.facts = facts as ObjectFacts
     else delete next.facts
   }
-  resolved.set(targetId, next)
+  return next
 }
 
-/** The edits thing-scoped patches make to one Thing: its latest label and the latest position a move set. */
-export interface ResolvedThingEdit {
-  label?: string
+// ─── A Thing's sightings, in order ──────────────────────────────────────────
+
+/** When a sighting was made, as a number; a sighting with no usable time is older than any that has one. */
+function sightingTime(sighting: Pick<ThingObservation, 'observedAt'>): number {
+  const time = Date.parse(sighting.observedAt ?? '')
+  return Number.isNaN(time) ? -Infinity : time
+}
+
+/** The sighting made last: by the time its scan was captured, and of equal times the one filed first. */
+export function latestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
+  let latest: T | undefined
+  for (const sighting of sightings) {
+    if (!latest || sightingTime(sighting) > sightingTime(latest)) latest = sighting
+  }
+  return latest
+}
+
+/** The sighting made first: by the time its scan was captured, and of equal times the one filed first. */
+export function earliestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
+  let earliest: T | undefined
+  for (const sighting of sightings) {
+    if (!earliest || sightingTime(sighting) < sightingTime(earliest)) earliest = sighting
+  }
+  return earliest
+}
+
+/** Oldest first, and of equal times the one filed first at the end, so it has the last word, as `latestSighting` picks it. */
+function oldestFirst<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T[] {
+  return sightings.map((sighting, filed) => ({ sighting, filed }))
+    // Two sightings with no time differ by NaN, which `||` passes over.
+    .sort((a, b) => (sightingTime(a.sighting) - sightingTime(b.sighting)) || (b.filed - a.filed))
+    .map(({ sighting }) => sighting)
+}
+
+// ─── The one reading of a person's edits ────────────────────────────────────
+
+/** A scan as the edits are read against it: its patches (by id or file name) and where it stands in the Place. */
+export interface EditedScan {
+  scanId: string
+  filename: string
+  localToWorld?: readonly number[] | null
+}
+
+/** The world records the edits are read from. */
+export interface EditedWorld {
+  things?: readonly Thing[]
+  thingObservations?: readonly ThingObservation[]
+  editPatches?: readonly EditPatch[]
+}
+
+export interface ResolvedEdit {
+  /** The fields a person set; one they cleared is absent. */
+  tag: ResolvedThingTag
+  /** A person moved it. */
+  moved: boolean
+  /** Where they put it, in the Place frame: absent when nobody moved it, or the move was saved without saying where. */
   position?: Vec3
 }
 
-/**
- * Resolves the thing-scoped edits in a world, keyed by thingId. Unlike
- * resolveThingTagsForScan, which speaks in one scan's observation ids, this is for
- * a viewer that works on Things themselves (the headset editor). A patch with
- * `label` relabels its Thing; one with `transform.position` moves it, in the same
- * Place frame as Thing.position. Later patches win by array order. Patches for a
- * Thing the world does not hold are skipped.
- */
-export function resolveThingEditsForWorld(
-  patches: EditPatch[],
-  things: Thing[],
-): Map<string, ResolvedThingEdit> {
-  const thingIds = new Set(things.map(thing => thing.thingId))
-  const resolved = new Map<string, ResolvedThingEdit>()
+/** One object of one scan. */
+export interface ResolvedObject extends ResolvedEdit {
+  scanId: string
+  /** Its node's name in the scan's GLB (the editor calls it `<scanId>:<name>:lod`), or a hand-added object's whole id. */
+  name: string
+  hidden: boolean
+  /** The Thing this object is a sighting of: `tag`, `moved` and `position` are then the Thing's. */
+  thingId?: string
+}
 
-  for (const patch of patches) {
-    if (patch.scope !== 'thing' || !thingIds.has(patch.targetId)) continue
-    const position = patch.transform?.position
-    if (!patch.label && !position) continue
-    resolved.set(patch.targetId, {
-      ...resolved.get(patch.targetId),
-      ...(patch.label ? { label: patch.label } : {}),
-      ...(position ? { position: { x: position.x, y: position.y, z: position.z } } : {}),
-    })
+export interface ResolvedThing extends ResolvedEdit {
+  thing: Thing
+  /** Its sightings in these scans that still show, in the order they are filed (`latestSighting` picks the newest). */
+  sightings: ThingObservation[]
+  /** Its sightings in these scans that a person hid or deleted. */
+  hidden: ThingObservation[]
+  /** A person hid or deleted every sighting of it that these scans hold. */
+  gone: boolean
+}
+
+export interface ResolvedEdits {
+  /** By thingId. */
+  things: Map<string, ResolvedThing>
+  /** By `objectKey`: every object that a patch or a sighting names. */
+  objects: Map<string, ResolvedObject>
+}
+
+/** An object's name from any id it goes by: an older patch named the GLB node (`chair_001`), a newer one its LOD. */
+function objectName(scanId: string, targetId: string): string {
+  const prefix = `${scanId}:`
+  return targetId.startsWith(prefix) && targetId.endsWith(':lod') ? targetId.slice(prefix.length, -':lod'.length) : targetId
+}
+
+/** The key of one object of one scan in `ResolvedEdits.objects`, from its node name or any id a patch gives it. */
+export function objectKey(scanId: string, targetId: string): string {
+  return `${scanId}\n${objectName(scanId, targetId)}`
+}
+
+/**
+ * Reads a person's edits against the given scans; a sighting or an object patch of any other scan is not read.
+ *
+ * **A Thing** takes the object edits of all its sightings, oldest scan first, then its own (scope 'thing') edits, each in
+ * log order. So a name typed on an earlier walk's object holds once a later walk sees the same thing, a later walk's
+ * clear (`null`) takes it out, and the Thing's own edit has the last word. A sighting a person hid or deleted gives
+ * nothing.
+ *
+ * **An object** no Thing holds takes its own object edits, and those of a Thing the world no longer holds that were made
+ * on it.
+ *
+ * **A move** is where the latest of those edits says the thing was put: an object's `transform.scanPosition` (or a
+ * hand-added object's translation), a Thing's `transform.position`. The desktop editor's Thing patch carries both: its
+ * `scanPosition`, in its scan's frame, wins while that scan is read, so the Thing follows the scan's placement. A move
+ * saved before objects recorded a position says only that the thing moved.
+ */
+export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): ResolvedEdits {
+  const things = world.things ?? []
+  const patches = world.editPatches ?? []
+  const thingIds = new Set(things.map((thing) => thing.thingId))
+
+  // Each object's own patches, in log order.
+  const own = new Map<string, { scanId: string; name: string; patches: EditPatch[] }>()
+  const ownPatches = (scanId: string, targetId: string): EditPatch[] => {
+    const key = objectKey(scanId, targetId)
+    let entry = own.get(key)
+    if (!entry) own.set(key, entry = { scanId, name: objectName(scanId, targetId), patches: [] })
+    return entry.patches
+  }
+  const placements = new Map<string, number[]>()
+  // The same matrices under each name a patch gives its scan.
+  const frames = new Map<string, number[]>()
+  for (const scan of scans) {
+    const matrix = scan.localToWorld
+    const placement = matrix?.length === 16 && matrix.every(Number.isFinite) ? [...matrix] : identityMatrix()
+    placements.set(scan.scanId, placement)
+    frames.set(scan.scanId, placement).set(scan.filename, placement)
+    for (const patch of patchesForScan(patches, scan)) {
+      if (patch.scope === 'object') {
+        if ((!patch.scanId || patch.scanId === scan.scanId) && typeof patch.targetId === 'string') ownPatches(scan.scanId, patch.targetId).push(patch)
+      } else if (patch.scope === 'thing' && patch.scanId === scan.scanId && patch.originTargetId && !thingIds.has(patch.targetId)) {
+        ownPatches(scan.scanId, patch.originTargetId).push(patch)
+      }
+    }
   }
 
-  return resolved
+  /** One object patch folded into what is known of an object, or of the Thing it is a sighting of. */
+  const fold = (state: ResolvedEdit & { hidden: boolean }, patch: EditPatch, scanId: string): void => {
+    state.tag = foldTag(state.tag, patch)
+    if (patch.scope !== 'object') return
+    if (typeof patch.visible === 'boolean') state.hidden = !patch.visible
+    const move = patch.create ? undefined : patch.transform
+    if (!move?.matrix && !move?.scanPosition) return
+    state.moved = true
+    // A hand-added object's node is a child of its scan's root, so its translation is where it stands.
+    const at = move.scanPosition ?? (isUserObjectTargetId(patch.targetId, scanId) ? move.position : undefined)
+    if (at) state.position = transformPoint(placements.get(scanId)!, at)
+  }
+
+  const objects = new Map<string, ResolvedObject>()
+  for (const [key, { scanId, name, patches: list }] of own) {
+    const object: ResolvedObject = { scanId, name, tag: {}, moved: false, hidden: false }
+    for (const patch of list) fold(object, patch, scanId)
+    objects.set(key, object)
+  }
+
+  const sightingsByThing = buildThingObservationIndex((world.thingObservations ?? []).filter((sighting) => placements.has(sighting.scanId)))
+  const thingPatches = new Map<string, EditPatch[]>()
+  for (const patch of patches) {
+    if (patch.scope !== 'thing' || !thingIds.has(patch.targetId)) continue
+    const list = thingPatches.get(patch.targetId)
+    if (list) list.push(patch)
+    else thingPatches.set(patch.targetId, [patch])
+  }
+
+  const resolvedThings = new Map<string, ResolvedThing>()
+  for (const thing of things) {
+    const all = sightingsByThing.get(thing.thingId) ?? []
+    const hiddenKeys = new Set(all.map((sighting) => objectKey(sighting.scanId, sighting.targetId)).filter((key) => objects.get(key)?.hidden))
+    const isHidden = (sighting: ThingObservation): boolean => hiddenKeys.has(objectKey(sighting.scanId, sighting.targetId))
+    const shown = all.filter((sighting) => !isHidden(sighting))
+    const state: ResolvedEdit & { hidden: boolean } = { tag: {}, moved: false, hidden: false }
+    for (const sighting of oldestFirst(shown)) {
+      for (const patch of own.get(objectKey(sighting.scanId, sighting.targetId))?.patches ?? []) fold(state, patch, sighting.scanId)
+    }
+    for (const patch of thingPatches.get(thing.thingId) ?? []) {
+      state.tag = foldTag(state.tag, patch)
+      const local = patch.transform?.scanPosition
+      const frame = local && patch.scanId ? frames.get(patch.scanId) : undefined
+      const at = local && frame ? transformPoint(frame, local) : patch.transform?.position
+      if (!at) continue
+      state.moved = true
+      state.position = { x: at.x, y: at.y, z: at.z }
+    }
+    const edit: ResolvedEdit = { tag: state.tag, moved: state.moved, ...(state.position ? { position: state.position } : {}) }
+    const hidden = all.filter(isHidden)
+    resolvedThings.set(thing.thingId, { ...edit, thing, sightings: shown, hidden, gone: shown.length === 0 && hidden.length > 0 })
+    for (const sighting of all) {
+      objects.set(objectKey(sighting.scanId, sighting.targetId), {
+        ...edit,
+        scanId: sighting.scanId,
+        name: objectName(sighting.scanId, sighting.targetId),
+        hidden: isHidden(sighting),
+        thingId: thing.thingId,
+      })
+    }
+  }
+
+  return { things: resolvedThings, objects }
 }
 
 // ─── One scan's patches ─────────────────────────────────────────────────────
 
 /**
- * The world's patches as one scan replays them: a patch that named the scan by its file name is this scan's too, so
- * resolveThingTagsForScan (which compares scan ids) reads it as one. The editor and the server's inventory both read a
- * scan's patches through this.
+ * The world's patches as one scan replays them: a patch that named the scan by its file name is this scan's too, so a
+ * reader that compares scan ids reads it as one.
  */
 export function patchesForScan(patches: readonly EditPatch[], scan: { scanId: string; filename: string }): EditPatch[] {
   return patches.map((patch) => (patch.scanId === scan.filename ? { ...patch, scanId: scan.scanId } : patch))
@@ -150,8 +298,8 @@ export function patchesForScan(patches: readonly EditPatch[], scan: { scanId: st
  * The patches with every object patch of scan `scanId` under its object's own id. `editTargetIdOf` takes the id a patch
  * names to the id of that object's edit target (in the editor, resolveEditTarget of the node with that id), or gives
  * null when the scan has no object with the id. An old patch named the labelled node of an optimized GLB, and a newer
- * one names its LOD: under one id, the replay (resolveThingTagsForScan) folds them in log order, so a later clear takes
- * out an earlier value whichever id set it.
+ * one names its LOD: under one id, resolveEdits folds them in log order, so a later clear takes out an earlier value
+ * whichever id set it.
  */
 export function editTargetPatches(
   patches: readonly EditPatch[],

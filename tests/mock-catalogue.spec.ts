@@ -65,7 +65,7 @@ function observation(observationId: string, thingId: string, scanId: string, lab
     canonicalLabel: label,
     confidence,
     worldPos: { x, y: 0.5, z: -1 },
-    observedAt: null,
+    observedAt: null as string | null,
     origin: 'matcher',
   }
 }
@@ -118,8 +118,7 @@ function initialWorld() {
  * server does (an explicit null label stays null) and answers with the world,
  * so the page re-reads the same state the server would hold.
  */
-async function mockCatalogueApi(page: Page, posts: Array<Record<string, unknown>>): Promise<void> {
-  const world = initialWorld()
+async function mockCatalogueApi(page: Page, posts: Array<Record<string, unknown>>, world = initialWorld()): Promise<void> {
   // Typed loosely: the posted bodies are what the spec checks, not a patch schema.
   const editPatches: Array<Record<string, unknown>> = world.editPatches
   await page.route('**/worlds/**', async (route) => {
@@ -251,5 +250,63 @@ test.describe('catalogue on a mocked world', () => {
     // failure is expected. Anything else thrown on the page is a regression.
     const unexpected = pageErrors.filter(error => !/\/scans\/scan-[ab]\.glb/.test(error))
     expect(unexpected).toEqual([])
+  })
+})
+
+/**
+ * Two walks of one room, and what a person did on each. The names and hidden boxes are the desktop editor's (object
+ * patches on one walk's own object), the tv's move is the headset's (a Thing patch).
+ */
+function editedWorld() {
+  const world = initialWorld()
+  const seen = [['chair', 1], ['lamp', -2], ['dog', 0], ['tv', 2]] as const
+  world.things = seen.map(([label]) => thing(`thing-${label}`, label, [`obs-${label}-a`, `obs-${label}-b`], 'scan-a', 'scan-b'))
+  // The later walk's sightings are filed first: only the capture times order them.
+  world.thingObservations = [['b', 'scan-b', '2026-11-02T10:00:00.000Z'], ['a', 'scan-a', '2026-11-01T10:00:00.000Z']].flatMap(([tag, scanId, observedAt]) =>
+    seen.map(([label, x]) => ({ ...observation(`obs-${label}-${tag}`, `thing-${label}`, scanId!, label, x, 0.8), observedAt })))
+  const onWalk = (scanId: string, label: string, fields: Record<string, unknown>, n: number) =>
+    ({ patchId: `patch-${n}`, worldId: WORLD_ID, scanId, targetId: `${scanId}/${label}`, scope: 'object', createdAt: `2026-11-03T09:00:0${n}.000Z`, ...fields })
+  world.editPatches = [
+    onWalk('scan-a', 'chair', { label: 'Reading chair' }, 1),
+    onWalk('scan-b', 'lamp', { label: 'Wrong lamp' }, 2),
+    onWalk('scan-b', 'lamp', { visible: false }, 3),
+    onWalk('scan-a', 'dog', { visible: false }, 4),
+    onWalk('scan-b', 'dog', { visible: false }, 5),
+    { patchId: 'patch-6', worldId: WORLD_ID, scanId: 'scan-b', targetId: 'thing-tv', scope: 'thing', originTargetId: 'scan-b/tv', transform: { position: { x: 3, y: 0.5, z: -4 } }, createdAt: '2026-11-03T09:00:06.000Z' },
+  ] as never
+  return world
+}
+
+/** The Items list: what each walk's row holds, as "name @ position". */
+async function itemsByWalk(page: Page): Promise<Record<string, string[]>> {
+  return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#items-list .scene-tree-scan')].map((row) => [
+    row.querySelector('.scene-tree-scan-name')?.textContent ?? '',
+    [...(row.nextElementSibling?.querySelectorAll('.scene-tree-thing') ?? [])].map((item) =>
+      `${item.querySelector('span')?.textContent} @ ${item.querySelector('small')?.textContent?.split(' · ')[0]}`),
+  ])))
+}
+
+test.describe('what a person did, over two walks', () => {
+  test.setTimeout(90_000)
+  test.use({ serviceWorkers: 'block' })
+
+  test('the Things tab and the Items list show it on both walks, and leave out what was deleted', async ({ page }) => {
+    await mockCatalogueApi(page, [], editedWorld())
+    await page.goto('/viewer.html?world=default')
+    await page.locator('.sidebar-tab[data-tab="things"]').click()
+    const rowLabels = () => page.locator('#things-list .things-list-item strong').allTextContents()
+
+    // The tab lists by name, whatever the case.
+    await expect.poll(rowLabels, { timeout: 30_000 }).toEqual(['lamp', 'Reading chair', 'tv'])
+    // The lamp's only box in the later walk is hidden, so that walk did not see it.
+    await page.selectOption('#catalogue-scan-filter', 'scan-b')
+    await expect.poll(rowLabels).toEqual(['Reading chair', 'tv'])
+    await page.selectOption('#catalogue-scan-filter', '')
+
+    await page.locator('.sidebar-tab[data-tab="scans"]').click()
+    await expect.poll(() => itemsByWalk(page)).toEqual({
+      'Living room': ['lamp @ ENU -2.0, 0.5, -1.0 m', 'Reading chair @ ENU 1.0, 0.5, -1.0 m', 'tv @ ENU 3.0, 0.5, -4.0 m'],
+      'Kitchen': ['Reading chair @ ENU 1.0, 0.5, -1.0 m', 'tv @ ENU 3.0, 0.5, -4.0 m'],
+    })
   })
 })
