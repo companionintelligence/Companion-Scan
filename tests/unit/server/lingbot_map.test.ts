@@ -23,9 +23,8 @@ import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { reportingInterpreter } from './fake_worker.ts'
 
-// `true` is /usr/bin/true on macOS and /bin/true on Linux. The tests spawn it as the
-// "python" so the worker exits 0 without doing any work.
-const TRUE_BIN = process.platform === 'darwin' ? '/usr/bin/true' : '/bin/true'
+// A POSIX shell, spawned as the "python" with a shell script as the worker.
+const SH_BIN = '/bin/sh'
 
 test('isValidSessionDir accepts canonical session ids', () => {
   assert(isValidSessionDir('/tmp/scans/sessions/sess-12345-abcde'))
@@ -172,7 +171,7 @@ test('an unrecognised LINGBOT_MAP_DEVICE fails before spawning', async () => {
   }
 })
 
-test('the backend the worker actually used is read back off its manifest', async () => {
+test('the backend the worker actually used is read back off its manifest', { skip: process.platform === 'win32' }, async () => {
     // params.resolvedDevice/deviceVendor are already written by
     // scripts/lingbot_map_worker.py, so this reads an existing contract rather
     // than asking for a new one. It cannot be inferred from the request:
@@ -182,15 +181,19 @@ test('the backend the worker actually used is read back off its manifest', async
     try {
       const sessionDir = `${tmp}/sess-test-abcd`
       await fs.mkdir(sessionDir, { recursive: true })
-      await fs.writeFile(`${sessionDir}/lingbot-map.manifest.json`, JSON.stringify({
-          status: 'skipped',
-          skippedReason: 'no model',
-          params: { device: 'cuda', resolvedDevice: 'cpu', deviceVendor: 'CPU' },
-        }))
+      const manifest = JSON.stringify({
+        status: 'skipped',
+        skippedReason: 'no model',
+        params: { device: 'cuda', resolvedDevice: 'cpu', deviceVendor: 'CPU' },
+      })
+      // The worker writes it, as the real one does at the end of its run. A manifest that was already there when the
+      // run started is an earlier run's, and is not read for a result (lingbot_crash_manifest.test.ts).
+      const worker = `${tmp}/worker.sh`
+      await fs.writeFile(worker, `#!/bin/sh\ncat > '${sessionDir}/lingbot-map.manifest.json' <<'EOF'\n${manifest}\nEOF\n`)
       const result = await runLingBotMapReconstruction({
         sessionDir,
-        scriptPath: `${tmp}/missing.py`,
-        python: TRUE_BIN,
+        scriptPath: worker,
+        python: SH_BIN,
       })
       assertEquals(result.status, 'skipped')
       assertEquals(result.resolvedDevice, 'cpu')

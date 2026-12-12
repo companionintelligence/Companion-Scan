@@ -388,20 +388,22 @@ async function readDegenerateVerdict(
 /**
  * Replace the manifest a killed worker left behind. Once this run has failed,
  * the file on disk must not still say `ok` from an earlier run. Written in the
- * worker's own envelope, with the reason as a code. Best-effort: the returned
- * result already carries the error.
+ * worker's own envelope, with the reason as a code: `timeout` when the run was
+ * stopped at its budget, `no-manifest` when it ended (killed, crashed, or just
+ * exited) without writing one of its own. Best-effort: the returned result
+ * already carries the error.
  *
  * A degenerate verdict from an earlier run is carried into the envelope. Its cloud
  * is still on disk, and the seed, detect and artifact guards act on that verdict.
  */
-async function recordLingBotTimeout(manifestFile: string, error: string): Promise<void> {
+async function recordLingBotFailure(manifestFile: string, error: string, reason: 'timeout' | 'no-manifest'): Promise<void> {
   const manifest: Record<string, unknown> = {
     schemaVersion: 1,
     tool: 'lingbot-map',
     createdAt: new Date().toISOString(),
     status: 'error',
     error,
-    reason: 'timeout',
+    reason,
   }
   const verdict = await readDegenerateVerdict(manifestFile)
   if (verdict) {
@@ -411,8 +413,59 @@ async function recordLingBotTimeout(manifestFile: string, error: string): Promis
   try {
     await fs.writeFile(manifestFile, JSON.stringify(manifest, null, 2))
   } catch (e) {
-    console.warn('[lingbot-map] could not record the timeout in the manifest:', e)
+    console.warn(`[lingbot-map] could not record the ${reason === 'timeout' ? 'timeout' : 'failed run'} in the manifest:`, e)
   }
+}
+
+/** What the file system says about a manifest: enough to tell whether a run wrote it or only found it. */
+interface ManifestStamp {
+  mtimeNs: bigint
+  ctimeNs: bigint
+  size: bigint
+  ino: bigint
+}
+
+async function stampOf(file: string): Promise<ManifestStamp | null> {
+  try {
+    const stat = await fs.stat(file, { bigint: true })
+    return { mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs, size: stat.size, ino: stat.ino }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the worker wrote the manifest that is there now, given what was there before it started. The worker writes its
+ * manifest at the end of a run and nowhere else, so a file that is exactly the file the run found (same inode, size,
+ * modification and change time) is an earlier run's. That run's `ok` is no more this run's result than its cloud is,
+ * when the worker was killed (the out-of-memory killer) or crashed (CUDA) before it wrote. The exit code alone cannot
+ * say it: a worker that wrote its manifest and then faulted in teardown has a result.
+ */
+function workerWroteManifest(before: ManifestStamp | null, after: ManifestStamp | null): boolean {
+  if (after === null) return false
+  if (before === null) return true
+  return before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs || before.size !== after.size || before.ino !== after.ino
+}
+
+/**
+ * What an exit code says when it says more than "failed". A signal's stop reaches here as 128 plus its number
+ * (server/subprocess.ts), which is what a shell reports too.
+ */
+function exitHint(code: number): string {
+  switch (code) {
+    case 137: return ' (killed, most often by the out-of-memory killer)'
+    case 139: return ' (crashed with a segmentation fault)'
+    case 134: return ' (aborted)'
+    case 143: return ' (terminated)'
+    default: return ''
+  }
+}
+
+/** The last thing the worker said, for the error: one line, cut short. Empty when it said nothing. */
+function lastWords(log: string): string {
+  const line = log.split('\n').map((text) => text.trim()).filter(Boolean).pop()
+  if (!line) return ''
+  return `. Its last output: ${line.length > 240 ? `${line.slice(0, 240)}…` : line}`
 }
 
 /**
@@ -493,6 +546,10 @@ export async function runLingBotMapReconstruction(
   }
   const python = pythonLocation.path ?? pythonName
 
+  // What the manifest is before the worker starts, to tell the worker's own from an earlier run's afterwards.
+  const manifestFile = `${opts.sessionDir}/lingbot-map.manifest.json`
+  const manifestBefore = await stampOf(manifestFile)
+
   let output: DeadlineOutput
   try {
     output = await runWithDeadline(python, {
@@ -522,18 +579,25 @@ export async function runLingBotMapReconstruction(
     }
     return _failure(opts.sessionDir, `failed to run ${python}: ${e instanceof Error ? e.message : e}`, 3)
   }
-  const manifestFile = `${opts.sessionDir}/lingbot-map.manifest.json`
   // A killed worker may have left a manifest from an earlier run, so a timed-out
   // run is an error on its own terms and its manifest is not read for a result. The
   // error is written over that file, so it cannot still say `ok` from the earlier
-  // run. A degenerate verdict in that file is carried over (recordLingBotTimeout).
+  // run. A degenerate verdict in that file is carried over (recordLingBotFailure).
   if (output.timeoutReason && !output.success) {
     const error = `worker ${output.timeoutReason} and was stopped`
-    await recordLingBotTimeout(manifestFile, error)
+    await recordLingBotFailure(manifestFile, error, 'timeout')
     return _failure(opts.sessionDir, error, 3)
   }
 
   const log = new TextDecoder().decode(output.stderr).trim()
+
+  // The same holds for a worker that was killed or crashed, or that ended without a word: a manifest it did not write is
+  // an earlier run's, and is not read for a result (workerWroteManifest). The error replaces it, as a timeout's does.
+  if (!workerWroteManifest(manifestBefore, await stampOf(manifestFile))) {
+    const error = `worker exited ${output.code}${exitHint(output.code)} without writing a manifest${lastWords(log)}`
+    await recordLingBotFailure(manifestFile, error, 'no-manifest')
+    return { status: 'error', error, manifestFile: 'lingbot-map.manifest.json', log, exitCode: output.code }
+  }
 
   let manifestStatus: LingBotMapStatus = 'error'
   let skippedReason: string | undefined

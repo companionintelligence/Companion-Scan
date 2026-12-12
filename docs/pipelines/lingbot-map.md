@@ -369,13 +369,26 @@ artifact carries the explanation:
 | `skipped` | torch / lingbot_map not importable, model checkpoint missing, or no keyframes | The `skippedReason` and a `remediation` hint |
 | `error` | Inference crashed | Exception class + message + tail of traceback |
 
+### A run that dies before it writes
+
+The worker writes its manifest at the end of a run and nowhere else, so a worker that is killed (the host's
+out-of-memory killer, exit 137) or that faults in native code (exit 139) leaves no manifest of its own, and the one in the
+session is the last run's. The driver notes the file's identity before it starts the worker (inode, size, modification and
+change time) and reads the manifest for a result only when that has changed. When it has not, the run is an error, with
+the exit code, what a 137 or 139 usually means, and the worker's last line of output, and the driver writes an `error`
+manifest over the earlier one (`reason: "no-manifest"`, as a timeout writes `reason: "timeout"`) so the file never says
+`ok` for a run that did not finish. The earlier run's cloud stays on disk, and a degenerate verdict from it is carried into
+the new manifest, so that cloud stays refused. No floor plan is queued. A worker that wrote its manifest and then crashed on
+the way out (CUDA teardown can) has a result: the exit code alone does not decide it.
+`tests/unit/server/lingbot_crash_manifest.test.ts` runs these cases with shell stand-ins.
+
 ## Tests
 
 Three layers of test coverage:
 
 ```bash
-# Server unit tests — spawn surface + validation gates
-node --test tests/unit/server/lingbot_map.test.ts
+# Server unit tests — spawn surface + validation gates, and a run that dies before it writes
+node --test tests/unit/server/lingbot_map.test.ts tests/unit/server/lingbot_crash_manifest.test.ts
 
 # Node unit tests — PLY parser + GLB builder
 npm run test:lingbot:glb
