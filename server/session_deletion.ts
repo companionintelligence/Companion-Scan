@@ -28,6 +28,11 @@
  *
  * A scan made from an upload (a video, photos, a tripod sweep, a person clip) has no GLB until a job
  * writes one. Its filename is the synthetic `<sessionId>.glb`, and the session is the scan's data.
+ * A capture that `finalize` registered as a scan (a headset's) is the same shape, but its frames were
+ * streamed here, so a withdrawal takes it, scan and all (`deleteSessionWithScans`), and the retention
+ * period takes its frames and leaves the scan (keyframe_retention.ts). A withdrawal and a `finalize` of
+ * one session take turns (`withSessionRecordLock`), so a withdrawal sent while a capture is being
+ * registered takes the scan too.
  *
  * ## What is not taken
  *
@@ -62,6 +67,7 @@ import {
 } from './scan_job_guard.ts'
 import { SESSION_ID_RE, sessionDirPath } from './session_id.ts'
 import { PART_SUFFIX } from './world/scan_store.ts'
+import { withWorldLock } from './world/world_lock.ts'
 import { queueKeyframeWrite } from './wp-a-keyframes.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
@@ -442,10 +448,38 @@ export async function deleteAllSessions(
   return await deleteSessionDirectories(sessionsDir, ids, opts)
 }
 
-/** Whether a session's record says it is the source of a scan made from an upload: its frames are that scan's data. */
+/** Whether a session's record says its frames are a scan's data: an upload made them, or `finalize` registered them as one. */
 function isUploadSource(record: Record<string, unknown>): boolean {
   return (typeof record['source'] === 'string' && record['source'] !== '') ||
     (typeof record['captureKind'] === 'string' && record['captureKind'] !== '')
+}
+
+/**
+ * Whether a session is a capture streamed here that `finalize` registered as a scan (`registerScan`, main.ts: a headset's,
+ * which exports no model). It has a `source` as an upload does, but nothing was uploaded, so a withdrawal takes it, scan
+ * and all. A person clip (`captureKind`) is an upload whatever else its record says.
+ */
+function isRegisteredCapture(record: Record<string, unknown>): boolean {
+  return (record['source'] === 'quest-passthrough' || record['source'] === 'session-stream') && !record['captureKind']
+}
+
+/**
+ * Whether a session's record says something was uploaded to make it: a video, photos, a tripod sweep or a person clip.
+ * The upload is the scan, so the retention period does not take it (server/keyframe_retention.ts). A capture registered as
+ * a scan is not one, `source` or not: its frames were streamed here, and the period takes them like any others.
+ */
+export function isUploadedSource(record: Record<string, unknown>): boolean {
+  return isUploadSource(record) && !isRegisteredCapture(record)
+}
+
+/**
+ * Runs `work` with the session's record to itself. main.ts takes it for `finalize`, which writes there what the capture
+ * became and may register it as a scan, and for `DELETE /sessions/:id`, which decides from it what to delete. Side by side,
+ * a withdrawal read a record that did not name the scan yet, took the frames and answered 200, and the scan was registered
+ * after it. A lock of its own: both take the session's keyframe queue (`queueKeyframeWrite`) inside it.
+ */
+export function withSessionRecordLock<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  return withWorldLock(`session-record:${sessionId}`, work)
 }
 
 /** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
@@ -485,8 +519,9 @@ export function releaseSessionDeletion(sessionId: string): void {
 
 /**
  * `DELETE /sessions/:id`: removes one session's camera frames. A phone that withdraws its consent to send frames
- * uses it to delete the ones it sent. A session that is the source of a scan made from an upload (its record says
- * `source` or `captureKind`) is refused: its frames are that scan's data, and they go when the scan is deleted.
+ * uses it to delete the ones it sent. A session that is the source of a scan made from an upload, or that was
+ * registered as a scan (its record says `source` or `captureKind`) is refused: its frames are that scan's data, and
+ * they go when the scan is deleted.
  * A session of a scanner's own export is not refused even when a scan names it: the scan is the GLB, and what
  * is removed is the camera frames beside it. A session that is gone answers 404, which a caller reads as done.
  * With `removeCopies`, the copies of its frames in PhysAg3D case folders go first. While a run is using them the
@@ -573,6 +608,8 @@ export interface ScansFromSession {
    * names the session, or that has no sidecar yet and so may. It is listed once it is published, so a caller asks again.
    */
   arriving: boolean
+  /** Set when the session is a capture `finalize` registered as a scan: the deletion of its scan takes its frames. */
+  registeredCapture?: true
 }
 
 /**
@@ -586,8 +623,9 @@ export const PART_WRITE_QUIET_MS = 60 * 1000
 /**
  * The scans made from the session `sessionId`, for `DELETE /sessions/:id?withScans=1`: each scan in `scansDir` whose sidecar
  * names the session, and the scan the session's record says was made from it (`glbFilename`). Not a scan the session follows
- * (`followsGlbFilename`): that one was made from other frames. None for an id that is not a session id, nor for a session
- * that is the source of a scan made from an upload: that deletion is refused, and the scan is deleted by its own name.
+ * (`followsGlbFilename`): that one was made from other frames. A capture registered as a scan also has `<sessionId>.glb`, which
+ * has no file until a job writes one. None for an id that is not a session id, nor for a session that is the source of a
+ * scan made from an upload: that deletion is refused, and the scan is deleted by its own name.
  */
 export async function scansMadeFromSession(
   scansDir: string,
@@ -599,10 +637,14 @@ export async function scansMadeFromSession(
   const dir = sessionDirPath(sessionsDir, sessionId)
   if (!dir) return found
   const record = await readSidecar(`${dir}/session.json`)
-  if (isUploadSource(record)) return found
+  if (isUploadedSource(record)) return found
   const names = new Set<string>()
   const made = record['glbFilename']
   if (typeof made === 'string' && isPlainGlbName(made)) names.add(made)
+  if (isRegisteredCapture(record)) {
+    found.registeredCapture = true
+    names.add(`${sessionId}.glb`) // as `registerSessionScan` (main.ts) names it
+  }
   const entries: Array<{ name: string; isFile: boolean }> = []
   try {
     for (const entry of await fs.readdir(scansDir, { withFileTypes: true })) entries.push({ name: entry.name, isFile: entry.isFile() })
@@ -662,6 +704,9 @@ export interface SessionWithScansDeps {
  * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
  * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
+ * A capture registered as a scan, which is a 409 without it, goes with that scan, and its frames wait while the scan does.
+ * With the session's record gone, `<sessionId>.glb` is deleted by name too, after the rest, and listed when anything of it was
+ * there.
  * The body lists each scan with what its deletion answered.
  */
 export async function deleteSessionWithScans(id: string, deps: SessionWithScansDeps): Promise<SessionDeleteReply> {
@@ -672,15 +717,33 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
     console.error(`[session delete] could not read which scans were made from a session (${errorKind(error)})`)
     return { status: 500, body: { error: 'Could not remove this session', sessionId: id, reason: errorKind(error) } }
   }
+  // A capture is registered as `<id>.glb`, and its record is what says so. Deleting that scan takes the record with the
+  // frames, first, so a try that then failed, or that a restart cut short, leaves a scan that only its name still finds, and
+  // the 404 for a session that is gone would tell a headset the scan is deleted. Looked for after the read above, so that a
+  // record a deletion still running took in between counts as gone, and before the deletions below take it themselves.
+  const dir = sessionDirPath(deps.sessionsDir, id)
+  const recordGone = dir !== null && await fs.lstat(`${dir}/session.json`).then(() => false, isNotFound)
+  const byName = recordGone && !found.filenames.includes(`${id}.glb`) ? `${id}.glb` : null
   // The scans one after another (each changes the worlds and the exports), and beside the session's own deletion.
   const scanReplies = (async (): Promise<ScanDeletionOutcome[]> => {
     const out: ScanDeletionOutcome[] = []
     for (const filename of found.filenames) out.push(await deps.deleteScan(filename))
     return out
   })()
-  const [session, replies] = await Promise.all([deps.deleteSession(), scanReplies])
+  // A registered capture is not deleted on its own: its scan's deletion takes the frames, once no job works on the scan.
+  // Until then they are held and the record stays, so that asking again still finds the scan.
+  const ownDeletion = found.registeredCapture
+    ? Promise.resolve<SessionDeleteReply>({ status: 404, body: {} }) // nothing to report beyond the scans
+    : deps.deleteSession()
+  const [session, replies] = await Promise.all([ownDeletion, scanReplies])
   if (session.status === 400 || session.status === 409) return session
   const scans = found.filenames.map((filename, i) => ({ filename, status: replies[i]!.status }))
+  // Not beside the deletions above: its own cleans up after the same gone session, and two at once can fail on each other.
+  // A 404 says nothing of that name was there, so it is not a scan made from the session.
+  if (byName) {
+    const { status } = await deps.deleteScan(byName)
+    if (status !== 404) scans.push({ filename: byName, status })
+  }
   const statuses = [session.status, ...scans.map((scan) => scan.status)]
   if (statuses.includes(500)) {
     return session.status === 500

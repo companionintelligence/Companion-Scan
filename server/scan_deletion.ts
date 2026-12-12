@@ -387,7 +387,7 @@ export function isServedFileOfScanBeingDeleted(name: string, splatSuffixes: read
 }
 
 /** What `DELETE /scans?confirm=delete-all` is asked to do in the worlds. */
-export interface DeleteAllDeps {
+export interface DeleteAllDeps extends LeftoverDirs {
   scansDir: string
   sessionsDir: string
   splatSuffixes: readonly string[]
@@ -421,9 +421,80 @@ async function topLevelEntries(scansDir: string): Promise<Array<{ name: string; 
   return entries
 }
 
+/** Where /ingest-video and /ingest-photos write an upload while it arrives and their script reads it, in the scans folder. */
+export const INGEST_TMP_DIR = 'tmp'
+
+/** The temporary copy a write makes beside its target before renaming it into place: `<target>.<uuid>.tmp`. */
+const WRITE_TEMP_RE = /\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/
+
+export interface LeftoverDirs {
+  scansDir: string
+  /** The worlds folder, whose world and export writes leave such copies too. */
+  worldsDir?: string
+  /** Whether a name in the ingest folder belongs to an upload being taken now. */
+  ingestInFlight?: (name: string) => boolean
+}
+
 /**
- * `DELETE /scans?confirm=delete-all`: every scan, every file made from one, and every camera-frame session. Places and
- * their reference photos stay. A scan being written right now (a `.part` younger than an upload can take) is left alone.
+ * Removes what a stop of the server left of an upload or a write that it cut short: an ingest's video or photos in the
+ * scans folder's tmp/, which no scan or session names, and the temporary copies of sidecar, room and world writes. An
+ * upload being taken now is left alone, and so is a copy written within `quietMs`. Never throws.
+ */
+export async function removeUploadLeftovers(dirs: LeftoverDirs, quietMs: number, now: number = Date.now()): Promise<{ removed: number; failed: number }> {
+  const outcomes: Outcome[] = []
+  const tmp = `${dirs.scansDir}/${INGEST_TMP_DIR}`
+  for (const name of await namesIn(tmp)) {
+    if (!dirs.ingestInFlight?.(name)) outcomes.push(await removeEntry(`${tmp}/${name}`, true))
+  }
+  for (const dir of [dirs.scansDir, dirs.worldsDir]) {
+    if (dir === undefined) continue
+    for (const name of await namesIn(dir)) {
+      if (!WRITE_TEMP_RE.test(name)) continue
+      const info = await fs.stat(`${dir}/${name}`).catch(() => null)
+      if (info && now - info.mtimeMs >= quietMs) outcomes.push(await removeEntry(`${dir}/${name}`, false))
+    }
+  }
+  return tally(outcomes)
+}
+
+/**
+ * Removes the scan uploads cut short longer ago than any upload takes, with what was written beside each: a `.part`
+ * that never became its `.glb` leaves a sidecar, a room and crops that no scan names. Never throws.
+ */
+export async function removeUnpublishedUploads(scansDir: string, now: number = Date.now()): Promise<{ removed: number; failed: number }> {
+  const outcomes: Outcome[] = []
+  const names = await namesIn(scansDir)
+  for (const name of names) {
+    if (!name.endsWith(`.glb${PART_SUFFIX}`)) continue
+    const info = await fs.stat(`${scansDir}/${name}`).catch(() => null)
+    if (!info || now - info.mtimeMs <= UNPUBLISHED_UPLOAD_MAX_AGE_MS) continue
+    const glb = name.slice(0, -PART_SUFFIX.length)
+    const base = glb.slice(0, -'.glb'.length)
+    // A `.part` beside its `.glb` is one whose claim lost to an upload that had just finished (scan_store.ts): the
+    // files beside it are that scan's.
+    if (!names.includes(glb)) {
+      for (const file of [`${base}.json`, `${base}${ROOM_PLAN_SUFFIX}`]) outcomes.push(await removeEntry(`${scansDir}/${file}`, false))
+      outcomes.push(await removeEntry(`${scansDir}/${base}${CROPS_DIR_SUFFIX}`, true))
+    }
+    // Last, so that a removal that failed is tried again at the next start.
+    outcomes.push(await removeEntry(`${scansDir}/${name}`, false))
+  }
+  return tally(outcomes)
+}
+
+/** The names in `dir`, or none when it cannot be read. */
+async function namesIn(dir: string): Promise<string[]> {
+  return await fs.readdir(dir).catch(() => [])
+}
+
+function tally(outcomes: Outcome[]): { removed: number; failed: number } {
+  return { removed: outcomes.filter((o) => o === 'removed').length, failed: outcomes.filter((o) => o === 'failed').length }
+}
+
+/**
+ * `DELETE /scans?confirm=delete-all`: every scan, every file made from one, and every camera-frame session, with what an
+ * interrupted upload or write left. Places and their reference photos stay. A scan being written right now (a `.part`
+ * younger than an upload can take) is left alone, and so is an upload being taken (`ingestInFlight`).
  * Refuses (409) while a job runs on any scan, for the reason a single delete does. Never throws.
  */
 export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now()): Promise<ScanDeleteReply> {
@@ -485,6 +556,9 @@ export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now
       if (outcome === 'removed') deleted += 1
       else if (outcome === 'failed') failed += 1
     }
+    const leftovers = await removeUploadLeftovers(deps, UNPUBLISHED_UPLOAD_MAX_AGE_MS, now)
+    deleted += leftovers.removed
+    failed += leftovers.failed
     // The summaries describe the sessions and scans just removed (F-08). Before the worlds, like everything else here.
     const summaries = deps.removeAllSummaries ? await deps.removeAllSummaries() : { removed: 0, failed: 0 }
     failed += summaries.failed

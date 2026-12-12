@@ -53,7 +53,7 @@ enum class FailKind {
  *
  *     POST   /sessions                  {}                      → 201 { sessionId, … }
  *     POST   /sessions/:id/keyframes    multipart image + meta  → { ok, index }
- *     POST   /sessions/:id/finalize     {}                      → the session record
+ *     POST   /sessions/:id/finalize     {registerScan, source}  → the session record
  *     DELETE /sessions/:id?withScans=1                          → 200 {ok, sessionId, scans}, 202 while a job using the
  *                                                                  frames stops, 404 {error: "Session not found"} once
  *                                                                  gone, 409 for a session an upload is made from: a
@@ -61,8 +61,9 @@ enum class FailKind {
  *                                                                  and every scan made from them
  *     POST   /authenticate/logout                               → { ok }: sign-out, for a browser sign-in's session
  *
- * Finalizing starts nothing new: the server's existing reconstruction and splat-train WorldJobs work from the
- * session's keyframes. All calls block, so they run on the uploader's own thread, never the render thread.
+ * Finalizing registers the walk as a scan and queues the server's camera solve (the `colmap-poses` WorldJob), which builds
+ * its first model, when it has at least eight keyframes; a splat is trained only when someone asks. All calls block, so
+ * they run on the uploader's own thread, never the render thread.
  *
  * A server with sign-in on needs a Companion Account session on these routes. The [http] client the app builds carries
  * auth/SessionBearer, which adds the session's Bearer token to every request to the server it was issued by. A scan's

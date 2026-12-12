@@ -663,6 +663,33 @@ test('with KEYFRAME_RETENTION_DAYS set, a purge runs at boot: old streamed sessi
   }
 })
 
+test('a headset walk registered as a scan loses its frames after the period, as any streamed capture does, and the scan stays', async () => {
+  const server = await startServer({ env: { KEYFRAME_RETENTION_DAYS: '30' } })
+  try {
+    const boot = (await purgeJob(server)).jobId
+    const sessionId = await streamSession(server, null, 3)
+    const finalized = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(finalized.status, 200, finalized.text)
+
+    // Ninety days on: the record finalize wrote and the files a purge dates a session by.
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    const when = new Date(Date.now() - 90 * DAY)
+    const record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
+    await fs.writeFile(`${dir}/session.json`, JSON.stringify({ ...record, startedAt: when.toISOString(), finalizedAt: when.toISOString() }))
+    for (const file of ['session.json', 'keyframes.jsonl']) await fs.utimes(`${dir}/${file}`, when, when)
+
+    const real = await server.request('POST', `/worlds/default/jobs${await asEditor(server)}`, { type: 'keyframe-purge', payload: { dryRun: false } })
+    assertEquals(real.status, 202, real.text)
+    const job = await purgeJob(server, [boot])
+    assertStringIncludes(job.result ?? '', 'deleted 1 of 1', `${job.error}\n${server.log()}`)
+    assertFalse(await exists(dir), 'the frames went with the period')
+    const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+    assert(world.scans.some((scan) => scan.filename === `${sessionId}.glb`), 'the scan is still listed')
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a copy of a frame in a PhysAg3D case folder goes when its session is purged or deleted, and the asset made from it stays', async () => {
   const oldCase = 'room.interactive/job-1700000000001-0a1b2c3d'
   const recentCase = 'room.interactive/job-1700000000002-0a1b2c3d'
@@ -1589,12 +1616,180 @@ test('finalize with registerScan:true registers a session-backed scan in the wor
     const row = world.scans.find((s) => s.filename === `${sessionId}.glb`)
     assert(row, 'finalized session-backed scan appears in /worlds/default')
     assertEquals(row.name, 'Quest Living Room')
-    assertEquals(row.status, 'processing')
+    // Three frames are fewer than a camera solve needs, so the scan asks for a rescan (the walk test at the end of this file).
+    assertEquals(row.status, 'needs-rescan')
 
     const del = await server.request('DELETE', `/scans/${encodeURIComponent(`${sessionId}.glb`)}`)
     assertEquals(del.status, 200, del.text)
     assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'deleting the scan also deletes its streamed keyframes')
   } finally {
     await server.stop()
+  }
+})
+
+test('DELETE /sessions/:id?withScans=1 takes a capture finalize registered as a scan, which a plain delete refuses', async () => {
+  const server = await startServer()
+  try {
+    // As a headset captures: frames, then finalize with registerScan, which names the scan `<sessionId>.glb` and writes
+    // `source` on the session's record.
+    const capture = async (): Promise<string> => {
+      const sessionId = await streamSession(server, null, 3)
+      const fin = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+      assertEquals(fin.status, 200, fin.text)
+      return sessionId
+    }
+    const listed = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+      .scans.map((row) => row.filename).sort()
+    const mine = await capture()
+    const other = await capture()
+    assertEquals(await listed(), [`${mine}.glb`, `${other}.glb`].sort())
+
+    assertEquals((await server.request('DELETE', `/sessions/${mine}`)).status, 409, 'on their own, the frames are the scan\'s data')
+    assert(await exists(`${server.dirs.sessions}/${mine}/kf-00000.jpg`))
+
+    // The withdrawal. A headset that was refused asks the same again.
+    const reply = await server.request('DELETE', `/sessions/${mine}?withScans=1`)
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(reply.json().scans, [{ filename: `${mine}.glb`, status: 200 }])
+    assertFalse(await exists(`${server.dirs.sessions}/${mine}`), 'the frames are gone')
+    assertEquals(await namesBeginningWith(server.dirs.scans, mine), [], 'and the scan\'s files')
+    assertEquals(await listed(), [`${other}.glb`], 'and its row in the world')
+    assert(await exists(`${server.dirs.sessions}/${other}/kf-00000.jpg`), 'another capture stays')
+    assertEquals((await server.request('DELETE', `/sessions/${mine}?withScans=1`)).status, 404, 'asked again, it is all gone')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a withdrawal that failed after the frames were gone is finished when it is asked again, never answered as gone', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = await streamSession(server, null, 3)
+    const fin = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(fin.status, 200, fin.text)
+    const listed = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+      .scans.map((row) => row.filename)
+    const withdraw = () => server.request('DELETE', `/sessions/${sessionId}?withScans=1`)
+
+    // A directory where a derived file belongs stands in for any file the deletion cannot remove.
+    await fs.mkdir(`${server.dirs.scans}/${sessionId}.lingbot.glb`)
+    assertEquals((await withdraw()).status, 500)
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'the frames went first, and the record with them')
+    const again = await withdraw()
+    assertEquals(again.status, 500, `a headset reads a 404 as done: ${again.text}`)
+    assertEquals(await listed(), [`${sessionId}.glb`], 'the scan is still there')
+
+    await fs.rmdir(`${server.dirs.scans}/${sessionId}.lingbot.glb`)
+    const done = await withdraw()
+    assertEquals(done.status, 200, done.text)
+    assertEquals(done.json().scans, [{ filename: `${sessionId}.glb`, status: 200 }])
+    assertEquals(await namesBeginningWith(server.dirs.scans, sessionId), [])
+    assertEquals(await listed(), [])
+    assertEquals((await withdraw()).status, 404, 'now it is all gone')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a withdrawal that reaches the server while finalize is registering the capture takes the scan too', async () => {
+  const hold = new URL('tests/unit/server/hold_finalized_record.mjs', REPO_ROOT).href
+  const server = await startServer({ env: { NODE_OPTIONS: `--import=${hold}` } })
+  try {
+    const sessionId = await streamSession(server, null, 3)
+    const listed = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+      .scans.map((row) => row.filename)
+    const finalizing = server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    for (let tries = 0; !(await listed()).includes(`${sessionId}.glb`); tries++) {
+      assert(tries < 400, 'finalize registers the scan')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    const reply = await server.request('DELETE', `/sessions/${sessionId}?withScans=1`)
+    assertEquals((await finalizing).status, 200, 'the withdrawal waited for it')
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(reply.json().scans, [{ filename: `${sessionId}.glb`, status: 200 }], 'the scan it registered went')
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`))
+    assertEquals(await namesBeginningWith(server.dirs.scans, sessionId), [])
+    assertEquals(await listed(), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('finalizing a walk as a scan queues its camera solve, which writes the first model; a short walk asks for a rescan', { skip: process.platform === 'win32' }, async () => {
+  const tools = await makeTempDir({ prefix: 'walk-colmap-' })
+  const cli = fileURLToPath(new URL('./fake_walk_colmap.ts', import.meta.url))
+  await fs.writeFile(`${tools}/colmap`, `#!/bin/sh\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o755 })
+  const server = await startServer({ env: { COLMAP_BIN: `${tools}/colmap` } })
+  try {
+    const walk = async (frames: number) => {
+      const sessionId = await streamSession(server, null, frames)
+      const finalize = async () => {
+        const reply = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+        assertEquals(reply.status, 200, reply.text)
+      }
+      await finalize()
+      const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>()
+      const scan = world.scans.find((candidate) => candidate.filename === `${sessionId}.glb`)!
+      const solves = async () => (await jobs(server)).filter((job) => job.type === 'colmap-poses' && job.scanId === scan.scanId)
+      const status = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string; status: string }> }>()
+        .scans.find((candidate) => candidate.filename === scan.filename)!.status
+      return { sessionId, finalize, solves, status }
+    }
+
+    const long = await walk(8)
+    const [queued] = await long.solves()
+    assert(queued, `no camera solve was queued\n${server.log()}`)
+    const solved = await untilWorldJobSettled(server, queued.jobId)
+    assertEquals([solved.status, solved.outcome], ['completed', undefined], `${solved.error ?? solved.result}\n${server.log()}`)
+    assert(await exists(`${server.dirs.scans}/${long.sessionId}.glb`), 'the solve wrote the model the scan names')
+    assertEquals(await long.status(), 'ready')
+    // Sent again, as when the reply was lost: the same frames are not solved twice.
+    await long.finalize()
+    assertEquals((await long.solves()).length, 1)
+
+    const short = await walk(7)
+    const [skipped] = await short.solves()
+    assertEquals([skipped?.status, skipped?.outcome], ['completed', 'skipped'])
+    assertStringIncludes(skipped!.result!, 'COLMAP skipped: only 7 camera frame(s)')
+    assertEquals(await short.status(), 'needs-rescan')
+    assertFalse(await exists(`${server.dirs.scans}/${short.sessionId}.glb`))
+    await short.finalize()
+    assertEquals((await short.solves()).length, 1)
+    assertEquals(await short.status(), 'needs-rescan')
+  } finally {
+    await server.stop()
+    await fs.rm(tools, { recursive: true })
+  }
+})
+
+test('withdrawing a walk while its camera solve runs stops the solve and takes the scan and the frames', { skip: process.platform === 'win32' }, async () => {
+  const tools = await makeTempDir({ prefix: 'walk-colmap-hang-' })
+  const cli = fileURLToPath(new URL('./fake_walk_colmap.ts', import.meta.url))
+  await fs.writeFile(`${tools}/colmap`, `#!/bin/sh\nFAKE_WALK_COLMAP_HANG_ON=exhaustive_matcher exec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o755 })
+  const server = await startServer({ env: { COLMAP_BIN: `${tools}/colmap` } })
+  try {
+    const sessionId = await streamSession(server, null, 8)
+    const finalized = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(finalized.status, 200, finalized.text)
+    const solve = (await jobs(server)).find((job) => job.type === 'colmap-poses')!
+    await untilJobStarted(server, solve.jobId)
+
+    const withdraw = () => server.request('DELETE', `/sessions/${sessionId}?withScans=1`)
+    let reply = await withdraw()
+    // 202 while the solve is stopping, as for any job reading the frames; asked again it is gone.
+    const deadline = Date.now() + JOB_TIMEOUT_MS
+    while (reply.status === 202 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      reply = await withdraw()
+    }
+    assert(reply.status === 200 || reply.status === 404, `${reply.status} ${reply.text}\n${server.log()}`)
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'the frames are gone')
+    assertFalse(await exists(`${server.dirs.scans}/${sessionId}.glb`))
+    const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+    assert(!world.scans.some((scan) => scan.filename === `${sessionId}.glb`), 'the scan is gone')
+  } finally {
+    await server.stop()
+    await fs.rm(tools, { recursive: true })
   }
 })
