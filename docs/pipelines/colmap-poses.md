@@ -147,6 +147,8 @@ reconstruction substantially — on the reference capture, 11 → 20 of 22
 images and 0.69px → 0.52px mean reprojection error. A failed second pass
 falls back to the first model rather than losing a usable one.
 
+**Matching depends on the session length.** Up to 100 frames every pair is matched (`exhaustive_matcher`: 4,950 pairs for 100 frames). A longer session is frame-ordered, so each frame is matched with the next ten of its session (`matches_importer` over a pair list: 2,945 pairs for 300 frames, where every pair would be 44,850). The manifest's `matching` field records which one ran and how many pairs. The sequence rule leaves out pairs between frames far apart in the walk, so a walk that returns to a room is not joined to its earlier frames by this solve; naming those pairs needs the frames' poses, which this solve does not read. Registration on long sessions has not yet been compared with exhaustive matching on the benchmark corpus. Pinned in `tests/unit/server/colmap_poses.test.ts`.
+
 **COLMAP writes two different layouts.** A fresh `mapper` run emits numbered
 sub-models (`0/`, `1/`, …) and `0` is *not* reliably the largest. A run given
 `--input_path` writes its single model **directly into `--output_path`**,
