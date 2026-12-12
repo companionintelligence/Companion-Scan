@@ -119,11 +119,87 @@ export function jobReadsSession(type: string): boolean {
   return WORLD_JOB_RULES[type as WorldJobType]?.readsSession ?? false
 }
 
+// ── What makes two requests the same job ─────────────────────────────────────
+
+/**
+ * Reads one payload value the way the runner does: the text it stands for, or undefined when the runner would take it
+ * for no value at all. Two requests whose fields all read the same are the same work.
+ */
+type Reading = (value: unknown) => string | undefined
+
+/** A string that is not empty, as main.ts's `asString` reads one. */
+const nonEmptyText: Reading = (value) => (typeof value === 'string' && value.length > 0 ? value : undefined)
+/** A string with its edges trimmed, blank counting as nothing: a detection prompt. */
+const trimmedText: Reading = (value) => (typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined)
+/** A tuning knob the runner passes on as text, so `2` and `"2"` are one request. */
+const knob: Reading = (value) => (typeof value === 'number' ? String(value) : trimmedText(value))
+/** A number, and only a number. */
+const numeric: Reading = (value) => (typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined)
+/** A number from 0 up: the shortest wall the floor-plan driver keeps. Anything else leaves its default. */
+const fromZero: Reading = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? String(value) : undefined)
+
+/**
+ * The payload fields that make a request of one type different work from another request of the same type and target.
+ * A job asked for with another prompt, model, task or keyframe is not the job that is already waiting, and answering
+ * with that one drops what was asked without a word (ADR 0003 "Dedupe"). Only a field the runner reads and a request may
+ * set is listed. What only says where a job came from (`source`, the ids of the job that queued it, `sessionId`) is not:
+ * a click and a chain that ask for the same work are one job. A type not listed here is the same for every payload.
+ *
+ * Kept apart from `WORLD_JOB_RULES`: that table is a rule per type, and a test pins its rows. Each runner reads its
+ * fields in main.ts; a field added there is added here, and the cost of forgetting is only that two requests that
+ * differ are taken for one, as they always were.
+ */
+const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, suffix: string]>>> = {
+  // Refined poses, and every 8th frame held out and scored: neither is the plain training that may be waiting.
+  'splat-train': [['useRefinedPoses', ':refined'], ['evalHoldout', ':holdout']],
+  // A GeoPose in the export is off unless the job asks for it.
+  'export-world': [['includeGeoPose', ':geopose']],
+}
+
+const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, reading: Reading]>>> = {
+  'splat-detect': [
+    ['prompt', trimmedText],
+    ['quality', knob],
+    ['scoreThreshold', knob],
+    ['minVotes', knob],
+    ['minPeakScore', knob],
+  ],
+  'panoptic-scan': [['model', nonEmptyText], ['maxFrames', numeric]],
+  'panoptic-lift': [['minSegmentPixels', numeric]],
+  'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
+  'floor-plan': [['minWallM', fromZero]],
+  // One keyframe goes to the service, and the Thing it shows is named in the report: another of either is another asset.
+  'thing-interactive-asset': [['keyframe', nonEmptyText], ['thingId', nonEmptyText]],
+}
+
+/**
+ * What a request adds to its key: a tag for each flag it sets, then the values it carries, joined as JSON so that no
+ * value can be spelled to read as the next field. Empty for a request that sets none, so its key is the one it had before.
+ */
+function requestSuffix(type: WorldJobType, payload: WorldJob['payload']): string {
+  let suffix = ''
+  for (const [field, tag] of REQUEST_FLAGS[type] ?? []) if (payload?.[field] === true) suffix += tag
+  const values: Record<string, string> = {}
+  for (const [field, reading] of REQUEST_VALUES[type] ?? []) {
+    const value = reading(payload?.[field])
+    if (value !== undefined) values[field] = value
+  }
+  return Object.keys(values).length > 0 ? `${suffix}?${JSON.stringify(values)}` : suffix
+}
+
+/** The whole days a keyframe-purge dry run previews (any whole number of days from 1: the runner takes it in a range). */
+function previewDays(payload: WorldJob['payload']): number | undefined {
+  const days = payload?.['days']
+  return typeof days === 'number' && Number.isInteger(days) && days >= 1 ? days : undefined
+}
+
 /**
  * The key two waiting jobs share when they are the same job, or undefined when a job has nothing to be the same as
- * (ADR 0003: a job with no target is never deduped). A whole-world type is one per world; a keyframe purge is one per
- * world for a real pass and one for a dry run, so a dry run never stands in for the purge that deletes (FN-148).
- * A `splat-train` that asks for refined poses, or to hold frames out and score them, is likewise not the one that does not.
+ * (ADR 0003: a job with no target is never deduped). The key names the type's target, and then what the request asks for
+ * (`requestSuffix`): a detection of another prompt is not the one that is waiting. A whole-world type is one per world;
+ * a keyframe purge is one per world for a real pass and one for each period a dry run previews, so a dry run never
+ * stands in for the purge that deletes, nor for the preview of another period (FN-148). A `splat-train` that asks for
+ * refined poses, or to hold frames out and score them, is likewise not the one that does not.
  */
 export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>): string | undefined {
   // A session's deletion names its session, which is neither a scan nor a file.
@@ -136,15 +212,15 @@ export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>)
     // The scan, or the file for a job with no scan (worldJobTarget, ADR 0003 "Dedupe").
     const target = worldJobTarget(job)
     if (target === undefined) return undefined
-    // A training on refined poses is not the training on recorded ones that may already be waiting for this scan, and
-    // one that holds every 8th frame out (`evalHoldout`) trains on fewer frames, so it is not the plain one either.
-    if (job.type !== 'splat-train') return `target:${target}`
-    const refined = job.payload?.['useRefinedPoses'] === true ? ':refined' : ''
-    const holdout = job.payload?.['evalHoldout'] === true ? ':holdout' : ''
-    return `target:${target}${refined}${holdout}`
+    return `target:${target}${requestSuffix(job.type, job.payload)}`
   }
-  if (job.type === 'keyframe-purge') return job.payload?.['dryRun'] === false ? 'world:purge' : 'world:purge-dry-run'
-  return 'world'
+  if (job.type === 'keyframe-purge') {
+    // Only `dryRun: false` deletes. A real pass judges by the server's setting alone, so a period means nothing to it.
+    if (job.payload?.['dryRun'] === false) return 'world:purge'
+    const days = previewDays(job.payload)
+    return days === undefined ? 'world:purge-dry-run' : `world:purge-dry-run:${days}d`
+  }
+  return `world${requestSuffix(job.type, job.payload)}`
 }
 
 // ── Chains ───────────────────────────────────────────────────────────────────

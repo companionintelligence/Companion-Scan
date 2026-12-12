@@ -60,6 +60,15 @@ export interface WorldJobPumpOptions {
    * A rejection is logged, never thrown into the pump.
    */
   onDeadline?: (slug: string, jobId: string) => void | Promise<void>
+  /**
+   * Told once each dispatch has ended, however it ended, after the pump has let go of the job: `holds(jobId)` is false
+   * by now, unless the dispatch queued the job again (a deletion that had to wait for another job). A runner that could
+   * not record how its job ended, because its last write to the world file threw, leaves the job `processing` in that
+   * file with nothing running it, and this is where the caller finds out and says so. Awaited before the queue moves on
+   * and bounded by the grace period, as `onDeadline` is, so a callback that never settles cannot stall the queue. A
+   * rejection is logged, never thrown into the pump.
+   */
+  afterDispatch?: (slug: string, jobId: string) => void | Promise<void>
 }
 
 /**
@@ -119,6 +128,17 @@ export class WorldJobPump {
   /** Whether the dispatch of `jobId` is running now. */
   isRunning(jobId: string): boolean {
     return this._running.has(jobId)
+  }
+
+  /**
+   * Whether the pump still has `jobId`: its dispatch is running, it waits in the queue, or it is kept until a dispatch it
+   * waits for has ended (`enqueueFirst`). A job the world file calls queued or processing that the pump does not hold
+   * will never run: nothing is running it and nothing will start it (`isLostWorldJob`).
+   */
+  holds(jobId: string): boolean {
+    return this._running.has(jobId) ||
+      this._pending.some((entry) => entry.jobId === jobId) ||
+      this._deferred.some((entry) => entry.jobId === jobId)
   }
 
   /**
@@ -182,6 +202,16 @@ export class WorldJobPump {
     }
   }
 
+  /** Tells `afterDispatch` that the dispatch of `jobId` has ended. Bounded by the grace period; a failure is logged. */
+  private async _afterDispatch(slug: string, jobId: string): Promise<void> {
+    const hook = this.options.afterDispatch
+    if (!hook) return
+    const told = Promise.resolve()
+      .then(() => hook(slug, jobId))
+      .catch((err: unknown) => console.error(`[world-jobs] afterDispatch failed for ${jobId}:`, err))
+    await within(told, this.options.graceMs ?? DEFAULT_GRACE_MS, undefined)
+  }
+
   /**
    * One dispatch under the pump's deadline (F29, F36).
    *
@@ -215,9 +245,10 @@ export class WorldJobPump {
       run = Promise.reject(err)
     }
     // Whatever the dispatch comes to, the jobs waiting for it are released before the loop takes the next one.
-    const ended = run.then(() => undefined, () => undefined).then(() => {
+    const ended = run.then(() => undefined, () => undefined).then(async () => {
       this._ended(jobId, entry)
       settle()
+      await this._afterDispatch(slug, jobId)
     })
     let finished: boolean
     try {
@@ -291,13 +322,63 @@ export function findDuplicateWorldJob(
    * `dedupeKeyFor` (server/world/job_request.ts), which also makes the whole-world types one per world (FN-148).
    */
   targetOf: (job: WorldJob) => string | undefined = worldJobTarget,
+  /**
+   * Whether nothing will run `job` (`isLostWorldJob`). Such a job is not the one to hand a request back to: the request
+   * would be answered with a job that never finishes, and start nothing. main.ts passes it; the default keeps every
+   * queued or processing job a candidate.
+   */
+  isLost: (job: WorldJob) => boolean = () => false,
 ): WorldJob | undefined {
   if (target === undefined) return undefined
   return jobs.find((j) =>
     j.type === type &&
     (j.status === 'queued' || j.status === 'processing') &&
-    targetOf(j) === target
+    targetOf(j) === target &&
+    !isLost(j)
   )
+}
+
+// ── Jobs nothing will run ─────────────────────────────────────────────────────
+
+/**
+ * How long a queued job may go unheld by the pump before it counts as lost. A job is created and handed to the pump a
+ * moment later (a world write sits between the two), so a job queued a few seconds ago that the pump does not hold yet
+ * is on its way, not lost.
+ */
+export const QUEUED_JOB_GRACE_MS = 60_000
+
+/**
+ * Whether `job` is queued or processing in the world file while nothing will run it: the pump neither runs it, nor has it
+ * waiting, nor keeps it for a dispatch to end (`holds`). A runner whose last write to the world file threw leaves its job
+ * `processing`; a claim that could not be written leaves it `queued` with the pump's entry used up. Either would stand in
+ * the way of the next request for the same work, and of a deletion that waits for running jobs, until the server restarted.
+ * A queued job that was created a moment ago is not lost yet (`QUEUED_JOB_GRACE_MS`).
+ */
+export function isLostWorldJob(
+  job: Pick<WorldJob, 'jobId' | 'status' | 'updatedAt'>,
+  pump: Pick<WorldJobPump, 'holds'>,
+  now: number = Date.now(),
+  graceMs: number = QUEUED_JOB_GRACE_MS,
+): boolean {
+  if (job.status !== 'queued' && job.status !== 'processing') return false
+  if (pump.holds(job.jobId)) return false
+  if (job.status === 'processing') return true
+  const since = Date.parse(job.updatedAt)
+  return Number.isFinite(since) && now - since >= graceMs
+}
+
+/**
+ * The jobs in `jobs` that nothing will run (`isLostWorldJob`). `endedJobId` is the job whose dispatch has just ended, if
+ * the caller is looking because of one: it was handed to the pump, so the moment between creating a job and queueing it
+ * cannot be why the pump does not hold it, and it is lost however young.
+ */
+export function lostWorldJobs(
+  jobs: readonly WorldJob[],
+  pump: Pick<WorldJobPump, 'holds'>,
+  now: number = Date.now(),
+  endedJobId?: string,
+): WorldJob[] {
+  return jobs.filter((job) => isLostWorldJob(job, pump, now, job.jobId === endedJobId ? 0 : QUEUED_JOB_GRACE_MS))
 }
 
 // ── Bounded history (ADR 0003 "Bounded history") ──────────────────────────────

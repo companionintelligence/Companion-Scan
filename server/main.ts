@@ -98,11 +98,14 @@ import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
 import { optimizeScan } from './pipeline.ts'
 import {
   findDuplicateWorldJob,
+  isLostWorldJob,
+  lostWorldJobs,
   recoverStuckWorldJobs,
   trimWorldJobHistory,
   worldJobTarget,
   WorldJobPump,
 } from './world/world_job_pump.ts'
+import { stampJobOutcome } from './world/job_outcome.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
 import { isServerSessionId, newServerSessionId, resolveSessionDir, sessionDirPath } from './session_id.ts'
@@ -178,7 +181,7 @@ import {
   worldIsInUse,
 } from './place_deletion.ts'
 import { KEYFRAME_RETENTION_ENV, keyframePurgeFailure, purgeRequestFromPayload, runKeyframePurge, scheduleKeyframeRetention } from './keyframe_retention.ts'
-import { budgetFromEnv, runWithDeadline } from './run_with_deadline.ts'
+import { budgetFromEnv, groupRunsByDefault, runWithDeadline } from './run_with_deadline.ts'
 import { eligibleOnDiskForWorld } from './wp-a-prune-count.ts'
 import { worldStrictAuthOn } from './wp-a-auth.ts'
 import {
@@ -692,8 +695,12 @@ const worldJobPump = new WorldJobPump(
   // The pump gives each dispatch an AbortSignal that aborts at its deadline, and the dispatch forwards it to every
   // runner that can stop on it (F-27): see RUNNERS_WITHOUT_SIGNAL for the ones that cannot, and why.
   (slug, jobId, signal) => _dispatchWorldJob(slug, jobId, signal),
-  // A job still running one grace period past its deadline is failed here. This only records the outcome.
-  { onDeadline: (slug, jobId) => failOverdueWorldJob(slug, jobId) },
+  {
+    // A job still running one grace period past its deadline is failed here. This only records the outcome.
+    onDeadline: (slug, jobId) => failOverdueWorldJob(slug, jobId),
+    // A runner whose last write to the world file threw leaves its job `processing` with nothing running it: said so here.
+    afterDispatch: (slug, jobId) => failLostWorldJobs(slug, jobId),
+  },
 )
 
 // Boot-time crash recovery (ADR 0003 "Crash recovery") runs at the bottom of
@@ -1711,7 +1718,8 @@ app.delete('/scans', async (c) => {
     scansDir: SCANS_DIR,
     sessionsDir: SESSIONS_DIR,
     splatSuffixes: SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix),
-    runningJobs: () => scanWorlds.runningJobs(),
+    // As for one scan: a job the worlds still call processing that the pump is not running is not waited for.
+    runningJobs: async () => (await scanWorlds.runningJobs()).filter((job) => worldJobPump.isRunning(job.jobId)),
     removeAllSummaries: () => removeAllSummaries(SUMMARIES_DIR),
     dropAllWorldExports: () => scanWorlds.dropAllExports(),
     removeAllFromWorlds: removeAllScansFromWorlds,
@@ -4394,12 +4402,34 @@ function applyPatchToWorld(world: WorldProject, patch: EditPatch): void {
  * for a reused job.
  */
 function createWorldJob(world: WorldProject, type: WorldJobType, scanId?: string, payload?: Record<string, unknown>): WorldJob {
+  return findOrCreateWorldJob(world, type, scanId, payload).job
+}
+
+/**
+ * `createWorldJob`, and whether the job it returns is new. The jobs API answers a request that was merged into a job that
+ * was already waiting with that job and says so (`deduped`): its payload is the one it was queued with, not the one this
+ * request carried (ADR 0003 "Dedupe").
+ */
+function findOrCreateWorldJob(
+  world: WorldProject,
+  type: WorldJobType,
+  scanId?: string,
+  payload?: Record<string, unknown>,
+): { job: WorldJob; created: boolean } {
   // Dedupe (ADR 0003 "Dedupe"): reuse an existing queued/processing job for
   // the same type+target in this world instead of creating a duplicate —
   // jobs.ts:88-93's exact predicate, applied per-world.
-  // The key is the scan or file, or the world for the whole-world types (server/world/job_request.ts dedupeKeyFor, FN-148).
-  const existing = findDuplicateWorldJob(world.jobs, type, dedupeKeyFor({ type, scanId, payload }), dedupeKeyFor)
-  if (existing) return existing
+  // The key is the scan or file, or the world for the whole-world types, and then what the request asks for: another
+  // prompt, model or keyframe is another job (server/world/job_request.ts dedupeKeyFor, FN-148).
+  // A job that nothing will run (its runner ended without recording how) is not the one to hand a request back to.
+  const existing = findDuplicateWorldJob(
+    world.jobs,
+    type,
+    dedupeKeyFor({ type, scanId, payload }),
+    dedupeKeyFor,
+    (job) => isLostWorldJob(job, worldJobPump),
+  )
+  if (existing) return { job: existing, created: false }
 
   const now = new Date().toISOString()
   const job: WorldJob = {
@@ -4419,7 +4449,7 @@ function createWorldJob(world: WorldProject, type: WorldJobType, scanId?: string
   // completed/failed jobs to the most recent 100 once exceeded.
   world.jobs = trimWorldJobHistory(world.jobs)
   broadcastLegacyJobUpdate(job)
-  return job
+  return { job, created: true }
 }
 
 // ── Legacy shim (FN-110): /jobs, /jobs/:id, GET /scans job-status ───────────
@@ -4879,7 +4909,9 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: current.worldId, job: currentJob }, scopeOfWorld(current))
     } catch (err) {
       console.error('[world-job complete error]', err)
-      if (err instanceof JobStoppedError) await failWorldJob(slug, jobId, err.message)
+      // Whatever stopped it, the job is not left `processing`. When this write fails as well, failLostWorldJobs finds
+      // the job once this dispatch has ended.
+      await failWorldJob(slug, jobId, err instanceof JobStoppedError ? err.message : errorMessage(err))
     }
   } catch (err) {
     console.error('[world-job start error]', err)
@@ -6599,6 +6631,23 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     const result = await optimizeScan(glb, { provenance: { scanId: scanIdFor(filename) } })
     // optimizeScan (server/pipeline.ts) cannot stop part way; its outputs are not written once the deadline has passed.
     stopIfOverdue(signal)
+    if (result.skipped) {
+      // A file the optimizer must not touch (a Gaussian splat): it stays as it was uploaded, and nothing is written
+      // beside it, not even a copy of it under the optimized name. The job says so, as every runner that does nothing does.
+      console.log(`[world-jobs] ${filename}: optimize skipped, ${result.skipped}`)
+      await commitWorldJob(slug, jobId, (currentJob) => {
+        currentJob.status = 'completed'
+        currentJob.result = `Optimize skipped: ${result.skipped}`
+        currentJob.artifacts = [{
+          type: 'optimize-scan-skip',
+          label: `${filename} was left as uploaded`,
+          metadata: { skippedReason: result.skipped, stages: result.stages },
+        }]
+        currentJob.progress = 1
+        currentJob.updatedAt = new Date().toISOString()
+      })
+      return
+    }
     const base = filename.replace(/\.glb$/, '')
 
     const optimizedName = `${base}.opt.glb`
@@ -6785,6 +6834,8 @@ async function commitWorldJob<T>(
     const job = world.jobs.find(j => j.jobId === jobId)
     if (!job) return null
     const out = mutate(job, world)
+    // A skip is a completed job that did nothing: say so in the job, whichever runner wrote it.
+    stampJobOutcome(job)
     // A failed job's words are served to anyone who can read the world, so a server path in them is cut to its file
     // name (FN-118). The runner's manifest on disk and the server log keep the whole message.
     if (job.status === 'failed') {
@@ -6808,7 +6859,56 @@ async function commitWorldJob<T>(
 async function failWorldJob(slug: string, jobId: string, reason: string): Promise<void> {
   try {
     await commitWorldJob(slug, jobId, (job) => { markJobFailed(job, reason) })
-  } catch { /* nothing more we can do */ }
+  } catch (err) {
+    // Not thrown: this is the error path, and the original failure has been logged by the caller. The job stays
+    // `processing` in the file, so say so: failLostWorldJobs writes it once the dispatch has ended, and again later.
+    console.error(`[world-jobs] could not record that ${jobId} failed (${errorMessage(err)}); it is marked once its dispatch has ended`)
+  }
+}
+
+/** What a job says when the server lost track of it: its runner ended, or never started, and no write recorded how. */
+const LOST_JOB_NOTE = 'The server could not record how this job ended, so it is shown as failed. Queue it again.'
+
+/** When a failure that could not be written is tried again. A disk that was full or read-only may be fine by then. */
+const LOST_JOB_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000]
+
+/** Worlds with a retry waiting, so a long outage queues one chain of attempts, not one per dispatch that ended in it. */
+const lostJobRetries = new Set<string>()
+
+/**
+ * Fails every job of the world that nothing will run (`lostWorldJobs`), with a reason a person can act on, and says so.
+ * Called when a dispatch has ended (the pump's `afterDispatch`): a runner whose last write threw leaves its job
+ * `processing`, or a claim that could not be written leaves it `queued`, and either would stand in the way of the next
+ * request for the same work and of "delete all scans" until the server restarted. Reads first, so the usual dispatch,
+ * which left nothing behind, writes nothing. When the write fails (the disk that stopped the runner may still be full) it
+ * is tried again after a delay, up to `LOST_JOB_RETRY_MS`; until then dedupe and deletions already look past the job.
+ */
+async function failLostWorldJobs(slug: string, endedJobId?: string, attempt = 0): Promise<void> {
+  try {
+    const world = await findWorld(slug)
+    if (!world || lostWorldJobs(world.jobs, worldJobPump, Date.now(), endedJobId).length === 0) return
+    const { world: saved, value: failed } = await updateWorld(slug, (current) => {
+      const lost = lostWorldJobs(current.jobs, worldJobPump, Date.now(), endedJobId)
+      for (const job of lost) markJobFailed(job, LOST_JOB_NOTE)
+      return lost
+    }, { create: false })
+    for (const job of failed) {
+      broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: saved.worldId, job }, scopeOfWorld(saved))
+      broadcastLegacyJobUpdate(job)
+    }
+    if (failed.length > 0) {
+      console.warn(`[world-jobs] ${failed.length} job${failed.length === 1 ? '' : 's'} in ${slug} had nothing left to run it and ${failed.length === 1 ? 'was' : 'were'} marked failed`)
+    }
+  } catch (err) {
+    console.error(`[world-jobs] could not mark the lost jobs of ${slug} as failed:`, err)
+    const delay = LOST_JOB_RETRY_MS[attempt]
+    if (delay === undefined || lostJobRetries.has(slug)) return
+    lostJobRetries.add(slug)
+    setTimeout(() => {
+      lostJobRetries.delete(slug)
+      void failLostWorldJobs(slug, endedJobId, attempt + 1)
+    }, delay).unref()
+  }
 }
 
 /**
@@ -6907,8 +7007,10 @@ function jobFailureReason(job: WorldJob, world: WorldProject, preflight: JobPref
   // non-empty string, so preflight passed and the job failed later inside the
   // runner, where the message is about a missing path instead of about the
   // thing the user can actually do something about.
+  // The scan is already a row of the world, so there is no export left to start streaming before: the advice is for the
+  // next capture. "Camera frames" is the row of the scanner's panel that sends them (src/ui/keyframe-consent-ui.ts).
   if (KEYFRAME_JOB_TYPES.includes(job.type) && scan && (!scan.sessionId || preflight.keyframeDirExists === false)) {
-    return `${job.type} requires RGB keyframe observations. Start keyframe streaming before export.`
+    return `${job.type} requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.`
   }
   if (KEYFRAME_JOB_TYPES.includes(job.type) && preflight.stationCaptureBlock) {
     return preflight.stationCaptureBlock
@@ -7647,9 +7749,11 @@ app.post('/worlds/:slug/jobs', async (c) => {
   if (!WORLD_STRICT_AUTH && jobNeedsCredential(type, payload) && !editorOrBetter && !caller.session) {
     return c.json({ error: credentialRequiredMessage(type) }, 401)
   }
-  const { value: job } = await updateWorld(slug, (world) => createWorldJob(world, type, scanId, payload), { create: false })
-  await completeJobSoon(slug, job.jobId)
-  return c.json(job, 202)
+  const { value: queued } = await updateWorld(slug, (world) => findOrCreateWorldJob(world, type, scanId, payload), { create: false })
+  await completeJobSoon(slug, queued.job.jobId)
+  // A request for what is already waiting is answered with that job, and says so: the payload on it is the one it was
+  // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so this is the same work, not a stand-in.
+  return c.json(queued.created ? queued.job : { ...queued.job, deduped: true }, 202)
 })
 
 app.get('/worlds/:slug/frames/:scanId', async (c) => {
@@ -9168,6 +9272,10 @@ for (const left of await stopLeftoverProcessGroups(WORKER_GROUPS_DIR)) {
   }
 }
 stopProcessGroupsOnExit(WORKER_GROUPS_DIR)
+// The native tools too (Brush, Spirula, splat-transform, COLMAP): from here on every child a runner starts under a
+// deadline leads a group of its own, which the call above stops with the server and the next boot stops, before it
+// requeues the job, when this server is killed outright (server/run_with_deadline.ts).
+groupRunsByDefault()
 await recoverWorldJobsOnBoot()
 scheduleKeyframeRetention(process.env[KEYFRAME_RETENTION_ENV], () => enqueueKeyframePurgeJob({ dryRun: false }))
 

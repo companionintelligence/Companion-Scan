@@ -28,8 +28,13 @@ only when the deadline fires. Its own header says a launcher's children survive 
 > killed outright stop then, not at the next boot: the repo's three through `scripts/_exit_with_parent.py`, splat-detect
 > and SenseNova, which are not this repo's code, under `server/exit_with_parent.ts`
 > (`tests/unit/python/test_exit_with_parent.py`, `tests/unit/server/process_groups.test.ts`).
-> Still to do here: Windows (`taskkill`), `processGroup` and an exit with the server for the native tools (COLMAP,
-> Brush, Spirula), the watchdog and `stopReason`.
+> The native tools (COLMAP, Brush, Spirula, splat-transform) are in a group of their own too now, and the server stops
+> them when it stops and its next boot stops them, before it requeues their job, if it was killed:
+> `server/run_with_deadline.ts` starts every deadline-bounded child as one once `server/main.ts` has called
+> `groupRunsByDefault()` at boot, PhysAg3D's `execute.py` aside (`tests/unit/server/native_tool_stop.test.ts`,
+> `tests/unit/server/run_groups_default.test.ts`). Still to do here: Windows (`taskkill`), an exit with the server for
+> the native tools, which have no stdin watcher, so that one of a server killed outright stops at once and not at the
+> next boot, the watchdog and `stopReason`.
 
 ## Non-goals
 

@@ -72,6 +72,18 @@ No schema changes to `src/world/types.ts` beyond adding `'optimize-scan'` to the
 `WorldJobType` union (`types.ts:16-28`). Everything else this ADR requires is
 scheduling/persistence *behavior* in `main.ts`, not new shape.
 
+#### Amended: a job that did nothing says so
+
+The four statuses stand. A runner that cannot run its tool (no GPU, no model, no interpreter) still completes its job,
+with a `…-skip` artifact and a result that begins "X skipped:", because every poller in the apps and the tests waits
+for `completed` or `failed`, and a fifth terminal status would leave them waiting. That left `completed` meaning "done"
+and "did nothing" at once. `WorldJob` therefore gained one optional field, `outcome`, whose only value is `'skipped'`. It
+is set in `commitWorldJob`, the one place every runner's write goes through, from the skip artifact the runner already
+leaves (`server/world/job_outcome.ts`), and cleared if the job is written again without it. A job that did its work or
+failed has no `outcome`. Jobs written before the field keep their artifact, and readers that derive a skip from it
+(`jobSkip` in `src/shared/capture-review.ts`) read both. Decided 2026-12-11: it stays a field and does not become a
+status of its own, which every poller, and every app already installed, would have to learn.
+
 ### `WorldJobType` gains `'optimize-scan'`, verbatim
 
 Add the literal `'optimize-scan'` to `WorldJobType` — reusing `Job['type']`'s exact
@@ -157,10 +169,20 @@ accepting requests:
 
 **Recovery algorithm: requeue-always, not type-dependent.** Every job type re-runs
 from scratch on recovery, matching `JobQueue`'s existing behavior for `optimize-scan`.
-Justification: the single-process-server assumption holds (a `processing`/`queued`
-job found at boot definitely has no live worker — the boot *is* the fresh process),
-and no active `_run*Job` has a known non-idempotent side effect that requeue-always
-would corrupt:
+Justification: the single-process-server assumption holds (the boot *is* the fresh
+process), and a `processing`/`queued` job found at boot has no live worker, **because
+the boot first stops the ones the last server left**. That is not true of itself: a
+tool the server starts is a child, and a child outlives a server that is killed
+(`node --watch` sends SIGTERM and starts the next one at once). Every child a runner
+starts under a deadline therefore leads a process group of its own, which the server
+stops when it stops and records in `WORKER_GROUPS_DIR`, and the boot stops the
+recorded groups still running before `recoverWorldJobsOnBoot` requeues anything
+(`server/run_with_deadline.ts` `groupRunsByDefault`, `server/subprocess.ts`
+`stopLeftoverProcessGroups`; `tests/unit/server/native_tool_stop.test.ts`). Before this
+the native tools (Brush, Spirula, splat-transform, COLMAP) were not groups, and a
+silent one kept the GPU while the restarted server ran the same job beside it. No
+active `_run*Job` has a known non-idempotent side effect that requeue-always would
+corrupt:
 - `lingbot-map-reconstruct`/`splat-train`/`splat-detect`/`splat-finish` each write
   deterministic output paths and overwrite on re-run; a wasted partial GPU run
   (`splat-train`) is a cost, not a correctness bug.
@@ -176,6 +198,32 @@ should be revisited for that type specifically — that's an owner decision at t
 that type is added, not something this merge needs to solve for placeholder types
 with no runner yet.
 
+### A job nothing runs
+
+Boot recovery handles a job left behind by a process that died. A job can also be left
+behind by a process that lived. A runner records how its job ended with one last write to
+the world file, and when that write throws (the disk is full, the folder is read-only) the
+job stays `processing` there, with the pump long past it. Nothing would ever settle it, a
+new request for the same work would be handed the dead job and start nothing, and "delete
+all scans" would wait for it until the next restart.
+
+The pump knows which jobs it still has: `holds(jobId)` is true while a dispatch runs, while
+the job waits in the queue, and while it is kept for a dispatch to end (`enqueueFirst`). A
+job the world file calls queued or processing that the pump does not hold is **lost**
+(`isLostWorldJob`; a queued job gets a minute's grace, for the moment between creating a job
+and queueing it). Three things follow:
+
+- Dedupe does not hand a request back a lost job, and "delete all scans" does not wait for a
+  processing job the pump is not running, as deleting one scan already did.
+- When a dispatch ends the pump tells `afterDispatch`, and the server fails the world's lost
+  jobs there (`failLostWorldJobs`, `server/main.ts`) with "The server could not record how
+  this job ended, so it is shown as failed. Queue it again." Usually that is a read and no
+  write. When the write fails, because the disk that stopped the runner is still full, it
+  is tried again after 2 s, 15 s and a minute; until then dedupe and deletions already look
+  past the job.
+- The placeholder path fails its job on any error, as every other runner does, not only on a
+  stop.
+
 ### Dedupe
 
 Before creating a new `WorldJob`, check for an existing job in the same world with
@@ -186,6 +234,23 @@ instead of globally (since `WorldJob`s are already world-scoped). Both `createWo
 call sites (`POST /worlds/:slug/jobs`, `main.ts:2537-2556`, and the new
 `_runOptimizeScanJob`/`enqueueLegacyProcessJob`-style callers) route through this
 check.
+
+**Amended: the key is the target and what the request asks for.** The target alone
+was not enough. A request for a detection with another prompt, a panoptic scan of
+another model, a floor plan with another shortest wall or a PhysAg3D asset from
+another keyframe got the job that was already waiting for the scan, and its own
+payload was dropped without a word. `dedupeKeyFor` (`server/world/job_request.ts`)
+now adds the payload fields that make a request different work, a short table per
+type (`REQUEST_VALUES` for fields with a value, `REQUEST_FLAGS` for the ones that are
+on only when `true`), read the way the runner reads them: ` chair ` and `chair` are
+one request, `chair` and `table` are two, and `2` and `"2"` are one. What only says
+where a job came from (`source`, the ids of the job that queued it) is not part of
+the key, so a click and a chain that ask for the same work are still one job. A
+keyframe purge dry run is one per period it previews (`days`); a real purge is one
+per world. `POST /worlds/:slug/jobs` answers a request that was merged into a waiting
+job with that job and `deduped: true`, so a caller can tell the payload on it is the
+one it was queued with. A field a runner starts to read belongs in the table; one that
+is missing only makes two requests that differ look like one, as every request did.
 
 ### Bounded history
 

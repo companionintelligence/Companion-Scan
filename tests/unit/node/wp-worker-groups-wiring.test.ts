@@ -40,3 +40,15 @@ test('source shape: leftover workers are stopped, and stopping with the server i
   assert.equal(server.split('stopLeftoverProcessGroups(').length - 1, 1)
   assert.equal(server.split('stopProcessGroupsOnExit(').length - 1, 1)
 })
+
+test('source shape: every child a runner starts is a group before the first job is requeued, so the native tools are stopped too', () => {
+  const onExit = server.indexOf('stopProcessGroupsOnExit(WORKER_GROUPS_DIR)')
+  const grouped = server.indexOf('groupRunsByDefault()')
+  const requeue = server.indexOf('await recoverWorldJobsOnBoot()')
+  assert.ok(grouped > 0, 'the server starts what its runners run, Brush and COLMAP among them, in a group it stops')
+  // Groups are stopped by the call before it, and a group nobody stops is no better than none; and a job the boot requeues
+  // starts at once, so a tool it started first would be one this server never stops.
+  assert.ok(onExit < grouped, 'a group would start before the server stops its groups when it stops')
+  assert.ok(grouped < requeue, 'a requeued job\'s tool would start outside a group, and be left running when the server stops')
+  assert.equal(server.split('groupRunsByDefault()').length - 1, 1)
+})
