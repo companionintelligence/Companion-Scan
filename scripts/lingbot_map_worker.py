@@ -580,10 +580,10 @@ def _array(tensor: Any) -> Any:
 
 
 def _hold_positions_in_32_bit(model: Any, torch: Any) -> None:
-    """Halve the 64-bit numbers upstream keeps its 3D positions in (`WanRotaryPosEmbed.freqs`).
+    """Halve the 64-bit floating point upstream keeps its 3D positions in (`WanRotaryPosEmbed.freqs`).
 
-    Upstream moves that table to the GPU at the first picture. Apple's GPUs have no 64-bit numbers, so there the move
-    ended every run. The attention rounds the table to 32 bits or fewer each time it uses it, so nothing is lost.
+    Upstream moves that table to the GPU at the first picture. Apple's GPUs have no 64-bit floating point, so there the
+    move ended every run. The attention rounds the table to 32 bits or fewer each time it uses it, so nothing is lost.
     """
     for part in model.modules():
         table = getattr(part, "freqs", None)

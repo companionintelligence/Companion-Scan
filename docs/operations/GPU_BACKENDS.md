@@ -22,7 +22,7 @@ reached through the same resolver, and each reports what it actually used.
 | Ollama vision inference (`server/inference.ts`) | Supported | Supported (ROCm); Vulkan is opt-in | Supported (Metal) | Experimental (Vulkan, opt-in) | Supported |
 | Panoptic segmentation, Mask2Former (`scripts/panoptic_worker.py`) | fp16. **Verified** on RTX 3070, 2026-11-12 | fp16 via ROCm torch. Unverified | fp32 until measured. Unverified | fp32 until measured. Unverified | fp32 |
 | Detection service, Grounding DINO (`scripts/grounding_dino_server.py`) | fp16 autocast. **Verified** on RTX 3070, 2026-11-25: base model, 150–180 ms for a 512 px frame once warm, 1.9 GiB of GPU memory | fp16 autocast via ROCm torch. Unverified | fp32; autocast is not used on MPS. Unverified | fp16 autocast. Unverified | fp32. Unmeasured |
-| LingBot-Map (`scripts/lingbot_map_worker.py`) | fp16 autocast. Unverified here (no checkpoint on this box) | fp16 autocast via ROCm torch. Unverified | fp32; autocast is not used on MPS | fp32 until measured. Unverified | fp32 |
+| LingBot-Map (`scripts/lingbot_map_worker.py`) | fp16 autocast. Unverified here (no checkpoint on this box) | fp16 autocast via ROCm torch. Unverified | fp32; autocast is not used on MPS. **Verified** on an M2 Max, 2026-12-12: 16 photos in 29 to 63 s beside other work, 20 GB of memory at the peak, 25 GB for upright photos ([results](../pipelines/lingbot-map.md#measured-with-the-real-model)) | fp32 until measured. Unverified | fp32 |
 | Brush splat training (wgpu) | Vulkan | Vulkan | Metal | Vulkan. Unverified | Not usable |
 | Spirula splat training (wgpu) | Vulkan | Vulkan | No macOS build in this repo | Vulkan. Unverified | Not usable |
 | 4DAnyone person capture | **NVIDIA only**, one device with at least 44 GiB, off-box (ADR 0006) | Not supported | Not supported | Not supported | Not supported |
@@ -54,7 +54,7 @@ it apart from NVIDIA by `torch.version.hip`, and labels it `AMD ROCm`.
   set; unset (the default since wave 14) pins no device. Until then it defaulted to `1`, which was
   wrong on a single-GPU AMD box. See [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md#rocm-is-not-a-separate-branch-and-must-not-become-one).
 
-### Apple Silicon (MPS) — unverified
+### Apple Silicon (MPS) — LingBot-Map verified, the rest unverified
 
 The standard PyPI torch wheel includes MPS.
 
@@ -66,6 +66,10 @@ uv pip install --python ~/.venvs/cv-gpu/bin/python torch torchvision
   before torch loads (`tests/unit/python/test_grounding_dino_server.py`). An operator op that
   MPS lacks then falls back to CPU rather than aborting the run. Export a different value to
   override it.
+- MPS has no 64-bit floating point, and the fallback does not help there: moving such a tensor to the
+  GPU is an error. LingBot-Map keeps its 3D positions in one, so the worker halves it first
+  (`_hold_positions_in_32_bit` in `scripts/lingbot_map_worker.py`;
+  `tests/unit/python/test_lingbot_manifest_worker.py`).
 - The panoptic worker loads Mask2Former in fp32 on MPS, and LingBot runs in fp32 there, until
   fp16 is measured on Apple silicon (`_mps_result` in `scripts/_torch_device.py`;
   `tests/unit/python/test_torch_device.py`). fp16 autocast is wired for CUDA and XPU only, because
