@@ -94,14 +94,14 @@ allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.
 | --- | --- |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
-| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label, category, material and colour. |
+| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label (see [matching a label](#matching-a-label)), category, material and colour. |
 | `estimate_floor_area` | m² and ft², with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
 | `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure` ([how](#seats-and-repeat-scans)). |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
-| `find_object` | "Where is my drill?" The objects whose label, name, category, brand, model, colour or material match the query (a couch is found as a sofa), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
+| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
 | `inventory` | Object facts by Area: category, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
-| `count_objects` | How many objects by Area and by label, filterable by label and Area ("How many chairs are in the living room?"). |
+| `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
 | `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
 
@@ -186,6 +186,15 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   is placed, adds nothing to it. Two separate walks that are not placed are still counted apart. `estimate_seating` then
   also gives `seatsAtLeast`, the seats of the one walk (or the Place frame) that has the most, and `enough` is `yes` only
   when that alone seats the guests, `no` when all the seats counted do not, and `unsure` in between.
+- <a id="matching-a-label"></a>**Matching a label** is one rule for `list_objects`, `count_objects` and `find_object`.
+  Words match whole, singular or plural, so "bin" finds no cabinet and "cup" no cupboard. An object matches when its
+  kind, label or name is about the query's last word (folded as capture folds it: a couch is a sofa, a stool a chair),
+  so "table" takes a bedside table and not a table lamp, and a renamed chair is still a chair. The query's other words
+  must stand in the object's label, name, kind, colours or materials; when none has them, the answer is 0 with a note
+  saying how many objects of that noun there are. A query that names no usual kind and no noun here ("dining") is looked
+  for as whole words in label, name and kind. `find_object` then lists objects that hold every word somewhere (brand and
+  model too), then others of the same kind; only when nothing is found does a word that ends a longer one count
+  ("phone" in "smartphone"), marked in `matchedOn` and said in the notes.
 - **Colours** of objects are the vision model's; the frame palette is k-means over 16 sampled frames, each brightened
   first so a dim room does not read as brown and black.
 - **Areas** are the Place's own hierarchy, as people set it up (`Project.areas`, or the floors and rooms of an older

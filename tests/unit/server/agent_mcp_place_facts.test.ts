@@ -13,6 +13,7 @@ import {
   estimateFloorArea,
   estimateSeating,
   filterObjects,
+  objectsCalled,
   labelCounts,
   objectColors,
   objectMaterials,
@@ -454,6 +455,30 @@ test('colours and materials are counted per object, with examples, and objects f
   assertEquals(filterObjects(objects, { material: 'WOOD' }).map((o) => o.label), ['chair', 'table'])
   assertEquals(filterObjects(objects, { label: 'dining' }).map((o) => o.label), ['chair'], 'a label filter also matches the name')
   assertEquals(filterObjects(objects, { color: 'black', category: 'light' }).map((o) => o.label), ['lamp'])
+})
+
+test('a label query takes whole words or the same kind, singular or plural (OPENREALITY-02, MCP-05, OR-VERIFY-02)', () => {
+  const named = (label: string, name?: string, extra: Partial<PlaceObject> = {}) => obj(label, undefined, { ...(name ? { name } : {}), ...extra })
+  const objects = [
+    named('bin'), named('cabinet'), named('cabinet', 'kitchen cabinet'), named('can'), named('candle'), named('mat'), named('mattress'),
+    named('cup'), named('cupboard'), named('cupboard'), named('door', 'front door'), named('chair', 'outdoor chair', { colors: ['red'] }),
+    named('table', 'bedside table'), named('table', 'coffee table'), named('lamp', 'table lamp'), named('bed'), named('shelf'),
+    named('bookshelf'), named('sofa', 'velvet couch'), named('tv'), named('plant', 'fern in white pot'),
+    named("Gran's rocker", undefined, { kind: 'chair' }),
+  ]
+  const count = (label: string) => filterObjects(objects, { label }).length
+  const counts = (labels: string[]) => Object.fromEntries(labels.map((label) => [label, count(label)]))
+  // Part of a word is not the word.
+  assertEquals(counts(['bin', 'cup', 'can', 'mat', 'door', 'bed']), { bin: 1, cup: 1, can: 1, mat: 1, door: 1, bed: 1 })
+  // A table lamp is a lamp, and a renamed chair is still a chair.
+  assertEquals(counts(['table', 'lamp', 'chair', 'seat', 'fern']), { table: 2, lamp: 1, chair: 2, seat: 2, fern: 1 })
+  assertEquals(counts(['bins', 'Cups', 'doors', 'tables', 'shelves', 'bookshelves', 'couches', 'settee', 'TVs', 'television', 'plants']),
+    { bins: 1, Cups: 1, doors: 1, tables: 2, shelves: 1, bookshelves: 1, couches: 1, settee: 1, TVs: 1, television: 1, plants: 1 })
+  // The other words of a label have to be there too, in its name or colours; a word that names no thing is looked for as written.
+  assertEquals(counts(['front door', 'back door', 'red chairs', 'office chair', 'kitchen cabinets', 'kitchen', "gran's rocker"]),
+    { 'front door': 1, 'back door': 0, 'red chairs': 1, 'office chair': 0, 'kitchen cabinets': 1, kitchen: 1, "gran's rocker": 1 })
+  assertEquals(objectsCalled(objects, 'office chair').sameNoun.length, 2)
+  assertEquals(count('  '), objects.length, 'a blank label filters nothing')
 })
 
 test("an object's edits in the editor hold: its ids are the editor's even after a guessed sighting, and a deleted one is gone", () => {

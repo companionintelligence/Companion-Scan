@@ -280,6 +280,21 @@ test('list_objects filters by material, for the flammable-things question', asyn
   await client.close()
 })
 
+test('count_objects, list_objects and find_object take a plural, and say when only the noun was found (OR-VERIFY-02)', async () => {
+  const client = await connect({ worlds: [HOME] })
+  const call = async (name: string, args: Record<string, string>) => structured(await client.callTool({ name, arguments: args }))
+  assertEquals(((await call('count_objects', { label: 'chairs' }))['total'] as Structured)['value'], 3)
+  assertEquals((await call('list_objects', { label: 'Couches' }))['matched'], 1)
+  assertEquals((await call('find_object', { query: 'lamps' }))['matched'], 1)
+  for (const name of ['count_objects', 'list_objects']) {
+    const none = await call(name, { label: 'office chair' })
+    const total = name === 'list_objects' ? none['matched'] : (none['total'] as Structured)['value']
+    assertEquals(total, 0, name)
+    assert((none['notes'] as string[]).includes('Nothing here is recorded as "office chair"; 3 objects are filed as "chair".'), JSON.stringify(none['notes']))
+  }
+  await client.close()
+})
+
 test('room_colors gives the object colours and the frame palette', async () => {
   const client = await connect({ worlds: [HOME] })
   const colors = structured(await client.callTool({ name: 'room_colors', arguments: {} }))

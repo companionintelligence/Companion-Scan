@@ -16,6 +16,7 @@ import {
   countsByArea,
   findArea,
   findObjects,
+  PART_OF_A_WORD,
   inventoryByArea,
   placeIndex,
   scanArea,
@@ -120,6 +121,24 @@ test('find_object: by its label (a couch is a sofa), its brand, or every word of
   assertEquals(findObjects(things, 'kettles', index).map((o) => o.area?.name), ['Kitchen'], 'a plural finds one')
   assertEquals(findObjects(things, 'red mug', index), [])
   assertEquals(findObjects(things, '  ', index), [])
+})
+
+test('find_object: a renamed object is still its kind, the asked-for one comes first, and part of a word is a marked last resort (OPENREALITY-03, MCP-05)', () => {
+  const scans: ScanInput[] = [{
+    scan: placedScan('k', '2026-11-22T18:00:00.000Z', 'area-living'),
+    meta: { detections: [d('chair', 0, 0.4, 0, 'depth'), d('chair', 2, 0.4, 0, 'depth', { facts: { colors: ['red'] }, factSources: { colors: 'vision' } }), d('cupboard', 4, 0.4, 0, 'depth'), d('smartphone', 1, 0.4, 1, 'depth')] },
+    cameraPath: LIVING_WALK,
+  }]
+  const editPatches = [{ patchId: 'p1', worldId: 'world-home', scope: 'object' as const, scanId: 'k', targetId: 'k:chair_0_0:lod', label: "Gran's rocker", createdAt: '2026-11-23T09:00:00Z' }]
+  const { things } = placeObjects({ ...WORLD, editPatches }, scans)
+  const index = placeIndex(scans, AREAS)
+  const found = (query: string) => findObjects(things, query, index).map((o) => [o.label, o.matchedOn])
+  assertEquals(found('chairs').map(([label]) => label).sort(), ["Gran's rocker", 'chair'])
+  assertEquals(found("gran's rocker"), [["Gran's rocker", ['label']]])
+  // The red chair is what was asked for; the other is only the same kind of thing.
+  assertEquals(found('red chair').map(([label]) => label), ['chair', "Gran's rocker"])
+  assertEquals(found('cup'), [], 'a cupboard is not a cup')
+  assertEquals(found('phone'), [['smartphone', [`label${PART_OF_A_WORD}`]]])
 })
 
 test('find_object: where it was seen last, in the scan that saw it last', () => {

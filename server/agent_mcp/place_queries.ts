@@ -19,12 +19,12 @@
  */
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { AreaKind, PlaceArea, ThingObservation, Vec3 } from '../../src/world/types.ts'
-import { normalizeThingLabel, scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
+import { scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
 import {
   type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method, placementBasis,
   type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
-import { countFigure, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
+import { countFigure, kindOf, labelWords, nounKind, objectsCalled, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
 
 export interface AreaRef {
   area: string
@@ -126,64 +126,75 @@ export interface FoundObject {
   matchedOn: string[]
 }
 
-/** A word's singular, roughly: "keys" finds a key, "boxes" a box. */
-const singular = (word: string) => (word.length > 4 && word.endsWith('es') ? word.slice(0, -2) : word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word)
+/** Marks a find that only holds the question as the end of a longer word ("phone" in "smartphone"). */
+export const PART_OF_A_WORD = ' (part of a word)'
 
 /**
- * The objects a question names, best first: one filed under the label the question folds to (a couch is a sofa), then
- * one whose name holds the question, then one that has every word of it somewhere among its label, name, category,
- * brand, model, colours and materials ("red mug", "dewalt drill"). Newest sighting first within each.
+ * The objects a question names, best first: the ones it is the name of (`objectsCalled`: a couch is a sofa, "bin" is not
+ * a cabinet), then any that have every word of it somewhere among its label, name, kind, category, brand, model, colours
+ * and materials ("dewalt drill"), then others of the same kind ("red chair" where no chair is red). Newest sighting
+ * first within each. When nothing is found, a word that ends a longer one counts, and `matchedOn` says so.
  */
 export function findObjects(things: readonly PlaceThing[], query: string, index: PlaceIndex): FoundObject[] {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ')
-  if (!q) return []
-  const canon = normalizeThingLabel(q)
-  const words = q.split(' ').map(singular)
-  const found: Array<{ score: number; object: FoundObject }> = []
-  for (const thing of things) {
+  const words = labelWords(query)
+  if (!words.length) return []
+  const { matched, sameNoun } = objectsCalled(things.map((thing) => thing.object), query)
+  const called = new Set(matched.map((o) => o.id))
+  const ofNoun = new Set(sameNoun.map((o) => o.id))
+
+  const fieldsOf = (thing: PlaceThing): Array<readonly [string, ReadonlySet<string>]> => {
     const o = thing.object
     const facts = thing.facts ?? {}
-    const fields: Array<[string, string]> = [
-      ['label', o.label], ['name', o.name ?? ''], ['category', o.category], ['subcategory', facts.subcategory ?? ''],
-      ['brand', facts.brand ?? ''], ['model', facts.model ?? ''],
+    return ([
+      ['label', o.label], ['name', o.name ?? ''], ['kind', kindOf(o)], ['category', o.category],
+      ['subcategory', facts.subcategory ?? ''], ['brand', facts.brand ?? ''], ['model', facts.model ?? ''],
       ...o.colors.map((c): [string, string] => ['color', c]), ...o.materials.map((m): [string, string] => ['material', m]),
-    ]
-    const matchedOn = new Set<string>()
-    let score = 0
-    if (o.label === canon) {
-      score = 3
-      matchedOn.add('label')
-    } else if (o.name && o.name.toLowerCase().includes(q)) {
-      score = 2
-      matchedOn.add('name')
-    } else {
-      const all = words.every((word) => fields.some(([field, value]) => {
-        const hit = value.toLowerCase().includes(word) || (field === 'label' && normalizeThingLabel(word) === value)
-        if (hit) matchedOn.add(field)
-        return hit
-      }))
-      if (all) score = 1
-      else matchedOn.clear()
+    ] as Array<[string, string]>).map(([field, value]) => [field, new Set(labelWords(value))] as const)
+  }
+  const found: Array<{ score: number; thing: PlaceThing; matchedOn: string[] }> = []
+  for (const thing of things) {
+    const o = thing.object
+    const fields = fieldsOf(thing)
+    const whole = fields.find(([, held]) => words.every((word) => held.has(word)))?.[0]
+    const matchedOn = new Set<string>(whole ? [whole] : [])
+    let everyWord = true
+    for (const word of words) {
+      const field = fields.find(([, held]) => held.has(word))?.[0]
+        ?? (nounKind(word) === kindOf(o) ? 'kind' : undefined)
+      if (!field) everyWord = false
+      else if (!whole) matchedOn.add(field)
     }
-    if (score === 0) continue
-    const area = index.area(thing)
-    found.push({
-      score,
-      object: {
-        id: o.id,
-        label: o.label,
-        ...(o.name ? { name: o.name } : {}),
-        category: o.category,
-        area: area ? areaRef(area) : null,
-        lastSeen: index.lastSeen(thing),
-        position: o.position,
-        sightings: o.sightings,
-        observations: o.observations,
-        matchedOn: [...matchedOn],
-      },
-    })
+    const score = called.has(o.id) ? 3 : everyWord ? 2 : ofNoun.has(o.id) ? 1 : 0
+    if (score) found.push({ score, thing, matchedOn: [...matchedOn] })
+  }
+  if (!found.length) {
+    const ends = (held: ReadonlySet<string>, word: string) => [...held].some((h) => h.length >= word.length + 3 && h.endsWith(word))
+    for (const thing of things) {
+      const fields = fieldsOf(thing)
+      const hits = words.map((word) => fields.find(([, held]) => held.has(word) || (word.length >= 3 && ends(held, word)))?.[0])
+      if (hits.every((hit) => hit !== undefined)) found.push({ score: 1, thing, matchedOn: [...new Set(hits.map((hit) => `${hit}${PART_OF_A_WORD}`))] })
+    }
   }
   return found
+    .map(({ score, thing, matchedOn }) => {
+      const o = thing.object
+      const area = index.area(thing)
+      return {
+        score,
+        object: {
+          id: o.id,
+          label: o.label,
+          ...(o.name ? { name: o.name } : {}),
+          category: o.category,
+          area: area ? areaRef(area) : null,
+          lastSeen: index.lastSeen(thing),
+          position: o.position,
+          sightings: o.sightings,
+          observations: o.observations,
+          matchedOn,
+        },
+      }
+    })
     .sort((a, b) => b.score - a.score
       || (b.object.lastSeen.capturedAt ?? '').localeCompare(a.object.lastSeen.capturedAt ?? '')
       || a.object.id.localeCompare(b.object.id))

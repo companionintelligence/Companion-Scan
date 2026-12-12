@@ -26,7 +26,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
-import { normalizeThingLabel, scanTakesPartInThingMatching } from '../thing_match.ts'
+import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { activeMemberForToken } from '../world/world_access.ts'
 import { type Confidence, figure } from './answer_contract.ts'
 import {
@@ -35,9 +35,12 @@ import {
   estimateFloorArea,
   estimateSeating,
   filterObjects,
+  kindOf,
   labelCounts,
   objectColors,
   objectMaterials,
+  objectsCalled,
+  type PlaceObject,
   placeObjects,
   type ScanInput,
 } from './place_facts.ts'
@@ -48,6 +51,7 @@ import {
   countsByArea,
   findArea,
   findObjects,
+  PART_OF_A_WORD,
   inventoryByArea,
   placeIndex,
 } from './place_queries.ts'
@@ -218,6 +222,13 @@ function areaFilter(areas: readonly PlaceArea[], area: string | undefined): Set<
 
 const AREA_NOTE = 'An object\'s Area is the one the scan that saw it last is filed under, as people filed it: the floor plan does not place objects in rooms yet.'
 
+/** Said when nothing is all a label asks for ("red chair"), though objects of its noun are there. */
+function nounOnlyNote(label: string, ofNoun: readonly PlaceObject[]): string[] {
+  if (!ofNoun.length) return []
+  const kinds = [...new Set(ofNoun.map(kindOf))].map((kind) => `"${kind}"`).join(' or ')
+  return [`Nothing here is recorded as "${label.trim()}"; ${ofNoun.length === 1 ? '1 object is' : `${ofNoun.length} objects are`} filed as ${kinds}.`]
+}
+
 /** Builds the MCP server one caller talks to. */
 export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   const { source } = options
@@ -273,7 +284,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('list_objects', {
     title: 'List objects',
-    description: 'The objects found in a Place, one entry per object after repeat sightings were merged: label (a person\'s name for it when they gave one; `kind` is what it is), its Companion Memory category, the vision model\'s short name, colours, materials, estimated size in metres, where it was last seen, and the ids of its sightings. Filter by label, category, material or colour (case-insensitive, partial match), e.g. material "wood" or label "chair".',
+    description: 'The objects found in a Place, one entry per object after repeat sightings were merged: label (a person\'s name for it when they gave one; `kind` is what it is), its Companion Memory category, the vision model\'s short name, colours, materials, estimated size in metres, where it was last seen, and the ids of its sightings. Filter by label, category, material or colour, e.g. material "wood" or label "chair". A label matches whole words or the same kind of thing, singular or plural ("chairs" finds chairs, a couch counts as a sofa, "bin" finds no cabinets); category, material and colour match any part of their words.',
     inputSchema: {
       place: placeArg,
       label: z.string().optional().describe('Object label or name, e.g. "chair", "sofa", "lamp".'),
@@ -290,6 +301,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const { objects, unplacedSightings, notes } = placeObjects(world, await source.scans(world))
     const matched = filterObjects(objects, { label, category, material, color })
     const max = limit ?? 200
+    const called = label?.trim() ? objectsCalled(objects, label) : null
     return answer(source, [world], {
       place: world.shareSlug,
       matched: matched.length,
@@ -297,6 +309,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       ...(matched.length > max ? { truncated: matched.length - max } : {}),
       unplacedSightings,
       notes: [
+        ...(called && called.matched.length === 0 ? nounOnlyNote(label!, called.sameNoun) : []),
         ...notes,
         'Sizes are the vision model\'s estimates unless their basis says otherwise. Positions are metres; frame "scan" means the scan is not placed in the Place, so its positions only compare within that scan.',
       ],
@@ -401,7 +414,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('find_object', {
     title: 'Find an object',
-    description: 'Where something is: the objects whose label, name, category, brand, model, colour or material match `query` (a couch is found as a sofa), best match first, each with the Area its last scan is filed under, that scan and its date, the position it was seen at, and its sightings\' ids. For "Where is my drill?", pass query "drill".',
+    description: 'Where something is: the objects whose label, kind, name, category, brand, model, colour or material match `query` by whole words, singular or plural (a couch is found as a sofa), best match first, each with the Area its last scan is filed under, that scan and its date, the position it was seen at, and its sightings\' ids. For "Where is my drill?", pass query "drill".',
     inputSchema: {
       place: placeArg,
       query: z.string().min(1).max(200).describe('What to find: a label, a name, a brand or a few words, e.g. "drill", "laptop", "red mug".'),
@@ -424,6 +437,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       ...(found.length > max ? { truncated: found.length - max } : {}),
       notes: [
         ...(found.length === 0 ? ['Nothing the scans found matches. The vision model names what it sees in a few words, so try another word for it; it may also never have been in view.'] : []),
+        ...(found.some((o) => o.matchedOn.some((field) => field.endsWith(PART_OF_A_WORD))) ? [`Nothing is recorded as "${query}". These only hold it as the end of a longer word, so they may be something else.`] : []),
         'Last seen means the newest scan that saw it, on its date: it may have moved since. Positions are metres in the Place frame, or in one scan\'s own frame when that scan is not placed in the Place.',
         AREA_NOTE,
         ...notes,
@@ -521,7 +535,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('count_objects', {
     title: 'Count objects',
-    description: 'How many objects a Place holds, by Area and by label, e.g. how many chairs are in the living room. Filter by label (a couch counts as a sofa) and Area.',
+    description: 'How many objects a Place holds, by Area and by label, e.g. how many chairs are in the living room. Filter by Area and by label: whole words or the same kind of thing, singular or plural (a couch counts as a sofa, "bin" counts no cabinets).',
     inputSchema: {
       place: placeArg,
       label: z.string().optional().describe('Object label or name, e.g. "chair", "lamp".'),
@@ -538,16 +552,20 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     if (typeof within === 'string') return refusal(within)
     const index = placeIndex(scans, areas)
     const { things, notes } = placeObjects(world, scans)
-    const named = label?.trim() ? new Set(filterObjects(things.map((t) => t.object), { label }).map((o) => o.id)) : null
-    const canon = label?.trim() ? normalizeThingLabel(label) : null
-    const chosen = things.filter((thing) =>
-      (!within || within.has(index.area(thing)?.areaId ?? ''))
-      && (!named || named.has(thing.object.id) || thing.object.label === canon))
+    const inArea = things.filter((thing) => !within || within.has(index.area(thing)?.areaId ?? ''))
+    const called = label?.trim() ? objectsCalled(things.map((t) => t.object), label) : null
+    const named = called && new Set(called.matched.map((o) => o.id))
+    const chosen = inArea.filter((thing) => !named || named.has(thing.object.id))
+    const ofNoun = new Set(called?.sameNoun.map((o) => o.id))
     return answer(source, [world], {
       place: world.shareSlug,
       total: countFigure(chosen.map((t) => t.object)),
       byArea: countsByArea(chosen, index),
-      notes: [AREA_NOTE, ...notes],
+      notes: [
+        ...(called && chosen.length === 0 ? nounOnlyNote(label!, inArea.filter((t) => ofNoun.has(t.object.id)).map((t) => t.object)) : []),
+        AREA_NOTE,
+        ...notes,
+      ],
     })
   })
 

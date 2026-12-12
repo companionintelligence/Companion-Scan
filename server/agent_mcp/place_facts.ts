@@ -31,7 +31,8 @@ import type {
 } from '../../src/world/types.ts'
 import { scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
-import { type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, thingLikesForScan } from '../thing_match.ts'
+import { CORE_LABELS } from '../prompt.ts'
+import { captureCanon, type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
   areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method,
@@ -1051,18 +1052,83 @@ export function labelCounts(objects: readonly PlaceObject[]): Array<{ label: str
     .sort((a, b) => b.count.value - a.count.value || a.label.localeCompare(b.label))
 }
 
+// ── matching a label ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Plurals that dropping an "s" or "es" gets wrong, and singulars that look like plurals. */
+const PLURALS: ReadonlyMap<string, string> = new Map([
+  ['shelves', 'shelf'], ['bookshelves', 'bookshelf'], ['knives', 'knife'], ['leaves', 'leaf'], ['mice', 'mouse'],
+  ['people', 'person'], ['buses', 'bus'], ['lens', 'lens'], ['lenses', 'lens'], ['tvs', 'tv'], ['pcs', 'pc'], ['cds', 'cd'],
+])
+
+function singular(word: string): string {
+  const known = PLURALS.get(word)
+  if (known) return known
+  if (word.length <= 3 || !word.endsWith('s') || word.endsWith('ss')) return word
+  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`
+  return word.slice(0, /(?:ch|sh|ss|x)es$/.test(word) ? -2 : -1)
+}
+
+/** The words of a label or a question as they are compared: lower case, no possessive, singular. */
+export function labelWords(text: string | undefined): string[] {
+  return ((text ?? '').toLowerCase().replace(/['’]s\b/g, '').match(/[\p{L}\p{N}]+/gu) ?? []).map(singular)
+}
+
+/** Words after which a name no longer says what the thing is: "fern in white pot" is a fern. */
+const AFTER_THE_NOUN = new Set(['in', 'with', 'on', 'of', 'and', 'for', 'by', 'under', 'near', 'beside', 'inside', 'holding'])
+
+/** The noun a label or a name is about: the last word of "table lamp", the first of "chair with armrests". */
+function headNoun(words: readonly string[]): string {
+  const cut = words.findIndex((word, i) => i > 0 && AFTER_THE_NOUN.has(word))
+  return words[(cut < 0 ? words.length : cut) - 1] ?? ''
+}
+
+/** The kind a noun names: what capture and Things fold it to (a couch is a sofa, a stool a chair), else itself. */
+export function nounKind(noun: string): string {
+  const canon = captureCanon(noun) || noun
+  return THING_ONLY_FOLDS.get(canon) ?? canon
+}
+
 /**
- * Objects matching every filter given: label (a person's name, the label it is filed under, or the vision model's name),
- * category (Companion Memory's or the editor's room word), material and colour, each a case-insensitive substring.
+ * The one rule for which objects a label query names, used to list, count and find. An object is a "<words> <noun>" when
+ * its kind, label or name is about that noun (so "bin" is a trash bin but not a cabinet, "table" not a table lamp) and
+ * the other words stand somewhere in its label, name, kind, colours or materials. Words match whole, singular or plural.
+ * A query that names no usual kind of thing and no noun here ("dining") is looked for as whole words in label and name.
+ *
+ * `sameNoun` is every object that is the query's noun, whatever the other words say.
+ */
+export function objectsCalled(objects: readonly PlaceObject[], query: string): { matched: PlaceObject[]; sameNoun: PlaceObject[] } {
+  const words = labelWords(query)
+  const noun = words.at(-1)
+  if (!noun) return { matched: [], sameNoun: [] }
+  const kind = nounKind(noun)
+  const others = words.slice(0, -1)
+  const told = (o: PlaceObject) => new Set([o.label, kindOf(o), o.name].flatMap(labelWords))
+  const sameNoun = objects.filter((o) => [kindOf(o), o.label, o.name].some((text) => {
+    const head = headNoun(labelWords(text))
+    return !!head && nounKind(head) === kind
+  }))
+  const matched = sameNoun.filter((o) => {
+    const has = told(o)
+    for (const word of [...o.colors, ...o.materials].flatMap(labelWords)) has.add(word)
+    return others.every((word) => has.has(word))
+  })
+  if (matched.length || CORE_LABELS.includes(kind)) return { matched, sameNoun }
+  return { matched: objects.filter((o) => { const has = told(o); return words.every((word) => has.has(word)) }), sameNoun }
+}
+
+/**
+ * Objects matching every filter given: label (`objectsCalled`: a person's name, the label it is filed under, or the
+ * vision model's name), then category (Companion Memory's or the editor's room word), material and colour, each a
+ * case-insensitive substring.
  */
 export function filterObjects(
   objects: readonly PlaceObject[],
   filter: { label?: string; category?: string; material?: string; color?: string },
 ): PlaceObject[] {
   const has = (value: string | undefined, needle: string | undefined) => !needle || (value ?? '').toLowerCase().includes(needle.trim().toLowerCase())
-  return objects.filter((o) =>
-    (has(o.label, filter.label) || has(o.kind, filter.label) || has(o.name, filter.label))
-    && (has(o.category, filter.category) || (!!o.sceneCategory && has(o.sceneCategory, filter.category)))
+  const called = filter.label?.trim() ? objectsCalled(objects, filter.label).matched : objects
+  return called.filter((o) =>
+    (has(o.category, filter.category) || (!!o.sceneCategory && has(o.sceneCategory, filter.category)))
     && (!filter.material || o.materials.some((m) => has(m, filter.material)))
     && (!filter.color || o.colors.some((c) => has(c, filter.color))))
 }
