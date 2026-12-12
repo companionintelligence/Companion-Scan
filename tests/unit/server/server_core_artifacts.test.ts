@@ -5,7 +5,7 @@
  *     (the colmap-poses job's artifact) through the session artifact allowlist.
  *   - `/scans/<base>.panoptic-lift.manifest.json` and `/scans/<base>.panoptic.detections.json`
  *     (src/viewer/panoptic-layer.ts) through the scan artifact allowlist, which deletion also takes.
- *   - A served JSON file has the server paths its runner wrote cut to file names.
+ *   - A served JSON file has the server paths its runner wrote cut to file names, LingBot-Map's manifest with the others.
  *   - `/scans/<base>.splat-train.log`, the SplatKit solver's log of its run, is served as text with the same cut, and goes
  *     with the scan.
  */
@@ -64,6 +64,13 @@ test('the COLMAP manifest and poses, the panoptic-lift sidecars and the SplatKit
     }))
     await fs.writeFile(`${sessionsDir}/${SESSION}/colmap.poses.json`, '{"frames":[{"file":"kf-00000.jpg"}]}')
     await fs.writeFile(`${sessionsDir}/${SESSION}/colmap.point-cloud.ply`, 'ply')
+    await fs.writeFile(`${sessionsDir}/${SESSION}/lingbot-map.manifest.json`, JSON.stringify({
+      status: 'error',
+      sessionDir: `${sessionsDir}/${SESSION}`,
+      params: { modelPath: `${r}/models/lingbot-map.pt`, maxFrames: 16 },
+      error: 'The cloud is a speck.',
+      remediation: 'Walk the room again.',
+    }))
     await fs.writeFile(`${scansDir}/${BASE}.glb`, glb())
     await fs.writeFile(`${scansDir}/${BASE}.panoptic.detections.json`, '[{"label":"chair"}]')
     // What scan-splat-solve's solve.log holds: its stages, and the folder it wrote the splat into.
@@ -94,6 +101,16 @@ test('the COLMAP manifest and poses, the panoptic-lift sidecars and the SplatKit
       assertEquals(poses.text, '{"frames":[{"file":"kf-00000.jpg"}]}', 'a file with no path is served as written')
       assert((await server.get(`/sessions/${SESSION}/colmap.point-cloud.ply`)).status >= 400, 'the seed cloud is not on the list')
       assertEquals((await server.get('/sessions/sess-not-there/colmap-poses.manifest.json')).status, 404)
+    })
+
+    await t.test('the LingBot-Map manifest is served with the fix in its error, and no server path in it', async () => {
+      const reply = await server.get(`/sessions/${SESSION}/lingbot-map.manifest.json`)
+      assertEquals(reply.status, 200, why('lingbot-map.manifest.json'))
+      const manifest = reply.json<Record<string, unknown>>()
+      assertEquals(manifest.error, 'The cloud is a speck. Walk the room again.')
+      assertEquals(manifest.sessionDir, SESSION, 'the folder is cut to its name')
+      assertEquals(manifest.params, { modelPath: 'lingbot-map.pt', maxFrames: 16 }, 'and so is the model file')
+      assertFalse(reply.text.includes(root), 'no server path')
     })
 
     await t.test('the panoptic-lift sidecars are served, and a link into the API in them is kept whole', async () => {

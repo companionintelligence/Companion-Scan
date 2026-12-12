@@ -2111,13 +2111,12 @@ app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.j
     if (refusal) return c.json(refusal, 409)
   }
   try {
-    const data = await readBytes(`${dir}/${artifact}`)
+    let data = await readBytes(`${dir}/${artifact}`)
     // The viewer's panel shows only the manifest's error, so a degenerate run's fix is served inside it (the file is not changed).
-    const body = artifact === 'lingbot-map.manifest.json'
-      ? lingBotManifestForViewer(new TextDecoder().decode(data))
-      : mime === 'application/json'
-      ? servedJsonArtifact(data)
-      : data
+    if (artifact === 'lingbot-map.manifest.json') {
+      data = new TextEncoder().encode(lingBotManifestForViewer(new TextDecoder().decode(data)))
+    }
+    const body = mime === 'application/json' ? servedJsonArtifact(data) : data
     return new Response(body, {
       headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=300' },
     })
