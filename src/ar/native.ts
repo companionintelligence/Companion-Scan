@@ -15,6 +15,7 @@
  *
  * Fallback: when the native session cannot start, start() gives the same canvas to the
  * `fallback` provider (8th Wall, then WebXR), and every later call is forwarded to it.
+ * Not when the camera was refused: the web runtimes need it too (see start()).
  *
  * The optional members of ARProvider (src/ar/provider.ts) are what the alignment flows read, and a provider that omits one
  * says "no signal": the flow works without it. What this provider says, for each, while the native session runs, and after a
@@ -637,6 +638,10 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       // stand in for, and the page has asked for no session.
       if (this.stops !== stops) return
       if (!this.fallback) throw err
+      // A refused camera is not something the web runtime can stand in for: it needs the camera too. On Android its
+      // getUserMedia would only put the camera question to the person again, straight after their "Don't allow". The
+      // refusal goes to the page as it is, which says "Camera access is blocked" (startFailureVerdict, ./preflight.ts).
+      if (err instanceof Error && err.message === CAMERA_REFUSED) throw err
       this.failure = err instanceof Error ? err.message : String(err)
       console.warn('[native-ar] the native session did not start; using the web runtime:', this.failure)
       try {

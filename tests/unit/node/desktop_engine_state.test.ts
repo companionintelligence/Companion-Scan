@@ -506,8 +506,9 @@ test('a native session that cannot start on a page whose engine did not load rea
     const { createEighthWallProvider } = await import('../../../src/ar/eighthwall.ts')
     for (const waited of ['failed', 'timeout'] as const) {
       const plugin = fakePlugin()
-      const nativeRefused = 'Camera permission was not granted, so AR cannot start.'
-      plugin.startFails = nativeRefused
+      // A native failure the web runtime is built for. A refused camera would not get that far (NativeARProvider.start).
+      const nativeBroken = 'ARCore could not create a session: the session could not be created'
+      plugin.startFails = nativeBroken
       const noWebXr = new Error('WebXR not supported on this device')
       const fallback = buildWebRuntime({
         waitForXR8: async () => waited,
@@ -527,7 +528,7 @@ test('a native session that cannot start on a page whose engine did not load rea
         console.warn = quiet
       }
       assert.ok(outcome instanceof Error, `the wait says ${waited}: the start ${String(outcome)}, and the Start button sits on "Starting AR…" with nothing said`)
-      assert.equal(startFailureVerdict(outcome).headline, startFailureVerdict(new Error(nativeRefused)).headline, 'and what it says is the camera, which is what failed first')
+      assert.equal(startFailureVerdict(outcome).headline, startFailureVerdict(new Error(nativeBroken)).headline, 'and what it says is the native failure, which came first')
     }
   } finally {
     scope.window = had
