@@ -432,3 +432,114 @@ test('the same-scan radius is the capture\'s own merge radius, and narrower than
   assertEquals(THING_SAME_SCAN_RADIUS_M, Number(found![1]))
   assertEquals(THING_SAME_SCAN_RADIUS_M < THING_MATCH_RADIUS_M, true)
 })
+
+// ── A Thing is where it was last seen ────────────────────────────────────────
+
+/** One sighting with its own capture time: `day` November 2026. */
+function seenOn(scanId: string, name: string, x: number, day: number, label = 'chair') {
+  return seenAt(scanId, name, x, label, `2026-11-${String(day).padStart(2, '0')}T10:00:00Z`)
+}
+
+test('a chair that drifts 0.6 m between four scans is one Thing, and it is where the last scan saw it', () => {
+  // The audit's probe: seen at 0, 0.6, 1.2 and 1.8 m, the Thing stayed at 0 and the third sighting became a second chair.
+  let world = emptyWorld()
+  const positions: number[] = []
+  for (const [i, scanId] of ['scan-a', 'scan-b', 'scan-c', 'scan-d'].entries()) {
+    const result = runThingCorrespondence(world, [seenOn(scanId, 'chair_001', i * 0.6, 10 + i)], NOW)
+    assertEquals(result.things.length, 1, `${scanId} made another Thing`)
+    positions.push(result.things[0]!.position.x)
+    world = carried(result)
+  }
+  assertEquals(positions.map((x) => Math.round(x * 10) / 10), [0, 0.6, 1.2, 1.8])
+  assertEquals(world.things[0]!.lastSeenScanId, 'scan-d')
+  assertEquals(world.things[0]!.firstSeenScanId, 'scan-a')
+  assertEquals(world.things[0]!.changeKind, 'moved')
+})
+
+test('a sighting that moved between runs moves its Thing, and a run over the same sightings moves nothing', () => {
+  // Re-matching after the scan was aligned again: its only sighting is 1.5 m from where it was.
+  const first = runThingCorrespondence(emptyWorld(), [seenOn('scan-a', 'chair_001', 0, 10)], NOW)
+  assertEquals(first.things[0]!.position, at(0))
+  const again = runThingCorrespondence(carried(first), [seenOn('scan-a', 'chair_001', 1.5, 10)], NOW)
+  assertEquals(again.things.length, 1)
+  assertEquals(again.things[0]!.position, at(1.5))
+  assertEquals(again.observations[0]!.worldPos, at(1.5))
+  const settled = runThingCorrespondence(carried(again), [seenOn('scan-a', 'chair_001', 1.5, 10)], NOW)
+  assertEquals(settled.things.map((t) => [t.thingId, t.position, t.lastSeenScanId, t.changeKind]), again.things.map((t) => [t.thingId, t.position, t.lastSeenScanId, t.changeKind]))
+})
+
+test('a Thing moved less than the minimum between two scans was matched, and more was moved, from where the scan before saw it', () => {
+  const first = runThingCorrespondence(emptyWorld(), [seenOn('scan-a', 'chair_001', 0, 10)], NOW)
+  const nudged = runThingCorrespondence(carried(first), [seenOn('scan-b', 'chair_001', 0.1, 11)], NOW)
+  assertEquals(nudged.things[0]!.changeKind, 'matched')
+  const shifted = runThingCorrespondence(carried(nudged), [seenOn('scan-c', 'chair_001', 0.5, 12)], NOW)
+  assertEquals(shifted.things[0]!.changeKind, 'moved')
+  assertEquals(shifted.things[0]!.position, at(0.5))
+  // Not from where it was first seen, which a Thing that drifted 0.1 m a time would pass.
+  const slow = runThingCorrespondence(carried(shifted), [seenOn('scan-d', 'chair_001', 0.55, 13)], NOW)
+  assertEquals(slow.things[0]!.changeKind, 'matched')
+})
+
+test('scans filed newest first leave a Thing where the newest scan saw it', () => {
+  const result = runThingCorrespondence(emptyWorld(), [seenOn('scan-c', 'chair_001', 1.0, 12), seenOn('scan-b', 'chair_001', 0.5, 11), seenOn('scan-a', 'chair_001', 0, 10)], NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(result.things[0]!.position, at(1.0))
+  assertEquals(result.things[0]!.lastSeenScanId, 'scan-c')
+  assertEquals(result.things[0]!.changeKind, 'moved')
+})
+
+test('a Thing the latest scan saw twice, a few centimetres apart, is in the middle of the two', () => {
+  const result = runThingCorrespondence(emptyWorld(), [
+    seenOn('scan-a', 'chair_001', 0, 10),
+    seenOn('scan-b', 'chair_001', 0.1, 11),
+    seenOn('scan-b', 'chair_002', 0.3, 11),
+  ], NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(Math.abs(result.things[0]!.position.x - 0.2) < 1e-9, true)
+})
+
+test('a position a person gave a Thing is not taken from its sightings', () => {
+  const placed: Thing = {
+    thingId: 'thing-placed', worldId: 'w', canonicalLabel: 'chair', representativeTargetId: 'scan-a:chair_001:lod', position: at(9),
+    firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: ['obs-1'], createdAt: NOW, updatedAt: NOW, origin: 'user',
+  }
+  const obs: ThingObservation = {
+    observationId: 'obs-1', thingId: 'thing-placed', scanId: 'scan-a', sessionId: null, targetId: 'scan-a:chair_001:lod', label: 'chair',
+    canonicalLabel: 'chair', confidence: 0.9, worldPos: at(0), observedAt: NOW, origin: 'user',
+  }
+  const result = runThingCorrespondence({ worldId: 'w', things: [placed], thingObservations: [obs] }, [seenAt('scan-a', 'chair_001', 0)], NOW)
+  assertEquals(result.things[0]!.position, at(9))
+})
+
+test('a Thing an older run left where it was first seen is put where its latest sighting is', () => {
+  const stale: Thing = {
+    thingId: 'thing-stale', worldId: 'w', canonicalLabel: 'chair', representativeTargetId: 'scan-a:chair_001:lod', position: at(0),
+    firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: ['obs-1', 'obs-2'], createdAt: NOW, updatedAt: NOW, origin: 'matcher', changeKind: 'new',
+  }
+  const sighting = (observationId: string, scanId: string, x: number, observedAt: string): ThingObservation => ({
+    observationId, thingId: 'thing-stale', scanId, sessionId: null, targetId: `${scanId}:chair_001:lod`, label: 'chair',
+    canonicalLabel: 'chair', confidence: 0.9, worldPos: at(x), observedAt, origin: 'matcher',
+  })
+  const stored = {
+    worldId: 'w', things: [stale],
+    thingObservations: [sighting('obs-1', 'scan-a', 0, '2026-11-10T10:00:00Z'), sighting('obs-2', 'scan-b', 0.5, '2026-11-11T10:00:00Z')],
+  }
+  const result = runThingCorrespondence(stored, [seenOn('scan-a', 'chair_001', 0, 10), seenOn('scan-b', 'chair_001', 0.5, 11)], NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(result.things[0]!.thingId, 'thing-stale')
+  assertEquals(result.things[0]!.position, at(0.5))
+  assertEquals(result.things[0]!.lastSeenScanId, 'scan-b')
+})
+
+test('a scan placed again since the last run moves its Thing, and the Thing is reported moved from where the other scan saw it', () => {
+  const first = runThingCorrespondence(emptyWorld(), [seenOn('scan-a', 'chair_001', 0, 10), seenOn('scan-b', 'chair_001', 0.05, 11)], NOW)
+  assertEquals(first.things.length, 1)
+  assertEquals(first.things[0]!.changeKind, 'matched')
+  // The newer scan was aligned by hand: the same chair, 1.5 m on.
+  const again = runThingCorrespondence(carried(first), [seenOn('scan-a', 'chair_001', 0, 10), seenOn('scan-b', 'chair_001', 1.5, 11)], NOW)
+  assertEquals(again.things.length, 1)
+  assertEquals(again.things[0]!.position, at(1.5))
+  assertEquals(again.things[0]!.changeKind, 'moved')
+  assertEquals(again.things[0]!.firstSeenScanId, 'scan-a')
+  assertEquals(again.things[0]!.lastSeenScanId, 'scan-b')
+})

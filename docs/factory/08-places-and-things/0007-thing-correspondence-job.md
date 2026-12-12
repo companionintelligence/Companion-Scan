@@ -354,6 +354,18 @@ Justified against file-size growth:
   accumulated Things? — A: Newest against accumulated. A `Thing`'s `lastPosition` is the
   running anchor. Full recomputation from scratch is still required to hold R1, but the
   *anchor* for matching a new session is the accumulated state, not a pairwise sweep.
+  Amended 2026-12-11: the anchor is `Thing.position`, and it is where the latest scan that saw
+  the `Thing` saw it (the middle of that scan's sightings when it saw it twice,
+  `thingPositionFrom` in `server/thing_match.ts`). The first version never wrote a
+  position after the `Thing` was made, so a chair that drifted 0.6 m a scan was a second
+  chair at the third scan, and a scan a person aligned by hand left its `Thing`s where it
+  used to be. A run takes the scans oldest first (by when each was captured, whatever order
+  the world lists them in), settles each `Thing` on its sightings after every scan, and writes
+  `position`, `lastSeenScanId` and, once two scans have seen the `Thing`, `changeKind`
+  (`moved` from where the scan before saw it, not from where it was first seen) from them
+  at the end, so running it again over the same sightings changes nothing and running it
+  after a scan was placed again moves its `Thing`s with it. A `Thing` a person made
+  (`origin: 'user'`) is where the person put it.
 - Q: What happens to a `Thing` whose only observation was in a scan that has since been
   deleted? — A (2026-12-11): the observations go with the scan, and so does a `Thing` no
   remaining scan saw, with its patches. A `Thing` a person made (`origin: 'user'`, 0009)

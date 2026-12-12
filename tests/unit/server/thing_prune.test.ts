@@ -212,10 +212,10 @@ test('running the matcher on what is left does not bring the deleted scan back',
   assertEquals(again.things[0]!.description, undefined)
 })
 
-test('the latest sighting is the one made last, and of equal times the one filed last', () => {
+test('the latest sighting is the one made last, and of equal times the one filed first', () => {
   const sighting = (observationId: string, observedAt: string | null) => ({ observationId, observedAt })
   const list = [sighting('a', '2026-11-10T10:00:00Z'), sighting('b', '2026-11-20T10:00:00Z'), sighting('c', '2026-11-20T10:00:00Z'), sighting('d', null)]
-  assertEquals(latestSighting(list)?.observationId, 'c')
+  assertEquals(latestSighting(list)?.observationId, 'b')
   assertEquals(earliestSighting(list)?.observationId, 'd', 'a sighting with no time is older than any with one')
   assertEquals(latestSighting([]), undefined)
   assertEquals(earliestSighting([sighting('a', '2026-11-10T10:00:00Z'), sighting('b', '2026-11-10T10:00:00Z')])?.observationId, 'a')

@@ -2,7 +2,7 @@ import { identityMatrix, transformPoint } from '../src/world/geo.ts'
 import { isInPlaceFrame, type PlaceFrameFacts } from '../src/world/frame-generations.ts'
 import { type FactsWithSources, isFactsEmpty, mergeFacts, OBJECT_FACT_KEYS, sourcesFor } from '../src/shared/object-facts.ts'
 import type {
-  ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject,
+  ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingChangeKind, ThingObservation, Vec3, WorldProject,
 } from '../src/world/types.ts'
 import { CORE_LABELS, normalizeDetections } from './prompt.ts'
 
@@ -291,11 +291,14 @@ function sightingTime(sighting: Pick<ThingObservation, 'observedAt'>): number {
   return Number.isNaN(time) ? -Infinity : time
 }
 
-/** The sighting made last: by the time its scan was captured, and of equal times the one filed last. */
+/**
+ * The sighting made last: by the time its scan was captured, and of equal times the one filed first, as the editor's Things
+ * rows and the inventory's pick it (src/viewer/viewer.ts, server/inventory.ts), so that the three name the same scan.
+ */
 export function latestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
   let latest: T | undefined
   for (const sighting of sightings) {
-    if (!latest || sightingTime(sighting) >= sightingTime(latest)) latest = sighting
+    if (!latest || sightingTime(sighting) > sightingTime(latest)) latest = sighting
   }
   return latest
 }
@@ -323,6 +326,26 @@ export function thingPositionFrom(
     x: total.x + sighting.worldPos.x, y: total.y + sighting.worldPos.y, z: total.z + sighting.worldPos.z,
   }), { x: 0, y: 0, z: 0 })
   return { x: sum.x / there.length, y: sum.y / there.length, z: sum.z / there.length }
+}
+
+/**
+ * What a Thing's sightings say of it now: where it is (`thingPositionFrom`), the scan that saw it last, and what changed
+ * between the last two scans that saw it. 'new' when one scan has seen it, 'moved' when it is THING_MOVED_MIN_M or more
+ * from where the scan before saw it (not from where it was first seen: an object that drifts a few centimetres a scan has
+ * not moved at every scan), 'matched' when it is not. Undefined when there are no sightings.
+ */
+export function thingStateFrom(
+  sightings: ReadonlyArray<Pick<ThingObservation, 'scanId' | 'worldPos' | 'observedAt'>>,
+): { position: Vec3; lastSeenScanId: string; changeKind: ThingChangeKind } | undefined {
+  const last = latestSighting(sightings)
+  if (!last) return undefined
+  const position = thingPositionFrom(sightings)!
+  const before = thingPositionFrom(sightings.filter(sighting => sighting.scanId !== last.scanId))
+  return {
+    position,
+    lastSeenScanId: last.scanId,
+    changeKind: !before ? 'new' : distance(before, position) >= THING_MOVED_MIN_M ? 'moved' : 'matched',
+  }
 }
 
 export interface ThingPruneResult {
@@ -359,12 +382,8 @@ function thingFromSightings(thing: Thing, seen: readonly ThingObservation[], now
   if (description) next.description = description
   else delete next.description
   next.firstSeenScanId = first.scanId
-  next.lastSeenScanId = last.scanId
   if (!seen.some(sighting => sighting.targetId === thing.representativeTargetId)) next.representativeTargetId = first.targetId
-  const position = thingPositionFrom(seen)!
-  const before = thingPositionFrom(seen.filter(sighting => sighting.scanId !== last.scanId))
-  next.changeKind = !before ? 'new' : distance(before, position) >= THING_MOVED_MIN_M ? 'moved' : 'matched'
-  next.position = position
+  Object.assign(next, thingStateFrom(seen)!)
   return next
 }
 
@@ -412,6 +431,8 @@ interface MatchRun {
   worldId: string
   things: Map<string, Thing>
   observations: Map<string, ThingObservation>
+  /** Each Thing's sightings (by observationId, in the order they were filed): what its position is made from. */
+  sightings: Map<string, Map<string, ThingObservation>>
   artifacts: ThingMatchResult['artifacts']
   now: string
 }
@@ -451,9 +472,24 @@ function writeObservation(run: MatchRun, detection: DetectionLike, thing: Thing)
   if (existing && existing.thingId !== thing.thingId) {
     const previous = run.things.get(existing.thingId)
     if (previous) previous.observationIds = previous.observationIds.filter(id => id !== observationId)
+    run.sightings.get(existing.thingId)?.delete(observationId)
   }
   run.observations.set(key, observation)
+  const held = run.sightings.get(thing.thingId)
+  if (held) held.set(observationId, observation)
+  else run.sightings.set(thing.thingId, new Map([[observationId, observation]]))
   if (!thing.observationIds.includes(observationId)) thing.observationIds.push(observationId)
+}
+
+/**
+ * Puts a Thing where its sightings say it is, for the matching that comes next. A Thing a person made is where the person
+ * put it, and one with no sighting is where it was.
+ */
+function settlePosition(run: MatchRun, thing: Thing): void {
+  if (thing.origin === 'user') return
+  const seen = run.sightings.get(thing.thingId)
+  const position = seen ? thingPositionFrom([...seen.values()]) : undefined
+  if (position) thing.position = position
 }
 
 /**
@@ -533,8 +569,8 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
   fresh.forEach((detection, index) => {
     let thing = matched.get(index)
     if (thing) {
+      // From where the sightings so far put the Thing (the last scan to see it), not from where it was first seen.
       const moved = distance(thing.position, detection.worldPos) >= THING_MOVED_MIN_M
-      thing.lastSeenScanId = detection.scanId
       thing.updatedAt = run.now
       thing.changeKind = moved ? 'moved' : 'matched'
     } else {
@@ -586,6 +622,9 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
       })
     }
   })
+
+  // Each Thing this scan saw is where its sightings put it now, for the scans that come after.
+  for (const thingId of anchors.keys()) settlePosition(run, things.get(thingId)!)
 }
 
 export function runThingCorrespondence(
@@ -595,27 +634,38 @@ export function runThingCorrespondence(
 ): ThingMatchResult {
   const things = new Map(world.things.map(thing => [thing.thingId, { ...thing, observationIds: [...thing.observationIds] }]))
   const observations = new Map(world.thingObservations.map(obs => [`${obs.scanId}:${obs.targetId}`, { ...obs }]))
+  const sightings = new Map<string, Map<string, ThingObservation>>()
+  for (const observation of observations.values()) {
+    const held = sightings.get(observation.thingId)
+    if (held) held.set(observation.observationId, observation)
+    else sightings.set(observation.thingId, new Map([[observation.observationId, observation]]))
+  }
   const artifacts: ThingMatchResult['artifacts'] = []
-  const run: MatchRun = { worldId: world.worldId, things, observations, artifacts, now }
+  const run: MatchRun = { worldId: world.worldId, things, observations, sightings, artifacts, now }
 
-  // One scan at a time, in the order the scans first appear.
+  // A Thing is where it was last seen, so what is matched next is matched against that, not against where it was first seen.
+  for (const thing of things.values()) settlePosition(run, thing)
+
+  // One scan at a time, the oldest first: an object that drifts from scan to scan is followed in the order it drifted, whatever
+  // order the world lists its scans in (newest first, as the server lists files). Scans with no time, or the same time, keep
+  // the order they came in.
   const byScan = new Map<string, DetectionLike[]>()
   for (const detection of detections) {
     const group = byScan.get(detection.scanId)
     if (group) group.push(detection)
     else byScan.set(detection.scanId, [detection])
   }
-  for (const [scanId, group] of byScan) matchScan(run, scanId, group)
-
-  // Each Thing's facts and description, from all of its observations (this run's and the ones kept from before).
-  const byThing = new Map<string, ThingObservation[]>()
-  for (const observation of observations.values()) {
-    const bucket = byThing.get(observation.thingId)
-    if (bucket) bucket.push(observation)
-    else byThing.set(observation.thingId, [observation])
+  const capturedAt = (group: readonly DetectionLike[]): number => {
+    const time = Date.parse(group[0]?.observedAt ?? '')
+    return Number.isNaN(time) ? -Infinity : time
   }
+  const inOrder = [...byScan].sort(([, a], [, b]) => (capturedAt(a) < capturedAt(b) ? -1 : capturedAt(a) > capturedAt(b) ? 1 : 0))
+  for (const [scanId, group] of inOrder) matchScan(run, scanId, group)
+
+  // Each Thing as its sightings (this run's and the ones kept from before) make it: its facts and description, and, for one the
+  // matcher made, where it is and the scan that saw it last.
   for (const thing of things.values()) {
-    const seen = byThing.get(thing.thingId) ?? []
+    const seen = [...(sightings.get(thing.thingId)?.values() ?? [])]
     const merged = mergeThingFacts(seen, thing)
     if (merged) {
       thing.facts = merged.facts
@@ -623,6 +673,14 @@ export function runThingCorrespondence(
     }
     const description = bestDescription(seen)
     if (description) thing.description = description
+    const state = thing.origin === 'user' ? undefined : thingStateFrom(seen)
+    if (state) {
+      thing.position = state.position
+      thing.lastSeenScanId = state.lastSeenScanId
+      // Once two scans have seen it, whether it moved is what the sightings say: a scan placed again since the last run moves
+      // its sightings, and so the Thing, which is a change a run over the same sightings has to report too.
+      if (new Set(seen.map(sighting => sighting.scanId)).size > 1) thing.changeKind = state.changeKind
+    }
   }
 
   return { things: [...things.values()], observations: [...observations.values()], artifacts }

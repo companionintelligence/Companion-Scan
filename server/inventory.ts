@@ -40,7 +40,7 @@ import type {
   EditPatch, FrameObservation, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectOrigin, ScanManifest, ScanPlacementSource, Thing,
   ThingObservation, Vec3,
 } from '../src/world/types.ts'
-import { normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
+import { latestSighting, normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
 import type { SidecarDetection } from './world/sidecar_detections.ts'
 
 export const INVENTORY_SCHEMA_VERSION = 1
@@ -305,8 +305,7 @@ function thingRow(
   movedTo: Vec3 | undefined,
   photoLimit: number,
 ): InventoryRow {
-  const latest = seen.reduce<ThingObservation | null>(
-    (best, observation) => (!best || (observation.observedAt ?? '') > (best.observedAt ?? '') ? observation : best), null)
+  const latest = latestSighting(seen) ?? null
   const read = latest ? reads.get(latest.scanId) : undefined
   const object = latest ? read?.objects.get(latest.targetId) : undefined
   const tag: ResolvedThingTag = (latest ? read?.tags.get(latest.targetId) : undefined) ?? {}
