@@ -154,7 +154,10 @@ import {
   deleteScan,
   holdScanDeletion,
   isServedFileOfScanBeingDeleted,
+  INGEST_TMP_DIR,
   releaseScanDeletion,
+  removeUnpublishedUploads,
+  removeUploadLeftovers,
   type ScanDeletionDeps,
   type ScanDeleteReply,
 } from './scan_deletion.ts'
@@ -1730,6 +1733,8 @@ app.delete('/scans', async (c) => {
     removeAllFromWorlds: removeAllScansFromWorlds,
     removeSessionCopies: removeSessionDataElsewhere,
     dropDerivedWork: () => sweepAllWorkDirs(PROJECT_MEDIA_DIR),
+    worldsDir: WORLDS_DIR,
+    ingestInFlight,
   })
   if (reply.status === 200) broadcast({ type: EVENT.SCANS_CLEARED, deleted: reply.body['deleted'] as number })
   return c.json(reply.body, reply.status)
@@ -2509,6 +2514,10 @@ const ingestSlots = createIngestSlots(INGEST_MAX_CONCURRENT)
 app.use('/ingest-video', ingestSlotGuard(ingestSlots))
 app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
 
+// The names in the scans folder's tmp/ of the uploads being taken now: delete-all leaves those (server/scan_deletion.ts).
+const ingestsInFlight = new Set<string>()
+const ingestInFlight = (name: string): boolean => [...ingestsInFlight].some((stem) => name === stem || name.startsWith(`${stem}.`))
+
 // ── Video ingest — "walk the house shooting normal video" ────────────────────
 //
 // POST /ingest-video   multipart { video: File, name?, fps? }
@@ -2524,10 +2533,12 @@ const INGEST_VIDEO_SCRIPT = localScriptPath('./scripts/ingest-video.mjs')
 app.post('/ingest-video', async (c) => {
   // The upload is written to temp files as it arrives (server/multipart_stream.ts), so their names come before the
   // body is read. The ingest script reads the video, and the `finally` below drops both files however the request ends.
-  const tmpDir = `${SCANS_DIR}/tmp`
+  const tmpDir = `${SCANS_DIR}/${INGEST_TMP_DIR}`
   await fs.mkdir(tmpDir, { recursive: true })
-  const tmpStem = `${tmpDir}/ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+  const tmpName = `ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+  const tmpStem = `${tmpDir}/${tmpName}`
   let form: StreamedForm | null = null
+  ingestsInFlight.add(tmpName)
   try {
     // Oversized uploads are refused by declared length first, then by the bytes that arrive.
     let videoNamed = false
@@ -2778,6 +2789,7 @@ app.post('/ingest-video', async (c) => {
     // have already been copied into the session directory above — that copy is
     // the durable artifact, and this only removes the upload's scratch files.
     for (const file of form?.files ?? []) await removeIfExists(file.path)
+    ingestsInFlight.delete(tmpName)
   }
 })
 
@@ -2807,9 +2819,11 @@ function uploadStamp(at: Date = new Date()): string {
 app.post('/ingest-photos', async (c) => {
   // The photos are written to a temp dir as they arrive (server/multipart_stream.ts), so it is made before the body
   // is read. The ingest script reads it, and the `finally` below removes it however the request ends.
-  const tmpDir = `${SCANS_DIR}/tmp/ingest-photos-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
-  await fs.mkdir(tmpDir, { recursive: true })
+  const tmpName = `ingest-photos-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+  const tmpDir = `${SCANS_DIR}/${INGEST_TMP_DIR}/${tmpName}`
+  ingestsInFlight.add(tmpName)
   try {
+    await fs.mkdir(tmpDir, { recursive: true })
     // Oversized uploads are refused by declared length first, then by the bytes that arrive. The byte cap does not
     // bound the number of parts, and a body of tiny parts would write one file for each, so the parts are capped, no
     // photo past the count cap is written, a photo is cut off at the size cap, and photoUploadRefusal below judges the
@@ -3118,6 +3132,7 @@ app.post('/ingest-photos', async (c) => {
     try {
       await fs.rm(tmpDir, { recursive: true })
     } catch { /* already gone */ }
+    ingestsInFlight.delete(tmpName)
   }
 })
 
@@ -9416,6 +9431,14 @@ async function enqueueKeyframePurgeJob(payload: { dryRun: boolean }): Promise<vo
 // server starts accepting requests.
 // A run of the photo method that died with the server left COLMAP's database and model of camera frames behind: gone first.
 await sweepAllWorkDirs(PROJECT_MEDIA_DIR)
+// So is what an upload or a write that was cut short left, raw video and photos among it: nothing is in flight yet.
+const interrupted = [
+  await removeUploadLeftovers({ scansDir: SCANS_DIR, worldsDir: WORLDS_DIR }, 0),
+  await removeUnpublishedUploads(SCANS_DIR),
+]
+const interruptedCount = (key: 'removed' | 'failed'): number => interrupted.reduce((sum, run) => sum + run[key], 0)
+if (interruptedCount('removed') > 0) console.log(`[boot] removed ${interruptedCount('removed')} file(s) left by interrupted uploads and writes`)
+if (interruptedCount('failed') > 0) console.warn(`[boot] could not remove ${interruptedCount('failed')} file(s) left by interrupted uploads and writes`)
 // A worker that a killed server left running is stopped before its job is requeued below, so the job does not run
 // twice at once; from here on, the Python workers this server starts are stopped when it stops (server/subprocess.ts).
 // The records are kept per server state, as SCANS_DIR is: a test server gives its own (tests/unit/server/server_core_harness.ts).
