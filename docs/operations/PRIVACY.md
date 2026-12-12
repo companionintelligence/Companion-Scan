@@ -288,11 +288,14 @@ once what is in it has been handed over.
   stays beside the file as `<name>.<id>.tmp`: a write that fails cleans its copy up, one that never got the chance does not, and no
   deletion looks for it. They are in the worlds and scans folders, and hold what the file they were to replace held.
 - **Things and their observations** (an object's label and position, found in a scan, and the description and facts its scan gave it:
-  name, colours, materials, size, mass and the rest) stay in a Place's world after a scan is deleted, until the Place is deleted.
-  Running the thing-correspondence job again rebuilds the observations from the scans that are left. They are not photographs, and
-  removing them changes the editor, so it is a decision. A relabel or other edit a person made to a Thing (a patch of scope
-  `thing`) stays too while another scan still sees the Thing, without the deleted scan's id in it; one about a Thing no other scan
-  sees goes with the scan (`server/world/scan_removal_patches.ts`).
+  name, colours, materials, size, mass and the rest) go with the scan that saw them. Deleting a scan, deleting every scan, a scan whose
+  file has gone and a scan filed under another Place all take its observations out of the Place's world, and a Thing no scan the world
+  still holds saw goes with them. A Thing another scan also saw stays, made again from what that scan said: its position, the scan it was
+  first and last seen in, its facts and its description are the remaining scans', and what only the deleted scan said of it is gone. A
+  Thing a person made stays. A world file an earlier build wrote, which still holds a deleted scan's observations, is cleaned the next
+  time the world is read (`dropWhatGoneScansSaw` in `server/main.ts`, `tests/unit/server/scan_things_prune_route.test.ts`). A relabel or
+  other edit a person made to a Thing (a patch of scope `thing`) stays while another scan still sees the Thing, without the deleted
+  scan's id in it; one about a Thing no other scan sees goes with the scan (`server/world/scan_removal_patches.ts`).
 - **A merged-away Place's world** is removed by the merge, with its export, once nothing in it is waiting (the `POST /projects/:id/merge`
   row above). Until then it stays, with what it holds: the Place's name, location, Things and comments, which `GET /worlds/<slug>` answers to a
   request that carries no token, and its share tokens, which the file holds and that route holds back from such a request. A merge does not hand those over (it hands over a scan's notes, comments and finished jobs): they go with
@@ -519,7 +522,7 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 | The App Privacy and Data safety answers for a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`), and a check of the Companion Account rows section 9 drafts as collected (email address, name, user ID) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
 | What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking, Google Fonts and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
 | The retention period (section 4), default today: keep | Owner | Decision |
-| A scan-delete control in the editor, and whether Things and their observations stay after their scan is deleted (section 5) | Owner | Decision |
+| A scan-delete control in the editor (section 5) | Owner | Decision |
 | One keyframe session per scan, so that a walk's frames are one thing to delete (audit W4-4, section 5) | Engineering | Before default-on ships widely |
 | Counsel's read of the engine licence and of section 7 (D16) | Counsel | Gates every listing |
 | Whether the engine contacts a Niantic service; the OS camera indicator; a `?debug=remote`-free run of the whole scan flow with a network log | Device | A phone and a proxy log |

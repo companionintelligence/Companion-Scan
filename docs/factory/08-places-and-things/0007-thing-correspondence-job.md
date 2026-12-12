@@ -355,11 +355,16 @@ Justified against file-size growth:
   running anchor. Full recomputation from scratch is still required to hold R1, but the
   *anchor* for matching a new session is the accumulated state, not a pairwise sweep.
 - Q: What happens to a `Thing` whose only observation was in a scan that has since been
-  deleted? — **OPEN.** `refreshWorldScans` (`main.ts:1603+`) already prunes scans whose
-  `.glb` has gone (guarded by `pruneScansMissingFromDisk`). Orphaned observations must
-  be pruned with them, but an orphaned *Thing* carrying a user tag from 0009 must not
-  be. Decide before coding; the safe default is to keep the Thing and let it hold zero
-  observations.
+  deleted? — A (2026-12-11): the observations go with the scan, and so does a `Thing` no
+  remaining scan saw, with its patches. A `Thing` a person made (`origin: 'user'`, 0009)
+  stays, with no observations. A `Thing` a remaining scan also saw is made again from the
+  sightings it has left: its position, first and last seen, facts and description are
+  theirs, and what only the deleted scan said is gone. Every way a scan leaves a world does
+  this (`dropWhatGoneScansSaw` in `server/main.ts`): the delete, a delete of all, and
+  `refreshWorldScans`, which covers a file that went from disk, a scan filed under another
+  Place and a world file an earlier build left. The first answer here was to keep the
+  `Thing` with zero observations, and that left a deleted scan's objects, positions and
+  facts in the world's export and in what the Agent MCP answered.
 
 ## Files impacted
 

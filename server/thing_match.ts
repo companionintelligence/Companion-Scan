@@ -285,6 +285,128 @@ function bestDescription(
   return best?.description
 }
 
+/** When a sighting was made, as a number; a sighting with no usable time is older than any that has one. */
+function sightingTime(sighting: Pick<ThingObservation, 'observedAt'>): number {
+  const time = Date.parse(sighting.observedAt ?? '')
+  return Number.isNaN(time) ? -Infinity : time
+}
+
+/** The sighting made last: by the time its scan was captured, and of equal times the one filed last. */
+export function latestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
+  let latest: T | undefined
+  for (const sighting of sightings) {
+    if (!latest || sightingTime(sighting) >= sightingTime(latest)) latest = sighting
+  }
+  return latest
+}
+
+/** The sighting made first: by the time its scan was captured, and of equal times the one filed first. */
+export function earliestSighting<T extends Pick<ThingObservation, 'observedAt'>>(sightings: readonly T[]): T | undefined {
+  let earliest: T | undefined
+  for (const sighting of sightings) {
+    if (!earliest || sightingTime(sighting) < sightingTime(earliest)) earliest = sighting
+  }
+  return earliest
+}
+
+/**
+ * Where a Thing is: where the latest scan that saw it saw it, and the middle of those sightings when that scan saw it
+ * more than once (the same object, seen again within THING_SAME_SCAN_RADIUS_M). Undefined when there are no sightings.
+ */
+export function thingPositionFrom(
+  sightings: ReadonlyArray<Pick<ThingObservation, 'scanId' | 'worldPos' | 'observedAt'>>,
+): Vec3 | undefined {
+  const latest = latestSighting(sightings)
+  if (!latest) return undefined
+  const there = sightings.filter(sighting => sighting.scanId === latest.scanId)
+  const sum = there.reduce((total, sighting) => ({
+    x: total.x + sighting.worldPos.x, y: total.y + sighting.worldPos.y, z: total.z + sighting.worldPos.z,
+  }), { x: 0, y: 0, z: 0 })
+  return { x: sum.x / there.length, y: sum.y / there.length, z: sum.z / there.length }
+}
+
+export interface ThingPruneResult {
+  things: Thing[]
+  observations: ThingObservation[]
+  /** The Things taken out, because no scan the world holds saw them. */
+  droppedThingIds: string[]
+  changed: boolean
+}
+
+/**
+ * A Thing as the sightings that are left of it make it. Everything the matcher derives from sightings is derived again:
+ * where it was first and last seen, where it is, whether it moved, its facts and its description. What a person gave it
+ * stays (`mergeThingFacts` lays the Thing's own 'user' facts back under the sightings'), and what only a sighting that
+ * is gone said does not.
+ */
+function thingFromSightings(thing: Thing, seen: readonly ThingObservation[], now: string): Thing {
+  const present = new Set(seen.map(sighting => sighting.observationId))
+  const next: Thing = { ...thing, observationIds: thing.observationIds.filter(id => present.has(id)), updatedAt: now }
+  for (const sighting of seen) {
+    if (!next.observationIds.includes(sighting.observationId)) next.observationIds.push(sighting.observationId)
+  }
+  const merged = mergeThingFacts(seen, thing)
+  delete next.facts
+  delete next.factSources
+  if (merged) {
+    next.facts = merged.facts
+    next.factSources = merged.sources
+  }
+  const first = earliestSighting(seen)
+  const last = latestSighting(seen)
+  if (!first || !last) return next // a Thing a person placed, with no sighting left: its own words stay
+  const description = bestDescription(seen)
+  if (description) next.description = description
+  else delete next.description
+  next.firstSeenScanId = first.scanId
+  next.lastSeenScanId = last.scanId
+  if (!seen.some(sighting => sighting.targetId === thing.representativeTargetId)) next.representativeTargetId = first.targetId
+  const position = thingPositionFrom(seen)!
+  const before = thingPositionFrom(seen.filter(sighting => sighting.scanId !== last.scanId))
+  next.changeKind = !before ? 'new' : distance(before, position) >= THING_MOVED_MIN_M ? 'moved' : 'matched'
+  next.position = position
+  return next
+}
+
+/**
+ * What a world keeps of the scans it no longer holds: nothing. The sightings of a scan that has been deleted, or filed
+ * under another Place, go, and each Thing that lost one is made again from the sightings it has left, so the scan's
+ * positions, capture date, facts and description stop being the Thing's. A Thing no remaining scan saw goes with them,
+ * unless a person made it (`origin: 'user'`). `heldScanIds` are the ids the world's scans have and had (both
+ * `scanId` and `legacyScanId`). Pure: the arguments are not changed, and nothing is returned changed when there was
+ * nothing to take out, so running it again is a no-op.
+ */
+export function pruneThingsToScans(
+  world: { things?: Thing[]; thingObservations?: ThingObservation[] },
+  heldScanIds: ReadonlySet<string>,
+  now = new Date().toISOString(),
+): ThingPruneResult {
+  const things = world.things ?? []
+  const stored = world.thingObservations ?? []
+  const observations = stored.filter(observation => heldScanIds.has(observation.scanId))
+  if (observations.length === stored.length) return { things, observations: stored, droppedThingIds: [], changed: false }
+
+  const lost = new Set(stored.filter(observation => !heldScanIds.has(observation.scanId)).map(observation => observation.thingId))
+  const left = new Map<string, ThingObservation[]>()
+  for (const observation of observations) {
+    const bucket = left.get(observation.thingId)
+    if (bucket) bucket.push(observation)
+    else left.set(observation.thingId, [observation])
+  }
+  const kept: Thing[] = []
+  const droppedThingIds: string[] = []
+  for (const thing of things) {
+    if (!lost.has(thing.thingId)) {
+      kept.push(thing)
+      continue
+    }
+    const seen = left.get(thing.thingId) ?? []
+    if (seen.length === 0 && thing.origin !== 'user') droppedThingIds.push(thing.thingId)
+    else kept.push(thingFromSightings(thing, seen, now))
+  }
+  return { things: kept, observations, droppedThingIds, changed: true }
+}
+
 /** What one run of the matcher works on: the Things and sightings it started with, and what it adds. */
 interface MatchRun {
   worldId: string
