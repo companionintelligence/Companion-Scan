@@ -309,6 +309,22 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   }
 }
 
+/**
+ * Removes what an earlier run derived from the splat that a new training has just replaced: the .sog and the finish
+ * manifest that numbers it, and the compressed PLY unless this training wrote a new one. Left in place they describe a
+ * splat that is no longer on disk. The editor would show the old bytes under the new numbers while the chained finish
+ * runs, and for good when the finish is off or cancelled. A file that is not there is not an error.
+ */
+export async function removeSplatDerivativesOfPreviousRun(opts: {
+  scansDir: string
+  base: string
+  trainWroteCompressed: boolean
+}): Promise<void> {
+  const names = [`${opts.base}.sog`, `${opts.base}.splat-finish.manifest.json`]
+  if (!opts.trainWroteCompressed) names.push(`${opts.base}.compressed.ply`)
+  for (const name of names) await fs.rm(`${opts.scansDir}/${name}`, { force: true })
+}
+
 async function statQuietly(path: string): Promise<Stats | null> {
   try {
     return await fs.stat(path)

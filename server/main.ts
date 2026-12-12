@@ -264,7 +264,7 @@ import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
 import { holdoutNote } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
-import { runSplatFinish } from './splat/splat_finish.ts'
+import { removeSplatDerivativesOfPreviousRun, runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
@@ -1512,8 +1512,7 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
 /**
  * A splat's binary sidecar (`.splat.ply`, `.compressed.ply`, `.sog`), served without reading it whole. These run to
  * gigabytes, so a Range asks for a part and a read for the whole file streams it. An ETag and Last-Modified let a
- * browser ask again and get a 304 instead of the bytes. Cache-Control stays as these files have always been sent.
- */
+ * browser ask again and get a 304 instead of the bytes.  */
 async function servedBinarySidecar(c: Context, path: string): Promise<Response> {
   let stat: Stats
   try {
@@ -1522,7 +1521,9 @@ async function servedBinarySidecar(c: Context, path: string): Promise<Response> 
     return c.json({ error: 'Splat artifact not found' }, 404)
   }
   if (!stat.isFile()) return c.json({ error: 'Splat artifact not found' }, 404)
-  const cacheControl = 'private, max-age=300'
+  // no-cache: a browser revalidates on each use. The ETag makes that a 304 while the file is unchanged, and a file that a
+  // retrain or a finish has replaced is never answered from the browser's own copy.
+  const cacheControl = 'private, no-cache'
   const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`
   const validators: Record<string, string> = {
     ETag: etag,
@@ -6179,6 +6180,11 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       : SPLAT_BACKEND === 'splatkit'
       ? await runSplatKitTrain(trainOpts)
       : await runSplatTrain(trainOpts)
+    // A splat that trained replaces the one an earlier run made, so the .sog and manifest that run finished no longer
+    // describe the file on disk. They go now, before the commit. A run that did not train keeps them.
+    if (result.status === 'ok') {
+      await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
+    }
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
       let chained: string | null = null

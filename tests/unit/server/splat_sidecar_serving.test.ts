@@ -28,6 +28,7 @@ test('a splat sidecar is served with Range, ETag and Last-Modified, and a whole-
       etag = reply.headers.get('etag') ?? ''
       assert(etag.length > 0, 'an ETag is sent')
       assert(reply.headers.get('last-modified'), 'a Last-Modified is sent')
+      assertEquals(reply.headers.get('cache-control'), 'private, no-cache', 'a browser revalidates, so a replaced file is never read from its own copy')
     })
 
     await t.test('a Range gets exactly that part, with its Content-Range', async () => {
