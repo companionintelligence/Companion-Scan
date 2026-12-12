@@ -393,6 +393,9 @@ let world: WorldProject | null = null
 let worldGen = 0
 let selectedTransformTarget: THREE.Object3D | null = null
 let selectedScanId: string | null = null
+// The scan to pick again once the Place has been reloaded. A delete reloads it twice, for the request and for the
+// server's event, and the second reload finds the selection already cleared by the first.
+let scanToPickAgain: string | null = null
 let isTransformDragging = false
 /** "On this Mac" in the Splat tools, in the macOS desktop app only (./mac-splat-panel.ts). */
 let macSplatPanel: ReturnType<typeof createMacSplatPanel> | null = null
@@ -1000,6 +1003,7 @@ function isLabelVisible(label: Label3D): boolean {
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
   showLoading(true, 'Loading world...')
+  scanToPickAgain = selectedScanId ?? scanToPickAgain
   initWorldScene()
 
   try {
@@ -1034,6 +1038,11 @@ async function loadWorldProject(): Promise<void> {
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
 
+    // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
+    const pick = selectedScanId ?? scanToPickAgain
+    if (pick) selectScan(pick, false, false)
+    scanToPickAgain = null
+
     if (scopedWorld.scans.length === 0) {
       updateHudInfo('No scans in this world yet.')
       return
@@ -1052,7 +1061,9 @@ async function loadWorldProject(): Promise<void> {
       const newest = scopedWorld.scans
         .filter(scan => loadedScans.get(scan.scanId)?.loaded)
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
-      if (newest) selectScan(newest.scanId, true, false)
+      // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
+      if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
+      else if (newest) selectScan(newest.scanId, true, false)
       else fitCamera(worldGroup)
     } else {
       const placeholder = document.getElementById('viewer-placeholder')!
@@ -1111,6 +1122,7 @@ function selectActiveProject(projectId: string): void {
   activeProjectId = projectId
   followsNewestScan = false
   selectedScanId = null
+  scanToPickAgain = null
   selectedTransformTarget = null
   hideInspectorOnly()
   const nextUrl = new URL(location.href)
@@ -4023,6 +4035,25 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
   // The map rings the same selection.
   mapPanel.refresh()
   macSplatPanel?.render()
+  renderJobTypeHint()
+}
+
+/**
+ * The scans have loaded and something was picked meanwhile. Each scan that loaded after the pick reset the editor's own
+ * record of it (editor.setScene), and a scan picked before its geometry arrived has not been shown yet.
+ */
+function keepSelection(newestScanId: string | undefined): void {
+  if (selectedTransformTarget) {
+    editor.selectObject(selectedTransformTarget)
+    return
+  }
+  if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) {
+    selectScan(selectedScanId, true, false)
+    return
+  }
+  // The picked scan has no geometry to frame. Frame the newest one without picking it.
+  const newest = newestScanId ? loadedScans.get(newestScanId) : undefined
+  if (newest) fitCamera(newest.root)
 }
 
 /**
@@ -4125,6 +4156,11 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
     data.floorName ? `Floor: ${escHtml(data.floorName)}` : '',
   ].filter(Boolean).join('<br>')
   notesEl.value = tagInfo?.notes ?? data.notes ?? ''
+  // A whole scan takes no tag or note, so its panel says where they go instead of offering the fields.
+  const wholeScan = obj.userData['scope'] === 'scan-root'
+  document.getElementById('edit-tag-section')!.hidden = wholeScan
+  document.getElementById('edit-notes-section')!.hidden = wholeScan
+  document.getElementById('edit-scan-notes-hint')!.hidden = !wholeScan
   objectPanel.sync(obj, nameEl.textContent ?? '')
   detailsPanel.sync(obj)
 
@@ -5522,12 +5558,20 @@ async function queueSelectedJob(): Promise<void> {
   setTimeout(() => { void refreshJobs() }, 1000)
 }
 
-/** The line under the Advanced queue's job select: whether the job runs on the selected scan or the whole Place. */
+/**
+ * Which scan the job buttons act on: the line by each group of them, and the one under the Advanced queue's job select,
+ * which also says when a job runs for the whole Place.
+ */
 function renderJobTypeHint(): void {
+  const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
+  // Hidden while nothing is selected: the buttons then ask for a scan.
+  for (const target of document.querySelectorAll<HTMLElement>('.job-target')) {
+    target.textContent = scan ? `Runs on the selected scan, ${scan.name || scan.scanId}.` : ''
+    target.hidden = !scan
+  }
   const select = document.getElementById('job-type') as HTMLSelectElement | null
   const hint = document.getElementById('job-type-hint')
   if (!select || !hint) return
-  const scan = selectedScanId ? world?.scans.find(candidate => candidate.scanId === selectedScanId) ?? null : null
   if (!jobRequiresScan(select.value)) {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
@@ -6495,6 +6539,13 @@ document.getElementById('edit-save-notes')?.addEventListener('click', () => {
   })
 })
 
+// A whole scan's note is a review note, under Scans.
+document.getElementById('edit-write-review-note')?.addEventListener('click', () => {
+  switchSidebarTab('scans')
+  renderReviewComments()
+  document.getElementById('review-comment-input')?.focus()
+})
+
 const viewModeSelect = document.getElementById('view-mode-select') as HTMLSelectElement | null
 viewModeSelect?.addEventListener('change', () => {
   editor.setMode(viewModeSelect.value as ViewMode)
@@ -6527,6 +6578,10 @@ document.getElementById('btn-flush-tags')!.addEventListener('click', () => {
   editor.flushTags()
   // Each tag and note is posted when it changes. This posts every one that has not
   // reached the server yet, not only the selected object's.
+  if (editSaves.pendingCount === 0 && !editSaves.inFlight) {
+    flashButton('btn-flush-tags', 'Nothing to save')
+    return
+  }
   const gen = worldGen
   void editSaves.save(null).then((saved) => {
     if (gen !== worldGen) return

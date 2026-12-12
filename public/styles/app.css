@@ -4104,6 +4104,9 @@ html:has(> body.page-viewer) {
       .page-viewer .layers-intro h2 { margin:4px 0 3px; color:var(--ci-paper); font-size:16px; letter-spacing:-.02em; }
       .page-viewer .layers-intro p { margin:0; color:var(--ci-muted); font-size:11px; line-height:1.45; }
       .page-viewer .layer-tool { border:1px solid rgba(255,255,255,.09); border-radius:5px; background:rgba(255,255,255,.035); overflow:hidden; }
+      /* The panels are flex columns that scroll. A section clips its own overflow, so a column may shrink it to nothing,
+         and it shrank the sections instead of scrolling: their buttons could not be reached (tests/mock-editor-panel-reach.spec.ts). */
+      .page-viewer .layer-tool { flex-shrink:0; }
       .page-viewer .layer-tool[open] { border-color:rgba(114,221,212,.28); background:rgba(114,221,212,.045); }
       .page-viewer .layer-tool > summary { min-height:54px; padding:9px 12px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; cursor:pointer; list-style:none; }
       .page-viewer .layer-tool > summary::-webkit-details-marker { display:none; }

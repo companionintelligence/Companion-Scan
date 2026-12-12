@@ -442,7 +442,7 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
 | **Project details** | Guided Processing, World export, Alignment checks and the Advanced queue, and the Place/Area hierarchy. The counter tiles and the origin label are gone. | left drawer |
 | **Layers** | Map quality and source layer visibility belong here, below navigation. Each layer remains independently toggleable. | left drawer |
 | **Places** | Create/rename Areas (building, floor, room, zone, outdoor) and assign scans without changing their capture provenance. | left drawer |
-| **Edit** | Adjust a selected scan/object transform, semantic tag, or notes. | left drawer |
+| **Edit** | Adjust a selected scan's or object's transform, and an object's semantic tag or notes. | left drawer |
 
 ### 10.4 Right drawer — guided processing and review
 
@@ -452,6 +452,10 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   (semantic analysis and Things), **Reconstruct** (LingBot-Map and splats), and
   **Publish** (Companion Memory/export). Each stage requires an explicit selected
   scan where applicable and records its job history.
+- **Which scan a job runs on**: the guided stages, Floor plan, SenseNova and Splat tools
+  each name the selected scan by their buttons. The editor selects the newest scan when a
+  Place opens, unless one was picked while it loaded, and keeps the pick when the Place
+  reloads (`tests/mock-editor-scan-pick.spec.ts`).
 - **Scene layers**: one checkbox per layer type that has something to show (point cloud,
   meshes, floors, detections, labels, camera path, camera frustums, RGB frames, the 4D person
   and the calibration anchors, and Depth for a Place with a scan that kept the LiDAR depth
@@ -505,6 +509,7 @@ assign semantic categories." With a selection:
 | **Save Transform** | Persists the gizmo transform as a Place patch. | `viewer.ts:1842-1844` |
 | **Semantic tag grid** | One-active chip set (sofa/table/door/...); selection recolours in semantic mode and queues a tag write. | `viewer.ts:1766-1782` |
 | **Notes + Save Notes** | Free-text note stored on the object. | `viewer.ts:1784-1792` |
+| **Tags and notes (whole scan)** | A scan holds no tag or note of its own, so in place of the two rows above the tab says they belong to objects, with a button to the review note for the scan. | `viewer.ts` (`syncEditPanel`), `tests/mock-editor-scan-notes.spec.ts` |
 | **Hide Object (saved as patch)** | Non-destructive hide persisted server-side. The Edit tab lists hidden objects, each with a Show button that writes it back. | `viewer.ts` (`renderHiddenObjects`, `unhideObject`) |
 
 ### 10.6 Viewport HUD
@@ -522,7 +527,8 @@ assign semantic categories." With a selection:
 - **HUD controls** (bottom-right, `viewer.html:1010-1016`): **⟳ Reset** (re-fit
   camera, `viewer.ts:1805`), **☁ Cloud** (point-cloud visibility, `1815`), **🏷
   Labels** (`1822`), **⬡ Bounds** (detection boxes, `1829`), **💾 Save Tags** (flush
-  pending tag edits, `1834`). Off states render at 40 % opacity
+  pending tag edits, `1834`; says "Nothing to save" when none is waiting,
+  `tests/mock-editor-scan-notes.spec.ts`). Off states render at 40 % opacity
   (`viewer.ts:1354-1362`).
 - **Placeholder** teaches the camera controls before any scan loads: "Mouse: rotate ·
   Scroll: zoom · Right-click: pan" (`viewer.html:982-986`).

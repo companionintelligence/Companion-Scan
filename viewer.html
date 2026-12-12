@@ -232,11 +232,12 @@
               <div class="edit-section">
                 <div class="edit-section-title">Guided Processing</div>
                 <div class="layer-meta vu-mb-8">Select a scan, then move through one clear outcome at a time. Source media and prior layers remain intact.</div>
+                <div class="layer-meta vu-mb-8 job-target" id="job-target-guided" hidden></div>
                 <div class="processing-flow" id="processing-flow">
-                  <div class="processing-step"><div><strong>1. Prepare</strong><span>Not built yet: indexing and layer extraction. Adds no-op notes to the job list.</span></div><button class="job-btn" data-workflow="prepare">Prepare</button></div>
-                  <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and adds a no-op note.</span></div><button class="job-btn" data-workflow="understand">Understand</button></div>
-                  <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct">Reconstruct</button></div>
-                  <div class="processing-step"><div><strong>4. Publish</strong><span>Sync Place and Thing context, then prepare an export.</span></div><button class="job-btn" data-workflow="publish">Publish</button></div>
+                  <div class="processing-step"><div><strong>1. Prepare</strong><span>Not built yet: indexing and layer extraction. Adds no-op notes to the job list.</span></div><button class="job-btn" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
+                  <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and adds a no-op note.</span></div><button class="job-btn" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
+                  <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
+                  <div class="processing-step"><div><strong>4. Publish</strong><span>Sync Place and Thing context, then prepare an export.</span></div><button class="job-btn" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
                 </div>
                 <div class="layer-meta" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
               </div>
@@ -410,8 +411,9 @@
                 <div class="vu-floor-plan-preview" id="floor-plan-preview" hidden>
                   <img class="vu-floor-plan-img" id="floor-plan-preview-img" alt="Floor plan of the selected scan" />
                 </div>
+                <div class="layer-meta vu-mb-8 job-target" id="job-target-plan" hidden></div>
                 <div class="vu-btn-wrap">
-                  <button class="job-btn vu-flex-full" id="btn-floor-plan">Generate floor plan</button>
+                  <button class="job-btn vu-flex-full" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                   <a id="floor-plan-download-svg" class="job-btn vu-link-flex-center" href="#" download hidden
                     >Download SVG</a>
                   <a id="floor-plan-download-json" class="job-btn vu-link-flex-center" href="#" download hidden
@@ -440,7 +442,8 @@
                 </select>
                 <input class="vu-text-input-full" type="text" id="sensenova-query" placeholder="Optional labels, e.g. bed, chair, table"
                   />
-                <button class="job-btn vu-w-full" id="btn-sensenova-run">Run SenseNova</button>
+                <div class="layer-meta vu-mt-6 vu-mb-8 job-target" id="job-target-sensenova" hidden></div>
+                <button class="job-btn vu-w-full" id="btn-sensenova-run" aria-describedby="job-target-sensenova">Run SenseNova</button>
                 <div id="sensenova-files" class="layer-meta vu-mt-6-wrap" hidden></div>
                 </div>
               </details>
@@ -480,6 +483,7 @@
                   Select a scan to see its photoreal splat, or build one with “Train splat” below.
                 </div>
                 <div id="splat-layer-stats" class="layer-meta vu-mb-8"></div>
+                <div class="layer-meta vu-mb-8 job-target" id="job-target-splat" hidden></div>
 
                 <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
                 <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
@@ -489,7 +493,7 @@
                    ></progress>
                   <ul id="mac-splat-warnings" class="layer-meta vu-warning-list" hidden></ul>
                   <div class="vu-btn-row-my-8">
-                    <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-solve" disabled>Solve on this Mac</button>
+                    <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-solve" aria-describedby="job-target-splat" disabled>Solve on this Mac</button>
                     <button type="button" class="job-btn" id="btn-mac-splat-cancel" hidden>Cancel</button>
                   </div>
                   <div class="vu-mb-10" id="mac-splat-result" hidden>
@@ -506,7 +510,7 @@
                 </div>
 
                 <div class="vu-btn-row-mb-8">
-                  <button class="job-btn vu-flex-1" id="btn-splat-train">Train splat</button>
+                  <button class="job-btn vu-flex-1" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
                   <a id="splat-download-link" class="job-btn vu-link-flex-center" href="#" download hidden
                     >Download .ply</a>
                   <a id="splat-download-sog-link" class="job-btn vu-link-flex-center" href="#" download hidden
@@ -525,7 +529,7 @@
                 <div class="vu-btn-row-mb-6">
                   <input class="vu-text-input-flex" type="text" id="splat-detect-prompt" placeholder="sofa, chair, table, tv, lamp"
                     />
-                  <button class="job-btn" id="btn-splat-detect">Detect</button>
+                  <button class="job-btn" id="btn-splat-detect" aria-describedby="job-target-splat">Detect</button>
                 </div>
                 <label class="layer-row vu-check-row-mt-6">
                   <input type="checkbox" id="splat-detect-toggle" />
@@ -708,7 +712,14 @@
                   <button type="button" class="job-btn" id="stitch-match" hidden>Match to neighbour</button>
                 </div>
 
-                <div class="edit-section">
+                <!-- Shown for a whole scan in place of Semantic Tag and Notes: a scan holds no tag or note of its own. -->
+                <div class="edit-section" id="edit-scan-notes-hint" hidden>
+                  <div class="edit-section-title">Tags and notes</div>
+                  <p class="layer-meta vu-mb-8">Tags and notes belong to objects. Click an object in the view to add them, or leave a review note for this scan.</p>
+                  <button class="job-btn vu-w-full" id="edit-write-review-note" type="button">Write a review note</button>
+                </div>
+
+                <div class="edit-section" id="edit-tag-section">
                   <div class="edit-section-title">Semantic Tag</div>
                   <div class="tag-grid" id="tag-grid"></div>
                   <div class="tag-clear-row">
@@ -716,7 +727,7 @@
                   </div>
                 </div>
 
-                <div class="edit-section">
+                <div class="edit-section" id="edit-notes-section">
                   <div class="edit-section-title">Notes</div>
                   <textarea class="vu-textarea-full" id="edit-notes"
                     placeholder="Add notes about this object…"

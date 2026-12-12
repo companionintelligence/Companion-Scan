@@ -135,6 +135,61 @@ test('a hidden scan is passed through as the area tool passes it; a tap with not
   assert.equal(scene.getObjectByName('measure-overlay'), undefined, 'and no marker is drawn')
 })
 
+/** A box standing over floor point `at`, so the ray to that point crosses it first. */
+function boxOver(at: THREE.Vector3): THREE.Mesh {
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1, 0.5), new THREE.MeshBasicMaterial())
+  box.position.set(at.x, 0.5, at.z)
+  return box
+}
+
+/** Taps on A and B measure the floor, whatever stands over them undrawn. */
+function measuresTheFloor(tool: MeasureTool, camera: THREE.Camera): void {
+  for (const point of [A, B]) {
+    const { x, y } = ndcOf(camera, point)
+    tool.handleClick(x, y, camera)
+  }
+  const distance = tool.lastDistanceM
+  assert.ok(distance !== null)
+  assert.ok(Math.abs(distance - A.distanceTo(B)) < 1e-6, `read ${distance}, the floor points are ${A.distanceTo(B)} apart`)
+}
+
+test('a detail level that is not being drawn is passed through', (t) => {
+  fakeDocument(t)
+  const { camera, scene, scan, controls } = room()
+  controls.detach()
+  // A detected object as the editor builds it: three.js draws one level at a time and hides the others on their group,
+  // not on their meshes. From this camera the near level is the drawn one.
+  const lod = new THREE.LOD()
+  lod.addLevel(new THREE.Group(), 0)
+  const standIn = new THREE.Group()
+  standIn.name = 'medium-chair'
+  standIn.add(boxOver(A), boxOver(B))
+  lod.addLevel(standIn, 100)
+  scan.add(lod)
+  scene.updateMatrixWorld(true)
+  lod.update(camera)
+  assert.equal(standIn.visible, false, 'the test only means something while the stand-in is not drawn')
+
+  const tool = new MeasureTool(() => scene, viewport)
+  tool.toggle()
+  measuresTheFloor(tool, camera)
+})
+
+test('a hidden layer is passed through', (t) => {
+  fakeDocument(t)
+  const { camera, scene, scan, controls } = room()
+  controls.detach()
+  const layer = new THREE.Group()
+  layer.add(boxOver(A), boxOver(B))
+  layer.visible = false
+  scan.add(layer)
+  scene.updateMatrixWorld(true)
+
+  const tool = new MeasureTool(() => scene, viewport)
+  tool.toggle()
+  measuresTheFloor(tool, camera)
+})
+
 test('a replaced scene drops the points picked in the old one', (t) => {
   fakeDocument(t)
   const before = room()
