@@ -50,7 +50,7 @@ function createMcpServer(config) {
 
   tool('list_scene_objects', {
     title: 'List the objects recorded in the Place',
-    description: 'The Things (objects matched across scans) and the labels each scan recorded, for the Place or one scan. This is the whole inventory on record: an object that is not listed was not recorded, which does not mean it is not there.',
+    description: 'The Things (objects matched across scans), the objects a person added by hand and the labels each scan recorded, for the Place or one scan, with the person\'s own names, moves and deletions applied. This is the whole inventory on record: an object that is not listed was not recorded or was deleted by a person, which does not mean it is not there.',
     inputSchema: { scanId: SCAN_ID.optional() },
   }, async ({ scanId }) => {
     const body = await placeFor(scanId);

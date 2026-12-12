@@ -14,8 +14,12 @@
  * label and a move. (Groups on the stick and the trigger is the ticket's proposal, open until a headset
  * run confirms it.)
  *
+ * What a person did on either editor is read by resolveEdits (src/shared/thing_tags.ts), as every reader of the
+ * patch log reads it: a marker is labelled and placed by it, a Thing whose every box was deleted has none, and a
+ * scan's hidden boxes are not drawn while its moved ones stand where they were put.
+ *
  * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
- * the desktop editor (the world slug, the placement, the GLB lookup) live in ./world-rules.ts.
+ * the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in ./world-rules.ts.
  * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
  * tests/mock-xr-world.spec.ts drives it.
  */
@@ -24,11 +28,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { accessTokenFrom, addAccessToken } from '../shared/access-token'
-import { resolveThingEditsForWorld, type ResolvedThingEdit } from '../shared/thing_tags'
+import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedThing } from '../shared/thing_tags'
 import type {
   EditPatch,
   ScanManifest,
-  Thing,
   ThingObservation,
   TransformPatch,
   Vec3,
@@ -37,7 +40,8 @@ import type {
 import { TAG_MENU } from '../shared/thing-categories'
 import { cycleLabel, moveThing, stepTagGroup, tagGroupIndexOf, thumbstickStep, type StickLatch } from './xr-world-model'
 import { hideDepthLayer } from './layer-rows'
-import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, worldSlugFrom } from './world-rules'
+import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, standAt, worldSlugFrom } from './world-rules'
+import { objectNodesOf } from './object-edits'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -99,9 +103,16 @@ function distance(a: Vec3, b: Vec3): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
-function observationFor(thing: Thing, observations: ThingObservation[]): ThingObservation | undefined {
-  const own = observations.filter(observation => observation.thingId === thing.thingId)
-  return own.find(observation => observation.scanId === thing.lastSeenScanId) ?? own[0]
+/** The object boxes of one loaded scan, each by the id the edits know it by. */
+function boxesOf(root: THREE.Object3D): Array<{ objectId: string; node: THREE.Object3D }> {
+  return objectNodesOf(root).map((node) => ({ objectId: String(node.userData['objectId'] ?? node.name), node }))
+}
+
+/** The middle of a box, in the scene. */
+function centreOf(node: THREE.Object3D): THREE.Vector3 {
+  node.updateWorldMatrix(true, true)
+  const box = new THREE.Box3().setFromObject(node)
+  return box.isEmpty() ? node.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3())
 }
 
 class HeadsetWorldEditor {
@@ -127,7 +138,9 @@ class HeadsetWorldEditor {
   private readonly enterButton = element('enter-vr') as HTMLButtonElement
   private readonly statusEl = element('xr-status')
   private readonly worldNameEl = element('world-name')
-  private edits = new Map<string, ResolvedThingEdit>()
+  private edits: ResolvedEdits = { things: new Map(), objects: new Map() }
+  /** The loaded scans' roots, by scanId. */
+  private readonly roots = new Map<string, THREE.Group>()
   private world: WorldProject | null = null
   private selectedId: string | null = null
   /** The selected marker's place in TAG_MENU: the group, and whether the thumbstick steps its labels or the groups. */
@@ -193,9 +206,14 @@ class HeadsetWorldEditor {
 
     const world = this.world
     this.worldNameEl.textContent = world.name
-    this.edits = resolveThingEditsForWorld(world.editPatches ?? [], world.things ?? [])
+    this.edits = resolveEdits(world, world.scans ?? [])
     const observations = world.thingObservations ?? []
-    for (const thing of world.things ?? []) this.addMarker(thing, observationFor(thing, observations))
+    for (const thing of world.things ?? []) {
+      const edit = this.edits.things.get(thing.thingId)!
+      // A Thing whose every box a person hid or deleted has no marker.
+      if (edit.gone) continue
+      this.addMarker(edit, latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === thing.thingId))
+    }
 
     const scans = world.scans ?? []
     this.setStatus(`Loading ${scans.length} scan${scans.length === 1 ? '' : 's'}…`)
@@ -386,6 +404,7 @@ class HeadsetWorldEditor {
         if (!response.ok) throw new Error(`the Scan server answered ${response.status}`)
         const payload = await response.json() as PatchResponse
         this.world = payload.world
+        this.showEdits()
         this.setStatus(doneText)
       })
       .catch((error: unknown) => {
@@ -422,10 +441,40 @@ class HeadsetWorldEditor {
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
     this.scanRoots.add(root)
+    this.roots.set(scan.scanId, root)
+    this.editBoxes(scan.scanId, root)
   }
 
-  private addMarker(thing: Thing, observation: ThingObservation | undefined): void {
-    const edit = this.edits.get(thing.thingId)
+  /** What a person did, as the world now has it, on the boxes of every loaded scan. */
+  private showEdits(): void {
+    if (!this.world) return
+    this.edits = resolveEdits(this.world, this.world.scans ?? [])
+    for (const [scanId, root] of this.roots) this.editBoxes(scanId, root)
+  }
+
+  /** Hides the boxes of one scan a person hid or deleted, and stands the moved ones where they were put. */
+  private editBoxes(scanId: string, root: THREE.Object3D): void {
+    for (const { objectId, node } of boxesOf(root)) {
+      const edit = this.edits.objects.get(objectKey(scanId, objectId))
+      node.visible = !edit?.hidden
+      if (edit?.position) standAt(node, centreOf(node), edit.position)
+    }
+  }
+
+  /** What tests/mock-xr-world.spec.ts reads: the markers, and each scan's boxes as they are drawn. */
+  testHook() {
+    return {
+      markers: () => [...this.markers.values()].map(({ thingId, label, position, scanId, originTargetId }) =>
+        ({ thingId, label, position: { ...position }, scanId, originTargetId: originTargetId ?? null })),
+      boxes: () => (this.world?.scans ?? []).flatMap((scan) => {
+        const root = this.roots.get(scan.scanId)
+        return root ? boxesOf(root).map(({ objectId, node }) => ({ scan: root.name, objectId, visible: node.visible, at: centreOf(node).toArray() })) : []
+      }),
+    }
+  }
+
+  private addMarker(edit: ResolvedThing, observation: ThingObservation | undefined): void {
+    const { thing } = edit
     const group = new THREE.Group()
     const sphere = new THREE.Mesh(
       new THREE.SphereGeometry(MARKER_RADIUS_M, 20, 14),
@@ -458,8 +507,8 @@ class HeadsetWorldEditor {
       labelTexture,
     }
     this.markers.set(thing.thingId, marker)
-    this.placeMarker(marker, edit?.position ?? thing.position)
-    this.paintLabel(marker, edit?.label ?? thing.canonicalLabel)
+    this.placeMarker(marker, edit.position ?? thing.position)
+    this.paintLabel(marker, edit.tag.label ?? thing.canonicalLabel)
     this.paint(marker)
   }
 
@@ -540,11 +589,14 @@ async function boot(): Promise<void> {
   // WebXR manager is constructed, and the emulator changes that global. src/main.ts does the same.
   // Dev builds only, like the desktop editor's ?mock=editor hooks: import.meta.env.DEV is a build-time
   // constant, so a production bundle drops this branch and the emulator with it (FN-095).
-  if (import.meta.env.DEV && new URLSearchParams(location.search).get('mock') === 'webxr') {
+  const mocked = import.meta.env.DEV && new URLSearchParams(location.search).get('mock') === 'webxr'
+  if (mocked) {
     const emulation = await import('../test/webxr-emulation')
     await emulation.installWebXREmulation()
   }
-  await new HeadsetWorldEditor().start()
+  const editor = new HeadsetWorldEditor()
+  if (mocked) (window as unknown as { __xrWorldTest: unknown }).__xrWorldTest = editor.testHook()
+  await editor.start()
 }
 
 boot().catch((error: unknown) => {

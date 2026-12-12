@@ -3,12 +3,20 @@
  *
  * One glTF scene, in the Place frame:
  *   - one node per scan that has a GLB, named by the scan's name, whose matrix
- *     is `scan.localToWorld`. The scan's own default scene hangs under it,
- *     unchanged, so every node the scan already carries keeps its provenance.
- *   - one node per Thing, named `<canonicalLabel>-<last six of thingId>`,
- *     translated to `thing.position` (already in the Place frame, see the
- *     thing-correspondence job), with extras
+ *     is `scan.localToWorld`. The scan's own default scene hangs under it, so
+ *     every node the scan already carries keeps its provenance, and the objects
+ *     added to it by hand are nodes beside them.
+ *   - one node per Thing, named `<label>-<last six of thingId>`, translated to
+ *     where a person put it, else to `thing.position` (both in the Place frame,
+ *     see the thing-correspondence job), with extras
  *     `{ tagId, thingId, label, observationCount, scanIds }`.
+ *   - **What a person did is applied**, to the Thing nodes and to the scans' own
+ *     nodes, as `resolveEdits` (src/shared/thing_tags.ts) reads it: a hidden or
+ *     deleted object is not in the file, and neither is a Thing whose every
+ *     sighting is one; a name (with `labelSource: 'user'`), tag, notes,
+ *     description and facts are in the extras; a moved object's box stands where
+ *     it was put (`movedByHand`; a move saved before the editor recorded where it
+ *     put an object only says so).
  *   - scene extras `{ worldId, frame: 'place', exportedAt, scanCount,
  *     thingCount, missingScans, axes, georeference }`. `georeference` is where
  *     the Place is on Earth (src/world/georef.ts `georeferenceBlock`: the origin,
@@ -53,14 +61,17 @@
  * Thing and ThingObservation from src/world/types.ts. Nothing new is defined
  * here except the result shape.
  */
-import { Document, type mat4, type Node as GltfNode, NodeIO, type Scene } from '@gltf-transform/core'
+import { Document, getBounds, type mat4, type Node as GltfNode, NodeIO, type Scene } from '@gltf-transform/core'
 import { ALL_EXTENSIONS, KHRDracoMeshCompression } from '@gltf-transform/extensions'
 import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions'
 import { getGltfReadIO } from './pipeline.ts'
 import { georeferenceBlock, placeGeorefVersion, toGeoPoseBasicQuaternion } from '../src/world/georef.ts'
-import { resolveThingEditsForWorld, resolveThingTagsForScan } from '../src/shared/thing_tags.ts'
+import { applyFactsPatch } from '../src/shared/object-facts.ts'
+import { objectKey, patchesForScan, resolveEdits, userObjectsForScan, type ResolvedEdits, type ResolvedObject, type ResolvedThingTag } from '../src/shared/thing_tags.ts'
+import { invertAffine } from '../src/world/anchor-placement.ts'
+import { transformPoint } from '../src/world/geo.ts'
 import { isHandPlaced } from '../src/world/scan-hand-placement.ts'
-import type { EditPatch, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
+import type { EditPatch, ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
 export interface WorldExportResult {
   /** The `.world.glb` file contents. */
@@ -130,6 +141,7 @@ export async function composeWorldExport(
   const scene = doc.createScene(world.name)
   doc.getRoot().setDefaultScene(scene)
 
+  const edits = resolveEdits(world, world.scans)
   let scanCount = 0
   for (const scan of world.scans) {
     const label = scanLabel(scan)
@@ -151,40 +163,35 @@ export async function composeWorldExport(
       })
     scene.addChild(root)
     attachScanGeometry(doc, root, source, label, warnings)
+    addHandAddedObjects(doc, root, scan, world.editPatches ?? [])
+    applyObjectEdits(root, scan.scanId, edits)
   }
 
   const observationsByThing = groupObservations(world.thingObservations)
-  const thingPatches = (world.editPatches ?? []).filter((patch) => patch.scope === 'thing')
-  const movedThings = resolveThingEditsForWorld(thingPatches, world.things)
-  // Resolve Thing-scoped label edits (including explicit `null` clears back to canonicalLabel) identically to assist_routes.
-  const asItself = new Map(world.things.map((thing) => [thing.thingId, [{ targetId: thing.thingId, scanId: '' } as ThingObservation]]))
-  const thingTags = resolveThingTagsForScan(
-    thingPatches.filter((patch) => asItself.has(patch.targetId)),
-    world.things,
-    asItself,
-    '',
-  )
   let thingCount = 0
   for (const thing of world.things) {
-    const position = movedThings.get(thing.thingId)?.position ?? thing.position
+    const edit = edits.things.get(thing.thingId)!
+    // A person hid or deleted every sighting of it.
+    if (edit.gone) continue
+    const position = edit.position ?? thing.position
     if (!isFinitePoint(position)) {
       warnings.push(`Thing ${thing.thingId} has no finite position; it is not in this export.`)
       continue
     }
-    const label = thingTags.get(thing.thingId)?.label ?? thing.canonicalLabel
-    const { observationCount, scanIds } = thingProvenance(thing, observationsByThing.get(thing.thingId) ?? [])
+    const label = edit.tag.label ?? thing.canonicalLabel
+    const rows = (observationsByThing.get(thing.thingId) ?? []).filter((row) => !edit.hidden.includes(row))
+    const { observationCount, scanIds } = thingProvenance(thing, rows)
     const node = doc.createNode(`${label}-${thing.thingId.slice(-6)}`)
       .setTranslation([position.x, position.y, position.z])
       .setExtras({
         tagId: thing.thingId,
         thingId: thing.thingId,
-        label,
         observationCount,
         scanIds,
-        // What its observations say it is (server/thing_match.ts merges them): Companion Memory's names and units, with
-        // where each fact came from. Label and position edits from world.editPatches are applied above.
-        ...(thing.description ? { description: thing.description } : {}),
-        ...(thing.facts ? { facts: thing.facts, factSources: thing.factSources ?? {} } : {}),
+        // What its observations say it is (server/thing_match.ts merges them), Companion Memory's names and units with
+        // where each fact came from, and over that what a person said.
+        ...editedExtras({ description: thing.description, facts: thing.facts, factSources: thing.factSources }, edit.tag, edit.moved),
+        label,
       })
     scene.addChild(node)
     thingCount += 1
@@ -288,6 +295,80 @@ function attachScanGeometry(
   if (sourceScenes.length > 1) {
     warnings.push(`Scan "${label}" GLB has ${sourceScenes.length} scenes; only its default scene is exported, as the viewer draws it.`)
   }
+}
+
+/** An object's extras with what a person set over what the scan says of it. */
+function editedExtras(scanned: Record<string, unknown>, tag: ResolvedThingTag, moved: boolean): Record<string, unknown> {
+  const { label, facts: personFacts, ...fields } = tag
+  const { facts, factSources, ...rest } = scanned
+  const merged = applyFactsPatch({ facts: (facts ?? {}) as ObjectFacts, sources: (factSources ?? {}) as ObjectFactSources }, personFacts ?? {})
+  return {
+    ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
+    ...fields,
+    ...(label ? { label, labelSource: 'user' } : {}),
+    ...(Object.keys(merged.facts).length > 0 ? { facts: merged.facts, factSources: merged.sources } : {}),
+    ...(moved ? { movedByHand: true } : {}),
+  }
+}
+
+/** The objects a person added to this scan, as nodes under its root: the GLB holds only what the scan itself recorded. */
+function addHandAddedObjects(doc: Document, root: GltfNode, scan: ScanManifest, patches: readonly EditPatch[]): void {
+  for (const added of userObjectsForScan(patchesForScan(patches, scan), scan.scanId)) {
+    root.addChild(doc.createNode(added.label)
+      .setTranslation([added.position.x, added.position.y, added.position.z])
+      .setExtras({
+        label: added.label,
+        objectId: added.targetId,
+        objectType: 'detection',
+        origin: 'user',
+        ...(added.placedFrom ? { placedFrom: added.placedFrom } : {}),
+      }))
+  }
+}
+
+/**
+ * Applies what a person did to the objects of one scan to its nodes. A node is an object's when its name, or the id in
+ * its extras, is one (the scanner names a detection's node by its objectId, the optimizer keeps that name over the mesh).
+ */
+function applyObjectEdits(root: GltfNode, scanId: string, edits: ResolvedEdits): void {
+  const visit = (node: GltfNode): void => {
+    const extras = node.getExtras() as Record<string, unknown>
+    let edit: ResolvedObject | undefined
+    for (const id of [node.getName(), extras['objectId']]) {
+      if (typeof id === 'string' && id) edit ??= edits.objects.get(objectKey(scanId, id))
+    }
+    if (!edit) {
+      for (const child of node.listChildren()) visit(child)
+      return
+    }
+    if (edit.hidden) {
+      const subtree: GltfNode[] = []
+      node.traverse((part) => subtree.push(part))
+      for (const part of subtree) part.dispose()
+      return
+    }
+    // A node nobody said anything about is left as the scan wrote it.
+    if (edit.moved || Object.keys(edit.tag).length > 0) node.setExtras(editedExtras(extras, edit.tag, edit.moved))
+    if (edit.position) moveBoxTo(node, edit.position)
+  }
+  for (const child of root.listChildren()) visit(child)
+}
+
+/**
+ * Translates `node` so that the middle of its box (its own origin when it draws nothing, as an object added by hand
+ * does) stands at `position` in the scene. Its parent's placement is undone, so this works in any scan's frame.
+ */
+function moveBoxTo(node: GltfNode, position: Vec3): void {
+  const { min, max } = getBounds(node)
+  const centre = min.every(Number.isFinite) && max.every(Number.isFinite)
+    ? { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 }
+    : { x: node.getWorldTranslation()[0], y: node.getWorldTranslation()[1], z: node.getWorldTranslation()[2] }
+  const toParent = invertAffine([...(node.getParentNode()?.getWorldMatrix() ?? IDENTITY_MATRIX)])
+  if (!toParent) return
+  const from = transformPoint(toParent, centre)
+  const to = transformPoint(toParent, position)
+  const [x, y, z] = node.getTranslation()
+  node.setTranslation([x + to.x - from.x, y + to.y - from.y, z + to.z - from.z])
 }
 
 function isFinitePoint(p: Vec3): boolean {

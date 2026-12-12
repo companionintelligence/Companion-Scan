@@ -290,3 +290,121 @@ test('the CSV is a spreadsheet\'s: a byte-order mark, quoted text, formulas kept
   assert(chair.startsWith(`"'=HYPERLINK(""x"")",Furniture,suggested,,"left, by the ""window""",,${SCAN},10,0.5,-1.5,place-frame,`), chair)
   assert(chair.includes(`,https://scan.example.ts.net/sessions/sess-${SCAN}/keyframes/kf-00001.jpg,240,320,0.8,${CHAIR}`), chair)
 })
+
+// ─── Two walks of one room ──────────────────────────────────────────────────
+//
+// What a person set on a walk's object has to hold when a later walk sees the same object: the Thing is read with the
+// edits of every sighting of it, oldest first, then its own (resolveThings, src/shared/thing_tags.ts).
+
+const WALK_A = 'scan-1-walk'
+const WALK_B = 'scan-2-walk'
+/** Walk B's frame sits 5 m south of the Place's. */
+const MOVED_SOUTH = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1]
+/** Where each thing stands in the Place frame. Both walks saw all of them. */
+const STANDS = { chair: { x: 10, z: -1.5 }, lamp: { x: 7, z: 2 }, dog: { x: 11, z: -1 }, tv: { x: 10.4, z: -2.5 } }
+type Item = keyof typeof STANDS
+const ITEMS = Object.keys(STANDS) as Item[]
+const on = (scanId: string, item: Item) => `${scanId}:${item}_001:lod`
+
+function walk(scanId: string, capturedAt: string, localToWorld: number[], filename: string): InventoryScan {
+  return {
+    scan: { scanId, filename, sessionId: `sess-${scanId}`, capturedAt, localToWorld, placementSource: 'place-frame' },
+    detections: ITEMS.map((item) => detection(item, `${item}_001`, STANDS[item].x - localToWorld[12]!, STANDS[item].z - localToWorld[14]!)),
+    frames: [],
+  }
+}
+
+const WALKS = [
+  walk(WALK_A, '2026-12-08T08:00:00Z', MOVED_EAST, '1_walk.glb'),
+  walk(WALK_B, '2026-12-09T08:00:00Z', MOVED_SOUTH, '2_walk.glb'),
+]
+
+/** One Thing per item, seen by both walks. The later walk's sighting is filed first: only the capture times order them. */
+function matchedWalks(): { things: Thing[]; thingObservations: ThingObservation[] } {
+  const things: Thing[] = []
+  const thingObservations: ThingObservation[] = []
+  for (const item of ITEMS) {
+    const position = { x: STANDS[item].x, y: 0.5, z: STANDS[item].z }
+    things.push({
+      thingId: `thing-${item}`, worldId: 'world-default', canonicalLabel: item, representativeTargetId: on(WALK_A, item), position,
+      firstSeenScanId: WALK_A, lastSeenScanId: WALK_B, observationIds: [`obs-${item}-b`, `obs-${item}-a`],
+      createdAt: '2026-12-08T08:00:00Z', updatedAt: '2026-12-09T08:00:00Z', origin: 'matcher',
+    })
+    for (const [scanId, observedAt, tag] of [[WALK_B, '2026-12-09T08:00:00Z', 'b'], [WALK_A, '2026-12-08T08:00:00Z', 'a']] as const) {
+      thingObservations.push({
+        observationId: `obs-${item}-${tag}`, thingId: `thing-${item}`, scanId, sessionId: `sess-${scanId}`, targetId: on(scanId, item),
+        label: item, canonicalLabel: item, confidence: 0.8, worldPos: position, observedAt, origin: 'matcher',
+      })
+    }
+  }
+  return { things, thingObservations }
+}
+
+const thingRowOf = (rows: InventoryRow[], item: Item): InventoryRow => byId(rows, `thing-${item}`)
+
+test('a name, a brand and a value typed on an earlier walk are kept once a later walk sees the object', () => {
+  const editPatches = [
+    patch({ targetId: on(WALK_A, 'chair'), scanId: WALK_A, label: 'Reading chair', facts: { brand: 'Ercol', estimatedValue: 120 } }),
+    patch({ targetId: on(WALK_A, 'chair'), scanId: WALK_A, notes: 'a wedding present', category: 'seating' }),
+  ]
+  const rows = buildInventory({ ...matchedWalks(), editPatches }, WALKS)
+  const chair = thingRowOf(rows, 'chair')
+  assertEquals([chair.label, chair.labelSource, chair.aiLabel], ['Reading chair', 'person', 'chair'])
+  assertEquals([chair.facts?.brand, chair.facts?.estimatedValue], ['Ercol', 120])
+  assertEquals([chair.factSources?.brand, chair.factSources?.estimatedValue], ['user', 'user'])
+  assertEquals([chair.notes, chair.tag], ['a wedding present', 'seating'])
+  assertEquals([chair.sightings, chair.scanId, [...chair.scanIds].sort()], [2, WALK_B, [WALK_A, WALK_B]])
+  const line = inventoryCsv(rows).split('\r\n').find((candidate) => candidate.includes('thing-chair'))!
+  assert(line.startsWith('Reading chair,Furniture,suggested,seating,a wedding present,'), line)
+})
+
+test('a later walk\'s clear takes an earlier value out, a hidden sighting gives nothing, and the Thing\'s own edits come last', () => {
+  const editPatches = [
+    patch({ targetId: on(WALK_A, 'chair'), scanId: WALK_A, label: 'Reading chair', facts: { brand: 'Ercol' } }),
+    patch({ targetId: on(WALK_B, 'chair'), scanId: WALK_B, label: null }),
+    patch({ targetId: on(WALK_A, 'dog'), scanId: WALK_A, label: 'Rex' }),
+    patch({ targetId: on(WALK_A, 'lamp'), scanId: WALK_A, label: 'Desk lamp' }),
+    patch({ targetId: on(WALK_B, 'lamp'), scanId: WALK_B, label: 'Wrong lamp', facts: { brand: 'Nobody' } }),
+    patch({ targetId: on(WALK_B, 'lamp'), scanId: WALK_B, visible: false }),
+    patch({ targetId: 'thing-tv', scope: 'thing', scanId: WALK_B, originTargetId: on(WALK_B, 'tv'), label: 'Telly' }),
+    patch({ targetId: on(WALK_B, 'tv'), scanId: WALK_B, label: 'Screen', facts: { brand: 'Sony' } }),
+  ]
+  const rows = buildInventory({ ...matchedWalks(), editPatches }, WALKS)
+  const chair = thingRowOf(rows, 'chair')
+  assertEquals([chair.label, chair.labelSource, chair.facts?.brand], ['chair', 'scan', 'Ercol'])
+  assertEquals(thingRowOf(rows, 'dog').label, 'Rex')
+  const lamp = thingRowOf(rows, 'lamp')
+  assertEquals([lamp.label, lamp.facts, lamp.sightings, lamp.scanId, lamp.scanIds], ['Desk lamp', null, 1, WALK_A, [WALK_A]])
+  const tv = thingRowOf(rows, 'tv')
+  assertEquals([tv.label, tv.facts?.brand], ['Telly', 'Sony'])
+})
+
+test('a moved object stands where a person put it, whichever editor moved it and whichever walk saw it', () => {
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0.5, -3, 1]
+  const editPatches = [
+    // Moved on the desktop: the move says where in walk A's frame it put the object.
+    patch({ targetId: on(WALK_A, 'chair'), scanId: WALK_A, transform: { matrix, scanPosition: { x: 2, y: 0.5, z: -3 } } }),
+    // Moved on the desktop, then in the headset: the Thing's own edit comes last.
+    patch({ targetId: on(WALK_B, 'lamp'), scanId: WALK_B, transform: { matrix, scanPosition: { x: 1, y: 1, z: 1 } } }),
+    patch({ targetId: 'thing-lamp', scope: 'thing', scanId: WALK_B, transform: { position: { x: 3, y: 1, z: 4 } } }),
+    // A move saved before patches said where: the row says it moved and stays where the scan put it.
+    patch({ targetId: on(WALK_A, 'tv'), scanId: WALK_A, transform: { matrix } }),
+  ]
+  const rows = buildInventory({ ...matchedWalks(), editPatches }, WALKS)
+  assertEquals([thingRowOf(rows, 'chair').position, thingRowOf(rows, 'chair').moved], [{ x: 12, y: 0.5, z: -3 }, true])
+  assertEquals([thingRowOf(rows, 'lamp').position, thingRowOf(rows, 'lamp').moved], [{ x: 3, y: 1, z: 4 }, true])
+  assertEquals([thingRowOf(rows, 'tv').position, thingRowOf(rows, 'tv').moved], [{ x: 10.4, y: 0.5, z: -2.5 }, true])
+  assertEquals([thingRowOf(rows, 'dog').position, thingRowOf(rows, 'dog').moved], [{ x: 11, y: 0.5, z: -1 }, false])
+
+  // Before the Understand step, the same moves place the walk's own object, and an added one moves too.
+  const added = `${WALK_B}:user-0001`
+  const before = buildInventory({
+    editPatches: [
+      editPatches[0]!,
+      patch({ targetId: added, scanId: WALK_B, label: 'Bookshelf', create: { kind: 'object', origin: 'user' }, transform: { position: { x: 1, y: 0.5, z: -2 } } }),
+      patch({ targetId: added, scanId: WALK_B, transform: { matrix, position: { x: 4, y: 0.5, z: -2 } } }),
+    ],
+  }, WALKS)
+  assertEquals([byId(before, on(WALK_A, 'chair')).position, byId(before, on(WALK_A, 'chair')).moved], [{ x: 12, y: 0.5, z: -3 }, true])
+  assertEquals([byId(before, added).position, byId(before, added).moved], [{ x: 4, y: 0.5, z: 3 }, true])
+})

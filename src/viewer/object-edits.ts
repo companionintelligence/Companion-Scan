@@ -17,11 +17,11 @@
  * made before the upload. A person's value carries the source 'user' (`labelSource`, `descriptionSource`,
  * `factSources`), and `reviewedByUser` says whether any field came from a person.
  *
- * The replay (applyStoredPatches in viewer.ts) resolves the log with resolveThingTagsForScan (src/shared/thing_tags.ts),
- * each object patch under its object's own id (editTargetPatches), and lays the result over the base with
- * applyResolvedTag; a live edit lays the same kind of change over the current values with applyObjectFields. Both give
- * the same values for the same log. A move is not a field: it is replayed onto the node its patch named, whose own
- * matrix it is.
+ * The replay (applyStoredPatches in viewer.ts) reads the log with resolveEdits (src/shared/thing_tags.ts), as every
+ * reader of it does, each object patch under its object's own id (editTargetPatches), and lays the result over the base
+ * with applyResolvedTag; a live edit lays the same kind of change over the current values with applyObjectFields. Both
+ * give the same values for the same log. A move is not a field: it is replayed onto the node its patch named, whose own
+ * matrix it is, and a Thing that was moved is then stood where it was put in the other scans too (standMovedThings).
  *
  * ## Saving
  *

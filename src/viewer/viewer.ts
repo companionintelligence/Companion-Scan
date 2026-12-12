@@ -74,11 +74,13 @@ import {
 } from './floor-plan-layer'
 import { showPointCloudLasLinks } from './point-cloud-las-links'
 import {
-  buildThingObservationIndex,
+  latestSighting,
+  objectKey,
   patchesForScan as sharedPatchesForScan,
-  resolveThingTagsForScan,
+  resolveEdits,
   userObjectsForScan,
   userObjectTargetId,
+  type ResolvedEdits,
   type ResolvedThingTag,
 } from '../shared/thing_tags'
 import { accessTokenFrom, addAccessToken, mediaUrl } from '../shared/access-token'
@@ -98,7 +100,7 @@ import { readReconstructionQuality, reconstructionVerdictFor } from './reconstru
 import { redrawScanMeta, scanMetaHtmlFor } from './scan-calibration-chip'
 import { createFrameReference } from './frame-banner'
 import { jobRowMarkup } from './job-row'
-import { distanceM, matrixTranslation, originDecalPlan } from '../world/geo'
+import { distanceM, matrixTranslation, originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
 import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef'
 import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placement'
@@ -140,7 +142,7 @@ import { noQueueHeaders } from '../project/frame-sync.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
-import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, newestPlace, previewScanGlb, unassignedWorldWithNewestScan, worldSlugFrom } from './world-rules'
+import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, newestPlace, previewScanGlb, unassignedWorldWithNewestScan, worldSlugFrom, standAt } from './world-rules'
 import {
   FRAME_LAYER_TYPES,
   hiddenObjects,
@@ -1427,8 +1429,9 @@ interface CatalogueRow {
  */
 function catalogueRows(): CatalogueRow[] {
   const rows = new Map<string, CatalogueRow>()
+  const edits = resolvedEdits()
   for (const scan of world?.scans.filter(scanInTimeline) ?? []) {
-    for (const item of inventoryItems(scan.scanId)) {
+    for (const item of inventoryItems(scan.scanId, edits)) {
       const row = rows.get(item.id)
       if (row) {
         row.catalogue = {
@@ -1587,7 +1590,8 @@ async function saveCatalogueLabel(row: CatalogueRow, label: string | null, form:
   }
   // Outside the try: a failure while redrawing is a bug, not a save that did not happen. The 3D chips, the Edit tab and
   // the map show the relabel too, in every loaded scan the Thing was seen in.
-  for (const loaded of loadedScans.values()) reapplyObjectFields(loaded)
+  const edits = resolvedEdits()
+  for (const loaded of loadedScans.values()) reapplyObjectFields(loaded, edits)
   if (selectedTransformTarget) syncEditPanel(selectedTransformTarget, false)
   mapPanel.refresh()
   renderCatalogue()
@@ -2126,6 +2130,10 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     mesh.quaternion.set(0, 0, 0, 1)
     mesh.scale.set(1, 1, 1)
     lod.addLevel(mesh, 8)
+    // The middle of the object's box, in the LOD's own frame: what a move says the object stands at (anchorOf).
+    mesh.geometry.computeBoundingBox()
+    const centre = mesh.geometry.boundingBox?.getCenter(new THREE.Vector3())
+    if (centre) lod.userData['boxCentre'] = { x: centre.x, y: centre.y, z: centre.z }
 
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
@@ -2161,17 +2169,13 @@ function patchesForScan(scan: ScanManifest): EditPatch[] {
 }
 
 /**
- * The world's patches as one loaded scan's objects take them: patchesForScan, with each object patch under the id of
- * the object it edits (editTargetPatches, ./object-edits.ts). An old patch that named the labelled node of an optimized
- * GLB and a newer one that names its LOD then fold as one object's patches, in log order. With no root, the scan's
- * patches as they are.
+ * `patches` as one loaded scan's objects take them: patchesForScan, with each object patch under the id of the object it
+ * edits (editTargetPatches, ./object-edits.ts). An old patch that named another node of an object is then that object's.
  */
-function objectPatchesForScan(scan: ScanManifest, root: THREE.Object3D | null): EditPatch[] {
-  const patches = patchesForScan(scan)
-  if (!root) return patches
+function objectPatchesForScan(patches: readonly EditPatch[], scan: ScanManifest, root: THREE.Object3D): EditPatch[] {
   // One walk of the scan per object, however many patches name it.
   const ids = new Map<string, string | null>()
-  return editTargetPatches(patches, scan.scanId, (targetId) => {
+  return editTargetPatches(sharedPatchesForScan(patches, scan), scan.scanId, (targetId) => {
     let id = ids.get(targetId)
     if (id === undefined) {
       const found = findObjectByTargetId(root, targetId)
@@ -2183,34 +2187,86 @@ function objectPatchesForScan(scan: ScanManifest, root: THREE.Object3D | null): 
 }
 
 /**
- * The patch log's labels, tags, notes, descriptions and facts for every object of one scan, resolved per object
- * (object and thing patches, src/shared/thing_tags.ts, each object patch under its object's own id), and keyed by the
- * object's node. Should a Thing's observation name another node of an object, both land on the object's node, and the
- * fields under the object's own id win where both set one.
+ * What a person did across the Place (resolveEdits, src/shared/thing_tags.ts), read against every scan of it, so a
+ * Thing's fields and place are those of all its sightings. `applying` is a scan being laid out before it is in
+ * loadedScans.
  */
-function resolvedFieldsByNode(root: THREE.Object3D, scan: ScanManifest): Map<THREE.Object3D, ResolvedThingTag> {
-  const resolved = resolveThingTagsForScan(
-    objectPatchesForScan(scan, root),
-    world?.things ?? [],
-    buildThingObservationIndex(world?.thingObservations ?? []),
-    scan.scanId,
+function resolvedEdits(applying?: { manifest: ScanManifest; root: THREE.Object3D }): ResolvedEdits {
+  const scans = world?.scans ?? []
+  const scenes = [...loadedScans.values()].filter((loaded) => loaded.loaded && loaded.manifest.scanId !== applying?.manifest.scanId)
+  let editPatches: readonly EditPatch[] = world?.editPatches ?? []
+  for (const { manifest, root } of applying ? [...scenes, applying] : scenes) editPatches = objectPatchesForScan(editPatches, manifest, root)
+  return resolveEdits(
+    { things: world?.things, thingObservations: world?.thingObservations, editPatches },
+    !applying || scans.some((scan) => scan.scanId === applying.manifest.scanId) ? scans : [...scans, applying.manifest],
   )
+}
+
+/**
+ * The labels, tags, notes, descriptions and facts a person set on the objects of one scan, keyed by the object's node. A
+ * Thing's fields, from whichever scan they were set in, are on each of its objects.
+ */
+function resolvedFieldsByNode(root: THREE.Object3D, scan: ScanManifest, edits: ResolvedEdits): Map<THREE.Object3D, ResolvedThingTag> {
   const byNode = new Map<THREE.Object3D, ResolvedThingTag>()
-  for (const [targetId, tag] of resolved) {
-    const found = findObjectByTargetId(root, targetId)
+  for (const object of edits.objects.values()) {
+    if (object.scanId !== scan.scanId || Object.keys(object.tag).length === 0) continue
+    const found = findObjectByTargetId(root, `${scan.scanId}:${object.name}:lod`) ?? findObjectByTargetId(root, object.name)
     // A patch naming a scan root is not replayed: a whole scan is not relabelled.
-    if (!found || found === root) continue
-    const node = resolveEditTarget(found)
-    const earlier = byNode.get(node)
-    const own = node.userData['objectId'] === targetId
-    const [first, second] = own || !earlier ? [earlier, tag] : [tag, earlier]
-    byNode.set(node, {
-      ...first,
-      ...second,
-      ...(first?.facts || second?.facts ? { facts: { ...first?.facts, ...second?.facts } } : {}),
-    })
+    if (found && found !== root) byNode.set(resolveEditTarget(found), object.tag)
   }
   return byNode
+}
+
+// ─── Where an object stands ─────────────────────────────────────────────────
+
+/** A save that moved an object by less than this turned or resized it where it stands. */
+const MOVE_EPSILON_M = 0.002
+
+const toMm = (at: { x: number; y: number; z: number }): Vec3 =>
+  ({ x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000, z: Math.round(at.z * 1000) / 1000 })
+
+/** The point that says where an object stands: the middle of its box, or an added object's tip. In the scene's frame. */
+function anchorOf(node: THREE.Object3D): THREE.Vector3 {
+  node.updateWorldMatrix(true, true)
+  const centre = node.userData['boxCentre'] as Vec3 | undefined
+  if (centre) return node.localToWorld(new THREE.Vector3(centre.x, centre.y, centre.z))
+  if (isUserObject(node)) return node.getWorldPosition(new THREE.Vector3())
+  const box = new THREE.Box3().setFromObject(node)
+  return box.isEmpty() ? node.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3())
+}
+
+/** An object's anchor in its scan's frame, to the millimetre. */
+function anchorInScan(root: THREE.Object3D, node: THREE.Object3D): Vec3 {
+  const at = anchorOf(node)
+  return toMm(root.worldToLocal(at))
+}
+
+/** Notes where each object stands as saved, so that a save can tell a move from a turn or a resize. */
+function noteSavedPlaces(root: THREE.Object3D, nodes: readonly THREE.Object3D[] = objectNodesOf(root)): void {
+  for (const node of nodes) node.userData['savedAt'] = anchorInScan(root, node)
+}
+
+/** Where an object has been moved to since it was saved, in its scan's frame; null when it has not moved. */
+function movedTo(root: THREE.Object3D, node: THREE.Object3D): Vec3 | null {
+  const saved = node.userData['savedAt'] as Vec3 | undefined
+  if (!saved) return null
+  const at = anchorInScan(root, node)
+  return Math.hypot(at.x - saved.x, at.y - saved.y, at.z - saved.z) > MOVE_EPSILON_M ? at : null
+}
+
+/**
+ * Stands each object of a Thing a person put somewhere where they put it, wherever they did it (another scan's object,
+ * the headset). An object moved here and not yet saved is left alone. `only` narrows it to one Thing.
+ */
+function standMovedThings(root: THREE.Object3D, scan: ScanManifest, edits: ResolvedEdits, only?: string): void {
+  for (const node of objectNodesOf(root)) {
+    const object = edits.objects.get(objectKey(scan.scanId, stableObjectId(node)))
+    if (!object?.thingId || !object.position || (only && object.thingId !== only) || movedTo(root, node)) continue
+    standAt(node, anchorOf(node), object.position)
+    // The capture did not see it here (measure-area-tool.ts).
+    node.userData['movedByHand'] = true
+    noteSavedPlaces(root, [node])
+  }
 }
 
 function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
@@ -2250,17 +2306,21 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
     if (typeof patch.visible === 'boolean' && target !== root) setObjectHidden(resolveEditTarget(target), !patch.visible)
   }
 
-  // The fields, each object's own (its scan's) values with what the log resolved to laid over them.
-  for (const [node, tag] of resolvedFieldsByNode(root, scan)) applyResolvedTag(node, tag)
+  // The fields, each object's own (its scan's) values with what the log resolved to laid over them. Then the objects of
+  // a Thing a person moved, where they put it.
+  const edits = resolvedEdits({ manifest: scan, root })
+  for (const [node, tag] of resolvedFieldsByNode(root, scan, edits)) applyResolvedTag(node, tag)
+  noteSavedPlaces(root)
+  standMovedThings(root, scan, edits)
 }
 
 /**
  * Lays the saved fields over every object of one loaded scan again, then the fields still waiting to be saved, after
  * the world changed under it (a Things-tab relabel reaches every scan its Thing is in).
  */
-function reapplyObjectFields(loaded: LoadedScan): void {
+function reapplyObjectFields(loaded: LoadedScan, edits: ResolvedEdits = resolvedEdits()): void {
   if (!loaded.loaded) return
-  const resolved = resolvedFieldsByNode(loaded.root, loaded.manifest)
+  const resolved = resolvedFieldsByNode(loaded.root, loaded.manifest, edits)
   for (const node of objectNodesOf(loaded.root)) {
     applyResolvedTag(node, resolved.get(node))
     const staged = objectFields.get(objectFieldsKey(node))
@@ -3867,6 +3927,7 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
     if (gen !== worldGen) return
     // A save that did not reach the server leaves the row, and its button, for another try.
     if (!saved) button.disabled = false
+    else renderThingsPanel()
   })
 }
 
@@ -4106,6 +4167,9 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
 
   const gen = worldGen
   const transform = serializeTransform(target)
+  // Where a move put an object, in its scan's frame, for the readers that have no scene to work it out from.
+  const put = scope === 'object' && scan ? movedTo(scan.root, target) : null
+  if (put && transform) transform.scanPosition = put
   await postEditPatch({
     scope,
     scanId: scan?.manifest.scanId,
@@ -4114,10 +4178,33 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
   })
   // What the server holds is what was posted, not whatever the scan shows by now if it was moved again meanwhile.
   stitch?.markSaved(target, transform?.matrix)
+  if (put && scan) {
+    // Not saved until the Thing has it too: a save sent again posts both.
+    await moveThingWith(scan.manifest.scanId, targetId, put, gen)
+    target.userData['savedAt'] = put
+  }
 
   // The patch is saved either way. After a Place switch this panel is another Place's, so no flash.
   if (gen !== worldGen) return
   flashButton('edit-save-transform', 'Saved')
+}
+
+/**
+ * A moved object that is a sighting of a Thing moves the Thing, so the move holds over an earlier one made from the
+ * headset, and the Thing's objects in the other scans follow. Saved as a place in the Place frame and as the spot in the
+ * scan's own, which carries it when that scan is placed again.
+ */
+async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number): Promise<void> {
+  const thing = thingForTarget(targetId)
+  if (!thing || gen !== worldGen) return
+  const placement = world?.scans.find((scan) => scan.scanId === scanId)?.localToWorld
+  const position = toMm(placement?.length === 16 ? transformPoint(placement, put) : put)
+  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } })
+  if (gen !== worldGen) return
+  const edits = resolvedEdits()
+  for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
+  renderThingsPanel()
+  mapPanel.refresh()
 }
 
 // Traverses like findObjectByTargetId() (:2336) — a plain THREE.Object3D.traverse()
@@ -4566,6 +4653,7 @@ function isUnder(obj: THREE.Object3D, root: THREE.Object3D): boolean {
 /** Puts an object added after its scan loaded where a loaded scan's objects are: a layer, its bounds, its chip, the lists, the map. */
 function adoptNewObject(loaded: LoadedScan, node: THREE.Mesh): void {
   baseOf(node)
+  noteSavedPlaces(loaded.root, [node])
   addLayerNode(loaded.layerNodes, 'mesh', node)
   addDetectionBounds(node, node, loaded.manifest.scanId, loaded.layerNodes)
   createLabel(chipText(node), node.getWorldPosition(new THREE.Vector3()), {
@@ -4754,27 +4842,12 @@ function serializeTransform(obj: THREE.Object3D): EditPatch['transform'] {
 
 // ─── Panels ──────────────────────────────────────────────────────────────────
 
-function inventoryItems(scanId: string | null = null): InventoryItem[] {
+function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = resolvedEdits()): InventoryItem[] {
   if (!world) return []
-  const current = world
-
-  const observations = current.thingObservations ?? []
-  // A relabel is a patch, so an item's user label is whatever the patches resolve
-  // to in its scan: the same answer applyStoredPatches() gives the 3D view, from the
-  // same patches (each object patch under its object's own id when the scan is loaded).
-  const observationIndex = buildThingObservationIndex(observations)
-  const tagsByScan = new Map<string, Map<string, ResolvedThingTag>>()
-  const userLabelIn = (targetScanId: string, targetId: string): string | null => {
-    let tags = tagsByScan.get(targetScanId)
-    if (!tags) {
-      const scan = current.scans.find((candidate) => candidate.scanId === targetScanId)
-      const loaded = loadedScans.get(targetScanId)
-      const patches = scan ? objectPatchesForScan(scan, loaded?.loaded ? loaded.root : null) : current.editPatches
-      tags = resolveThingTagsForScan(patches, current.things ?? [], observationIndex, targetScanId)
-      tagsByScan.set(targetScanId, tags)
-    }
-    return tags.get(targetId)?.label ?? null
-  }
+  const observations = world.thingObservations ?? []
+  // What a person set on an object, whichever scan of its Thing they set it in: what the 3D view shows too.
+  const userLabelIn = (targetScanId: string, targetId: string): string | null =>
+    edits.objects.get(objectKey(targetScanId, targetId))?.tag.label ?? null
 
   /**
    * The objects of the loaded scans, one per object node (its LOD, the node a pick and the patches name), hidden and
@@ -4816,34 +4889,24 @@ function inventoryItems(scanId: string | null = null): InventoryItem[] {
   }
 
   if (world.things.length > 0) {
-    const preferredObservations = scanId
-      ? observations.filter(observation => observation.scanId === scanId)
-      : observations
-    const observationsByThing = new Map<string, typeof observations[number]>()
-    for (const observation of preferredObservations) {
-      const current = observationsByThing.get(observation.thingId)
-      if (!current || (observation.observedAt ?? '') > (current.observedAt ?? '')) {
-        observationsByThing.set(observation.thingId, observation)
-      }
-    }
-
-    const things: InventoryItem[] = world.things
-      .filter(thing => !scanId || observationsByThing.has(thing.thingId))
-      .map(thing => {
-        const observation = observationsByThing.get(thing.thingId)
-          ?? observations.find(candidate => candidate.thingId === thing.thingId && candidate.scanId === thing.lastSeenScanId)
-          ?? observations.find(candidate => candidate.thingId === thing.thingId)
-        return {
-          id: thing.thingId,
-          label: thing.canonicalLabel,
-          scanId: observation?.scanId ?? thing.lastSeenScanId,
-          position: observation?.worldPos ?? thing.position,
-          confidence: observation?.confidence ?? null,
-          source: 'thing',
-          userLabel: observation ? userLabelIn(observation.scanId, observation.targetId) : null,
-          originTargetId: observation?.targetId ?? null,
-        }
-      })
+    const things: InventoryItem[] = world.things.flatMap((thing) => {
+      const edit = edits.things.get(thing.thingId)
+      // A Thing a person hid or deleted is not listed, nor is one under a scan where they deleted its box.
+      if (!edit || edit.gone) return []
+      const seen = scanId ? edit.sightings.filter((sighting) => sighting.scanId === scanId) : edit.sightings
+      if (scanId && seen.length === 0) return []
+      const observation = latestSighting(seen) ?? observations.find((candidate) => candidate.thingId === thing.thingId)
+      return [{
+        id: thing.thingId,
+        label: thing.canonicalLabel,
+        scanId: observation?.scanId ?? thing.lastSeenScanId,
+        position: edit.position ?? observation?.worldPos ?? thing.position,
+        confidence: observation?.confidence ?? null,
+        source: 'thing' as const,
+        userLabel: edit.tag.label ?? null,
+        originTargetId: observation?.targetId ?? null,
+      }]
+    })
     // An object added by hand that no Thing claims is a row of its own: one added in the editor (the matcher reads the
     // scans' own detections), or a tag placed with the scanner in a scan not matched yet. A tag the matcher took is
     // its Thing's row.
@@ -6683,7 +6746,9 @@ function hideObject(obj: THREE.Object3D, buttonId: string, done: string): void {
   const gen = worldGen
   // One key per object for Hide and Show, so a Show pressed before this saved replaces it rather than racing it.
   void editSaves.save(visibilitySaveKey(body), () => postEditPatch(body)).then((saved) => {
-    if (saved && gen === worldGen) flashButton(buttonId, done)
+    if (!saved || gen !== worldGen) return
+    flashButton(buttonId, done)
+    renderThingsPanel()
   })
   clearSelection()
   applyLayerVisibility()

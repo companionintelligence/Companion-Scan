@@ -24,10 +24,10 @@ import {
   SQFT_PER_M2,
 } from '../../../server/agent_mcp/place_facts.ts'
 import { EVIDENCE_MAX, figure, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
-import { changesSince, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
+import { changesSince, findObjects, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
 import { normalizeThingLabel, runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
-import type { ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
+import type { EditPatch, ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
 
 function scanManifest(overrides: Partial<ScanManifest> & Pick<ScanManifest, 'scanId'>): ScanManifest {
   return {
@@ -436,4 +436,86 @@ test("an object's edits in the editor hold: its ids are the editor's even after 
   assertEquals(labelCounts(objects).map((line) => [line.label, line.count.value]), [['chair', 1], ['sofa', 1]])
   assertEquals(estimateSeating(objects).byType.map((line) => [line.label, line.objects.value]), [['sofa', 1], ['chair', 1]])
   assertEquals(filterObjects(objects, { label: 'chair' }).length, 1, 'a label filter finds it by its kind too')
+})
+
+// ── What a person did, over two walks ───────────────────────────────────────
+
+/** Two placed walks a day apart. The second walk's frame sits 5 m south of the Place's. */
+function twoWalks() {
+  const south = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1]
+  const at = { chair: [1, 1], lamp: [3, 1], dog: [1, 3], tv: [3, 3], rug: [5, 5] } as const
+  const items = Object.keys(at) as Array<keyof typeof at>
+  const walks = [
+    { scanId: 'walk-a', capturedAt: '2026-12-08T08:00:00.000Z', localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], offsetZ: 0 },
+    { scanId: 'walk-b', capturedAt: '2026-12-09T08:00:00.000Z', localToWorld: south, offsetZ: 5 },
+  ]
+  const scans: ScanInput[] = walks.map((walk) => ({
+    scan: scanManifest({ scanId: walk.scanId, capturedAt: walk.capturedAt, localToWorld: walk.localToWorld, calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' }),
+    meta: { detections: items.map((item) => detection(item, at[item][0], at[item][1] - walk.offsetZ, { objectId: `${item}_001` })) },
+    // Each walk goes past everything in the room.
+    cameraPath: [{ x: 2, z: 2 - walk.offsetZ }, { x: 4, z: 4 - walk.offsetZ }],
+  }))
+  const things: Thing[] = items.map((item) => ({
+    thingId: `thing-${item}`, worldId: 'world-home', canonicalLabel: item, representativeTargetId: `walk-a:${item}_001:lod`,
+    position: { x: at[item][0], y: 0.4, z: at[item][1] }, firstSeenScanId: 'walk-a', lastSeenScanId: 'walk-b', observationIds: [`obs-${item}-a`, `obs-${item}-b`],
+    createdAt: walks[0]!.capturedAt, updatedAt: walks[1]!.capturedAt, origin: 'matcher',
+  }))
+  const thingObservations: ThingObservation[] = things.flatMap((thing) => walks.map((walk) => ({
+    observationId: `obs-${thing.canonicalLabel}-${walk.scanId === 'walk-a' ? 'a' : 'b'}`, thingId: thing.thingId, scanId: walk.scanId, sessionId: `sess-${walk.scanId}`,
+    targetId: `${walk.scanId}:${thing.canonicalLabel}_001:lod`, label: thing.canonicalLabel, canonicalLabel: thing.canonicalLabel,
+    confidence: 0.8, worldPos: thing.position, observedAt: walk.capturedAt, origin: 'matcher' as const,
+  })))
+  return { things, thingObservations, scans }
+}
+
+const edit = (patchId: string, targetId: string, fields: Partial<EditPatch>): EditPatch => ({
+  patchId, worldId: 'world-home', scope: 'object', scanId: targetId.split(':')[0]!, targetId, createdAt: '2026-12-10T08:00:00Z', ...fields,
+})
+
+test('an agent hears what a person did on any walk: the name and brand, the deletions, and where they moved it', () => {
+  const { things, thingObservations, scans } = twoWalks()
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6, 0.4, 2, 1]
+  const editPatches = [
+    edit('p1', 'walk-a:chair_001:lod', { label: 'Reading chair', facts: { brand: 'Ercol' } }),
+    edit('p2', 'walk-a:dog_001:lod', { visible: false }),
+    edit('p3', 'walk-b:dog_001:lod', { visible: false }),
+    edit('p4', 'walk-b:lamp_001:lod', { visible: false }),
+    edit('p5', 'walk-a:tv_001:lod', { transform: { matrix, scanPosition: { x: 6, y: 0.4, z: 2 } } }),
+  ]
+  const placedObjects = placeObjects({ worldId: 'world-home', things, thingObservations, editPatches }, scans)
+  const byLabel = new Map(placedObjects.objects.map((object) => [object.label, object]))
+  assertEquals([...byLabel.keys()].sort(), ['Reading chair', 'lamp', 'rug', 'tv'])
+  assertEquals(findObjects(placedObjects.things, 'ercol chair', placeIndex(scans, [])).map((found) => found.label), ['Reading chair'])
+  const lamp = byLabel.get('lamp')!
+  assertEquals([lamp.sightings, lamp.observations, lamp.scanIds], [1, ['obs-lamp-a'], ['walk-a']])
+  const tv = byLabel.get('tv')!
+  assertEquals([tv.position.value, tv.position.basis, tv.position.method, tv.position.frame], [{ x: 6, y: 0.4, z: 2 }, 'user', 'manual', 'place'])
+  // Nobody moved the rug: it is where the newest walk measured it.
+  assertEquals([byLabel.get('rug')!.position.value, byLabel.get('rug')!.position.basis], [{ x: 5, y: 0.4, z: 5 }, 'measured'])
+})
+
+test('a sighting a person hid still shows that its walk saw something there: the object is not called gone or new', () => {
+  const { things, thingObservations, scans } = twoWalks()
+  const hidden = [edit('p1', 'walk-b:chair_001:lod', { visible: false }), edit('p2', 'walk-a:lamp_001:lod', { visible: false })]
+  const placedObjects = placeObjects({ worldId: 'world-home', things, thingObservations, editPatches: hidden }, scans)
+  const changes = changesSince(placedObjects.things, scans, Date.parse('2026-12-09T00:00:00Z'), placeIndex(scans, []), placedObjects.placementOf, placedObjects.scansNotMatched)
+  assertEquals(changes.changes, [])
+})
+
+test('an object the capture could only guess at counts once a person has moved it to where it is', () => {
+  const { scans } = twoWalks()
+  const walk = { ...scans[0]!, meta: { detections: [detection('chair', 1, 1, { objectId: 'chair_001', placement: 'fallback' })] } }
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0.4, 3, 1]
+  const moved = [edit('p1', 'walk-a:chair_001:lod', { transform: { matrix, scanPosition: { x: 2, y: 0.4, z: 3 } } })]
+  const stored = twoWalks()
+  const matched = { things: stored.things.slice(0, 1), thingObservations: stored.thingObservations.filter((o) => o.thingId === 'thing-chair' && o.scanId === 'walk-a') }
+  for (const world of [{ things: [], thingObservations: [] }, matched]) {
+    assertEquals(placeObjects({ worldId: 'world-home', ...world, editPatches: [] }, [walk]).objects, [])
+    const [chair] = placeObjects({ worldId: 'world-home', ...world, editPatches: moved }, [walk]).objects
+    assertEquals([chair!.label, chair!.position.value, chair!.position.basis], ['chair', { x: 2, y: 0.4, z: 3 }, 'user'])
+  }
+  // The headset moves the Thing alone, with no patch on the object: it counts just the same.
+  const headset = [edit('p2', 'thing-chair', { scope: 'thing', scanId: 'walk-a', originTargetId: 'walk-a:chair_001:lod', transform: { position: { x: 4, y: 0.4, z: 1 } } })]
+  const [put] = placeObjects({ worldId: 'world-home', ...matched, editPatches: headset }, [walk]).objects
+  assertEquals([put!.position.value, put!.position.basis], [{ x: 4, y: 0.4, z: 1 }, 'user'])
 })

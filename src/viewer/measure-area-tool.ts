@@ -86,7 +86,8 @@ function wasEdited(object: THREE.Object3D, root: THREE.Object3D, edits: ObjectEd
     .filter((p) => p.scope === 'object' && p.transform?.matrix && (!p.scanId || scan.includes(p.scanId)))
     .map((p) => p.targetId))
   for (let node: THREE.Object3D | null = object; node && node !== root; node = node.parent) {
-    if (edits.isUnsaved(node)) return true
+    // `movedByHand`: stood where a person moved its Thing, in this scan or another (standMovedThings, viewer.ts).
+    if (edits.isUnsaved(node) || node.userData['movedByHand']) return true
     const names: unknown[] = [node.userData['objectId'], node.userData['id'], node.name, node.uuid]
     if (names.some((name) => typeof name === 'string' && patched.has(name))) return true
   }

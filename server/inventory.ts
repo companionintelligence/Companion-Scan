@@ -12,20 +12,21 @@
  *   detections, under the editor's ids (`thingLikesForScan` in ./thing_match.ts), and the objects people added
  *   (`userObjectsForScan`). The editor's Items list (inventoryItems in src/viewer/viewer.ts) is the rule this started
  *   from, and lists only the Things and the objects people added once the job has run: it is a reader of its own.
- * - **Fields.** The patch log, replayed as the editor replays it: `patchesForScan`, `editTargetPatches` and
- *   `resolveThingTagsForScan` (src/shared/thing_tags.ts). A hidden or deleted object (`visible: false`) is left out.
+ * - **Edits.** What a person did is read by `resolveEdits` (src/shared/thing_tags.ts), as every reader of the patch log
+ *   reads it: a Thing takes the object edits of all its sightings, oldest scan first, then its own, a hidden or deleted
+ *   object (`visible: false`) is left out, and so is a Thing whose every sighting is.
  * - **Category.** Companion Memory's spelling (`thingCategoryFor`, src/shared/thing-categories.ts): a person's, else the
  *   scan's, else one suggested from the name, and the row says which.
  * - **Photos.** The keyframes that see the thing (`framesSeeing`, src/shared/frame-projection.ts), best view first.
  *
- * Positions are in the Place frame (each scan's `localToWorld`), as the scan recorded them: a move made in the editor is
- * a matrix on a scene node, which this does not replay, so such a row says `moved`. An object whose position the capture
- * only guessed (placement 'fallback': nothing was hit, so it was put a set distance along the camera's ray) is a row with
- * no position, and thing matching files no Thing from it (`withoutGuessedSightings` in ./thing_match.ts).
+ * Positions are in the Place frame (each scan's `localToWorld`): where a person put the thing, else where the scan
+ * recorded it, and a moved row says `moved`. A move saved before the editor recorded where it put an object says only
+ * that it moved. An object whose position the capture only guessed (placement 'fallback': nothing was hit, so it was put a
+ * set distance along the camera's ray) is a row with no position until a person moves it, and thing matching files no
+ * Thing from it (`withoutGuessedSightings` in ./thing_match.ts).
  *
- * It is the one place a world's objects are read with their edits. The route (server/main.ts) and the Agent MCP's object
- * tools (placeObjects in ./agent_mcp/place_facts.ts) both build their rows here; the MCP passes the Things it matched in
- * memory when the world has none stored (`byThing`).
+ * The route (server/main.ts) and the Agent MCP's object tools (placeObjects in ./agent_mcp/place_facts.ts) both build
+ * their rows here; the MCP passes the Things it matched in memory when the world has none stored (`byThing`).
  *
  * Node-API-free, so a test can import it: server/main.ts reads the files.
  */
@@ -33,11 +34,13 @@ import { framesSeeing } from '../src/shared/frame-projection.ts'
 import { thingCategoryFor, type ThingCategory } from '../src/shared/thing-categories.ts'
 import {
   buildThingObservationIndex,
-  editTargetPatches,
+  latestSighting,
+  objectKey,
   patchesForScan,
-  resolveThingEditsForWorld,
-  resolveThingTagsForScan,
+  resolveEdits,
   userObjectsForScan,
+  type ResolvedEdits,
+  type ResolvedThing,
   type ResolvedThingTag,
 } from '../src/shared/thing_tags.ts'
 import { identityMatrix, transformPoint } from '../src/world/geo.ts'
@@ -45,7 +48,7 @@ import type {
   EditPatch, FrameObservation, ObjectFactKey, ObjectFacts, ObjectFactSources, ObjectOrigin, ScanManifest, ScanPlacementSource, Thing,
   ThingObservation, Vec3,
 } from '../src/world/types.ts'
-import { isGuessedPlacement, latestSighting, normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
+import { isGuessedPlacement, normalizeThingLabel, thingLikesForScan } from './thing_match.ts'
 import type { SidecarDetection } from './world/sidecar_detections.ts'
 
 export const INVENTORY_SCHEMA_VERSION = 1
@@ -117,7 +120,7 @@ export interface InventoryRow {
   position: Vec3 | null
   /** How the scan was placed in the Place (its calibration, GPS and compass, or the default grid). */
   placement: ScanPlacementSource | null
-  /** A person moved it in the editor: `position` is where the scan put it. */
+  /** A person moved it: `position` is where they put it, or where the scan did when the move did not record that. */
   moved: boolean
   confidence: number | null
   /** How many sightings this row stands for (a Thing's observations that are still shown), at least 1. */
@@ -149,21 +152,16 @@ interface ScanObject {
   placePos: Vec3
 }
 
-/** One scan after the patch log. */
+/** One scan and its objects, its detections and those added by hand. */
 interface ReadScan {
   input: InventoryScan
   objects: Map<string, ScanObject>
-  tags: Map<string, ResolvedThingTag>
-  hidden: Set<string>
-  moved: Set<string>
 }
 
 const round = (value: number): number => Math.round(value * 1000) / 1000
 const roundVec = (v: Vec3): Vec3 => ({ x: round(v.x), y: round(v.y), z: round(v.z) })
-const lodName = (targetId: string, scanId: string): string | null =>
-  targetId.startsWith(`${scanId}:`) && targetId.endsWith(':lod') ? targetId.slice(scanId.length + 1, -':lod'.length) : null
 
-function readScan(input: InventoryScan, world: InventoryWorld, observationIndex: Map<string, ThingObservation[]>): ReadScan {
+function readScan(input: InventoryScan, world: InventoryWorld): ReadScan {
   const { scan } = input
   const matrix = scan.localToWorld && scan.localToWorld.length === 16 ? scan.localToWorld : identityMatrix()
   const objects = new Map<string, ScanObject>()
@@ -186,8 +184,7 @@ function readScan(input: InventoryScan, world: InventoryWorld, observationIndex:
       placePos: like.worldPos,
     })
   })
-  const scanPatches = patchesForScan(world.editPatches ?? [], scan)
-  for (const added of userObjectsForScan(scanPatches, scan.scanId)) {
+  for (const added of userObjectsForScan(patchesForScan(world.editPatches ?? [], scan), scan.scanId)) {
     if (objects.has(added.targetId)) continue
     objects.set(added.targetId, {
       targetId: added.targetId,
@@ -201,32 +198,7 @@ function readScan(input: InventoryScan, world: InventoryWorld, observationIndex:
       placePos: transformPoint(matrix, added.position),
     })
   }
-
-  // An old patch named the GLB's labelled node (`chair_001`), a newer one its LOD (`<scanId>:chair_001:lod`): both are
-  // one object's, as the editor folds them (objectPatchesForScan in src/viewer/viewer.ts).
-  const byNodeName = new Map<string, string>()
-  for (const targetId of objects.keys()) {
-    const name = lodName(targetId, scan.scanId)
-    if (name) byNodeName.set(name, targetId)
-  }
-  const patches = editTargetPatches(scanPatches, scan.scanId, (targetId) =>
-    objects.has(targetId) ? targetId : byNodeName.get(targetId) ?? null)
-
-  const hidden = new Set<string>()
-  const moved = new Set<string>()
-  for (const patch of patches) {
-    if (patch.scope !== 'object' || (patch.scanId && patch.scanId !== scan.scanId)) continue
-    if (patch.visible === false) hidden.add(patch.targetId)
-    else if (patch.visible === true) hidden.delete(patch.targetId)
-    if (patch.transform?.matrix && !patch.create) moved.add(patch.targetId)
-  }
-  return {
-    input,
-    objects,
-    tags: resolveThingTagsForScan(patches, world.things ?? [], observationIndex, scan.scanId),
-    hidden,
-    moved,
-  }
+  return { input, objects }
 }
 
 /**
@@ -277,10 +249,14 @@ function resolvedFactSources(scan: ObjectFactSources | undefined, person: Object
   return Object.keys(sources).length > 0 ? sources : null
 }
 
-/** A row for one object of one scan, with what the log resolved for it. */
-function objectRow(read: ReadScan, object: ScanObject, photoLimit: number): InventoryRow {
-  const tag: ResolvedThingTag = read.tags.get(object.targetId) ?? {}
+/** A row for one object of one scan, with what a person set on it. */
+function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, photoLimit: number): InventoryRow {
+  const edit = edits.objects.get(objectKey(object.scanId, object.targetId))
+  const tag: ResolvedThingTag = edit?.tag ?? {}
   const label = tag.label ?? object.label
+  // A guess is no position (a capture that hit nothing puts an object 2 m along its ray, at the camera's height), and
+  // where a person put the object is one.
+  const position = edit?.position ?? (object.guessed ? null : object.placePos)
   return {
     id: object.targetId,
     thingId: null,
@@ -295,10 +271,9 @@ function objectRow(read: ReadScan, object: ScanObject, photoLimit: number): Inve
     origin: object.origin,
     scanId: object.scanId,
     scanIds: [object.scanId],
-    // A guess is no position: a capture that hit nothing puts an object 2 m along its ray, at the camera's height.
-    position: object.guessed ? null : roundVec(object.placePos),
+    position: position ? roundVec(position) : null,
     placement: read.input.scan.placementSource ?? null,
-    moved: read.moved.has(object.targetId),
+    moved: edit?.moved ?? false,
     confidence: object.confidence,
     sightings: 1,
     facts: resolvedFacts(object.facts, tag.facts),
@@ -307,18 +282,15 @@ function objectRow(read: ReadScan, object: ScanObject, photoLimit: number): Inve
   }
 }
 
-/** A row for one Thing, from its latest observation in a scan of this world, as the editor's Things rows are. */
-function thingRow(
-  thing: Thing,
-  seen: readonly ThingObservation[],
-  reads: Map<string, ReadScan>,
-  movedTo: Vec3 | undefined,
-  photoLimit: number,
-): InventoryRow {
+/**
+ * A row for one Thing: what a person set on any of its sightings and on it, and the rest from its latest sighting that
+ * still shows, as the editor's Things rows are.
+ */
+function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLimit: number): InventoryRow {
+  const { thing, sightings: seen, tag } = resolved
   const latest = latestSighting(seen) ?? null
   const read = latest ? reads.get(latest.scanId) : undefined
   const object = latest ? read?.objects.get(latest.targetId) : undefined
-  const tag: ResolvedThingTag = (latest ? read?.tags.get(latest.targetId) : undefined) ?? {}
   const label = tag.label ?? thing.canonicalLabel
   const sightings = seen.flatMap((observation) => {
     const at = reads.get(observation.scanId)
@@ -326,7 +298,7 @@ function thingRow(
     return at && scanObject ? [{ read: at, object: scanObject }] : []
   })
   const confidences = seen.map((observation) => observation.confidence).filter((value): value is number => typeof value === 'number')
-  const position = movedTo ?? thing.position
+  const position = resolved.position ?? thing.position
   return {
     id: thing.thingId,
     thingId: thing.thingId,
@@ -343,7 +315,7 @@ function thingRow(
     scanIds: [...new Set(seen.map((observation) => observation.scanId))],
     position: position ? roundVec(position) : null,
     placement: read?.input.scan.placementSource ?? null,
-    moved: movedTo !== undefined,
+    moved: resolved.moved,
     confidence: confidences.length > 0 ? Math.max(...confidences) : null,
     sightings: Math.max(1, seen.length),
     facts: resolvedFacts(thing.facts ?? object?.facts, tag.facts),
@@ -376,35 +348,34 @@ export function buildInventory(
   const inWorld = new Set(scans.map(({ scan }) => scan.scanId))
   const observations = (world.thingObservations ?? []).filter((observation) => inWorld.has(observation.scanId))
   const observationIndex = buildThingObservationIndex(observations)
-  const reads = new Map(scans.map((input) => [input.scan.scanId, readScan(input, world, observationIndex)]))
-  const visibleObjects = (only: (read: ReadScan, object: ScanObject) => boolean) =>
+  const edits = resolveEdits(world, scans.map(({ scan }) => scan))
+  const reads = new Map(scans.map((input) => [input.scan.scanId, readScan(input, world)]))
+  const visibleObjects = (only: (object: ScanObject) => boolean) =>
     [...reads.values()].flatMap((read) => [...read.objects.values()]
-      .filter((object) => !read.hidden.has(object.targetId) && only(read, object))
-      .map((object) => objectRow(read, object, photoLimit)))
+      .filter((object) => !edits.objects.get(objectKey(object.scanId, object.targetId))?.hidden && only(object))
+      .map((object) => objectRow(read, object, edits, photoLimit)))
 
   const things = world.things ?? []
   if (things.length === 0 && !options.byThing) return visibleObjects(() => true).sort(compareRows)
 
-  const movedThings = resolveThingEditsForWorld((world.editPatches ?? []).filter((patch) => patch.scope === 'thing'), things)
-  const claimed = new Set(observations.map((observation) => `${observation.scanId}\n${observation.targetId}`))
+  const claimed = new Set(observations.map((observation) => objectKey(observation.scanId, observation.targetId)))
   const rows: InventoryRow[] = []
   for (const thing of things) {
     if (thing.projectId && world.projectId && thing.projectId !== world.projectId) continue
-    const observed = observationIndex.get(thing.thingId) ?? []
+    const resolved = edits.things.get(thing.thingId)!
     // A sighting a person hid or deleted no longer counts; a Thing whose every sighting is gone is gone.
-    const seen = observed.filter((observation) => !reads.get(observation.scanId)?.hidden.has(observation.targetId))
-    if (observed.length > 0 && seen.length === 0) continue
+    if (resolved.gone) continue
     // A Thing no scan of this world still sees is gone from it, unless a person made it.
-    if (seen.length === 0 && thing.origin !== 'user') continue
-    rows.push(thingRow(thing, seen, reads, movedThings.get(thing.thingId)?.position, photoLimit))
+    if ((observationIndex.get(thing.thingId) ?? []).length === 0 && thing.origin !== 'user') continue
+    rows.push(thingRow(resolved, reads, photoLimit))
   }
   // An object no Thing holds a sighting of is a row of its own. One placed by hand always is (the editor's Items list, isUserObject).
   // What a scan saw that matching has not met is too, unless the caller counts Things (`byThing`: the Agent MCP matched the
   // scans itself, and says what it left out): a scan added since the job last ran, a scan outside the Place frame, and an
   // object whose position the capture only guessed. A Place with Things must not hide them: their scans' objects were all
   // listed until the first Thing was made.
-  rows.push(...visibleObjects((_read, object) =>
-    !claimed.has(`${object.scanId}\n${object.targetId}`) && (object.manual || !options.byThing)))
+  rows.push(...visibleObjects((object) =>
+    !claimed.has(objectKey(object.scanId, object.targetId)) && (object.manual || !options.byThing)))
   return rows.sort(compareRows)
 }
 

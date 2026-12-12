@@ -23,6 +23,7 @@
  */
 import { createHash } from 'node:crypto'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
+import { objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
 import { identityMatrix } from '../../src/world/geo.ts'
 import type {
   FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
@@ -87,8 +88,10 @@ export interface PlaceObject {
 /** An object with what the tools that look further need: its sightings and its facts. Never sent as it is. */
 export interface PlaceThing {
   object: PlaceObject
-  /** Its sightings, oldest first (`byObservedAt`). */
+  /** Its sightings that a person has not hidden or deleted, oldest first (`byObservedAt`). */
   sightings: ThingObservation[]
+  /** The ones a person did: no evidence of the object, but their walks did see it (`changesSince`). */
+  hidden?: ThingObservation[]
   facts?: ObjectFacts
   factSources?: ObjectFactSources
 }
@@ -155,10 +158,16 @@ function sightingsOf(scan: Parameters<typeof thingLikesForScan>[0], meta: Record
 
 /**
  * The sightings thing matching may file as objects: those with a measured position. A 'fallback' placement is a
- * position the capture guessed when nothing was hit (on the floor, at a set distance), so it is counted apart instead.
- * People and hands are left out: they are not contents of the Place.
+ * position the capture guessed when nothing was hit (on the floor, at a set distance), so it is counted apart instead,
+ * unless a person has moved the object (`edited`): then it is filed where they put it. People and hands are left out:
+ * they are not contents of the Place.
  */
-function measuredOnly(sightings: readonly Sighting[], unplaced: Record<string, number>, people: { count: number }): DetectionLike[] {
+function measuredOnly(
+  sightings: readonly Sighting[],
+  edited: ReadonlyMap<string, ResolvedObject>,
+  unplaced: Record<string, number>,
+  people: { count: number },
+): DetectionLike[] {
   const out: DetectionLike[] = []
   for (const sighting of sightings) {
     if (sighting.person) {
@@ -166,8 +175,12 @@ function measuredOnly(sightings: readonly Sighting[], unplaced: Record<string, n
       continue
     }
     if (sighting.placement === 'fallback') {
-      const label = normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label
-      unplaced[label] = (unplaced[label] ?? 0) + 1
+      const put = edited.get(objectKey(sighting.like.scanId, sighting.like.targetId))?.position
+      if (put) out.push({ ...sighting.like, worldPos: put })
+      else {
+        const label = normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label
+        unplaced[label] = (unplaced[label] ?? 0) + 1
+      }
       continue
     }
     out.push(sighting.like)
@@ -259,19 +272,20 @@ function taggedAs(row: InventoryRow): {
 }
 
 function toPlaceThing(
-  thing: Thing,
   row: InventoryRow,
-  observations: readonly ThingObservation[],
+  edit: ResolvedThing,
   frame: PositionFrame,
   placements: ReadonlyMap<string, ObjectPlacement | undefined>,
 ): PlaceThing {
-  const mine = observations.filter((o) => o.thingId === thing.thingId).sort(byObservedAt)
+  const { thing, hidden } = edit
+  const mine = [...edit.sightings].sort(byObservedAt)
   const ids = mine.map((o) => o.observationId)
   const { fields, facts, factSources } = taggedAs(row)
-  // Where it was seen last: the matcher keeps a Thing where it was first seen, even after it moved.
+  // Where a person put it; else where it was seen last.
   const last = mine.at(-1)
-  const at = last?.worldPos ?? thing.position
-  const how = placementBasis(last ? placements.get(last.targetId) : undefined)
+  const put = edit.position
+  const at = put ?? last?.worldPos ?? thing.position
+  const how = placementBasis(put ? 'manual' : last ? placements.get(last.targetId) : undefined)
   const size = sizeFigure(facts, factSources, ids)
   const object: PlaceObject = {
     id: thing.thingId,
@@ -279,10 +293,10 @@ function toPlaceThing(
     sightings: Math.max(1, mine.length),
     observations: ids,
     scanIds: [...new Set(mine.length ? mine.map((o) => o.scanId) : [thing.firstSeenScanId, thing.lastSeenScanId])],
-    position: { ...figure({ x: round(at.x), y: round(at.y), z: round(at.z) }, 'm', how.basis, how.method, how.confidence, last ? [last.observationId] : []), frame },
+    position: { ...figure({ x: round(at.x), y: round(at.y), z: round(at.z) }, 'm', how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
     ...(size ? { size } : {}),
   }
-  return { object, sightings: mine, ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
+  return { object, sightings: mine, ...(hidden.length > 0 ? { hidden } : {}), ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
 }
 
 /** Oldest scan first, so the matcher's first and last sightings are the first and last in time. */
@@ -348,15 +362,14 @@ export function placeObjects(
    * Thing holds is one too.
    */
   const add = (matched: { things: readonly Thing[]; observations: readonly ThingObservation[] }, inputs: readonly ScanInput[], frame: PositionFrame) => {
-    const rows = buildInventory(
-      { projectId: world.projectId ?? null, editPatches, things: [...matched.things], thingObservations: [...matched.observations] },
-      inputs.map((input) => inventoryScan(input, frame)),
-      { photosPerRow: 0, byThing: true },
-    )
+    const read = { projectId: world.projectId ?? null, editPatches, things: [...matched.things], thingObservations: [...matched.observations] }
+    const asRead = inputs.map((input) => inventoryScan(input, frame))
+    const rows = buildInventory(read, asRead, { photosPerRow: 0, byThing: true })
+    const edits = resolveEdits(read, asRead.map((input) => input.scan))
     const byThing = new Map(rows.flatMap((row) => (row.thingId ? [[row.thingId, row] as const] : [])))
     for (const thing of matched.things) {
       const row = byThing.get(thing.thingId)
-      if (row) things.push(toPlaceThing(thing, row, matched.observations, frame, placements))
+      if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements))
     }
     for (const row of rows) {
       const added = row.thingId === null ? addedThing(row, frame) : null
@@ -364,13 +377,22 @@ export function placeObjects(
     }
   }
 
+  /**
+   * What a person did to the objects of these scans, by `objectKey`, before any matching. With `stored`, the Things the
+   * world holds, a move of a Thing alone (the headset's) is its objects' too.
+   */
+  const editedObjects = (inputs: readonly ScanInput[], frame: PositionFrame, stored?: Pick<WorldProject, 'things' | 'thingObservations'>) =>
+    resolveEdits({ ...stored, editPatches }, inputs.map((input) => inventoryScan(input, frame).scan)).objects
+
   if (placed.length > 0) {
-    const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), unplacedSightings, people) }))
+    const put = editedObjects(placed, 'place', world.things.length > 0 ? world : undefined)
+    const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), put, unplacedSightings, people) }))
     if (world.things.length > 0) {
       // The stored job files every sighting that has a position, those the capture placed by guess too (main.ts
       // `detectionLikesForWorld`). Here a guess is counted apart, as in the run in memory below, which never sees one: its
       // observation is left out, and with it a Thing that has no other, so that no object stands where only a guess put it.
-      const guessed = (o: ThingObservation) => placements.get(o.targetId) === 'fallback'
+      // One a person has moved stands where they put it.
+      const guessed = (o: ThingObservation) => placements.get(o.targetId) === 'fallback' && !put.get(objectKey(o.scanId, o.targetId))?.position
       const observations = world.thingObservations.filter((o) => !guessed(o))
       const guessedOnly = new Set(world.thingObservations.filter(guessed).map((o) => o.thingId))
       for (const o of observations) guessedOnly.delete(o.thingId)
@@ -389,7 +411,7 @@ export function placeObjects(
   }
   for (const input of outside) {
     // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
-    const likes = measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), unplacedSightings, people)
+    const likes = measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), editedObjects([input], 'scan'), unplacedSightings, people)
     const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
     add(result, [input], 'scan')
   }

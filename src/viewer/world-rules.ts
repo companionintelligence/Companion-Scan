@@ -3,7 +3,8 @@
  *
  * Each editor used to keep its own copy of three of them: which world a page opens, how a scan is placed in the
  * scene, and which GLB is a scan's. A copy that drifts opens a different world, puts a scan somewhere else, or
- * loads a different file in one editor than in the other, so each rule lives here once and both import it.
+ * loads a different file in one editor than in the other, so each rule lives here once and both import it, as they
+ * do how a moved object is stood where it was put.
  *
  * Every request goes through a URL builder the caller passes, so the access token rides on it the way the caller's
  * other requests carry it (src/shared/access-token.ts).
@@ -53,6 +54,18 @@ export function unassignedWorldWithNewestScan(
   const newest = (scans: ReadonlyArray<{ capturedAt?: string | null }>): number =>
     scans.reduce((at, scan) => Math.max(at, Date.parse(scan.capturedAt ?? '') || 0), scans.length ? 0 : -1)
   return newest(placeScans) >= newest(looseScans) ? 'project-proj-default' : 'default'
+}
+
+/**
+ * Translates `node` so that `anchor`, a point of it in the scene's frame (the Place frame), lands on `place`: where a
+ * person put the object (resolveEdits, src/shared/thing_tags.ts). Its parents' world matrices must be current.
+ */
+export function standAt(node: THREE.Object3D, anchor: THREE.Vector3, place: { x: number; y: number; z: number }): void {
+  const parent = node.parent
+  if (!parent) return
+  const to = parent.worldToLocal(new THREE.Vector3(place.x, place.y, place.z))
+  node.position.add(to.sub(parent.worldToLocal(anchor.clone())))
+  node.updateWorldMatrix(false, true)
 }
 
 /**

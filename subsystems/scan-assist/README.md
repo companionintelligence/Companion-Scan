@@ -99,8 +99,9 @@ consent a phone gives to send camera frames ("they go only to your Scan server")
 **Can be sent:**
 
 - the Place's id (not its name), and each scan's id and name;
-- Thing and detection labels and categories (including labels you typed), their counts, confidences and positions
-  within the Place, which together describe what is in your rooms and how they are laid out;
+- Thing and detection labels and categories (including labels you typed), the objects you added by hand, their counts,
+  confidences and positions within the Place (where you moved them, if you did), which together describe what is in your
+  rooms and how they are laid out;
 - scan dates, scale kind, calibration and quality status, point and detection counts, the number of camera frames;
 - capture review evidence: coverage, tracking, lighting and reconstruction figures, capture session ids;
 - job types, outcomes, times and their result, error and remediation text, which can name tools and file names;
@@ -108,7 +109,8 @@ consent a phone gives to send camera frames ("they go only to your Scan server")
 
 **Not copied into any reply:** camera frames or any image, photo crops, detection descriptions, image or file URLs,
 GPS positions and the georeference, address fields, the Place's name (the scanner saves it as
-`<street address>-<name>`), comments, edit notes, member tokens and member records, and other Places' scans and jobs.
+`<street address>-<name>`), comments, edit notes, the objects you hid or deleted, member tokens and member records, and
+other Places' scans and jobs.
 From the moment a scan's deletion is asked for, also while it waits for a job to stop, nothing of that scan is in a
 reply, and a capture session whose frames are being deleted is not read for one
 (`tests/unit/server/assist_route.test.ts`).

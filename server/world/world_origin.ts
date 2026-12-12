@@ -489,7 +489,9 @@ function carried(point: Vec3, move: { from: number[]; to: number[] }): Vec3 | nu
  * scan's placement of that moment. A scan placed again takes them with it: an observation moves as its scan did, and a Thing moves as
  * the scan that first saw it did (its position is that scan's detection). Nothing else moves them: a Thing left behind sits metres
  * from the object the scan now shows, and an export would carry it next to a scan it no longer matches. A Thing a person placed by a
- * `scope: 'thing'` patch is that patch's position, which no scan carries.
+ * `scope: 'thing'` patch is that patch's position, which no scan carries, unless the patch also gives the spot in its scan's own
+ * frame (`transform.scanPosition`, the desktop editor's): resolveEdits (src/shared/thing_tags.ts) reads that one through the
+ * scan's placement, so it goes where the scan goes.
  */
 function carryThings(world: WorldProject, moves: ReadonlyMap<string, { from: number[]; to: number[] }>): void {
   for (const observation of world.thingObservations ?? []) {

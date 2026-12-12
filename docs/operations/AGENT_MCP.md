@@ -152,22 +152,25 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
 
 - **Objects** are Things: the world's stored Things for scans placed in the Place, else `runThingCorrespondence` run in
   memory and never written. A scan not placed in the Place is matched on its own, so two such scans of one room count its
-  objects twice, and the answer says so. A sighting placed by guess (`placement: 'fallback'`) is counted apart, and
-  people and hands are left out, after the Understand step too, though its stored Things keep them: a stored Thing seen
-  only by guess is no object, and one also seen measured is where it was measured. A placed scan added since the stored
+  objects twice, and the answer says so. A sighting placed by guess (`placement: 'fallback'`) is counted apart unless a
+  person has moved it, and people and hands are left out, after the Understand step too, though its stored Things keep
+  them: a stored Thing seen only by guess is no object, and one also seen measured is where it was measured. A placed scan added since the stored
   Things were last matched is named in the notes, since its objects are not counted until they are. The rows are the
   Place's inventory (`server/inventory.ts`, the rows `GET /worlds/:slug/inventory` serves), laid over those Things, so
-  the editor's edits hold. `label` is a person's name for an object when they gave one (`labelSource: 'person'`), and
+  a person's edits hold, read by `resolveEdits` (`src/shared/thing_tags.ts`) as every reader reads them: those of all a
+  Thing's sightings, oldest first, then the Thing's own. `label` is a person's name for an object when they gave one (`labelSource: 'person'`), and
   `kind` is what it is filed under. `category` is Companion Memory's (a person's, the scan's, or one its name suggests,
-  per `categorySource`), and `sceneCategory` is the editor's room word. A fact a person set has the basis `user`. An
-  object a person deleted is not listed; one they placed by hand is, where they put it, citing no sighting. Counts and
+  per `categorySource`), and `sceneCategory` is the editor's room word. A fact a person set has the basis `user`. A box
+  a person hid or deleted is no sighting, and a Thing with none left is not listed; an object a person moved, or added by
+  hand, is where they put it, citing no sighting. Counts and
   seats go by `kind`. The label filter matches the label, the kind or the vision model's name, and the category filter
   matches either category.
 - **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
   scan and GLB node, so they are the same on every request; the matcher's own are random.
-- **Where an object is** is where it was last seen: the newest sighting's position, which is also the figure's evidence.
-  The matcher keeps a Thing where it was first seen, even after a later scan saw it moved. The basis comes from how the
-  capture placed that sighting, read again from its scan's sidecar.
+- **Where an object is** is where a person put it, when they moved it in either editor (basis `user`, method `manual`);
+  else where it was last seen: the newest sighting's position, which is also the figure's evidence. The basis of a
+  sighting comes from how the capture placed it, read again from its scan's sidecar. `what_changed` compares sightings
+  only: a move made by hand is not a change a walk saw.
 - **Floor area**, per scan, from the best source it has: the floor-plan job's plan, then the runtime's floor planes, then
   the floor the walk saw (grid cells near the path, near objects placed by depth, and along the line of sight to them).
   The last is a rough, low-confidence figure, usually under the true area, and says so. Scans are added up only when all

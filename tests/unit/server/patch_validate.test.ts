@@ -944,3 +944,10 @@ test('patchFieldsProblem: a Thing added by hand must not take the id of a Thing 
   assertEquals(fieldsOf(createBody(), 'thing', 'thing-user-9', things).ok, true)
   assertEquals(fieldsOf(createBody(), 'thing', 'thing-1', things), { ok: false, problem: 'That Thing already exists: a new one needs a targetId of its own' })
 })
+
+test('where a move put an object is kept, as three real numbers', () => {
+  const transform = { scanPosition: { x: 1, y: 0.5, z: -2, extra: 'dropped' } }
+  assertEquals(patchTransformProblem('object', transform), null)
+  assertEquals(cleanTransform(transform), { scanPosition: { x: 1, y: 0.5, z: -2 } })
+  assertStringIncludes(patchTransformProblem('object', { scanPosition: { x: 1, y: null, z: 0 } })!, 'scanPosition')
+})

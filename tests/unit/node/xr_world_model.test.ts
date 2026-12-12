@@ -22,7 +22,7 @@ import {
   type StickLatch,
 } from '../../../src/viewer/xr-world-model.ts'
 import { NO_CATEGORY_GROUP, TAG_MENU } from '../../../src/shared/thing-categories.ts'
-import { resolveThingEditsForWorld } from '../../../src/shared/thing_tags.ts'
+import { resolveEdits } from '../../../src/shared/thing_tags.ts'
 import type { EditPatch, Thing } from '../../../src/world/types.ts'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
@@ -191,27 +191,29 @@ function patch(input: Partial<EditPatch>): EditPatch {
   }
 }
 
-test('thing edits keep the latest label and the latest position, keyed by thingId', () => {
-  const edits = resolveThingEditsForWorld([
+const chairEdit = (patches: EditPatch[]) => resolveEdits({ things: [chair], editPatches: patches }, []).things.get('thing-chair')!
+
+test('thing edits keep the latest label and the latest position', () => {
+  const edit = chairEdit([
     patch({ patchId: 'one', label: 'table' }),
     patch({ patchId: 'two', transform: { position: { x: 1, y: 1.2, z: -1.5 } } }),
     patch({ patchId: 'three', label: 'sofa' }),
-  ], [chair])
-  assert.deepEqual(edits.get('thing-chair'), { label: 'sofa', position: { x: 1, y: 1.2, z: -1.5 } })
+  ])
+  assert.deepEqual([edit.tag.label, edit.position], ['sofa', { x: 1, y: 1.2, z: -1.5 }])
 })
 
-test('thing edits skip other scopes, things the world does not hold, and patches that set neither', () => {
-  const edits = resolveThingEditsForWorld([
+test('thing edits skip other scopes and things the world does not hold', () => {
+  const edit = chairEdit([
     patch({ scope: 'object', label: 'desk' }),
     patch({ targetId: 'thing-ghost', label: 'desk' }),
     patch({ category: 'my_armchair' }),
-  ], [chair])
-  assert.equal(edits.size, 0)
+  ])
+  assert.deepEqual([edit.tag, edit.position, edit.moved], [{ category: 'my_armchair' }, undefined, false])
 })
 
 test('a resolved position is a copy, not the patch’s own object', () => {
   const position = { x: 1, y: 2, z: 3 }
-  const edits = resolveThingEditsForWorld([patch({ transform: { position } })], [chair])
+  const edit = chairEdit([patch({ transform: { position } })])
   position.x = 99
-  assert.equal(edits.get('thing-chair')?.position?.x, 1)
+  assert.equal(edit.position?.x, 1)
 })

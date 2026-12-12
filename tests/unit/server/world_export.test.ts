@@ -20,7 +20,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import { composeWorldExport, readScanGlb } from '../../../server/world_export.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
 import { composeYUpTransform } from '../../../src/world/geo.ts'
-import type { ProjectGeoreference, ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
+import type { EditPatch, ProjectGeoreference, ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
 import { test } from 'node:test'
 
 const EXPORTED_AT = '2026-11-13T12:00:00.000Z'
@@ -599,4 +599,90 @@ test('composeWorldExport: a quantized, Draco-compressed scan (the optimize-scan 
   // The composer never calls draco(), so the file it writes is not Draco-compressed.
   const extensionsUsed = out.getRoot().listExtensionsUsed().map((extension) => extension.extensionName)
   assertEquals(extensionsUsed.includes('KHR_draco_mesh_compression'), false)
+})
+
+// ── A person's edits, over two walks ────────────────────────────────────────
+
+/**
+ * A scan GLB as the scanner writes one: detection nodes under identity groups, each at its box's centre in the scan
+ * frame, named by the object's id. `hoisted` is the optimizer's shape, where the mesh sits in a child of the node.
+ */
+async function detectionsGlb(items: ReadonlyArray<readonly [string, [number, number, number]]>, hoisted = false): Promise<Uint8Array> {
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const group = doc.createNode('detections')
+  for (const [label, at] of items) {
+    const acc = doc.createAccessor().setType('VEC3').setArray(new Float32Array([-0.1, -0.1, 0, 0.1, -0.1, 0, 0, 0.1, 0])).setBuffer(buffer)
+    const mesh = doc.createMesh(label).addPrimitive(doc.createPrimitive().setMode(Primitive.Mode.TRIANGLES).setAttribute('POSITION', acc))
+    const node = doc.createNode(`${label}_001`).setTranslation(at).setExtras({ label, objectId: `${label}_001` })
+    if (hoisted) node.addChild(doc.createNode().setMesh(mesh).setScale([2, 2, 2]))
+    else node.setMesh(mesh)
+    group.addChild(node)
+  }
+  doc.createScene('scan').addChild(doc.createNode('floor').addChild(group))
+  return io().writeBinary(doc)
+}
+
+/** The nodes of one scan's copy in the export, by name. */
+function underRoot(doc: Document, rootName: string): Map<string, GltfNode> {
+  const found = new Map<string, GltfNode>()
+  const walk = (node: GltfNode): void => {
+    for (const child of node.listChildren()) {
+      found.set(child.getName(), child)
+      walk(child)
+    }
+  }
+  walk(nodeNamed(doc, rootName))
+  return found
+}
+
+test('composeWorldExport: a person\'s edits from every walk are in the file, on the Things and on the scans\' own nodes', async () => {
+  const walkA = scanManifest({ scanId: 'walk-a', name: 'First walk', filename: 'a.glb', localToWorld: composeYUpTransform({ x: 10, y: 0, z: 0 }, 0), capturedAt: '2026-12-08T08:00:00.000Z' })
+  const walkB = scanManifest({ scanId: 'walk-b', name: 'Second walk', filename: 'b.glb', localToWorld: composeYUpTransform({ x: 0, y: 0, z: 5 }, 0), capturedAt: '2026-12-09T08:00:00.000Z' })
+  const things = ['chair', 'dog', 'tv'].map((item) => thing(`thing-${item}-000000`, item, { x: 10, y: 0.5, z: -1 }, 'walk-a', 'walk-b'))
+  const sighting = (item: string, scanId: string, observedAt: string): ThingObservation => ({
+    ...observation(`thing-${item}-000000`, scanId, `obs-${item}-${scanId}`),
+    targetId: `${scanId}:${item}_001:lod`, label: item, canonicalLabel: item, observedAt,
+  })
+  const patch = (fields: Partial<EditPatch> & Pick<EditPatch, 'patchId' | 'targetId'>): EditPatch =>
+    ({ worldId: 'world-test', scope: 'object', createdAt: '2026-12-10T08:00:00Z', ...fields })
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0.5, -3, 1]
+  const bookshelf = 'walk-b:user-0001'
+  const world = makeWorld({
+    scans: [walkA, walkB],
+    things,
+    thingObservations: ['chair', 'dog', 'tv'].flatMap((item) => [sighting(item, 'walk-a', walkA.capturedAt!), sighting(item, 'walk-b', walkB.capturedAt!)]),
+    editPatches: [
+      patch({ patchId: 'p1', scanId: 'walk-a', targetId: 'walk-a:chair_001:lod', label: 'Reading chair', facts: { brand: 'Ercol' } }),
+      patch({ patchId: 'p2', scanId: 'walk-a', targetId: 'walk-a:dog_001:lod', visible: false }),
+      patch({ patchId: 'p3', scanId: 'walk-b', targetId: 'walk-b:dog_001:lod', visible: false }),
+      patch({ patchId: 'p4', scanId: 'walk-a', targetId: 'walk-a:tv_001:lod', transform: { matrix, scanPosition: { x: 2, y: 0.5, z: -3 } } }),
+      patch({ patchId: 'p5', scanId: 'walk-b', targetId: bookshelf, label: 'Bookshelf', create: { kind: 'object', origin: 'user' }, transform: { position: { x: 1, y: 0.5, z: -2 } } }),
+    ],
+  })
+  const walkGlb = async (hoisted: boolean) => readScanGlb(await detectionsGlb([['chair', [0, 0.5, -1]], ['dog', [1, 0.5, -1]], ['tv', [0, 0.5, -1]]], hoisted))
+  const result = await composeWorldExport(world, new Map([['walk-a', await walkGlb(false)], ['walk-b', await walkGlb(true)]]), { exportedAt: EXPORTED_AT })
+  const out = await readOutput(result.bytes)
+
+  // The Things: the name and brand from the first walk, the dog gone, the tv where it was put.
+  assertEquals(result.thingCount, 2)
+  const chair = nodeNamed(out, 'Reading chair-000000')
+  assertEquals(chair.getExtras()['label'], 'Reading chair')
+  assertEquals([chair.getExtras()['facts'], chair.getExtras()['factSources']], [{ brand: 'Ercol' }, { brand: 'user' }])
+  assertEquals(out.getRoot().listNodes().filter((node) => node.getName().startsWith('dog-')), [])
+  assertVec3Close(nodeNamed(out, 'tv-000000').getTranslation(), [12, 0.5, -3], 'the tv Thing')
+
+  // The scans' own nodes say the same, in both walks and in either GLB shape.
+  const first = underRoot(out, 'First walk'), second = underRoot(out, 'Second walk')
+  assertEquals([first.has('dog_001'), second.has('dog_001')], [false, false])
+  for (const nodes of [first, second]) {
+    assertEquals([nodes.get('chair_001')!.getExtras()['label'], nodes.get('chair_001')!.getExtras()['labelSource']], ['Reading chair', 'user'])
+  }
+  assertVec3Close(first.get('tv_001')!.getTranslation(), [2, 0.5, -3], 'the tv in the walk it was moved in')
+  assertVec3Close(second.get('tv_001')!.getTranslation(), [12, 0.5, -8], 'the tv in the other walk, in that walk\'s frame')
+
+  // The object added by hand is a node of its own, in its walk's frame.
+  const added = second.get('Bookshelf')!
+  assertVec3Close(added.getTranslation(), [1, 0.5, -2], 'the bookshelf')
+  assertEquals([added.getExtras()['label'], added.getExtras()['objectId'], added.getExtras()['origin']], ['Bookshelf', bookshelf, 'user'])
 })

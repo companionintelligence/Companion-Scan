@@ -17,9 +17,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import {
-  buildThingObservationIndex,
   isUserObjectTargetId,
-  resolveThingTagsForScan,
+  objectKey,
+  resolveEdits,
   userObjectsForScan,
   userObjectTargetId,
 } from '../../../src/shared/thing_tags.ts'
@@ -53,8 +53,11 @@ function patch(input: Partial<EditPatch> & Record<string, unknown>): EditPatch {
   } as EditPatch
 }
 
-const resolve = (patches: EditPatch[], scanId = 'scan-a', things: Thing[] = [], observations: ThingObservation[] = []) =>
-  resolveThingTagsForScan(patches, things, buildThingObservationIndex(observations), scanId)
+/** The tags of one scan's objects, asked by any id an object goes by. */
+const resolve = (patches: EditPatch[], scanId = 'scan-a', things: Thing[] = [], observations: ThingObservation[] = []) => {
+  const { objects } = resolveEdits({ things, thingObservations: observations, editPatches: patches }, [{ scanId, filename: `${scanId}.glb` }])
+  return { get: (targetId: string) => objects.get(objectKey(scanId, targetId))?.tag }
+}
 
 // ─── thing_tags: facts, description, clears ─────────────────────────────────
 
@@ -361,11 +364,8 @@ test('an old patch on an optimized GLB\'s labelled node folds with its LOD\'s, i
   assert.equal(folded[2], patches[2], 'a patch already under the object\'s id is the same patch')
   const tags = resolve(folded)
   assert.deepEqual(tags.get('scan-a:chair_001:lod'), { label: 'stool' }, 'the relabel is the LOD\'s, and the clear took the old tag out')
-  assert.equal(tags.has('chair_001'), false, 'nothing is left under the old id')
-  // Unfolded, the clear never meets the old tag: it stays under the old id, and the LOD id has no label to show.
-  const unfolded = resolve(patches)
-  assert.equal(unfolded.get('chair_001')?.category, 'seat')
-  assert.equal(unfolded.get('scan-a:chair_001:lod')?.label, undefined)
+  // The node's name and its LOD id are one object to the reader too, so readers that fold nothing agree.
+  assert.deepEqual(resolve(patches).get('chair_001'), { label: 'stool' })
 })
 
 test('a stored move is replayed onto the node its patch named, an optimized GLB\'s labelled node too, not onto its LOD', () => {
