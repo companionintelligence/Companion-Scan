@@ -8,12 +8,15 @@
  *   faint      splat-transform -V: raw opacity -3.5 or less (about 3% opaque)
  *   oversized  splat-transform -V: longer than 1.5 m along an axis. Only where the splat's unit is the metre
  *   unseen     fewer than 3 training cameras had the blob's centre in their picture. Written here: the tool has no such
- *              filter. In metres a camera counts only from 0.1 m to FAR_METRES
- *   floaters   splat-transform -G: adds nothing to any solid 5 cm voxel. Needs a GPU, and the metre
+ *              filter. In metres a camera counts only from 0.1 m
+ *   floaters   splat-transform -G: adds nothing to any solid 5 cm voxel. Needs a GPU, and the metre. As set here it
+ *              takes semi-transparent haze, not solid strays (FLOATER_PARAMS says why)
  *
  * The opacity, size and three-camera thresholds are those of Auki Network's splatter-server (filter_splats.py and
  * local_main.py at 866d1243, rewritten here; its notice follows, and is in NOTICE.md). The size test here is per axis,
- * where theirs takes the root mean square, and there is no smallest size: a wall is made of flat discs.
+ * where theirs takes the root mean square, and there is no smallest size: a wall is made of flat discs. Theirs also
+ * counts a camera only within 5 m. On a rendered room that took out the view through the window (2 to 4 dB on those
+ * pixels), so there is no far limit here.
  *
  * SplatKit bakes a background sphere into the end of its PLY, metres beyond any camera. No rule touches those rows.
  */
@@ -59,11 +62,14 @@ export const MIN_RAW_OPACITY = -3.5
 export const MAX_SIZE_METRES = 1.5
 /** Cameras that must have had a blob in their picture. */
 export const MIN_VIEWS = 3
-/** Nearest and farthest a camera counts from, metres. */
+/** Nearest a camera counts from, metres. There is no farthest: see the module comment. */
 export const NEAR_METRES = 0.1
-export const FAR_METRES = 5
-/** The floater filter's voxel edge (m), solid opacity and least contribution. */
-export const FLOATER_PARAMS = '0.05,0.5,0.1'
+/**
+ * The floater filter's voxel edge (m), solid opacity and least contribution. At 0.5 and 0.1 it took half the solid strays
+ * of a made-up splat, and also took up to 0.9 dB off the view through the window of trained ones, and 0.6 dB off a lamp.
+ * As set it cost the trained ones 0.03 dB at most.
+ */
+export const FLOATER_PARAMS = '0.05,0.3,0.03'
 /**
  * No rule but `nonFinite` takes more than this share of what is left. Stray blobs are a few in a hundred at most; a rule
  * that wants more is looking at the wrong cameras, the wrong unit or a scene it does not fit, so it is left unapplied.
@@ -235,7 +241,6 @@ export async function viewMask(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const near = metres ? NEAR_METRES : 0
-  const far = metres ? FAR_METRES : Infinity
   const count = xyz.length / 3
   const keep = new Uint8Array(count)
   for (let i = 0; i < count; i++) {
@@ -248,7 +253,7 @@ export async function viewMask(
     for (const camera of cameras) {
       const dx = x - camera.centre[0], dy = y - camera.centre[1], dz = z - camera.centre[2]
       const depth = -(dx * camera.back[0] + dy * camera.back[1] + dz * camera.back[2])
-      if (!(depth > near && depth < far)) continue
+      if (!(depth > near)) continue
       const u = camera.cx + camera.fx * (dx * camera.right[0] + dy * camera.right[1] + dz * camera.right[2]) / depth
       if (!(u >= 0 && u < 1)) continue
       const v = camera.cy - camera.fy * (dx * camera.up[0] + dy * camera.up[1] + dz * camera.up[2]) / depth

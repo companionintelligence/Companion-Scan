@@ -388,15 +388,16 @@ Five rules run in this order, each on what the one before it left:
 | `nonFinite` | NaN and most infinite values (`splat-transform -N`) | always |
 | `faint` | raw opacity -3.5 or less, about 3% opaque (`-V`) | always |
 | `oversized` | longer than 1.5 m along an axis (`-V`) | the splat's unit is the metre |
-| `unseen` | the centre is in the picture of fewer than 3 training cameras; with metres, a camera counts from 0.1 m to 5 m | the cameras are known (Brush, SplatKit) |
-| `floaters` | adds nothing to any solid 5 cm voxel (`-G 0.05,0.5,0.1`) | the unit is the metre and `SPLAT_FINISH_GPU` names an adapter |
+| `unseen` | the centre is in the picture of fewer than 3 training cameras; with metres, a camera counts from 0.1 m | the cameras are known (Brush, SplatKit) |
+| `floaters` | adds nothing to any solid 5 cm voxel (`-G 0.05,0.3,0.03`) | the unit is the metre and `SPLAT_FINISH_GPU` names an adapter |
 
 The opacity, size and three-camera thresholds are those of Auki Network's
-[splatter-server](https://github.com/aukilabs/splatter-server) (MIT, see [NOTICE.md](../../NOTICE.md)).
+[splatter-server](https://github.com/aukilabs/splatter-server) (MIT, see [NOTICE.md](../../NOTICE.md)). Theirs also
+counts a camera only within 5 m. That is left out here: it took out the view through a window (see Measured).
 
 - **Units.** Trained on the phone's poses, a splat is in the capture's unit: metres from WebXR and the apps, an estimate
   of them from 8th Wall's absolute scale. Trained on solved poses, or on a responsive-scale capture, it has no metre, so
-  `oversized`, `floaters` and the depth limits do not run.
+  `oversized`, `floaters` and the 0.1 m limit of `unseen` do not apply.
 - **Cameras.** Brush's are read from the dataset's `transforms.json`, SplatKit's from the keyframes, turned as its PLY
   is. A Spirula splat gets no `unseen` rule: whether it writes its splat in its dataset's frame has not been checked.
 - **SplatKit's background**, the sphere it bakes into the end of its PLY, is held back from every rule and put back. A
@@ -416,7 +417,30 @@ Limits:
 
 - The three-camera test asks only whether a blob is inside a camera's picture, not whether something stands in front of
   it. A stray behind a wall that cameras face is kept.
-- No rule judges colour or shape, and there is no smallest size, so haze that cameras saw is kept.
+- A solid stray that cameras saw is kept: no rule judges colour or shape, and there is no smallest size. Haze that
+  cameras saw goes only with the floater rule, so without a GPU it stays.
+
+**Measured** on a rendered room with a window and a thin floor lamp, solved with SplatKit on an Apple M2 Max and scored
+on 28 views the solve never saw: a clean walk at high quality, and a walk with pose drift, exposure wander and sensor
+noise at high and at standard quality. No real scan, and no Brush or Spirula splat, has been through the clean-up.
+
+| | clean, high | noisy, high | noisy, standard |
+|---|---|---|---|
+| splats trained | 325,261 | 403,680 | 305,780 |
+| removed without a GPU | 32,284 | 42,814 | 7,016 |
+| removed with a GPU | 32,778 | 43,965 | 7,262 |
+| PSNR, views between walked frames: trained, cleaned (GPU) | 24.85, 24.81 | 19.10, 19.10 | 19.20, 19.19 |
+
+Nearly all of it is the `faint` rule: `unseen` took 3, 0 and 1, `oversized` none. Averages over the views, the window
+and the lamp moved by 0.06 dB at most. One view lost 0.3 dB to the three blobs of `unseen`: up through the window at an
+angle the walk never had, where the trained splat is already poor. No view gained more than 0.06 dB, so what this buys is
+a smaller file, not a cleaner picture.
+
+Two things were measured and left out:
+
+- Auki's 5 m limit on the camera test cost 2.0 to 4.2 dB on the pixels seen through the window.
+- The floater filter at `0.05,0.5,0.1` takes about half the solid strays of a made-up splat, but cost the trained ones up
+  to 0.9 dB through the window and 0.6 dB on the lamp. At `0.05,0.3,0.03` it takes that splat's haze and no solid stray.
 
 ---
 

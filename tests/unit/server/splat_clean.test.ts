@@ -65,20 +65,17 @@ const lamp = (): Blob[] => [
   ),
 ]
 
-/** What is seen through the window, 2 m beyond the wall. */
-const garden = (): Blob[] => grid(-0.8, 0.8).flatMap((x) => grid(0.9, 1.9).map((y): Blob => ({ at: [x, y, -3.5] })))
+/** What is seen through the window: a garden 2 m beyond the wall, and hills 7 m beyond it. */
+const garden = (): Blob[] =>
+  [-3.5, -8.5].flatMap((z) => grid(-0.8, 0.8).flatMap((x) => grid(0.9, 1.9).map((y): Blob => ({ at: [x, y, z] }))))
 
 /** Strays, by the rule that should take them. */
 const STRAYS = {
   nonFinite: [{ at: [NaN, 1, 0] }] as Blob[],
   faint: grid(-1, 1, 0.1).map((x): Blob => ({ at: [x, 1.2, 0.3], opacity: -4 })),
   oversized: [{ at: [0.2, 1.3, 0.1], size: [3, 0.02, 0.02] }] as Blob[],
-  unseen: [
-    { at: [12, 4, 9] }, // far outside the room
-    { at: [0.1, 9, 0.1] }, // straight up, past the ceiling
-    { at: [-8, 0.5, 2] },
-    { at: [3, 1, -14] },
-  ] as Blob[],
+  // Where the person stood: every camera has it behind, so no picture ever showed it.
+  unseen: [{ at: [0, 1.4, 0] }, { at: [0.02, 1.43, -0.01] }, { at: [-0.02, 1.37, 0.02] }, { at: [0.01, 1.35, 0.01] }] as Blob[],
 }
 /** A stray under the floor, within reach of cameras that look down. Nothing is occluded, so the rule counts it seen. */
 const HIDDEN_STRAY: Blob = { at: [0.3, -0.6, 0.2] }
@@ -252,7 +249,7 @@ test('the floater filter runs only on a named GPU, and its failure costs that ru
   const named = copyingTool()
   await runSplatFinish({ ...paths, gpu: '0', _spawn: named.spawn, clean: inputs })
   const floaters = named.calls.find((args) => args.includes('-G'))!
-  assert.deepEqual([floaters[0], floaters[1], floaters.at(-3), floaters.at(-2)], ['-g', '0', '-G', '0.05,0.5,0.1'])
+  assert.deepEqual([floaters[0], floaters[1], floaters.at(-3), floaters.at(-2)], ['-g', '0', '-G', '0.05,0.3,0.03'])
 
   const failing = copyingTool((args) => args.includes('-G'))
   const result = await runSplatFinish({ ...paths, gpu: '0', _spawn: failing.spawn, clean: inputs })
@@ -323,7 +320,7 @@ test('cameras come from what the trainer was given, or the reason there are none
   assert.deepEqual(splatkit[0]!.centre, [-brush[0]!.centre[0], -brush[0]!.centre[1], brush[0]!.centre[2]])
 })
 
-test('a blob is kept when three cameras have its centre in their picture, at 0.1 to 5 m when the unit is the metre', async () => {
+test('a blob is kept when three cameras have its centre in their picture, however far, and from 0.1 m in metres', async () => {
   const camera: CleanCamera = { centre: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], back: [0, 0, 1], fx: 0.65, fy: 0.87, cx: 0.5, cy: 0.5 }
   const points = [
     [0, 0, -2], // ahead
@@ -331,10 +328,10 @@ test('a blob is kept when three cameras have its centre in their picture, at 0.1
     [1.6, 0, -2], // off the side of the picture
     [0, 1.2, -2], // above it
     [0, 0, -0.05], // against the lens
-    [0, 0, -7], // far
+    [0, 0, -70], // far: a view through a window can be any distance off
   ]
   const xyz = Float64Array.from(points.flat())
-  assert.deepEqual([...await viewMask(xyz, [camera, camera, camera], true)], [1, 0, 0, 0, 0, 0])
+  assert.deepEqual([...await viewMask(xyz, [camera, camera, camera], true)], [1, 0, 0, 0, 0, 1])
   assert.deepEqual([...await viewMask(xyz, [camera, camera, camera], false)], [1, 0, 0, 0, 1, 1])
   assert.deepEqual([...await viewMask(xyz, [camera, camera], true)], [0, 0, 0, 0, 0, 0], 'two cameras are not enough')
 })
