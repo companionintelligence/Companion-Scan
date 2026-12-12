@@ -151,7 +151,8 @@ file sizes are plain numbers, not figures.
 How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/server/agent_mcp_place_facts.test.ts`):
 
 - **Objects** are Things: the world's stored Things for scans placed in the Place, else `runThingCorrespondence` run in
-  memory and never written. A scan not placed in the Place is matched on its own, so two such scans of one room count its
+  memory and never written. Only the scans the Place holds now count: what a scan since deleted or filed under another
+  Place saw, its facts included, is left out even where the world's file still holds it. A scan not placed in the Place is matched on its own, so two such scans of one room count its
   objects twice, and the answer says so. The saves of one walk are the exception ([Seats and repeat
   scans](#seats-and-repeat-scans)). A sighting placed by guess (`placement: 'fallback'`) is counted apart unless a
   person has moved it, and people and hands are left out, after the Understand step too, though its stored Things keep

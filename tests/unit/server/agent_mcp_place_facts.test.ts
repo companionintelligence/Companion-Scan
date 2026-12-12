@@ -422,6 +422,24 @@ test('a scan whose unit is not known to be a metre gives positions and areas in 
   assert(area.notes.some((n) => n.includes('not known to be in square metres')), area.notes.join(' | '))
 })
 
+test("a deleted scan's sightings take its facts with them, though the world's file still holds them (MCP-02)", () => {
+  const walk = (scanId: string, minute: number, extra: Record<string, unknown> = {}): ScanInput => ({
+    scan: { ...placed(scanId), capturedAt: `2026-11-29T21:0${minute}:00.000Z` },
+    meta: { detections: [detection('lamp', 1, 1, extra)] },
+  })
+  const kept = walk('kept', 0)
+  const gone = walk('gone', 1, { facts: { name: 'brass lamp', colors: ['gold'] }, factSources: { name: 'vision', colors: 'vision' } })
+  const matched = runThingCorrespondence(
+    { worldId: 'world-home', things: [], thingObservations: [] },
+    [kept, gone].flatMap((input) => thingLikesForScan(input.scan, readSidecarDetections(input.meta['detections']))),
+  )
+  const stored = { worldId: 'world-home', things: matched.things, thingObservations: matched.observations }
+  assertEquals(placeObjects(stored, [kept, gone]).objects[0]!.name, 'brass lamp')
+  const [lamp] = placeObjects(stored, [kept]).objects
+  assertEquals([lamp!.name, lamp!.colors, lamp!.sightings, lamp!.scanIds], [undefined, [], 1, ['kept']])
+  assertEquals(placeObjects(stored, []).objects, [])
+})
+
 test('floor area: nothing to measure says so', () => {
   const area = estimateFloorArea([{ scan: scanManifest({ scanId: 's1' }), meta: {} }])
   assertEquals([area.area, area.combined], [null, 'none'])

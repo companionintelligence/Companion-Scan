@@ -315,6 +315,18 @@ test('a Place captured in no metre answers in session units, and says so (OPENRE
   await client.close()
 })
 
+test('nothing a deleted scan saw is answered: not its positions, its date or a change only it saw (MCP-02)', async () => {
+  // The house's second walk was deleted after the Understand step: its sightings are still in the world's file.
+  const client = await connect({ source: { ...fakeSource([HOUSE]), scans: async () => [HOUSE_1, HOUSE_3] } })
+  const call = async (name: string, args: Record<string, string> = {}) => structured(await client.callTool({ name, arguments: args }))
+  const [lamp] = (await call('find_object', { query: 'lamp' }))['objects'] as Structured[]
+  assertEquals([(lamp!['lastSeen'] as Structured)['scan'], (lamp!['position'] as Structured)['value'], lamp!['sightings']], ['house-1', { x: 3, y: 0.4, z: 1 }, 1])
+  for (const [name, args] of [['list_objects', {}], ['find_object', { query: 'lamp' }], ['what_changed', { since: '2026-11-10' }], ['describe_place', {}], ['inventory', {}]] as const) {
+    assert(!JSON.stringify(await call(name, args)).includes('house-2'), name)
+  }
+  await client.close()
+})
+
 test('room_colors gives the object colours and the frame palette', async () => {
   const client = await connect({ worlds: [HOME] })
   const colors = structured(await client.callTool({ name: 'room_colors', arguments: {} }))

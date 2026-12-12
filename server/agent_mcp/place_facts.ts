@@ -32,8 +32,9 @@ import type {
 } from '../../src/world/types.ts'
 import { floorPlanUnitsFor, scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
+import { legacyScanId } from '../scan_id.ts'
 import { CORE_LABELS } from '../prompt.ts'
-import { captureCanon, type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
+import { captureCanon, type DetectionLike, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
   areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method,
@@ -433,6 +434,11 @@ export function placeObjects(
   world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> & Partial<Pick<WorldProject, 'editPatches' | 'projectId'>>,
   scans: readonly ScanInput[],
 ): PlaceObjects {
+  // Only what the Place's scans saw: a world file can still hold the sightings of a scan since deleted or filed under
+  // another Place, and with them its positions, date and facts (pruneThingsToScans in server/thing_match.ts).
+  const held = new Set(scans.flatMap(({ scan }) => [scan.scanId, legacyScanId(scan)]))
+  const kept = pruneThingsToScans(world, held)
+  world = { ...world, things: kept.things, thingObservations: kept.observations }
   const unplacedSightings: Record<string, number> = {}
   const people = { count: 0 }
   const things: PlaceThing[] = []
