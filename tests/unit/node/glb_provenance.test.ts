@@ -122,6 +122,7 @@ function pose(z: number): Pose {
 interface GlbJson {
   scenes?: Array<Record<string, unknown>>
   nodes?: Array<Record<string, unknown>>
+  extensionsUsed?: string[]
 }
 
 /** Same JSON-chunk read as pipeline_detection_graph.test.ts. */
@@ -135,6 +136,15 @@ type Extras = Record<string, unknown>
 
 function extrasOf(node: Record<string, unknown>): Extras {
   return (node['extras'] ?? {}) as Extras
+}
+
+/**
+ * What a node is: its `extras.type`, else its `extras.objectType` (the floor plane and the detection boxes write that
+ * one), else nothing: the wireframe child of a detection is deliberately unstamped.
+ */
+function kindOf(node: Record<string, unknown>): string {
+  const extras = extrasOf(node)
+  return String(extras['type'] ?? extras['objectType'] ?? 'unstamped')
 }
 
 /**
@@ -254,7 +264,21 @@ test('the exported point cloud is coloured by height, from blue at the lowest po
 test('every node the exporter writes carries the session id', async () => {
   const json = await exportFixture()
   const nodes = json.nodes ?? []
-  assert.ok(nodes.length >= 6, `expected the full hierarchy, got ${nodes.length} nodes`)
+  // The whole list, so that a layer added to the GLB (a splat, a depth map) shows up here as a change to make on
+  // purpose. The fixture has two detections, each with a box and an unstamped wireframe child. (This was
+  // `nodes.length >= 6`, which let any number of new nodes through.)
+  assert.deepEqual(nodes.map(kindOf).sort(), [
+    'camera_trajectory',
+    'detection',
+    'detection',
+    'detections',
+    'estimated_floor',
+    'floor',
+    'room',
+    'slam_feature_points',
+    'unstamped',
+    'unstamped',
+  ])
 
   const named = nodes.filter((n) => typeof n['name'] === 'string')
   const bare: string[] = []
@@ -273,6 +297,13 @@ test('every node the exporter writes carries the session id', async () => {
   for (const expected of ['Floor_Ground', 'Room_Unknown', 'point-cloud', 'camera-path', 'floor-plane', 'detections']) {
     assert.ok(names.includes(expected), `missing node ${expected} — fixture no longer representative`)
   }
+})
+
+test('the GLB holds no splat: a trained splat is a sidecar file next to it, never a node, a mesh or an extension', async () => {
+  const json = await exportFixture()
+  // Nothing in the JSON chunk names one, in a node, a mesh, a material, an extension or the scene's own fields.
+  assert.doesNotMatch(JSON.stringify(json), /splat|gaussian/i)
+  assert.deepEqual(json.extensionsUsed, ['KHR_materials_unlit'])
 })
 
 test('capturedAt is one value, shared by the scene and every node', async () => {
