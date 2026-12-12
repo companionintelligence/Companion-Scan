@@ -26,7 +26,7 @@
     "test:agent-setup": "node --experimental-strip-types --no-warnings --test tests/unit/node/agent_setup.test.ts",
     "test:measure-area": "node --experimental-strip-types --no-warnings --test tests/unit/node/measure_area.test.ts tests/unit/node/measure_area_tool.test.ts",
     "test:view-layers": "node --experimental-strip-types --no-warnings --test tests/unit/node/view_layers.test.ts",
-    "test:lidar-layer": "node --experimental-strip-types --no-warnings --test tests/unit/node/lidar_cloud.test.ts tests/unit/node/lidar_layer_setting.test.ts tests/unit/node/lidar_layer_glb.test.ts tests/unit/node/lidar_layer_optimize.test.ts tests/unit/node/lidar_layer_editor.test.ts tests/unit/node/lidar_layer_audit.test.ts",
+    "test:lidar-layer": "node --experimental-strip-types --no-warnings --test tests/unit/node/lidar_cloud.test.ts tests/unit/node/lidar_layer_setting.test.ts tests/unit/node/lidar_layer_glb.test.ts tests/unit/node/lidar_layer_optimize.test.ts tests/unit/node/lidar_layer_editor.test.ts tests/unit/node/lidar_layer_audit.test.ts tests/unit/node/lidar_layer_ios.test.ts",
     "test:object-transform": "node --experimental-strip-types --no-warnings --test tests/unit/node/object_transform.test.ts",
     "test:spatial-editor": "playwright test --project=chromium-mock mock-spatial-editor",
     "test:store": "node --experimental-strip-types --no-warnings --test tests/unit/node/detection_store.test.ts",

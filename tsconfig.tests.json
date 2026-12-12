@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["tests/**/*.spec.ts", "tests/unit/node/native_ar_*.test.ts", "tests/unit/node/lidar_cloud.test.ts", "tests/unit/node/lidar_layer_glb.test.ts", "tests/unit/node/lidar_layer_setting.test.ts"]
+  "include": ["tests/**/*.spec.ts", "tests/unit/node/native_ar_*.test.ts", "tests/unit/node/lidar_cloud.test.ts", "tests/unit/node/lidar_layer_glb.test.ts", "tests/unit/node/lidar_layer_setting.test.ts", "tests/unit/node/lidar_layer_ios.test.ts"]
 }

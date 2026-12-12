@@ -150,6 +150,15 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var cameraRect: CGRect = .zero
     private var hitGridSize = 20
     private var depthRequested = false
+    /// True while the running session was started with the LiDAR layer (start's `lidar`): its frames carry ARKit's scene depth, and
+    /// `lidar` events go to the page (ScanARPlugin+Lidar.swift).
+    var lidarRequested = false
+    /// When the last `lidar` event was sent, on the frames' clock.
+    var lastLidarAt: TimeInterval = 0
+    /// The least time between `lidar` events, in seconds: a batch of a few thousand points twice a second, not one a frame.
+    let lidarInterval: TimeInterval = 0.5
+    /// Whether this session has logged a frame that would not read as points, so one line says so and not two a second.
+    var lidarUnreadableLogged = false
     /// "loaded", "missing" or "unreadable" when the last start() was given a world map name, and "rejected" once ARKit
     /// has refused the map it loaded (restartWithoutMap). Nil when none was.
     private var worldMapState: String?
@@ -241,6 +250,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             "engine": supported ? "arkit" : "none",
             "supported": supported,
             "depth": ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth),
+            // The LiDAR layer's points (ScanARPlugin+Lidar.swift): ARKit's scene depth, which only a device with a LiDAR scanner has.
+            "lidar": supported && ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth),
             "worldMap": supported,
             // captureFrame() resizes and encodes to the size asked for, and says the lens, exposure and motion blur.
             "keyframeJpeg": supported,
@@ -371,7 +382,14 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             call.reject("This device has no LiDAR depth sensor, so depth capture is unavailable.")
             return
         }
-        let request = StartRequest(depth: wantDepth, hitGrid: call.getInt("hitGrid") ?? 20, worldMap: call.getString("worldMap"))
+        // The LiDAR layer, which the page asks for only where capabilities() says `lidar` and the person turned it on. Refused like a
+        // depth the device cannot give, so the reply is always about the session the caller asked for.
+        let wantLidar = call.getBool("lidar") ?? false
+        if wantLidar && !ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            call.reject("This device has no LiDAR depth sensor, so the LiDAR layer is unavailable.")
+            return
+        }
+        let request = StartRequest(depth: wantDepth, lidar: wantLidar, hitGrid: call.getInt("hitGrid") ?? 20, worldMap: call.getString("worldMap"))
 
         DispatchQueue.main.async {
             // A stop still saving the map would tear down the session this start finds, and a start still reading its map
@@ -385,6 +403,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// What a start() asked for.
     private struct StartRequest {
         let depth: Bool
+        let lidar: Bool
         let hitGrid: Int
         let worldMap: String?
     }
@@ -409,7 +428,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             // The same options answer with the session already running. Different options start it again, so the reply
             // always describes the session the caller asked for. The running session ends as stop() ends it, a named
             // Place's map saved first, and this start goes on as one that waited for that stop.
-            if currentWorldRequest == request.worldMap && depthRequested == request.depth {
+            if currentWorldRequest == request.worldMap && depthRequested == request.depth && lidarRequested == request.lidar {
                 hitGridSize = max(2, min(request.hitGrid, 40))
                 call.resolve(startResult())
                 return
@@ -453,7 +472,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         }
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.horizontal, .vertical]
-        if request.depth {
+        // Scene depth is what the keyframes' depth maps and the LiDAR layer both read, so either one asks for it, and neither asked
+        // leaves the session as it always was.
+        if request.depth || request.lidar {
             configuration.frameSemantics.insert(.sceneDepth)
         }
         // A saved map starts the session in that room's coordinates, so this scan lines up with the earlier one.
@@ -510,6 +531,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         print("[ScanAR] ARSession started (planeDetection=\(configuration.planeDetection.rawValue), frameSemantics=\(configuration.frameSemantics.rawValue))")
         self.cameraRect = rect
         self.depthRequested = request.depth
+        self.lidarRequested = request.lidar
+        self.lastLidarAt = 0
+        self.lidarUnreadableLogged = false
         self.hitGridSize = max(2, min(request.hitGrid, 40))
         self.lastPoseAt = 0
         self.lastPointsAt = 0
@@ -688,6 +712,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         autosaveName = nil
         worldMapState = nil
         pendingReset = nil
+        lidarRequested = false
         guard let view = arView else { return }
         print("[ScanAR] ARSession pausing (tearDown)")
         view.session.pause()
@@ -1167,6 +1192,13 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         if now - lastPlanesAt >= planesInterval {
             lastPlanesAt = now
             sendPlanes(frame.anchors, timestamp: now)
+        }
+        // The LiDAR layer: a batch of the scanner's depth points about twice a second, and only while ARKit tracks well, since a
+        // point is placed by the pose of the frame it was read in. Read here, on the main queue, from the frame ARKit is handing over,
+        // so no frame is held (ARKit stops delivering frames while they are): a batch is a few thousand pixels, milliseconds at most.
+        if lidarRequested, now - lastLidarAt >= lidarInterval, case .normal = frame.camera.trackingState {
+            lastLidarAt = now
+            sendLidar(from: frame)
         }
     }
 
