@@ -42,6 +42,7 @@ import { loadRefinedPoses, refinedPoseUse } from '../colmap/pose_refine.ts'
 import type { SplatTrainManifest } from '../../src/world/types.ts'
 export type { SplatTrainManifest }
 import { degenerateSplatRemediation, measureSplatQuality, scaleFrameOf } from './splat_quality.ts'
+import { poseFrameOfDataset } from '../../src/world/splat-frame.ts'
 import type { SplatQuality } from './splat_quality.ts'
 import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
@@ -285,6 +286,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   }
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
+  baseManifest.poseFrame = poseFrameOfDataset(dataset.posedFrames)
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
   if (dataset.poseCoverage) baseManifest.poseCoverage = dataset.poseCoverage
   if (dataset.otherEpochFrames > 0) baseManifest.otherEpochFrames = dataset.otherEpochFrames

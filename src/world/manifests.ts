@@ -26,6 +26,7 @@
  * docs/factory/foundation-updates/0005-shared-manifest-envelope.md.
  */
 import type { ScaleKind } from './scale-mode.ts'
+import type { SplatPoseFrame } from './splat-frame.ts'
 
 /** Who made an object: the vision model, a person by hand, or the runtime's scene (a Space Setup volume). */
 export type ObjectOrigin = 'vision' | 'user' | 'scene'
@@ -636,6 +637,11 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   gaussianCount?: number
   /** Frames fed to the trainer. */
   frameCount?: number
+  /**
+   * The frame the splat stands in (./splat-frame.ts): the phone's session frame, the pose solver's, or both when its
+   * pictures were posed two ways. Absent on a run from before it was recorded, which `splatPoseFrame` reads.
+   */
+  poseFrame?: SplatPoseFrame
   /** Present when the sharpness filter was on for this run's dataset. */
   blurFilter?: SplatBlurFilterRecord
   /** Present when some frame needed a pose solver's pose: how many it covered, and why a short share was used. */
@@ -895,6 +901,11 @@ export interface SplatAlignManifest extends PipelineManifestBase {
   /** Which calibration tier supplied the metric side — determines how much to trust `scale`. */
   calibrationMethod?: string
   /**
+   * What one unit of the space this fit goes to is worth: the scan's unit for a camera-path fit, `'metric'` for a tape
+   * measure. Absent on a run from before it was recorded, where the scan's own unit says.
+   */
+  scaleKind?: ScaleKind
+  /**
    * The physically measured distance a `'known-distance'` fit rests on, in
    * metres, and the length it corresponded to in solve units. Recorded so the
    * scale can be re-derived (and audited) from the two numbers that produced
@@ -915,6 +926,11 @@ export interface SplatAlignManifest extends PipelineManifestBase {
 /** splat_detect.ts's manifest — the splat_analyzer (OWLv2 detection) driver. */
 export interface SplatDetectManifest extends PipelineManifestBase {
   tool: 'splat-analyzer'
+  /**
+   * What the detector ran on: the trained splat or, with none trained, LingBot's point cloud. Its boxes are in that one's
+   * frame. Absent from older runs.
+   */
+  input?: 'splat' | 'lingbot-point-cloud'
   /** Basename of the landed interactions.json (relative to SCANS_DIR), when 'ok'. */
   interactionsPath?: string
   /** Number of detected interactive objects. */

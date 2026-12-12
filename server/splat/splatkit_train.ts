@@ -6,7 +6,7 @@
  * It reads the session folder as the server stores it (keyframes.jsonl and its JPEGs) and the phone's ARKit poses, so
  * there is no COLMAP solve and no dataset conversion. It trains in ARKit's world (metres, Y up) and writes the PLY
  * turned 180° about Z (mobile/ios/SplatKit/Sources/SplatSolve/Core/SplatGeometry.swift). The editor knows that from
- * `tool: 'splatkit'` and turns it back under the scan, so no splat-align fit is needed to place it.
+ * `tool: 'splatkit'` and turns it back under the scan, so no splat-align fit places it (`poseFrame: 'capture'`).
  *
  * The command prints one JSON object a line on stdout, each with an `event`; `done` and `error` are the ones read here.
  * Its log goes to stderr and to solve.log in its output folder. That folder is kept when a run fails, and when a run
@@ -122,6 +122,7 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     status: 'error',
     createdAt: new Date().toISOString(),
     sessionDir,
+    poseFrame: 'capture',
     params: { splatkitBin: bin, quality },
     sessionId: opts.provenance?.sessionId,
     scanId: opts.provenance?.scanId,

@@ -213,6 +213,7 @@ test('runSplatTrain lands the PLY + writes an ok manifest via an injected spawn'
   assertEquals(manifest.status, 'ok')
   assertEquals(manifest.gaussianCount, 3)
   assertEquals(manifest.scanId, 'scan-1')
+  assertEquals(manifest.poseFrame, 'capture')
   await fs.rm(tmp, { recursive: true })
 })
 
@@ -859,5 +860,32 @@ test('a splat that cannot be measured says so instead of staying silent', async 
   const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-train.manifest.json`, 'utf8'))
   assertEquals(manifest.quality, undefined)
   assertStringIncludes(manifest.qualityError, 'could not measure')
+  await fs.rm(tmp, { recursive: true })
+})
+
+test('the train manifest says whose poses the splat was trained on, which decides whether a fit may move it', async () => {
+  const tmp = await makeTempDir({ prefix: 'splat-frame-' })
+  const train = async (sessionDir: string, name: string) => {
+    await runSplatTrain({
+      sessionDir,
+      outputPlyPath: `${tmp}/${name}.splat.ply`,
+      brushBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        const header = 'ply\nformat binary_little_endian 1.0\nelement vertex 3\nproperty float x\nend_header\n'
+        await fs.writeFile(`${args[args.indexOf('--export-path') + 1]}/splat_15000.ply`, header)
+        return { code: 0, stderr: '' }
+      },
+    })
+    return JSON.parse(await fs.readFile(`${tmp}/${name}.splat-train.manifest.json`, 'utf8')).poseFrame
+  }
+
+  // Every record lacks a pose, so the solver posed them all.
+  assertEquals(await train(await makeSession(`${tmp}/a`, { solved: true }), 'solved'), 'solver')
+  // One record keeps the phone's pose: the set is half in each frame.
+  const mixed = await makeSession(`${tmp}/b`, { solved: true })
+  const lines = (await fs.readFile(`${mixed}/keyframes.jsonl`, 'utf8')).trimEnd().split('\n')
+  lines[0] = JSON.stringify({ ...JSON.parse(lines[0]!), pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } })
+  await fs.writeFile(`${mixed}/keyframes.jsonl`, lines.join('\n') + '\n')
+  assertEquals(await train(mixed, 'mixed'), 'mixed')
   await fs.rm(tmp, { recursive: true })
 })

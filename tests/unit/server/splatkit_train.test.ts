@@ -97,6 +97,7 @@ test('a solve lands the PLY, says splatkit made it, and leaves no work folder', 
     assert.equal(manifest.tool, 'splatkit')
     assert.equal(manifest.status, 'ok')
     assert.equal(manifest.frameCount, 30)
+    assert.equal(manifest.poseFrame, 'capture')
     assert.deepEqual((await readdir(sessionDir)).filter((name) => name.startsWith('splatkit-out')), [])
   } finally {
     await rm(root, { recursive: true, force: true })

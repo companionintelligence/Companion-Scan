@@ -74,6 +74,7 @@ import { countPlyVertices, DEFAULT_MAX_SPLATS, isValidSessionDir, stderrTail } f
 import type { SplatTrainResult, SplatTrainStatus } from './splat_train.ts'
 import type { SplatTrainManifest } from '../../src/world/types.ts'
 import { degenerateSplatRemediation, measureSplatQuality, scaleFrameOf } from './splat_quality.ts'
+import { poseFrameOfDataset } from '../../src/world/splat-frame.ts'
 import type { SplatQuality } from './splat_quality.ts'
 import * as fs from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
@@ -325,6 +326,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   }
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
+  baseManifest.poseFrame = poseFrameOfDataset(dataset.posedFrames)
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
   if (dataset.poseCoverage) baseManifest.poseCoverage = dataset.poseCoverage
   if (dataset.otherEpochFrames > 0) baseManifest.otherEpochFrames = dataset.otherEpochFrames

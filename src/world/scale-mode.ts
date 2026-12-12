@@ -128,3 +128,11 @@ export function asScaleMode(value: unknown): ScaleMode | undefined {
 export function scaleKindOfMode(mode: ScaleMode): ScaleKind {
   return isOriginYMode(mode) ? 'arbitrary' : FIXED_MODE_KIND[mode as FixedScaleMode]
 }
+
+/**
+ * What one unit of a scan's AR session is worth, as its calibration recorded it: its `scaleKind`, else the kind of its
+ * `scaleMode`. Both are stamped by a calibration (`stampScale`, src/ar/engine-config.ts), so a scan with none has neither.
+ */
+export function scaleKindOfScan(scan: { scaleKind?: ScaleKind; scaleMode?: ScaleMode }): ScaleKind | undefined {
+  return scan.scaleKind ?? (scan.scaleMode !== undefined ? scaleKindOfMode(scan.scaleMode) : undefined)
+}

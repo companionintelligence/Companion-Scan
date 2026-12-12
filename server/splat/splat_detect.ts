@@ -230,6 +230,7 @@ export async function runSplatDetect(opts: SplatDetectRunOptions): Promise<Splat
   try {
     if (opts.splatPlyPath && (await exists(opts.splatPlyPath))) {
       detectPly = opts.splatPlyPath
+      baseManifest.input = 'splat'
     } else {
       // A LingBot cloud its own run judged collapsed is not detection input. This
       // is the same verdict splat_train_dataset.ts applies before it seeds a splat.
@@ -282,6 +283,7 @@ export async function runSplatDetect(opts: SplatDetectRunOptions): Promise<Splat
         }, convResult.code || 3, convResult.stderr)
       }
       detectPly = convertedPly
+      baseManifest.input = 'lingbot-point-cloud'
     }
 
     // 3. Spawn the analyzer headless with the GPU pin + point renderer.
