@@ -63,6 +63,10 @@ It is a `WorldJob` like every other (ADR 0001, ADR 0003): deduped on
 world's job history. None of that is re-implemented here. Re-running is safe: it
 reads two files and writes the same artifact.
 
+The dedupe has one exception. A check asked to use the photos (`payload.method: 'sfm'`) is not
+merged into a waiting or running check that was not. The other way round it is one job: a check
+without them is answered by one that uses them, which compares the walls first.
+
 A scan is compared with the Place's **other calibrated scans** (the
 `two-point-ground` and `ground-tap-compass` tiers; `known-distance` scans live in
 solver coordinates and uncalibrated scans are placed by GPS or on a grid).

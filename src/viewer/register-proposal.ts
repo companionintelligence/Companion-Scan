@@ -305,7 +305,7 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
         notes.set(jobId, 'Asking for a check with photos...')
         render()
         void host.queuePhotoCheck!(result.moving.scanId).then((queued) => {
-          // A scan that already has a check waiting or running is answered with that job, and its payload does not ask for photos.
+          // An older server answers with the check already waiting or running, whose payload does not ask for photos.
           notes.set(jobId, queued && !requestsPhotoMethod(queued.payload)
             ? 'This scan already has a check waiting or running, which will not use the photos. Ask again when it is done.'
             : 'Asked. The new check appears here when it is done.')
