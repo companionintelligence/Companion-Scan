@@ -418,6 +418,9 @@ let scanSplatVisible = true
 // The trained splat whose "Trained splat ready" line the Splat tools panel is showing now, so that ticking "Show trained
 // splat" can make that line again: it says whether the splat is hidden (renderSplatReadyStatus).
 let splatReadyLayer: ScanSplatLayer | null = null
+// The "not measured against the real room" note for the splat on screen. It sits outside the Splat tools panel, so the
+// panel being closed cannot hide it; it is shown only while "Show trained splat" is ticked (renderSplatAlignmentNote).
+let splatAlignmentNote = ''
 /**
  * The Spatial Editor panels. Each mounts once here and binds its own DOM and events. The viewer
  * supplies state and server calls through the deps, so a panel changes without touching this file.
@@ -3166,6 +3169,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   const status = document.getElementById('splat-layer-status')
   const stats = document.getElementById('splat-layer-stats')
   if (!status || !stats) return
+  splatAlignmentNote = ''
+  renderSplatAlignmentNote()
   // Every await below is followed by a check against this: a Place switch while it was in
   // flight makes the result belong to the Place that was left.
   const gen = worldGen
@@ -3302,6 +3307,11 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         ? 'Not measured against the real room yet, so it may appear much larger or smaller than life size.'
         : ''
     stats.textContent = [trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
+    // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.
+    splatAlignmentNote = layer.alignment && layer.alignment.state !== 'aligned' && layer.alignment.state !== 'capture'
+      ? alignLine
+      : ''
+    renderSplatAlignmentNote()
     stats.title = layer.alignment ? formatAlignmentStatus(layer.alignment) : ''
     showSplatToggleFor(layer)
     setSplatDownloadLink(scan, layer)
@@ -3376,6 +3386,16 @@ function setScanSplatVisible(visible: boolean): void {
   const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
   if (toggle) toggle.checked = visible
   renderSplatReadyStatus()
+  renderSplatAlignmentNote()
+}
+
+/** Writes the alignment note outside the Splat tools panel: empty and hidden when the splat is not on screen. */
+function renderSplatAlignmentNote(): void {
+  const el = document.getElementById('splat-alignment-warning')
+  if (!el) return
+  const text = scanSplatVisible ? splatAlignmentNote : ''
+  el.textContent = text
+  el.hidden = text === ''
 }
 
 /**
