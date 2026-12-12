@@ -140,13 +140,15 @@ async function mapBounded<T, R>(items: readonly T[], work: (item: T) => Promise<
   return out
 }
 
+/** The JSON object the file at `path` holds. Throws when it cannot be read or holds none. */
+async function readJsonObject(path: string): Promise<Record<string, unknown>> {
+  const parsed: unknown = JSON.parse(await fs.readFile(path, 'utf8'))
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError('not a JSON object')
+  return parsed as Record<string, unknown>
+}
+
 async function readSidecar(path: string): Promise<Record<string, unknown>> {
-  try {
-    const parsed: unknown = JSON.parse(await fs.readFile(path, 'utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
-  } catch {
-    return {}
-  }
+  return await readJsonObject(path).catch((): Record<string, unknown> => ({}))
 }
 
 /**
@@ -484,7 +486,7 @@ export function withSessionRecordLock<T>(sessionId: string, work: () => Promise<
 
 /** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
 export interface SessionDeleteReply {
-  status: 200 | 202 | 400 | 404 | 409 | 500
+  status: 200 | 202 | 400 | 404 | 409 | 500 | 503
   body: Record<string, unknown>
 }
 
@@ -610,6 +612,11 @@ export interface ScansFromSession {
   arriving: boolean
   /** Set when the session is a capture `finalize` registered as a scan: the deletion of its scan takes its frames. */
   registeredCapture?: true
+  /**
+   * Set when the session's record is there and cannot be read, to the kind of the error. What was made from the frames is
+   * then not all known: `filenames` holds only the scans whose sidecar names the session.
+   */
+  unreadRecord?: string
 }
 
 /**
@@ -636,7 +643,10 @@ export async function scansMadeFromSession(
   const found: ScansFromSession = { filenames: [], arriving: false }
   const dir = sessionDirPath(sessionsDir, sessionId)
   if (!dir) return found
-  const record = await readSidecar(`${dir}/session.json`)
+  const record = await readJsonObject(`${dir}/session.json`).catch((error: unknown): Record<string, unknown> => {
+    if (!isNotFound(error)) found.unreadRecord = errorKind(error)
+    return {}
+  })
   if (isUploadedSource(record)) return found
   const names = new Set<string>()
   const made = record['glbFilename']
@@ -706,7 +716,8 @@ export interface SessionWithScansDeps {
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
  * A capture registered as a scan, which is a 409 without it, goes with that scan, and its frames wait while the scan does.
  * With the session's record gone, `<sessionId>.glb` is deleted by name too, after the rest, and listed when anything of it was
- * there.
+ * there. With the record there and unreadable, what would be a 200 or a 404 is a 503, as what was made from the frames is
+ * not known. The session's own deletion still runs, so asked again the record is gone and `<sessionId>.glb` goes by name.
  * The body lists each scan with what its deletion answered.
  */
 export async function deleteSessionWithScans(id: string, deps: SessionWithScansDeps): Promise<SessionDeleteReply> {
@@ -760,6 +771,18 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
         message: 'Not all of it could be deleted yet: a job was still working on these camera frames or a scan made from ' +
           'them, or a scan made from them was still being stored. What a job works on is deleted as soon as it has ended, and ' +
           'until then none of it is listed or served. Ask again to see when it is all gone: the answer is then 404.',
+        scans,
+      },
+    }
+  }
+  // Not answered as done: a walk registered as a scan has only its record to name the scan until a job writes a model.
+  if (found.unreadRecord) {
+    console.error(`[session delete] ${id} is answered 503: its record cannot be read (${found.unreadRecord}), so what was made from it is not known`)
+    return {
+      status: 503,
+      body: {
+        error: 'The server could not read what was made from these camera frames, so it cannot say that all of it is deleted. Ask again.',
+        sessionId: id,
         scans,
       },
     }

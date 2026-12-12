@@ -13,6 +13,7 @@
  *   node --test tests/unit/server/ingest_stream_server.test.ts
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
+import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
 import { defaultWorldTokens, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
 import { runCommand } from '../../../server/subprocess.ts'
 import * as fs from 'node:fs/promises'
@@ -274,6 +275,28 @@ test('what an interrupted upload or write left is removed at the next start, and
     assertEquals(scans, [`${arriving}.crops`, `${arriving}.glb.part`, `${arriving}.json`, `${arriving}.roomplan.json`, `${done}.glb`, `${done}.json`])
     assertEquals((await fs.readdir(server.worldsDir)).filter((name) => name.endsWith('.tmp')), [])
     assertStringIncludes(server.log(), 'left by interrupted uploads and writes')
+  } finally {
+    await server.stop()
+  }
+})
+
+// Root reads anywhere, so there it is skipped, not passed.
+test('delete-all is not answered as done while the folder of interrupted uploads cannot be read', { skip: !(await cannotRemoveFromReadOnlyFolder()) }, async () => {
+  const server = await startServer()
+  try {
+    await leave(`${server.scansDir}/tmp/ingest-1-deadbeef.mp4`)
+    await fs.chmod(`${server.scansDir}/tmp`, 0o000)
+    try {
+      const refused = await server.request('DELETE', '/scans?confirm=delete-all')
+      assertEquals(refused.status, 503, refused.text)
+      assert(typeof refused.json<{ error?: unknown }>().error === 'string', refused.text)
+      assertStringIncludes(server.log(), 'could not look for files left in a folder (EACCES)')
+    } finally {
+      await fs.chmod(`${server.scansDir}/tmp`, 0o755)
+    }
+    assertEquals(await leftInTmp(server), ['ingest-1-deadbeef.mp4'])
+    assertEquals((await server.request('DELETE', '/scans?confirm=delete-all')).status, 200)
+    assertEquals(await leftInTmp(server), [])
   } finally {
     await server.stop()
   }

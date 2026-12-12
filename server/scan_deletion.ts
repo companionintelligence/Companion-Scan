@@ -95,7 +95,7 @@ const SENSENOVA_DIR = '.sensenova'
 
 /** The reply a route sends: a status and a body, so the route is a few lines. */
 export interface ScanDeleteReply {
-  status: 200 | 202 | 400 | 404 | 409 | 500
+  status: 200 | 202 | 400 | 404 | 409 | 500 | 503
   body: Record<string, unknown>
 }
 
@@ -438,23 +438,25 @@ export interface LeftoverDirs {
 /**
  * Removes what a stop of the server left of an upload or a write that it cut short: an ingest's video or photos in the
  * scans folder's tmp/, which no scan or session names, and the temporary copies of sidecar, room and world writes. An
- * upload being taken now is left alone, and so is a copy written within `quietMs`. Never throws.
+ * upload being taken now is left alone, and so is a copy written within `quietMs`. `tmpUnread` says that tmp/ is there and
+ * could not be listed, so what it holds is not known. Never throws.
  */
-export async function removeUploadLeftovers(dirs: LeftoverDirs, quietMs: number, now: number = Date.now()): Promise<{ removed: number; failed: number }> {
+export async function removeUploadLeftovers(dirs: LeftoverDirs, quietMs: number, now: number = Date.now()): Promise<{ removed: number; failed: number; tmpUnread: boolean }> {
   const outcomes: Outcome[] = []
   const tmp = `${dirs.scansDir}/${INGEST_TMP_DIR}`
-  for (const name of await namesIn(tmp)) {
+  const inTmp = await namesIn(tmp)
+  for (const name of inTmp ?? []) {
     if (!dirs.ingestInFlight?.(name)) outcomes.push(await removeEntry(`${tmp}/${name}`, true))
   }
   for (const dir of [dirs.scansDir, dirs.worldsDir]) {
     if (dir === undefined) continue
-    for (const name of await namesIn(dir)) {
+    for (const name of await namesIn(dir) ?? []) {
       if (!WRITE_TEMP_RE.test(name)) continue
       const info = await fs.stat(`${dir}/${name}`).catch(() => null)
       if (info && now - info.mtimeMs >= quietMs) outcomes.push(await removeEntry(`${dir}/${name}`, false))
     }
   }
-  return tally(outcomes)
+  return { ...tally(outcomes), tmpUnread: inTmp === null }
 }
 
 /**
@@ -463,7 +465,7 @@ export async function removeUploadLeftovers(dirs: LeftoverDirs, quietMs: number,
  */
 export async function removeUnpublishedUploads(scansDir: string, now: number = Date.now()): Promise<{ removed: number; failed: number }> {
   const outcomes: Outcome[] = []
-  const names = await namesIn(scansDir)
+  const names = await namesIn(scansDir) ?? []
   for (const name of names) {
     if (!name.endsWith(`.glb${PART_SUFFIX}`)) continue
     const info = await fs.stat(`${scansDir}/${name}`).catch(() => null)
@@ -482,9 +484,15 @@ export async function removeUnpublishedUploads(scansDir: string, now: number = D
   return tally(outcomes)
 }
 
-/** The names in `dir`, or none when it cannot be read. */
-async function namesIn(dir: string): Promise<string[]> {
-  return await fs.readdir(dir).catch(() => [])
+/** The names in `dir`: none when it is not there, and null, which is logged, when it cannot be read. */
+async function namesIn(dir: string): Promise<string[] | null> {
+  try {
+    return await fs.readdir(dir)
+  } catch (error) {
+    if (isNotFound(error)) return []
+    console.error(`[scan delete] could not look for files left in a folder (${errorKind(error)})`)
+    return null
+  }
 }
 
 function tally(outcomes: Outcome[]): { removed: number; failed: number } {
@@ -495,7 +503,8 @@ function tally(outcomes: Outcome[]): { removed: number; failed: number } {
  * `DELETE /scans?confirm=delete-all`: every scan, every file made from one, and every camera-frame session, with what an
  * interrupted upload or write left. Places and their reference photos stay. A scan being written right now (a `.part`
  * younger than an upload can take) is left alone, and so is an upload being taken (`ingestInFlight`).
- * Refuses (409) while a job runs on any scan, for the reason a single delete does. Never throws.
+ * Refuses (409) while a job runs on any scan, for the reason a single delete does. Answers 503, not done, while the folder
+ * of interrupted uploads cannot be listed. Never throws.
  */
 export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now()): Promise<ScanDeleteReply> {
   const lift = markEveryScanBeingDeleted()
@@ -566,6 +575,13 @@ export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now
       return {
         status: 500,
         body: { error: 'Could not remove everything, so the worlds were left as they were. Try again.', deleted, failed },
+      }
+    }
+    // Raw video and photos of an upload cut short may still be there.
+    if (leftovers.tmpUnread) {
+      return {
+        status: 503,
+        body: { error: 'Could not look for what an interrupted upload left, so the worlds were left as they were. Try again.', deleted },
       }
     }
     await deps.dropAllWorldExports()
