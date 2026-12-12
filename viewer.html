@@ -712,7 +712,14 @@
                   <button type="button" class="job-btn" id="stitch-match" hidden>Match to neighbour</button>
                 </div>
 
-                <div class="edit-section">
+                <!-- Shown for a whole scan in place of Semantic Tag and Notes: a scan holds no tag or note of its own. -->
+                <div class="edit-section" id="edit-scan-notes-hint" hidden>
+                  <div class="edit-section-title">Tags and notes</div>
+                  <p class="layer-meta vu-mb-8">Tags and notes belong to objects. Click an object in the view to add them, or leave a review note for this scan.</p>
+                  <button class="job-btn vu-w-full" id="edit-write-review-note" type="button">Write a review note</button>
+                </div>
+
+                <div class="edit-section" id="edit-tag-section">
                   <div class="edit-section-title">Semantic Tag</div>
                   <div class="tag-grid" id="tag-grid"></div>
                   <div class="tag-clear-row">
@@ -720,7 +727,7 @@
                   </div>
                 </div>
 
-                <div class="edit-section">
+                <div class="edit-section" id="edit-notes-section">
                   <div class="edit-section-title">Notes</div>
                   <textarea class="vu-textarea-full" id="edit-notes"
                     placeholder="Add notes about this object…"

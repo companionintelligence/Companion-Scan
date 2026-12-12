@@ -4095,6 +4095,11 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
     data.floorName ? `Floor: ${escHtml(data.floorName)}` : '',
   ].filter(Boolean).join('<br>')
   notesEl.value = tagInfo?.notes ?? data.notes ?? ''
+  // A whole scan takes no tag or note, so its panel says where they go instead of offering the fields.
+  const wholeScan = obj.userData['scope'] === 'scan-root'
+  document.getElementById('edit-tag-section')!.hidden = wholeScan
+  document.getElementById('edit-notes-section')!.hidden = wholeScan
+  document.getElementById('edit-scan-notes-hint')!.hidden = !wholeScan
   objectPanel.sync(obj, nameEl.textContent ?? '')
   detailsPanel.sync(obj)
 
@@ -6471,6 +6476,13 @@ document.getElementById('edit-save-notes')?.addEventListener('click', () => {
   })
 })
 
+// A whole scan's note is a review note, under Scans.
+document.getElementById('edit-write-review-note')?.addEventListener('click', () => {
+  switchSidebarTab('scans')
+  renderReviewComments()
+  document.getElementById('review-comment-input')?.focus()
+})
+
 const viewModeSelect = document.getElementById('view-mode-select') as HTMLSelectElement | null
 viewModeSelect?.addEventListener('change', () => {
   editor.setMode(viewModeSelect.value as ViewMode)
@@ -6503,6 +6515,10 @@ document.getElementById('btn-flush-tags')!.addEventListener('click', () => {
   editor.flushTags()
   // Each tag and note is posted when it changes. This posts every one that has not
   // reached the server yet, not only the selected object's.
+  if (editSaves.pendingCount === 0 && !editSaves.inFlight) {
+    flashButton('btn-flush-tags', 'Nothing to save')
+    return
+  }
   const gen = worldGen
   void editSaves.save(null).then((saved) => {
     if (gen !== worldGen) return
