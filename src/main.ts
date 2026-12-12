@@ -13,6 +13,8 @@
 import { createEighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
+import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
+import { LidarCloud } from './scene/lidar-cloud.ts'
 import { roomPlanSurfaceCount } from './world/room-plan.ts'
 import { probeNativeAR } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
@@ -716,6 +718,9 @@ async function main() {
   // A read-only page opens no place picker. Scan, upload and tripod sweep all start there, and each one writes.
   requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : placePicker.open
   const pointCloud = new PointCloud(0.05)   // 5 cm voxel deduplication grid
+  // The LiDAR layer's depth points, when the person turned the layer on (src/ar/lidar-layer.ts): its own cloud, since a depth point
+  // is not a feature point and is thinned on its own grid (src/scene/lidar-cloud.ts). Empty, and written nowhere, with the layer off.
+  const lidarCloud = new LidarCloud()
   const poseHistory: Pose[] = []
   const scanner = new RoomScanner()
   // Room-loop drift readout (wave 09/0006). Inert unless ?debug=pose; the
@@ -811,7 +816,7 @@ async function main() {
       // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
       const noServer = appHasNoServer()
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, roomPlan: roomForUpload },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, roomPlan: roomForUpload },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       )
       if (!noServer || !canKeepModels()) return result
@@ -899,6 +904,7 @@ async function main() {
       })
     }
     pointCloud.clear()
+    lidarCloud.clear()
     poseHistory.length = 0
     sessionScanEntry = null
     latestKeyframeCount = 0
@@ -1079,6 +1085,9 @@ async function main() {
     provider = createNativeARProvider({
       fallback: createWebRuntimeProvider,
       worldMap: () => (selectedProject ? `project-${selectedProject.projectId}` : null),
+      // Read at each session's start (src/ar/lidar-layer.ts): off unless the person turned the layer on, and then only on a phone
+      // whose plugin says it has a LiDAR scanner.
+      lidar: () => lidarLayerWanted(),
     })
     overlay.setStatus(nativeProbe.engine === 'arcore' ? 'ARCore ready' : 'ARKit ready')
   } else {
@@ -1150,6 +1159,20 @@ async function main() {
     if (modeLink) modeLink.classList.add('is-hidden')
   } else {
     updateXrModeLink(use8thWall, use8thWall ? immersiveArAdvertised : engineInBundle(desktopApp, buildRuntime))
+  }
+
+  // ── The LiDAR layer's switch ────────────────────────────────────────────────
+  // Offered only where the plugin says this device has a LiDAR scanner (src/ar/lidar-layer.ts), and off until the person turns it
+  // on. It is on the start screen because the plugin is told at the session's start whether to run the scanner's depth.
+  const lidarRow = document.getElementById('lidar-layer-row')
+  const lidarBtn = document.getElementById('lidar-layer-btn')
+  if (lidarRow && lidarBtn && lidarLayerOffered(nativeProbe, nativeActive)) {
+    lidarRow.hidden = false
+    showLidarSwitch(lidarBtn, lidarLayerWanted())
+    lidarBtn.addEventListener('click', () => {
+      rememberLidarLayer(!lidarLayerWanted())
+      showLidarSwitch(lidarBtn, lidarLayerWanted())
+    })
   }
 
   // ── 3b. Preflight — what can this device honestly do, said before the tap ───
@@ -1565,7 +1588,7 @@ async function main() {
       const scanEntry = await ensureSessionScanEntry()
       // With no autosave beside it: one still queued would upload the same scan again and write over this status.
       const result = await withoutAutosave(() => exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
         { download: true, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ))
       if (noServer) {
@@ -1687,7 +1710,7 @@ async function main() {
         return
       }
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -2237,11 +2260,13 @@ async function main() {
     const noServer = appHasNoServer()
     const keptLine = !noServer ? framesLine(tally)
       : canKeepModels() ? 'The 3D model is saved on this phone.' : 'With no Scan server, the 3D points are lost when you stop.'
+    // What the LiDAR layer kept, said where the person decides to save it: it goes into the 3D model, and so wherever that goes.
+    const lidarLine = readOnlyScanner ? null : lidarStopLine(lidarCloud.count, noServer ? 'phone' : 'server')
     const stop = arStopped || await askSheet({
       title: 'Stop scanning?',
       lines: readOnlyScanner
         ? ['This tab only shows the scan.']
-        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), keptLine],
+        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), keptLine, ...(lidarLine ? [lidarLine] : [])],
       confirm: readOnlyScanner ? 'Stop' : waiting ? 'Save now' : 'Save and stop',
       ...(waiting ? { alternative: 'Wait for them, then save' } : {}),
       cancel: 'Keep scanning',
@@ -2525,6 +2550,14 @@ async function main() {
     const held = reanchor.recordingHeld
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
     const added = inserted.length
+    // The LiDAR layer's batches since the last tick (src/ar/native.ts), under the same two rules as the points above: nothing is
+    // kept while tracking is not usable or the scan's frame is in question. They are taken out of the provider whether or not
+    // they are kept, so none waits long enough to be from a pose that is gone. With the layer off there are none.
+    if (provider instanceof NativeARProvider) {
+      for (const lidar of provider.lidarPoints()) {
+        if (trackingUsable && !held) lidarCloud.add(lidar.batch, lidar.epoch)
+      }
+    }
     // A console warning is invisible to someone walking their kitchen. The only
     // on-screen tell that recording had stopped was the #scan-stats counter no
     // longer climbing, in 11px type, while #status-text still read "Tracking".
@@ -2557,7 +2590,8 @@ async function main() {
         // second line with "capture" dangling under the SPARSE chip. The
         // instruction was redundant anyway: the capture button is on screen,
         // 78px across, directly below this panel.
-        overlay.setStatus('Tracking')
+        // With the LiDAR layer on and the scanner's depth running, it says so here, beside the first status the person reads.
+        overlay.setStatus(provider instanceof NativeARProvider && provider.lidarActive() ? LIDAR_TRACKING_STATUS : 'Tracking')
       }
     }
     // One-time notice when the voxel grid starts dropping points to cap memory
@@ -3039,6 +3073,16 @@ function showToggleState(button: HTMLElement, on: boolean): void {
   button.setAttribute('aria-pressed', String(on))
   const state = button.querySelector('.rail-state')
   if (state) state.textContent = on ? 'On' : 'Off'
+}
+
+/** The LiDAR layer's start-screen switch shows whether it is on: its colour, the word in it, aria-checked, and its note. */
+function showLidarSwitch(button: HTMLElement, on: boolean): void {
+  button.setAttribute('aria-checked', String(on))
+  const state = button.querySelector('.start-lidar-state')
+  if (state) state.textContent = on ? 'On' : 'Off'
+  // What it keeps is said once it is on; the note is the switch's description for a screen reader either way.
+  const note = document.getElementById('lidar-layer-note')
+  if (note) note.hidden = !on
 }
 
 /** Whether to take photos by itself while scanning: yes unless the person turned it off. */

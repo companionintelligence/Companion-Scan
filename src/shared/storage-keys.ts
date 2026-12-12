@@ -240,6 +240,14 @@ export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
 export const ROOM_MODEL_KEY = 'companion-scan-room-model'
 
 /**
+ * localStorage key: whether a walk keeps the LiDAR scanner's depth points, with colour, as a layer of the scan's 3D model, `'on'`
+ * or `'off'`, on an iPhone or iPad with LiDAR (src/ar/lidar-layer.ts). Absent means off: nothing is asked of the scanner and
+ * nothing is kept. Written when the person turns the switch on the start screen. Frozen from here on: renaming it turns the
+ * layer off again for everyone who turned it on.
+ */
+export const LIDAR_LAYER_KEY = 'companion-scan-lidar-layer'
+
+/**
  * sessionStorage key: what the last Stop saved (counts of photos, objects and frames, and where it went), carried over
  * the reload so the start screen can say it once. Read and removed on the next start.
  */

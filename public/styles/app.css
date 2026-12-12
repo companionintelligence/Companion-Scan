@@ -2172,6 +2172,31 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan #start-splat-note[hidden] { display: none; }
 
+/* The LiDAR layer's switch (src/ar/lidar-layer.ts): shown only where the phone has a LiDAR scanner, a finger's height to tap. */
+.page-scan .start-lidar { display: grid; gap: 6px; width: 100%; max-width: 340px; }
+
+.page-scan .start-lidar[hidden] { display: none; }
+
+.page-scan .start-lidar-switch {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        min-height: 44px; padding: 0 14px; border-radius: 8px;
+        border: 1px solid var(--ci-line);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--ci-text); font-size: 13px; cursor: pointer;
+      }
+
+.page-scan .start-lidar-switch[aria-checked='true'] {
+        background: rgba(114, 221, 212, 0.16);
+        border-color: rgba(114, 221, 212, 0.42);
+        color: var(--ci-accent);
+      }
+
+.page-scan .start-lidar-state { font-weight: 700; }
+
+.page-scan .start-lidar-note { font-size: 12px; line-height: 1.5; text-align: center; color: var(--ci-muted); }
+
+.page-scan .start-lidar-note[hidden] { display: none; }
+
 /* A phone app with no Scan server (src/ui/no-server.ts): what needs one is hidden, and one line offers to add it. */
 .scan-no-server .page-scan .needs-server { display: none !important; }
 .page-scan .no-server-only { display: none; }
