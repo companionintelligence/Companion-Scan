@@ -213,3 +213,60 @@ test('runSplatFinish errors when the CLI exits 0 but produced no output', async 
   assertStringIncludes(result.manifest.error ?? '', 'produced no output')
   await fs.rm(tmp, { recursive: true })
 })
+
+test('the cheap compressed-PLY leg runs first, and a failed SOG leg leaves it written and reported as usable', async () => {
+  const tmp = await makeTempDir({ prefix: 'splat-finish-test-' })
+  const input = await makeInput(tmp)
+  const outputs: string[] = []
+  const result = await runSplatFinish({
+    splatPlyPath: input,
+    outputSogPath: `${tmp}/scan.sog`,
+    outputCompressedPlyPath: `${tmp}/scan.compressed.ply`,
+    cliPath: process.execPath,
+    _spawn: async (_bin, args) => {
+      const out = args[args.length - 1]
+      outputs.push(out.split('/').pop() ?? out)
+      if (out.endsWith('.sog')) return { code: 1, stderr: 'sog boom' } // the slow leg fails
+      await fs.writeFile(out, new Uint8Array(8))
+      return { code: 0, stderr: '' }
+    },
+  })
+  assertEquals(outputs, ['scan.compressed.ply', 'scan.sog'], 'the cheap leg is started before the SOG leg')
+  assertEquals(result.status, 'error')
+  const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-finish.manifest.json`, 'utf8'))
+  assertEquals(manifest.legs.compressedPly.status, 'ok')
+  assertEquals(manifest.legs.sog.status, 'error')
+  assertEquals(manifest.legs.sog.exitCode, 1)
+  assertStringIncludes(manifest.error, 'splat-transform (sog) exited 1')
+  const written = await fs.stat(`${tmp}/scan.compressed.ply`).then(s => s.isFile(), () => false)
+  assertEquals(written, true, 'the compressed PLY is on disk')
+  await fs.rm(tmp, { recursive: true })
+})
+
+test('a run stopped while the compressed leg runs does not start the SOG leg', async () => {
+  const tmp = await makeTempDir({ prefix: 'splat-finish-test-' })
+  const input = await makeInput(tmp)
+  const controller = new AbortController()
+  const started: string[] = []
+  const result = await runSplatFinish({
+    splatPlyPath: input,
+    outputSogPath: `${tmp}/scan.sog`,
+    outputCompressedPlyPath: `${tmp}/scan.compressed.ply`,
+    cliPath: process.execPath,
+    signal: controller.signal,
+    _spawn: async (_bin, args) => {
+      const out = args[args.length - 1]
+      started.push(out.split('/').pop() ?? out)
+      await fs.writeFile(out, new Uint8Array(8))
+      controller.abort() // the job is given up while its first leg is running
+      return { code: 0, stderr: '' }
+    },
+  })
+  assertEquals(started, ['scan.compressed.ply'], 'a stopped run starts no further leg')
+  assertEquals(result.status, 'error')
+  const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-finish.manifest.json`, 'utf8'))
+  assertEquals(manifest.legs.compressedPly.status, 'ok')
+  assertEquals(manifest.legs.sog.status, 'error')
+  assertStringIncludes(manifest.legs.sog.error, 'not started')
+  await fs.rm(tmp, { recursive: true })
+})

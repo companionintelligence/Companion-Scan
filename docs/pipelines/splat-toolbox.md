@@ -273,7 +273,20 @@ CLI (an npm devDependency, run via node) on a scan's trained
 - `<base>.compressed.ply` — SuperSplat compressed PLY, ~4x smaller (26.5% on
   the fixture); loads through Spark's standard PLY path.
 - `<base>.splat-finish.manifest.json` — status, `sizes`
-  (`inputBytes`/`sogBytes`/`compressedBytes`), timing.
+  (`inputBytes`/`sogBytes`/`compressedBytes`), timing, and `legs`: each leg's
+  outcome (`status`, `exitCode`, `error`; for a leg that landed its file, `path`
+  and `bytes`).
+
+The compressed PLY leg runs first. It is one pass that finishes quickly at any
+size, while the SOG leg's CPU k-means grows with the splat count and with how
+varied the SH data is. The SOG leg still runs on the CPU by default, and each leg
+has a one-hour default budget; neither yet depends on the host's GPU or on the
+splat count. A SOG leg that fails or is stopped does not take the compressed PLY
+down with it: the file stays on disk and `legs.compressedPly` records it as
+landed. The run is `error` in that case, and only an `ok` run sets `sogPath` and
+`compressedPlyPath`. A run stopped while the compressed PLY leg runs does not
+start the SOG leg. `tests/unit/server/splat_finish.test.ts` pins the order and
+the per-leg record.
 
 The viewer's splat layer **prefers the finished artifacts** (`.sog`, then
 `.compressed.ply`); the Splat Toolbox shows the compressed sizes and a
