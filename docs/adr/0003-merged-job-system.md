@@ -169,10 +169,20 @@ accepting requests:
 
 **Recovery algorithm: requeue-always, not type-dependent.** Every job type re-runs
 from scratch on recovery, matching `JobQueue`'s existing behavior for `optimize-scan`.
-Justification: the single-process-server assumption holds (a `processing`/`queued`
-job found at boot definitely has no live worker — the boot *is* the fresh process),
-and no active `_run*Job` has a known non-idempotent side effect that requeue-always
-would corrupt:
+Justification: the single-process-server assumption holds (the boot *is* the fresh
+process), and a `processing`/`queued` job found at boot has no live worker, **because
+the boot first stops the ones the last server left**. That is not true of itself: a
+tool the server starts is a child, and a child outlives a server that is killed
+(`node --watch` sends SIGTERM and starts the next one at once). Every child a runner
+starts under a deadline therefore leads a process group of its own, which the server
+stops when it stops and records in `WORKER_GROUPS_DIR`, and the boot stops the
+recorded groups still running before `recoverWorldJobsOnBoot` requeues anything
+(`server/run_with_deadline.ts` `groupRunsByDefault`, `server/subprocess.ts`
+`stopLeftoverProcessGroups`; `tests/unit/server/native_tool_stop.test.ts`). Before this
+the native tools (Brush, Spirula, splat-transform, COLMAP) were not groups, and a
+silent one kept the GPU while the restarted server ran the same job beside it. No
+active `_run*Job` has a known non-idempotent side effect that requeue-always would
+corrupt:
 - `lingbot-map-reconstruct`/`splat-train`/`splat-detect`/`splat-finish` each write
   deterministic output paths and overwrite on re-run; a wasted partial GPU run
   (`splat-train`) is a cost, not a correctness bug.

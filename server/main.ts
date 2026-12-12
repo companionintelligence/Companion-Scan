@@ -181,7 +181,7 @@ import {
   worldIsInUse,
 } from './place_deletion.ts'
 import { KEYFRAME_RETENTION_ENV, keyframePurgeFailure, purgeRequestFromPayload, runKeyframePurge, scheduleKeyframeRetention } from './keyframe_retention.ts'
-import { budgetFromEnv, runWithDeadline } from './run_with_deadline.ts'
+import { budgetFromEnv, groupRunsByDefault, runWithDeadline } from './run_with_deadline.ts'
 import { eligibleOnDiskForWorld } from './wp-a-prune-count.ts'
 import { worldStrictAuthOn } from './wp-a-auth.ts'
 import {
@@ -9245,6 +9245,10 @@ for (const left of await stopLeftoverProcessGroups(WORKER_GROUPS_DIR)) {
   }
 }
 stopProcessGroupsOnExit(WORKER_GROUPS_DIR)
+// The native tools too (Brush, Spirula, splat-transform, COLMAP): from here on every child a runner starts under a
+// deadline leads a group of its own, which the call above stops with the server and the next boot stops, before it
+// requeues the job, when this server is killed outright (server/run_with_deadline.ts).
+groupRunsByDefault()
 await recoverWorldJobsOnBoot()
 scheduleKeyframeRetention(process.env[KEYFRAME_RETENTION_ENV], () => enqueueKeyframePurgeJob({ dryRun: false }))
 

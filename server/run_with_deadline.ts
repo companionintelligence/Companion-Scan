@@ -12,15 +12,16 @@
  * failure handling and only gains a timeout reason.
  *
  * SIGKILL stops only the process it is sent to, unless the child was started
- * with `processGroup` (subprocess.ts), as the Python workers are, PhysAg3D's
- * aside: then it goes to the child's whole process group. Otherwise a launcher's
- * own children (a bash script running python, say) keep the stdout pipe open, so
- * `output()` can outlive the kill. The helper stops waiting KILL_GRACE_MS after
- * the kill. If the child's output has arrived by then, it is returned with the
- * timeout reason. If the pipes are still open, the helper returns empty stdout
- * and stderr, exit code 137 and the same timeout reason, so anything the child
- * wrote before the kill is lost. Keeping that partial output would mean reading
- * the pipes as they arrive, which this helper does not do.
+ * with `processGroup` (subprocess.ts): then it goes to the child's whole process
+ * group. The Python workers are started so, and so is every other child the
+ * server runs here (`groupRunsByDefault`), PhysAg3D's aside. Otherwise a
+ * launcher's own children (a bash script running python, say) keep the stdout
+ * pipe open, so `output()` can outlive the kill. The helper stops waiting
+ * KILL_GRACE_MS after the kill. If the child's output has arrived by then, it is
+ * returned with the timeout reason. If the pipes are still open, the helper
+ * returns empty stdout and stderr, exit code 137 and the same timeout reason, so
+ * anything the child wrote before the kill is lost. Keeping that partial output
+ * would mean reading the pipes as they arrive, which this helper does not do.
  */
 import { isServerSessionId } from '../src/shared/session-id.ts'
 import * as fs from 'node:fs/promises'
@@ -33,6 +34,27 @@ export const KILL_GRACE_MS = 5_000
 export const MAX_TIMER_MS = 2_147_483_647
 
 const EXPIRED = Symbol('deadline-expired')
+
+/** Whether a run whose caller does not say starts its child as the leader of a process group of its own. */
+let groupsByDefault = false
+
+/**
+ * From now on a child started here leads a process group of its own unless its caller passes `processGroup: false`.
+ * Called once, by server/main.ts, where it sets up stopping the server's groups with it (`stopProcessGroupsOnExit`).
+ *
+ * The native tools (Brush, Spirula, splat-transform, COLMAP) are not started with `processGroup` by their own runners,
+ * so the server's stop and its next boot never reached them: a tool that writes nothing to its pipes, and so never dies
+ * of a broken one, kept the GPU after a restart, and the restarted server requeued its job and ran another beside it.
+ * Done here, once, every deadline-bounded child is covered, those and the ones added later, and a deadline's kill
+ * reaches what a launcher started too.
+ *
+ * A process that has not called this (a script, a unit test) starts its children as before, in the process group of
+ * whoever ran it, which a Ctrl-C reaches. That is on purpose: only a process that stops its groups when it stops may
+ * start them.
+ */
+export function groupRunsByDefault(): void {
+  groupsByDefault = true
+}
 
 export interface DeadlineOutput extends CommandOutput {
   /**
@@ -91,7 +113,7 @@ export async function runWithDeadline(
   signal?: AbortSignal,
 ): Promise<DeadlineOutput> {
   if (signal?.aborted) return notStarted(abortReasonOf(signal))
-  const child = await spawnCommand(bin, options)
+  const child = await spawnCommand(bin, { ...options, processGroup: options.processGroup ?? groupsByDefault })
   const exited = child.output()
 
   let timer: ReturnType<typeof setTimeout> | undefined

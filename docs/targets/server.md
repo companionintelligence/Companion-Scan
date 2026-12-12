@@ -153,16 +153,24 @@ the multi-arch image to GHCR, and a run from `main` moves `:latest`.
   [README.md](../../README.md#first-run-setup-status-and-settings). Where each external tool is
   found, and how to install it, is in
   [README.md](../../README.md#reconstruction-toolchain-all-optional).
-- Stopping the server stops the Python workers it started, with what they started: each runs in a
-  process group of its own, which the server stops on SIGINT, SIGTERM, SIGHUP and exit. A server
+- Stopping the server stops the workers and native tools it started, with what they started: each
+  runs in a process group of its own, which the server stops on SIGINT, SIGTERM, SIGHUP and exit.
+  That is every child a runner starts under a deadline (`groupRunsByDefault` in
+  `server/run_with_deadline.ts`, which `server/main.ts` calls at boot): the Python workers, and
+  Brush, Spirula, splat-transform and COLMAP with them, PhysAg3D's `execute.py` aside. A server
   killed outright leaves a record of each in `WORKER_GROUPS_DIR` (`.runtime/worker-groups/` by
   default), and the next start stops any still running before it requeues their jobs, and logs
   `[workers] stopped process group …` (`tests/unit/server/worker_groups_server.test.ts`). The
   workers also stop as soon as the server that started them is gone: the repo's own (panoptic,
   LingBot-Map, floor plan) by themselves, splat-detect's and SenseNova's under
   `server/exit_with_parent.ts` (`tests/unit/server/process_groups.test.ts`,
-  `tests/unit/python/test_exit_with_parent.py`). Not covered: PhysAg3D's `execute.py`, the native
-  tools (COLMAP, Brush, Spirula; SplatKit stops itself) and Windows.
+  `tests/unit/python/test_exit_with_parent.py`). The native tools have no such watcher (SplatKit
+  stops itself): a server killed outright leaves one running until the next start, which stops it
+  from its record before it requeues the job (`tests/unit/server/native_tool_stop.test.ts`).
+  Not covered: PhysAg3D's `execute.py`, which stops its own worker at its budget and runs in a
+  session no group stop reaches, a tool that ignores SIGTERM and SIGKILL (the next start logs
+  `could not stop`), a tool started by a server from before this, which left no record, and
+  Windows.
 
 Ask a running box what it has: `GET /health` reports the inference engine, and `GET /capabilities`
 (or `node server/capabilities.ts` from a shell) reports every external
