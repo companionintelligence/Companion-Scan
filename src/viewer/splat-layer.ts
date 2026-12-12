@@ -235,6 +235,15 @@ export class SplatLoadError extends Error {
   }
 }
 
+/**
+ * How many splats a finished file holds when splat-finish's clean-up took some out, which leaves the .sog and the
+ * compressed PLY with fewer than the trained splat. Undefined for the raw PLY, and where nothing says.
+ */
+function finishedSplatCount(source: SplatLayerSource, finish: SplatFinishManifest | undefined): number | undefined {
+  if (source === 'ply' || finish?.status !== 'ok' || finish.clean?.status !== 'ok') return undefined
+  return finish.clean.outputCount
+}
+
 /** What the manifests say about one artifact's weight. */
 function splatArtifactSize(
   source: SplatLayerSource,
@@ -243,7 +252,7 @@ function splatArtifactSize(
 ): SplatArtifactSize {
   const known = (n: unknown): number | null => typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null
   const done = finish?.status === 'ok' ? finish : undefined
-  const splats = known(train.gaussianCount) ?? known(done?.gaussianCount)
+  const splats = known(finishedSplatCount(source, finish)) ?? known(train.gaussianCount) ?? known(done?.gaussianCount)
   const sizes = done?.sizes
   const recorded = known(
     source === 'sog' ? sizes?.sogBytes : source === 'compressed-ply' ? sizes?.compressedBytes : sizes?.inputBytes,
@@ -329,7 +338,8 @@ export function formatSplatReadyStatus(
 
 /**
  * One-line summary of a finish run for the toolbox stats, e.g.
- * "Compressed: 350.6 KB .sog · 740.7 KB .compressed.ply (13% of 2.8 MB)".
+ * "Compressed: 350.6 KB .sog · 740.7 KB .compressed.ply (13% of 2.8 MB)", with
+ * the count the clean-up removed after it when it removed any.
  * Returns '' when the finish job hasn't succeeded (yet).
  */
 export function formatFinishStats(finish: SplatFinishManifest | undefined): string {
@@ -346,7 +356,10 @@ export function formatFinishStats(finish: SplatFinishManifest | undefined): stri
   const ratio = typeof input === 'number' && input > 0 && typeof smallest === 'number'
     ? ` (${Math.max(1, Math.round((smallest / input) * 100))}% of ${formatBytes(input)})`
     : ''
-  return `Compressed: ${parts.join(' · ')}${ratio}`
+  const clean = finish.clean?.status === 'ok' ? finish.clean : undefined
+  const removed = (clean?.inputCount ?? 0) - (clean?.outputCount ?? clean?.inputCount ?? 0)
+  const cleaned = removed > 0 ? `, ${removed.toLocaleString('en-US')} stray blobs removed` : ''
+  return `Compressed: ${parts.join(' · ')}${ratio}${cleaned}`
 }
 
 /**
@@ -880,7 +893,7 @@ export async function fetchScanSplatLayer(
     plyUrl: loadedFrom.url,
     loadedSource: loadedFrom.source,
     ...(refused.length > 0 ? { refused } : {}),
-    gaussianCount: manifest.gaussianCount ?? loaded.mesh.numSplats,
+    gaussianCount: finishedSplatCount(loadedFrom.source, finish) ?? manifest.gaussianCount ?? loaded.mesh.numSplats,
   }
 }
 

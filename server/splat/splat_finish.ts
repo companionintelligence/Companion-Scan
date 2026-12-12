@@ -13,6 +13,9 @@
  *   <base>.compressed.ply  SuperSplat compressed PLY — ~4x smaller, loads
  *                          through Spark's standard PLY path.
  *
+ * With the clean-up on (the `clean` option; splat_clean.ts) both are made from a
+ * copy of the splat with its stray blobs taken out. The `.splat.ply` is not written.
+ *
  * The driver never hard-crashes the server:
  *   - a missing input splat, a missing splat-transform CLI or a missing node
  *     yields a `skipped` result with a remediation hint (exactly like
@@ -34,6 +37,8 @@
  */
 
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
+import { makeTempDir } from '../fs_util.ts'
+import { cleanSplat, type SplatCleanInputs } from './splat_clean.ts'
 import { countPlyVertices } from './splat_train.ts'
 import { budgetFromEnv, finishRun, intFromEnv, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
 // The manifest types live in src/world/manifests.ts, not here — see that
@@ -70,6 +75,11 @@ export interface SplatFinishRunOptions {
   gpu?: string
   /** SH-compression k-means iterations. Env SPLAT_FINISH_SH_ITERS, then 10. */
   iterations?: number
+  /**
+   * Take stray blobs out before the small files are written (splat_clean.ts, which says what each rule needs to
+   * know). Off when absent. The floater rule runs only when `gpu` or SPLAT_FINISH_GPU names an adapter.
+   */
+  clean?: SplatCleanInputs
   /**
    * For testing: whether `bin` is a node that can be run. Defaults to the
    * shared resolver, so a `_spawn` test does not depend on the host's node.
@@ -243,18 +253,33 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     ...toolSkip(nodeLookup, { found: false, path: nodeBin, searched: [nodeBin] }, 'node for splat-transform'),
   }, 0, legLog(run))
 
-  // 4. Two legs, cheapest first. The compressed PLY is one pass and finishes quickly at any size; the SOG bundle's
-  //    k-means can run for a long time on a large scene. Each leg records its own outcome in `legs`, so a SOG leg that
-  //    fails or is stopped leaves the compressed PLY in place, and the manifest says that it is usable. A run stopped
-  //    while the compressed leg runs does not start the SOG leg.
-  const compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, opts.splatPlyPath, opts.outputCompressedPlyPath), opts)
+  // 4. The clean-up, when asked for. Its copy is what both legs read; it goes once they have.
+  const workDir = opts.clean ? await makeTempDir({ prefix: 'splat-clean-' }) : null
+  let compressedRun: LegRun
+  let sogRun: LegRun | null = null
+  try {
+    let input = opts.splatPlyPath
+    if (opts.clean && workDir) {
+      const cleaned = await cleanForLegs(nodeBin, opts, params.cliPath, workDir, opts.clean)
+      baseManifest.clean = cleaned.report
+      input = cleaned.path ?? input
+    }
+
+    // 5. Two legs, cheapest first. The compressed PLY is one pass and finishes quickly at any size; the SOG bundle's
+    //    k-means can run for a long time on a large scene. Each leg records its own outcome in `legs`, so a SOG leg
+    //    that fails or is stopped leaves the compressed PLY in place, and the manifest says that it is usable. A run
+    //    stopped while the compressed leg runs does not start the SOG leg.
+    compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, input, opts.outputCompressedPlyPath), opts)
+    if (!opts.signal?.aborted && !isMissingNode(compressedRun)) {
+      sogRun = await runLeg(nodeBin, buildSogArgs(params.cliPath, input, opts.outputSogPath, params), opts)
+    }
+  } finally {
+    if (workDir) await fs.rm(workDir, { recursive: true, force: true })
+  }
   if (isMissingNode(compressedRun)) return skipNoNode(compressedRun)
-  const sogRun = opts.signal?.aborted
-    ? null
-    : await runLeg(nodeBin, buildSogArgs(params.cliPath, opts.splatPlyPath, opts.outputSogPath, params), opts)
   if (sogRun && isMissingNode(sogRun)) return skipNoNode(sogRun)
 
-  // 5. Each leg's output is checked on its own. A leg that exited 0 but left no file is an error of that leg.
+  // 6. Each leg's output is checked on its own. A leg that exited 0 but left no file is an error of that leg.
   const compressedInfo = await statQuietly(opts.outputCompressedPlyPath)
   const sogInfo = await statQuietly(opts.outputSogPath)
   const legs: SplatFinishLegs = {
@@ -265,7 +290,7 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   }
   const log = [legLog(compressedRun), sogRun ? legLog(sogRun) : ''].join('\n').trim()
 
-  // 6. Any failed leg fails the run. The manifest keeps every leg's outcome, so a leg that succeeded stays usable.
+  // 7. Any failed leg fails the run. The manifest keeps every leg's outcome, so a leg that succeeded stays usable.
   const failed = [legs.compressedPly, legs.sog].filter(leg => leg.status === 'error')
   if (failed.length > 0) {
     return _finish(manifestPath, {
@@ -302,6 +327,29 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     log,
     exitCode: 0,
   }
+}
+
+/** The clean-up, run with the same CLI, deadline and stop signal as the legs. A tool it cannot run is its error. */
+function cleanForLegs(
+  nodeBin: string,
+  opts: SplatFinishRunOptions,
+  cliPath: string,
+  workDir: string,
+  inputs: SplatCleanInputs,
+) {
+  return cleanSplat({
+    ...inputs,
+    inputPath: opts.splatPlyPath,
+    workDir,
+    // Unlike the SOG leg, which falls back to the CPU: the floater filter has none.
+    gpu: opts.gpu ?? process.env.SPLAT_FINISH_GPU,
+    signal: opts.signal,
+    runTool: async (args) => {
+      const run = await runLeg(nodeBin, [cliPath, ...args], opts)
+      if ('spawnError' in run) return { code: 3, stderr: errorText(run.spawnError) }
+      return { code: run.code, stderr: run.timeoutReason ? `${run.timeoutReason}. ${run.stderr}` : run.stderr }
+    },
+  })
 }
 
 /** A leg's process outcome, or the error that kept it from starting. */

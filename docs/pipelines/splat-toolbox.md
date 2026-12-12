@@ -281,7 +281,10 @@ CLI (an npm devDependency, run via node) on a scan's trained
 - `<base>.splat-finish.manifest.json` — status, `sizes`
   (`inputBytes`/`sogBytes`/`compressedBytes`), timing, and `legs`: each leg's
   outcome (`status`, `exitCode`, `error`; for a leg that landed its file, `path`
-  and `bytes`).
+  and `bytes`), and `clean` when the clean-up was asked for.
+
+With the [clean-up](#clean-up-opt-in) on, both are made from a copy of the splat
+with its stray blobs taken out.
 
 The compressed PLY leg runs first. It is one pass that finishes quickly at any
 size, while the SOG leg's CPU k-means grows with the splat count and with how
@@ -361,6 +364,7 @@ manually re-run it after tuning, via the job queue.
   ```
 
 **Env:** `SPLAT_FINISH_AUTO` (default on; `0` disables the auto-chain),
+`SPLAT_FINISH_CLEAN` (default off; `1` turns on the [clean-up](#clean-up-opt-in)),
 `SPLAT_FINISH_GPU` (default `cpu`; a WebGPU adapter index from `-L` — dawn/
 Vulkan numbering, NOT a HIP id), `SPLAT_FINISH_SH_ITERS` (k-means iterations,
 default 10), `SPLAT_TRANSFORM_CLI` (override the cli.mjs path),
@@ -369,6 +373,50 @@ node → a `skipped` manifest with a remediation (a missing node used to fail th
 job); a CLI crash or a run with no output → an `error` manifest carrying the
 stderr tail. `GET /capabilities` reports node and the CLI as the
 `splat-finish-node` and `splat-transform-cli` rows.
+
+### Clean-up (opt-in)
+
+`SPLAT_FINISH_CLEAN=1` has `splat-finish`, and `scripts/scan-room.ts`, take stray blobs out of a copy of the trained
+splat and make the `.sog` and `.compressed.ply` from that copy (`server/splat/splat_clean.ts`,
+`tests/unit/server/splat_clean.test.ts`). The `.splat.ply` is only read, so it keeps every blob: turn the switch off and
+run `splat-finish` again to have them back. It is off by default.
+
+Five rules run in this order, each on what the one before it left:
+
+| Rule | Removes | Runs when |
+|---|---|---|
+| `nonFinite` | NaN and most infinite values (`splat-transform -N`) | always |
+| `faint` | raw opacity -3.5 or less, about 3% opaque (`-V`) | always |
+| `oversized` | longer than 1.5 m along an axis (`-V`) | the splat's unit is the metre |
+| `unseen` | the centre is in the picture of fewer than 3 training cameras; with metres, a camera counts from 0.1 m to 5 m | the cameras are known (Brush, SplatKit) |
+| `floaters` | adds nothing to any solid 5 cm voxel (`-G 0.05,0.5,0.1`) | the unit is the metre and `SPLAT_FINISH_GPU` names an adapter |
+
+The opacity, size and three-camera thresholds are those of Auki Network's
+[splatter-server](https://github.com/aukilabs/splatter-server) (MIT, see [NOTICE.md](../../NOTICE.md)).
+
+- **Units.** Trained on the phone's poses, a splat is in the capture's unit: metres from WebXR and the apps, an estimate
+  of them from 8th Wall's absolute scale. Trained on solved poses, or on a responsive-scale capture, it has no metre, so
+  `oversized`, `floaters` and the depth limits do not run.
+- **Cameras.** Brush's are read from the dataset's `transforms.json`, SplatKit's from the keyframes, turned as its PLY
+  is. A Spirula splat gets no `unseen` rule: whether it writes its splat in its dataset's frame has not been checked.
+- **SplatKit's background**, the sphere it bakes into the end of its PLY, is held back from every rule and put back. A
+  train manifest without `backgroundCount` (runs from before the driver recorded it) leaves `oversized`, `unseen` and
+  `floaters` off, since they could remove it.
+- **A cap.** A rule other than `nonFinite` that would remove more than a quarter of what it is given is not applied, and
+  the manifest says so. Strays are not that many, so such a rule is wrong about the scan (its unit, or its cameras).
+- **Without a GPU** the floater rule, which has no CPU form, is skipped and says so. The others run.
+
+The finish manifest records it as `clean`: `status` (`ok`, `skipped`, `error`), `inputCount`, `outputCount`,
+`backgroundCount`, `cameraCount`, `metres`, and `rules`, where each rule has its `removed` count and, when it did not run,
+why (`skipped`). A clean-up that fails leaves the finish to compress the whole splat. The job's result line says how many
+blobs came off, the Splat Toolbox shows the count after the compressed sizes, and the finished files are sized by the
+count they kept.
+
+Limits:
+
+- The three-camera test asks only whether a blob is inside a camera's picture, not whether something stands in front of
+  it. A stray behind a wall that cameras face is kept.
+- No rule judges colour or shape, and there is no smallest size, so haze that cameras saw is kept.
 
 ---
 
