@@ -122,6 +122,13 @@ at `b0771b4` with `npm start`:
 - On 2026-12-11 Homebrew's COLMAP 4.2.1 passed all 9 `COLMAP_E2E=1` tests there are by now, one of
   them the same walk with every third picture upright. Its matchers abort in faiss, and the server
   then runs them without it ([COLMAP_SETUP.md](COLMAP_SETUP.md)).
+- On 2026-12-12 LingBot-Map ran on this Mac's GPU with the published `lingbot-map.pt` (torch 2.13.0,
+  fp32), on photos of a rendered room: the worker on its own, and once through the server, from
+  `POST /ingest-photos` with 120 photos to the `.lingbot.glb` and the LAS download, done 62 s after
+  the upload. The cloud is the room, and the cameras are 11 to 19 cm off
+  ([results](../pipelines/lingbot-map.md#measured-with-the-real-model)). With its interpreter and
+  checkpoint set, `node server/capabilities.ts` reported `torch: 2.13.0 → mps`, an Apple GPU and the
+  job READY. No real capture was used.
 
 ## Operating systems
 
@@ -133,7 +140,7 @@ at `b0771b4` with `npm start`:
 | COLMAP pose solve | **VERIFIED** (3.13.0 CUDA build, CPU features) | **VERIFIED on rendered rooms** with Homebrew's COLMAP 4.1.1 and 4.2.1 (`brew install colmap`, built without CUDA), 2026-12-02 to 2026-12-11 (above): the joint solve, the single-session solve of the colmap-poses job, the photo method of `place-register` and the pose refinement. 4.x names two options differently from 3.13, and the stages pass the names the binary lists ([COLMAP_SETUP.md](COLMAP_SETUP.md#option-names-313-and-4x); `tests/unit/server/colmap_options.test.ts`). No real capture has been solved on a Mac | UNVERIFIED | UNVERIFIED |
 | Brush splat training | **VERIFIED** — one session, from a synthetic walkthrough video, trained end to end on 2026-08-30 (15k iterations, 37.5 MB `.ply`, 166 s; ADR 0007), and the probe found and version-stamped it | UNVERIFIED (needs Metal) | UNVERIFIED | UNVERIFIED |
 | Spirula splat training | **VERIFIED** (binary + version only) | **Known not to work** — releases are `ubuntu-vulkan-x86_64` | Known not to work | UNVERIFIED |
-| Panoptic / splat-detect / LingBot-Map workers | **VERIFIED** (panoptic venv only) | Panoptic and LingBot-Map UNVERIFIED. splat-detect **known not to work** as set up here: [its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA | As on Apple Silicon | UNVERIFIED |
+| Panoptic / splat-detect / LingBot-Map workers | **VERIFIED** (panoptic venv only) | LingBot-Map **VERIFIED on a rendered room**, 2026-12-12 (above). Panoptic UNVERIFIED. splat-detect **known not to work** as set up here: [its setup](../splat-detect.md#setup) builds gsplat's CUDA kernels against a CUDA build of torch, and macOS has no CUDA | As on Apple Silicon | UNVERIFIED |
 
 "VERIFIED (binary + version only)" means the probe found and version-stamped the tool on this
 box. It does **not** mean a capture was pushed through it. Brush is the one trainer that was:
@@ -162,10 +169,11 @@ measurement lives. Spirula has not trained a capture here.
 
 | | NVIDIA / CUDA | AMD / ROCm | Apple Silicon / Metal + MPS | Intel / XPU | CPU only |
 | --- | --- | --- | --- | --- | --- |
-| Driver detected by the report | **VERIFIED** (nvidia-smi, on an RTX 4080 Laptop in the 2026-08-30 probe and an RTX 3070 on 2026-11-12) | UNVERIFIED (`rocminfo` / `rocm-smi` probe never exercised on AMD hardware) | UNVERIFIED (derived from `process.platform` and `process.arch`, no hardware) | UNVERIFIED — the report does not probe Intel GPU hardware; the torch check below is the only signal |
-| torch reports the device | **VERIFIED** — `2.13.0+cu130` (2026-08-30) and `2.11.0+cu128` on an RTX 3070 (2026-11-12): `cuda_available=True`, `version.hip=None` | UNVERIFIED | UNVERIFIED | UNVERIFIED — `torch.xpu.is_available()` is probed; a CUDA wheel answers `False` | **VERIFIED** — a torch-less `python3` is reported as such |
-| Worker device resolution (`scripts/_torch_device.py`) | **VERIFIED** on real torch 2.11.0+cu128, RTX 3070, 2026-11-12: auto → `cuda (NVIDIA CUDA, fp16)`; an fp16 autocast forward ran on the GPU; an explicit `xpu` request downgraded to CPU with a reason | UNVERIFIED — fake-torch unit tests only | UNVERIFIED — fake-torch unit tests only; fp32 until fp16 is measured (`tests/unit/python/test_torch_device.py`); the workers and the detection service set `PYTORCH_ENABLE_MPS_FALLBACK` | UNVERIFIED — fake-torch unit tests only; fp32 by policy | VERIFIED — the resolver's CPU path |
+| Driver detected by the report | **VERIFIED** (nvidia-smi, on an RTX 4080 Laptop in the 2026-08-30 probe and an RTX 3070 on 2026-11-12) | UNVERIFIED (`rocminfo` / `rocm-smi` probe never exercised on AMD hardware) | **VERIFIED** on an M2 Max, 2026-12-12 (derived from `process.platform` and `process.arch`; nothing is asked of the hardware) | UNVERIFIED — the report does not probe Intel GPU hardware; the torch check below is the only signal |
+| torch reports the device | **VERIFIED** — `2.13.0+cu130` (2026-08-30) and `2.11.0+cu128` on an RTX 3070 (2026-11-12): `cuda_available=True`, `version.hip=None` | UNVERIFIED | **VERIFIED** — `2.13.0 → mps` on an M2 Max (2026-12-12) | UNVERIFIED — `torch.xpu.is_available()` is probed; a CUDA wheel answers `False` | **VERIFIED** — a torch-less `python3` is reported as such |
+| Worker device resolution (`scripts/_torch_device.py`) | **VERIFIED** on real torch 2.11.0+cu128, RTX 3070, 2026-11-12: auto → `cuda (NVIDIA CUDA, fp16)`; an fp16 autocast forward ran on the GPU; an explicit `xpu` request downgraded to CPU with a reason | UNVERIFIED — fake-torch unit tests only | **VERIFIED** on real torch 2.13.0, M2 Max, 2026-12-12: auto → `mps`, fp32 until fp16 is measured (`tests/unit/python/test_torch_device.py`); the workers and the detection service set `PYTORCH_ENABLE_MPS_FALLBACK` | UNVERIFIED — fake-torch unit tests only; fp32 by policy | VERIFIED — the resolver's CPU path |
 | Panoptic segmentation (Mask2Former) | **VERIFIED** end to end on 2026-11-12, RTX 3070: two real phone frames → 10 segments, device `cuda (NVIDIA CUDA, fp16)` | UNVERIFIED | UNVERIFIED | UNVERIFIED | Unmeasured here |
+| LingBot-Map | UNVERIFIED since the worker changed on 2026-12-12. The August run on an RTX 4080 finished, and its cloud was noise | UNVERIFIED | **VERIFIED** on a rendered room, M2 Max, 2026-12-12 (above). No real capture | UNVERIFIED | Ran on 4 photos, on the M2 Max's CPU, 2026-12-12 |
 | ffmpeg ingest | **VERIFIED** | UNVERIFIED | UNVERIFIED | UNVERIFIED | works — ffmpeg here is CPU |
 | COLMAP poses | **VERIFIED** | UNVERIFIED | **VERIFIED** on rendered rooms, on the CPU, with COLMAP 4.1.1: the colmap-poses job's solve registered 28 of 28 frames of one rendered walk, 2026-12-03 (`tests/unit/server/colmap_toy_sfm.test.ts`; the COLMAP row of the OS table). No real capture | UNVERIFIED | works by design — `USE_GPU = '0'` in colmap_poses.ts, CPU feature extraction is the portable default |
 | Brush / Spirula training | Brush trained once, end to end, on the 2026-08-30 host, which has an NVIDIA GPU (ADR 0007); which adapter wgpu used is not recorded. Spirula UNVERIFIED (found and version-stamped, never run) | UNVERIFIED (Vulkan) | UNVERIFIED (Brush needs Metal; Spirula has no macOS build here) | UNVERIFIED (Vulkan) | **Known not to work** — both need a Vulkan/Metal device |
@@ -193,7 +201,8 @@ device on a single-GPU AMD box. On a multi-GPU AMD box, set it to choose the car
 ### Apple Silicon
 
 The 2026-12-02 run on an M2 Max ([above](#what-was-measured-and-where)) checked the server, not
-what this section describes, so everything in it is still UNVERIFIED by reading:
+what this section describes. The LingBot-Map run of 2026-12-12 checked the first two points below.
+The rest is still UNVERIFIED by reading:
 
 - The report detects Apple Silicon from `platform === 'darwin' && arch === 'aarch64'`, read from
   `process.platform` and `process.arch` (Node's `arm64` is reported as `aarch64`, `hostArch` in

@@ -29,6 +29,7 @@ import io
 import json
 import math
 import os
+import pickle
 import sys
 import tempfile
 import types
@@ -318,6 +319,13 @@ def decode(pose_enc, size):
     return Tensor([[c2w for c2w, _, _ in pose_enc]]), Tensor([lenses])
 
 
+class Positions:
+    """Upstream's table of 3D positions: made in 64-bit numbers, and not a weight, so `Module.to` does not move it."""
+
+    def __init__(self):
+        self.freqs = types.SimpleNamespace(dtype="complex128", to=lambda dtype: types.SimpleNamespace(dtype=dtype))
+
+
 # One name per part is enough: the worker asks only whether a part has any weight.
 PUBLISHED = ("aggregator.rope3d", "aggregator.scale_token", "camera_head.trunk", "depth_head.scratch")
 
@@ -335,6 +343,10 @@ def model_class(room, made, answer=None):
             parts = {"camera_head.trunk": enable_camera, "depth_head.scratch": enable_depth,
                      "point_head.scratch": enable_point, "local_point_head.scratch": enable_local_point}
             self.names += [name for name, built in parts.items() if built]
+            self.positions = Positions() if enable_3d_rope else None
+
+        def modules(self):
+            return [part for part in (self, self.positions) if part]
 
         def state_dict(self):
             return dict.fromkeys(self.names)
@@ -350,6 +362,9 @@ def model_class(room, made, answer=None):
 
         def __call__(self, images):
             assert images.shape == (len(room.sizes), 3, room.height, SIZE)
+            # The table goes to the GPU here, at the first picture. This is what an Apple GPU says to 64-bit numbers.
+            if self.positions and self.positions.freqs.dtype == "complex128":
+                raise TypeError("Cannot convert a MPS Tensor to float64 dtype as the MPS framework doesn't support float64.")
             return room.answer() if answer is None else answer
 
     return GCTStream
@@ -378,7 +393,15 @@ class RoomCase(unittest.TestCase):
         made = {}
         checkpoint = self.session / "lingbot-map.pt"
         checkpoint.write_bytes(b"")
-        torch = types.SimpleNamespace(load=lambda *_, **__: dict.fromkeys(weights), no_grad=contextlib.nullcontext)
+
+        def load(_path, **how):
+            made["load"] = how
+            if isinstance(weights, Exception):
+                raise weights
+            return dict.fromkeys(weights)
+
+        torch = types.SimpleNamespace(load=load, no_grad=contextlib.nullcontext,
+                                      complex64="complex64", complex128="complex128")
         upstream = {
             "GCTStream": model_class(room, made, answer),
             "load_and_preprocess_images": lambda paths, mode, image_size, patch_size: Tensor(room.pictures),
@@ -476,16 +499,20 @@ class ThePosesFile(RoomCase):
             with self.subTest(size=size):
                 self.run_worker(self.walk(size, size))
                 lens = self.poses()["camera"]
+                self.assertNotIn("otherCameras", self.poses())
                 want = {"fx": FOCAL, "fy": FOCAL, "cx": size[0] / 2, "cy": size[1] / 2, "width": size[0], "height": size[1]}
                 self.assertEqual(lens.keys(), want.keys())
                 for key, value in want.items():
                     self.assertAlmostEqual(lens[key], value, delta=1e-2)
 
-    def test_a_walk_with_photos_of_two_shapes_gives_the_lens_of_the_commoner(self):
+    def test_a_walk_with_photos_of_two_shapes_gives_a_lens_for_each_the_commoner_first(self):
         self.run_worker(self.walk(self.LANDSCAPE, self.PORTRAIT, self.PORTRAIT, focals=(1000, 880, 920)))
-        lens = self.poses()["camera"]
-        self.assertEqual((lens["width"], lens["height"]), self.PORTRAIT)
-        self.assertAlmostEqual(lens["fy"], FOCAL, delta=1e-2)
+        poses = self.poses()
+        self.assertEqual(len(poses["otherCameras"]), 1)
+        for lens, size, focal in ((poses["camera"], self.PORTRAIT, FOCAL), (poses["otherCameras"][0], self.LANDSCAPE, 1000)):
+            self.assertEqual((lens["width"], lens["height"]), size)
+            self.assertAlmostEqual(lens["fx"], focal, delta=1e-2)
+            self.assertAlmostEqual(lens["fy"], focal, delta=1e-2)
 
     def test_one_poor_guess_does_not_move_the_lens(self):
         room = self.walk(self.LANDSCAPE, self.LANDSCAPE, self.LANDSCAPE)
@@ -510,6 +537,14 @@ class TheModelIsBuiltAsPublished(RoomCase):
         self.assertEqual({k: manifest["params"]["modelOptions"][k] for k in want}, want)
         self.assertEqual(manifest["params"]["imageSize"], SIZE)
         self.assertEqual(manifest["weights"], {"missing": 0, "unexpected": 0})
+
+    def test_with_its_positions_in_numbers_an_apple_gpu_has(self):
+        code, manifest, _ = self.run_worker(self.walk(self.LANDSCAPE))
+        self.assertEqual((code, manifest["status"], manifest.get("error")), (0, "ok", None))
+
+    def test_from_a_checkpoint_that_may_not_run_code_as_it_is_read(self):
+        _, _, made = self.run_worker(self.walk(self.LANDSCAPE))
+        self.assertIs(made["load"]["weights_only"], True)
 
     def test_the_memory_saving_options_still_apply(self):
         env = {"LINGBOT_MAP_CAMERA_ITERS": "1", "LINGBOT_MAP_KV_WINDOW": "24", "LINGBOT_MAP_SCALE_FRAMES": "3"}
@@ -536,6 +571,11 @@ class NoiseIsAnError(RoomCase):
             with self.subTest(part=part):
                 manifest = self.assert_error(part, weights=[n for n in PUBLISHED if not n.startswith(part)])
                 self.assertGreaterEqual(manifest["weights"]["missing"], 1)
+
+    def test_a_checkpoint_that_holds_more_than_weights(self):
+        torchs_words = "Re-running `torch.load` with `weights_only` set to `False` will likely succeed"
+        manifest = self.assert_error("the checkpoint lingbot-map.pt", weights=pickle.UnpicklingError(torchs_words))
+        self.assertNotIn("weights_only", manifest["error"], "the reader is not told how to switch the check off")
 
     def test_some_weights_missing_from_a_part_is_recorded_and_not_an_error(self):
         _, manifest, _ = self.run_worker(self.walk(self.LANDSCAPE), weights=[*PUBLISHED[1:], "point_head.scratch"])

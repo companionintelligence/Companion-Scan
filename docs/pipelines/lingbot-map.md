@@ -153,7 +153,7 @@ the world points they return, and a head the checkpoint has no weights for answe
 with noise. `lingbot-map.pt` has none: its index lists 2,961 weights, for the
 `aggregator`, the `camera_head` and the `depth_head` (read on 2026-12-11), and the
 `config.json` published with it has both point heads off. Only
-`lingbot-map-stage1.pt` has a `point_head`. The one real run on record, 2,436,672
+`lingbot-map-stage1.pt` has a `point_head`. The first real run on record, 2,436,672
 points in a 3.7 cm cube, was such a cloud.
 
 **A part without weights is an error.** The weights load with `strict=False`, as
@@ -162,12 +162,19 @@ in the manifest). When the checkpoint has nothing at all for a part of the model
 the run stops with that part's name and leaves the last run's files alone. So does
 an answer without a depth, or with cameras that are not numbers.
 
+**A checkpoint is data, not a program.** A PyTorch checkpoint is a pickle, which
+can run code as it is read. The worker reads it with `weights_only=True`, so a file
+that holds anything but tensors stops the job. The three published checkpoints hold
+nothing else (read on 2026-12-12).
+
 **The model is built as it was published**: 3D positions on (`enable_3d_rope`,
 which the class has off and upstream's `config.json` and `demo.py` have on) and
 four camera passes (`LINGBOT_MAP_CAMERA_ITERS`). The bounded window and the two
 scale frames are for a 12 GB card (`LINGBOT_MAP_KV_WINDOW`,
 `LINGBOT_MAP_SCALE_FRAMES`); upstream uses 64 and 8. The manifest's
-`params.modelOptions` lists what a run was built with.
+`params.modelOptions` lists what a run was built with. One thing is changed: upstream
+keeps the 3D positions in 64-bit floating point, which an Apple GPU does not have, so
+the worker halves them. On the CPU the result is the same file, byte for byte.
 
 **Unsure pixels are left out.** The model rates its depth from 1 up, and only
 pixels above 1.5 become points: upstream's viewer draws the same ones
@@ -176,15 +183,47 @@ rest). Every point has the colour of its pixel.
 
 **The lens is written for the photos.** A frame's `intrinsicsMatrix` is in the
 pixels of the picture the model saw (`imageSize` in the pose file). The file's
-`camera` is the middle guess over the walk, in the photos' own pixels and in the
-shape `colmap.poses.json` has. `splat-train` uses it for a picture that has no lens
-on record, which is every photo and video upload; without it that picture is taken
-to have a 55 degree vertical field of view
+`camera` is the middle guess over the photos of the commonest size, in their own
+pixels, and `otherCameras` has one for each other size, such as photos taken with the
+phone turned. `colmap.poses.json` has the same fields. `splat-train` uses them for a
+picture that has no lens on record, which is every photo and video upload; without one
+that picture is taken to have a 55 degree vertical field of view
 (`tests/unit/server/solved_pose_sources.test.ts`).
 
-None of this has been run with the real model since it was changed. The first run
-on a GPU host should look at the cloud in the editor, at `weights` in the manifest,
-and at how many points `unsurePoints` says were left out.
+## Measured with the real model
+
+Run on 2026-12-12 with `lingbot-map.pt` on an Apple M2 Max (96 GiB, torch 2.13.0,
+fp32), on photos of a rendered room of 5 x 4 x 2.6 m whose true cameras, lens and
+surfaces are known. The result has its own size and origin, so it was laid over the
+room by its cameras first. Times are from a Mac busy with other work.
+
+| Photos | Cameras off (rms) | Lens | Cloud to the true surfaces (median) |
+|--------|-------------------|------|--------------------------------------|
+| 60, one round, 16 used | 12 cm on a 6.4 m path | +5% | 6 cm |
+| the same, phone held upright | 13 cm | +5% | 9 cm |
+| the same, every third photo upright | 19 cm | +14% sideways, +2% upright | 13 cm |
+| 120, 2.4 rounds, 16 used | 11 cm on a 13 m path | +2% | 3 cm |
+
+The same photos and the same model gave a 3 cm speck before the points were taken
+from the depth, and cameras 38 cm off and turned by 77 degrees (median) before the
+server read them as camera-to-world. Calling the model another way did not help on 16
+photos: one camera pass instead of four, or all photos in one block, gave the same
+result, and upstream's `inference_streaming` and `inference_windowed` gave a worse one.
+
+What the server makes of a run was checked on the 120-photo walk too. Uploaded without
+AR poses, it became a cloud, a layer in the editor and a LAS file, and the floor plan was
+skipped with the reason. With AR poses, 1 cm of noise in them, the floor plan measured
+20.7 m² for the true 20 and a ceiling of 2.60 m for 2.60. Its outer walls are within 8 cm
+of the true ones, and it also drew five lines that are furniture or a wall drawn twice. In
+a training set built on the model's cameras, the cloud drawn into each photo lands on pixels
+of its own colour: 3.7 of 255 off (median), against 40 with the cameras read the old way.
+
+Where COLMAP can solve a walk, its cameras are far closer. On the walk with every third photo
+upright, `splat-train` found LingBot's 16 photos too few and asked COLMAP, as it should: COLMAP
+placed 43 of the 60 photos, 0.5 cm off (rms), with the lens within 0.1%.
+
+Not tested: a real capture, an NVIDIA or AMD GPU since the worker changed, and a splat
+trained on the result.
 
 ## Triggering a reconstruction from the editor
 
@@ -331,6 +370,20 @@ over the whole walk, first and last frame included, by the same rule as
 two-minute video was reconstructed from its first seconds. The manifest lists the
 frames it used in `sampledFrames`, beside `frameCount` and `totalCapturedFrames`
 (`tests/unit/python/test_lingbot_manifest_worker.py`).
+
+On a machine with the memory for it, 32 is better. The 120-photo walk of the rendered
+room ([above](#measured-with-the-real-model)), on the M2 Max:
+
+| Photos used | Cameras off (rms) | Share of the surfaces the walk saw with a point within 10 cm | Model's time | GPU memory |
+|-------------|-------------------|--------------------------------------------------------------|--------------|------------|
+| the first 16 | 11 cm on a 2.3 m path | 10% | 32 s | 18 GB |
+| 16, spread | 11 cm on a 13 m path | 82% | 26 s | 18 GB |
+| 24, spread | 10 cm | 79% | 42 s | 23 GB |
+| 32, spread | 6 cm | 98% | 68 s | 29 GB |
+| 48, spread | 6 cm | 99% | not recorded | not recorded |
+
+Upright photos are taller in the model's picture and took more: 25 GB for 16 at the
+peak, against 20 GB sideways.
 
 So the pose file poses only those frames. `splat-train` does not train on so
 small a share without saying so: see "Camera poses are a prerequisite" in
