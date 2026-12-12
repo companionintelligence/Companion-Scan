@@ -527,8 +527,9 @@ assign semantic categories." With a selection:
 - **HUD controls** (bottom-right, `viewer.html:1010-1016`): **⟳ Reset** (re-fit
   camera, `viewer.ts:1805`), **☁ Cloud** (point-cloud visibility, `1815`), **🏷
   Labels** (`1822`), **⬡ Bounds** (detection boxes, `1829`), **💾 Save Tags** (flush
-  pending tag edits, `1834`; says "Nothing to save" when none is waiting). Off states
-  render at 40 % opacity (`viewer.ts:1354-1362`).
+  pending tag edits, `1834`; says "Nothing to save" when none is waiting,
+  `tests/mock-editor-scan-notes.spec.ts`). Off states render at 40 % opacity
+  (`viewer.ts:1354-1362`).
 - **Placeholder** teaches the camera controls before any scan loads: "Mouse: rotate ·
   Scroll: zoom · Right-click: pan" (`viewer.html:982-986`).
 
