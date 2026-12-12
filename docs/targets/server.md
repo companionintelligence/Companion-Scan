@@ -18,8 +18,8 @@ their own; each is pointed at a Scan server by its https address.
   app over HTTPS and proxies the API routes, in development (`npm run dev`) and in production
   (`vite preview`, [DEPLOY.md](../operations/DEPLOY.md)).
 - **One job system.** Every background job is a `WorldJob`, run by the single-flight pump in
-  `server/world/world_job_pump.ts`, with crash recovery, dedupe and bounded history
-  ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
+  `server/world/world_job_pump.ts`, with crash recovery, dedupe, bounded history and a check for a job
+  that nothing runs ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
   (`server/pipeline.ts`: quantization, Draco and point-cloud LODs). There are twenty-four job
   types, and a client may queue twenty-three of them by name (all but `optimize-scan`). Eighteen
   have a runner; six (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`,

@@ -176,6 +176,32 @@ should be revisited for that type specifically — that's an owner decision at t
 that type is added, not something this merge needs to solve for placeholder types
 with no runner yet.
 
+### A job nothing runs
+
+Boot recovery handles a job left behind by a process that died. A job can also be left
+behind by a process that lived. A runner records how its job ended with one last write to
+the world file, and when that write throws (the disk is full, the folder is read-only) the
+job stays `processing` there, with the pump long past it. Nothing would ever settle it, a
+new request for the same work would be handed the dead job and start nothing, and "delete
+all scans" would wait for it until the next restart.
+
+The pump knows which jobs it still has: `holds(jobId)` is true while a dispatch runs, while
+the job waits in the queue, and while it is kept for a dispatch to end (`enqueueFirst`). A
+job the world file calls queued or processing that the pump does not hold is **lost**
+(`isLostWorldJob`; a queued job gets a minute's grace, for the moment between creating a job
+and queueing it). Three things follow:
+
+- Dedupe does not hand a request back a lost job, and "delete all scans" does not wait for a
+  processing job the pump is not running, as deleting one scan already did.
+- When a dispatch ends the pump tells `afterDispatch`, and the server fails the world's lost
+  jobs there (`failLostWorldJobs`, `server/main.ts`) with "The server could not record how
+  this job ended, so it is shown as failed. Queue it again." Usually that is a read and no
+  write. When the write fails, because the disk that stopped the runner is still full, it
+  is tried again after 2 s, 15 s and a minute; until then dedupe and deletions already look
+  past the job.
+- The placeholder path fails its job on any error, as every other runner does, not only on a
+  stop.
+
 ### Dedupe
 
 Before creating a new `WorldJob`, check for an existing job in the same world with
