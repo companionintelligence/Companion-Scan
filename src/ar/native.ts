@@ -937,8 +937,10 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
 
   /**
    * A `lidar` event: decoded now and filed under the epoch of the frame it was captured in, which `epochAt` finds from the event's
-   * own time. Not cleared by a frame shift as the feature points are: those are stamped with the epoch current when they are read,
-   * and these already carry the right one. An event that does not read is dropped, with one line in the log a session.
+   * own time. That is right only if the page has seen the frame's pose by now, since a discontinuity is found from the poses: the
+   * plugin sends a batch only on a frame whose pose it has just sent (ScanARPlugin.swift), and the bridge delivers them in order.
+   * Not cleared by a frame shift as the feature points are: those are stamped with the epoch current when they are read, and these
+   * already carry the right one. An event that does not read is dropped, with one line in the log a session.
    */
   private onLidar(event: NativeLidarEvent): void {
     if (!this.sessionEvents || !this.nativeRunning || !this.lidarRunning) return

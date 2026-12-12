@@ -1172,8 +1172,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         recentPoses.append((now, displayOrientedTransform(of: frame.camera)))
         if recentPoses.count > 2 { recentPoses.removeFirst(recentPoses.count - 2) }
         updateCameraLock(for: frame)
+        var sentPose = false
         if now - lastPoseAt >= poseInterval {
             lastPoseAt = now
+            sentPose = true
             notifyListeners("pose", data: [
                 "timestamp": now,
                 "transform": matrixArray(displayOrientedTransform(of: frame.camera)),
@@ -1194,9 +1196,11 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             sendPlanes(frame.anchors, timestamp: now)
         }
         // The LiDAR layer: a batch of the scanner's depth points about twice a second, and only while ARKit tracks well, since a
-        // point is placed by the pose of the frame it was read in. Read here, on the main queue, from the frame ARKit is handing over,
-        // so no frame is held (ARKit stops delivering frames while they are): a batch is a few thousand pixels, milliseconds at most.
-        if lidarRequested, now - lastLidarAt >= lidarInterval, case .normal = frame.camera.trackingState {
+        // point is placed by the pose of the frame it was read in. Only on a frame whose pose was just sent: the page learns that
+        // tracking came back in a new frame from the pose, and files a batch under the epoch of the poses it has seen, so a batch sent
+        // ahead of its pose could land in the epoch before the jump. Read here, on the main queue, from the frame ARKit is handing
+        // over, so no frame is held (ARKit stops delivering frames while they are): a batch is a few thousand pixels, milliseconds at most.
+        if lidarRequested, sentPose, now - lastLidarAt >= lidarInterval, case .normal = frame.camera.trackingState {
             lastLidarAt = now
             sendLidar(from: frame)
         }
