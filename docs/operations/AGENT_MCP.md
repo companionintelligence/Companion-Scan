@@ -168,10 +168,9 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
 - **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
   scan and GLB node, so they are the same on every request; the matcher's own are random.
 - **Where an object is** is where a person put it, when they moved it in either editor (basis `user`, method `manual`);
-  else where it was last seen: the newest sighting's position, which is also the figure's evidence. The matcher keeps a
-  Thing where it was first seen, even after a later scan saw it moved. The basis of a sighting comes from how the capture
-  placed it, read again from its scan's sidecar. `what_changed` compares sightings only: a move made by hand is not a
-  change a walk saw.
+  else where it was last seen: the newest sighting's position, which is also the figure's evidence. The basis of a
+  sighting comes from how the capture placed it, read again from its scan's sidecar. `what_changed` compares sightings
+  only: a move made by hand is not a change a walk saw.
 - **Floor area**, per scan, from the best source it has: the floor-plan job's plan, then the runtime's floor planes, then
   the floor the walk saw (grid cells near the path, near objects placed by depth, and along the line of sight to them).
   The last is a rough, low-confidence figure, usually under the true area, and says so. Scans are added up only when all

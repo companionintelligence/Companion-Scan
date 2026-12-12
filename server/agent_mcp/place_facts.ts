@@ -281,8 +281,7 @@ function toPlaceThing(
   const mine = [...edit.sightings].sort(byObservedAt)
   const ids = mine.map((o) => o.observationId)
   const { fields, facts, factSources } = taggedAs(row)
-  // Where a person put it; else where it was seen last (the matcher keeps a Thing where it was first seen, even after it
-  // moved).
+  // Where a person put it; else where it was seen last.
   const last = mine.at(-1)
   const put = edit.position
   const at = put ?? last?.worldPos ?? thing.position
