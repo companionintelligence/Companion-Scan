@@ -75,6 +75,9 @@ COPY src/inference/ ./src/inference/
 # tests/unit/node/wp-docker-server-imports.test.ts fails when a file the server imports from
 # src/ is not copied by a line here, so this list cannot fall behind unseen again.
 COPY src/geo/tile-source.ts ./src/geo/tile-source.ts
+# server/agent_mcp/place_facts.ts imports ../../src/ar/scene-geometry.ts, for the AR scene's own polygon test on floor
+# outlines. One file, not src/ar/: the rest of that folder runs in the browser.
+COPY src/ar/scene-geometry.ts ./src/ar/scene-geometry.ts
 
 # Runtime worker scripts. The Python workers (lingbot-map, splat-detect) and
 # the Brush trainer need GPU-capable hosts — install them on the host and point
