@@ -109,6 +109,7 @@ import { stampJobOutcome } from './world/job_outcome.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
 import { isServerSessionId, newServerSessionId, resolveSessionDir, sessionDirPath } from './session_id.ts'
+import { readSolvedFrames } from './solved_frames.ts'
 import {
   parseReferencePhotoMeta,
   projectMediaDirPath,
@@ -7453,36 +7454,49 @@ async function frameObservationsForScan(scan: ScanManifest, limit = 500): Promis
     return []
   }
 
-  const frames: FrameObservation[] = []
+  const records: Array<{ meta: Record<string, unknown>; file: string }> = []
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue
     try {
       const meta = JSON.parse(line) as Record<string, unknown>
       const file = asString(meta['file'])
-      if (!file || !KEYFRAME_FILE_RE.test(file)) continue
-      const index = asNumber(meta['index']) ?? frames.length
-      const pose = normalisePose(meta['pose'])
-      const intrinsics = normaliseIntrinsics(meta['intrinsics'])
-      frames.push({
-        frameId: `${scan.sessionId}-${String(index).padStart(5, '0')}`,
-        scanId: scan.scanId,
-        rgbUrl: `/sessions/${encodeURIComponent(scan.sessionId)}/keyframes/${encodeURIComponent(file)}`,
-        timestamp: asNumber(meta['timestamp']) ?? asNumber(meta['capturedAt']) ?? asNumber(meta['receivedAt']) ?? 0,
-        pose,
-        posed: hasWholePose(meta['pose']),
-        epoch: recordEpoch(meta),
-        intrinsics,
-        frustum: {
-          nearM: 0.05,
-          farM: 8,
-          fovYDeg: intrinsics.fovYDeg ?? 60,
-          aspect: intrinsics.width > 0 && intrinsics.height > 0 ? intrinsics.width / intrinsics.height : 1,
-        },
-      })
-      if (frames.length >= limit) break
+      if (file && KEYFRAME_FILE_RE.test(file)) records.push({ meta, file })
     } catch {
       // Ignore one malformed keyframe line; the rest of the session is still useful.
     }
+  }
+
+  // A solver's poses are in its own frame (server/solved_frames.ts), so they stand in only for a session that recorded
+  // none: an upload. Mixed with a capture's own poses they would put those frames somewhere else.
+  const solved = records.some(({ meta }) => hasWholePose(meta['pose'])) ? null : await readSolvedFrames(dir)
+
+  const frames: FrameObservation[] = []
+  for (const { meta, file } of records) {
+    if (frames.length >= limit) break
+    const index = asNumber(meta['index']) ?? frames.length
+    const recorded = hasWholePose(meta['pose'])
+    const solvedPose = solved?.pose(file) ?? null
+    let intrinsics = normaliseIntrinsics(meta['intrinsics'])
+    // An upload records no lens either; without the picture's size nothing can be drawn or projected.
+    if (solvedPose) intrinsics = await solved!.lens(file, intrinsics) ?? intrinsics
+    const poseSource = recorded ? 'device' as const : solvedPose ? solved!.source : undefined
+    frames.push({
+      frameId: `${scan.sessionId}-${String(index).padStart(5, '0')}`,
+      scanId: scan.scanId,
+      rgbUrl: `/sessions/${encodeURIComponent(scan.sessionId)}/keyframes/${encodeURIComponent(file)}`,
+      timestamp: asNumber(meta['timestamp']) ?? asNumber(meta['capturedAt']) ?? asNumber(meta['receivedAt']) ?? 0,
+      pose: solvedPose ?? normalisePose(meta['pose']),
+      posed: poseSource !== undefined,
+      ...(poseSource ? { poseSource } : {}),
+      epoch: recordEpoch(meta),
+      intrinsics,
+      frustum: {
+        nearM: 0.05,
+        farM: 8,
+        fovYDeg: intrinsics.fovYDeg ?? 60,
+        aspect: intrinsics.width > 0 && intrinsics.height > 0 ? intrinsics.width / intrinsics.height : 1,
+      },
+    })
   }
   return frames
 }

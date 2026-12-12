@@ -78,6 +78,8 @@ two-pass mapper, writing `colmap.poses.json` and a sparse seed cloud into the
 session dir, files of the same shape as LingBot-Map's, so `buildBrushDataset`
 reads either provider through one path (ADR 0001). The emitted model is
 gravity-aligned to world +Y up, because SfM carries no gravity reference.
+The frame list (`GET /worlds/:slug/frames/:scanId`) takes an upload's cameras
+from the same file, so its photos show in the editor once it is solved.
 
 **When:** the session has no per-frame poses — every `photo-ingest` and
 video-ingest session. `splat-train` runs it automatically in that case, so
