@@ -30,12 +30,14 @@ interface Blob {
   opacity?: number
 }
 
-function ply(blobs: Blob[]): Uint8Array {
+/** `harmonics` adds nine zero columns, which make it a degree 1 splat: what a .sog compresses on a GPU. */
+function ply(blobs: Blob[], harmonics = false): Uint8Array {
+  const names = harmonics ? [...PROPS, ...Array.from({ length: 9 }, (_, i) => `f_rest_${i}`)] : PROPS
   const header = `ply\nformat binary_little_endian 1.0\nelement vertex ${blobs.length}\n` +
-    PROPS.map((name) => `property float ${name}\n`).join('') + 'end_header\n'
-  const body = new Float32Array(blobs.length * PROPS.length)
+    names.map((name) => `property float ${name}\n`).join('') + 'end_header\n'
+  const body = new Float32Array(blobs.length * names.length)
   blobs.forEach(({ at, size = [0.08, 0.08, 0.008], opacity = 2 }, i) => {
-    body.set([...at, 0.5, 0.2, 0.1, opacity, ...size.map(Math.log), 1, 0, 0, 0] as number[], i * PROPS.length)
+    body.set([...at, 0.5, 0.2, 0.1, opacity, ...size.map(Math.log), 1, 0, 0, 0] as number[], i * names.length)
   })
   return Buffer.concat([Buffer.from(header), Buffer.from(body.buffer)])
 }
@@ -113,13 +115,13 @@ async function writeCapture(sessionDir: string) {
   }))
 }
 
-async function session(t: TestContext, blobs: Blob[]) {
+async function session(t: TestContext, blobs: Blob[], harmonics = false) {
   const root = await makeTempDir({ prefix: 'splat-clean-test-' })
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const sessionDir = join(root, 'session')
   await writeCapture(sessionDir)
   const splatPlyPath = join(root, 'scan.splat.ply')
-  await fs.writeFile(splatPlyPath, ply(blobs))
+  await fs.writeFile(splatPlyPath, ply(blobs, harmonics))
   return {
     root,
     sessionDir,
@@ -134,13 +136,15 @@ async function session(t: TestContext, blobs: Blob[]) {
 
 const BRUSH = { status: 'ok', tool: 'brush', poseFrame: 'capture', frameCount: POSES.length } as const
 
-/** No GPU is named unless the test names one, whatever this machine's environment says. */
-function withoutNamedGpu(t: TestContext) {
+/** Sets SPLAT_FINISH_GPU for one test, whatever this machine's environment says. Unset is "auto". */
+function gpuSetting(t: TestContext, value: string | undefined) {
   const before = process.env.SPLAT_FINISH_GPU
-  delete process.env.SPLAT_FINISH_GPU
-  t.after(() => {
-    if (before !== undefined) process.env.SPLAT_FINISH_GPU = before
-  })
+  const set = (to: string | undefined) => {
+    if (to === undefined) delete process.env.SPLAT_FINISH_GPU
+    else process.env.SPLAT_FINISH_GPU = to
+  }
+  set(value)
+  t.after(() => set(before))
 }
 
 /** A splat-transform that does nothing but copy its input to its output, and records what it was asked. */
@@ -155,6 +159,17 @@ function copyingTool(fail?: (args: string[]) => boolean) {
   return { spawn, calls }
 }
 
+/** A `copyingTool` that also answers `-L` with this list of adapters. */
+function listingTool(listing: string) {
+  const tool = copyingTool()
+  const spawn = async (bin: string, args: string[]) => {
+    if (args[1] !== '-L') return tool.spawn(bin, args)
+    tool.calls.push(args.slice(1))
+    return { code: 0, stderr: '', stdout: listing }
+  }
+  return { spawn, calls: tool.calls }
+}
+
 /** The positions in a PLY file, as strings to compare as a set. */
 async function positions(path: string): Promise<Set<string>> {
   const { xyz } = readPlyCentres(await fs.readFile(path))!
@@ -165,7 +180,7 @@ const key = (b: Blob) => b.at.map((v) => Math.fround(v).toFixed(3)).join()
 // ─── The run ──────────────────────────────────────────────────────────────
 
 test('the strays go from the small files and the room, the lamp and the window stay; the trained splat is not written', async (t) => {
-  withoutNamedGpu(t)
+  gpuSetting(t, 'cpu')
   const strays = Object.values(STRAYS).flat()
   const blobs = [...room(), HIDDEN_STRAY, ...strays]
   const { sessionDir, paths } = await session(t, blobs)
@@ -194,7 +209,7 @@ test('the strays go from the small files and the room, the lamp and the window s
 })
 
 test('the copy the small files are made from holds every part of the room, and is gone afterwards', async (t) => {
-  withoutNamedGpu(t)
+  gpuSetting(t, 'cpu')
   const blobs = [...room(), ...STRAYS.unseen]
   const { sessionDir, paths } = await session(t, blobs)
   // The tool copies, so only the three-camera rule acts, and what reaches the compressed leg is its copy itself.
@@ -212,7 +227,7 @@ test('the copy the small files are made from holds every part of the room, and i
 })
 
 test('a rule that would take more than a quarter of the splat is left unapplied', async (t) => {
-  withoutNamedGpu(t)
+  gpuSetting(t, 'cpu')
   const { sessionDir, paths } = await session(t, room())
   const inputs = await splatCleanInputs({ train: BRUSH, sessionDir })
   // Cameras that only ever saw one way: as a frame or a unit that does not match would look.
@@ -228,7 +243,7 @@ test('a rule that would take more than a quarter of the splat is left unapplied'
 })
 
 test('a tool that fails costs the clean-up, not the finish: the small files are made from the trained splat', async (t) => {
-  withoutNamedGpu(t)
+  gpuSetting(t, 'cpu')
   const { sessionDir, paths } = await session(t, room())
   const { spawn, calls } = copyingTool((args) => args.includes('-N'))
 
@@ -241,8 +256,8 @@ test('a tool that fails costs the clean-up, not the finish: the small files are 
   assert.match(cleanNote(result.manifest.clean), /did not run/)
 })
 
-test('the floater filter runs only on a named GPU, and its failure costs that rule alone', async (t) => {
-  withoutNamedGpu(t)
+test('the floater filter runs only on a GPU, and its failure costs that rule alone', async (t) => {
+  gpuSetting(t, 'cpu')
   const { sessionDir, paths } = await session(t, [...room(), ...STRAYS.unseen])
   const inputs = await splatCleanInputs({ train: BRUSH, sessionDir })
 
@@ -264,8 +279,55 @@ test('the floater filter runs only on a named GPU, and its failure costs that ru
   assert.ok(!cpu.calls.some((args) => args.includes('-G')))
 })
 
+test('on "auto" the floater filter and the .sog share the first GPU listed, looked for once', async (t) => {
+  gpuSetting(t, undefined)
+  const { sessionDir, paths } = await session(t, [...room(), ...STRAYS.unseen], true)
+  const inputs = await splatCleanInputs({ train: BRUSH, sessionDir })
+  const adapterOf = (args: string[]) => args[args.indexOf('-g') + 1]
+
+  const listed = listingTool('[0] llvmpipe (LLVM 19)\n[1] Test GPU\n')
+  const result = await runSplatFinish({ ...paths, _spawn: listed.spawn, clean: inputs })
+  assert.equal(result.status, 'ok', result.log)
+  assert.equal(listed.calls.filter((args) => args[0] === '-L').length, 1)
+  const floaters = listed.calls.find((args) => args.includes('-G'))!
+  const sog = listed.calls.find((args) => args.at(-1) === paths.outputSogPath)!
+  assert.deepEqual([adapterOf(floaters), adapterOf(sog)], ['1', '1'])
+  assert.notEqual(sog.at(-2), paths.splatPlyPath, 'the .sog is made from the cleaned copy')
+
+  const none = listingTool('')
+  const without = await runSplatFinish({ ...paths, _spawn: none.spawn, clean: inputs })
+  assert.match(without.manifest.clean!.rules!.floaters!.skipped!, /none was found/)
+  assert.ok(!none.calls.some((args) => args.includes('-G')))
+})
+
+test("the CPU's .sog limit is counted on the cleaned splat", async (t) => {
+  gpuSetting(t, 'cpu')
+  const faint = Array.from({ length: 200 }, (): Blob => ({ at: [0, 0, 1], opacity: -4 }))
+  const finish = async (solidCount: number) => {
+    const solid = Array.from({ length: solidCount }, (_, i): Blob => ({ at: [(i % 100) * 0.05, Math.floor(i / 100) * 0.05, 0] }))
+    const { paths } = await session(t, [...solid, ...faint], true)
+    // Only the faint rule takes anything out; every other call copies.
+    const tool = copyingTool()
+    const spawn = async (bin: string, args: string[]) => {
+      if (!args.includes('opacity_raw,gte,-3.5')) return tool.spawn(bin, args)
+      await fs.writeFile(args.at(-1)!, ply(solid, true))
+      return { code: 0, stderr: '' }
+    }
+    const clean = { cameras: { skipped: 'no cameras here' }, metres: false, backgroundCount: 0 }
+    const result = await runSplatFinish({ ...paths, _spawn: spawn, clean })
+    assert.equal(result.status, 'ok', result.log)
+    assert.equal(result.manifest.clean!.outputCount, solidCount)
+    return result.manifest.legs!.sog
+  }
+
+  assert.equal((await finish(29_900)).status, 'ok', '30,100 trained, 29,900 after cleaning')
+  const left = await finish(30_050)
+  assert.equal(left.status, 'skipped')
+  assert.match(left.reason!, /30,050 splats/)
+})
+
 test('the background SplatKit bakes into the end of its PLY is not touched; without its count, no rule that could reach it runs', async (t) => {
-  withoutNamedGpu(t)
+  gpuSetting(t, 'cpu')
   // SplatKit writes its PLY turned 180° about Z from the frame the cameras are recorded in.
   const turned = (b: Blob): Blob => ({ ...b, at: [-b.at[0], -b.at[1], b.at[2]] })
   const sphere = grid(0, 2 * Math.PI, Math.PI / 20).flatMap((a) =>
@@ -350,7 +412,8 @@ for (const [setting, cleans] of [['1', true], ['', false]] as const) {
     const sessionId = 'sess-clean'
     const base = '1700000000004_clean'
     const blobs = [...room(), ...STRAYS.unseen]
-    const server = await startServer({ SPLAT_FINISH_CLEAN: setting }, async ({ scansDir, sessionsDir }) => {
+    // On the CPU, so that what the job removes does not depend on this machine's GPU.
+    const server = await startServer({ SPLAT_FINISH_CLEAN: setting, SPLAT_FINISH_GPU: 'cpu' }, async ({ scansDir, sessionsDir }) => {
       await writeCapture(`${sessionsDir}/${sessionId}`)
       await fs.writeFile(`${sessionsDir}/${sessionId}/session.json`, JSON.stringify({ sessionId, glbFilename: `${base}.glb` }))
       await fs.writeFile(`${scansDir}/${base}.glb`, glb())

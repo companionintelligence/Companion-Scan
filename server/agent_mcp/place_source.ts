@@ -10,13 +10,18 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
-import type { FloorPlanUnits, PlaceArea, Project, WorldProject } from '../../src/world/types.ts'
+import type { ScaleKind } from '../../src/world/scale-mode.ts'
+import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
-import { summarizePlan } from '../floor_plan.ts'
+import { calibrationScaleFromMeta } from '../calibration_fields.ts'
+import { floorPlanScaleKind, isUncalibratedScan, scaleKindOfScan, scenePlanSource, summarizePlan } from '../floor_plan.ts'
+import { readKeyframes } from '../splat/splat_train_dataset.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
+import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
-import { brightenFrame, type ColorSwatch, dominantColors, type ScanInput } from './place_facts.ts'
-import type { ModelLink, PlacePhoto, PlaceSource } from './mcp_server.ts'
+import { oneLine } from './answer_contract.ts'
+import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
+import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
 
 export interface FilePlaceSourceDeps {
   worldsDir: string
@@ -57,6 +62,21 @@ const PHOTO_MAX_PX = 1024
 
 const KEYFRAME_RE = /^kf-(\d+)\.jpe?g$/i
 const UNITS: ReadonlySet<string> = new Set<FloorPlanUnits>(['m', 'm-estimated', 'session', 'cloud'])
+
+/**
+ * A plan's rooms as floor outlines in the scan's frame: plan (u, v) is the scan's (x, −z) (FloorPlanFile). Undefined for
+ * a plan drawn in another frame, or with no outline to read.
+ */
+function roomOutlines(plan: Partial<FloorPlanFile>): FloorOutlines | undefined {
+  if (plan.frame !== 'scan' || plan.upAxis !== 'y' || !Array.isArray(plan.rooms)) return undefined
+  const outlines: Array<Array<[number, number]>> = []
+  for (const room of plan.rooms) {
+    const points = Array.isArray(room?.polygon) ? room.polygon : []
+    if (points.length < 3 || !points.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return undefined
+    outlines.push(points.map(([u, v]): [number, number] => [u, -v]))
+  }
+  return outlines.length > 0 ? outlines : undefined
+}
 
 async function readJson(file: string): Promise<unknown> {
   try {
@@ -103,6 +123,20 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
   const scansCache = new Map<string, Promise<ScanInput[]>>()
 
+  /**
+   * What one unit of a scan's session is worth: as the floor plan job resolves it (its calibration's, or for a scan with
+   * none the one its keyframes were posed in), and a metre where the runtime's own planes stand, which that job also
+   * draws in metres. Undefined when nothing says.
+   */
+  async function scaleKindFor(scan: ScanManifest, sidecar: Record<string, unknown> | null, session: string | null): Promise<ScaleKind | undefined> {
+    const fields = sidecar ?? {}
+    const kind = floorPlanScaleKind(
+      { scaleKind: scaleKindOfScan(scan) ?? scaleKindOfScan(calibrationScaleFromMeta(fields)), uncalibrated: sidecar !== null && isUncalibratedScan(sidecar) },
+      session ? await readKeyframes(session) : [],
+    )
+    return kind ?? (scenePlanSource(fields) ? 'metric' : undefined)
+  }
+
   async function readablePlaces(): Promise<WorldProject[]> {
     const worlds: WorldProject[] = []
     try {
@@ -141,23 +175,28 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         const text = await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8')
         const summary = summarizePlan(text)
         // What the plan's numbers are in (FloorPlanFile.units): the area is square metres only when they are metres.
-        const units = (JSON.parse(text) as { units?: unknown }).units
+        const plan = JSON.parse(text) as Partial<FloorPlanFile>
         if (summary) {
+          const outlines = roomOutlines(plan)
           floorPlan = {
             areaM2: summary.areaM2,
             roomCount: summary.roomCount,
             ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
-            ...(typeof units === 'string' && UNITS.has(units) ? { units: units as FloorPlanUnits } : {}),
+            ...(typeof plan.units === 'string' && UNITS.has(plan.units) ? { units: plan.units } : {}),
+            ...(outlines ? { outlines } : {}),
           }
         }
       } catch { /* no floor plan */ }
       const session = deleting === 'frames' ? null : await deps.sessionDir(scan.sessionId)
+      const sidecar = meta && typeof meta === 'object' && !Array.isArray(meta) ? fields : null
+      const scaleKind = await scaleKindFor(scan, sidecar, session)
       inputs.push({
         scan,
         meta: fields,
         floorPlan,
         cameraPath: await cameraPathOf(session),
         frameCount: session ? (await keyframeFiles(session)).length : 0,
+        ...(scaleKind ? { scaleKind } : {}),
       })
     }
     return inputs
@@ -179,6 +218,24 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     return registry
   }
 
+  /** The GLB each of this Place's scans is drawn from: the optimized copy when there is one, as the world export reads it. */
+  async function scanModels(world: WorldProject): Promise<StoredModel[]> {
+    const models: StoredModel[] = []
+    for (const { scan } of await scanInputsCached(world)) {
+      const manifest = await readJson(path.join(deps.scansDir, `${baseOf(scan.filename)}.manifest.json`)) as { artifacts?: { optimized?: { filename?: unknown } } } | null
+      const optimized = manifest?.artifacts?.optimized?.filename
+      for (const name of [typeof optimized === 'string' && /^[^\\/.][^\\/]*\.glb$/i.test(optimized) ? optimized : scan.filename, scan.filename]) {
+        const file = path.join(deps.scansDir, name)
+        try {
+          const stat = await fs.stat(file)
+          models.push({ scan, bytes: stat.size, read: () => fs.readFile(file) })
+          break
+        } catch { /* a session-backed scan with no GLB */ }
+      }
+    }
+    return models
+  }
+
   /** The scan a frame question is about: the named one, else the newest that still has keyframes; only this Place's. */
   async function framesFor(world: WorldProject, scanId?: string): Promise<{ scanId: string; name: string; dir: string; files: string[] } | null> {
     const own = (await scanInputsCached(world)).map((input) => input.scan)
@@ -191,7 +248,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       const dir = await deps.sessionDir(scan.sessionId)
       if (!dir) continue
       const files = await keyframeFiles(dir)
-      if (files.length > 0) return { scanId: scan.scanId, name: scan.name || scan.filename, dir, files }
+      if (files.length > 0) return { scanId: scan.scanId, name: oneLine(scan.name || scan.filename), dir, files }
     }
     return null
   }
@@ -294,29 +351,15 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       return redactForAssist(value, secrets, [...new Set(addresses.filter((a): a is string => typeof a === 'string'))])
     },
 
+    scanModels,
+
     async modelLinks(world): Promise<ModelLink[]> {
-      const links: ModelLink[] = []
-      // The export can hold a copy of a scan being deleted, and its route serves none until that deletion has run.
-      const exportWithheld = world.scans.some((scan) => typeof scan?.filename === 'string' && deps.beingDeleted?.(scan) === 'scan')
-      if (!exportWithheld) {
-        try {
-          const stat = await fs.stat(path.join(deps.worldsDir, `${world.shareSlug}.world.glb`))
-          links.push({ label: `${world.name} (whole Place)`, path: `/worlds/${encodeURIComponent(world.shareSlug)}/export.glb`, format: 'world-glb', bytes: stat.size })
-        } catch { /* no export yet */ }
-      }
-      for (const { scan } of await scanInputsCached(world)) {
-        try {
-          const stat = await fs.stat(path.join(deps.scansDir, scan.filename))
-          // The world's own route, which takes the Place's key as the export's does. /scans/:filename needs a Companion
-          // session once sign-in is on, and an agent's key is never one.
-          links.push({
-            label: scan.name || scan.filename,
-            path: `/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.filename)}`,
-            format: 'scan-glb',
-            bytes: stat.size,
-          })
-        } catch { /* a session-backed scan with no GLB */ }
-      }
+      // Files of the agent's own, written from an allowlist when they are fetched (./model_export.ts): the stored ones
+      // hold where a scan was taken, values, descriptions and crops.
+      const base = `/api/mcp/models/${encodeURIComponent(world.shareSlug)}`
+      const models = await scanModels(world)
+      const links: ModelLink[] = models.map(({ scan }) => ({ label: oneLine(scan.name || scan.filename), path: `${base}/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb' }))
+      if (models.some(({ scan }) => scanTakesPartInThingMatching(scan))) links.unshift({ label: `${oneLine(world.name)} (whole Place)`, path: `${base}/place.glb`, format: 'world-glb' })
       return links
     },
   }

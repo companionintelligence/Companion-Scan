@@ -716,6 +716,9 @@ function resetScanOverlayPanels(): void {
   const splatStats = document.getElementById('splat-layer-stats')
   if (splatStats) splatStats.title = ''
   splatReadyLayer = null
+  // The unmeasured-splat warning is outside the panel, and about a splat of the Place that was left.
+  splatAlignmentNote = ''
+  renderSplatAlignmentNote()
   floorPlanPanelScanId = null
   showFloorPlanFiles(null)
   showLasDownloads(null, 0)

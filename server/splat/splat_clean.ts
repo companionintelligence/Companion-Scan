@@ -12,37 +12,10 @@
  *   floaters   splat-transform -G: adds nothing to any solid 5 cm voxel. Needs a GPU, and the metre. As set here it
  *              takes semi-transparent haze, not solid strays (FLOATER_PARAMS says why)
  *
- * The opacity, size and three-camera thresholds are those of Auki Network's splatter-server (filter_splats.py and
- * local_main.py at 866d1243, rewritten here; its notice follows, and is in NOTICE.md). The size test here is per axis,
- * where theirs takes the root mean square, and there is no smallest size: a wall is made of flat discs. Theirs also
- * counts a camera only within 5 m. On a rendered room that took out the view through the window (2 to 4 dB on those
- * pixels), so there is no far limit here.
+ * The size test is per axis, and there is no smallest size: a wall is made of flat discs. The camera test has no far
+ * limit: one of 5 m took out the view through a window on a rendered room (2 to 4 dB on those pixels).
  *
  * SplatKit bakes a background sphere into the end of its PLY, metres beyond any camera. No rule touches those rows.
- */
-
-/*
- * MIT License
- *
- * Copyright (c) 2026 Auki Network Limited
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
  */
 
 import * as fs from 'node:fs/promises'
@@ -418,7 +391,7 @@ export async function cleanSplat(opts: CleanSplatOptions): Promise<CleanSplatRes
 
     const gpu = opts.gpu && opts.gpu !== 'cpu' ? opts.gpu : null
     const whyNotFloaters = unknownBackground ?? noMetre
-      ?? (gpu ? null : 'no GPU is named (SPLAT_FINISH_GPU is unset or cpu), and the filter needs one')
+      ?? (gpu ? null : 'there is no GPU for it (none was found, or SPLAT_FINISH_GPU is "cpu"), and the filter has no CPU form')
     if (whyNotFloaters) rules.floaters = { removed: 0, skipped: whyNotFloaters }
     else {
       // A GPU that will not run it costs this rule alone.

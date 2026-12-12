@@ -78,6 +78,8 @@ two-pass mapper, writing `colmap.poses.json` and a sparse seed cloud into the
 session dir, files of the same shape as LingBot-Map's, so `buildBrushDataset`
 reads either provider through one path (ADR 0001). The emitted model is
 gravity-aligned to world +Y up, because SfM carries no gravity reference.
+The frame list (`GET /worlds/:slug/frames/:scanId`) takes an upload's cameras
+from the same file, so its photos show in the editor once it is solved.
 
 **When:** the session has no per-frame poses — every `photo-ingest` and
 video-ingest session. `splat-train` runs it automatically in that case, so
@@ -197,12 +199,18 @@ an ordinary phone video into scaled JPEG keyframes and lays them down as a
 capture session the rest of the pipeline understands. The records carry **no
 pose** — poses come later from `lingbot-map-reconstruct`.
 
-Two quality gates run automatically:
+What runs automatically:
 
 - **Adaptive fps** — with no explicit `--fps`, the sample rate adapts to the
   clip length (`ffprobe` duration): `max(2, ceil(40 / seconds))`, capped at 10.
   Short clips still yield ≥40 frames of parallax; long walkthroughs keep the
-  economical 2fps. An explicit `--fps` (or the route's `fps` field) always wins.
+  economical 2fps. An explicit `--fps` (or the route's `fps` field) wins over that.
+- **The whole clip** — the frames are capped at `--max-frames` (300). A clip with
+  more than that at the rate above is sampled more slowly, so the frames span all
+  of it: a ten-minute walkthrough at 0.5 fps. `session.json` and the route's reply
+  say how long the clip is (`durationSeconds`), how much of it was sampled
+  (`coveredSeconds`) and whether any was left out (`truncated`: a clip that holds
+  less than it declares, or one of unknown length that runs past the cap).
 - **Blur gate** — each extracted frame's sharpness (variance of the 3x3
   Laplacian on downscaled grayscale, `scripts/ingest-quality.mjs`) is measured
   and frames under `--min-sharpness` (default 60, env `INGEST_MIN_SHARPNESS`,
@@ -221,12 +229,12 @@ non-interactive capture path.
   ```sh
   node scripts/ingest-video.mjs <video.mp4> --scans-dir <isolated-dir>
   ```
-  Last stdout line is JSON `{ sessionId, frameCount, sessionDir, droppedBlurry, fps }`.
+  Last stdout line is JSON `{ sessionId, frameCount, sessionDir, droppedBlurry, fps, durationSeconds, coveredSeconds, truncated }`.
 - **curl:**
   ```sh
   curl -X POST $BASE/ingest-video \
     -F video=@floor1.mp4 -F name='Downstairs'
-  # → 202 { sessionId, scanId, jobId, frameCount }
+  # → 202 { sessionId, scanId, jobId, frameCount, durationSeconds, coveredSeconds, truncated }
   ```
   The route registers a `scan-<sessionId>` in the `default` world and
   auto-enqueues a `lingbot-map-reconstruct` job. Uploads over
@@ -287,15 +295,35 @@ With the [clean-up](#clean-up-opt-in) on, both are made from a copy of the splat
 with its stray blobs taken out.
 
 The compressed PLY leg runs first. It is one pass that finishes quickly at any
-size, while the SOG leg's CPU k-means grows with the splat count and with how
-varied the SH data is. The SOG leg still runs on the CPU by default, and each leg
-has a one-hour default budget; neither yet depends on the host's GPU or on the
-splat count. A SOG leg that fails or is stopped does not take the compressed PLY
-down with it: the file stays on disk and `legs.compressedPly` records it as
-landed. The run is `error` in that case, and only an `ok` run sets `sogPath` and
-`compressedPlyPath`. A run stopped while the compressed PLY leg runs does not
-start the SOG leg. `tests/unit/server/splat_finish.test.ts` pins the order and
-the per-leg record.
+size, and each leg has a one-hour default budget. A SOG leg that fails or is
+stopped does not take the compressed PLY down with it: the file stays on disk and
+`legs.compressedPly` records it as landed. The run is `error` in that case, and
+only an `ok` run sets `sogPath` and `compressedPlyPath`. A run stopped while the
+compressed PLY leg runs does not start the SOG leg.
+
+**What compresses the `.sog`.** A GPU is used for one thing, clustering the
+spherical harmonics. On the CPU that is a single-threaded k-means whose time goes
+about with the passes times the square of the splat count until its codebook is
+full (65,536 entries). On an Apple M2 Max the default ten passes took 4 to 5
+minutes of CPU at 30,000 splats and did not finish a 400,000-splat room in an
+hour. With no adapter the CLI's own default does not fall back to the CPU: it
+exits with an error and leaves an empty file. So the finish job chooses:
+
+- `SPLAT_FINISH_GPU` unset or `auto`: the first GPU `splat-transform -L` lists
+  (software rasterisers such as llvmpipe are passed over), recorded in the
+  manifest as `params.gpu` and `params.adapter`. With none listed, the CPU; when
+  the run on it fails, also the CPU, and `legs.sog.reason` says what failed.
+- `cpu` or an adapter index: used as given, under the CPU limit below. A named
+  adapter that fails is an error of the run.
+- The CPU is not given a splat with harmonics above 30,000 gaussians
+  (`SOG_CPU_MAX_SPLATS`, at 10 passes; fewer `SPLAT_FINISH_SH_ITERS` raise it with
+  the square root, to about 95,000 at 1). The SOG leg is then `skipped` with a
+  `reason`, the run is `ok` without a `sogPath`, the job's result says so, and the
+  viewer loads the `.compressed.ply`, a larger download.
+- A splat without harmonics needs no GPU, and none is looked for.
+
+`tests/unit/server/splat_finish.test.ts` pins the order of the legs, the per-leg
+record and each of these choices.
 
 The viewer's splat layer **prefers the finished artifacts** (`.sog`, then
 `.compressed.ply`); the Splat Toolbox shows the compressed sizes and a
@@ -357,16 +385,17 @@ manually re-run it after tuning, via the job queue.
   ```
 - **CLI (box-side smoke):**
   ```sh
-  node node_modules/@playcanvas/splat-transform/bin/cli.mjs -w -g cpu \
-    <base>.splat.ply <base>.sog
+  node node_modules/@playcanvas/splat-transform/bin/cli.mjs -L   # the adapters
+  node node_modules/@playcanvas/splat-transform/bin/cli.mjs -w -g 0 \
+    <base>.splat.ply <base>.sog    # -g cpu only for a small splat
   node node_modules/@playcanvas/splat-transform/bin/cli.mjs -w \
     <base>.splat.ply <base>.compressed.ply
   ```
 
 **Env:** `SPLAT_FINISH_AUTO` (default on; `0` disables the auto-chain),
 `SPLAT_FINISH_CLEAN` (default off; `1` turns on the [clean-up](#clean-up-opt-in)),
-`SPLAT_FINISH_GPU` (default `cpu`; a WebGPU adapter index from `-L` — dawn/
-Vulkan numbering, NOT a HIP id), `SPLAT_FINISH_SH_ITERS` (k-means iterations,
+`SPLAT_FINISH_GPU` (default `auto`; `cpu`, or a WebGPU adapter index from `-L` —
+dawn/Vulkan numbering, NOT a HIP id), `SPLAT_FINISH_SH_ITERS` (k-means iterations,
 default 10), `SPLAT_TRANSFORM_CLI` (override the cli.mjs path),
 `SPLAT_FINISH_NODE` (default `node` on PATH). A missing input splat, CLI or
 node → a `skipped` manifest with a remediation (a missing node used to fail the
@@ -389,11 +418,10 @@ Five rules run in this order, each on what the one before it left:
 | `faint` | raw opacity -3.5 or less, about 3% opaque (`-V`) | always |
 | `oversized` | longer than 1.5 m along an axis (`-V`) | the splat's unit is the metre |
 | `unseen` | the centre is in the picture of fewer than 3 training cameras; with metres, a camera counts from 0.1 m | the cameras are known (Brush, SplatKit) |
-| `floaters` | adds nothing to any solid 5 cm voxel (`-G 0.05,0.3,0.03`) | the unit is the metre and `SPLAT_FINISH_GPU` names an adapter |
+| `floaters` | adds nothing to any solid 5 cm voxel (`-G 0.05,0.3,0.03`) | the unit is the metre and there is a GPU: the one [the `.sog` uses](#what-compresses-the-sog) |
 
-The opacity, size and three-camera thresholds are those of Auki Network's
-[splatter-server](https://github.com/aukilabs/splatter-server) (MIT, see [NOTICE.md](../../NOTICE.md)). Theirs also
-counts a camera only within 5 m. That is left out here: it took out the view through a window (see Measured).
+The size test is per axis, and there is no smallest size: a wall is made of flat discs. The camera test has no far
+limit: one of 5 m took out the view through a window (see Measured).
 
 - **Units.** Trained on the phone's poses, a splat is in the capture's unit: metres from WebXR and the apps, an estimate
   of them from 8th Wall's absolute scale. Trained on solved poses, or on a responsive-scale capture, it has no metre, so
@@ -440,7 +468,7 @@ went from 7.4 MB to 6.8 MB and its `.compressed.ply` from 24.7 MB to 22.0 MB, an
 
 Two things were measured and left out:
 
-- Auki's 5 m limit on the camera test cost 2.0 to 4.2 dB on the pixels seen through the window.
+- A 5 m limit on the camera test cost 2.0 to 4.2 dB on the pixels seen through the window.
 - The floater filter at `0.05,0.5,0.1` takes about half the solid strays of a made-up splat, but cost the trained ones up
   to 0.9 dB through the window and 0.6 dB on the lamp. At `0.05,0.3,0.03` it takes that splat's haze and no solid stray.
 

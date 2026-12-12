@@ -22,8 +22,10 @@
  * ## What it never removes
  *
  *   - a session that is a scan's own source: one made from an upload (a video, photos, a tripod sweep, a person
- *     clip). Its record says `source` or `captureKind`. The upload is the scan, so retention, which is about
- *     the frames a scanner streamed as a by-product, does not apply; deleting that scan deletes it;
+ *     clip). Its record says `source` or `captureKind` (`isUploadedSource`, server/session_deletion.ts). The upload
+ *     is the scan, so retention, which is about the frames a scanner streamed, does not apply; deleting that scan
+ *     deletes it. A capture that `finalize` registered as a scan (a headset's) is not one: its frames were streamed,
+ *     and go like any others. Its scan stays, with the model if a job built one;
  *   - anything that is not a real directory directly under the sessions directory with a session id for its
  *     name: a link, a file, another folder;
  *   - anything at all when the sessions directory is not inside the scans directory. The purge deletes only
@@ -45,7 +47,7 @@
  * Counts, and nothing that names a session, a scan, a path or a place (`purgeSummary`).
  */
 import { isAbsolute, relative, sep } from 'node:path'
-import { deleteSessionDirectories, directoryBytes, type RemoveSessionCopies } from './session_deletion.ts'
+import { deleteSessionDirectories, directoryBytes, isUploadedSource, type RemoveSessionCopies } from './session_deletion.ts'
 import { SESSION_ID_RE } from './session_id.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind } from './fs_util.ts'
@@ -196,13 +198,6 @@ async function lastActivityMs(dir: string, record: Record<string, unknown> | nul
   return times.length === 0 ? null : Math.max(...times)
 }
 
-/** Whether a session record is the source of a scan made from an upload. */
-function isScanSource(record: Record<string, unknown> | null): boolean {
-  const source = record?.['source']
-  const kind = record?.['captureKind']
-  return (typeof source === 'string' && source !== '') || (typeof kind === 'string' && kind !== '')
-}
-
 /**
  * One purge pass. Removes the expired sessions, or counts them on a dry run. Never throws for a session it
  * cannot read or remove: that session is counted as failed and the pass goes on.
@@ -229,7 +224,7 @@ export async function purgeExpiredKeyframeSessions(opts: PurgeOptions): Promise<
     report.scanned += 1
     const dir = `${realSessions}/${entry.name}`
     const record = await readRecord(`${dir}/session.json`)
-    if (isScanSource(record)) {
+    if (record !== null && isUploadedSource(record)) {
       report.keptSource += 1
       continue
     }

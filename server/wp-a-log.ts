@@ -39,7 +39,7 @@ export function pageUrlWithoutQuery(url: unknown): string | undefined {
  * The paths this server answers at. A string that starts with one is a link into this API (an artifact's `url`, a
  * route named in a message), not a file on the server, and is left whole.
  */
-const API_ROUTE_PREFIXES = ['/scans/', '/sessions/', '/worlds/', '/projects/', '/takes/', '/jobs/', '/authenticate/', '/editor', '/viewer.html', '/scanner.html']
+const API_ROUTE_PREFIXES = ['/scans/', '/sessions/', '/worlds/', '/projects/', '/takes/', '/jobs/', '/authenticate/', '/api/mcp/models/', '/editor', '/viewer.html', '/scanner.html']
 
 /**
  * Text that is about to reach a client (an error reply, a job's error) with every server file path cut to its last

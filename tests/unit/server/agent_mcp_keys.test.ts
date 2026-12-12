@@ -159,6 +159,7 @@ async function connectWith(world: WorldProject, tokens: string[], now: number): 
     palette: async () => null,
     photo: async () => null,
     modelLinks: async () => [],
+    scanModels: async () => [],
     redact: async (value) => redactForAssist(value, [...tokens, ...world.members.map((m) => m.token)]),
   }
   const transport = new StreamableHTTPClientTransport(new URL('https://scan.example.ts.net:5173/api/mcp'), {

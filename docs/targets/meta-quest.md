@@ -154,7 +154,9 @@ neither carries nor shows the notices.
 2. Start it from the app library and allow the headset camera.
 3. In the panel, enter the Scan server's address (`https://<host>:<port>`) and save it.
 4. Start a capture. Walk the room. Stop it.
-5. The session then appears on the server like a phone's, and the existing jobs build the scan and the splat.
+5. The walk then appears on the server as a scan, and finalizing it queues the camera solve (`colmap-poses`, on the
+   server, which needs COLMAP) that builds its first model, a sparse point cloud. A walk of fewer than eight keyframes is
+   not solved, and the scan asks for a rescan. A splat is trained when someone asks for one (`splat-train`, in the editor).
 
 With sign-in on, press **Sign in with Companion Account** on the panel first; the uploads then
 carry the session token.

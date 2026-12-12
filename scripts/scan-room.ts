@@ -131,6 +131,8 @@ if (!skipFinish) {
     const s = finish.manifest.sizes
     const pct = (n?: number | null) => (n && s.inputBytes ? `${Math.round((n / s.inputBytes) * 100)}%` : '-')
     console.log(`  ${s.inputBytes} B → sog ${s.sogBytes} B (${pct(s.sogBytes)})  compressed ${s.compressedBytes} B (${pct(s.compressedBytes)})`)
+    const sog = finish.manifest.legs?.sog
+    if (sog?.status === 'skipped') console.log(`  no .sog: ${sog.reason}`)
   } else if (finish.status === 'skipped') {
     console.error(`  skipped: ${finish.manifest.skippedReason}`)
     process.exit(2)

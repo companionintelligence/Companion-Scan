@@ -107,36 +107,6 @@ The Quest app (`meta/`) has no web bundle, and its APK carries no notices. After
 Spatial SDK's `notices.html` beside them, for a release to attach beside the APK
 ([docs/targets/meta-quest.md](docs/targets/meta-quest.md#third-party-notices)).
 
-## Code adapted from other projects
-
-- **Auki Network's splatter-server**: the clean-up that splat-finish can run
-  (`server/splat/splat_clean.ts`) takes its opacity and size thresholds and its
-  three-camera visibility rule from `filter_splats.py` and `local_main.py` in
-  [splatter-server](https://github.com/aukilabs/splatter-server) at commit `866d1243`,
-  rewritten in TypeScript. That project is under the MIT License:
-
-  > MIT License
-  >
-  > Copyright (c) 2026 Auki Network Limited
-  >
-  > Permission is hereby granted, free of charge, to any person obtaining a copy
-  > of this software and associated documentation files (the "Software"), to deal
-  > in the Software without restriction, including without limitation the rights
-  > to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-  > copies of the Software, and to permit persons to whom the Software is
-  > furnished to do so, subject to the following conditions:
-  >
-  > The above copyright notice and this permission notice shall be included in all
-  > copies or substantial portions of the Software.
-  >
-  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-  > IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-  > FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-  > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-  > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-  > SOFTWARE.
-
 ## U.S. Government data (public domain)
 
 - **World Magnetic Model, WMM2025 (NOAA NCEI)**: the 90 coefficient rows in

@@ -155,7 +155,7 @@ async function seedFrames(dirs: { scansDir: string; sessionsDir: string }): Prom
     0: { epoch: 2, pose: { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } },
     1: { epoch: -1, pose: { position: { x: 1, y: 2, z: 3 } } },
   }
-  const lines = Array.from({ length: 600 }, (_, i) => JSON.stringify({ index: i, file: `kf-${String(i).padStart(5, '0')}.jpg`, timestamp: i, ...extra[i] }))
+  const lines = Array.from({ length: 2100 }, (_, i) => JSON.stringify({ index: i, file: `kf-${String(i).padStart(5, '0')}.jpg`, timestamp: i, ...extra[i] }))
   await fs.writeFile(`${dirs.sessionsDir}/${FRAMES_SESSION}/keyframes.jsonl`, lines.join('\n') + '\n')
   await fs.writeFile(`${dirs.scansDir}/${FRAMES_SCAN}`, glb())
   await fs.writeFile(`${dirs.scansDir}/${FRAMES_SCAN.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: FRAMES_SESSION, name: 'Frames' }))
@@ -190,12 +190,21 @@ test('jobs over HTTP, an install open by design', async (t) => {
     await t.test('FN-123: a frames limit that is not a number is the default, not every line', async () => {
       const count = async (limit: string) =>
         (await server.get(`/worlds/default/frames/${frames.scanId}${limit}`)).json<{ count: number }>().count
-      assertEquals(await count(''), 500)
-      assertEquals(await count('?limit=abc'), 500)
-      assertEquals(await count('?limit='), 500)
+      assertEquals(await count(''), 2000)
+      assertEquals(await count('?limit=abc'), 2000)
+      assertEquals(await count('?limit='), 2000)
       assertEquals(await count('?limit=10'), 10)
       assertEquals(await count('?limit=0'), 1)
-      assertEquals(await count('?limit=99999'), 600, 'capped at 2000, and this session has 600')
+      assertEquals(await count('?limit=99999'), 2000, 'capped at 2000, and this session has 2100')
+    })
+
+    await t.test('the frame list says how many frames there are, and when it left some out', async () => {
+      const read = async (scanId: string, limit: string) => {
+        const { count, total, truncated } = (await server.get(`/worlds/default/frames/${scanId}${limit}`)).json<{ count: number; total: number; truncated: boolean }>()
+        return { count, total, truncated }
+      }
+      assertEquals(await read(frames.scanId, ''), { count: 2000, total: 2100, truncated: true })
+      assertEquals(await read(frames.scanId, '?limit=10'), { count: 10, total: 2100, truncated: true })
     })
 
     await t.test('a frame says whether its pose is whole, and which tracking epoch it is in', async () => {

@@ -988,7 +988,10 @@ export interface SplatCleanReport {
 /** splat_finish.ts's manifest — the @playcanvas/splat-transform driver. */
 export interface SplatFinishManifest extends PipelineManifestBase {
   tool: 'splat-transform'
-  /** Basename of the landed .sog (relative to SCANS_DIR), when status is 'ok'. */
+  /**
+   * Basename of the landed .sog (relative to SCANS_DIR), when status is 'ok' and one was written: a splat too large
+   * for the CPU gets none.
+   */
   sogPath?: string
   /** Basename of the landed .compressed.ply, when status is 'ok'. */
   compressedPlyPath?: string
@@ -1001,7 +1004,10 @@ export interface SplatFinishManifest extends PipelineManifestBase {
   params: {
     nodeBin: string
     cliPath: string
+    /** What the .sog ran on: "cpu" or an adapter index ("auto" only when the run stopped before it chose). */
     gpu: string
+    /** The adapter's name, when the run chose the GPU itself. */
+    adapter?: string
     iterations: number
   }
 }

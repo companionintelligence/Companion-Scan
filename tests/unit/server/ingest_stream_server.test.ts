@@ -3,6 +3,7 @@
  * each upload is written to disk as it arrives (server/multipart_stream.ts, whose own tests are multipart_stream.test.ts),
  * what is kept is byte for byte what was sent, a refused upload (over a byte, count or part cap) leaves nothing in the
  * scans folder's tmp, and an upload past INGEST_MAX_CONCURRENT is answered 503 with Retry-After (server/ingest_slots.ts).
+ * What a stop of the server cut short is removed at the next start and by delete-all (server/scan_deletion.ts).
  *
  * A person clip of random bytes is a clip ffmpeg cannot read, and person mode keeps such a clip anyway, as it keeps any
  * clip whose thumbnails fail. That is what lets these tests send one without a real video. The same clip then shows the
@@ -13,9 +14,10 @@
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 import { defaultWorldTokens, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
+import { runCommand } from '../../../server/subprocess.ts'
 import * as fs from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
-import { type ClientRequest, createServer, request } from 'node:http'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 
@@ -206,6 +208,101 @@ test('an upload past INGEST_MAX_CONCURRENT is answered 503 with Retry-After, and
       next = await server.request('POST', '/ingest-photos', { body: 'not multipart', headers: { 'Content-Type': 'text/plain' } })
     }
     assertEquals(next.status, 400, 'the next upload is let in')
+    assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+const ffmpegReady = await runCommand('ffmpeg', { args: ['-version'], stdout: 'null', stderr: 'null' }).then((out) => out.success, () => false)
+
+test('a walkthrough upload is answered with how long the clip is and how much of it was sampled', { skip: !ffmpegReady }, async () => {
+  const server = await startServer()
+  try {
+    const path = `${server.scansDir}/../walk.mp4`
+    const made = await runCommand('ffmpeg', {
+      args: ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=10', '-pix_fmt', 'yuv420p', path],
+      stdout: 'null',
+      stderr: 'piped',
+    })
+    assert(made.success, new TextDecoder().decode(made.stderr))
+    const form = new FormData()
+    form.set('video', new Blob([await fs.readFile(path)], { type: 'video/mp4' }), 'walk.mp4')
+    const reply = await server.request('POST', '/ingest-video', { body: form })
+    assertEquals(reply.status, 202, reply.text)
+    const { durationSeconds, coveredSeconds, truncated } = reply.json<{ durationSeconds: number; coveredSeconds: number; truncated: boolean }>()
+    assertEquals([Math.round(durationSeconds), Math.round(coveredSeconds), truncated], [3, 3, false])
+  } finally {
+    await server.stop()
+  }
+})
+
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000)
+
+async function exists(file: string): Promise<boolean> {
+  return await fs.stat(file).then(() => true, () => false)
+}
+
+/** A file, or for a name ending `/` a folder, last written `age` hours ago. */
+async function leave(file: string, age = 0): Promise<void> {
+  if (file.endsWith('/')) await fs.mkdir(file, { recursive: true })
+  else {
+    await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true })
+    await fs.writeFile(file, 'left behind')
+  }
+  await fs.utimes(file, hoursAgo(age), hoursAgo(age))
+}
+
+test('what an interrupted upload or write left is removed at the next start, and a scan still arriving is not', async () => {
+  const cut = '1700000000000_cut', arriving = '1700000000001_arriving', done = '1700000000002_done'
+  const server = await startServer({}, async ({ scansDir, worldsDir }) => {
+    await leave(`${scansDir}/tmp/ingest-1-deadbeef.mp4`)
+    await leave(`${scansDir}/tmp/ingest-photos-1-cafebabe/00000-a.jpg`)
+    for (const [base, age] of [[cut, 2], [arriving, 0]] as const) {
+      for (const name of [`${base}.json`, `${base}.roomplan.json`, `${base}.crops/`]) await leave(`${scansDir}/${name}`)
+      await leave(`${scansDir}/${base}.glb.part`, age)
+    }
+    // A `.part` whose claim lost to an upload that had just finished: the files beside it are that scan's.
+    for (const name of [`${done}.glb`, `${done}.json`]) await leave(`${scansDir}/${name}`)
+    await leave(`${scansDir}/${done}.glb.part`, 2)
+    await leave(`${scansDir}/${done}.json.${randomUUID()}.tmp`)
+    await leave(`${worldsDir}/default.json.${randomUUID()}.tmp`)
+  })
+  try {
+    assertEquals(await leftInTmp(server), [], server.log())
+    const scans = (await fs.readdir(server.scansDir)).filter((name) => name.startsWith('17')).sort()
+    assertEquals(scans, [`${arriving}.crops`, `${arriving}.glb.part`, `${arriving}.json`, `${arriving}.roomplan.json`, `${done}.glb`, `${done}.json`])
+    assertEquals((await fs.readdir(server.worldsDir)).filter((name) => name.endsWith('.tmp')), [])
+    assertStringIncludes(server.log(), 'left by interrupted uploads and writes')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('delete-all takes what an interrupted upload or write left, and not an upload still being taken', async () => {
+  const server = await startServer()
+  try {
+    const held = await heldUpload(server)
+    const writing = await leftInTmp(server)
+    assertEquals(writing.length, 1, 'the held upload is being written')
+    await leave(`${server.scansDir}/tmp/ingest-1-deadbeef.mp4`)
+    const old = `${server.scansDir}/a.json.${randomUUID()}.tmp`
+    const fresh = `${server.scansDir}/b.json.${randomUUID()}.tmp`
+    const oldWorld = `${server.worldsDir}/default.json.${randomUUID()}.tmp`
+    await leave(old, 2)
+    await leave(fresh)
+    await leave(oldWorld, 2)
+
+    const cleared = await server.request('DELETE', '/scans?confirm=delete-all')
+    assertEquals(cleared.status, 200, cleared.text)
+    assertEquals(await leftInTmp(server), writing)
+    assertEquals([await exists(old), await exists(oldWorld), await exists(fresh)], [false, false, true])
+
+    const answered = new Promise<IncomingMessage>((resolve) => held.on('response', resolve))
+    held.end('\r\n--XyZ\r\nContent-Disposition: form-data; name="mode"\r\n\r\nperson\r\n--XyZ--\r\n')
+    const reply = await answered
+    assertEquals(reply.statusCode, 202, server.log())
+    reply.resume()
     assertEquals(await leftInTmp(server), [])
   } finally {
     await server.stop()

@@ -13,6 +13,10 @@
  *   length (probed via ffprobe): max(2, ceil(40 / durationSeconds)), capped at
  *   10. Short clips still yield ≥40 frames — enough parallax for LingBot-Map +
  *   Brush — while long walkthroughs keep the economical 2fps default.
+ *   WHOLE CLIP — a clip with more than --max-frames frames at that rate, given or
+ *   adaptive, is sampled more slowly, so the frames span all of it rather than
+ *   stopping part of the way through. A clip whose length cannot be read is taken
+ *   at that rate up to --max-frames, and says it was cut.
  *   BLUR FILTER — after extraction, each frame's sharpness (variance of the
  *   3x3 Laplacian on downscaled grayscale — see ingest-quality.mjs) is
  *   measured and frames below --min-sharpness (default 60, env
@@ -23,15 +27,18 @@
  * Outputs (under <sessions-dir>/<sessionId>/, default <scans-dir>/sessions/):
  *   kf-00000.jpg …            scaled keyframes (long edge capped, quality ~85)
  *   keyframes.jsonl           one record per frame: { index, file, timestamp }
- *   session.json              { sessionId, source: 'video-ingest', … }
+ *   session.json              { sessionId, source: 'video-ingest', durationSeconds,
+ *                               coveredSeconds, truncated, … }
  *
  * Usage:
  *   node scripts/ingest-video.mjs <video-path> [--session-id <id>] [--fps 2]
  *     [--max-frames 300] [--max-long-edge 1440] [--min-sharpness 60]
  *     [--scans-dir <dir>] [--sessions-dir <dir>]
  *
- * Prints JSON { sessionId, frameCount, sessionDir, droppedBlurry, fps } on
- * stdout as the LAST line (the /ingest-video server route parses exactly that).
+ * Prints JSON { sessionId, frameCount, sessionDir, droppedBlurry, fps,
+ * durationSeconds, coveredSeconds, truncated } on stdout as the LAST line (the
+ * /ingest-video server route parses exactly that). `coveredSeconds` is how much
+ * of the clip was sampled, from its start; `truncated`, that some of it was not.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -64,6 +71,9 @@ const MIN_SHARPNESS = clampNumber(args['min-sharpness'] ?? process.env.INGEST_MI
 // Adaptive default targets at least this many frames from short clips.
 const TARGET_MIN_FRAMES = 40
 const ADAPTIVE_FPS_CAP = 10
+// What ffprobe may print when its packets are read for a clip's length: far more than a clip the server takes has.
+// Adopted, not measured (ADR 0005 rule 5).
+const PROBE_MAX_BYTES = 256 * 1024 * 1024
 // Must satisfy the server's SESSION_ID_RE (^(sess|session)-[a-z0-9-]+$).
 const SESSION_ID_RE = /^(sess|session)-[a-z0-9-]+$/
 
@@ -116,20 +126,37 @@ function preflightFfmpeg() {
   process.exit(1)
 }
 
-/** Clip duration in seconds via ffprobe, or null when unprobeable. */
-function probeDurationSeconds(video) {
+/** The numbers ffprobe prints for `show`, one a line; lines that are not a number are left out. None when it fails. */
+function probeNumbers(video, show) {
   try {
-    const out = execFileSync('ffprobe', [
-      '-v', 'quiet',
-      '-show_entries', 'format=duration',
-      '-of', 'csv=p=0',
-      video,
-    ], { encoding: 'utf8' }).trim()
-    const seconds = Number(out)
-    return Number.isFinite(seconds) && seconds > 0 ? seconds : null
+    const out = execFileSync('ffprobe', ['-v', 'quiet', ...show, '-of', 'csv=p=0', video], {
+      encoding: 'utf8',
+      maxBuffer: PROBE_MAX_BYTES,
+    })
+    return out.split('\n').map((line) => Number.parseFloat(line)).filter(Number.isFinite)
   } catch {
-    return null
+    return []
   }
+}
+
+/**
+ * Clip duration in seconds, or null when unprobeable: the video stream's, else the container's, else the span of the
+ * stream's packet times. A browser's recording (MediaRecorder WebM) has no duration in its header; reading the packets
+ * decodes nothing.
+ */
+function probeDurationSeconds(video) {
+  const [stream] = probeNumbers(video, ['-select_streams', 'v:0', '-show_entries', 'stream=duration'])
+  if (stream > 0) return stream
+  const [container] = probeNumbers(video, ['-show_entries', 'format=duration'])
+  if (container > 0) return container
+  // Not Math.max(...times): an hour of video has more packets than a call takes arguments.
+  let first = Infinity
+  let last = -Infinity
+  for (const time of probeNumbers(video, ['-select_streams', 'v:0', '-show_entries', 'packet=pts_time'])) {
+    first = Math.min(first, time)
+    last = Math.max(last, time)
+  }
+  return last > first ? last - first : null
 }
 
 /**
@@ -141,6 +168,11 @@ function resolveFps(explicitFps, durationSeconds) {
   if (explicitFps !== undefined) return clampNumber(explicitFps, 2, 0.1, 30)
   if (!durationSeconds) return 2
   return Math.min(ADAPTIVE_FPS_CAP, Math.max(2, Math.ceil(TARGET_MIN_FRAMES / durationSeconds)))
+}
+
+/** `wanted`, or, for a clip that has more than MAX_FRAMES frames at that rate, the rate that spreads them over all of it. */
+function spreadFps(wanted, durationSeconds) {
+  return durationSeconds && wanted * durationSeconds > MAX_FRAMES ? MAX_FRAMES / durationSeconds : wanted
 }
 
 async function defaultSessionId() {
@@ -176,8 +208,11 @@ async function main() {
   }
 
   const durationSeconds = probeDurationSeconds(VIDEO)
-  const FPS = resolveFps(args.fps, durationSeconds)
-  if (args.fps === undefined && durationSeconds) {
+  const wantedFps = resolveFps(args.fps, durationSeconds)
+  const FPS = spreadFps(wantedFps, durationSeconds)
+  if (FPS < wantedFps) {
+    console.warn(`[ingest-video] a ${durationSeconds.toFixed(1)}s clip has more than ${MAX_FRAMES} frames at ${wantedFps}fps: sampling at ${FPS.toFixed(3)}fps so the whole clip is covered`)
+  } else if (args.fps === undefined && durationSeconds) {
     console.log(`[ingest-video] adaptive fps: ${durationSeconds.toFixed(1)}s clip → ${FPS}fps (target ≥${TARGET_MIN_FRAMES} frames)`)
   }
 
@@ -189,7 +224,8 @@ async function main() {
     '-y',
     '-i', VIDEO,
     '-vf', vf,
-    '-frames:v', String(MAX_FRAMES),
+    // With no length to spread the frames over, one frame past the limit is asked for: it shows that the clip went on.
+    '-frames:v', String(durationSeconds ? MAX_FRAMES : MAX_FRAMES + 1),
     '-start_number', '0',
     '-q:v', '3',
     path.join(sessionDir, 'kf-%05d.jpg'),
@@ -199,6 +235,16 @@ async function main() {
   if (extracted.length === 0) {
     console.error('error: ffmpeg produced no keyframes (unreadable or zero-length video?)')
     process.exit(1)
+  }
+  const overran = !durationSeconds && extracted.length > MAX_FRAMES
+  if (overran) await unlink(path.join(sessionDir, extracted.pop()))
+  // How much of the clip the frames were sampled from, before the blur filter drops any. A clip can declare more than
+  // it holds (a cut-off upload), and what was not there was not sampled.
+  const sampledSeconds = extracted.length / FPS
+  const coveredSeconds = Math.round(Math.min(durationSeconds ?? sampledSeconds, sampledSeconds) * 1000) / 1000
+  const truncated = durationSeconds ? durationSeconds - coveredSeconds > 1 / FPS + 0.5 : overran
+  if (truncated) {
+    console.warn(`[ingest-video] only the first ${coveredSeconds.toFixed(1)}s of the clip${durationSeconds ? ` (${durationSeconds.toFixed(1)}s)` : ''} were sampled`)
   }
 
   // Blur filter: measure each extracted frame, drop the blurry ones, then
@@ -248,6 +294,8 @@ async function main() {
     fps: FPS,
     keyframeCount: frameCount,
     durationSeconds: durationSeconds ?? null,
+    coveredSeconds,
+    truncated,
     droppedBlurry: dropped.length,
     minSharpness: MIN_SHARPNESS,
     startedAt: new Date().toISOString(),
@@ -256,7 +304,10 @@ async function main() {
 
   console.log(`[ingest-video] ${path.basename(VIDEO)} → ${frameCount} keyframes @ ${FPS}fps (long edge ≤ ${MAX_LONG_EDGE}px, dropped ${dropped.length} blurry)`)
   // Contract: machine-readable summary as the LAST stdout line.
-  console.log(JSON.stringify({ sessionId, frameCount, sessionDir, droppedBlurry: dropped.length, fps: FPS }))
+  console.log(JSON.stringify({
+    sessionId, frameCount, sessionDir, droppedBlurry: dropped.length, fps: FPS,
+    durationSeconds: durationSeconds ?? null, coveredSeconds, truncated,
+  }))
 }
 
 main().catch((err) => {

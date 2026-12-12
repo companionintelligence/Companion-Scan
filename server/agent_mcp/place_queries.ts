@@ -11,20 +11,21 @@
  *
  * **Changes** compare sightings in the Place frame only: a scan not placed in the Place has positions no other scan's
  * compare with. They are worked out from the sightings and their dates, with the matcher's own thresholds
- * (server/thing_match.ts): moved when two sightings are at least THING_MOVED_MIN_M apart; gone when a later scan's walk
- * passed within THING_COVERAGE_RADIUS_M of where it stood and did not see it; new when an earlier scan's walk passed that
- * close and did not see it. A Thing's stored `changeKind` says only what the last matching run did, so it is not used
+ * (server/thing_match.ts): moved when two sightings are at least THING_MOVED_MIN_M apart; gone when a scan walked after
+ * it was last seen passed within THING_COVERAGE_RADIUS_M of where it stood and did not see it, even if it had moved or
+ * appeared since the date asked about (one gone before that date did not change since); new when an earlier scan's walk
+ * passed that close and did not see it. A Thing's stored `changeKind` says only what the last matching run did, so it is not used
  * for a question about a date, and nothing sets `removed` yet. A placed scan the stored Things do not hold yet (placed
  * after the Understand step last ran) is left out until the step runs again, and the answer names it.
  */
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { AreaKind, PlaceArea, ThingObservation, Vec3 } from '../../src/world/types.ts'
-import { normalizeThingLabel, scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
+import { scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
 import {
-  type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method, placementBasis,
+  type Basis, basisOfFactSource, type Confidence, type Figure, figure, oneLine, lowestConfidence, type Method, placementBasis,
   type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
-import { countFigure, type PlaceObject, type PlaceThing, type ScanInput } from './place_facts.ts'
+import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, scanLabel, type ScanInput, someNames } from './place_facts.ts'
 
 export interface AreaRef {
   area: string
@@ -32,7 +33,7 @@ export interface AreaRef {
   kind: AreaKind
 }
 
-export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: area.name, kind: area.kind })
+export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: oneLine(area.name), kind: area.kind })
 
 /** The Place's Areas as describe_place lists them: their ids, which the other tools take as `area`. */
 export function areaList(areas: readonly PlaceArea[]): Array<AreaRef & { parent: string | null }> {
@@ -100,7 +101,7 @@ export function placeIndex(scans: readonly ScanInput[], areas: readonly PlaceAre
     const last = thing.sightings.at(-1)
     const scanId = last?.scanId ?? thing.object.scanIds.at(-1) ?? ''
     const scan = byId.get(scanId)?.scan
-    return { scan: scanId, name: scan ? scan.name || scan.filename : scanId, capturedAt: scan?.capturedAt ?? last?.observedAt ?? null }
+    return { scan: scanId, name: scan ? scanLabel(scan) : scanId, capturedAt: scan?.capturedAt ?? last?.observedAt ?? null }
   }
   return {
     scans: byId,
@@ -126,64 +127,75 @@ export interface FoundObject {
   matchedOn: string[]
 }
 
-/** A word's singular, roughly: "keys" finds a key, "boxes" a box. */
-const singular = (word: string) => (word.length > 4 && word.endsWith('es') ? word.slice(0, -2) : word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word)
+/** Marks a find that only holds the question as the end of a longer word ("phone" in "smartphone"). */
+export const PART_OF_A_WORD = ' (part of a word)'
 
 /**
- * The objects a question names, best first: one filed under the label the question folds to (a couch is a sofa), then
- * one whose name holds the question, then one that has every word of it somewhere among its label, name, category,
- * brand, model, colours and materials ("red mug", "dewalt drill"). Newest sighting first within each.
+ * The objects a question names, best first: the ones it is the name of (`objectsCalled`: a couch is a sofa, "bin" is not
+ * a cabinet), then any that have every word of it somewhere among its label, name, kind, category, brand, model, colours
+ * and materials ("dewalt drill"), then others of the same kind ("red chair" where no chair is red). Newest sighting
+ * first within each. When nothing is found, a word that ends a longer one counts, and `matchedOn` says so.
  */
 export function findObjects(things: readonly PlaceThing[], query: string, index: PlaceIndex): FoundObject[] {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ')
-  if (!q) return []
-  const canon = normalizeThingLabel(q)
-  const words = q.split(' ').map(singular)
-  const found: Array<{ score: number; object: FoundObject }> = []
-  for (const thing of things) {
+  const words = labelWords(query)
+  if (!words.length) return []
+  const { matched, sameNoun } = objectsCalled(things.map((thing) => thing.object), query)
+  const called = new Set(matched.map((o) => o.id))
+  const ofNoun = new Set(sameNoun.map((o) => o.id))
+
+  const fieldsOf = (thing: PlaceThing): Array<readonly [string, ReadonlySet<string>]> => {
     const o = thing.object
     const facts = thing.facts ?? {}
-    const fields: Array<[string, string]> = [
-      ['label', o.label], ['name', o.name ?? ''], ['category', o.category], ['subcategory', facts.subcategory ?? ''],
-      ['brand', facts.brand ?? ''], ['model', facts.model ?? ''],
+    return ([
+      ['label', o.label], ['name', o.name ?? ''], ['kind', kindOf(o)], ['category', o.category],
+      ['subcategory', facts.subcategory ?? ''], ['brand', facts.brand ?? ''], ['model', facts.model ?? ''],
       ...o.colors.map((c): [string, string] => ['color', c]), ...o.materials.map((m): [string, string] => ['material', m]),
-    ]
-    const matchedOn = new Set<string>()
-    let score = 0
-    if (o.label === canon) {
-      score = 3
-      matchedOn.add('label')
-    } else if (o.name && o.name.toLowerCase().includes(q)) {
-      score = 2
-      matchedOn.add('name')
-    } else {
-      const all = words.every((word) => fields.some(([field, value]) => {
-        const hit = value.toLowerCase().includes(word) || (field === 'label' && normalizeThingLabel(word) === value)
-        if (hit) matchedOn.add(field)
-        return hit
-      }))
-      if (all) score = 1
-      else matchedOn.clear()
+    ] as Array<[string, string]>).map(([field, value]) => [field, new Set(labelWords(value))] as const)
+  }
+  const found: Array<{ score: number; thing: PlaceThing; matchedOn: string[] }> = []
+  for (const thing of things) {
+    const o = thing.object
+    const fields = fieldsOf(thing)
+    const whole = fields.find(([, held]) => words.every((word) => held.has(word)))?.[0]
+    const matchedOn = new Set<string>(whole ? [whole] : [])
+    let everyWord = true
+    for (const word of words) {
+      const field = fields.find(([, held]) => held.has(word))?.[0]
+        ?? (nounKind(word) === kindOf(o) ? 'kind' : undefined)
+      if (!field) everyWord = false
+      else if (!whole) matchedOn.add(field)
     }
-    if (score === 0) continue
-    const area = index.area(thing)
-    found.push({
-      score,
-      object: {
-        id: o.id,
-        label: o.label,
-        ...(o.name ? { name: o.name } : {}),
-        category: o.category,
-        area: area ? areaRef(area) : null,
-        lastSeen: index.lastSeen(thing),
-        position: o.position,
-        sightings: o.sightings,
-        observations: o.observations,
-        matchedOn: [...matchedOn],
-      },
-    })
+    const score = called.has(o.id) ? 3 : everyWord ? 2 : ofNoun.has(o.id) ? 1 : 0
+    if (score) found.push({ score, thing, matchedOn: [...matchedOn] })
+  }
+  if (!found.length) {
+    const ends = (held: ReadonlySet<string>, word: string) => [...held].some((h) => h.length >= word.length + 3 && h.endsWith(word))
+    for (const thing of things) {
+      const fields = fieldsOf(thing)
+      const hits = words.map((word) => fields.find(([, held]) => held.has(word) || (word.length >= 3 && ends(held, word)))?.[0])
+      if (hits.every((hit) => hit !== undefined)) found.push({ score: 1, thing, matchedOn: [...new Set(hits.map((hit) => `${hit}${PART_OF_A_WORD}`))] })
+    }
   }
   return found
+    .map(({ score, thing, matchedOn }) => {
+      const o = thing.object
+      const area = index.area(thing)
+      return {
+        score,
+        object: {
+          id: o.id,
+          label: o.label,
+          ...(o.name ? { name: o.name } : {}),
+          category: o.category,
+          area: area ? areaRef(area) : null,
+          lastSeen: index.lastSeen(thing),
+          position: o.position,
+          sightings: o.sightings,
+          observations: o.observations,
+          matchedOn,
+        },
+      }
+    })
     .sort((a, b) => b.score - a.score
       || (b.object.lastSeen.capturedAt ?? '').localeCompare(a.object.lastSeen.capturedAt ?? '')
       || a.object.id.localeCompare(b.object.id))
@@ -260,13 +272,15 @@ export function changesSince(
     .sort((a, b) => timeOf(a.scan.capturedAt) - timeOf(b.scan.capturedAt))
   const before = placed.filter((input) => timeOf(input.scan.capturedAt) < since)
   const after = placed.filter((input) => timeOf(input.scan.capturedAt) >= since)
-  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: input.scan.name || input.scan.filename, capturedAt: input.scan.capturedAt ?? null })
+  // The Place frame's units, as the positions are given in.
+  const units = frameUnits(scans.filter((input) => scanTakesPartInThingMatching(input.scan)))
+  const scanRef = (input: ScanInput): LastSeen => ({ scan: input.scan.scanId, name: scanLabel(input.scan), capturedAt: input.scan.capturedAt ?? null })
   // Every placed scan on each side is listed, and only the matched ones are compared.
   const result: ChangesSince = { since: new Date(since).toISOString(), scansSince: after.map(scanRef), scansBefore: before.length, changes: [], notes }
   const matched = (input: ScanInput) => !waiting.has(input.scan.scanId)
   const leftOut = placed.filter((input) => !matched(input))
   if (leftOut.length > 0) {
-    const names = leftOut.map((input) => `"${input.scan.name || input.scan.filename}"`).join(', ')
+    const names = someNames(leftOut.map((input) => scanLabel(input.scan)))
     notes.push(leftOut.length === 1
       ? `${names} is left out until the Spatial Editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
       : `${names} are left out until the Spatial Editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)
@@ -286,7 +300,8 @@ export function changesSince(
     return result
   }
   const walksBefore = comparedBefore.map((input) => ({ input, walk: walkInPlace(input) }))
-  const walksAfter = comparedAfter.map((input) => ({ input, walk: walkInPlace(input) }))
+  // Every compared walk, oldest first.
+  const walks = [...walksBefore, ...comparedAfter.map((input) => ({ input, walk: walkInPlace(input) }))]
   let firstSeenUnwalked = 0
   for (const thing of things) {
     const o = thing.object
@@ -296,21 +311,34 @@ export function changesSince(
     const later = dated.filter((s) => timeOf(s.observedAt) >= since)
     const area = index.area(thing)
     const base = { id: o.id, label: o.label, ...(o.name ? { name: o.name } : {}), area: area ? areaRef(area) : null }
-    if (earlier.length > 0 && later.length > 0) {
-      const was = earlier.at(-1)!, now = later.at(-1)!
+    const last = dated.at(-1)
+    if (!last) continue
+    /** How far it went from where it was at `since`, or nothing under the matcher's threshold. */
+    const movement = () => {
+      const was = earlier.at(-1), now = later.at(-1)
+      if (!was || !now) return null
       const moved = distance3(was.worldPos, now.worldPos)
-      if (moved < THING_MOVED_MIN_M) continue
+      if (moved < THING_MOVED_MIN_M) return null
       const a = placementOf(was), b = placementOf(now)
-      const movedBy = figure(round(moved), 'm', weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
+      return lengthFigure(units, round(moved), weakestBasis([a.basis, b.basis]), 'between-sightings', lowestConfidence([a.confidence, b.confidence]), [was.observationId, now.observationId])
+    }
+    // Gone: a walk made after anything last saw it (a sighting a person hid included) passed where it stood.
+    const seenAt = Math.max(...[...dated, ...(thing.hidden ?? [])].map((s) => timeOf(s.observedAt)).filter(Number.isFinite))
+    const passer = walks.find(({ input, walk }) => timeOf(input.scan.capturedAt) > seenAt && walkedNear(walk, last.worldPos))
+    if (passer) {
+      // Gone before the date already: nothing about it changed since.
+      if (timeOf(passer.input.scan.capturedAt) < since) continue
+      const movedBy = movement()
+      result.changes.push({
+        ...base, change: 'removed', at: scanRef(passer.input), position: o.position, ...(movedBy ? { movedBy } : {}), confidence: 'low',
+        evidence: [...(movedBy ? [movedBy.evidence[0]!] : []), last.observationId, passer.input.scan.scanId],
+      })
+    } else if (earlier.length > 0 && later.length > 0) {
+      const movedBy = movement()
+      if (!movedBy) continue
+      const now = later.at(-1)!
       const scan = index.scans.get(now.scanId)
       result.changes.push({ ...base, change: 'moved', at: scan ? scanRef(scan) : index.lastSeen(thing), position: o.position, movedBy, confidence: movedBy.confidence, evidence: movedBy.evidence })
-    } else if (earlier.length > 0) {
-      // A later walk saw it, and a person hid that sighting: it is not gone.
-      if (thing.hidden?.some((s) => timeOf(s.observedAt) >= since)) continue
-      const last = earlier.at(-1)!
-      const passer = walksAfter.find(({ walk }) => walkedNear(walk, last.worldPos))
-      if (!passer) continue
-      result.changes.push({ ...base, change: 'removed', at: scanRef(passer.input), position: o.position, confidence: 'low', evidence: [last.observationId, passer.input.scan.scanId] })
     } else if (later.length > 0) {
       // An earlier walk saw it, and a person hid that sighting: it is not new.
       if (thing.hidden?.some((s) => timeOf(s.observedAt) < since)) continue
@@ -326,10 +354,10 @@ export function changesSince(
   }
   result.changes.sort((a, b) => (b.at.capturedAt ?? '').localeCompare(a.at.capturedAt ?? '') || a.change.localeCompare(b.change) || a.label.localeCompare(b.label))
   if (result.changes.some((c) => c.change !== 'moved')) {
-    notes.push(`An object is called gone when a later scan's walk passed within ${THING_COVERAGE_RADIUS_M} m of where it stood without the vision model seeing it, and new when an earlier walk passed that close without seeing it. The vision model misses things, so both are guesses to check, not facts.`)
+    notes.push(`An object is called gone when a later scan's walk passed within ${THING_COVERAGE_RADIUS_M} m of where it stood without the vision model seeing it, even if it had moved or appeared since that date first, and new when an earlier walk passed that close without seeing it. The vision model misses things, so both are guesses to check, not facts.`)
   }
   if (result.changes.some((c) => c.change === 'moved')) {
-    notes.push(`An object moved when two sightings of it are at least ${THING_MOVED_MIN_M} m apart; a position from a depth reading or a hit test is a point on its surface, so a short move can be the sightings, not the object.`)
+    notes.push(`An object moved when two sightings of it are at least ${THING_MOVED_MIN_M} ${units === 'session' ? 'session units' : 'm'} apart; a position from a depth reading or a hit test is a point on its surface, so a short move can be the sightings, not the object.`)
   }
   if (firstSeenUnwalked > 0) {
     notes.push(`${firstSeenUnwalked} object${firstSeenUnwalked === 1 ? ' was' : 's were'} seen for the first time in parts of the Place no earlier scan walked near, so ${firstSeenUnwalked === 1 ? 'it is' : 'they are'} not called new.`)
@@ -387,11 +415,13 @@ function inventoryItem(thing: PlaceThing, values: boolean): InventoryItem {
   const textFacts: InventoryItem['facts'] = {}
   for (const key of ['subcategory', 'brand', 'model', 'condition'] as const) {
     const value = facts[key]
-    if (typeof value === 'string' && value.trim()) textFacts[key] = { value, basis: basisOfFactSource(sources[key]) }
+    if (typeof value === 'string' && value.trim()) textFacts[key] = { value: oneLine(value), basis: basisOfFactSource(sources[key]) }
   }
   const mass = factFigure(facts.massG !== undefined ? facts.massG / 1000 : undefined, 'kg', basisOfFactSource(sources.massG), o.observations)
   const capacity = factFigure(facts.volumeMl !== undefined ? facts.volumeMl / 1000 : undefined, 'l', basisOfFactSource(sources.volumeMl), o.observations)
-  const value = values ? factFigure(facts.estimatedValue, (facts.currency || 'USD').toUpperCase(), basisOfFactSource(sources.estimatedValue), o.observations, 0) : undefined
+  // A currency is an ISO 4217 code; anything else a device wrote there is not one, and gives no figure.
+  const currency = (facts.currency || 'USD').toUpperCase()
+  const value = values && /^[A-Z]{3}$/.test(currency) ? factFigure(facts.estimatedValue, currency, basisOfFactSource(sources.estimatedValue), o.observations, 0) : undefined
   return {
     id: o.id,
     label: o.label,

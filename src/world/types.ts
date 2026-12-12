@@ -1202,8 +1202,16 @@ export interface FrameObservation {
   semanticMaskUrl?: string
   /** The stretch of tracking the pose is in (src/shared/keyframe-epoch.ts): frames of different epochs are not in one frame. */
   epoch?: number
-  /** Whether the record carried a whole pose. A frame without one is reported at the origin, unturned. */
+  /**
+   * Whether `pose` places the camera: the record carried a whole one, or the session recorded none and a solver worked one
+   * out. A frame without one is reported at the origin, unturned.
+   */
   posed?: boolean
+  /**
+   * Where `pose` came from: the capture's own record, or, for an upload, COLMAP's or LingBot-Map's solve, each in a frame
+   * of its own (server/solved_frames.ts; COLMAP's has no known scale). Absent on a frame that is not posed.
+   */
+  poseSource?: 'device' | 'colmap' | 'lingbot'
 }
 
 export interface ScanQualitySummary {
