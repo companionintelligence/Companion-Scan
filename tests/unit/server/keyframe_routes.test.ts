@@ -663,6 +663,33 @@ test('with KEYFRAME_RETENTION_DAYS set, a purge runs at boot: old streamed sessi
   }
 })
 
+test('a headset walk registered as a scan loses its frames after the period, as any streamed capture does, and the scan stays', async () => {
+  const server = await startServer({ env: { KEYFRAME_RETENTION_DAYS: '30' } })
+  try {
+    const boot = (await purgeJob(server)).jobId
+    const sessionId = await streamSession(server, null, 3)
+    const finalized = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(finalized.status, 200, finalized.text)
+
+    // Ninety days on: the record finalize wrote and the files a purge dates a session by.
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    const when = new Date(Date.now() - 90 * DAY)
+    const record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
+    await fs.writeFile(`${dir}/session.json`, JSON.stringify({ ...record, startedAt: when.toISOString(), finalizedAt: when.toISOString() }))
+    for (const file of ['session.json', 'keyframes.jsonl']) await fs.utimes(`${dir}/${file}`, when, when)
+
+    const real = await server.request('POST', `/worlds/default/jobs${await asEditor(server)}`, { type: 'keyframe-purge', payload: { dryRun: false } })
+    assertEquals(real.status, 202, real.text)
+    const job = await purgeJob(server, [boot])
+    assertStringIncludes(job.result ?? '', 'deleted 1 of 1', `${job.error}\n${server.log()}`)
+    assertFalse(await exists(dir), 'the frames went with the period')
+    const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+    assert(world.scans.some((scan) => scan.filename === `${sessionId}.glb`), 'the scan is still listed')
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a copy of a frame in a PhysAg3D case folder goes when its session is purged or deleted, and the asset made from it stays', async () => {
   const oldCase = 'room.interactive/job-1700000000001-0a1b2c3d'
   const recentCase = 'room.interactive/job-1700000000002-0a1b2c3d'

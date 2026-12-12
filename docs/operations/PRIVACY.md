@@ -224,6 +224,9 @@ The setting is the server's `KEYFRAME_RETENTION_DAYS` (`.env.example`, `server/k
   person uploaded; their records say `source` or `captureKind`): that is the scan, and deleting the scan deletes it.
   Anything that is not a real session folder directly under the sessions folder. Anything at all when the sessions folder
   is not inside `SCANS_DIR`.
+- **A headset's walk is not an upload.** Scan for Quest finishes a walk by registering it as a scan, and its frames were
+  streamed here like any other capture's, so the period takes them. The scan stays listed, with the model if one was
+  built from the frames; without one it is an empty entry, which deleting the scan removes.
 - **Side effect.** A purge removes the whole session folder, including what a job wrote there (poses, a LingBot-Map or
   COLMAP point cloud, the refined poses and cloud of `pose-refine`, the reference model the photo method of `place-register` keeps in `sfm-reference/`). A job that needs the frames afterwards fails with the message it already gives for a session with
   no frames ("requires RGB keyframe observations"). Files a job wrote beside the scan (`<scan>.lingbot.glb`, a splat) are

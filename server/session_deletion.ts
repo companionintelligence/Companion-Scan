@@ -29,9 +29,10 @@
  * A scan made from an upload (a video, photos, a tripod sweep, a person clip) has no GLB until a job
  * writes one. Its filename is the synthetic `<sessionId>.glb`, and the session is the scan's data.
  * A capture that `finalize` registered as a scan (a headset's) is the same shape, but its frames were
- * streamed here, so a withdrawal takes it, scan and all (`deleteSessionWithScans`). A withdrawal and a
- * `finalize` of one session take turns (`withSessionRecordLock`), so a withdrawal sent while a capture
- * is being registered takes the scan too.
+ * streamed here, so a withdrawal takes it, scan and all (`deleteSessionWithScans`), and the retention
+ * period takes its frames and leaves the scan (keyframe_retention.ts). A withdrawal and a `finalize` of
+ * one session take turns (`withSessionRecordLock`), so a withdrawal sent while a capture is being
+ * registered takes the scan too.
  *
  * ## What is not taken
  *
@@ -463,6 +464,15 @@ function isRegisteredCapture(record: Record<string, unknown>): boolean {
 }
 
 /**
+ * Whether a session's record says something was uploaded to make it: a video, photos, a tripod sweep or a person clip.
+ * The upload is the scan, so the retention period does not take it (server/keyframe_retention.ts). A capture registered as
+ * a scan is not one, `source` or not: its frames were streamed here, and the period takes them like any others.
+ */
+export function isUploadedSource(record: Record<string, unknown>): boolean {
+  return isUploadSource(record) && !isRegisteredCapture(record)
+}
+
+/**
  * Runs `work` with the session's record to itself. main.ts takes it for `finalize`, which writes there what the capture
  * became and may register it as a scan, and for `DELETE /sessions/:id`, which decides from it what to delete. Side by side,
  * a withdrawal read a record that did not name the scan yet, took the frames and answered 200, and the scan was registered
@@ -627,12 +637,11 @@ export async function scansMadeFromSession(
   const dir = sessionDirPath(sessionsDir, sessionId)
   if (!dir) return found
   const record = await readSidecar(`${dir}/session.json`)
-  const registered = isRegisteredCapture(record)
-  if (isUploadSource(record) && !registered) return found
+  if (isUploadedSource(record)) return found
   const names = new Set<string>()
   const made = record['glbFilename']
   if (typeof made === 'string' && isPlainGlbName(made)) names.add(made)
-  if (registered) {
+  if (isRegisteredCapture(record)) {
     found.registeredCapture = true
     names.add(`${sessionId}.glb`) // as `registerSessionScan` (main.ts) names it
   }

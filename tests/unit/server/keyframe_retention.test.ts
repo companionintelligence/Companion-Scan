@@ -266,6 +266,21 @@ test('a session that is a scan\'s own source is never purged, however old', asyn
   })
 })
 
+test('a capture finalize registered as a scan was streamed, not uploaded, so the period takes it', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, OLD, { ageDays: 400, source: 'quest-passthrough' })
+    await makeSession(sessions, MID, { ageDays: 400, source: 'session-stream' })
+    await makeSession(sessions, UPLOAD, { ageDays: 400, source: 'station-dome' })
+    await makeSession(sessions, PERSON, { ageDays: 400, source: 'session-stream', captureKind: 'person' })
+    const report = await purgeExpiredKeyframeSessions({ sessionsDir: sessions, scansDir: scans, retentionDays: 30, dryRun: false, now: NOW })
+    assertEquals([report.scanned, report.expired, report.deleted, report.keptSource], [4, 2, 2, 2])
+    assertFalse(await exists(`${sessions}/${OLD}`), 'the headset walk is gone')
+    assertFalse(await exists(`${sessions}/${MID}`), 'the registered stream is gone')
+    assert(await exists(`${sessions}/${UPLOAD}`), 'a tripod sweep a person uploaded stays')
+    assert(await exists(`${sessions}/${PERSON}`), 'a person clip stays, whatever else its record says')
+  })
+})
+
 test('a dry run counts what would go and removes nothing', async () => {
   await withTree(async ({ scans, sessions }) => {
     await makeSession(sessions, OLD, { ageDays: 100 })
