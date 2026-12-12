@@ -390,6 +390,8 @@ allowlist (`.splat.ply`, `.compressed.ply`, `.splat-train.manifest.json`, `.spla
 the same path-traversal guard as the `.glb` route. The same list is what a scan's deletion takes beside it, so the
 log goes with its scan. A log is served with the server paths in it cut to file names, as a manifest is.
 
+The three binary files (`.splat.ply`, `.compressed.ply`, `.sog`) are streamed, not read whole. A `Range` request gets that part, at most 8 MiB per response, and each response carries an `ETag` and `Last-Modified`, so a browser that asks again gets a 304 with no body (`tests/unit/server/splat_sidecar_serving.test.ts`).
+
 ## Skipping / error contract
 
 The driver never hard-crashes the server; every run writes a manifest:

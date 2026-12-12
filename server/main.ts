@@ -116,7 +116,7 @@ import {
 import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } from './scan_index.ts'
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
-import { rangedResponse, readFileRange } from './http_range.ts'
+import { notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
 import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
@@ -398,7 +398,8 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
-import { readFileSync, type Stats, statSync } from 'node:fs'
+import { createReadStream, readFileSync, type Stats, statSync } from 'node:fs'
+import { Readable } from 'node:stream'
 import { agentCanRead, agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest } from './agent_mcp/mcp_server.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { resolvePlacesFile } from './places_file.ts'
@@ -1509,6 +1510,40 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
 ]
 
 /**
+ * A splat's binary sidecar (`.splat.ply`, `.compressed.ply`, `.sog`), served without reading it whole. These run to
+ * gigabytes, so a Range asks for a part and a read for the whole file streams it. An ETag and Last-Modified let a
+ * browser ask again and get a 304 instead of the bytes. Cache-Control stays as these files have always been sent.
+ */
+async function servedBinarySidecar(c: Context, path: string): Promise<Response> {
+  let stat: Stats
+  try {
+    stat = await fs.stat(path)
+  } catch {
+    return c.json({ error: 'Splat artifact not found' }, 404)
+  }
+  if (!stat.isFile()) return c.json({ error: 'Splat artifact not found' }, 404)
+  const cacheControl = 'private, max-age=300'
+  const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`
+  const validators: Record<string, string> = {
+    ETag: etag,
+    'Last-Modified': stat.mtime.toUTCString(),
+    ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+  }
+  if (notModified(c.req.header('if-none-match'), etag)) {
+    return new Response(null, { status: 304, headers: { ...validators, 'Cache-Control': cacheControl } })
+  }
+  return await rangedResponse({
+    rangeHeader: c.req.header('range'),
+    size: stat.size,
+    contentType: 'application/octet-stream',
+    cacheControl,
+    extraHeaders: validators,
+    readRange: (start, length) => readFileRange(path, start, length),
+    streamAll: () => Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>,
+  })
+}
+
+/**
  * A floor-plan SVG may draw with its own inline attributes and nothing else: no script, no fetch, no external image or
  * font. `<img>` never runs an SVG's script, but a person who opens the file from its Download link loads it as a
  * document on this server's origin.
@@ -1525,6 +1560,7 @@ app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.m
   }
   const entry = SPLAT_ARTIFACT_MIME.find(e => filename.endsWith(e.suffix))
   if (!entry) return c.json({ error: 'Invalid splat artifact path' }, 400)
+  if (entry.mime === 'application/octet-stream') return await servedBinarySidecar(c, `${SCANS_DIR}/${filename}`)
   try {
     const data = await readBytes(`${SCANS_DIR}/${filename}`)
     return new Response(servedArtifactBody(entry.mime, data), {

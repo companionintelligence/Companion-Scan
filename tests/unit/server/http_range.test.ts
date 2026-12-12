@@ -7,9 +7,10 @@
  * ignored (malformed ⇒ 200 full body) and one that must be refused
  * (well-formed but unsatisfiable ⇒ 416).
  */
-import { assertEquals } from './assert.ts'
+import { assert, assertEquals } from './assert.ts'
 import {
   contentRangeHeader,
+  notModified,
   parseRange,
   rangedResponse,
   rangeLength,
@@ -117,4 +118,50 @@ test('an unsatisfiable range returns 416 with a size-only Content-Range', async 
   })
   assertEquals(res.status, 416)
   assertEquals(res.headers.get('Content-Range'), `bytes */${SIZE}`)
+})
+
+test('an unranged request with a streamAll streams the file and never calls readAll', async () => {
+  let readAllCalls = 0
+  const res = await rangedResponse({
+    rangeHeader: null,
+    size: SIZE,
+    contentType: 'application/octet-stream',
+    readRange,
+    readAll: () => { readAllCalls++; return readAll() },
+    streamAll: () => new Response(body).body as ReadableStream<Uint8Array>,
+  })
+  assertEquals(res.status, 200)
+  assertEquals(res.headers.get('Content-Length'), String(SIZE))
+  assertEquals((await res.arrayBuffer()).byteLength, SIZE)
+  assertEquals(readAllCalls, 0, 'a file too large to hold is never read whole')
+})
+
+test('an unranged request with neither readAll nor streamAll is a programming error, not an empty body', async () => {
+  let thrown: unknown = null
+  try {
+    await rangedResponse({ rangeHeader: null, size: SIZE, contentType: 'video/mp4', readRange })
+  } catch (e) {
+    thrown = e
+  }
+  assert(thrown instanceof Error, 'it throws')
+})
+
+test('extra headers reach every response, ranged or not, and a range still wins the status', async () => {
+  const extraHeaders = { ETag: 'W/"abc"', 'Last-Modified': 'Thu, 11 Dec 2026 00:00:00 GMT' }
+  const whole = await rangedResponse({ rangeHeader: null, size: SIZE, contentType: 'video/mp4', readRange, readAll, extraHeaders })
+  assertEquals(whole.headers.get('ETag'), 'W/"abc"')
+  assertEquals(whole.headers.get('Last-Modified'), extraHeaders['Last-Modified'])
+  const part = await rangedResponse({ rangeHeader: 'bytes=0-9', size: SIZE, contentType: 'video/mp4', readRange, readAll, extraHeaders })
+  assertEquals(part.status, 206)
+  assertEquals(part.headers.get('ETag'), 'W/"abc"')
+})
+
+test('If-None-Match matches the current ETag weakly, a list, or *, and nothing else', () => {
+  assertEquals(notModified('W/"abc"', 'W/"abc"'), true)
+  assertEquals(notModified('"abc"', 'W/"abc"'), true, 'the weak comparison ignores W/')
+  assertEquals(notModified('"x", W/"abc"', 'W/"abc"'), true, 'one of a list')
+  assertEquals(notModified('*', 'W/"abc"'), true)
+  assertEquals(notModified('W/"other"', 'W/"abc"'), false)
+  assertEquals(notModified(null, 'W/"abc"'), false)
+  assertEquals(notModified('', 'W/"abc"'), false)
 })
