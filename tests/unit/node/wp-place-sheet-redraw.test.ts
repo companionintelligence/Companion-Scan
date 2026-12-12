@@ -71,6 +71,31 @@ test('a GPS answer and an upload both held: the list is read again, whichever ca
   }
 })
 
+test('a form opened while a redraw was reading the list: the redraw is held again, not drawn over the form', () => {
+  const { state, draws, gate } = sheet()
+  assert.equal(gate.request(false), true)
+  assert.deepEqual(draws, [false])
+  // render() is still waiting on GET /projects when the person taps New place.
+  state.busy = true
+  assert.equal(gate.proceed(true), false)
+  assert.equal(gate.held(), 'reuse')
+  state.busy = false
+  gate.release()
+  assert.deepEqual(draws, [false, true])
+  assert.equal(gate.proceed(true), true, 'nothing open: the redraw goes ahead')
+})
+
+test('a held upload redraw is not dropped by a GPS redraw that comes once nothing is open', () => {
+  const { state, draws, gate } = sheet()
+  state.busy = true
+  gate.request(false)
+  // The form went with a rebuild of the sheet, not its Close button, so nothing released the redraw.
+  state.busy = false
+  assert.equal(gate.request(true), true)
+  assert.deepEqual(draws, [false], 'the list is read again, not reused from before the upload')
+  assert.equal(gate.held(), null)
+})
+
 test('a held redraw waits while the sheet is hidden; a draw made meanwhile drops it', () => {
   const { state, draws, gate } = sheet()
   state.busy = true

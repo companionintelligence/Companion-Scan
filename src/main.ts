@@ -3244,7 +3244,7 @@ function mountPlacePicker(
       && sheet.querySelector<HTMLElement>('#place-area-new-form')?.hidden === false)
   // The redraws that come on their own (open(), below) go through this, so one that lands while the person is in a
   // form or the nearby list waits until they leave it (src/project/place-sheet-redraw.ts).
-  const redraws = redrawGate({ busy: sheetBusy, shown: () => !sheet.hidden, draw: (reuseList) => void render(reuseList) })
+  const redraws = redrawGate({ busy: sheetBusy, shown: () => !sheet.hidden, draw: (reuseList) => void render(reuseList, true) })
   const releaseHeldRedraw = (): void => redraws.release()
   // What the new-place form says when its name or coordinates can't be used (createPlace, below).
   const newPlaceIncomplete = 'Enter a project name and valid latitude/longitude.'
@@ -3266,7 +3266,8 @@ function mountPlacePicker(
       address.dispatchEvent(new Event('input'))
     }
   }
-  const render = async (reuseList = false) => {
+  // `onItsOwn`: a redraw the gate let through, not one the person asked for.
+  const render = async (reuseList = false, onItsOwn = false) => {
     redraws.drawn()
     // The one reader of GET /projects (src/project/frame-sync.ts), as the boot's resolveInitialProject() reads it:
     // it gives up after a timeout, and a service worker's queued-offline answer is not a list (F-44, FN-014).
@@ -3275,6 +3276,13 @@ function mountPlacePicker(
     const listed = list.places
     // A frame this phone calibrated and the server does not hold yet stands for the Place's frame, and its row says so.
     const waiting = await projectStore.listPendingFrames().catch(() => [])
+    // Reading the list can take a GET /projects, long enough for the person to open a form or the nearby list. A
+    // redraw that came on its own then waits until they leave it, as it would have if it had come a moment later. The
+    // list it read is kept (lastList), so the held redraw reads it again only if this read failed.
+    if (onItsOwn && !redraws.proceed(reuseList || list.ok)) {
+      fillNewPlaceFromFix()
+      return
+    }
     const unsynced = unsyncedPlaceIds(waiting)
     const projects = listed.map(project => withPendingFrame(project, waiting))
     const fix = geoTracker.snapshot()
@@ -3655,6 +3663,10 @@ function mountPlacePicker(
         void createArea()
       })
     }
+
+    // A redraw held while this one was reading the list (the person had opened a form in the sheet it has just
+    // replaced) would otherwise wait for a Close that can no longer come.
+    redraws.release()
 
     async function createArea(): Promise<void> {
       if (!currentSelected) return
