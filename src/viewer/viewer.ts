@@ -51,7 +51,7 @@ import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer } from './splat-layer'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer } from './splat-layer'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
   placementVerdictForRead,
@@ -413,6 +413,9 @@ const scanSplatLayers = new Map<string, ScanSplatLayer>()
 // scan row, Map Quality and the View menu must not read that as "there is no splat" (noteSplatRefusal).
 const refusedSplatScans = new Set<string>()
 let scanSplatVisible = false
+// The trained splat whose "Trained splat ready" line the Splat tools panel is showing now, so that ticking "Show trained
+// splat" can make that line again: it says whether the splat is hidden (renderSplatReadyStatus).
+let splatReadyLayer: ScanSplatLayer | null = null
 /**
  * The Spatial Editor panels. Each mounts once here and binds its own DOM and events. The viewer
  * supplies state and server calls through the deps, so a panel changes without touching this file.
@@ -698,6 +701,7 @@ function resetScanOverlayPanels(): void {
   for (const id of ['lingbot-map-stats', 'splat-layer-stats', 'panoptic-objects-reasons', 'floor-plan-stats']) setText(id, '')
   const splatStats = document.getElementById('splat-layer-stats')
   if (splatStats) splatStats.title = ''
+  splatReadyLayer = null
   floorPlanPanelScanId = null
   showFloorPlanFiles(null)
   showLasDownloads(null, 0)
@@ -3169,6 +3173,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   // previous scan would describe a splat that is no longer on screen; only the
   // success branch writes them back.
   stats.title = ''
+  splatReadyLayer = null
   setSplatDownloadLink(null)
   const scan = world?.scans.find(s => s.scanId === scanId)
   if (!scan) {
@@ -3266,12 +3271,9 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     stats.textContent = refusal.detail
     if (toggle) toggle.checked = false
   } else if (m.status === 'ok') {
-    const sourceNote = layer.loadedSource === 'sog'
-      ? ' (web-optimized .sog)'
-      : layer.loadedSource === 'compressed-ply'
-        ? ' (compressed .ply)'
-        : ''
-    status.textContent = `Trained splat ready — ${layer.gaussianCount.toLocaleString()} gaussians${sourceNote}.`
+    // The splat starts hidden, so the line says so until "Show trained splat" is ticked (setScanSplatVisible).
+    splatReadyLayer = layer
+    renderSplatReadyStatus()
     const trainedLine = m.timing?.elapsedMs
       ? `Trained in ${(m.timing.elapsedMs / 1000).toFixed(1)}s on ${m.frameCount ?? '?'} frames.`
       : ''
@@ -3332,12 +3334,25 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
   }
 }
 
+/**
+ * The Splat tools line for the trained splat the panel is showing: its size and whether it is hidden, as "Show trained
+ * splat" stands now. The panel writes it when it loads a scan's splat, and the switch writes it again when it moves.
+ */
+function renderSplatReadyStatus(): void {
+  const status = document.getElementById('splat-layer-status')
+  if (status && splatReadyLayer) status.textContent = formatSplatReadyStatus(splatReadyLayer, scanSplatVisible)
+}
+
 /** "Show trained splat": the static splat of every scan. The 4D person row drives the 4D sequences. */
 function setScanSplatVisible(visible: boolean): void {
   scanSplatVisible = visible
   for (const layer of scanSplatLayers.values()) {
     if (layer.loaded) layer.loaded.mesh.visible = visible
   }
+  // The View menu's Splats row reaches this switch too, so the panel's own checkbox and its "hidden" line follow it.
+  const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
+  if (toggle) toggle.checked = visible
+  renderSplatReadyStatus()
 }
 
 /**

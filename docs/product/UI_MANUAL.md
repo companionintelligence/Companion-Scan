@@ -465,7 +465,10 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   `splat-train` world job (Brush), shows "Trained splat ready — N gaussians" with
   train timing, and a **Show trained splat** toggle that loads the served `.ply`
   into a SparkJS `SplatMesh` under the scan root (`src/viewer/splat-layer.ts`,
-  `viewer.ts:1027-1084`). Skipped/failed runs surface their reason inline
+  `viewer.ts:1027-1084`). The toggle starts off, so until it is ticked the ready line
+  ends "It is hidden: tick “Show trained splat” to see it." (pinned by
+  `tests/unit/node/wp-splat-load-policy.test.ts` and `wp-splat-panel-wiring.test.ts`).
+  Skipped/failed runs surface their reason inline
   ("Skipped: …" / "Splat train error: …") instead of loading anything.
 - **Gaussian Splats** manual loader (from the Spark viewer work): URL field + file
   picker for viewing any external `.ply/.spz/.splat/.ksplat` asset alongside

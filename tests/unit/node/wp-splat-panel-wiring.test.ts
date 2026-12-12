@@ -1,0 +1,62 @@
+/**
+ * How the editor (src/viewer/viewer.ts) wires the Splat tools panel to what a trained splat is doing: whether it is on
+ * screen, and what the panel says when a splat job ends.
+ *
+ * viewer.ts runs its DOM code when it is imported, so node cannot load it. As in wp-v3-viewer-guards.test.ts these checks
+ * read the source and pin the rules a regression would break, each scoped to the function it belongs to. The wording
+ * itself is tested on the pure functions in src/viewer/splat-layer.ts (wp-splat-load-policy.test.ts); the behaviour in a
+ * browser is for the mock specs, which are not run here.
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-splat-panel-wiring.test.ts
+ */
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+
+/** One top-level function, from its declaration to the closing brace at column 0. */
+function fnBody(name: string): string {
+  const start = source.search(new RegExp('(?:async )?function ' + name + '\\('))
+  assert.notEqual(start, -1, name + ' is declared in viewer.ts')
+  const end = source.indexOf('\n}\n', start)
+  assert.notEqual(end, -1, name + ' closes at column 0')
+  return source.slice(start, end)
+}
+
+test('a trained splat starts hidden, and the panel says so rather than only "ready"', () => {
+  // This pins what the editor does (it has started hidden since the layer was added), not a verdict that it is right.
+  // Showing a loaded splat by default is the other way to make the panel honest: if that is chosen, this line, the
+  // hint in formatSplatReadyStatus and the sentence about "Show trained splat" in docs/product/PLACE_SCAN_DESIGN.md
+  // change together.
+  assert.match(source, /^let scanSplatVisible = false$/m)
+  assert.match(
+    fnBody('renderSplatReadyStatus'),
+    /status\.textContent = formatSplatReadyStatus\(splatReadyLayer, scanSplatVisible\)/,
+  )
+  const panel = fnBody('refreshSplatLayerPanel')
+  assert.match(panel, /\} else if \(m\.status === 'ok'\) \{\n[^\n]*\n\s*splatReadyLayer = layer\n\s*renderSplatReadyStatus\(\)/)
+  // No second writer of the ready line that leaves the hint out.
+  assert.doesNotMatch(source, /textContent = `Trained splat ready/)
+})
+
+test('ticking "Show trained splat", in the panel or in the View menu, redoes the line and the panel checkbox', () => {
+  const setter = fnBody('setScanSplatVisible')
+  assert.match(setter, /scanSplatVisible = visible/)
+  assert.match(setter, /getElementById\('splat-layer-toggle'\)[\s\S]*toggle\.checked = visible/)
+  assert.match(setter, /renderSplatReadyStatus\(\)/)
+  // The panel's checkbox and the View menu's Splats row both reach the switch through this one function.
+  assert.match(source, /getElementById\('splat-layer-toggle'\)\?\.addEventListener\('change', \(e\) => \{\n\s*setScanSplatVisible\(/)
+  assert.match(fnBody('writeViewFlags'), /state\.splat !== scanSplatVisible\) setScanSplatVisible\(state\.splat\)/)
+})
+
+test('the line is made again only for the splat the panel is showing: a new selection or another Place forgets it', () => {
+  // Reset before the refresh first waits on the server, so a toggle while the next scan loads cannot write the old
+  // scan's line.
+  const panel = fnBody('refreshSplatLayerPanel')
+  const reset = panel.indexOf('splatReadyLayer = null')
+  const firstFetch = panel.indexOf('await fetchScanSplatLayer(')
+  assert.ok(reset !== -1 && firstFetch !== -1 && reset < firstFetch)
+  assert.match(fnBody('resetScanOverlayPanels'), /splatReadyLayer = null/)
+  assert.match(fnBody('renderSplatReadyStatus'), /if \(status && splatReadyLayer\)/)
+})

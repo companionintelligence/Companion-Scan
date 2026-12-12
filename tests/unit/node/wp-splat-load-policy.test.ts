@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import {
   fetchScanSplatLayer,
   formatAlignmentStatus,
+  formatSplatReadyStatus,
   formatSplatRefusal,
   isSplatRefused,
   SplatLoadError,
@@ -467,4 +468,29 @@ test('a SplatKit splat is turned back into the phone\'s frame, whatever an older
   assert.deepEqual(layer?.alignment, { state: 'capture' })
   assert.equal(formatAlignmentStatus(layer?.alignment), "Placed by the phone's tracking, at real size.")
   assert.ok(!asked.includes('home.splat-align.manifest.json'), 'no fit is read for it')
+})
+
+// ─── What the editor says about a splat that loaded ──────────────────────────
+
+test('a loaded splat is ready, and its line says it is hidden while "Show trained splat" is off', () => {
+  const gaussians = (246_838).toLocaleString()
+  const layer = { gaussianCount: 246_838, loadedSource: 'ply' as const }
+  assert.equal(formatSplatReadyStatus(layer, true), `Trained splat ready — ${gaussians} gaussians.`)
+  assert.equal(
+    formatSplatReadyStatus(layer, false),
+    `Trained splat ready — ${gaussians} gaussians. It is hidden: tick “Show trained splat” to see it.`,
+  )
+  // The file that loaded stays in the line, hidden or shown.
+  for (const shown of [true, false]) {
+    assert.match(formatSplatReadyStatus({ gaussianCount: 5, loadedSource: 'sog' }, shown), /gaussians \(web-optimized \.sog\)\./)
+    assert.match(formatSplatReadyStatus({ gaussianCount: 5, loadedSource: 'compressed-ply' }, shown), /gaussians \(compressed \.ply\)\./)
+  }
+})
+
+test('the hint names the checkbox viewer.html puts on screen', () => {
+  const hint = formatSplatReadyStatus({ gaussianCount: 1, loadedSource: 'ply' }, false)
+  const names = [...hint.matchAll(/“([^”]+)”/g)].map((match) => match[1]!)
+  assert.deepEqual(names, ['Show trained splat'])
+  const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
+  assert.match(page, /id="splat-layer-toggle"[^>]*\/>\s*<span>Show trained splat<\/span>/)
 })

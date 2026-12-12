@@ -286,6 +286,24 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 /**
+ * The Splat tools line for a trained splat that loaded: how many gaussians, from which file, and, when "Show trained
+ * splat" is off, that it is not on screen. The editor starts with that switch off, so "ready" alone said a splat was
+ * there while the viewport showed none. `shown` is the switch as it stands now: the line is made again when it moves.
+ */
+export function formatSplatReadyStatus(
+  layer: Pick<ScanSplatLayer, 'gaussianCount' | 'loadedSource'>,
+  shown: boolean,
+): string {
+  const source = layer.loadedSource === 'sog'
+    ? ' (web-optimized .sog)'
+    : layer.loadedSource === 'compressed-ply'
+      ? ' (compressed .ply)'
+      : ''
+  const hint = shown ? '' : ' It is hidden: tick “Show trained splat” to see it.'
+  return `Trained splat ready — ${layer.gaussianCount.toLocaleString()} gaussians${source}.${hint}`
+}
+
+/**
  * One-line summary of a finish run for the toolbox stats, e.g.
  * "Compressed: 350.6 KB .sog · 740.7 KB .compressed.ply (13% of 2.8 MB)".
  * Returns '' when the finish job hasn't succeeded (yet).
