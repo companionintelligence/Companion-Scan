@@ -328,6 +328,22 @@ const SIZED_BY_SPLAT_ALIGN_SIDECAR = withReplacedCalibration(UNCALIBRATED_SIDECA
   gravityAligned: false,
 })
 
+/** A scan whose AR runtime tracked one patch of floor, 1.8 m on a side, and no wall: with a LingBot-Map cloud, and without. */
+const PATCH_WITH_CLOUD = '1700000000016_patch_cloud'
+const PATCH_ONLY = '1700000000017_patch_only'
+const FLOOR_PATCH_SIDECAR = {
+  sceneGraph: {
+    version: 1,
+    source: 'arcore',
+    planes: [{
+      id: 'patch',
+      semanticLabel: 'floor',
+      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      outline: [[0, 0, 0], [1.8, 0, 0], [1.8, 0, 1.8], [0, 0, 1.8]],
+    }],
+  },
+}
+
 test('the floor-plan job draws an uncalibrated scan in its runtime\'s unit, and a responsive 8th Wall or calibrated one as before', { skip: process.platform === 'win32' }, async (t) => {
   const tools = await makeTempDir({ prefix: 'floor-plan-units-' })
   // Each scan's session holds a captured room whose keyframes carry `frames` as their scaleMode stamp.
@@ -349,9 +365,25 @@ test('the floor-plan job draws an uncalibrated scan in its runtime\'s unit, and 
         await fs.writeFile(`${session}/lingbot-map.point-cloud.ply`, TINY_PLY)
         await writeCapturedRoom(session, { write: { cloud: false }, scaleMode: scan.frames })
       }
+      await storeScan(scansDir, sessionsDir, PATCH_ONLY, 'sess-floorplan-patch-only', FLOOR_PATCH_SIDECAR)
+      const patch = await storeScan(scansDir, sessionsDir, PATCH_WITH_CLOUD, 'sess-floorplan-patch-cloud', FLOOR_PATCH_SIDECAR)
+      await fs.writeFile(`${patch}/lingbot-map.point-cloud.ply`, TINY_PLY)
+      await writeCapturedRoom(patch, { write: { cloud: false } })
     })
     const why = (what: string) => `${what}\n${server.log()}`
     try {
+      await t.test('a floor plane with no wall gives way to the cloud, and is drawn when there is none', async () => {
+        for (const [base, tool, says] of [
+          [PATCH_WITH_CLOUD, 'floor-plan-worker', 'from the LingBot-Map point cloud'],
+          [PATCH_ONLY, 'scene-planes', 'only the part of the floor it tracked, with no walls'],
+        ] as const) {
+          const job = await queue(server, { type: 'floor-plan', scanId: scanIdFor(`${base}.glb`) })
+          const done = await settled(server, job.jobId)
+          assertEquals(done.status, 'completed', why(`${base}: ${done.error ?? done.result}`))
+          assertStringIncludes(done.result ?? '', says)
+          assertEquals((await server.get(`/scans/${base}.floor-plan.manifest.json`)).json<FloorPlanManifest>().tool, tool)
+        }
+      })
       for (const scan of scans) {
         await t.test(`${scan.base}: keyframes stamped ${scan.frames} → ${scan.units}`, async () => {
           const job = await queue(server, { type: 'floor-plan', scanId: scanIdFor(`${scan.base}.glb`) })

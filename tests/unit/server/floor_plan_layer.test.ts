@@ -108,6 +108,13 @@ test('a plan that is there says what its numbers are, and offers the drawing', (
   assertEquals(view.planVersion, '2026-11-24T10:00:00.000Z')
 })
 
+test('a plan with no wall, or with walls that close no room, says so after its status line', () => {
+  const patch = floorPlanPanelView({ state: 'found', value: manifest({ tool: 'scene-planes', wallCount: 0, areaM2: 3.2 }) })
+  assertEquals(patch.status, `${floorPlanReadyText('m', 'scene-planes')} No wall was found, so its outline and area are only of the part that was seen.`)
+  const open = floorPlanPanelView({ state: 'found', value: manifest({ wallCount: 2, roomCount: 0, areaM2: 0 }) })
+  assertEquals(open.status, `${floorPlanReadyText('m')} Its walls do not close a room, so it has no outline and no area.`)
+})
+
 test('the status line and the numbers name the unit the manifest names, and metres only when it is metres', () => {
   assertStringIncludes(floorPlanReadyText('m-estimated'), 'approximate metres')
   assertEquals(floorPlanStatsText(manifest({ units: 'm-estimated' })), '4 walls · 1 room · area 12.0 m² · ceiling 2.50 m (approximate metres)')
