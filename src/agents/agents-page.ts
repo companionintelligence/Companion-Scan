@@ -7,8 +7,15 @@
  *
  * The test asks `/api/mcp` itself (initialize, then describe_place for each Place), over the same Streamable HTTP
  * transport an agent uses, so a green result means an agent with this key gets these answers.
+ *
+ * In a browser the Scan server serves this page, so its paths are the server's. The app opens the page from its own
+ * bundle instead, so every read goes through apiUrl() to the Scan server set in the app, carrying the app's sign-in as
+ * the editor's requests do: importing src/shared/shell-sign-in.ts puts it on them. The endpoint (agentEndpoint) names
+ * that same server.
  */
-import { AGENT_CLIENTS, type AgentClient, agentSetup, EXAMPLE_QUESTIONS } from './agent-setup.ts'
+import { apiBase, apiCredentials, apiUrl, editorPath } from '../shared/api-base.ts'
+import '../shared/shell-sign-in.ts'
+import { AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS } from './agent-setup.ts'
 
 /** A figure of the agent MCP answer contract (server/agent_mcp/answer_contract.ts), as far as the test prints it. */
 interface Figure {
@@ -38,7 +45,7 @@ interface PlaceRow {
 const params = new URLSearchParams(location.search)
 const pageWorld = params.get('world')
 const pageToken = params.get('token')
-const endpoint = `${location.origin}/api/mcp`
+const endpoint = agentEndpoint(apiBase(), location.href)
 
 const placesEl = document.getElementById('places')!
 const tabsEl = document.getElementById('client-tabs')!
@@ -61,7 +68,7 @@ function withToken(path: string): string {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(withToken(path))
+  const response = await fetch(apiUrl(withToken(path)), { credentials: apiCredentials() })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as T
 }
@@ -273,7 +280,8 @@ testButton.addEventListener('click', () => { void testConnection() })
 
 document.getElementById('endpoint')!.textContent = endpoint
 const back = document.getElementById('back-to-editor') as HTMLAnchorElement
-if (pageWorld) back.href = withToken(`/editor?world=${encodeURIComponent(pageWorld)}`)
+// Set with no Place too: agents.html's own href is /editor, which the app's bundle answers with the scanner.
+back.href = pageWorld ? withToken(editorPath(`?world=${encodeURIComponent(pageWorld)}`)) : editorPath()
 document.getElementById('questions')!.replaceChildren(...EXAMPLE_QUESTIONS.map((q) => Object.assign(document.createElement('li'), { textContent: `“${q}”` })))
 
 renderTabs()
