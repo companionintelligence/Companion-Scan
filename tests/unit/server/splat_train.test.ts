@@ -539,6 +539,42 @@ test('runSplatTrain lands the highest-iteration export among decoys', async () =
   await fs.rm(tmp, { recursive: true })
 })
 
+test('a run neither starts from nor lands what an earlier run left in the dataset folder', async () => {
+  const tmp = await makeTempDir({ prefix: 'splat-rerun-' })
+  const sessionDir = await makeSession(tmp)
+  const plyWithVertices = (n: number) =>
+    new TextEncoder().encode(`ply\nformat binary_little_endian 1.0\nelement vertex ${n}\nproperty float x\nend_header\n`)
+  const dataset = `${sessionDir}/brush-dataset`
+  let exports = 1
+  let found: string[] = []
+  const train = async () => {
+    // A longer earlier run, over a seed cloud the session no longer has.
+    await fs.mkdir(`${dataset}/exports`, { recursive: true })
+    await fs.writeFile(`${dataset}/exports/splat_30000.ply`, plyWithVertices(7))
+    await fs.writeFile(`${dataset}/sparse_pc.ply`, plyWithVertices(5))
+    return await runSplatTrain({
+      sessionDir,
+      outputPlyPath: `${tmp}/scan.splat.ply`,
+      brushBin: process.execPath,
+      _spawn: async (_bin, args) => {
+        found = (await fs.readdir(dataset, { recursive: true })).filter((f) => f.endsWith('.ply'))
+        if (exports) await fs.writeFile(`${args[args.indexOf('--export-path') + 1]}/splat_15000.ply`, plyWithVertices(3))
+        return { code: 0, stderr: '' }
+      },
+    })
+  }
+  const result = await train()
+  assertEquals(found, [], 'Brush would start from a .ply it finds here')
+  assertEquals(result.status, 'ok')
+  assertEquals(result.gaussianCount, 3)
+
+  exports = 0
+  const nothing = await train()
+  assertEquals(nothing.status, 'error')
+  assertStringIncludes(nothing.manifest.error ?? '', 'produced no .ply')
+  await fs.rm(tmp, { recursive: true })
+})
+
 // ─── Env-gated real-Brush end-to-end ──────────────────────────────────────────
 
 // Runs ONLY with BRUSH_E2E=1: a ~200-iter real train on a local session.

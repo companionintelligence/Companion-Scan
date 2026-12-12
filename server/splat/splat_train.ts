@@ -299,11 +299,25 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   // i.e. it throws away a completed multi-minute train. `buildBrushDataset`
   // returns an absolute `datasetDir` (it resolves its inputs), so this is
   // absolute by construction; do not reintroduce a relative one.
+  //
+  // It is emptied first; the run that filled it landed its splat in scans/
+  // already. `findExportedPly` takes the highest iteration in it, so an earlier,
+  // longer run's splat would land as this one's. And Brush starts from a .ply it
+  // finds anywhere under the dataset when that is the only one there, named in
+  // transforms.json or not (its crates/brush-dataset/src/formats/mod.rs, v0.3.0),
+  // so a run with no seed cloud would begin at the last run's splat.
   const exportDir = `${dataset.datasetDir}/exports`
   try {
+    await fs.rm(exportDir, { recursive: true, force: true })
     await fs.mkdir(exportDir, { recursive: true })
-  } catch {
-    // already exists
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    return _finish(manifestPath, {
+      ...baseManifest,
+      status: 'error',
+      error: `could not clear the last run's output ${exportDir}: ${msg}`,
+      remediation: `Remove ${exportDir} by hand, then re-run splat-train.`,
+    }, 2, msg)
   }
   const args = buildBrushArgs(dataset.datasetDir, exportDir, params)
   const env: Record<string, string> = params.device

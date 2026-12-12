@@ -474,6 +474,9 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     ? (refined?.seedCloudPath ? [refined.seedCloudPath] : [])
     : (solved && fromSolver > 0 ? [SEED_CLOUDS[POSE_SOURCES.indexOf(solved.source)]] : SEED_CLOUDS)
       .map((cloud) => `${sessionDir}/${cloud}`)
+  // The directory is the last run's too. Its seed must go: Brush starts from a lone .ply in the dataset whether or not
+  // transforms.json names it.
+  await fs.rm(`${datasetDir}/sparse_pc.ply`, { force: true })
   for (const cloud of clouds) {
     // A LingBot cloud its own run judged collapsed is not a seed (F33). The
     // file is still on disk, so the verdict has to be honoured here.
