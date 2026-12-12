@@ -398,11 +398,13 @@ rather than becoming a horizontal row of tiny buttons.
 ![Measure tool active](ui-manual/viewer-measure-tool.png)
 
 Click 📏 (button gains `.active`, HUD info reads "Measure: click two points on the
-scan"), then click two points on any mesh/point cloud. A yellow marker pair + line is
+scan"), then click two points on the scan. A yellow marker pair + line is
 drawn with a "3.36 m" pill label that re-projects every frame; a third click starts a
-new measurement, and toggling off clears everything. Raycasts respect object
-visibility and exclude its own overlay (`src/viewer/measure.ts:66-86,104-139`; click
-routing `viewer.ts:225` region). The world is metric ENU, so measurements are
+new measurement, and toggling off clears everything. A point goes only on scan
+geometry: the raycast uses the area tool's `isPickable` (`src/viewer/measure-area-tool.ts`),
+which skips anything not drawn, the editor's overlays and the move tool's gizmo
+(`MeasureTool.handleClick` in `src/viewer/measure.ts`, tested in
+`tests/unit/node/measure_tool.test.ts`; click routing `viewer.ts:225` region). The world is metric ENU, so measurements are
 ground-truth against `expected.json` in tests. The Measure button ships in every build;
 the test hook `window.__measureTool` is set only in a dev build or under `?mock=editor`.
 

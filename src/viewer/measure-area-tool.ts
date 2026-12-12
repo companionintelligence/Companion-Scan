@@ -2,10 +2,10 @@
  * Area and angle measurement in the World Scan Editor: picking, the drawn outline and the panel. The geometry, the
  * units and the panel's words are in `./measure-area.ts`.
  *
- * It picks the kinds of object the distance tool (`./measure.ts`) accepts, meshes and point clouds, so a trained splat
- * cannot be picked here either. It passes over what that tool does not: anything not drawn (the raycaster ignores
- * `visible`), the splat renderer's quad at the origin, the transform gizmo, both tools' own overlays, the placed-object
- * markers, the alignment check preview and the RGB frame pictures.
+ * It picks meshes and point clouds only, so a trained splat cannot be picked. It passes over anything not drawn (the
+ * raycaster ignores `visible`), the splat renderer's quad at the origin, the transform gizmo, both tools' own overlays,
+ * the placed-object markers, the alignment check preview and the RGB frame pictures. The distance tool (`./measure.ts`)
+ * picks by the same rule, `isPickable`.
  *
  * `installAreaMeasure` wires the button, the panel, the viewport clicks and the keys by itself, so viewer.ts only hands
  * it the scene, the camera and the world's scans. The two measuring tools are never on together.

@@ -24,7 +24,7 @@
     "test:editor:pick": "node --experimental-strip-types --no-warnings --test tests/unit/node/editor_pick.test.ts tests/unit/node/photo_tag_ray.test.ts",
     "test:guided-workflow": "node --experimental-strip-types --no-warnings --test tests/unit/node/guided_workflow.test.ts",
     "test:agent-setup": "node --experimental-strip-types --no-warnings --test tests/unit/node/agent_setup.test.ts",
-    "test:measure-area": "node --experimental-strip-types --no-warnings --test tests/unit/node/measure_area.test.ts tests/unit/node/measure_area_tool.test.ts",
+    "test:measure-area": "node --experimental-strip-types --no-warnings --test tests/unit/node/measure_area.test.ts tests/unit/node/measure_area_tool.test.ts tests/unit/node/measure_tool.test.ts",
     "test:view-layers": "node --experimental-strip-types --no-warnings --test tests/unit/node/view_layers.test.ts",
     "test:lidar-layer": "node --experimental-strip-types --no-warnings --test tests/unit/node/lidar_cloud.test.ts tests/unit/node/lidar_layer_setting.test.ts tests/unit/node/lidar_layer_glb.test.ts tests/unit/node/lidar_layer_optimize.test.ts tests/unit/node/lidar_layer_editor.test.ts tests/unit/node/lidar_layer_audit.test.ts tests/unit/node/lidar_layer_ios.test.ts",
     "test:object-transform": "node --experimental-strip-types --no-warnings --test tests/unit/node/object_transform.test.ts",
