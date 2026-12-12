@@ -292,7 +292,7 @@ test('what the plugin says it unprojected with is kept only when all of it reads
     ['a stride that is not whole', { stride: 2.5 }],
     ['a confidence floor past high', { minConfidence: 3 }],
     ['a negative nearest depth', { minDepthM: -1 }],
-    ['a farthest depth no past the nearest', { minDepthM: 5, maxDepthM: 5 }],
+    ['a farthest depth that is not past the nearest', { minDepthM: 5, maxDepthM: 5 }],
     ['a depth map of no width', { depthWidth: 0 }],
     ['a depth map height that is a string', { depthHeight: '192' }],
     ['a stride that is missing', { stride: undefined }],
