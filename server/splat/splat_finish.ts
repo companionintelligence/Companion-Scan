@@ -25,15 +25,17 @@
  *   node <cli.mjs> -w input.ply output.compressed.ply
  *   The output format is picked from the output filename. `.sog` is written as
  *   ONE bundled ZIP file (not a directory). Exit code is non-zero on failure.
- *   SOG SH compression can use a GPU adapter; `-g cpu` forces the always-available
- *   CPU path and avoids contending with the Ollama/torch GPUs on this box. The CPU
- *   path's k-means time grows with the splat count and with how varied the SH data
- *   is, so a large scene can take many minutes. Writing .compressed.ply needs no GPU
- *   and is a single pass, so it runs first: a SOG leg that fails or is stopped leaves
- *   it in place.
+ *   node <cli.mjs> -L                  lists the GPU adapters, one "[0] name" line each
+ *   A GPU is used for one thing: clustering the spherical harmonics of a .sog. On the
+ *   CPU (`-g cpu`) that takes hours for a trained splat (see SOG_CPU_MAX_SPLATS), and
+ *   with no adapter the CLI's own default does not fall back: it exits with an error.
+ *   So the .sog leg picks what to run on (runSogLeg). Writing .compressed.ply needs no
+ *   GPU and is a single pass, so it runs first: a SOG leg that fails, is stopped or is
+ *   left out keeps it in place.
  */
 
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
+import { parsePlyHeader, plyShDegree } from './splat_ply_stats.ts'
 import { countPlyVertices } from './splat_train.ts'
 import { budgetFromEnv, finishRun, intFromEnv, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
 // The manifest types live in src/world/manifests.ts, not here — see that
@@ -66,7 +68,7 @@ export interface SplatFinishRunOptions {
   nodeBin?: string
   /** splat-transform cli.mjs path. Falls back to env SPLAT_TRANSFORM_CLI, then the local node_modules copy. */
   cliPath?: string
-  /** GPU selector for SOG compression: "cpu" or an adapter index. Env SPLAT_FINISH_GPU, then "cpu". */
+  /** What SOG compression runs on: "auto", "cpu" or an adapter index. Env SPLAT_FINISH_GPU, then "auto" (runSogLeg). */
   gpu?: string
   /** SH-compression k-means iterations. Env SPLAT_FINISH_SH_ITERS, then 10. */
   iterations?: number
@@ -81,7 +83,7 @@ export interface SplatFinishRunOptions {
     bin: string,
     args: string[],
     env: Record<string, string>,
-  ) => Promise<{ code: number; stderr: string; timeoutReason?: string | null }>
+  ) => Promise<{ code: number; stderr: string; stdout?: string; timeoutReason?: string | null }>
   /** Provenance forwarded into the manifest. */
   provenance?: { sessionId?: string; scanId?: string }
   /**
@@ -95,9 +97,11 @@ export type SplatFinishStatus = 'ok' | 'skipped' | 'error'
 
 /** One leg's outcome as the manifest records it: the file it landed, or why it did not land one. */
 export interface SplatFinishLeg {
-  status: 'ok' | 'error'
+  status: 'ok' | 'error' | 'skipped'
   exitCode?: number
   error?: string
+  /** Why the leg was left out, or ran somewhere other than where it was first tried. */
+  reason?: string
   /** Basename of the file the leg landed, when it did. */
   path?: string
   /** Byte size of that file, when the leg landed it. */
@@ -133,8 +137,9 @@ export interface SplatFinishResult {
 export function resolveParams(opts: SplatFinishRunOptions) {
   const nodeBin = opts.nodeBin ?? process.env.SPLAT_FINISH_NODE ?? 'node'
   const cliPath = opts.cliPath ?? process.env.SPLAT_TRANSFORM_CLI ?? DEFAULT_CLI_PATH
-  const gpu = opts.gpu ?? process.env.SPLAT_FINISH_GPU ?? 'cpu'
-  const iterations = opts.iterations ?? intFromEnv('SPLAT_FINISH_SH_ITERS', 10)
+  // An empty value, as an env file with `SPLAT_FINISH_GPU=` gives, is unset.
+  const gpu = opts.gpu || process.env.SPLAT_FINISH_GPU || 'auto'
+  const iterations = opts.iterations ?? intFromEnv('SPLAT_FINISH_SH_ITERS', DEFAULT_SH_ITERS)
   return { nodeBin, cliPath, gpu, iterations }
 }
 
@@ -166,6 +171,97 @@ export function buildCompressedArgs(
   outputCompressedPly: string,
 ): string[] {
   return [cliPath, '-w', inputPly, outputCompressedPly]
+}
+
+/** SH-compression k-means passes when neither the caller nor SPLAT_FINISH_SH_ITERS says. */
+const DEFAULT_SH_ITERS = 10
+
+/**
+ * The most splats with spherical harmonics the CPU is given at DEFAULT_SH_ITERS passes. Each pass searches a codebook
+ * that grows with the splats (65,536 entries from 65,536 splats on), so the time goes about with the passes times the
+ * square of the splats. CPU time on an Apple M2 Max: 4 to 5 minutes at this limit; 400,000 splats did not finish in an
+ * hour. At one pass: 4 s for 10,000 splats, 37 s for 40,000 and 195 s for 80,000.
+ */
+export const SOG_CPU_MAX_SPLATS = 30_000
+
+/** A software rasteriser is listed as an adapter but is not a GPU. */
+const SOFTWARE_ADAPTER = /llvmpipe|lavapipe|swiftshader|basic render/i
+
+/** The first GPU in what `splat-transform -L` prints ("[0] Apple M2 Max"), or null. */
+export function firstGpuAdapter(listing: string): { index: string; name: string } | null {
+  for (const match of listing.matchAll(/^\[(\d+)\] (.+)$/gm)) {
+    const [index, name] = [match[1] as string, (match[2] as string).trim()]
+    if (!SOFTWARE_ADAPTER.test(name)) return { index, name }
+  }
+  return null
+}
+
+/** Why this splat's .sog is not made on the CPU, or null when it is. Fewer passes allow more splats, in about the same time. */
+function cpuSogRefusal(splats: number | undefined, harmonics: boolean, iterations: number): string | null {
+  const limit = Math.floor(SOG_CPU_MAX_SPLATS * Math.sqrt(DEFAULT_SH_ITERS / Math.max(1, iterations)))
+  if (!harmonics || splats === undefined || splats <= limit) return null
+  return `${splats.toLocaleString('en-US')} splats with spherical harmonics are too many to compress on the CPU ` +
+    `(the limit is ${limit.toLocaleString('en-US')}).`
+}
+
+/** Listing the adapters takes under a second; a driver that hangs here must not take the leg's hour. */
+const GPU_LIST_TIMEOUT_MS = 60_000
+
+async function findGpu(nodeBin: string, cliPath: string, opts: SplatFinishRunOptions) {
+  const run = await runLeg(nodeBin, [cliPath, '-L'], opts, GPU_LIST_TIMEOUT_MS)
+  return 'spawnError' in run || run.code !== 0 ? null : firstGpuAdapter(run.stdout ?? '')
+}
+
+interface SogRun {
+  /** The CLI run that decides the leg, or null when none was made. */
+  run: LegRun | null
+  /** What it ran on. */
+  gpu: string
+  /** The adapter's name, when this code chose it. */
+  adapter?: string
+  /** Set when the leg was left out on purpose. */
+  skipped?: string
+  /** Set when the CPU took over from a GPU that failed, with what that run printed. */
+  fellBack?: { reason: string; log: string }
+}
+
+/**
+ * The .sog leg. A named adapter or "cpu" is taken at its word. "auto" uses the first GPU splat-transform lists, and the
+ * CPU when it lists none or the run on it fails; it looks only when the splat has spherical harmonics, since nothing
+ * else in a .sog uses a GPU. The CPU is not given a splat it would spend hours on: the leg is left out and says why.
+ */
+async function runSogLeg(
+  nodeBin: string,
+  opts: SplatFinishRunOptions,
+  params: ReturnType<typeof resolveParams>,
+  splat: { count: number | undefined; harmonics: boolean },
+): Promise<SogRun> {
+  const attempt = (gpu: string) =>
+    runLeg(nodeBin, buildSogArgs(params.cliPath, opts.splatPlyPath, opts.outputSogPath, { ...params, gpu }), opts)
+
+  let gpu = params.gpu
+  let fellBack: SogRun['fellBack']
+  if (gpu === 'auto') {
+    const adapter = splat.harmonics ? await findGpu(nodeBin, params.cliPath, opts) : null
+    if (opts.signal?.aborted) return { run: null, gpu }
+    if (adapter) {
+      const run = await attempt(adapter.index)
+      if (opts.signal?.aborted || 'spawnError' in run || run.code === 0) {
+        return { run, gpu: adapter.index, adapter: adapter.name }
+      }
+      const how = run.timeoutReason ?? `exited ${run.code}`
+      fellBack = { reason: `splat-transform on ${adapter.name} ${how}`, log: run.stderr }
+    }
+    gpu = 'cpu'
+  }
+  const refusal = gpu === 'cpu' ? cpuSogRefusal(splat.count, splat.harmonics, params.iterations) : null
+  if (refusal) {
+    // Why it came to the CPU at all. On "auto" with no failed run, the list had no GPU on it.
+    const because = fellBack ? `${fellBack.reason}, and ` : params.gpu === 'auto' ? 'no GPU adapter was found, and ' : ''
+    const advice = params.gpu === 'cpu' ? ' Set SPLAT_FINISH_GPU to "auto" to compress it on a GPU.' : ''
+    return { run: null, gpu, skipped: `${because}${refusal}${advice}`, fellBack }
+  }
+  return { run: await attempt(gpu), gpu, fellBack }
 }
 
 export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<SplatFinishResult> {
@@ -225,12 +321,15 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   }
   const nodeBin = nodeLocation.path ?? params.nodeBin
 
-  // Input stats for the manifest ratios.
+  // Input stats for the manifest ratios, and for what the .sog leg runs on.
   const inputBytes = inputInfo.size
   let gaussianCount: number | undefined
+  let harmonics = false
   try {
-    const head = await readPrefix(opts.splatPlyPath, 4096)
+    const head = await readPrefix(opts.splatPlyPath, 65_536)
     gaussianCount = countPlyVertices(head) ?? undefined
+    const header = parsePlyHeader(head)
+    harmonics = header !== null && (plyShDegree(header) ?? 0) > 0
   } catch {
     // header stays unknown — non-fatal
   }
@@ -245,25 +344,34 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
 
   // 4. Two legs, cheapest first. The compressed PLY is one pass and finishes quickly at any size; the SOG bundle's
   //    k-means can run for a long time on a large scene. Each leg records its own outcome in `legs`, so a SOG leg that
-  //    fails or is stopped leaves the compressed PLY in place, and the manifest says that it is usable. A run stopped
-  //    while the compressed leg runs does not start the SOG leg.
+  //    fails, is stopped or is left out keeps the compressed PLY, and the manifest says that it is usable. A run
+  //    stopped while the compressed leg runs does not start the SOG leg.
   const compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, opts.splatPlyPath, opts.outputCompressedPlyPath), opts)
   if (isMissingNode(compressedRun)) return skipNoNode(compressedRun)
-  const sogRun = opts.signal?.aborted
-    ? null
-    : await runLeg(nodeBin, buildSogArgs(params.cliPath, opts.splatPlyPath, opts.outputSogPath, params), opts)
+  const sog: SogRun = opts.signal?.aborted
+    ? { run: null, gpu: params.gpu }
+    : await runSogLeg(nodeBin, opts, params, { count: gaussianCount, harmonics })
+  const sogRun = sog.run
   if (sogRun && isMissingNode(sogRun)) return skipNoNode(sogRun)
+  baseManifest.params = { ...params, gpu: sog.gpu, ...(sog.adapter ? { adapter: sog.adapter } : {}) }
 
   // 5. Each leg's output is checked on its own. A leg that exited 0 but left no file is an error of that leg.
   const compressedInfo = await statQuietly(opts.outputCompressedPlyPath)
-  const sogInfo = await statQuietly(opts.outputSogPath)
+  let sogInfo = await statQuietly(opts.outputSogPath)
+  // A CLI that fails while writing leaves an empty file, which would be served and pushed as a .sog.
+  if ((sog.fellBack || (sogRun && ('spawnError' in sogRun || sogRun.code !== 0))) && sogInfo?.size === 0) {
+    await fs.rm(opts.outputSogPath, { force: true })
+    sogInfo = null
+  }
   const legs: SplatFinishLegs = {
     compressedPly: legOutcome('compressed.ply', compressedRun, compressedInfo, opts.outputCompressedPlyPath),
-    sog: sogRun
-      ? legOutcome('sog', sogRun, sogInfo, opts.outputSogPath)
+    sog: sog.skipped
+      ? { status: 'skipped', reason: sog.skipped }
+      : sogRun
+      ? { ...legOutcome('sog', sogRun, sogInfo, opts.outputSogPath), ...(sog.fellBack ? { reason: sog.fellBack.reason } : {}) }
       : { status: 'error', exitCode: 3, error: 'splat-transform (sog) not started: the run was stopped' },
   }
-  const log = [legLog(compressedRun), sogRun ? legLog(sogRun) : ''].join('\n').trim()
+  const log = [legLog(compressedRun), sog.fellBack?.log ?? '', sogRun ? legLog(sogRun) : ''].filter(Boolean).join('\n').trim()
 
   // 6. Any failed leg fails the run. The manifest keeps every leg's outcome, so a leg that succeeded stays usable.
   const failed = [legs.compressedPly, legs.sog].filter(leg => leg.status === 'error')
@@ -277,15 +385,17 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     }, failed[0]?.exitCode ?? 0, log)
   }
 
+  // A .sog left out names no file, even if an earlier run of this finish left one on disk.
+  const wroteSog = legs.sog.status === 'ok'
   const sizes: SplatFinishSizes = {
     inputBytes,
-    sogBytes: sogInfo?.size ?? 0,
+    sogBytes: wroteSog ? sogInfo?.size ?? 0 : 0,
     compressedBytes: compressedInfo?.size ?? 0,
   }
   const manifest: SplatFinishManifestWithLegs = {
     ...baseManifest,
     status: 'ok',
-    sogPath: opts.outputSogPath.split('/').pop(),
+    sogPath: wroteSog ? opts.outputSogPath.split('/').pop() : undefined,
     compressedPlyPath: opts.outputCompressedPlyPath.split('/').pop(),
     sizes,
     legs,
@@ -296,7 +406,7 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   return {
     status: 'ok',
     manifest,
-    sogPath: opts.outputSogPath,
+    sogPath: wroteSog ? opts.outputSogPath : undefined,
     compressedPlyPath: opts.outputCompressedPlyPath,
     sizes,
     log,
@@ -305,14 +415,14 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
 }
 
 /** A leg's process outcome, or the error that kept it from starting. */
-type LegRun = { code: number; stderr: string; timeoutReason?: string | null } | { spawnError: unknown }
+type LegRun = { code: number; stderr: string; stdout?: string; timeoutReason?: string | null } | { spawnError: unknown }
 
 /** One CLI leg. A spawn that throws is returned rather than thrown, so that the other leg still gets its turn. */
-async function runLeg(bin: string, args: string[], opts: SplatFinishRunOptions): Promise<LegRun> {
+async function runLeg(bin: string, args: string[], opts: SplatFinishRunOptions, timeoutMs?: number): Promise<LegRun> {
   try {
     return opts._spawn
       ? await opts._spawn(bin, args, {})
-      : await defaultSpawn(bin, args, {}, opts.signal)
+      : await defaultSpawn(bin, args, {}, opts.signal, timeoutMs)
   } catch (spawnError) {
     return { spawnError }
   }
@@ -404,16 +514,18 @@ async function defaultSpawn(
   args: string[],
   extraEnv: Record<string, string>,
   signal?: AbortSignal,
-): Promise<{ code: number; stderr: string; timeoutReason: string | null }> {
+  timeoutMs = budgetFromEnv('SPLAT_FINISH_TIMEOUT_MS', DEFAULT_FINISH_TIMEOUT_MS),
+): Promise<{ code: number; stderr: string; stdout: string; timeoutReason: string | null }> {
   const output = await runWithDeadline(
     bin,
     { args, env: extraEnv, stdout: 'piped', stderr: 'piped' },
-    budgetFromEnv('SPLAT_FINISH_TIMEOUT_MS', DEFAULT_FINISH_TIMEOUT_MS),
+    timeoutMs,
     KILL_GRACE_MS,
     signal,
   )
   const stderr = new TextDecoder().decode(output.stderr).trim()
-  return { code: output.code, stderr, timeoutReason: output.timeoutReason }
+  const stdout = new TextDecoder().decode(output.stdout)
+  return { code: output.code, stderr, stdout, timeoutReason: output.timeoutReason }
 }
 
 async function writeManifest(path: string, manifest: SplatFinishManifestWithLegs): Promise<void> {
