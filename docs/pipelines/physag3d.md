@@ -20,8 +20,9 @@ None of these is enforced or worked around by the server. They are how it behave
 - **A run holds the server's only job slot for hours.** The job queue runs one job at a time across every Place. A
   run lasts up to PhysAg3D's budget plus 15 minutes (three hours and a quarter by default), and every other job waits
   for it, including the `optimize-scan` that every upload queues. There is no cancel.
-- **One job per scan at a time.** Deduplication is by scan: a second request for the same scan while one is queued or
-  running gets that job back, whichever keyframe it names.
+- **One job per scan and keyframe at a time.** A second request for the same scan and the same keyframe (and Thing)
+  while one is queued or running gets that job back, and the answer says `deduped: true`. A request that names another
+  keyframe or another Thing is another job, and waits its turn for the slot like any other.
 - **The server's deadline stops `execute.py`, not the worker.** PhysAg3D starts its agent worker in a session of its own,
   so the server's kill does not reach it: a worker can outlive its run and keep writing into its case folder. The job's
   error says so, and the case's `execution.json` names the worker's process to stop by hand.

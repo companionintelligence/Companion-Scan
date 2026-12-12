@@ -187,6 +187,23 @@ call sites (`POST /worlds/:slug/jobs`, `main.ts:2537-2556`, and the new
 `_runOptimizeScanJob`/`enqueueLegacyProcessJob`-style callers) route through this
 check.
 
+**Amended: the key is the target and what the request asks for.** The target alone
+was not enough. A request for a detection with another prompt, a panoptic scan of
+another model, a floor plan with another shortest wall or a PhysAg3D asset from
+another keyframe got the job that was already waiting for the scan, and its own
+payload was dropped without a word. `dedupeKeyFor` (`server/world/job_request.ts`)
+now adds the payload fields that make a request different work, a short table per
+type (`REQUEST_VALUES` for fields with a value, `REQUEST_FLAGS` for the ones that are
+on only when `true`), read the way the runner reads them: ` chair ` and `chair` are
+one request, `chair` and `table` are two, and `2` and `"2"` are one. What only says
+where a job came from (`source`, the ids of the job that queued it) is not part of
+the key, so a click and a chain that ask for the same work are still one job. A
+keyframe purge dry run is one per period it previews (`days`); a real purge is one
+per world. `POST /worlds/:slug/jobs` answers a request that was merged into a waiting
+job with that job and `deduped: true`, so a caller can tell the payload on it is the
+one it was queued with. A field a runner starts to read belongs in the table; one that
+is missing only makes two requests that differ look like one, as every request did.
+
 ### Bounded history
 
 Cap each world's `jobs` array at the same `MAX_JOB_HISTORY = 200` `jobs.ts` uses

@@ -4392,12 +4392,27 @@ function applyPatchToWorld(world: WorldProject, patch: EditPatch): void {
  * for a reused job.
  */
 function createWorldJob(world: WorldProject, type: WorldJobType, scanId?: string, payload?: Record<string, unknown>): WorldJob {
+  return findOrCreateWorldJob(world, type, scanId, payload).job
+}
+
+/**
+ * `createWorldJob`, and whether the job it returns is new. The jobs API answers a request that was merged into a job that
+ * was already waiting with that job and says so (`deduped`): its payload is the one it was queued with, not the one this
+ * request carried (ADR 0003 "Dedupe").
+ */
+function findOrCreateWorldJob(
+  world: WorldProject,
+  type: WorldJobType,
+  scanId?: string,
+  payload?: Record<string, unknown>,
+): { job: WorldJob; created: boolean } {
   // Dedupe (ADR 0003 "Dedupe"): reuse an existing queued/processing job for
   // the same type+target in this world instead of creating a duplicate —
   // jobs.ts:88-93's exact predicate, applied per-world.
-  // The key is the scan or file, or the world for the whole-world types (server/world/job_request.ts dedupeKeyFor, FN-148).
+  // The key is the scan or file, or the world for the whole-world types, and then what the request asks for: another
+  // prompt, model or keyframe is another job (server/world/job_request.ts dedupeKeyFor, FN-148).
   const existing = findDuplicateWorldJob(world.jobs, type, dedupeKeyFor({ type, scanId, payload }), dedupeKeyFor)
-  if (existing) return existing
+  if (existing) return { job: existing, created: false }
 
   const now = new Date().toISOString()
   const job: WorldJob = {
@@ -4417,7 +4432,7 @@ function createWorldJob(world: WorldProject, type: WorldJobType, scanId?: string
   // completed/failed jobs to the most recent 100 once exceeded.
   world.jobs = trimWorldJobHistory(world.jobs)
   broadcastLegacyJobUpdate(job)
-  return job
+  return { job, created: true }
 }
 
 // ── Legacy shim (FN-110): /jobs, /jobs/:id, GET /scans job-status ───────────
@@ -7637,9 +7652,11 @@ app.post('/worlds/:slug/jobs', async (c) => {
   if (!WORLD_STRICT_AUTH && jobNeedsCredential(type, payload) && !editorOrBetter && !caller.session) {
     return c.json({ error: credentialRequiredMessage(type) }, 401)
   }
-  const { value: job } = await updateWorld(slug, (world) => createWorldJob(world, type, scanId, payload), { create: false })
-  await completeJobSoon(slug, job.jobId)
-  return c.json(job, 202)
+  const { value: queued } = await updateWorld(slug, (world) => findOrCreateWorldJob(world, type, scanId, payload), { create: false })
+  await completeJobSoon(slug, queued.job.jobId)
+  // A request for what is already waiting is answered with that job, and says so: the payload on it is the one it was
+  // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so this is the same work, not a stand-in.
+  return c.json(queued.created ? queued.job : { ...queued.job, deduped: true }, 202)
 })
 
 app.get('/worlds/:slug/frames/:scanId', async (c) => {
