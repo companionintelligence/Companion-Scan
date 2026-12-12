@@ -3,7 +3,7 @@
  *
  * Once a Place's scans had all loaded, the editor selected the newest one to frame the first view, whatever had been
  * picked meanwhile. Train splat, Detect, Generate floor plan and the guided steps run on the selected scan, so the next
- * job went to another scan than the one picked.
+ * job went to another scan than the one picked. A reload of the Place, as after deleting another scan, did the same.
  *
  * Run against a Vite server started from this checkout:
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-scan-pick
@@ -16,6 +16,8 @@ test.use({ serviceWorkers: 'block' })
 const KITCHEN = { id: 'kitchen', name: 'Kitchen', capturedAt: '2026-11-01T10:00:00.000Z' }
 /** The newest capture: the one the editor selects when nothing has been picked. */
 const HALLWAY = { id: 'hallway', name: 'Hallway', capturedAt: '2026-11-20T10:00:00.000Z' }
+
+const BATHROOM = { id: 'bathroom', name: 'Bathroom', capturedAt: '2026-11-10T10:00:00.000Z' }
 
 const row = (page: Page, name: string) => page.locator('.scan-item', { hasText: name })
 const selected = (page: Page) => page.locator('.scan-item.active .scan-name')
@@ -74,4 +76,38 @@ test('the line by the job buttons follows a thing picked in another scan', async
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
   await page.click('[data-workflow="prepare"]')
   await expect(page.locator('#job-list')).not.toContainText('No jobs queued yet.')
+})
+
+test('deleting another scan leaves the picked one picked, though the Place reloads twice', async ({ page }) => {
+  // The server announces a delete as well as answering it, and the editor reloads the Place for each.
+  let announce: (filename: string) => void = () => {}
+  await page.routeWebSocket('**/events*', (socket) => {
+    announce = (filename) => socket.send(JSON.stringify({ type: 'scan-deleted', filename }))
+  })
+  await mockTinyPlace(page, [KITCHEN, BATHROOM, HALLWAY], { onDelete: (filename) => announce(filename) })
+  page.on('dialog', (dialog) => { void dialog.accept() })
+  await openTinyPlace(page, 3)
+  await tinyPlaceLoaded(page)
+  await row(page, 'Kitchen').click()
+  await expect(selected(page)).toHaveText('Kitchen')
+
+  await row(page, 'Bathroom').locator('.scan-delete-btn').click()
+  await expect(page.locator('.scan-item')).toHaveCount(2)
+  await expect(row(page, 'Hallway').locator('.scan-status')).toHaveText('Ready')
+  await tinyPlaceLoaded(page)
+  await expect(selected(page)).toHaveText('Kitchen')
+  await page.click('.sidebar-tab[data-tab="world"]')
+  await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
+})
+
+test('deleting the picked scan moves the selection to the newest one left', async ({ page }) => {
+  await mockTinyPlace(page, [KITCHEN, BATHROOM, HALLWAY])
+  page.on('dialog', (dialog) => { void dialog.accept() })
+  await openTinyPlace(page, 3)
+  await tinyPlaceLoaded(page)
+  await row(page, 'Kitchen').click()
+
+  await row(page, 'Kitchen').locator('.scan-delete-btn').click()
+  await expect(page.locator('.scan-item')).toHaveCount(2)
+  await expect(selected(page)).toHaveText('Hallway')
 })

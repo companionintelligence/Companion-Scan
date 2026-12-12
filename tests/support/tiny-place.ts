@@ -24,6 +24,11 @@ export interface TinyPlace {
   release(scanId: string): void
 }
 
+export interface TinyPlaceOptions {
+  /** A scan was deleted through the page. Runs before the DELETE is answered. */
+  onDelete?: (filename: string) => void
+}
+
 const NO_GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
 const NOW = '2026-11-20T10:00:00.000Z'
 
@@ -100,7 +105,8 @@ function tinyGlb(): Buffer {
 }
 
 /** Mock the Place's world and scan routes. Call before the page is opened. */
-export async function mockTinyPlace(page: Page, scans: TinyScan[]): Promise<TinyPlace> {
+export async function mockTinyPlace(page: Page, scans: TinyScan[], options: TinyPlaceOptions = {}): Promise<TinyPlace> {
+  const deleted = new Set<string>()
   const gates = new Map<string, { open: () => void; opened: Promise<void> }>()
   for (const scan of scans.filter((entry) => entry.held)) {
     let open!: () => void
@@ -125,7 +131,7 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[]): Promise<Tiny
     originGeoPose: NO_GEO,
     localFrame: { type: 'ENU_Y_UP', origin: NO_GEO, units: 'meters', axes: { x: 'east', y: 'up', z: 'north' } },
     // Side by side, 6 m apart, so no scan hides another.
-    scans: scans.map((scan, index) => ({
+    scans: scans.filter((scan) => !deleted.has(scan.id)).map((scan, index) => ({
       scanId: scan.id, projectId: null, sessionId: null, filename: `${scan.id}.glb`, name: scan.name, glbUrl: `/scans/${scan.id}.glb`,
       geoPose: NO_GEO, localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, index * 6, 0, 0, 1], accuracyM: null,
       status: 'ready', capturedAt: scan.capturedAt, detectionCount: 1, layerIndex: [],
@@ -150,6 +156,11 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[]): Promise<Tiny
   const glb = tinyGlb()
   for (const scan of scans) {
     await page.route(new RegExp(`/scans/${scan.id}\\.glb(\\?.*)?$`), async (route) => {
+      if (route.request().method() === 'DELETE') {
+        deleted.add(scan.id)
+        options.onDelete?.(`${scan.id}.glb`)
+        return json(route, { ok: true })
+      }
       await gates.get(scan.id)?.opened
       await route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: glb })
     })

@@ -391,6 +391,9 @@ let world: WorldProject | null = null
 let worldGen = 0
 let selectedTransformTarget: THREE.Object3D | null = null
 let selectedScanId: string | null = null
+// The scan to pick again once the Place has been reloaded. A delete reloads it twice, for the request and for the
+// server's event, and the second reload finds the selection already cleared by the first.
+let scanToPickAgain: string | null = null
 let isTransformDragging = false
 /** "On this Mac" in the Splat tools, in the macOS desktop app only (./mac-splat-panel.ts). */
 let macSplatPanel: ReturnType<typeof createMacSplatPanel> | null = null
@@ -998,6 +1001,7 @@ function isLabelVisible(label: Label3D): boolean {
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
   showLoading(true, 'Loading world...')
+  scanToPickAgain = selectedScanId ?? scanToPickAgain
   initWorldScene()
 
   try {
@@ -1031,6 +1035,11 @@ async function loadWorldProject(): Promise<void> {
     renderThingsPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
+
+    // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
+    const pick = selectedScanId ?? scanToPickAgain
+    if (pick) selectScan(pick, false, false)
+    scanToPickAgain = null
 
     if (scopedWorld.scans.length === 0) {
       updateHudInfo('No scans in this world yet.')
@@ -1111,6 +1120,7 @@ function selectActiveProject(projectId: string): void {
   activeProjectId = projectId
   followsNewestScan = false
   selectedScanId = null
+  scanToPickAgain = null
   selectedTransformTarget = null
   hideInspectorOnly()
   const nextUrl = new URL(location.href)
