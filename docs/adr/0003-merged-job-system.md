@@ -81,8 +81,8 @@ and "did nothing" at once. `WorldJob` therefore gained one optional field, `outc
 is set in `commitWorldJob`, the one place every runner's write goes through, from the skip artifact the runner already
 leaves (`server/world/job_outcome.ts`), and cleared if the job is written again without it. A job that did its work or
 failed has no `outcome`. Jobs written before the field keep their artifact, and readers that derive a skip from it
-(`jobSkip` in `src/shared/capture-review.ts`) read both. Whether to make it a status of its own, at the price of
-updating every poller, is left to the owner.
+(`jobSkip` in `src/shared/capture-review.ts`) read both. Decided 2026-12-11: it stays a field and does not become a
+status of its own, which every poller, and every app already installed, would have to learn.
 
 ### `WorldJobType` gains `'optimize-scan'`, verbatim
 
