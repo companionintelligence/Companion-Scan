@@ -14,6 +14,11 @@
  *
  * `LAYER_ORDER` itself is unchanged, because the server writes every type into each scan's `layerIndex`.
  *
+ * ## The Depth layer's nodes
+ *
+ * Two helpers act on a loaded scan's Depth nodes (`leaveDepthOutOfRays`, `hideDepthLayer`). They touch only a node's `userData`,
+ * `visible` and `raycast`, and import three's types only, so a test needs three's objects and no renderer.
+ *
  * ## The counts
  *
  * A row's count is what the scans' manifests report for it when any does, else how many objects of that layer the
@@ -28,8 +33,9 @@
  * The number of listed layers that have something to show in this Place. It used to be `LAYER_ORDER.length`, 13,
  * for every Place.
  */
+import type { Object3D, Points } from 'three'
 import { LIDAR_NODE_TYPE } from '../shared/lidar-glb.ts'
-import { LAYER_ORDER } from '../world/layers.ts'
+import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../world/layers.ts'
 import type { EditPatch, LayerManifest, LayerType } from '../world/types.ts'
 
 /** Layer types no code in the editor draws yet. Their rows are hidden until a renderer exists. */
@@ -60,6 +66,38 @@ export function listedLayerTypes(drawn: DrawnLayers = {}): LayerType[] {
  */
 export function pointsLayerOf(userData: Readonly<Record<string, unknown>> | null | undefined): 'points' | 'depth' {
   return userData?.['type'] === LIDAR_NODE_TYPE ? 'depth' : 'points'
+}
+
+/** True for a node of the Depth layer: a Points node the exporter tagged (`pointsLayerOf`). */
+function isDepthPoints(node: Object3D): node is Points {
+  return (node as { isPoints?: boolean }).isPoints === true && pointsLayerOf(node.userData) === 'depth'
+}
+
+/** What a Depth node's `raycast` is once it is out of the rays' way: it reports nothing. */
+const raycastNothing = (): void => {}
+
+/**
+ * Takes a node out of every ray's way when it is a Depth point cloud, and leaves any other node as it was. three's Raycaster tests
+ * every point of a Points node it reaches, drawn or not (it does not read `visible`), and each point within its reach (a metre, as the
+ * editor leaves it) becomes a hit object that is then sorted. For a layer of up to a million points that is some 70,000 objects and
+ * 50 ms for each pick, measure click and add-object move on a laptop (synthetic room points), several times that on a phone, with the
+ * layer switched off. Nothing could use the hits: a Depth point carries no label, so the editor's pick passes it by
+ * (`SceneEditor.hitAt`), and the layer is there to be looked at. Called for each node as the editor files it (`collectLayerNodes`).
+ */
+export function leaveDepthOutOfRays(node: Object3D): void {
+  if (isDepthPoints(node)) node.raycast = raycastNothing
+}
+
+/**
+ * Hides the Depth layer in a loaded scan, for a viewer with no layer switches. The editor has them and applies
+ * `LAYERS_HIDDEN_BY_DEFAULT` itself (`applyLayerVisibility`, viewer.ts); a viewer that adds the whole GLB to its scene would
+ * draw up to a million camera-coloured points over the scan in each eye, from a layer that was to start hidden.
+ */
+export function hideDepthLayer(root: Object3D): void {
+  if (!LAYERS_HIDDEN_BY_DEFAULT.has('depth')) return
+  root.traverse((node) => {
+    if (isDepthPoints(node)) node.visible = false
+  })
 }
 
 /**

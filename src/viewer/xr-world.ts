@@ -36,6 +36,7 @@ import type {
 } from '../world/types.ts'
 import { TAG_MENU } from '../shared/thing-categories'
 import { cycleLabel, moveThing, stepTagGroup, tagGroupIndexOf, thumbstickStep, type StickLatch } from './xr-world-model'
+import { hideDepthLayer } from './layer-rows'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, worldSlugFrom } from './world-rules'
 
 const IDLE_COLOR = 0x72ddd4
@@ -416,6 +417,9 @@ class HeadsetWorldEditor {
     // requests like every other this page makes.
     const manifest = await fetchOptimizationManifest(scan.filename, (path) => fetch(addAccessToken(path, this.token)))
     const gltf = await this.loader.loadAsync(addAccessToken(fullScanGlbPath(scan, manifest), this.token))
+    // This page has no layer switches, and the scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden
+    // everywhere: so it is left out of the room here, as the editor leaves it out until someone turns it on.
+    hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
     this.scanRoots.add(root)
   }

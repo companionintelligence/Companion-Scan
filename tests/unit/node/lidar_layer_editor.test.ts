@@ -16,13 +16,13 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { LIDAR_GROUP_NAME, LIDAR_NODE_TYPE, lidarNodeName } from '../../../src/shared/lidar-glb.ts'
-import { layerIndexHasDepth, listedLayerTypes, pointsLayerOf } from '../../../src/viewer/layer-rows.ts'
+import { hideDepthLayer, layerIndexHasDepth, leaveDepthOutOfRays, listedLayerTypes, pointsLayerOf } from '../../../src/viewer/layer-rows.ts'
 import { LAYERS_HIDDEN_BY_DEFAULT, defaultLayerIndex } from '../../../src/world/layers.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
 import { FEATURE_POINTS, exportScan, quietly, twoEpochCloud } from './support/lidar-fixture.ts'
@@ -155,6 +155,87 @@ test('Depth starts hidden, in the one set the manifest and the viewer both read'
   assert.ok(LAYERS_HIDDEN_BY_DEFAULT.has('depth'))
 })
 
+// ─── Rays, and a viewer with no switches ────────────────────────────────────
+
+/** Every Points node of a loaded scene, with the matrices up to date. */
+function pointsNodes(scene: THREE.Object3D): THREE.Points[] {
+  scene.updateMatrixWorld(true)
+  const nodes: THREE.Points[] = []
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.Points) nodes.push(obj)
+  })
+  return nodes
+}
+
+/** A ray that passes through a node's first point, from 2 m in front of it, with a reach of 5 cm. */
+function rayThroughFirstPoint(node: THREE.Points): THREE.Raycaster {
+  const at = new THREE.Vector3().fromBufferAttribute(node.geometry.getAttribute('position'), 0).applyMatrix4(node.matrixWorld)
+  const raycaster = new THREE.Raycaster(at.clone().add(new THREE.Vector3(0, 0, 2)), new THREE.Vector3(0, 0, -1))
+  raycaster.params.Points = { threshold: 0.05 }
+  return raycaster
+}
+
+test('once the editor has filed a Depth node no ray tests its points, and every other node is tested as it was', async () => {
+  const scene = await loadViewerScene((await exportScan(twoEpochCloud())).glb)
+  const nodes = pointsNodes(scene)
+  const depth = nodes.filter((node) => pointsLayerOf(node.userData) === 'depth')
+  const features = nodes.filter((node) => pointsLayerOf(node.userData) === 'points')
+  assert.equal(depth.length, 2)
+  assert.ok(features.length > 0)
+  // As they start: hidden, and a ray still reaches them (three's Raycaster does not read `visible`), which is the cost.
+  for (const node of nodes) {
+    node.visible = false
+    assert.ok(rayThroughFirstPoint(node).intersectObject(node).length > 0, `${node.name} is hit before`)
+  }
+  // What `collectLayerNodes` does for each Points node it files, and doing it again changes nothing.
+  for (const node of [...nodes, ...nodes]) leaveDepthOutOfRays(node)
+  for (const node of depth) {
+    assert.equal(rayThroughFirstPoint(node).intersectObject(node).length, 0, `${node.name}: no hit on the node`)
+    const through = rayThroughFirstPoint(node).intersectObjects(scene.children, true)
+    assert.equal(through.filter((hit) => hit.object === node).length, 0, `${node.name}: none through the scene, as every tool casts`)
+    node.visible = true
+    assert.equal(rayThroughFirstPoint(node).intersectObject(node).length, 0, `${node.name}: nor when the layer is shown`)
+  }
+  for (const node of features) {
+    assert.ok(rayThroughFirstPoint(node).intersectObject(node).length > 0, `${node.name} is still hit`)
+    assert.equal(Object.hasOwn(node, 'raycast'), false, `${node.name} keeps three's own raycast`)
+  }
+  // Only a node of the layer is touched: not a mesh, not the group.
+  const group = scene.getObjectByName(LIDAR_GROUP_NAME)
+  assert.ok(group)
+  leaveDepthOutOfRays(group)
+  assert.equal(Object.hasOwn(group, 'raycast'), false)
+})
+
+test('hideDepthLayer hides the layer\'s epochs in the GLB as written and as optimized, and changes nothing in a scan without it', async () => {
+  const { glb } = await exportScan(twoEpochCloud())
+  const optimized = await quietly(() => optimizeScan(glb, { lodMinPoints: 100, lodVoxelsM: [0.5], provenance: { scanId: 'scan-lidar-glb' } }))
+  for (const [label, bytes] of [['as written', glb], ['optimized', optimized.optimized.bytes]] as const) {
+    const scene = await loadViewerScene(bytes)
+    hideDepthLayer(scene)
+    let depth = 0
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Points) {
+        const isDepth = pointsLayerOf(obj.userData) === 'depth'
+        if (isDepth) depth += 1
+        assert.equal(obj.visible, !isDepth, `${label}: ${obj.name}`)
+      } else {
+        assert.equal(obj.visible, true, `${label}: ${obj.name || obj.type} is not a Points node`)
+      }
+    })
+    assert.equal(depth, 2, `${label}: both epochs`)
+  }
+  const plain = await loadViewerScene((await exportScan()).glb)
+  const visibility = (root: THREE.Object3D): string[] => {
+    const seen: string[] = []
+    root.traverse((obj) => seen.push(`${obj.name}:${obj.visible}`))
+    return seen
+  }
+  const before = visibility(plain)
+  hideDepthLayer(plain)
+  assert.deepEqual(visibility(plain), before)
+})
+
 // ─── viewer.ts, read as text ────────────────────────────────────────────────
 
 const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
@@ -173,4 +254,26 @@ test('viewer.ts shows Depth with the point cloud\'s view modes, lists it only wh
   const drawn = viewer.slice(viewer.indexOf('function drawnLayers(): DrawnLayers {'))
   assert.match(drawn.slice(0, 500), /layerIndexHasDepth\(scan\.layerIndex\)/, 'from the manifest, so the row is there before the GLB has loaded')
   assert.match(drawn.slice(0, 600), /scan\.layerNodes\.get\('depth'\)\?\.size/, 'and from a loaded scan, for a file whose sidecar did not say')
+})
+
+test('viewer.ts takes each Depth node out of the rays as it files it, and the XR world viewer hides the layer before it adds a scan', () => {
+  assert.match(viewer, /addLayerNode\(layers, pointsLayerOf\(obj\.userData\), obj\)\s*leaveDepthOutOfRays\(obj\)/, 'in collectLayerNodes, for every Points node')
+  assert.equal([...viewer.matchAll(/leaveDepthOutOfRays\(/g)].length, 1, 'once, where the nodes are filed')
+  const xr = readFileSync(join(ROOT, 'src/viewer/xr-world.ts'), 'utf8')
+  assert.match(xr, /import \{ hideDepthLayer \} from '\.\/layer-rows'/)
+  assert.match(xr, /hideDepthLayer\(gltf\.scene\)\s*root\.add\(gltf\.scene\)/, 'before the scan joins the room')
+  assert.equal(xr.includes('lidar_depth_points'), false, 'the tag is read through the rule')
+})
+
+test('only the editor and the XR world viewer load a scan\'s GLB into a scene, so a third has to decide what it does with Depth', () => {
+  const loaders: string[] = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`
+      if (entry.isDirectory()) walk(path)
+      else if (/\.(ts|js|mjs)$/.test(entry.name) && /new GLTFLoader\(/.test(readFileSync(join(ROOT, path), 'utf8'))) loaders.push(path)
+    }
+  }
+  walk('src')
+  assert.deepEqual(loaders.sort(), ['src/viewer/viewer.ts', 'src/viewer/xr-world.ts'])
 })

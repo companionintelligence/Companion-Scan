@@ -148,6 +148,7 @@ import {
   layerHasContent,
   layerIndexHasDepth,
   layersWithContent,
+  leaveDepthOutOfRays,
   listedLayerTypes,
   pointsLayerOf,
   unhidePatch,
@@ -2270,8 +2271,10 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
 
     if (obj instanceof THREE.Points) {
       // The LiDAR depth layer is a point cloud of its own, tagged by the exporter (src/shared/lidar-glb.ts), and it is the
-      // Depth layer, not the Point cloud: the feature points have their switch, and this has the Depth row's.
+      // Depth layer, not the Point cloud: the feature points have their switch, and this has the Depth row's. No ray tests its
+      // points, drawn or not: the picks, the measure tools and the add-object tool would each cost it a pass over up to a million.
       addLayerNode(layers, pointsLayerOf(obj.userData), obj)
+      leaveDepthOutOfRays(obj)
     } else if (obj instanceof THREE.Mesh) {
       // The runtime's room planes are the Planes layer, its meshes the Meshes layer (./scene-nodes.ts). The marker of an
       // object added by hand is an object's mesh, whatever its label says ("floor lamp").
