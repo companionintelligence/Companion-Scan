@@ -3585,8 +3585,10 @@ function mountPlacePicker(
       const projectName = newName.value.trim()
       const address = newAddress.value.trim()
       const placeType = sheet.querySelector<HTMLSelectElement>('#place-new-type')?.value as PlaceType | undefined
-      const latitude = Number(lat.value)
-      const longitude = Number(lng.value)
+      // A number field reads '' when it is empty or holds no number. Number('') is 0, which passes the check below:
+      // blank coordinates would save the Place at 0, 0. They count as missing instead.
+      const latitude = lat.value.trim() === '' ? Number.NaN : Number(lat.value)
+      const longitude = lng.value.trim() === '' ? Number.NaN : Number(lng.value)
       const name = composeProjectName(address, projectName)
       if (!name || !placeType || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
         setFormStatus('Enter a project name and valid latitude/longitude.')
