@@ -55,3 +55,21 @@ test('defaultLayerIndex still reports a sidecar source for keyframe layers', () 
   assertEquals(rgb?.count, 9)
   assertEquals(rgb?.visibleByDefault, false)
 })
+
+test('the manifest marks six layer types as written into the GLB; depth, splat and semantic masks are reserved, not in it', () => {
+  // The file's own nodes are listed by tests/unit/node/glb_provenance.test.ts; this is the manifest's side of it.
+  for (const meta of [{}, { pointCount: 100, detectionCount: 2, poseCount: 40, keyframeCount: 12 }]) {
+    const index = defaultLayerIndex(meta)
+    assertEquals(
+      index.filter((layer) => layer.encodedInGlb).map((layer) => layer.type),
+      ['points', 'mesh', 'floor', 'detections', 'labels', 'cameraPath'],
+    )
+    // Reserved until something fills them. A trained splat later becomes a sidecar layer (server/main.ts), never a GLB one.
+    for (const type of ['depth', 'splat', 'semanticMasks'] as const) {
+      const layer = index.find((candidate) => candidate.type === type)
+      assertEquals(layer?.encodedInGlb, false, `${type} is marked as in the GLB`)
+      assertEquals(layer?.source, 'future', `${type} is not reserved`)
+      assertEquals(layer?.count, null, `${type} has a count`)
+    }
+  }
+})

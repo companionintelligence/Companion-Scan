@@ -306,6 +306,16 @@ test('the GLB holds no splat: a trained splat is a sidecar file next to it, neve
   assert.deepEqual(json.extensionsUsed, ['KHR_materials_unlit'])
 })
 
+test('the GLB holds no depth map either: no node is named or typed as one', async () => {
+  // docs/product/PLACE_SCAN_DESIGN.md says no depth map is written into the GLB. The kinds the exporter writes are pinned
+  // above; this names the one that was claimed. (Not a search of the whole JSON: the floor plane's extras carry `depthM`,
+  // the plane's own size.)
+  const json = await exportFixture()
+  for (const node of json.nodes ?? []) {
+    assert.doesNotMatch(`${String(node['name'] ?? '')} ${kindOf(node)}`, /depth/i, `a node is a depth map: ${String(node['name'])}`)
+  }
+})
+
 test('capturedAt is one value, shared by the scene and every node', async () => {
   const json = await exportFixture()
   const sceneExtras = (json.scenes?.[0]?.['extras'] ?? {}) as Extras
