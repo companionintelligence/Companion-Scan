@@ -13,6 +13,7 @@ import {
   estimateFloorArea,
   estimateSeating,
   filterObjects,
+  objectsCalled,
   labelCounts,
   objectColors,
   objectMaterials,
@@ -22,6 +23,7 @@ import {
   scanFootprintM2,
   sizeFigure,
   SQFT_PER_M2,
+  walkEnds,
 } from '../../../server/agent_mcp/place_facts.ts'
 import { EVIDENCE_MAX, figure, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
 import { changesSince, findObjects, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
@@ -45,6 +47,8 @@ function scanManifest(overrides: Partial<ScanManifest> & Pick<ScanManifest, 'sca
     layerIndex: [],
     status: 'ready',
     localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    // A WebXR capture: its unit is a metre.
+    scaleKind: 'metric',
     ...overrides,
   } as ScanManifest
 }
@@ -72,6 +76,9 @@ const LIVING_ROOM = [
 
 const world = (things: Thing[] = [], thingObservations: ThingObservation[] = []): Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> =>
   ({ worldId: 'world-home', things, thingObservations })
+
+/** A rectangle's outline on the floor: x from `left` to `right`, z from `near` to `far`. */
+const rect = (left: number, right: number, near: number, far: number): Array<[number, number]> => [[left, near], [right, near], [right, far], [left, far]]
 
 test('repeat sightings of one object merge, and a guessed position is counted apart', () => {
   const scan: ScanInput = { scan: scanManifest({ scanId: 'scan-living' }), meta: { detections: LIVING_ROOM } }
@@ -271,8 +278,8 @@ test('seating: one per chair, a sofa by its length, else 3; beds are listed apar
   assertEquals(seating.seats.evidence.length, 5, 'the sightings of the five seating objects')
   assertEquals(seating.byType.map((l) => [l.label, l.objects.value, l.seats.value]), [['sofa', 2, 7], ['chair', 3, 3]])
   assertEquals(seating.beds.value, 1)
-  assertEquals([seating.guests, seating.enough, seating.shortBy?.value], [30, false, 20])
-  assertEquals(estimateSeating(objects, 8).enough, true)
+  assertEquals([seating.guests, seating.enough, seating.shortBy?.value], [30, 'no', 20])
+  assertEquals(estimateSeating(objects, 8).enough, 'yes')
   assertEquals(estimateSeating(objects).guests, undefined, 'no guest count, no verdict')
 })
 
@@ -310,9 +317,10 @@ test("floor area: a plan's units decide its basis, and a plan in the point cloud
   const plan = (units: 'm' | 'm-estimated' | 'session' | 'cloud' | undefined): ScanInput =>
     ({ scan: scanManifest({ scanId: 's1', name: 'Den' }), meta: {}, floorPlan: { areaM2: 20, roomCount: 1, ...(units ? { units } : {}) } })
   assertEquals([estimateFloorArea([plan('m-estimated')]).area?.basis, estimateFloorArea([plan('m-estimated')]).area?.confidence], ['estimated', 'medium'])
-  const session = estimateFloorArea([plan('session')])
-  assertEquals([session.area?.value, session.area?.basis, session.area?.confidence], [20, 'estimated', 'low'])
-  assert(session.notes.some((n) => n.includes('"Den" recorded no scale')), session.notes.join(' | '))
+  const session = estimateFloorArea([{ ...plan('session'), scan: scanManifest({ scanId: 's1', name: 'Den', scaleKind: undefined }) }])
+  assertEquals([session.area?.value, session.area?.unit, session.area?.basis, session.area?.confidence, session.area?.converted], [20, 'session', 'estimated', 'low', undefined])
+  assert(session.notes.some((n) => n.startsWith('"Den" records no unit known to be a metre')), session.notes.join(' | '))
+  assert(estimateFloorArea([plan('session')]).notes.some((n) => n.includes('older than the scan\'s calibration')))
   const cloud = estimateFloorArea([plan('cloud')])
   assertEquals(cloud.area, null)
   assert(cloud.notes.some((n) => n.includes("point cloud's own units")), cloud.notes.join(' | '))
@@ -342,10 +350,94 @@ test('floor area: scans not placed together are not added up; the largest is giv
   const area = estimateFloorArea([a, b])
   assertEquals([area.area?.value, area.combined, area.area?.evidence], [60, 'largest', ['a']])
   assert(area.notes.some((n) => n.includes('"Ground floor"') && n.includes('not added up')))
-  const together = estimateFloorArea([{ ...a, scan: { ...placed('a') } }, { ...b, scan: { ...placed('b') } }])
+  const together = estimateFloorArea([
+    { ...a, scan: { ...placed('a') }, floorPlan: { ...a.floorPlan!, outlines: [rect(0, 10, 0, 6)] } },
+    { ...b, scan: { ...placed('b') }, floorPlan: { ...b.floorPlan!, outlines: [rect(20, 25, 0, 3)] } },
+  ])
   assertEquals([together.area?.value, together.combined, together.area?.method], [75, 'sum', 'sum-of-scans'], 'placed scans with plans are summed')
   assertEquals([together.area?.basis, together.area?.evidence], ['estimated', ['a', 'b']], 'the weakest part decides the basis')
   assertEquals(together.perScan.map((s) => [s.scan, s.area.value]), [['a', 60], ['b', 15]])
+})
+
+/** `localToWorld` of a scan that stands `x` metres along the Place's x axis. */
+const shifted = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]
+
+test('floor area: floor two placed scans both cover is counted once, and such a sum is not called measured (MCP-03)', () => {
+  const plan = (scanId: string, outline: Array<[number, number]>, areaM2: number, x = 0): ScanInput =>
+    ({ scan: { ...placed(scanId), name: scanId, localToWorld: shifted(x) }, meta: {}, floorPlan: { areaM2, roomCount: 1, units: 'm', outlines: [outline] } })
+  // One 8 m by 5 m flat, scanned three times.
+  const thrice = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), plan('b', rect(0, 8, 0, 5), 40), plan('c', rect(0, 8, 0, 5), 40)])
+  assertEquals([thrice.area?.value, thrice.combined, thrice.area?.method], [40, 'largest', 'floor-plan'])
+  assert(thrice.notes.some((n) => n.includes('less than 1 m² of floor it does not have')), thrice.notes.join(' | '))
+  // The second scan's own frame starts 6 m along the Place: 2 m by 5 m of it is floor the first has.
+  const overlapping = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), plan('b', rect(0, 6, 0, 5), 30, 6)])
+  assertEquals([overlapping.area?.value, overlapping.combined, overlapping.area?.basis, overlapping.area?.confidence], [60, 'sum', 'estimated', 'low'])
+  assert(overlapping.notes.some((n) => n.includes('less the 10 m²')), overlapping.notes.join(' | '))
+  // Two rooms side by side add up as before, as measured as their plans.
+  const apart = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), plan('b', rect(0, 6, 0, 5), 30, 8)])
+  assertEquals([apart.area?.value, apart.combined, apart.area?.basis, apart.area?.confidence], [70, 'sum', 'measured', 'medium'])
+  // Without an outline there is no telling which floor a scan covers, so it is not added.
+  const blind = estimateFloorArea([plan('a', rect(0, 8, 0, 5), 40), { scan: placed('b'), meta: {}, floorPlan: { areaM2: 30, roomCount: 1, units: 'm' } }])
+  assertEquals([blind.area?.value, blind.combined], [40, 'largest'])
+  assert(blind.notes.some((n) => n.includes('records no floor outline')), blind.notes.join(' | '))
+})
+
+test("floor area: the runtime's floor planes are compared where they stand in the Place (MCP-03)", () => {
+  const scan = (scanId: string, x: number): ScanInput => ({
+    scan: placed(scanId),
+    meta: { sceneGraph: { planes: [{ semanticLabel: 'floor', areaM2: 12, pose: { position: { x, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, polygon: [[-2, -1.5], [2, -1.5], [2, 1.5], [-2, 1.5]] }] } },
+  })
+  assertEquals(estimateFloorArea([scan('a', 0), scan('b', 0)]).area?.value, 12)
+  assertEquals(estimateFloorArea([scan('a', 0), scan('b', 2)]).area?.value, 18)
+  assertEquals(estimateFloorArea([scan('a', 0), scan('b', 10)]).area?.value, 24)
+})
+
+test('a scan whose unit is not known to be a metre gives positions and areas in session units, never measured (OPENREALITY-01)', () => {
+  const walk = Array.from({ length: 9 }, (_, i) => ({ x: i * 0.5, z: 0 }))
+  const detections = [detection('sofa', 1, 1, { placement: 'hit-test' }), detection('table', 3, 1, { placement: 'hit-test' })]
+  const room = (scanId: string, extra: Partial<ScanManifest>, more: Partial<ScanInput> = {}): ScanInput =>
+    ({ scan: scanManifest({ scanId, ...extra }), meta: { detections }, cameraPath: walk, ...more })
+  for (const scaleKind of ['arbitrary', undefined] as const) {
+    const scans = [room('walk', { scaleKind })]
+    const { objects, unitNotes } = placeObjects(world(), scans)
+    assertEquals(objects.map((o) => [o.position.unit, o.position.basis]), [['session', 'estimated'], ['session', 'estimated']])
+    const why = scaleKind === 'arbitrary' ? 'recorded that its unit is not a metre' : 'records no unit known to be a metre'
+    assert(unitNotes.some((n) => n.startsWith(`"walk" ${why}`)), unitNotes.join(' | '))
+    const area = estimateFloorArea(scans)
+    assertEquals([area.area?.unit, area.area?.basis, area.area?.converted], ['session', 'estimated', undefined])
+    assert(area.notes.some((n) => n.includes(why)), area.notes.join(' | '))
+  }
+  // The unit the source resolved (from the keyframes) holds over the manifest's silence, and an estimate of metres is one.
+  const estimate = placeObjects(world(), [room('walk', { scaleKind: undefined }, { scaleKind: 'estimated-metric' })])
+  assertEquals(estimate.objects.map((o) => [o.position.unit, o.position.basis]), [['m', 'estimated'], ['m', 'estimated']])
+  assertEquals(estimate.unitNotes, [])
+  // One frame takes the weakest unit of its scans, and square metres are not added to session units.
+  const metric = room('phone-a', { calibrationMethod: 'two-point-ground', calibrationStatus: 'verified' })
+  const responsive = room('phone-b', { calibrationMethod: 'two-point-ground', calibrationStatus: 'verified', scaleKind: 'arbitrary' })
+  const together = placeObjects(world(), [metric, responsive])
+  assertEquals([...new Set(together.objects.map((o) => o.position.unit))], ['session'])
+  assert(together.unitNotes.some((n) => n.startsWith('The Place frame takes the weakest unit')), together.unitNotes.join(' | '))
+  const area = estimateFloorArea([metric, responsive])
+  assertEquals([area.combined, area.area?.unit, area.area?.evidence], ['largest', 'm2', ['phone-a']])
+  assert(area.notes.some((n) => n.includes('not known to be in square metres')), area.notes.join(' | '))
+})
+
+test("a deleted scan's sightings take its facts with them, though the world's file still holds them (MCP-02)", () => {
+  const walk = (scanId: string, minute: number, extra: Record<string, unknown> = {}): ScanInput => ({
+    scan: { ...placed(scanId), capturedAt: `2026-11-29T21:0${minute}:00.000Z` },
+    meta: { detections: [detection('lamp', 1, 1, extra)] },
+  })
+  const kept = walk('kept', 0)
+  const gone = walk('gone', 1, { facts: { name: 'brass lamp', colors: ['gold'] }, factSources: { name: 'vision', colors: 'vision' } })
+  const matched = runThingCorrespondence(
+    { worldId: 'world-home', things: [], thingObservations: [] },
+    [kept, gone].flatMap((input) => thingLikesForScan(input.scan, readSidecarDetections(input.meta['detections']))),
+  )
+  const stored = { worldId: 'world-home', things: matched.things, thingObservations: matched.observations }
+  assertEquals(placeObjects(stored, [kept, gone]).objects[0]!.name, 'brass lamp')
+  const [lamp] = placeObjects(stored, [kept]).objects
+  assertEquals([lamp!.name, lamp!.colors, lamp!.sightings, lamp!.scanIds], [undefined, [], 1, ['kept']])
+  assertEquals(placeObjects(stored, []).objects, [])
 })
 
 test('floor area: nothing to measure says so', () => {
@@ -414,6 +506,30 @@ test('colours and materials are counted per object, with examples, and objects f
   assertEquals(filterObjects(objects, { material: 'WOOD' }).map((o) => o.label), ['chair', 'table'])
   assertEquals(filterObjects(objects, { label: 'dining' }).map((o) => o.label), ['chair'], 'a label filter also matches the name')
   assertEquals(filterObjects(objects, { color: 'black', category: 'light' }).map((o) => o.label), ['lamp'])
+})
+
+test('a label query takes whole words or the same kind, singular or plural (OPENREALITY-02, MCP-05, OR-VERIFY-02)', () => {
+  const named = (label: string, name?: string, extra: Partial<PlaceObject> = {}) => obj(label, undefined, { ...(name ? { name } : {}), ...extra })
+  const objects = [
+    named('bin'), named('cabinet'), named('cabinet', 'kitchen cabinet'), named('can'), named('candle'), named('mat'), named('mattress'),
+    named('cup'), named('cupboard'), named('cupboard'), named('door', 'front door'), named('chair', 'outdoor chair', { colors: ['red'] }),
+    named('table', 'bedside table'), named('table', 'coffee table'), named('lamp', 'table lamp'), named('bed'), named('shelf'),
+    named('bookshelf'), named('sofa', 'velvet couch'), named('tv'), named('plant', 'fern in white pot'),
+    named("Gran's rocker", undefined, { kind: 'chair' }),
+  ]
+  const count = (label: string) => filterObjects(objects, { label }).length
+  const counts = (labels: string[]) => Object.fromEntries(labels.map((label) => [label, count(label)]))
+  // Part of a word is not the word.
+  assertEquals(counts(['bin', 'cup', 'can', 'mat', 'door', 'bed']), { bin: 1, cup: 1, can: 1, mat: 1, door: 1, bed: 1 })
+  // A table lamp is a lamp, and a renamed chair is still a chair.
+  assertEquals(counts(['table', 'lamp', 'chair', 'seat', 'fern']), { table: 2, lamp: 1, chair: 2, seat: 2, fern: 1 })
+  assertEquals(counts(['bins', 'Cups', 'doors', 'tables', 'shelves', 'bookshelves', 'couches', 'settee', 'TVs', 'television', 'plants']),
+    { bins: 1, Cups: 1, doors: 1, tables: 2, shelves: 1, bookshelves: 1, couches: 1, settee: 1, TVs: 1, television: 1, plants: 1 })
+  // The other words of a label have to be there too, in its name or colours; a word that names no thing is looked for as written.
+  assertEquals(counts(['front door', 'back door', 'red chairs', 'office chair', 'kitchen cabinets', 'kitchen', "gran's rocker"]),
+    { 'front door': 1, 'back door': 0, 'red chairs': 1, 'office chair': 0, 'kitchen cabinets': 1, kitchen: 1, "gran's rocker": 1 })
+  assertEquals(objectsCalled(objects, 'office chair').sameNoun.length, 2)
+  assertEquals(count('  '), objects.length, 'a blank label filters nothing')
 })
 
 test("an object's edits in the editor hold: its ids are the editor's even after a guessed sighting, and a deleted one is gone", () => {
@@ -518,4 +634,67 @@ test('an object the capture could only guess at counts once a person has moved i
   const headset = [edit('p2', 'thing-chair', { scope: 'thing', scanId: 'walk-a', originTargetId: 'walk-a:chair_001:lod', transform: { position: { x: 4, y: 0.4, z: 1 } } })]
   const [put] = placeObjects({ worldId: 'world-home', ...matched, editPatches: headset }, [walk]).objects
   assertEquals([put!.position.value, put!.position.basis], [{ x: 4, y: 0.4, z: 1 }, 'user'])
+})
+
+/** One save of a walk, as the scanner writes it: all it has seen so far, under the camera-frame session of this save. */
+function save(scanId: string, minute: number, detections: unknown[], extra: { autoSaved?: boolean; placed?: boolean } = {}): ScanInput {
+  const scan = extra.placed ? placed(scanId) : scanManifest({ scanId })
+  return { scan: { ...scan, capturedAt: `2026-11-29T21:${String(minute).padStart(2, '0')}:00.000Z` }, meta: { detections, autoSaved: extra.autoSaved ?? true } }
+}
+
+const chairs = (count: number, z: number) => Array.from({ length: count }, (_, i) => detection('chair', i * 1.5, z))
+
+test('the autosaves of one walk are counted once, though each save has its own camera-frame session (MCP-04)', () => {
+  const first = [...chairs(8, 0), detection('mug', 0, 9, { placement: 'fallback' }), detection('person', 1, 9)]
+  const then = [...first, detection('sofa', 0, 4)]
+  const saves = [save('a', 0, first), save('b', 1, then), save('c', 2, [...then, detection('lamp', 4, 4)], { autoSaved: false })]
+  assertEquals([...walkEnds(saves)], [['b', 'c'], ['a', 'c']])
+  const { objects, unplacedSightings, notes } = placeObjects(world(), saves)
+  assertEquals(labelCounts(objects).map((l) => [l.label, l.count.value, l.count.confidence]), [['chair', 8, 'medium'], ['lamp', 1, 'medium'], ['sofa', 1, 'medium']])
+  assertEquals(unplacedSightings, { mug: 1 })
+  assert(notes.some((n) => n.startsWith('2 autosaves were saved again')), notes.join(' | '))
+  assert(notes.some((n) => n.startsWith('1 sighting of a person')), notes.join(' | '))
+  assert(!notes.some((n) => n.includes('counted twice')), notes.join(' | '))
+  const seating = estimateSeating(objects, 12)
+  assertEquals([seating.seats.value, seating.seatsAtLeast, seating.enough], [11, undefined, 'no'])
+  // The same files with no autosave among them are three walks, as before.
+  assertEquals(countFigure(placeObjects(world(), saves.map((s) => ({ ...s, meta: { ...s.meta, autoSaved: false } }))).objects).confidence, 'low')
+})
+
+test('an autosave no later save holds is counted on its own, and so is one of a save that is only placed where it is not', () => {
+  // Two walks of the same room measure the same chairs a little differently: neither holds the other.
+  const two = [save('a', 0, chairs(2, 0)), save('b', 1, chairs(2, 0.01))]
+  assertEquals([walkEnds(two).size, placeObjects(world(), two).objects.length], [0, 4])
+  // Half of a save's sightings are not most of them.
+  assertEquals(walkEnds([save('a', 0, chairs(4, 0)), save('b', 1, [...chairs(2, 0), ...chairs(2, 7)])]).size, 0)
+  // One camera-frame session is one walk, whatever moved in it.
+  const one = two.map((s) => ({ ...s, scan: { ...s.scan, sessionId: 'sess-walk' } }))
+  assertEquals([...walkEnds(one)], [['a', 'b']])
+  assertEquals(placeObjects(world(), one).objects.length, 2)
+})
+
+test('an autosave that is not placed adds nothing to the placed save that holds it (MCP-04)', () => {
+  const saves = [save('a', 0, chairs(2, 0)), save('b', 1, [...chairs(2, 0), detection('lamp', 4, 4)], { placed: true })]
+  const { objects, notes, scansOutsidePlaceFrame } = placeObjects(world(), saves)
+  assertEquals(objects.map((o) => [o.label, o.position.frame]), [['chair', 'place'], ['chair', 'place'], ['lamp', 'place']])
+  assertEquals(scansOutsidePlaceFrame, ['a'])
+  assert(!notes.some((n) => n.includes('not placed in this Place')), notes.join(' | '))
+  // Until the Understand step has matched the save, its stored Things hold nothing it saw, so the autosave is all there is.
+  const other = save('z', 0, [detection('table', 9, 9)], { placed: true, autoSaved: false })
+  const stored = understand(other)
+  assertEquals(placeObjects(stored, [other, ...saves]).objects.map((o) => o.label), ['chair', 'chair', 'table'])
+})
+
+test('what a person did to an earlier autosave holds for the walk it belongs to', () => {
+  const found = [detection('chair', 1, 1, { objectId: 'chair_001' }), detection('lamp', 4, 4, { objectId: 'lamp_001' })]
+  const saves = [save('a', 0, found), save('b', 1, found)]
+  const editPatches = [edit('p1', 'a:chair_001:lod', { label: 'Reading chair' })]
+  assertEquals(placeObjects({ ...world(), editPatches }, saves).objects.map((o) => [o.label, o.sightings]), [['lamp', 2], ['Reading chair', 2]])
+})
+
+test('seating: seats that walks outside the Place frame may have counted twice make the verdict unsure (MCP-04)', () => {
+  const { objects } = placeObjects(world(), [save('a', 0, chairs(8, 0)), save('b', 1, chairs(8, 0.02))])
+  const seating = estimateSeating(objects, 12)
+  assertEquals([seating.seats.value, seating.seatsAtLeast?.value, seating.enough, seating.shortBy], [16, 8, 'unsure', undefined])
+  assertEquals([estimateSeating(objects, 8).enough, estimateSeating(objects, 20).enough, estimateSeating(objects, 20).shortBy?.value], ['yes', 'no', 4])
 })

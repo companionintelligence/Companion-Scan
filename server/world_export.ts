@@ -133,6 +133,39 @@ export async function composeWorldExport(
   scanGlbs: ReadonlyMap<string, Document>,
   options: ComposeWorldExportOptions = {},
 ): Promise<WorldExportResult> {
+  const { doc, ...counts } = await composeWorldDocument(world, scanGlbs, options)
+
+  // mergeDocuments copies every node of a source, including any that no scene
+  // draws, and dropped scenes leave their nodes behind too. Only nodes that
+  // hang off this scene's graph are kept. Each kept node has the Scene or a
+  // parent node as its parent, so it survives; keepLeaves stops prune from
+  // trimming childless nodes, which Things and empty scan roots are.
+  // GLB allows at most one buffer, and each merged scan brought its own.
+  await doc.transform(
+    prune({ keepAttributes: true, keepLeaves: true, keepExtras: false, keepSolidTextures: true }),
+    unpartition(),
+  )
+  // mergeDocuments lists each scan's Draco extension on `doc`, but the geometry
+  // was decoded on read, so there is nothing left for it to describe. A writer
+  // that finds it listed refuses to run without a Draco encoder. Dropping it
+  // here, on the target, writes the decoded geometry and leaves the sources alone.
+  for (const extension of doc.getRoot().listExtensionsUsed()) {
+    if (extension.extensionName === KHRDracoMeshCompression.EXTENSION_NAME) extension.dispose()
+  }
+  const bytes = await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(doc)
+  return { bytes, ...counts }
+}
+
+/**
+ * The whole-Place scene as composeWorldExport writes it, before it is written: the scans where they stand, what a person
+ * did to their objects applied, and the Things. The agent server builds its own, smaller file from it
+ * (server/agent_mcp/model_export.ts), so both read a person's edits the same way.
+ */
+export async function composeWorldDocument(
+  world: WorldProject,
+  scanGlbs: ReadonlyMap<string, Document>,
+  options: ComposeWorldExportOptions = {},
+): Promise<Omit<WorldExportResult, 'bytes'> & { doc: Document }> {
   const exportedAt = options.exportedAt ?? new Date().toISOString()
   const warnings: string[] = []
   const missingScans: string[] = []
@@ -222,25 +255,7 @@ export async function composeWorldExport(
     ...(options.includeGeoPose && world.georeference ? { geopose: toGeoPoseBasicQuaternion(world.georeference) } : {}),
   })
 
-  // mergeDocuments copies every node of a source, including any that no scene
-  // draws, and dropped scenes leave their nodes behind too. Only nodes that
-  // hang off this scene's graph are kept. Each kept node has the Scene or a
-  // parent node as its parent, so it survives; keepLeaves stops prune from
-  // trimming childless nodes, which Things and empty scan roots are.
-  // GLB allows at most one buffer, and each merged scan brought its own.
-  await doc.transform(
-    prune({ keepAttributes: true, keepLeaves: true, keepExtras: false, keepSolidTextures: true }),
-    unpartition(),
-  )
-  // mergeDocuments lists each scan's Draco extension on `doc`, but the geometry
-  // was decoded on read, so there is nothing left for it to describe. A writer
-  // that finds it listed refuses to run without a Draco encoder. Dropping it
-  // here, on the target, writes the decoded geometry and leaves the sources alone.
-  for (const extension of doc.getRoot().listExtensionsUsed()) {
-    if (extension.extensionName === KHRDracoMeshCompression.EXTENSION_NAME) extension.dispose()
-  }
-  const bytes = await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(doc)
-  return { bytes, scanCount, thingCount, missingScans, warnings }
+  return { doc, scanCount, thingCount, missingScans, warnings }
 }
 
 function scanLabel(scan: ScanManifest): string {

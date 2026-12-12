@@ -22,17 +22,22 @@
  * redaction (server/assist/assist_redaction.ts) before an agent sees it.
  */
 import { createHash } from 'node:crypto'
+import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
 import { objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
-import { identityMatrix } from '../../src/world/geo.ts'
+import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
+import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type {
   FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
+import { floorPlanUnitsFor, scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
-import { type DetectionLike, normalizeThingLabel, runThingCorrespondence, scanTakesPartInThingMatching, thingLikesForScan } from '../thing_match.ts'
+import { legacyScanId } from '../scan_id.ts'
+import { CORE_LABELS } from '../prompt.ts'
+import { captureCanon, type DetectionLike, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
-  areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, lowestConfidence, type Method,
+  areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, oneLine, lowestConfidence, type Method,
   placementBasis, type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
 
@@ -43,12 +48,58 @@ export interface ScanInput {
   scan: ScanManifest
   /** The upload sidecar (`<base>.json`), or `{}` when there is none. */
   meta: Record<string, unknown>
-  /** The floor-plan job's headline numbers (`<base>.floor-plan.json`), when it has run, with the units the plan is in. */
-  floorPlan?: { areaM2: number; roomCount: number; disclaimer?: string; units?: FloorPlanUnits } | null
+  /**
+   * The floor-plan job's headline numbers (`<base>.floor-plan.json`), when it has run, with the units the plan is in.
+   * `outlines` are its rooms' floor outlines as (x, z) in the scan's frame, when the plan is drawn in that frame.
+   */
+  floorPlan?: { areaM2: number; roomCount: number; disclaimer?: string; units?: FloorPlanUnits; outlines?: FloorOutlines } | null
   /** Where the camera went, on the floor plane (x, z), in the scan's own frame. */
   cameraPath?: ReadonlyArray<{ x: number; z: number }>
   /** How many camera frames the scan's session keeps: get_scan_photo's `frame` runs from 0 to one less. */
   frameCount?: number
+  /** What one unit of the scan's session is worth, resolved as its floor plan resolves it; absent: the manifest's. */
+  scaleKind?: ScaleKind
+}
+
+/** Floor outlines, each a polygon of (x, z) points on the floor. */
+export type FloorOutlines = ReadonlyArray<ReadonlyArray<readonly [number, number]>>
+
+// ── units ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What one unit of a frame is worth, as the floor plan names it: a metre, the runtime's estimate of one, or neither. */
+export type FrameUnits = Exclude<FloorPlanUnits, 'cloud'>
+const UNITS_STRENGTH: Record<FrameUnits, number> = { session: 0, 'm-estimated': 1, m: 2 }
+
+const scaleKindOfInput = (input: ScanInput) => input.scaleKind ?? input.scan.scaleKind
+export const scanUnits = (input: ScanInput): FrameUnits => floorPlanUnitsFor(scaleKindOfInput(input))
+
+/** A frame of several scans takes the weakest of their units. */
+export const frameUnits = (inputs: readonly ScanInput[]): FrameUnits =>
+  inputs.map(scanUnits).reduce<FrameUnits>((a, b) => (UNITS_STRENGTH[b] < UNITS_STRENGTH[a] ? b : a), 'm')
+
+/** A length in a frame of these units: in metres only where they are, measured only where the metre is the runtime's. */
+export function lengthFigure<V>(units: FrameUnits, value: V, basis: Basis, method: Method, confidence: Confidence, evidence: Iterable<string>): Figure<V> {
+  return figure(value, units === 'session' ? 'session' : 'm', units !== 'm' && basis === 'measured' ? 'estimated' : basis, method, confidence, evidence)
+}
+
+/** An area in a frame of these units: square metres with square feet beside them, else square session units. */
+function areaIn(units: FrameUnits, value: number, basis: Basis, method: Method, confidence: Confidence, evidence: Iterable<string>): Figure {
+  if (units === 'session') return figure(round(value, 1), 'session', basis === 'measured' ? 'estimated' : basis, method, 'low', evidence)
+  return areaFigure(value, units !== 'm' && basis === 'measured' ? 'estimated' : basis, method, confidence, evidence)
+}
+
+/** Why lengths from these scans are in session units, for an answer that gives them. */
+export function sessionUnitNotes(inSession: readonly ScanInput[]): string[] {
+  const note = (inputs: readonly ScanInput[], one: string, several: string) => {
+    if (inputs.length === 0) return []
+    const names = someNames(inputs.map((input) => scanLabel(input.scan)))
+    return [`${names} ${inputs.length === 1 ? one : several}, so lengths and areas from ${inputs.length === 1 ? 'it' : 'them'} are in session units: compare them within one frame, and do not call them metres.`]
+  }
+  const arbitrary = inSession.filter((input) => scaleKindOfInput(input) === 'arbitrary')
+  return [
+    ...note(arbitrary, 'recorded that its unit is not a metre', 'recorded that their units are not metres'),
+    ...note(inSession.filter((input) => !arbitrary.includes(input)), 'records no unit known to be a metre', 'record no unit known to be a metre'),
+  ]
 }
 
 export type PositionFrame = 'place' | 'scan'
@@ -104,7 +155,7 @@ export interface PlaceObjects {
   placementOf(sighting: ThingObservation): ReturnType<typeof placementBasis>
   /** Sightings left out because their scan had no measured position for them (placement 'fallback'), by label. */
   unplacedSightings: Record<string, number>
-  /** Scans that are not in the Place frame: their objects are counted per scan, so one object seen by two of them counts twice. */
+  /** Scans that are not in the Place frame: their objects are counted per walk, so one object seen by two walks counts twice. */
   scansOutsidePlaceFrame: string[]
   /**
    * Placed scans with sightings that the world's stored Things do not hold yet: placed after the Understand step last
@@ -113,6 +164,8 @@ export interface PlaceObjects {
    */
   scansNotMatched: string[]
   notes: string[]
+  /** Which lengths are not metres and why, for an answer that gives positions. */
+  unitNotes: string[]
 }
 
 function lowerList(values: readonly string[] | undefined): string[] {
@@ -167,18 +220,19 @@ function measuredOnly(
   edited: ReadonlyMap<string, ResolvedObject>,
   unplaced: Record<string, number>,
   people: { count: number },
+  seenBefore: (like: DetectionLike) => boolean,
 ): DetectionLike[] {
   const out: DetectionLike[] = []
   for (const sighting of sightings) {
     if (sighting.person) {
-      people.count += 1
+      if (!seenBefore(sighting.like)) people.count += 1
       continue
     }
     if (sighting.placement === 'fallback') {
       const put = edited.get(objectKey(sighting.like.scanId, sighting.like.targetId))?.position
       if (put) out.push({ ...sighting.like, worldPos: put })
-      else {
-        const label = normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label
+      else if (!seenBefore(sighting.like)) {
+        const label = oneLine(normalizeThingLabel(sighting.like.aiLabel || sighting.like.label) || sighting.like.label)
         unplaced[label] = (unplaced[label] ?? 0) + 1
       }
       continue
@@ -256,15 +310,15 @@ function taggedAs(row: InventoryRow): {
   const sceneCategory = row.tag ?? defaultCategoryForTag(row.kind) ?? undefined
   return {
     fields: {
-      label: row.label,
+      label: oneLine(row.label),
       labelSource: row.labelSource,
-      kind: row.kind,
-      ...(facts?.name ? { name: facts.name } : {}),
-      category: row.category ?? row.categoryAsWritten ?? sceneCategory ?? 'object',
+      kind: oneLine(row.kind),
+      ...(facts?.name ? { name: oneLine(facts.name) } : {}),
+      category: oneLine(row.category ?? row.categoryAsWritten ?? sceneCategory ?? 'object'),
       ...(row.categorySource ? { categorySource: row.categorySource } : {}),
-      ...(sceneCategory ? { sceneCategory } : {}),
-      colors: lowerList(facts?.colors),
-      materials: lowerList(facts?.materials),
+      ...(sceneCategory ? { sceneCategory: oneLine(sceneCategory) } : {}),
+      colors: lowerList(facts?.colors).map(oneLine),
+      materials: lowerList(facts?.materials).map(oneLine),
     },
     ...(facts ? { facts } : {}),
     ...(row.factSources ? { factSources: row.factSources } : {}),
@@ -276,6 +330,7 @@ function toPlaceThing(
   edit: ResolvedThing,
   frame: PositionFrame,
   placements: ReadonlyMap<string, ObjectPlacement | undefined>,
+  units: FrameUnits,
 ): PlaceThing {
   const { thing, hidden } = edit
   const mine = [...edit.sightings].sort(byObservedAt)
@@ -293,7 +348,7 @@ function toPlaceThing(
     sightings: Math.max(1, mine.length),
     observations: ids,
     scanIds: [...new Set(mine.length ? mine.map((o) => o.scanId) : [thing.firstSeenScanId, thing.lastSeenScanId])],
-    position: { ...figure({ x: round(at.x), y: round(at.y), z: round(at.z) }, 'm', how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
+    position: { ...lengthFigure(units, { x: round(at.x), y: round(at.y), z: round(at.z) }, how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
     ...(size ? { size } : {}),
   }
   return { object, sightings: mine, ...(hidden.length > 0 ? { hidden } : {}), ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
@@ -316,7 +371,7 @@ function inventoryScan(input: ScanInput, frame: PositionFrame): InventoryScan {
  * An object a person placed by hand that no Thing holds (an inventory row with no Thing), where they put it. Nothing a
  * scan saw is its evidence, so it cites no sighting.
  */
-function addedThing(row: InventoryRow, frame: PositionFrame): PlaceThing | null {
+function addedThing(row: InventoryRow, frame: PositionFrame, units: FrameUnits): PlaceThing | null {
   if (!row.position) return null
   const { fields, facts, factSources } = taggedAs(row)
   const how = placementBasis('manual')
@@ -328,21 +383,62 @@ function addedThing(row: InventoryRow, frame: PositionFrame): PlaceThing | null 
     sightings: row.sightings,
     observations: [],
     scanIds: [row.scanId],
-    position: { ...figure({ x: round(x), y: round(y), z: round(z) }, 'm', how.basis, how.method, how.confidence, []), frame },
+    position: { ...lengthFigure(units, { x: round(x), y: round(y), z: round(z) }, how.basis, how.method, how.confidence, []), frame },
     ...(size ? { size } : {}),
   }
   return { object, sightings: [], ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
 }
 
+/** The walk whose frame an object that is not in the Place frame stands in (`placeObjects`). */
+const walkFrames = new WeakMap<PlaceObject, string>()
+
+/** Where a sighting stands, exactly as the capture measured it. */
+const spotOf = (at: { x: number; y: number; z: number }) => `${at.x} ${at.y} ${at.z}`
+
+/**
+ * The autosaves a later save of the same walk holds: each one's scan id, with the id of the last save that holds it.
+ *
+ * A later save holds an autosave when the two are of one camera-frame session, or when more than half of the autosave's
+ * sightings stand at the very same measured spot in it, which only the same records saved again do. The second is the
+ * usual case: each save of a streamed walk closes its camera-frame session and opens another. The saves of one walk
+ * share one frame, that of its AR run.
+ */
+export function walkEnds(scans: readonly ScanInput[]): Map<string, string> {
+  const inOrder = scans.filter((input) => Number.isFinite(Date.parse(input.scan.capturedAt ?? ''))).sort(byCapturedAt)
+  const spots = inOrder.map((input) => readSidecarDetections(input.meta['detections']).map((d) => spotOf(d.worldPos)))
+  const held = spots.map((list) => new Set(list))
+  const ends = new Map<string, string>()
+  // Newest first, so a save that is itself held by a later one is resolved before an earlier one asks.
+  for (let i = inOrder.length - 2; i >= 0; i--) {
+    const { scan, meta } = inOrder[i]!
+    if (meta['autoSaved'] !== true) continue
+    for (let j = inOrder.length - 1; j > i; j--) {
+      const later = inOrder[j]!.scan
+      if ((later.capturedAt ?? '') <= (scan.capturedAt ?? '')) break
+      const sameSession = !!scan.sessionId && later.sessionId === scan.sessionId
+      if (!sameSession && spots[i]!.filter((spot) => held[j]!.has(spot)).length * 2 <= spots[i]!.length) continue
+      ends.set(scan.scanId, ends.get(later.scanId) ?? later.scanId)
+      break
+    }
+  }
+  return ends
+}
+
 /**
  * The Place's objects, one per Thing. Scans placed in the Place are matched together (the world's stored Things when it
- * has any, else the matcher in memory); each scan that is not placed is matched on its own, in its own frame. Either way
- * the rows are the inventory's, so a person's names, categories and deletions in the editor hold.
+ * has any, else the matcher in memory). Scans that are not placed are matched a walk at a time (`walkEnds`), in the
+ * walk's own frame. Either way the rows are the inventory's, so a person's names, categories and deletions in the editor
+ * hold.
  */
 export function placeObjects(
   world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> & Partial<Pick<WorldProject, 'editPatches' | 'projectId'>>,
   scans: readonly ScanInput[],
 ): PlaceObjects {
+  // Only what the Place's scans saw: a world file can still hold the sightings of a scan since deleted or filed under
+  // another Place, and with them its positions, date and facts (pruneThingsToScans in server/thing_match.ts).
+  const held = new Set(scans.flatMap(({ scan }) => [scan.scanId, legacyScanId(scan)]))
+  const kept = pruneThingsToScans(world, held)
+  world = { ...world, things: kept.things, thingObservations: kept.observations }
   const unplacedSightings: Record<string, number> = {}
   const people = { count: 0 }
   const things: PlaceThing[] = []
@@ -356,12 +452,26 @@ export function placeObjects(
   }
   const scansNotMatched: string[] = []
   const editPatches = world.editPatches ?? []
+  const ends = walkEnds(scans)
+  const walkOf = (scanId: string) => ends.get(scanId) ?? scanId
+  // The saves of one walk hold the same sightings: one that is left out is counted for the first of them only.
+  const inScan = new Map<string, number>()
+  const inWalk = new Map<string, number>()
+  const seenBefore = (like: DetectionLike) => {
+    const sighting = `${walkOf(like.scanId)} ${like.aiLabel || like.label} ${spotOf(like.worldPos)}`
+    const nth = (inScan.get(`${like.scanId} ${sighting}`) ?? 0) + 1
+    inScan.set(`${like.scanId} ${sighting}`, nth)
+    if (nth <= (inWalk.get(sighting) ?? 0)) return true
+    inWalk.set(sighting, nth)
+    return false
+  }
   /**
    * The objects of these Things and scans as the Place's inventory has them (server/inventory.ts): with what a person set
    * in the editor, and without what they deleted, whose Thing has no row. An object a person placed by hand that no
    * Thing holds is one too.
    */
   const add = (matched: { things: readonly Thing[]; observations: readonly ThingObservation[] }, inputs: readonly ScanInput[], frame: PositionFrame) => {
+    const units = frameUnits(inputs)
     const read = { projectId: world.projectId ?? null, editPatches, things: [...matched.things], thingObservations: [...matched.observations] }
     const asRead = inputs.map((input) => inventoryScan(input, frame))
     const rows = buildInventory(read, asRead, { photosPerRow: 0, byThing: true })
@@ -369,10 +479,10 @@ export function placeObjects(
     const byThing = new Map(rows.flatMap((row) => (row.thingId ? [[row.thingId, row] as const] : [])))
     for (const thing of matched.things) {
       const row = byThing.get(thing.thingId)
-      if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements))
+      if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements, units))
     }
     for (const row of rows) {
-      const added = row.thingId === null ? addedThing(row, frame) : null
+      const added = row.thingId === null ? addedThing(row, frame, units) : null
       if (added) things.push(added)
     }
   }
@@ -386,7 +496,7 @@ export function placeObjects(
 
   if (placed.length > 0) {
     const put = editedObjects(placed, 'place', world.things.length > 0 ? world : undefined)
-    const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), put, unplacedSightings, people) }))
+    const measured = placed.map((input) => ({ input, likes: measuredOnly(remember(sightingsOf(input.scan, input.meta)), put, unplacedSightings, people, seenBefore) }))
     if (world.things.length > 0) {
       // The stored job files every sighting that has a position, those the capture placed by guess too (main.ts
       // `detectionLikesForWorld`). Here a guess is counted apart, as in the run in memory below, which never sees one: its
@@ -409,16 +519,38 @@ export function placeObjects(
       add(result, placed, 'place')
     }
   }
-  for (const input of outside) {
-    // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
-    const likes = measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), editedObjects([input], 'scan'), unplacedSightings, people)
-    const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
-    add(result, [input], 'scan')
+  // An autosave that is not placed, of a walk whose later save is placed, adds nothing to that save, once the save's
+  // sightings are what the Place's objects are made of: in the stored Things when there are any, else in its sidecar.
+  const filed = world.things.length > 0
+    ? new Set(world.thingObservations.map((o) => o.scanId))
+    : new Set(placed.filter((input) => readSidecarDetections(input.meta['detections']).length > 0).map((input) => input.scan.scanId))
+  const placedIds = new Set(placed.map((input) => input.scan.scanId))
+  const inPlacedSave = (scanId: string) => {
+    const end = ends.get(scanId)
+    return end !== undefined && placedIds.has(end) && filed.has(end)
   }
-  if (outside.length > 1 || (outside.length > 0 && placed.length > 0)) {
+  const walks = new Map<string, ScanInput[]>()
+  for (const input of outside) {
+    const walk = walkOf(input.scan.scanId)
+    if (!inPlacedSave(input.scan.scanId)) walks.set(walk, [...(walks.get(walk) ?? []), input])
+  }
+  for (const [walk, saves] of walks) {
+    // Its own frame: the scan's grid slot or GPS guess is not a place, so its positions stay as the capture measured them.
+    const put = editedObjects(saves, 'scan')
+    const likes = saves.flatMap((input) => measuredOnly(remember(sightingsOf({ ...input.scan, localToWorld: null }, input.meta)), put, unplacedSightings, people, seenBefore))
+    const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, likes))
+    const from = things.length
+    add(result, saves, 'scan')
+    for (const { object } of things.slice(from)) walkFrames.set(object, walk)
+  }
+  if (ends.size > 0) {
+    notes.push(`${ends.size} autosave${ends.size === 1 ? ' was' : 's were'} saved again by a later save of the same walk, so what ${ends.size === 1 ? 'it' : 'they'} saw is counted once.`)
+  }
+  if (walks.size > 1 || (walks.size > 0 && placed.length > 0)) {
+    const unit = [...walks.values()].every((saves) => saves.length === 1) ? 'scan' : 'walk'
     notes.push(placed.length > 0
-      ? `${outside.length} scan${outside.length === 1 ? ' is' : 's are'} not placed in this Place, so ${outside.length === 1 ? 'it is' : 'each is'} counted on its own, apart from the placed ones: an object seen by two of them is counted twice.`
-      : `${outside.length} scans are not placed in this Place, so each is counted on its own: an object two of them saw is counted twice.`)
+      ? `${walks.size} ${unit}${walks.size === 1 ? ' is' : 's are'} not placed in this Place, so ${walks.size === 1 ? 'it is' : 'each is'} counted on its own, apart from the placed ones: an object seen by two of them is counted twice.`
+      : `${walks.size} ${unit}s are not placed in this Place, so each is counted on its own: an object two of them saw is counted twice.`)
   }
   const leftOut = Object.values(unplacedSightings).reduce((sum, n) => sum + n, 0)
   if (leftOut > 0) {
@@ -440,16 +572,25 @@ export function placeObjects(
     scansOutsidePlaceFrame: outside.map((input) => input.scan.scanId),
     scansNotMatched,
     notes,
+    unitNotes: [
+      ...sessionUnitNotes(scans.filter((input) => scanUnits(input) === 'session')),
+      ...(frameUnits(placed) === 'session' && placed.some((input) => scanUnits(input) !== 'session')
+        ? ['The Place frame takes the weakest unit of its scans, so every position in it is in session units.'] : []),
+    ],
   }
 }
 
+/** The frame an object was found in: the Place's, or one walk's own. */
+const frameOf = (object: PlaceObject) =>
+  object.position.frame === 'place' ? 'place' : `walk:${walkFrames.get(object) ?? object.scanIds[0] ?? object.id}`
+
 /**
  * How many objects, as a figure. Its evidence is the objects' sightings. Objects from more than one frame (the Place
- * frame and a scan not placed in it, or two such scans) may be one object counted twice, so such a count is low
+ * frame and a walk not placed in it, or two such walks) may be one object counted twice, so such a count is low
  * confidence.
  */
 export function countFigure(objects: readonly PlaceObject[]): Figure {
-  const frames = new Set(objects.map((o) => (o.position.frame === 'place' ? 'place' : `scan:${o.scanIds[0] ?? o.id}`)))
+  const frames = new Set(objects.map(frameOf))
   return figure(objects.length, 'objects', 'estimated', 'thing-count', frames.size > 1 ? 'low' : 'medium', objects.flatMap((o) => o.observations))
 }
 
@@ -530,41 +671,94 @@ export function scanFootprintM2(path: ReadonlyArray<{ x: number; z: number }>, o
   return cells.size * FOOTPRINT_CELL_M * FOOTPRINT_CELL_M
 }
 
-function scanLabel(scan: ScanManifest): string {
-  return scan.name || scan.filename
+/** Names quoted for a note: the first five, and how many more there are. */
+export function someNames(names: readonly string[]): string {
+  return names.slice(0, 5).map((name) => `"${name}"`).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '')
+}
+
+/** A scan's name as an answer carries it. */
+export function scanLabel(scan: ScanManifest): string {
+  return oneLine(scan.name || scan.filename)
 }
 
 /**
- * A floor plan's area as a figure, from the units the plan is in (FloorPlanUnits): metres are measured, the runtime's
- * estimate of metres is an estimate, and a scan that recorded no scale is taken as metres but marked as an estimate.
- * A plan in the point cloud's own units is no area at all. The plan is derived, not surveyed, so it is never high.
+ * A floor plan's area as a figure, in the units the plan is in (FloorPlanUnits), else its scan's. A plan in the point
+ * cloud's own units is no area at all. The plan is derived, not surveyed, so it is never high.
  */
 function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
   const plan = input.floorPlan
   if (!plan || !(plan.areaM2 > 0)) return null
   const name = scanLabel(input.scan)
-  const evidence = [input.scan.scanId]
-  switch (plan.units) {
-    case 'cloud':
-      notes.push(`The floor plan of "${name}" is in its point cloud's own units, not metres, so it is left out.`)
-      return null
-    case 'm':
-      return areaFigure(plan.areaM2, 'measured', 'floor-plan', 'medium', evidence)
-    case 'm-estimated':
-      return areaFigure(plan.areaM2, 'estimated', 'floor-plan', 'medium', evidence)
-    case 'session':
-      notes.push(`"${name}" recorded no scale, so its floor plan is in the AR session's units, taken here as metres: phones and headsets measure in metres, but this scan did not say so.`)
-      return areaFigure(plan.areaM2, 'estimated', 'floor-plan', 'low', evidence)
-    default:
-      return areaFigure(plan.areaM2, 'estimated', 'floor-plan', 'medium', evidence)
+  if (plan.units === 'cloud') {
+    notes.push(`The floor plan of "${name}" is in its point cloud's own units, not metres, so it is left out.`)
+    return null
   }
+  if (plan.units === 'session' && scanUnits(input) !== 'session') {
+    notes.push(`The floor plan of "${name}" is in session units, though the scan records metres: it may be older than the scan's calibration.`)
+  }
+  // A plan that names no unit is in its scan's, and is not taken as measured.
+  const units = plan.units ?? (scanUnits(input) === 'session' ? 'session' : 'm-estimated')
+  return areaIn(units, plan.areaM2, 'measured', 'floor-plan', 'medium', [input.scan.scanId])
+}
+
+/** Cell size for comparing the floor two scans cover, metres. */
+const OUTLINE_CELL_M = 0.1
+/** Cells one outline's bounding box may hold before outlines are not compared: 100 m square. */
+const OUTLINE_CELLS_MAX = 1_000_000
+
+/** A scan's floor outlines in the Place frame: its plan's rooms, else the runtime's floor planes. Null when not recorded. */
+function outlinesInPlace(input: ScanInput, method: Method): FloorOutlines | null {
+  let outlines: FloorOutlines = []
+  if (method === 'floor-plan') outlines = input.floorPlan?.outlines ?? []
+  else if (method === 'room-planes') {
+    const floors = scenePlanSource(input.meta)?.planes.filter((plane) => plane.label === 'floor') ?? []
+    // Every plane the area counts must have its outline, else some floor would be compared with nothing.
+    const counted = (input.meta['sceneGraph'] as { planes: Array<{ semanticLabel?: unknown }> }).planes.filter((plane) => plane?.semanticLabel === 'floor')
+    if (floors.length >= counted.length) outlines = floors.map((plane) => plane.outline.map((p): [number, number] => [p.x, p.z]))
+  }
+  if (outlines.length === 0) return null
+  const matrix = input.scan.localToWorld && input.scan.localToWorld.length === 16 ? input.scan.localToWorld : identityMatrix()
+  return outlines.map((polygon) => polygon.map(([x, z]): [number, number] => {
+    const at = transformPoint(matrix, { x, y: 0, z })
+    return [at.x, at.z]
+  }))
+}
+
+/** The grid cells whose middle one of the outlines holds. Null when an outline is too large to compare. */
+function outlineCells(outlines: FloorOutlines): Set<string> | null {
+  const cells = new Set<string>()
+  for (const polygon of outlines) {
+    const xs = polygon.map(([x]) => Math.floor(x / OUTLINE_CELL_M))
+    const zs = polygon.map(([, z]) => Math.floor(z / OUTLINE_CELL_M))
+    const [left, right, near, far] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+    if (!((right - left + 1) * (far - near + 1) <= OUTLINE_CELLS_MAX)) return null
+    for (let i = left; i <= right; i++) {
+      for (let j = near; j <= far; j++) {
+        if (pointInPolygon((i + 0.5) * OUTLINE_CELL_M, (j + 0.5) * OUTLINE_CELL_M, polygon)) cells.add(`${i},${j}`)
+      }
+    }
+  }
+  return cells
+}
+
+/** How much of the scans' floor adding them up would count more than once, in m². Null when they cannot be compared. */
+function floorCountedTwice(scans: readonly FloorOutlines[]): number | null {
+  const all = new Set<string>()
+  let summed = 0
+  for (const outlines of scans) {
+    const cells = outlineCells(outlines)
+    if (!cells) return null
+    summed += cells.size
+    for (const cell of cells) all.add(cell)
+  }
+  return (summed - all.size) * OUTLINE_CELL_M * OUTLINE_CELL_M
 }
 
 /**
  * How much floor the Place has. Per scan, the best source it has: a floor plan, then the runtime's floor planes, then
- * the footprint of the walk. The Place's figure is the sum only when every scan is placed in the Place and none came
- * from the footprint; otherwise scans may cover the same rooms, so it is the largest single scan, said as such, with
- * whichever of the two reasons held.
+ * the footprint of the walk. The Place's figure adds the scans up only when every scan is placed in the Place, none
+ * came from the footprint and each records its floor outline; floor that two outlines both cover is counted once. Else,
+ * and when the others add no floor to it, it is the largest single scan, said as such, with the reason.
  */
 export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimate {
   const perScan: ScanArea[] = []
@@ -588,40 +782,60 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
         .filter((d) => d.placement !== 'fallback')
         .map((d) => ({ x: d.worldPos.x, z: d.worldPos.z }))
       const area = scanFootprintM2(input.cameraPath, placedObjects)
-      if (area > 0) perScan.push({ scan, name, area: areaFigure(area, 'estimated', 'scan-footprint', 'low', [scan]) })
+      if (area > 0) perScan.push({ scan, name, area: areaIn(scanUnits(input), area, 'estimated', 'scan-footprint', 'low', [scan]) })
     }
   }
   if (perScan.length === 0) {
     return { area: null, combined: 'none', perScan, notes: [...notes, 'No scan has a floor plan, floor planes or a recorded walk to measure.'] }
   }
-  const allPlaced = scans.every((input) => scanTakesPartInThingMatching(input.scan))
-  const anyFootprint = perScan.some((s) => s.area.method === 'scan-footprint')
-  let area: Figure
-  let combined: FloorAreaEstimate['combined']
-  if (allPlaced && !anyFootprint && perScan.length > 1) {
-    const parts = perScan.map((s) => s.area)
-    area = areaFigure(
-      parts.reduce((sum, part) => sum + part.value, 0),
-      weakestBasis(parts.map((part) => part.basis)),
-      'sum-of-scans',
-      lowestConfidence(parts.map((part) => part.confidence)),
-      perScan.map((s) => s.scan),
-    )
-    combined = 'sum'
-    notes.push(`The sum of ${perScan.length} scans placed in this Place; rooms scanned twice would count twice.`)
-  } else {
-    const largest = perScan.reduce((a, b) => (b.area.value > a.area.value ? b : a))
-    area = largest.area
-    combined = perScan.length > 1 ? 'largest' : 'one-scan'
-    if (perScan.length > 1) {
-      // The reasons the rule above found, each only when it holds: one used to be given for the other.
-      const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => `"${s.name}"`)
-      const reasons = [
-        ...(allPlaced ? [] : ['they are not all placed in this Place, so they may cover the same rooms']),
-        ...(footprints.length === 0 ? [] : [footprints.length === 1
-          ? `${footprints[0]} has only the rough footprint of its walk, which may take in rooms the others cover`
-          : `${footprints.join(', ')} have only the rough footprints of their walks, which may take in rooms the others cover`]),
-      ]
+  // Areas in session units cannot be set against square metres, so the largest is taken among the metres when any are.
+  const inMetres = perScan.filter((s) => s.area.unit === 'm2')
+  const largest = (inMetres.length > 0 ? inMetres : perScan).reduce((a, b) => (b.area.value > a.area.value ? b : a))
+  const notMetres = perScan.filter((s) => s.area.unit !== 'm2').map((s) => s.name)
+  notes.push(...sessionUnitNotes(scans.filter((input) => scanUnits(input) === 'session' && perScan.some((s) => s.scan === input.scan.scanId && s.area.unit === 'session'))))
+  let area: Figure = largest.area
+  let combined: FloorAreaEstimate['combined'] = perScan.length > 1 ? 'largest' : 'one-scan'
+  if (perScan.length > 1) {
+    const allPlaced = scans.every((input) => scanTakesPartInThingMatching(input.scan))
+    const footprints = perScan.filter((s) => s.area.method === 'scan-footprint').map((s) => s.name)
+    // The reasons not to add up, each only when it holds: one used to be given for the other.
+    const reasons = [
+      ...(allPlaced ? [] : ['they are not all placed in this Place, so they may cover the same rooms']),
+      ...(footprints.length === 0 ? [] : [footprints.length === 1
+        ? `${someNames(footprints)} has only the rough footprint of its walk, which may take in rooms the others cover`
+        : `${someNames(footprints)} have only the rough footprints of their walks, which may take in rooms the others cover`]),
+      ...(notMetres.length === 0 ? [] : [`the area of ${someNames(notMetres)} is not known to be in square metres, so it cannot be added`]),
+    ]
+    let twice: number | null = null
+    if (reasons.length === 0) {
+      const outlines = perScan.map((s) => outlinesInPlace(scans.find((input) => input.scan.scanId === s.scan)!, s.area.method))
+      const without = perScan.filter((_, i) => outlines[i] === null).map((s) => s.name)
+      twice = without.length === 0 ? floorCountedTwice(outlines as FloorOutlines[]) : null
+      if (twice === null) {
+        reasons.push(without.length === 0
+          ? 'their floor outlines are too large to compare'
+          : `${someNames(without)} ${without.length === 1 ? 'records' : 'record'} no floor outline, so whether they cover the same floor cannot be told`)
+      }
+    }
+    const total = twice === null ? null : perScan.reduce((sum, s) => sum + s.area.value, 0) - twice
+    if (total !== null && total - largest.area.value >= 1) {
+      const parts = perScan.map((s) => s.area)
+      // Under a square metre is the grid's own error where two rooms meet, not a room scanned twice.
+      const shared = twice! >= 1
+      area = areaFigure(
+        total,
+        shared ? 'estimated' : weakestBasis(parts.map((part) => part.basis)),
+        'sum-of-scans',
+        shared ? 'low' : lowestConfidence(parts.map((part) => part.confidence)),
+        perScan.map((s) => s.scan),
+      )
+      combined = 'sum'
+      notes.push(shared
+        ? `The sum of ${perScan.length} scans placed in this Place, less the ${round(twice!, 1)} m² that more than one of them covers, as far as their placement is right.`
+        : `The sum of ${perScan.length} scans placed in this Place. Their floor outlines do not overlap, as far as their placement is right.`)
+    } else if (total !== null) {
+      notes.push(`The largest single scan ("${largest.name}"): the others add less than 1 m² of floor it does not have, so they are not added to it.`)
+    } else {
       notes.push(`The largest single scan ("${largest.name}"). The scans are not added up because ${reasons.join(', and because ')}.`)
     }
   }
@@ -662,8 +876,14 @@ export interface SeatingEstimate {
   byType: SeatingLine[]
   /** Beds are not counted, but they can seat people in a pinch. */
   beds: Figure
+  /**
+   * The seats of the one frame that has the most: the Place frame, or one walk not placed in it. Given when the total
+   * adds up more than one frame, since a seat two of them saw is then in `seats` twice.
+   */
+  seatsAtLeast?: Figure
   guests?: number
-  enough?: boolean
+  /** `yes` when one frame seats them all, `no` when every seat counted still does not, else `unsure`. */
+  enough?: 'yes' | 'no' | 'unsure'
   shortBy?: Figure
   assumptions: string[]
 }
@@ -705,16 +925,22 @@ export function estimateSeating(objects: readonly PlaceObject[], guests?: number
     .sort((a, b) => b.seats.value - a.seats.value || a.label.localeCompare(b.label))
   const seating = [...lines.values()].flatMap((line) => line.objects)
   const seats = byType.reduce((sum, line) => sum + line.seats.value, 0)
+  const byFrame = new Map<string, PlaceObject[]>()
+  for (const object of seating) byFrame.set(frameOf(object), [...(byFrame.get(frameOf(object)) ?? []), object])
+  const mostInOneFrame = [...byFrame.values()]
+    .map((list) => ({ list, seats: list.reduce((sum, object) => sum + seatsFor(SEAT_RULES[kindOf(object)]!, object), 0) }))
+    .reduce((best, frame) => (frame.seats > best.seats ? frame : best), { list: [] as PlaceObject[], seats: 0 })
   const assumptions = [
-    'Counts seating objects the scans found after merging repeat sightings; furniture the scan never saw is missing, and one object seen by two unplaced scans counts twice.',
+    'Counts seating objects the scans found after merging repeat sightings; furniture the scan never saw is missing, and one object seen by two walks that are not placed counts twice.',
     `A sofa seats one adult per ${SEAT_WIDTH_M} m of its length when the vision model estimated its size, else 3; a bench likewise, else 2.`,
     'Beds, the floor and standing room are not counted.',
   ]
   const result: SeatingEstimate = { seats: seatFigure(seats, seating), byType, beds: countFigure(beds), assumptions }
+  if (byFrame.size > 1) result.seatsAtLeast = seatFigure(mostInOneFrame.seats, mostInOneFrame.list)
   if (guests !== undefined && Number.isFinite(guests) && guests > 0) {
     result.guests = Math.round(guests)
-    result.enough = seats >= result.guests
-    if (!result.enough) result.shortBy = seatFigure(result.guests - seats, seating)
+    result.enough = mostInOneFrame.seats >= result.guests ? 'yes' : seats < result.guests ? 'no' : 'unsure'
+    if (result.enough === 'no') result.shortBy = seatFigure(result.guests - seats, seating)
   }
   return result
 }
@@ -887,18 +1113,83 @@ export function labelCounts(objects: readonly PlaceObject[]): Array<{ label: str
     .sort((a, b) => b.count.value - a.count.value || a.label.localeCompare(b.label))
 }
 
+// ── matching a label ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Plurals that dropping an "s" or "es" gets wrong, and singulars that look like plurals. */
+const PLURALS: ReadonlyMap<string, string> = new Map([
+  ['shelves', 'shelf'], ['bookshelves', 'bookshelf'], ['knives', 'knife'], ['leaves', 'leaf'], ['mice', 'mouse'],
+  ['people', 'person'], ['buses', 'bus'], ['lens', 'lens'], ['lenses', 'lens'], ['tvs', 'tv'], ['pcs', 'pc'], ['cds', 'cd'],
+])
+
+function singular(word: string): string {
+  const known = PLURALS.get(word)
+  if (known) return known
+  if (word.length <= 3 || !word.endsWith('s') || word.endsWith('ss')) return word
+  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`
+  return word.slice(0, /(?:ch|sh|ss|x)es$/.test(word) ? -2 : -1)
+}
+
+/** The words of a label or a question as they are compared: lower case, no possessive, singular. */
+export function labelWords(text: string | undefined): string[] {
+  return ((text ?? '').toLowerCase().replace(/['’]s\b/g, '').match(/[\p{L}\p{N}]+/gu) ?? []).map(singular)
+}
+
+/** Words after which a name no longer says what the thing is: "fern in white pot" is a fern. */
+const AFTER_THE_NOUN = new Set(['in', 'with', 'on', 'of', 'and', 'for', 'by', 'under', 'near', 'beside', 'inside', 'holding'])
+
+/** The noun a label or a name is about: the last word of "table lamp", the first of "chair with armrests". */
+function headNoun(words: readonly string[]): string {
+  const cut = words.findIndex((word, i) => i > 0 && AFTER_THE_NOUN.has(word))
+  return words[(cut < 0 ? words.length : cut) - 1] ?? ''
+}
+
+/** The kind a noun names: what capture and Things fold it to (a couch is a sofa, a stool a chair), else itself. */
+export function nounKind(noun: string): string {
+  const canon = captureCanon(noun) || noun
+  return THING_ONLY_FOLDS.get(canon) ?? canon
+}
+
 /**
- * Objects matching every filter given: label (a person's name, the label it is filed under, or the vision model's name),
- * category (Companion Memory's or the editor's room word), material and colour, each a case-insensitive substring.
+ * The one rule for which objects a label query names, used to list, count and find. An object is a "<words> <noun>" when
+ * its kind, label or name is about that noun (so "bin" is a trash bin but not a cabinet, "table" not a table lamp) and
+ * the other words stand somewhere in its label, name, kind, colours or materials. Words match whole, singular or plural.
+ * A query that names no usual kind of thing and no noun here ("dining") is looked for as whole words in label and name.
+ *
+ * `sameNoun` is every object that is the query's noun, whatever the other words say.
+ */
+export function objectsCalled(objects: readonly PlaceObject[], query: string): { matched: PlaceObject[]; sameNoun: PlaceObject[] } {
+  const words = labelWords(query)
+  const noun = words.at(-1)
+  if (!noun) return { matched: [], sameNoun: [] }
+  const kind = nounKind(noun)
+  const others = words.slice(0, -1)
+  const told = (o: PlaceObject) => new Set([o.label, kindOf(o), o.name].flatMap(labelWords))
+  const sameNoun = objects.filter((o) => [kindOf(o), o.label, o.name].some((text) => {
+    const head = headNoun(labelWords(text))
+    return !!head && nounKind(head) === kind
+  }))
+  const matched = sameNoun.filter((o) => {
+    const has = told(o)
+    for (const word of [...o.colors, ...o.materials].flatMap(labelWords)) has.add(word)
+    return others.every((word) => has.has(word))
+  })
+  if (matched.length || CORE_LABELS.includes(kind)) return { matched, sameNoun }
+  return { matched: objects.filter((o) => { const has = told(o); return words.every((word) => has.has(word)) }), sameNoun }
+}
+
+/**
+ * Objects matching every filter given: label (`objectsCalled`: a person's name, the label it is filed under, or the
+ * vision model's name), then category (Companion Memory's or the editor's room word), material and colour, each a
+ * case-insensitive substring.
  */
 export function filterObjects(
   objects: readonly PlaceObject[],
   filter: { label?: string; category?: string; material?: string; color?: string },
 ): PlaceObject[] {
   const has = (value: string | undefined, needle: string | undefined) => !needle || (value ?? '').toLowerCase().includes(needle.trim().toLowerCase())
-  return objects.filter((o) =>
-    (has(o.label, filter.label) || has(o.kind, filter.label) || has(o.name, filter.label))
-    && (has(o.category, filter.category) || (!!o.sceneCategory && has(o.sceneCategory, filter.category)))
+  const called = filter.label?.trim() ? objectsCalled(objects, filter.label).matched : objects
+  return called.filter((o) =>
+    (has(o.category, filter.category) || (!!o.sceneCategory && has(o.sceneCategory, filter.category)))
     && (!filter.material || o.materials.some((m) => has(m, filter.material)))
     && (!filter.color || o.colors.some((c) => has(c, filter.color))))
 }

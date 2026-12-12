@@ -16,6 +16,7 @@ import {
   countsByArea,
   findArea,
   findObjects,
+  PART_OF_A_WORD,
   inventoryByArea,
   placeIndex,
   scanArea,
@@ -36,7 +37,7 @@ function placedScan(scanId: string, capturedAt: string, areaId: string | null): 
     geoPose: { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }, accuracyM: null, geoDistanceM: null,
     capturedAt, pointCount: null, detectionCount: null, layerIndex: [], status: 'ready',
     localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-    calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+    calibrationMethod: 'two-point-ground', calibrationStatus: 'verified', scaleKind: 'metric',
   } as unknown as ScanManifest
 }
 
@@ -122,6 +123,24 @@ test('find_object: by its label (a couch is a sofa), its brand, or every word of
   assertEquals(findObjects(things, '  ', index), [])
 })
 
+test('find_object: a renamed object is still its kind, the asked-for one comes first, and part of a word is a marked last resort (OPENREALITY-03, MCP-05)', () => {
+  const scans: ScanInput[] = [{
+    scan: placedScan('k', '2026-11-22T18:00:00.000Z', 'area-living'),
+    meta: { detections: [d('chair', 0, 0.4, 0, 'depth'), d('chair', 2, 0.4, 0, 'depth', { facts: { colors: ['red'] }, factSources: { colors: 'vision' } }), d('cupboard', 4, 0.4, 0, 'depth'), d('smartphone', 1, 0.4, 1, 'depth')] },
+    cameraPath: LIVING_WALK,
+  }]
+  const editPatches = [{ patchId: 'p1', worldId: 'world-home', scope: 'object' as const, scanId: 'k', targetId: 'k:chair_0_0:lod', label: "Gran's rocker", createdAt: '2026-11-23T09:00:00Z' }]
+  const { things } = placeObjects({ ...WORLD, editPatches }, scans)
+  const index = placeIndex(scans, AREAS)
+  const found = (query: string) => findObjects(things, query, index).map((o) => [o.label, o.matchedOn])
+  assertEquals(found('chairs').map(([label]) => label).sort(), ["Gran's rocker", 'chair'])
+  assertEquals(found("gran's rocker"), [["Gran's rocker", ['label']]])
+  // The red chair is what was asked for; the other is only the same kind of thing.
+  assertEquals(found('red chair').map(([label]) => label), ['chair', "Gran's rocker"])
+  assertEquals(found('cup'), [], 'a cupboard is not a cup')
+  assertEquals(found('phone'), [['smartphone', [`label${PART_OF_A_WORD}`]]])
+})
+
 test('find_object: where it was seen last, in the scan that saw it last', () => {
   const { things, index } = place()
   const [lamp] = findObjects(things, 'lamp', index)
@@ -143,6 +162,25 @@ test('what changed since the 10th: the lamp moved 0.5 m, the drill went, the pla
   assertEquals(drill.evidence[1], 's2', 'the scan that walked past without seeing it')
   assertEquals([by['plant']!.change, by['plant']!.at.scan, by['plant']!.evidence[1]], ['new', 's2', 's1'])
   assert(changes.notes.some((n) => n.includes('1 object was seen for the first time in parts of the Place no earlier scan walked near')), changes.notes.join(' | '))
+})
+
+test('what changed: a thing that moved or appeared and then went is gone, and one gone before the date is no change since it (MCP-06)', () => {
+  // A walk of the living room on the 25th finds only the sofa.
+  const s4: ScanInput = { scan: placedScan('s4', '2026-11-25T18:00:00.000Z', 'area-living'), meta: { detections: [d('sofa', 1, 0.4, 1, 'scene-volume')] }, cameraPath: LIVING_WALK }
+  const scans = [...SCANS, s4]
+  const { things, placementOf } = placeObjects(WORLD, scans)
+  const since = (date: string) => Object.fromEntries(changesSince(things, scans, Date.parse(date), placeIndex(scans, AREAS), placementOf).changes.map((c) => [c.label, c]))
+
+  const tenth = since('2026-11-10')
+  assertEquals(Object.keys(tenth).sort(), ['drill', 'lamp', 'plant'])
+  assertEquals([tenth['lamp']!.change, tenth['lamp']!.at.scan, tenth['lamp']!.movedBy?.value, tenth['lamp']!.evidence.length], ['removed', 's4', 0.5, 3])
+  assertEquals([tenth['plant']!.change, tenth['plant']!.at.scan, tenth['plant']!.movedBy], ['removed', 's4', undefined])
+  assertEquals([tenth['drill']!.change, tenth['drill']!.at.scan], ['removed', 's2'])
+
+  // Since the 22nd the lamp and the plant went; the drill was gone before then, and the lamp's move was before then.
+  const later = since('2026-11-22')
+  assertEquals(Object.keys(later).sort(), ['lamp', 'plant'])
+  assertEquals([later['lamp']!.change, later['lamp']!.at.scan, later['lamp']!.movedBy], ['removed', 's4', undefined])
 })
 
 test('what changed: nothing to compare before the first placed scan or after the last', () => {
