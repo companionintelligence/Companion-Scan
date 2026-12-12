@@ -797,15 +797,26 @@ export async function defaultSpawn(
  * Runs one COLMAP step and says how it ended: null on success, otherwise a sentence for the manifest. Every step's
  * output is appended to `logs`. Shared by the single-session solve and the joint one, so both report a failure in
  * the same words.
+ *
+ * COLMAP matches SIFT features on a CPU through the faiss library, and some builds abort in it: Homebrew's COLMAP 4.2.1
+ * with faiss 1.16.1 does on the first pictures it matches (macOS, 2026-12-11). A matcher that faiss brought down is run
+ * again on COLMAP's own brute-force matcher, which compares every feature and needs no faiss.
  */
 export function createStepRunner(
   spawn: NonNullable<ColmapPosesRunOptions['_spawn']>,
   colmapBin: string,
   logs: string[],
 ): (label: string, args: string[]) => Promise<string | null> {
+  const run = async (label: string, args: string[]) => {
+    const ended = await spawn(colmapBin, args)
+    logs.push(`[${label}] exit=${ended.code}${ended.timeoutReason ? ` (${ended.timeoutReason})` : ''}\n${ended.stderr}`)
+    return ended
+  }
   return async (label, args) => {
-    const { code, stderr, timeoutReason } = await spawn(colmapBin, args)
-    logs.push(`[${label}] exit=${code}${timeoutReason ? ` (${timeoutReason})` : ''}\n${stderr}`)
+    let { code, stderr, timeoutReason } = await run(label, args)
+    if (code !== 0 && !timeoutReason && /^(exhaustive_matcher|matches_importer)$/.test(args[0] ?? '') && /\bfaiss\b/.test(stderr)) {
+      ;({ code, stderr, timeoutReason } = await run(label, [...args, '--SiftMatching.cpu_brute_force_matcher', '1']))
+    }
     if (code === 0) return null
     if (timeoutReason) return `${label} ${timeoutReason} and was stopped`
     // Carry COLMAP's own last words into the message that reaches the manifest.

@@ -32,6 +32,7 @@ import type { ColmapPosesRunOptions } from '../../../server/colmap/colmap_poses.
 import {
   assessColmapQuality,
   cameraCentres,
+  createStepRunner,
   DEFAULT_MIN_POINTS_3D,
   DEFAULT_MIN_REGISTRATION_RATIO,
   DEFAULT_MIN_STATION_SEPARATION_RATIO,
@@ -1315,6 +1316,34 @@ async function matchingRun(frames: number): Promise<{
   })
   return { dir, steps, pairs, result }
 }
+
+test('a matcher that faiss brings down is run again without it, and no other failure is', async () => {
+  // The last words of Homebrew's COLMAP 4.2.1, shortened.
+  const faiss = { code: 134, stderr: "terminating due to uncaught exception of type faiss::FaissException: Error: 'inverted_list_context == nullptr' failed\n" }
+  const fine = { code: 0, stderr: 'Elapsed time: 0.1 [minutes]' }
+  const run = async (command: string, ...endings: Array<{ code: number; stderr: string; timeoutReason?: string }>) => {
+    const calls: string[] = []
+    const logs: string[] = []
+    const step = createStepRunner(async (_bin, args) => {
+      calls.push(args.join(' '))
+      return endings[calls.length - 1]!
+    }, 'colmap', logs)
+    const problem = await step(command, [command, '--database_path', 'db'])
+    assertEquals(logs.length, calls.length, 'every run is in the log')
+    return { again: calls.slice(1), problem }
+  }
+  for (const command of ['exhaustive_matcher', 'matches_importer']) {
+    const again = [`${command} --database_path db --SiftMatching.cpu_brute_force_matcher 1`]
+    assertEquals(await run(command, faiss, fine), { again, problem: null })
+    assertEquals(await run(command, faiss, { code: 1, stderr: 'no such option' }), { again, problem: `${command} failed (exit 1): no such option` })
+  }
+  for (const [command, ending] of [
+    ['exhaustive_matcher', { code: 1, stderr: 'database is locked' }],
+    ['exhaustive_matcher', { ...faiss, timeoutReason: 'timed out after 2 h' }],
+    ['feature_extractor', faiss],
+    ['exhaustive_matcher', { ...faiss, code: 0 }],
+  ] as const) assertEquals((await run(command, ending)).again, [], `${command} ${ending.code}`)
+})
 
 test('a single session of 100 frames or fewer is matched with every pair, as before', async () => {
   const run = await matchingRun(100)

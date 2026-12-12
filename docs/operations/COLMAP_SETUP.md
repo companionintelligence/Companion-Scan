@@ -50,15 +50,19 @@ The env on this box was created unpinned on 2026-08-26 and resolved to 3.13.0
 uploaded 2026-03-16 in CPU and CUDA builds; 4.2.1 is the newest on 2026-12-02, by conda-forge's
 file list on anaconda.org), and an unpinned create can resolve to it. 4.x renamed two things the
 stages pass, and the stages pass whichever names the installed COLMAP lists
-([Option names: 3.13 and 4.x](#option-names-313-and-4x)), so 3.13 and 4.1.1 both work. 4.0 and
-4.2 have not been run. 3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` options, and
+([Option names: 3.13 and 4.x](#option-names-313-and-4x)), so 3.13, 4.1.1 and 4.2.1 all work. 4.0
+has not been run. 3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` options, and
 `GET /capabilities` shows the COLMAP stages as not ready on it, naming the options it lacks.
 
 On a Mac, `brew install colmap` works: Homebrew's 4.1.1 (built without CUDA) ran the
 `COLMAP_E2E=1` tests on an M2 Max on 2026-12-02 (the joint solve, the photo method of
 `place-register` and the pose refinement; 6 passed in 90 s), and on 2026-12-03 with the
 colmap-poses job's own single-session solve added (8 passed in 102 s;
-[PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md#what-was-measured-and-where)). conda-forge also builds
+[PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md#what-was-measured-and-where)). Homebrew's 4.2.1 passed
+all 9 on 2026-12-11. Its matchers abort in the faiss 1.16.1 it comes with (`faiss::FaissException`,
+exit 134), so the server runs a matcher that faiss brought down again on COLMAP's own brute-force
+matcher (`--SiftMatching.cpu_brute_force_matcher 1`), and the job's log holds both runs. By hand, add
+that option. conda-forge also builds
 3.13.0 for `osx-arm64` and `osx-64`, which nobody has run on a Mac.
 
 That is the whole install. conda-forge ships a **prebuilt CUDA binary**
