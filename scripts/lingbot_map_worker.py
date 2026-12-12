@@ -458,6 +458,7 @@ def run(args: argparse.Namespace) -> int:
         # 24-frame run OOMed with 11.28 GB allocated on an idle 12 GB card) while
         # leaving the norm layers alone.
         model = model.to(device).eval()
+        _hold_positions_in_32_bit(model, torch)
         print(f"[lingbot-map] model on {dev.label}", file=sys.stderr)
 
         paths = [str(session_dir / f.file) for f in sampled]
@@ -566,6 +567,18 @@ def _array(tensor: Any) -> Any:
     if hasattr(tensor, "detach"):
         tensor = tensor.detach().float().cpu().numpy()
     return np.asarray(tensor)
+
+
+def _hold_positions_in_32_bit(model: Any, torch: Any) -> None:
+    """Halve the 64-bit numbers upstream keeps its 3D positions in (`WanRotaryPosEmbed.freqs`).
+
+    Upstream moves that table to the GPU at the first picture. Apple's GPUs have no 64-bit numbers, so there the move
+    ended every run. The attention rounds the table to 32 bits or fewer each time it uses it, so nothing is lost.
+    """
+    for part in model.modules():
+        table = getattr(part, "freqs", None)
+        if getattr(table, "dtype", None) == torch.complex128:
+            part.freqs = table.to(torch.complex64)
 
 
 def _parts_without_weights(names: Iterable[str], missing: Iterable[str]) -> list[str]:

@@ -318,6 +318,13 @@ def decode(pose_enc, size):
     return Tensor([[c2w for c2w, _, _ in pose_enc]]), Tensor([lenses])
 
 
+class Positions:
+    """Upstream's table of 3D positions: made in 64-bit numbers, and not a weight, so `Module.to` does not move it."""
+
+    def __init__(self):
+        self.freqs = types.SimpleNamespace(dtype="complex128", to=lambda dtype: types.SimpleNamespace(dtype=dtype))
+
+
 # One name per part is enough: the worker asks only whether a part has any weight.
 PUBLISHED = ("aggregator.rope3d", "aggregator.scale_token", "camera_head.trunk", "depth_head.scratch")
 
@@ -335,6 +342,10 @@ def model_class(room, made, answer=None):
             parts = {"camera_head.trunk": enable_camera, "depth_head.scratch": enable_depth,
                      "point_head.scratch": enable_point, "local_point_head.scratch": enable_local_point}
             self.names += [name for name, built in parts.items() if built]
+            self.positions = Positions() if enable_3d_rope else None
+
+        def modules(self):
+            return [part for part in (self, self.positions) if part]
 
         def state_dict(self):
             return dict.fromkeys(self.names)
@@ -350,6 +361,9 @@ def model_class(room, made, answer=None):
 
         def __call__(self, images):
             assert images.shape == (len(room.sizes), 3, room.height, SIZE)
+            # The table goes to the GPU here, at the first picture. This is what an Apple GPU says to 64-bit numbers.
+            if self.positions and self.positions.freqs.dtype == "complex128":
+                raise TypeError("Cannot convert a MPS Tensor to float64 dtype as the MPS framework doesn't support float64.")
             return room.answer() if answer is None else answer
 
     return GCTStream
@@ -378,7 +392,8 @@ class RoomCase(unittest.TestCase):
         made = {}
         checkpoint = self.session / "lingbot-map.pt"
         checkpoint.write_bytes(b"")
-        torch = types.SimpleNamespace(load=lambda *_, **__: dict.fromkeys(weights), no_grad=contextlib.nullcontext)
+        torch = types.SimpleNamespace(load=lambda *_, **__: dict.fromkeys(weights), no_grad=contextlib.nullcontext,
+                                      complex64="complex64", complex128="complex128")
         upstream = {
             "GCTStream": model_class(room, made, answer),
             "load_and_preprocess_images": lambda paths, mode, image_size, patch_size: Tensor(room.pictures),
@@ -510,6 +525,10 @@ class TheModelIsBuiltAsPublished(RoomCase):
         self.assertEqual({k: manifest["params"]["modelOptions"][k] for k in want}, want)
         self.assertEqual(manifest["params"]["imageSize"], SIZE)
         self.assertEqual(manifest["weights"], {"missing": 0, "unexpected": 0})
+
+    def test_with_its_positions_in_numbers_an_apple_gpu_has(self):
+        code, manifest, _ = self.run_worker(self.walk(self.LANDSCAPE))
+        self.assertEqual((code, manifest["status"], manifest.get("error")), (0, "ok", None))
 
     def test_the_memory_saving_options_still_apply(self):
         env = {"LINGBOT_MAP_CAMERA_ITERS": "1", "LINGBOT_MAP_KV_WINDOW": "24", "LINGBOT_MAP_SCALE_FRAMES": "3"}
