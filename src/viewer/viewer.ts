@@ -6654,7 +6654,10 @@ async function connectServerEvents(): Promise<void> {
           floorPlanFiles.delete(wj.scanId)
           if (mapPanel.isOpen) void ensureFloorPlanFiles([wj.scanId])
         }
-        if ((t === 'splat-train' || t === 'splat-finish') && wj.status === 'completed' && wj.scanId) {
+        // A failed run writes its manifest too, and the panel says why it failed ("Splat train error: …"; a failed finish
+        // run is the reason a splat that was too big stays out). Either way the cached layer is the run before's, so it is
+        // dropped and the panel asks the server again.
+        if ((t === 'splat-train' || t === 'splat-finish') && (wj.status === 'completed' || wj.status === 'failed') && wj.scanId) {
           const existing = scanSplatLayers.get(wj.scanId)
           if (existing) disposeScanSplatLayer(existing)
           scanSplatLayers.delete(wj.scanId)

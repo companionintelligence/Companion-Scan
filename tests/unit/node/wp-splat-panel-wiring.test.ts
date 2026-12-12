@@ -60,3 +60,19 @@ test('the line is made again only for the splat the panel is showing: a new sele
   assert.match(fnBody('resetScanOverlayPanels'), /splatReadyLayer = null/)
   assert.match(fnBody('renderSplatReadyStatus'), /if \(status && splatReadyLayer\)/)
 })
+
+test('a splat-train or splat-finish job that fails refreshes the panel, as one that completes does', () => {
+  const events = fnBody('connectServerEvents')
+  const at = events.indexOf("(t === 'splat-train' || t === 'splat-finish')")
+  assert.notEqual(at, -1, 'the world-job handler has a splat-train / splat-finish branch')
+  const block = events.slice(at, events.indexOf('\n        }\n', at))
+  // Both ends: a failed run writes an error manifest, and the panel reads "Splat train error: …" from it.
+  assert.match(
+    block,
+    /^\(t === 'splat-train' \|\| t === 'splat-finish'\) && \(wj\.status === 'completed' \|\| wj\.status === 'failed'\) && wj\.scanId\) \{/,
+  )
+  // The cached layer belongs to the run before: it is dropped, then the panel asks the server again.
+  assert.match(block, /disposeScanSplatLayer\(existing\)[\s\S]*scanSplatLayers\.delete\(wj\.scanId\)[\s\S]*refreshSplatLayerPanel\(wj\.scanId\)/)
+  // The panel shows a failed run's reason from the manifest, so there is something to read.
+  assert.match(fnBody('refreshSplatLayerPanel'), /`Splat train error: \$\{m\.error \?\? 'unknown'\}`/)
+})
