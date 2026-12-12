@@ -9,14 +9,23 @@ enum SplatPackager {
         let viewmat: [Float]
     }
 
+    /// The fewest Gaussians of the scene itself, outside the background shell every solve bakes in (6,000 of them), that
+    /// make a splat. Below it training found nothing to build on, and a splat with nothing in it that looks finished is
+    /// worse than an error. A real capture makes tens of thousands.
+    static let minimumForeground = 1_000
+
     static func package(
-        id: String, store: SplatStore, createdAt: Date, frameCount: Int, iterations: Int, duration: TimeInterval
+        id: String, store: SplatStore, createdAt: Date, frameCount: Int, iterations: Int, duration: TimeInterval,
+        minimumForeground: Int = SplatPackager.minimumForeground
     ) throws -> SplatRecord {
         // The PLY is in the usual 3DGS axes; SPZWriter converts from them.
         let table = try SplatTable.readPLY(url: store.url(id, "ply"))
+        let foreground = table.count - table.backgroundCount
+        guard foreground >= minimumForeground else {
+            throw SplatSolver.Failure.emptySplat(foreground: foreground, minimum: minimumForeground)
+        }
         try SplatExporter.write(table, format: .spz, to: store.url(id, "spz"))
 
-        let foreground = table.count - table.backgroundCount
         let bounds = SplatGeometry.foregroundBounds(positions: table.positions, count: foreground)
         let preview = (try? Data(contentsOf: store.url(id, "preview.json")))
             .flatMap { try? JSONDecoder().decode(Preview.self, from: $0) }

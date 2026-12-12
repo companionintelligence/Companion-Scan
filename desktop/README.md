@@ -157,6 +157,10 @@ array MLX had failed to compute, most likely after a stopped GPU command; the so
 MLX's message instead (tried with an injected failure). A debug build of the app solved,
 cancelled, discarded, survived a reload mid-solve and cleared up after a crash, through its own
 commands.
+On 2026-12-11 the same solver on the same Mac, with a synthetic capture of the same size, took 14 s at standard quality
+and 196 to 215 s at high, which is what this app asks for: 26.9 dB held-out PSNR at standard, and 27.2 to 27.5 dB at high
+([DEVICE_TESTING.md](../docs/testing/DEVICE_TESTING.md#the-splat-solve-on-a-mac-with-a-synthetic-capture-2026-12-11)).
+The 10 seconds above was therefore not a solve at high quality.
 **Not tried:** a real capture, more than 300 frames, the save panel, the installed app against a
 Scan server over HTTPS, an Intel Mac or macOS 12 to 14.
 

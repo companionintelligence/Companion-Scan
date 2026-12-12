@@ -123,7 +123,7 @@ export function jobReadsSession(type: string): boolean {
  * The key two waiting jobs share when they are the same job, or undefined when a job has nothing to be the same as
  * (ADR 0003: a job with no target is never deduped). A whole-world type is one per world; a keyframe purge is one per
  * world for a real pass and one for a dry run, so a dry run never stands in for the purge that deletes (FN-148).
- * A `splat-train` that asks for refined poses is likewise not the one that does not.
+ * A `splat-train` that asks for refined poses, or to hold frames out and score them, is likewise not the one that does not.
  */
 export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>): string | undefined {
   // A session's deletion names its session, which is neither a scan nor a file.
@@ -136,8 +136,12 @@ export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>)
     // The scan, or the file for a job with no scan (worldJobTarget, ADR 0003 "Dedupe").
     const target = worldJobTarget(job)
     if (target === undefined) return undefined
-    // A training on refined poses is not the training on recorded ones that may already be waiting for this scan.
-    return job.type === 'splat-train' && job.payload?.['useRefinedPoses'] === true ? `target:${target}:refined` : `target:${target}`
+    // A training on refined poses is not the training on recorded ones that may already be waiting for this scan, and
+    // one that holds every 8th frame out (`evalHoldout`) trains on fewer frames, so it is not the plain one either.
+    if (job.type !== 'splat-train') return `target:${target}`
+    const refined = job.payload?.['useRefinedPoses'] === true ? ':refined' : ''
+    const holdout = job.payload?.['evalHoldout'] === true ? ':holdout' : ''
+    return `target:${target}${refined}${holdout}`
   }
   if (job.type === 'keyframe-purge') return job.payload?.['dryRun'] === false ? 'world:purge' : 'world:purge-dry-run'
   return 'world'

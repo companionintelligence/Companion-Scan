@@ -13,7 +13,7 @@
  * that a real room will register.
  *
  *   COLMAP_E2E=1 node --test \
- *     --filter COLMAP_E2E tests/unit/server/place_register_sfm_toy.test.ts
+ *     --test-name-pattern=COLMAP_E2E tests/unit/server/place_register_sfm_toy.test.ts
  *
  * What it checks:
  *   1. the method runs from the scan's photographs to a proposal: the reference model is made, the new photographs are registered

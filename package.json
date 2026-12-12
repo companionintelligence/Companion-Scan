@@ -88,7 +88,7 @@
     "test:lingbot:fetch-video": "node scripts/fetch-lingbot-test-video.mjs",
     "test:lingbot:make-fixture": "node scripts/make-lingbot-fixture.mjs",
     "test:splat:make-fixture": "node scripts/make-splat-fixture.mjs",
-    "test:splat:unit": "node --test --test-concurrency=1 tests/unit/server/splat_train.test.ts tests/unit/server/splat_detect.test.ts tests/unit/server/splat_finish.test.ts tests/unit/server/splat_align.test.ts tests/unit/server/splat_train_colmap_args.test.ts tests/unit/server/spirula_train.test.ts",
+    "test:splat:unit": "node --test --test-concurrency=1 tests/unit/server/splat_train.test.ts tests/unit/server/splat_detect.test.ts tests/unit/server/splat_finish.test.ts tests/unit/server/splat_align.test.ts tests/unit/server/splat_train_colmap_args.test.ts tests/unit/server/spirula_train.test.ts tests/unit/server/splatkit_train.test.ts tests/unit/server/splat_holdout.test.ts",
     "test:mock:unit": "node --test --test-concurrency=1 tests/unit/server/inference_mock.test.ts",
     "test:auth:unit": "node --test --test-concurrency=1 tests/unit/server/portal_auth.test.ts tests/unit/server/memory_push.test.ts tests/unit/server/lingbot_map.test.ts",
     "gen:test-data": "node scripts/generate-test-homes.mjs && node scripts/generate-cv-images.mjs",

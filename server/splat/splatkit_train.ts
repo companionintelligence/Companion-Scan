@@ -9,24 +9,35 @@
  * `tool: 'splatkit'` and turns it back under the scan, so no splat-align fit is needed to place it.
  *
  * The command prints one JSON object a line on stdout, each with an `event`; `done` and `error` are the ones read here.
- * Its log goes to stderr and to solve.log in its output folder, which is kept when a run fails.
+ * Its log goes to stderr and to solve.log in its output folder. That folder is kept when a run fails, and when a run
+ * succeeds its log is copied beside the manifest as <base>.splat-train.log before the folder goes.
+ *
+ * Exit codes (mobile/ios/SplatKit/Sources/SplatSolveCLI/main.swift): 0 solved, 1 failed, 2 refused the capture,
+ * 3 this Mac cannot solve (no Apple silicon, an incomplete build, a GPU that will not run it), 130 stopped. A 3 is a
+ * `skipped` run like a missing command, since nothing is wrong with the capture; the others are errors.
  */
 
 import * as fs from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import { readBytes } from '../fs_util.ts'
 import { budgetFromEnv, finishRun, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
 import { countPlyVertices, isValidSessionDir, stderrTail } from './splat_train.ts'
+import { SPLAT_HOLDOUT_EVERY, splatKitHoldout } from './splat_holdout.ts'
 import type { SplatTrainResult, SplatTrainStatus } from './splat_train.ts'
 import type { SplatTrainManifest } from '../../src/world/types.ts'
 
 /** A High solve of a few hundred frames takes minutes; past this it is stuck. */
 const DEFAULT_SPLATKIT_TIMEOUT_MS = 45 * 60 * 1000
 
+/** The kept log is a few hundred lines a minute of solving. Past this its earliest lines are cut, so it cannot fill the scans folder. */
+const MAX_KEPT_LOG_CHARS = 1_000_000
+
 export type SplatKitTrainManifest = Omit<SplatTrainManifest, 'tool' | 'params'> & {
   tool: 'splatkit'
   params: { splatkitBin: string, quality: 'standard' | 'high' }
+  /** Basename (relative to SCANS_DIR) of the command's log, kept beside this manifest when the run solved. */
+  solveLog?: string
 }
 
 export interface SplatKitTrainRunOptions {
@@ -41,8 +52,13 @@ export interface SplatKitTrainRunOptions {
   splatkitBin?: string
   /** `--quality`. Falls back to env SPLATKIT_QUALITY, then 'high'. */
   quality?: 'standard' | 'high'
-  /** Accepted for signature parity; the trainer uses the recorded poses. */
+  /** Accepted for signature parity; the trainer uses the recorded poses, and the manifest says the refined ones were not used. */
   useRefinedPoses?: boolean
+  /**
+   * Hold every SPLAT_HOLDOUT_EVERY-th frame out of training and score the splat on them (`--holdout`). Off unless asked:
+   * the splat then trains on 7 frames in 8. The scores go on the manifest as `holdout`, or `holdoutError` if it gave none.
+   */
+  evalHoldout?: boolean
   provenance?: { sessionId: string, scanId?: string }
   signal?: AbortSignal
   /** For testing: skip the real spawn. */
@@ -67,9 +83,11 @@ export function lastSplatKitEvent(stdout: string): Record<string, unknown> | nul
   return found
 }
 
-export function buildSplatKitArgs(sessionDir: string, outDir: string, quality: 'standard' | 'high'): string[] {
+export function buildSplatKitArgs(sessionDir: string, outDir: string, quality: 'standard' | 'high', holdoutEvery?: number): string[] {
+  // --holdout only when asked: without it the arguments are what they were before it existed.
+  const holdout = holdoutEvery ? ['--holdout', String(holdoutEvery)] : []
   // --exit-with-parent: a server that stops must not leave a solve running on the GPU.
-  return ['--session', sessionDir, '--out', outDir, '--quality', quality, '--exit-with-parent']
+  return ['--session', sessionDir, '--out', outDir, '--quality', quality, ...holdout, '--exit-with-parent']
 }
 
 function qualityFrom(value: string | undefined): 'standard' | 'high' {
@@ -81,7 +99,10 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
   const location = await locateTool(lookup, { explicit: opts.splatkitBin })
   const bin = location.path ?? lookup.fallbacks[0]!
   const quality = opts.quality ?? qualityFrom(process.env.SPLATKIT_QUALITY)
-  const manifestPath = opts.manifestPath ?? opts.outputPlyPath.replace(/\.splat\.ply$/, '') + '.splat-train.manifest.json'
+  const stem = opts.outputPlyPath.replace(/\.splat\.ply$/, '')
+  const manifestPath = opts.manifestPath ?? `${stem}.splat-train.manifest.json`
+  // Beside the manifest. server/main.ts lists the suffix with the other sidecars, so the scan's deletion takes it too.
+  const logPath = `${stem}.splat-train.log`
   const started = Date.now()
   const sessionDir = resolve(opts.sessionDir)
   const base: SplatKitTrainManifest = {
@@ -93,18 +114,25 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     params: { splatkitBin: bin, quality },
     sessionId: opts.provenance?.sessionId,
     scanId: opts.provenance?.scanId,
+    // The command solves from the poses the phone recorded and refines them itself, so the ones a pose-refine job
+    // accepted are not used. server/main.ts prints this on the job instead of letting the request pass unremarked.
+    ...(opts.useRefinedPoses
+      ? { refinedPoses: { used: false, frames: 0, reason: 'scan-splat-solve trains on the poses recorded at capture and refines them itself' } }
+      : {}),
   }
 
   if (!isValidSessionDir(sessionDir)) {
     return finish(manifestPath, { ...base, error: 'invalid session directory' }, 2, 'invalid session directory')
   }
+  // A log an earlier run of this scan left is not this run's.
+  await fs.rm(logPath, { force: true })
   if (!location.found && !opts._spawn) {
     return finish(manifestPath, { ...base, status: 'skipped', ...toolSkip(lookup, location, 'SplatKit solver (scan-splat-solve)') }, 0, `splatkit missing: ${bin}`)
   }
 
   // A fresh folder of the driver's own: the command refuses a folder that holds anything.
   const outDir = join(sessionDir, `splatkit-out-${started}`)
-  const args = buildSplatKitArgs(sessionDir, outDir, quality)
+  const args = buildSplatKitArgs(sessionDir, outDir, quality, opts.evalHoldout ? SPLAT_HOLDOUT_EVERY : undefined)
   let run: { code: number, stderr: string, stdout: string, timeoutReason?: string | null }
   try {
     run = opts._spawn ? await opts._spawn(bin, args) : await spawnSolver(bin, args, opts.signal)
@@ -114,6 +142,17 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
   }
 
   const event = lastSplatKitEvent(run.stdout)
+  if (run.code === 3) {
+    // "This Mac cannot solve". The capture is fine and a different machine or backend can solve it, so the job is skipped.
+    const said = event?.['event'] === 'error' ? String(event['message'] ?? '').trim() : ''
+    return finish(manifestPath, {
+      ...base,
+      status: 'skipped',
+      skippedReason: said ? `scan-splat-solve cannot solve on this machine: ${said}` : 'scan-splat-solve cannot solve on this machine',
+      remediation: `${lookup.remediation} SPLAT_BACKEND=brush switches back to Brush.`,
+      timing: { elapsedMs: Date.now() - started },
+    }, run.code, run.stderr)
+  }
   if (run.code !== 0 || event?.['event'] !== 'done') {
     // Its own words when it has them (too few frames, no GPU), else the tail of its log.
     const said = event?.['event'] === 'error' ? String(event['message'] ?? event['code']) : stderrTail(run.stderr)
@@ -143,7 +182,12 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     }, run.code, run.stderr)
   }
   await fs.writeFile(opts.outputPlyPath, ply)
-  // The folder is this run's own and the splat has been copied out of it.
+  // The command's own log, as it wrote it (its stderr, when it left none): how many frames it kept, what it solved and
+  // trained, and the held-out scores. The scores' frame counts are read from it before it is cut to size.
+  const log = await readSolveLog(outDir, run.stderr)
+  const holdout = opts.evalHoldout ? splatKitHoldout(event, log) : null
+  const solveLog = await keepLog(logPath, log)
+  // The folder is this run's own and the splat and its log have been copied out of it.
   await fs.rm(outDir, { recursive: true, force: true })
 
   const frames = Number(event['frames'])
@@ -153,10 +197,35 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     plyPath: opts.outputPlyPath.split('/').pop(),
     gaussianCount,
     ...(Number.isFinite(frames) ? { frameCount: frames } : {}),
+    ...(solveLog ? { solveLog } : {}),
+    ...holdout,
     timing: { elapsedMs: Date.now() - started },
   }
   await writeRunnerManifest(manifestPath, manifest, 'splatkit-train')
   return { status: 'ok', manifest, plyPath: opts.outputPlyPath, gaussianCount, log: run.stderr, exitCode: run.code }
+}
+
+/** The command's solve.log from its output folder, or `fallback` (what it wrote to stderr) when it left none. */
+async function readSolveLog(outDir: string, fallback: string): Promise<string> {
+  try {
+    return await fs.readFile(join(outDir, 'solve.log'), 'utf8')
+  } catch {
+    return fallback
+  }
+}
+
+/** Writes the log to `path`, cut to MAX_KEPT_LOG_CHARS from the front. Its basename, or undefined when there is nothing to keep or no room for it. */
+async function keepLog(path: string, log: string): Promise<string | undefined> {
+  if (!log.trim()) return undefined
+  const cut = log.length > MAX_KEPT_LOG_CHARS
+  const kept = cut ? `[the first ${log.length - MAX_KEPT_LOG_CHARS} characters of this log were cut]\n${log.slice(-MAX_KEPT_LOG_CHARS)}` : log
+  try {
+    await fs.writeFile(path, kept.endsWith('\n') ? kept : `${kept}\n`)
+    return basename(path)
+  } catch (e) {
+    console.warn('[splatkit-train] could not keep the solve log:', e)
+    return undefined
+  }
 }
 
 async function spawnSolver(bin: string, args: string[], signal?: AbortSignal) {

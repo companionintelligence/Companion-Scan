@@ -174,7 +174,7 @@ extension CaptureTraining {
         lidarColors: Bool = true,
         sparseGapFill: Bool = false,
         log: (String) -> Void
-    ) -> (positions: MLXArray, colors: MLXArray) {
+    ) throws -> (positions: MLXArray, colors: MLXArray) {   // Companion Scan: throws, see concatenateSeedClouds.
         if !sparseGapFill { log("seed sparse source: excluded (the seed is MVS + LiDAR only)") }
         // Each LiDAR point's fusion confidence is its samples' (`LiDARSample.confidence`).
         var seedClouds: [SeedCloud] = []
@@ -216,7 +216,7 @@ extension CaptureTraining {
         if lidarCloud.count > 0 { seedClouds.append(seedCloud(label: "lidar", lidarCloud)) }
         seedClouds += others.filter { $0.count > 0 }
         if !seedClouds.isEmpty {
-            let fused = concatenateSeedClouds(seedClouds, voxelSize: fusionVoxelSize, log: log)
+            let fused = try concatenateSeedClouds(seedClouds, voxelSize: fusionVoxelSize, log: log)   // Companion Scan: try
             guard sparseGapFill, let ba = scene.baRefinedPoints else { return fused }
             let candidates = farClipped(ba, frames: scene.frames, sceneScale: sceneScale)
             let gaps = sparseGapPoints(candidates, covered: seedClouds, voxelSize: sparseGapVoxelSize)
@@ -343,8 +343,8 @@ extension CaptureTraining {
         _ clouds: [SeedCloud],
         voxelSize: Float = seedFusionVoxelSize,
         log: (String) -> Void
-    ) -> (positions: MLXArray, colors: MLXArray) {
-        precondition(!clouds.isEmpty)
+    ) throws -> (positions: MLXArray, colors: MLXArray) {   // Companion Scan: throws CaptureTrainingError where upstream stopped the process.
+        guard !clouds.isEmpty else { throw CaptureTrainingError.noSeedPoints }   // Companion Scan
         let positions: MLXArray
         let colors: MLXArray
         if clouds.count == 1 {
