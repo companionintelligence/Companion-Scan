@@ -19,7 +19,7 @@ import { readKeyframes } from '../splat/splat_train_dataset.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
-import { labelText } from './answer_contract.ts'
+import { oneLine } from './answer_contract.ts'
 import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
 import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
 
@@ -248,7 +248,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       const dir = await deps.sessionDir(scan.sessionId)
       if (!dir) continue
       const files = await keyframeFiles(dir)
-      if (files.length > 0) return { scanId: scan.scanId, name: labelText(scan.name || scan.filename), dir, files }
+      if (files.length > 0) return { scanId: scan.scanId, name: oneLine(scan.name || scan.filename), dir, files }
     }
     return null
   }
@@ -358,8 +358,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       // hold where a scan was taken, values, descriptions and crops.
       const base = `/api/mcp/models/${encodeURIComponent(world.shareSlug)}`
       const models = await scanModels(world)
-      const links: ModelLink[] = models.map(({ scan }) => ({ label: labelText(scan.name || scan.filename), path: `${base}/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb' }))
-      if (models.some(({ scan }) => scanTakesPartInThingMatching(scan))) links.unshift({ label: `${labelText(world.name)} (whole Place)`, path: `${base}/place.glb`, format: 'world-glb' })
+      const links: ModelLink[] = models.map(({ scan }) => ({ label: oneLine(scan.name || scan.filename), path: `${base}/scans/${encodeURIComponent(scan.filename)}`, format: 'scan-glb' }))
+      if (models.some(({ scan }) => scanTakesPartInThingMatching(scan))) links.unshift({ label: `${oneLine(world.name)} (whole Place)`, path: `${base}/place.glb`, format: 'world-glb' })
       return links
     },
   }

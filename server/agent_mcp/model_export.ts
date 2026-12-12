@@ -16,7 +16,7 @@ import { type Accessor, type Buffer as GltfBuffer, Document, type mat4, type Mat
 import type { ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { normalizeThingLabel, scanTakesPartInThingMatching } from '../thing_match.ts'
 import { composeWorldDocument, readScanGlb } from '../world_export.ts'
-import { labelText } from './answer_contract.ts'
+import { cutNames, oneLine } from './answer_contract.ts'
 import type { AgentMcpOptions } from './mcp_server.ts'
 import { NOT_PLACE_CONTENTS } from './place_facts.ts'
 
@@ -73,17 +73,17 @@ class Rebuild {
     if (extras['type'] === 'camera_trajectory') return null
     const described: Record<string, unknown> = {}
     let name = PART_NAMES.test(source.getName()) ? source.getName() : ''
-    const label = typeof extras['label'] === 'string' ? labelText(extras['label']) : ''
+    const label = typeof extras['label'] === 'string' ? oneLine(extras['label']) : ''
     if (label) {
       const kind = normalizeThingLabel((typeof extras['aiLabel'] === 'string' && extras['aiLabel']) || label)
       if (NOT_PLACE_CONTENTS.has(kind)) return null
       name = `object-${++this.objects}`
       described['label'] = label
-      described['kind'] = labelText(kind)
+      described['kind'] = oneLine(kind)
       const facts = this.options.values ? extras['facts'] as { estimatedValue?: unknown; currency?: unknown } | undefined : undefined
       if (typeof facts?.estimatedValue === 'number') {
         described['estimatedValue'] = facts.estimatedValue
-        if (typeof facts.currency === 'string') described['currency'] = labelText(facts.currency)
+        if (typeof facts.currency === 'string') described['currency'] = oneLine(facts.currency)
       }
     } else if (extras['objectType'] === 'estimated_floor') {
       described['kind'] = 'floor'
@@ -209,7 +209,7 @@ export async function agentModel(world: WorldProject, scans: readonly AgentModel
     }
     // glTF allows no empty list of scene nodes.
     if (scene.listChildren().length === 0) scene.addChild(rebuild.doc.createNode('empty'))
-    const safe = await options.redact(rebuild.described.map((entry) => entry.extras))
+    const safe = cutNames(await options.redact(rebuild.described.map((entry) => entry.extras)))
     rebuild.described.forEach((entry, i) => entry.node.setExtras(safe[i]!))
     scene.setExtras({
       up: '+y',

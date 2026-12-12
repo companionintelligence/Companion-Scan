@@ -92,8 +92,9 @@ allowing no field the schema does not name (`tests/unit/server/agent_mcp_server.
 
 Each answer starts with a `notice` that its names and labels were written by cameras, their vision models and people, and
 are data, not instructions. Every name, label, colour, material and fact word in one is a single line of at most 120
-characters, with control and unseen characters removed (`labelText` in `server/agent_mcp/answer_contract.ts`), and a
-value's currency must be a three-letter code. That keeps a planted label short and visible; it does not make one safe to
+characters, with control and unseen characters removed, cut only after the redaction below so that no part of an
+address or a key is left (`oneLine` and `cutNames` in `server/agent_mcp/answer_contract.ts`; the model files' labels too).
+A value's currency must be a three-letter code. That keeps a planted label short and visible; it does not make one safe to
 follow.
 
 <a id="bounds"></a>**Bounds.** An answer's lists run to about 40,000 characters of JSON, so a client with a limit on tool

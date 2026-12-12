@@ -71,6 +71,16 @@ test('what a person hid or renamed is as they left it, and a scan stands where t
   assertEquals([unplaced.translation ?? unplaced.matrix?.slice(12, 15) ?? [0, 0, 0], unplaced.extras], [[0, 0, 0], { scan: 'scan-home', frame: 'scan' }])
 })
 
+test('a long name is cut short in the file only once it is redacted, so no part of an address is left (MCP-08)', async () => {
+  const rename = (patchId: string, targetId: string, label: string) =>
+    ({ patchId, scope: 'object' as const, scanId: 'scan-home', targetId, createdAt: '2026-11-20T00:00:00.000Z', label })
+  // The chair's name ends in an address where a cut at 120 characters would split it.
+  const { objects, text } = await built({}, world([rename('p1', 'chair_001', `${'x'.repeat(108)} 1 Fixture Street`), rename('p2', 'lamp_003', 'y'.repeat(300))]))
+  assert(!text.includes('1 Fix'), 'part of the address is in the file')
+  assertEquals(objects.map((o) => (o['label'] as string).slice(-12)), ['xx [address]', `${'y'.repeat(11)}\u2026`])
+  assertEquals((objects[1]!['label'] as string).length, 120)
+})
+
 test('a file over the size limit leaves the point clouds out, and is refused when that is not enough', async () => {
   const full = (await built()).glb.byteLength
   const trimmed = await built({ maxBytes: full - 1 })

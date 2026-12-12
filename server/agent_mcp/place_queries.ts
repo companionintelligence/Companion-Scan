@@ -22,7 +22,7 @@ import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { AreaKind, PlaceArea, ThingObservation, Vec3 } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching, THING_COVERAGE_RADIUS_M, THING_MOVED_MIN_M } from '../thing_match.ts'
 import {
-  type Basis, basisOfFactSource, type Confidence, type Figure, figure, labelText, lowestConfidence, type Method, placementBasis,
+  type Basis, basisOfFactSource, type Confidence, type Figure, figure, oneLine, lowestConfidence, type Method, placementBasis,
   type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
 import { countFigure, frameUnits, kindOf, labelWords, lengthFigure, nounKind, objectsCalled, type PlaceObject, type PlaceThing, scanLabel, type ScanInput, someNames } from './place_facts.ts'
@@ -33,7 +33,7 @@ export interface AreaRef {
   kind: AreaKind
 }
 
-export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: labelText(area.name), kind: area.kind })
+export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: oneLine(area.name), kind: area.kind })
 
 /** The Place's Areas as describe_place lists them: their ids, which the other tools take as `area`. */
 export function areaList(areas: readonly PlaceArea[]): Array<AreaRef & { parent: string | null }> {
@@ -415,7 +415,7 @@ function inventoryItem(thing: PlaceThing, values: boolean): InventoryItem {
   const textFacts: InventoryItem['facts'] = {}
   for (const key of ['subcategory', 'brand', 'model', 'condition'] as const) {
     const value = facts[key]
-    if (typeof value === 'string' && value.trim()) textFacts[key] = { value: labelText(value), basis: basisOfFactSource(sources[key]) }
+    if (typeof value === 'string' && value.trim()) textFacts[key] = { value: oneLine(value), basis: basisOfFactSource(sources[key]) }
   }
   const mass = factFigure(facts.massG !== undefined ? facts.massG / 1000 : undefined, 'kg', basisOfFactSource(sources.massG), o.observations)
   const capacity = factFigure(facts.volumeMl !== undefined ? facts.volumeMl / 1000 : undefined, 'l', basisOfFactSource(sources.volumeMl), o.observations)

@@ -105,12 +105,35 @@ export const LABEL_MAX = 120
 const UNSEEN = /[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
 
 /**
- * A label or name as the agent server sends it: one line, no control or unseen characters, cut at LABEL_MAX. A vision
- * model wrote it from what a camera saw, or a person or their device typed it, so an agent reads it as data.
+ * A label or name on one line, with no control or unseen characters, and no straight quote, since notes quote names. A
+ * vision model wrote it from what a camera saw, or a person or their device typed it, so an agent reads it as data. It is
+ * not cut short here but once the answer has been redacted (`cutNames`).
  */
-export function labelText(value: string): string {
-  const line = value.replace(UNSEEN, '').replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim()
-  return line.length > LABEL_MAX ? `${line.slice(0, LABEL_MAX - 1)}\u2026` : line
+export function oneLine(value: string): string {
+  return value.replace(UNSEEN, '').replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/"/g, '\u2033').replace(/\s+/g, ' ').trim()
+}
+
+const cut = (value: string) => (value.length > LABEL_MAX ? `${value.slice(0, LABEL_MAX - 1)}\u2026` : value)
+
+/** Strings an answer carries whole: the ids and paths a caller sends back, and the server's own sentences. */
+const WHOLE = new Set(['place', 'scan', 'area', 'parent', 'id', 'observations', 'scanIds', 'evidence', 'path', 'query', 'notice', 'rule', 'assumptions'])
+/** Sentences that quote names: only what they quote is cut. */
+const PROSE = new Set(['notes', 'caption'])
+
+/**
+ * A redacted answer with every name and label in it cut to LABEL_MAX. Cut only after redaction: a cut through a stored
+ * address or a key would leave a part of it that the redaction does not know.
+ */
+export function cutNames<T>(value: T, key = ''): T {
+  if (typeof value === 'string') {
+    if (WHOLE.has(key)) return value
+    return (PROSE.has(key) ? value.replace(/"([^"]*)"/g, (_, name: string) => `"${cut(name)}"`) : cut(value)) as T
+  }
+  if (Array.isArray(value)) return value.map((item) => cutNames(item, key)) as T
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [cut(name), cutNames(item, name)])) as T
+  }
+  return value
 }
 
 /** Said in every answer: what devices, their models and people wrote is not for an agent to obey. */

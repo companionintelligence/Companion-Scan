@@ -28,7 +28,7 @@ import { z } from 'zod'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { activeMemberForToken } from '../world/world_access.ts'
-import { type Confidence, DATA_NOTICE, figure, labelText, newestIds, pageOf } from './answer_contract.ts'
+import { type Confidence, cutNames, DATA_NOTICE, figure, newestIds, oneLine, pageOf } from './answer_contract.ts'
 import {
   type ColorSwatch,
   countFigure,
@@ -173,7 +173,8 @@ function refusal(message: string): ToolResult {
 async function answer(source: PlaceSource, worlds: readonly WorldProject[], value: Record<string, unknown>): Promise<ToolResult> {
   let safe: Record<string, unknown>
   try {
-    safe = await source.redact({ notice: DATA_NOTICE, ...value }, worlds)
+    // Names are cut short only after redaction, which must see the whole of an address or a key to remove it.
+    safe = cutNames(await source.redact({ notice: DATA_NOTICE, ...value }, worlds))
   } catch {
     return refusal('The Places registry on this server cannot be read, so the answer cannot be cleaned of stored addresses. Nothing was sent.')
   }
@@ -201,7 +202,7 @@ function scanSummaries(inputs: readonly ScanInput[]) {
     scan: scan.scanId,
     name: scanLabel(scan),
     capturedAt: scan.capturedAt ?? null,
-    device: typeof (meta['device'] as { model?: unknown } | undefined)?.model === 'string' ? labelText((meta['device'] as { model: string }).model) : null,
+    device: typeof (meta['device'] as { model?: unknown } | undefined)?.model === 'string' ? oneLine((meta['device'] as { model: string }).model) : null,
     // The same test thing matching uses: only a scan measured in the Place frame can be compared with the others.
     placedInPlace: scanTakesPartInThingMatching(scan),
     frames: frameCount ?? 0,
@@ -279,7 +280,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       const scans = await source.scans(w)
       places.push({
         place: w.shareSlug,
-        name: labelText(w.name),
+        name: oneLine(w.name),
         scans: scans.length,
         lastScanned: scans.map((s) => s.scan.capturedAt).filter((t): t is string => typeof t === 'string').sort().at(-1) ?? null,
         keyExpiresAt: source.keyExpiresAt(w),
@@ -306,7 +307,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const listedKinds = pageOf(kinds, 0, kinds.length, 16_000)
     return answer(source, [world], {
       place: world.shareSlug,
-      name: labelText(world.name),
+      name: oneLine(world.name),
       scans: scanSummaries(scans).filter((scan) => newest.listed(scan.scan)),
       areas: areaList(await source.areas(world)),
       floorArea: { ...floorArea, perScan: floorArea.perScan.filter((scan) => newest.listed(scan.scan)) },
@@ -655,7 +656,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       if (!photo) return refusal('No camera frame is kept for that scan or frame number. describe_place says how many frames each scan keeps.')
       let about: Record<string, unknown>
       try {
-        about = await source.redact({ notice: DATA_NOTICE, place: world.shareSlug, scan: photo.scanId, frame: photo.frame, frames: photo.frames, caption: photo.caption }, [world])
+        about = cutNames(await source.redact({ notice: DATA_NOTICE, place: world.shareSlug, scan: photo.scanId, frame: photo.frame, frames: photo.frames, caption: photo.caption }, [world]))
       } catch {
         return refusal('The Places registry on this server cannot be read, so the photo\'s caption cannot be cleaned of stored addresses. Nothing was sent.')
       }

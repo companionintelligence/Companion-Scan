@@ -365,6 +365,27 @@ function busyHouse(walks = 42, things = 120): { house: WorldProject; inputs: Sca
   return { house: { ...world('busy', 'Busy', inputs.map((input) => input.scan)), things: matched.things, thingObservations: matched.observations } as WorldProject, inputs }
 }
 
+test('a name is cut short only after redaction, so no part of an address or a key is left (MCP-08)', async () => {
+  // Each ends just where a name is cut, after its 119th character.
+  const straddling = (secret: string) => `${'x'.repeat(108)} ${secret}`
+  const address = straddling('12 Example Lane')
+  const key = straddling('viewer-0000aaaa-1111-2222-3333-444455556666')
+  const scanned = { ...HOME.scans[0]!, name: address }
+  const source: PlaceSource = {
+    ...fakeSource([{ ...HOME, name: key, scans: [scanned] }]),
+    scans: async () => [{ scan: scanned, meta: { device: { model: key }, detections: [d(address, 0, 0), d(key, 2, 0)] }, frameCount: 10 }],
+    modelLinks: async () => [{ label: address, path: '/api/mcp/models/home/scans/a.glb', format: 'scan-glb' }],
+    photo: async () => ({ mimeType: 'image/jpeg' as const, base64: 'anBlZw==', caption: `Frame 0 from scan "${address}" (scan-home).`, scanId: 'scan-home', frame: 0, frames: 1 }),
+  }
+  const client = await connect({ source, photos: true })
+  for (const name of ['list_places', 'describe_place', 'list_objects', 'inventory', 'count_objects', 'room_colors', 'estimate_floor_area', 'get_3d_model', 'get_scan_photo', 'what_changed']) {
+    const result = await client.callTool({ name, arguments: {} }) as { content: Array<{ type: string; text?: string }> }
+    const sent = result.content.map((part) => part.text ?? '').join(' ')
+    assert(!sent.includes('12 Exa') && !sent.includes('viewer-0000'), `${name}: ${sent.match(/.{0,20}(12 Exa|viewer-0000).{0,20}/)?.[0]}`)
+  }
+  await client.close()
+})
+
 test('a busy Place is answered in bounded pages, with the newest ids of each object (MCP-09, OPENREALITY-05)', async () => {
   const { house, inputs } = busyHouse()
   const client = await connect({ source: { ...fakeSource([house]), scans: async () => inputs } })
