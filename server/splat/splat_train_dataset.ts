@@ -49,6 +49,7 @@ import * as fs from 'node:fs/promises'
 import { readBytes } from '../fs_util.ts'
 import type { SplatBlurFilterRecord, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
+import { majorityEpoch, recordEpoch } from '../../src/shared/keyframe-epoch.ts'
 import { blurFilterSettings, filterSessionFrames } from './splat_frame_selection.ts'
 import { numFromEnv } from '../run_with_deadline.ts'
 
@@ -253,6 +254,11 @@ export interface BuildDatasetResult {
    * `fromSolver === 0` makes the whole frame metric.
    */
   posedFrames: { fromCapture: number; fromSolver: number }
+  /**
+   * Frames left out because their capture pose is from another stretch of tracking than the rest of the set's, so the two
+   * are in different coordinate frames. Not in `droppedFrames`: nothing is wrong with these but where they say they are.
+   */
+  otherEpochFrames: number
   /** Of the `fromCapture` frames, those given a refined pose ({@link BuildDatasetOptions.refinedPoses}). They are in the capture's frame. */
   refinedFrames: number
   /** Present when some frame needed a solver pose: how many the pose file covered, before the sharpness filter. */
@@ -312,6 +318,10 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   const solved = await readSolvedPoseFile(sessionDir)
   // Refined poses bring their own lens (or hold the recorded one), so the `colmap-poses` lens is not mixed in with them.
   const refined = opts.refinedPoses
+  // Capture poses share a coordinate frame only while tracking held, so the set takes them from the stretch with the most
+  // posed frames: the rule of the other readers that place frames together (src/shared/keyframe-epoch.ts).
+  const epoch = majorityEpoch(records.filter(recordHasPose).map(recordEpoch))
+  let otherEpoch = 0
   // `viewPose` is the pose before refinement, which is what the sharpness filter groups views by.
   let posed: Array<{ file: string; fromSolver: boolean; refined: boolean; viewPose: number[][]; frame: NerfstudioFrame }> = []
   let dropped = 0
@@ -327,6 +337,10 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     let poseFromSolver = false
     let better: number[][] | undefined
     if (recordHasPose(rec)) {
+      if (recordEpoch(rec) !== epoch) {
+        otherEpoch++
+        continue
+      }
       better = refined?.poses.get(file)
       transform = poseToMatrix(rec.pose ?? {})
     } else {
@@ -512,6 +526,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     droppedFrames: dropped,
     ...(blurFilter ? { blurFilter } : {}),
     posedFrames: { fromCapture, fromSolver },
+    otherEpochFrames: otherEpoch,
     refinedFrames,
     ...(poseCoverage ? { poseCoverage } : {}),
   }

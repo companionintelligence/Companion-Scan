@@ -209,6 +209,13 @@ Convention notes baked in from the spike:
 - **No axis flip.** Companion-Scan / WebXR / three.js poses are already in the
   OpenGL/Blender camera-to-world convention Nerfstudio expects. The pose
   position + quaternion drop straight into the 4×4 `transform_matrix`.
+- **One stretch of tracking.** Frames taken before and after the AR runtime lost
+  its place, or moved its origin, carry positions that do not line up. Each frame
+  says which stretch it is from (`epoch`), and the set takes the stretch with the
+  most posed frames, as `pose-refine` and the Mac solver do. The manifest's
+  `otherEpochFrames` and the job's result say how many were left out
+  (`tests/unit/server/splat_train_epochs.test.ts`). To use the whole walk, capture
+  it again without a break in tracking.
 - **Real image dims.** Frame width/height are read from the actual JPEG's
   Start-Of-Frame marker, never trusted from `keyframes.jsonl` (the phone
   downscales frames, so the recorded dims can drift). `fl_x`/`fl_y` are derived

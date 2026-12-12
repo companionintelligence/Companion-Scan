@@ -640,6 +640,8 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   blurFilter?: SplatBlurFilterRecord
   /** Present when some frame needed a pose solver's pose: how many it covered, and why a short share was used. */
   poseCoverage?: SplatPoseCoverage
+  /** Present when frames were left out: how many carry a pose from another stretch of tracking than the set's. */
+  otherEpochFrames?: number
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
   /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */

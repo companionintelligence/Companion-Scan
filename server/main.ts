@@ -6197,7 +6197,10 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       if (result.status === 'ok') {
         currentJob.status = 'completed'
         const refined = result.manifest.refinedPoses
-        currentJob.result = splatTrainResult(result.manifest.tool) + (!refined
+        const otherEpoch = result.manifest.otherEpochFrames ?? 0
+        currentJob.result = splatTrainResult(result.manifest.tool) + (otherEpoch > 0
+          ? ` ${otherEpoch} frame(s) from another stretch of tracking were left out: their positions do not line up with the rest.`
+          : '') + (!refined
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
