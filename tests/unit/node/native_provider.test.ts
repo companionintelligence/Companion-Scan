@@ -1265,15 +1265,18 @@ test('the plugin is registered under the name the web side looks it up by, and a
     assert.match(java, new RegExp(`@PluginMethod\\s+public void ${method}\\(PluginCall call\\)`), `Android implements ${method}`)
   }
   const listened = [...new Set([...provider.matchAll(/plugin\.addListener\('(\w+)'/g)].map((m) => m[1]!))].sort()
-  assert.deepEqual(listened, ['error', 'failed', 'hits', 'planes', 'points', 'pose', 'reset', 'tracking'])
-  const iosEvents = new Set([...withoutComments(swift).matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
+  assert.deepEqual(listened, ['error', 'failed', 'hits', 'lidar', 'planes', 'points', 'pose', 'reset', 'tracking'])
+  // The LiDAR layer's event is sent from the plugin's extension for it, not from ScanARPlugin.swift itself.
+  const lidarSwift = read('mobile/ios/App/App/ScanARPlugin+Lidar.swift')
+  const iosEvents = new Set([...withoutComments(`${swift}\n${lidarSwift}`).matchAll(/notifyListeners\("(\w+)"/g)].map((m) => m[1]!))
   const renderer = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')
   const androidEvents = new Set([...withoutComments(renderer).matchAll(/plugin\.emit\("(\w+)"/g)].map((m) => m[1]!))
   // Android reports a failure through ScanARPlugin.fail(), which emits `error`; every other event the renderer emits itself.
   if (/void fail\(String message\)[\s\S]*?emit\("error"/.test(java)) androidEvents.add('error')
   // A failure is each platform's own: ARKit's is `failed`, with its error code, after which iOS restarts nothing; ARCore's is `error`.
-  // Only ARKit starts a session again in a new frame by itself, and says so with `reset`.
-  const iosOnly = ['failed', 'reset']
+  // Only ARKit starts a session again in a new frame by itself, and says so with `reset`. Only an iPhone or iPad with a LiDAR
+  // scanner sends `lidar` (the layer of src/ar/lidar-layer.ts); the Android plugin has no such sensor path.
+  const iosOnly = ['failed', 'lidar', 'reset']
   const androidOnly = ['error']
   for (const event of listened) {
     assert.equal(iosEvents.has(event), !androidOnly.includes(event), `iOS ${androidOnly.includes(event) ? 'does not send' : 'sends'} ${event}`)
@@ -1283,6 +1286,11 @@ test('the plugin is registered under the name the web side looks it up by, and a
   assert.match(provider, /if \(capabilities\?\.planes === true\) \{/, 'the planes listener waits for the capability')
   assert.match(swift, /"planes": supported,/, 'and the iOS plugin announces it')
   assert.match(java, /result\.put\("planes", true\);/, 'and the Android plugin announces it')
+  // And for `lidar`, which is asked for as well: the provider listens only where capabilities() says the plugin sends it and the
+  // person turned the layer on, the iOS plugin says so where the device has the scanner, and the Android plugin never does.
+  assert.match(provider, /const lidar = this\.lidarWanted\(\) && capabilities\?\.supported === true && capabilities\.lidar === true\s*if \(lidar\) \{\s*const handle = await plugin\.addListener\('lidar'/, 'the lidar listener waits for the person and the capability')
+  assert.match(swift, /"lidar": supported && ARWorldTrackingConfiguration\.supportsFrameSemantics\(\.sceneDepth\),/, 'and the iOS plugin announces it where ARKit has scene depth')
+  assert.doesNotMatch(java, /put\("lidar"/, 'the Android plugin announces none')
 })
 
 /** The fields of the exported TypeScript interface `name`, in order, each with `?` when it is optional. */

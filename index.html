@@ -298,6 +298,21 @@
         </a>
       </div>
 
+      <!-- The LiDAR layer's switch (src/ar/lidar-layer.ts). Ships `hidden` and is unhidden by main.ts only in the iOS app on a
+           phone or pad whose plugin says it has a LiDAR scanner, so it costs no words anywhere else (the startup budget counts
+           what is not hidden, tests/support/startup-budget.ts). Off until the person turns it on, and here, not in the scan,
+           because the plugin is told at the session's start whether to run the scanner's depth at all. The note under it is the
+           switch's description for a screen reader always, and is shown once the switch is on: the words are few because this
+           screen has a budget (tests/unit/node/lidar_layer_setting.test.ts holds a LiDAR phone's screen to it), and the rest of
+           what is kept, and where it goes, is said again when the scan is saved (lidarStopLine). -->
+      <div id="lidar-layer-row" class="start-lidar" hidden>
+        <button type="button" id="lidar-layer-btn" class="start-lidar-switch" role="switch" aria-checked="false" aria-describedby="lidar-layer-note">
+          <span class="start-lidar-label">LiDAR depth points</span>
+          <span class="start-lidar-state" aria-hidden="true">Off</span>
+        </button>
+        <div id="lidar-layer-note" class="start-lidar-note" hidden>Saved in the 3D model, in colour.</div>
+      </div>
+
       <!-- A phone app with no Scan server (src/ui/no-server.ts): what needs one, and the way to add it. The
            controls that need one carry .needs-server and are hidden while there is none. -->
       <div id="no-server-note" class="start-no-server" hidden>

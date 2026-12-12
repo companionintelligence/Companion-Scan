@@ -10,9 +10,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  LIDAR_EVENT_POINT_LIMIT,
   aspectFromProjection,
   base64ToBytes,
   decodeFloat32Base64,
+  decodeLidarEvent,
   fovYDegFromProjection,
   isMatrix16,
   poseFromTransform,
@@ -20,6 +22,7 @@ import {
 } from '../../../src/ar/native-codec.ts'
 import * as codec from '../../../src/ar/native-codec.ts'
 import { classifyTracking } from '../../../src/ar/frame-epoch.ts'
+import { lidarEvent } from './support/fake-scan-ar.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -233,4 +236,75 @@ test('both plugins send the display-oriented pose in every pose event and captur
   assert.match(swift, /camera\.projectionMatrix\(for: \.portrait,/, 'in the orientation the projection is made for')
   // camera.transform is read for a position only (a hit's distance), which the turn does not change.
   for (const use of swift.matchAll(/camera\.transform[^\n]*/g)) assert.match(use[0], /^camera\.transform\.columns\.3/)
+})
+
+// ── decodeLidarEvent: the LiDAR layer's points, as the iOS plugin writes them ────────────────────────────────────────────────────
+
+test('a lidar event decodes to the positions, colours and confidences the plugin wrote, to the bit', () => {
+  const batch = decodeLidarEvent(lidarEvent([
+    { x: 1.5, y: -0.25, z: -3.125, rgb: [255, 0, 7], confidence: 2 },
+    { x: -0.0625, y: 4, z: 0.5, rgb: [1, 2, 3], confidence: 1 },
+  ]))
+  assert.ok(batch)
+  // Exact in float32: every value here is a binary fraction.
+  assert.deepEqual(Array.from(batch.xyz), [1.5, -0.25, -3.125, -0.0625, 4, 0.5])
+  assert.deepEqual(Array.from(batch.rgb), [255, 0, 7, 1, 2, 3])
+  assert.deepEqual(Array.from(batch.confidence), [2, 1])
+  assert.deepEqual(batch.source, { stride: 4, minConfidence: 1, minDepthM: 0.2, maxDepthM: 5, depthWidth: 256, depthHeight: 192 })
+})
+
+test('the arrays come out the size of their point count, and as the types the cloud takes', () => {
+  const batch = decodeLidarEvent(lidarEvent(Array.from({ length: 5 }, (_, i) => ({ x: i, y: 0, z: -1 }))))!
+  assert.ok(batch.xyz instanceof Float32Array)
+  assert.ok(batch.rgb instanceof Uint8Array)
+  assert.ok(batch.confidence instanceof Uint8Array)
+  assert.equal(batch.xyz.length, 15)
+  assert.equal(batch.rgb.length, 15)
+  assert.equal(batch.confidence.length, 5)
+})
+
+test('a lidar event that is not one the cloud can take is refused whole, and never half-read', () => {
+  const good = lidarEvent([{ x: 1, y: 1, z: -1 }, { x: 2, y: 1, z: -1 }])
+  assert.ok(decodeLidarEvent(good))
+  const bad: Array<[string, unknown]> = [
+    ['not an object', 'lidar'],
+    ['null', null],
+    ['no count', { ...good, count: undefined }],
+    ['a zero count', { ...good, count: 0 }],
+    ['a count that is not whole', { ...good, count: 1.5 }],
+    ['a count that is not a number', { ...good, count: '2' }],
+    ['a count past the limit', { ...good, count: LIDAR_EVENT_POINT_LIMIT + 1 }],
+    ['a count the positions do not fill', { ...good, count: 3 }],
+    ['a count the positions overfill', { ...good, count: 1 }],
+    ['no positions', { ...good, xyzBase64: undefined }],
+    ['positions that are not base64', { ...good, xyzBase64: '***' }],
+    ['colours of another size', { ...good, rgbBase64: Buffer.alloc(5).toString('base64') }],
+    ['confidences of another size', { ...good, confidenceBase64: Buffer.alloc(3).toString('base64') }],
+    ['colours that are not base64', { ...good, rgbBase64: '%%%' }],
+  ]
+  for (const [name, event] of bad) assert.equal(decodeLidarEvent(event), null, name)
+})
+
+test('what the plugin says it unprojected with is kept only when all of it reads, and never invented', () => {
+  const good = lidarEvent([{ x: 1, y: 1, z: -1 }])
+  for (const [name, change] of [
+    ['a stride of 0', { stride: 0 }],
+    ['a stride that is not whole', { stride: 2.5 }],
+    ['a confidence floor past high', { minConfidence: 3 }],
+    ['a negative nearest depth', { minDepthM: -1 }],
+    ['a farthest depth that is not past the nearest', { minDepthM: 5, maxDepthM: 5 }],
+    ['a depth map of no width', { depthWidth: 0 }],
+    ['a depth map height that is a string', { depthHeight: '192' }],
+    ['a stride that is missing', { stride: undefined }],
+  ] as Array<[string, Record<string, unknown>]>) {
+    const batch = decodeLidarEvent({ ...good, ...change })
+    assert.ok(batch, `${name}: the points are still good`)
+    assert.equal(batch.source, undefined, name)
+  }
+})
+
+test('the largest event the limit allows is decoded, and no more than that', () => {
+  const points = Array.from({ length: 2048 }, (_, i) => ({ x: i, y: 0, z: -1 }))
+  assert.equal(decodeLidarEvent(lidarEvent(points))!.xyz.length, 2048 * 3)
+  assert.equal(LIDAR_EVENT_POINT_LIMIT, 50_000)
 })

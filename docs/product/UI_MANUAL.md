@@ -452,7 +452,9 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   scan where applicable and records its job history.
 - **Scene layers**: one checkbox per layer type that has something to show (point cloud,
   meshes, floors, detections, labels, camera path, camera frustums, RGB frames, the 4D person
-  and the calibration anchors; the depth, semantic-mask and splat rows are not listed), with
+  and the calibration anchors, and Depth for a Place with a scan that kept the LiDAR depth
+  layer, which starts hidden; the semantic-mask and splat rows are not listed, and Depth is
+  not either for a Place with no such scan: `tests/unit/node/lidar_layer_editor.test.ts`), with
   counts that read "N items", "N frames", "no frames" or "none" and their provenance;
   toggles drive global layer visibility (`viewer.ts:1182-1215`, counts
   `1305-1325`, visibility model `1329-1372`).

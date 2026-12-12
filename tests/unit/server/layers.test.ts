@@ -30,7 +30,7 @@ test('manifest visibleByDefault matches the editor default for every layer type'
   const viewer = viewerDefaults()
   // A scan that carries keyframes — the case where the two used to diverge,
   // because `hasFrames` flipped rgbFrames visible in the manifest only.
-  for (const meta of [{}, { pointCount: 100, detectionCount: 2, poseCount: 40, keyframeCount: 12 }]) {
+  for (const meta of [{}, { pointCount: 100, detectionCount: 2, poseCount: 40, keyframeCount: 12 }, { pointCount: 100, lidarPointCount: 840_000 }]) {
     for (const layer of defaultLayerIndex(meta)) {
       assertEquals(
         layer.visibleByDefault,
@@ -54,4 +54,37 @@ test('defaultLayerIndex still reports a sidecar source for keyframe layers', () 
   assertEquals(rgb?.source, 'sidecar')
   assertEquals(rgb?.count, 9)
   assertEquals(rgb?.visibleByDefault, false)
+})
+
+test('a scan that kept a LiDAR layer says its Depth is in the GLB, still hidden by default; every other scan is as it was', () => {
+  const none = defaultLayerIndex({})
+  const depthOf = (index: ReturnType<typeof defaultLayerIndex>) => index.find((layer) => layer.type === 'depth')
+  assertEquals(depthOf(none), {
+    id: 'layer-depth',
+    type: 'depth',
+    label: 'Depth',
+    visibleByDefault: false,
+    encodedInGlb: false,
+    source: 'future',
+    count: null,
+  })
+  const kept = defaultLayerIndex({ lidarPointCount: 840_000 })
+  assertEquals(depthOf(kept), {
+    id: 'layer-depth',
+    type: 'depth',
+    label: 'Depth',
+    visibleByDefault: false,
+    encodedInGlb: true,
+    source: 'glb',
+    count: 840_000,
+  })
+  // Nothing but Depth moved, with or without the rest of a scan's counts.
+  const rest = (index: ReturnType<typeof defaultLayerIndex>) => index.filter((layer) => layer.type !== 'depth')
+  assertEquals(rest(kept), rest(none))
+  const counts = { pointCount: 100, detectionCount: 2, poseCount: 40, keyframeCount: 12 }
+  assertEquals(rest(defaultLayerIndex({ ...counts, lidarPointCount: 5 })), rest(defaultLayerIndex(counts)))
+  // A count that is not a positive number is not a layer: the index is the one a scan without it gets.
+  for (const bad of [0, -3, Number.NaN, Number.POSITIVE_INFINITY, '5', null, undefined, {}]) {
+    assertEquals(defaultLayerIndex({ lidarPointCount: bad }), none, String(bad))
+  }
 })

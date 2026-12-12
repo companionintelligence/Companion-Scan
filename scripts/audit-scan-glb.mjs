@@ -22,6 +22,12 @@
  * not add up to its own segment total. Those are the shape of this repo's recurring defect —
  * reporting success it has not earned — so they are errors here, not prose in a doc.
  *
+ * A scan can also carry a second point cloud: the LiDAR depth layer (src/shared/lidar-glb.ts), the raw
+ * depth points of a LiDAR iPhone or iPad, in nodes of their own. They are not the feature cloud, and every number
+ * this script has always reported about "the point cloud" (the vertex count a manifest is compared with, the
+ * extent, "no POINTS geometry") is still the feature cloud's. The layer is counted and checked apart, and
+ * appears in a report only for a file that has one.
+ *
  * Reuses the existing domain contract rather than inventing one (ADR 0001): NODE_PROVENANCE_KEYS
  * from src/shared/provenance.ts is the single source of truth for which keys must be present,
  * and for the node-only invariant checked below; the manifest field names checked in
@@ -32,9 +38,10 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import process from 'node:process'
-import { NodeIO, Primitive } from '@gltf-transform/core'
+import { Accessor, NodeIO, Primitive } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import draco3d from 'draco3dgltf'
+import { LIDAR_NODE_TYPE } from '../src/shared/lidar-glb.ts'
 import { NODE_PROVENANCE_KEYS } from '../src/shared/provenance.ts'
 
 /**
@@ -117,6 +124,27 @@ function mul4(a, b) {
  * implementations across two runtimes, not a missing shared module. Keep them in step.
  */
 export function pointCloudBounds(doc) {
+  return boundsOfPoints(doc, (node) => !isLidarNode(node))
+}
+
+/** The same bounds for the LiDAR depth layer's points alone (see `pointCloudBounds`), or an empty result for a file with none. */
+export function lidarLayerBounds(doc) {
+  return boundsOfPoints(doc, isLidarNode)
+}
+
+/**
+ * True for a node of the LiDAR depth layer: tagged itself, or under the tagged group. After the optimize pass the Points
+ * nodes keep their own tag (the pass leaves a Points node where it was), and the check also looks upward so a group
+ * that was kept and a child that lost its extras are still the layer.
+ */
+export function isLidarNode(node) {
+  for (let n = node; n; n = n.getParentNode()) {
+    if (n.getExtras()?.type === LIDAR_NODE_TYPE) return true
+  }
+  return false
+}
+
+function boundsOfPoints(doc, wanted) {
   const min = [Infinity, Infinity, Infinity]
   const max = [-Infinity, -Infinity, -Infinity]
   let count = 0
@@ -125,7 +153,7 @@ export function pointCloudBounds(doc) {
 
   const walk = (node, parent) => {
     const world = mul4(parent, nodeMatrixRowMajor(node.getMatrix()))
-    const mesh = node.getMesh()
+    const mesh = wanted(node) ? node.getMesh() : null
     if (mesh) {
       for (const prim of mesh.listPrimitives()) {
         if (prim.getMode() !== MODE_POINTS) continue
@@ -154,6 +182,102 @@ export function pointCloudBounds(doc) {
   }
   if (!count) return { count, nonFinite, min: null, max: null, size: null }
   return { count, nonFinite, min, max, size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]] }
+}
+
+// ── The LiDAR depth layer ───────────────────────────────────────────────────
+
+/** A 16-bit custom attribute is the one the optimize pass's quantizer rewrites as normalized 16-bit (src/shared/lidar-glb.ts). */
+const UNSIGNED_SHORT = Accessor.ComponentType.UNSIGNED_SHORT
+
+/**
+ * What a file holds of the LiDAR depth layer, or null when it holds none.
+ *
+ * Only reads: `lidarLayerFindings` is what judges it, so both can be tested against constructed files and numbers.
+ * `group` is the layer group's extras (the record the exporter wrote); `nodes` is one entry for each POINTS primitive under
+ * a tagged node, with what each of its attributes is.
+ */
+export function lidarLayerSummary(doc) {
+  const tagged = doc.getRoot().listNodes().filter(isLidarNode)
+  if (!tagged.length) return null
+  const nodes = []
+  const notPoints = []
+  let group = null
+  let vertices = 0
+  for (const node of tagged) {
+    const mesh = node.getMesh()
+    if (!mesh) {
+      group ??= node.getExtras() ?? null
+      continue
+    }
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getMode() !== MODE_POINTS) {
+        notPoints.push(node.getName() || '(unnamed)')
+        continue
+      }
+      const position = prim.getAttribute('POSITION')
+      const count = position ? position.getCount() : 0
+      vertices += count
+      const colour = prim.getAttribute('COLOR_0')
+      const confidence = prim.getAttribute('_CONFIDENCE')
+      nodes.push({
+        name: node.getName() || '(unnamed)',
+        epoch: node.getExtras()?.epoch ?? null,
+        count,
+        colour: colour ? colour.getCount() : 0,
+        confidence: confidence ? confidence.getCount() : 0,
+        wide: prim.listSemantics().filter((semantic) => semantic.startsWith('_')
+          && prim.getAttribute(semantic)?.getComponentType() === UNSIGNED_SHORT),
+      })
+    }
+  }
+  return { group, nodes, notPoints, vertices }
+}
+
+/**
+ * Everything wrong with the LiDAR depth layer of one file.
+ *
+ * `summary` is `lidarLayerSummary`'s. `sceneExtras` are the scene's, which say `lidarPointCount` when the capture kept a
+ * layer. A LOD file (`isLod`) holds a thinned copy, so the counts the scene and the record give are not compared with it;
+ * everything about the shape of the nodes is. Pure, so each finding can be tested against a constructed summary.
+ */
+export function lidarLayerFindings(summary, { sceneExtras = {}, isLod = false, nonFinite = 0 } = {}) {
+  const out = []
+  const note = (severity, message) => out.push({ severity, message })
+  const said = sceneExtras.lidarPointCount
+  if (!summary) {
+    // A scene that says it has a layer and a file that holds none: the layer was lost on the way.
+    if (typeof said === 'number' && said > 0) {
+      note('error', `the scene says it carries ${said.toLocaleString()} LiDAR depth points, and the file has no LiDAR node — the layer was lost on the way`)
+    }
+    return out
+  }
+  for (const name of summary.notPoints) {
+    note('error', `LiDAR node "${name}" holds surface geometry, not points — the layer is a point cloud`)
+  }
+  for (const node of summary.nodes) {
+    if (node.count === 0) note('error', `LiDAR node "${node.name}" has no points`)
+    if (node.colour !== node.count) note('error', `LiDAR node "${node.name}" has ${node.count} points and ${node.colour} colours — each point carries the camera's colour`)
+    if (node.confidence !== node.count) note('error', `LiDAR node "${node.name}" has ${node.count} points and ${node.confidence} confidence values — each point carries its depth confidence`)
+    if (node.wide.length) {
+      note('error', `LiDAR node "${node.name}" has a 16-bit custom attribute (${node.wide.join(', ')}) — the optimize pass rewrites those as normalized 16-bit values, and a 0 or a 1 comes out as 0 or 65535; keep the layer's per-point data 8-bit`)
+    }
+  }
+  if (nonFinite) note('error', `${nonFinite} LiDAR depth points have non-finite coordinates`)
+  if (!isLod) {
+    if (typeof said === 'number' && said !== summary.vertices) {
+      note('error', `the scene says it carries ${said.toLocaleString()} LiDAR depth points, and its LiDAR nodes hold ${summary.vertices.toLocaleString()}`)
+    }
+    const recorded = summary.group?.pointCount
+    if (typeof recorded === 'number' && recorded !== summary.vertices) {
+      note('error', `the LiDAR layer's record says ${recorded.toLocaleString()} points, and its nodes hold ${summary.vertices.toLocaleString()}`)
+    }
+    for (const entry of Array.isArray(summary.group?.epochs) ? summary.group.epochs : []) {
+      const node = summary.nodes.find((candidate) => candidate.epoch === entry.epoch)
+      if (!node) note('error', `the LiDAR layer's record lists epoch ${entry.epoch}, and no node holds it`)
+      else if (node.count !== entry.count) note('error', `the LiDAR layer's record says epoch ${entry.epoch} holds ${entry.count} points, and its node holds ${node.count}`)
+    }
+  }
+  return out
 }
 
 // ── Cross-artifact coherence ────────────────────────────────────────────────
@@ -558,11 +682,15 @@ export async function auditGlb(target) {
   let triVerts = 0
   let emptyPrims = 0
 
+  // The LiDAR depth layer's meshes: counted by `lidarLayerSummary`, not here, so `pointVerts` stays the feature cloud's.
+  const lidarMeshes = new Set(nodes.filter(isLidarNode).map((node) => node.getMesh()).filter(Boolean))
   for (const mesh of root.listMeshes()) {
+    const lidar = lidarMeshes.has(mesh)
     for (const prim of mesh.listPrimitives()) {
       const pos = prim.getAttribute('POSITION')
       const n = pos ? pos.getCount() : 0
       if (n === 0) emptyPrims += 1
+      if (lidar) continue
       if (prim.getMode() === MODE_POINTS) pointVerts += n
       else triVerts += n
     }
@@ -578,11 +706,22 @@ export async function auditGlb(target) {
     note('error', `${bounds.nonFinite} POINTS vertices have non-finite coordinates`)
   }
 
+  // ── The LiDAR depth layer, when the file has one ──────────────────────────
+  const lidar = lidarLayerSummary(doc)
+  const lidarBounds = lidar ? lidarLayerBounds(doc) : null
+
   // ── Scene-level metadata ──────────────────────────────────────────────────
   const sceneExtras = scene?.getExtras() ?? {}
   for (const key of ['capturedAt', 'sessionId']) {
     if (!sceneExtras[key]) note('warn', `scene extras missing "${key}"`)
   }
+  // A LOD file holds a thinned copy of the layer, so its counts are not the scene's; the rest of the checks hold for it too.
+  const lidarFindings = lidarLayerFindings(lidar, {
+    sceneExtras,
+    isLod: /\.lod\d+\.glb$/.test(target),
+    nonFinite: lidarBounds?.nonFinite ?? 0,
+  })
+  for (const finding of lidarFindings) note(finding.severity, finding.message)
 
   // ── Semantic nodes the pipeline expects ───────────────────────────────────
   const byType = new Map()
@@ -679,6 +818,17 @@ export async function auditGlb(target) {
       detections: detections.length,
       nodesWithProvenance: withProvenance,
     },
+    // Only for a file that has the layer, so a report of any other file is what it always was.
+    ...(lidar
+      ? {
+        lidar: {
+          points: lidar.vertices,
+          epochs: lidar.nodes.map((node) => ({ name: node.name, epoch: node.epoch, points: node.count })),
+          extent: lidarBounds?.size ? lidarBounds.size.map((n) => Number(n.toPrecision(4))) : null,
+          record: lidar.group,
+        },
+      }
+      : {}),
     provenanceByKey: perKey,
     // toPrecision, not toFixed: a collapsed cloud rounds to 0.00 at two decimals and the
     // number that shows the defect disappears from the report.
@@ -791,6 +941,11 @@ function printReport(report) {
   console.log(`\n  GEOMETRY`)
   console.log(`    ${counts.pointVertices.toLocaleString()} point vertices · ${counts.triangleVertices.toLocaleString()} surface vertices`)
   console.log(`    ${counts.meshes} meshes · ${counts.nodes} nodes · ${counts.materials} materials`)
+  if (report.lidar) {
+    const { points, epochs, extent } = report.lidar
+    const box = extent ? ` · spans ${extent.map((n) => n.toFixed(Math.max(...extent) < 1 ? 4 : 1)).join(' x ')} m` : ''
+    console.log(`    ${points.toLocaleString()} LiDAR depth points in ${epochs.length} ${epochs.length === 1 ? 'epoch' : 'epochs'}${box} (the layer, counted apart from the point vertices above)`)
+  }
   if (report.pointCloudExtent) {
     const [w, h, d] = report.pointCloudExtent
     const dp = Math.max(w, h, d) < 1 ? 4 : 1

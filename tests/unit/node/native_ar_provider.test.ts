@@ -18,11 +18,13 @@ import * as THREE from 'three'
 import {
   FRAME_S,
   IDENTITY,
+  LIDAR_PHONE_CAPABILITIES,
   ScriptedPhone,
   fakeCanvas,
   fakeJpegFrame,
   fakePlugin,
   fakeRenderer,
+  lidarEvent,
   perspective,
   providerOptions as options,
   translation,
@@ -1018,4 +1020,167 @@ test('captureFrame passes native portrait intrinsics onto RawFrame when provided
   await provider.start(fakeCanvas())
   const raw = await provider.captureFrame(100)
   assert.deepEqual(raw.intrinsics, { fx: 1400, fy: 1400, cx: 2, cy: 1, width: raw.width, height: raw.height })
+})
+
+// ── The LiDAR depth layer (src/ar/native.ts, NativeLidarEvent in src/ar/native-bridge.ts) ───────────────────────────────────────
+
+/** A plugin whose phone has a LiDAR scanner. */
+function lidarPlugin() {
+  const plugin = fakePlugin()
+  plugin.capabilities = async () => ({ ...LIDAR_PHONE_CAPABILITIES })
+  return plugin
+}
+
+test('the LiDAR layer is off unless asked for: the start is the one it always was, and nothing listens for a lidar event', async () => {
+  // Even on a phone that says it has the scanner, and even when a lidar event comes anyway.
+  const plugin = lidarPlugin()
+  const provider = new NativeARProvider(options(plugin))
+  await provider.start(fakeCanvas())
+  assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }], 'no lidar key at all, not lidar: false')
+  assert.equal(plugin.listenerCount('lidar'), 0)
+  assert.equal(provider.lidarActive(), false)
+  plugin.emit('pose', { timestamp: 1, transform: IDENTITY, projection: perspective(60, 0.75), tracking: 'normal' })
+  plugin.emit('lidar', lidarEvent([{ x: 0, y: 0, z: -2 }]))
+  assert.deepEqual(provider.lidarPoints(), [])
+})
+
+test('asked for on a phone that has the scanner, the start carries lidar: true, and one listener takes the events', async () => {
+  const plugin = lidarPlugin()
+  const provider = new NativeARProvider(options(plugin, { lidar: true }))
+  await provider.start(fakeCanvas())
+  assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20, lidar: true }])
+  assert.equal(plugin.listenerCount('lidar'), 1)
+  assert.equal(provider.lidarActive(), true)
+})
+
+test('asked for on a phone without the scanner, or on one that does not say, nothing is asked of the plugin', async () => {
+  for (const capabilities of [
+    { platform: 'ios', engine: 'arkit', supported: true, depth: false, worldMap: true },
+    { platform: 'ios', engine: 'arkit', supported: true, depth: false, worldMap: true, lidar: false },
+    { platform: 'android', engine: 'arcore', supported: true, depth: true },
+    { ...LIDAR_PHONE_CAPABILITIES, supported: false },
+  ] as const) {
+    const plugin = fakePlugin()
+    plugin.capabilities = async () => ({ ...capabilities })
+    const provider = new NativeARProvider(options(plugin, { lidar: true }))
+    await provider.start(fakeCanvas())
+    assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }], JSON.stringify(capabilities))
+    assert.equal(plugin.listenerCount('lidar'), 0, JSON.stringify(capabilities))
+    assert.equal(provider.lidarActive(), false)
+  }
+})
+
+test('the LiDAR choice can be a function, and is read at each start: the person may change it between scans', async () => {
+  let wanted = false
+  const plugin = lidarPlugin()
+  const provider = new NativeARProvider(options(plugin, { lidar: () => wanted }))
+  await provider.start(fakeCanvas())
+  assert.equal(provider.lidarActive(), false)
+  provider.stop()
+  await settle()
+  wanted = true
+  await provider.start(fakeCanvas())
+  assert.equal(provider.lidarActive(), true)
+  assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }, { depth: false, hitGrid: 20, lidar: true }])
+  provider.stop()
+  await settle()
+  wanted = false
+  await provider.start(fakeCanvas())
+  assert.equal(provider.lidarActive(), false)
+  assert.equal(plugin.startOptions[2]!.lidar, undefined)
+})
+
+test('lidarPoints hands each batch over once, decoded, in the order it arrived, with the settings the plugin named', async () => {
+  const plugin = lidarPlugin()
+  const provider = new NativeARProvider(options(plugin, { lidar: true }))
+  await provider.start(fakeCanvas())
+  const phone = new ScriptedPhone(plugin)
+  phone.walk(3)
+  plugin.emit('lidar', lidarEvent([{ x: 1, y: 2, z: -3, rgb: [10, 20, 30], confidence: 1 }, { x: 0.5, y: 0.25, z: -1, rgb: [40, 50, 60], confidence: 2 }], phone.t))
+  phone.walk(1)
+  plugin.emit('lidar', lidarEvent([{ x: -1, y: 0, z: -2 }], phone.t, { depthWidth: 640, depthHeight: 480 }))
+  const frames = provider.lidarPoints()
+  assert.equal(frames.length, 2)
+  assert.deepEqual(Array.from(frames[0]!.batch.xyz), [1, 2, -3, 0.5, 0.25, -1])
+  assert.deepEqual(Array.from(frames[0]!.batch.rgb), [10, 20, 30, 40, 50, 60])
+  assert.deepEqual(Array.from(frames[0]!.batch.confidence), [1, 2])
+  assert.deepEqual(frames[0]!.batch.source, { stride: 4, minConfidence: 1, minDepthM: 0.2, maxDepthM: 5, depthWidth: 256, depthHeight: 192 })
+  assert.equal(frames[1]!.batch.source!.depthWidth, 640)
+  assert.deepEqual(provider.lidarPoints(), [], 'each is returned once')
+})
+
+test('a batch is filed under the epoch of the frame it was captured in, not the one the page is in when it reads it', async () => {
+  const plugin = lidarPlugin()
+  const provider = new NativeARProvider(options(plugin, { lidar: true }))
+  await provider.start(fakeCanvas())
+  const phone = new ScriptedPhone(plugin)
+  phone.walk(30)
+  const first = provider.getFrameEpoch!()
+  const before = phone.t
+  plugin.emit('lidar', lidarEvent([{ x: 0, y: 0, z: -2 }], before))
+  // ARKit starts the session again in a new frame half a second on; the old frame's batch is still waiting to be read.
+  phone.track('notAvailable')
+  phone.t += 0.5
+  plugin.emit('reset', { timestamp: phone.t, session: 2, reason: 'interruption' })
+  assert.equal(provider.getFrameEpoch!(), first + 1)
+  phone.send()
+  phone.walk(5)
+  plugin.emit('lidar', lidarEvent([{ x: 0, y: 0, z: -2 }], phone.t))
+  const frames = provider.lidarPoints()
+  assert.deepEqual(frames.map((frame) => frame.epoch), [first, first + 1], 'the batch read in the old frame is not moved into the new one')
+  assert.equal(frames[0]!.timestampMs, before * 1000)
+})
+
+test('an event that does not read is dropped, with one line in the log a session, and the good ones after it still arrive', async () => {
+  const warnings: unknown[][] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args) }
+  try {
+    const plugin = lidarPlugin()
+    const provider = new NativeARProvider(options(plugin, { lidar: true }))
+    await provider.start(fakeCanvas())
+    const good = lidarEvent([{ x: 1, y: 1, z: -1 }])
+    plugin.emit('lidar', { ...good, count: 2 }) // the arrays are one point
+    plugin.emit('lidar', { ...good, xyzBase64: '!!!not base64!!!' })
+    plugin.emit('lidar', null)
+    plugin.emit('lidar', { ...good, count: 1_000_000 })
+    assert.deepEqual(provider.lidarPoints(), [])
+    assert.equal(warnings.filter((args) => String(args[0]).includes('lidar')).length, 1)
+    plugin.emit('lidar', good)
+    assert.equal(provider.lidarPoints().length, 1)
+  } finally {
+    console.warn = warn
+  }
+})
+
+test('batches a page leaves unread are bounded: past the limit the newest are dropped', async () => {
+  const plugin = lidarPlugin()
+  const provider = new NativeARProvider(options(plugin, { lidar: true }))
+  await provider.start(fakeCanvas())
+  for (let i = 0; i < 30; i++) plugin.emit('lidar', lidarEvent([{ x: i, y: 0, z: -1 }], 1 + i))
+  const frames = provider.lidarPoints()
+  assert.equal(frames.length, 8)
+  assert.equal(frames[0]!.batch.xyz[0], 0, 'the oldest are the ones kept')
+})
+
+test('a stop takes the listener away and the pending batches with it, and a session that failed drops what it had gathered', async () => {
+  const stopped = lidarPlugin()
+  const provider = new NativeARProvider(options(stopped, { lidar: true }))
+  await provider.start(fakeCanvas())
+  stopped.emit('lidar', lidarEvent([{ x: 1, y: 1, z: -1 }]))
+  provider.stop()
+  await settle()
+  assert.equal(stopped.listenerCount('lidar'), 0, 'the lidar listener is gone')
+  assert.equal(provider.lidarActive(), false)
+  assert.deepEqual(provider.lidarPoints(), [])
+  stopped.emit('lidar', lidarEvent([{ x: 2, y: 2, z: -1 }]))
+  assert.deepEqual(provider.lidarPoints(), [], 'and an event sent after the stop is not kept')
+
+  const failed = lidarPlugin()
+  const second = new NativeARProvider(options(failed, { lidar: true }))
+  await second.start(fakeCanvas())
+  failed.emit('lidar', lidarEvent([{ x: 1, y: 1, z: -1 }]))
+  failed.emit('failed', { code: 200, domain: 'com.apple.arkit.error', message: 'world tracking failed' })
+  await settle()
+  assert.deepEqual(second.lidarPoints(), [])
 })

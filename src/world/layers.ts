@@ -59,21 +59,32 @@ export const LAYER_LABELS: Record<LayerType, string> = {
   anchor: 'Calibration anchors',
 }
 
+/**
+ * What each layer says about one scan, from the scan's sidecar (`meta`).
+ *
+ * `depth` is the LiDAR depth layer (src/shared/lidar-glb.ts), and it is in the GLB only when the capture kept one: the
+ * exporter writes `lidarPointCount` into the sidecar then, and only then. Every other scan's Depth stays `future`, as it
+ * always was. It is hidden by default either way (`LAYERS_HIDDEN_BY_DEFAULT`).
+ */
 export function defaultLayerIndex(meta: Record<string, unknown>): LayerManifest[] {
   const pointCount = asNumber(meta['pointCount'])
   const detectionCount = asNumber(meta['detectionCount'])
   const poseCount = asNumber(meta['poseCount'])
   const keyframeCount = asNumber(meta['keyframeCount'])
+  const lidarPointCount = asNumber(meta['lidarPointCount'])
+  const hasLidar = (lidarPointCount ?? 0) > 0
 
   return LAYER_ORDER.map((type) => {
+    const lidar = type === 'depth' && hasLidar
     const encodedInGlb = type === 'points'
       || type === 'mesh'
       || type === 'floor'
       || type === 'detections'
       || type === 'labels'
       || type === 'cameraPath'
+      || lidar
     const hasFrames = (type === 'rgbFrames' || type === 'cameraFrustums') && (keyframeCount ?? 0) > 0
-    const future = !hasFrames && (type === 'rgbFrames' || type === 'depth' || type === 'splat' || type === 'semanticMasks')
+    const future = !hasFrames && !lidar && (type === 'rgbFrames' || type === 'depth' || type === 'splat' || type === 'semanticMasks')
     // `hasFrames` still decides `source` below (a scan with keyframes really does
     // have an rgbFrames sidecar), but it no longer forces the layer visible: the
     // editor has never shown RGB frames by default, so claiming otherwise here
@@ -86,7 +97,7 @@ export function defaultLayerIndex(meta: Record<string, unknown>): LayerManifest[
       visibleByDefault,
       encodedInGlb,
       source: hasFrames ? 'sidecar' : future ? 'future' : encodedInGlb ? 'glb' : 'derived',
-      count: layerCount(type, pointCount, detectionCount, poseCount, keyframeCount),
+      count: layerCount(type, pointCount, detectionCount, poseCount, keyframeCount, hasLidar ? lidarPointCount : null),
     }
   })
 }
@@ -97,8 +108,10 @@ function layerCount(
   detectionCount: number | null,
   poseCount: number | null,
   keyframeCount: number | null,
+  lidarPointCount: number | null,
 ): number | null {
   if (type === 'points') return pointCount
+  if (type === 'depth') return lidarPointCount
   if (type === 'detections' || type === 'labels') return detectionCount
   if (type === 'cameraFrustums' || type === 'rgbFrames') return keyframeCount ?? poseCount
   if (type === 'cameraPath') return poseCount
