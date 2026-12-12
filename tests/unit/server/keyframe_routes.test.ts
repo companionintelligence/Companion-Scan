@@ -1616,7 +1616,8 @@ test('finalize with registerScan:true registers a session-backed scan in the wor
     const row = world.scans.find((s) => s.filename === `${sessionId}.glb`)
     assert(row, 'finalized session-backed scan appears in /worlds/default')
     assertEquals(row.name, 'Quest Living Room')
-    assertEquals(row.status, 'processing')
+    // Three frames are fewer than a camera solve needs, so the scan asks for a rescan (the walk test at the end of this file).
+    assertEquals(row.status, 'needs-rescan')
 
     const del = await server.request('DELETE', `/scans/${encodeURIComponent(`${sessionId}.glb`)}`)
     assertEquals(del.status, 200, del.text)
@@ -1712,5 +1713,83 @@ test('a withdrawal that reaches the server while finalize is registering the cap
     assertEquals(await listed(), [])
   } finally {
     await server.stop()
+  }
+})
+
+test('finalizing a walk as a scan queues its camera solve, which writes the first model; a short walk asks for a rescan', { skip: process.platform === 'win32' }, async () => {
+  const tools = await makeTempDir({ prefix: 'walk-colmap-' })
+  const cli = fileURLToPath(new URL('./fake_walk_colmap.ts', import.meta.url))
+  await fs.writeFile(`${tools}/colmap`, `#!/bin/sh\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o755 })
+  const server = await startServer({ env: { COLMAP_BIN: `${tools}/colmap` } })
+  try {
+    const walk = async (frames: number) => {
+      const sessionId = await streamSession(server, null, frames)
+      const finalize = async () => {
+        const reply = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+        assertEquals(reply.status, 200, reply.text)
+      }
+      await finalize()
+      const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>()
+      const scan = world.scans.find((candidate) => candidate.filename === `${sessionId}.glb`)!
+      const solves = async () => (await jobs(server)).filter((job) => job.type === 'colmap-poses' && job.scanId === scan.scanId)
+      const status = async () => (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string; status: string }> }>()
+        .scans.find((candidate) => candidate.filename === scan.filename)!.status
+      return { sessionId, finalize, solves, status }
+    }
+
+    const long = await walk(8)
+    const [queued] = await long.solves()
+    assert(queued, `no camera solve was queued\n${server.log()}`)
+    const solved = await untilWorldJobSettled(server, queued.jobId)
+    assertEquals([solved.status, solved.outcome], ['completed', undefined], `${solved.error ?? solved.result}\n${server.log()}`)
+    assert(await exists(`${server.dirs.scans}/${long.sessionId}.glb`), 'the solve wrote the model the scan names')
+    assertEquals(await long.status(), 'ready')
+    // Sent again, as when the reply was lost: the same frames are not solved twice.
+    await long.finalize()
+    assertEquals((await long.solves()).length, 1)
+
+    const short = await walk(7)
+    const [skipped] = await short.solves()
+    assertEquals([skipped?.status, skipped?.outcome], ['completed', 'skipped'])
+    assertStringIncludes(skipped!.result!, 'COLMAP skipped: only 7 camera frame(s)')
+    assertEquals(await short.status(), 'needs-rescan')
+    assertFalse(await exists(`${server.dirs.scans}/${short.sessionId}.glb`))
+    await short.finalize()
+    assertEquals((await short.solves()).length, 1)
+    assertEquals(await short.status(), 'needs-rescan')
+  } finally {
+    await server.stop()
+    await fs.rm(tools, { recursive: true })
+  }
+})
+
+test('withdrawing a walk while its camera solve runs stops the solve and takes the scan and the frames', { skip: process.platform === 'win32' }, async () => {
+  const tools = await makeTempDir({ prefix: 'walk-colmap-hang-' })
+  const cli = fileURLToPath(new URL('./fake_walk_colmap.ts', import.meta.url))
+  await fs.writeFile(`${tools}/colmap`, `#!/bin/sh\nFAKE_WALK_COLMAP_HANG_ON=exhaustive_matcher exec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o755 })
+  const server = await startServer({ env: { COLMAP_BIN: `${tools}/colmap` } })
+  try {
+    const sessionId = await streamSession(server, null, 8)
+    const finalized = await server.request('POST', `/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(finalized.status, 200, finalized.text)
+    const solve = (await jobs(server)).find((job) => job.type === 'colmap-poses')!
+    await untilJobStarted(server, solve.jobId)
+
+    const withdraw = () => server.request('DELETE', `/sessions/${sessionId}?withScans=1`)
+    let reply = await withdraw()
+    // 202 while the solve is stopping, as for any job reading the frames; asked again it is gone.
+    const deadline = Date.now() + JOB_TIMEOUT_MS
+    while (reply.status === 202 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      reply = await withdraw()
+    }
+    assert(reply.status === 200 || reply.status === 404, `${reply.status} ${reply.text}\n${server.log()}`)
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'the frames are gone')
+    assertFalse(await exists(`${server.dirs.scans}/${sessionId}.glb`))
+    const world = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ filename: string }> }>()
+    assert(!world.scans.some((scan) => scan.filename === `${sessionId}.glb`), 'the scan is gone')
+  } finally {
+    await server.stop()
+    await fs.rm(tools, { recursive: true })
   }
 })

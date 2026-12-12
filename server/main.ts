@@ -2128,6 +2128,41 @@ app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.j
   }
 })
 
+/**
+ * The fewest keyframes a walk registered as a scan needs before its camera solve is queued. Adopted, not measured
+ * (ADR 0005 rule 5): twice the frames a station-dome spot needs, and as many as a pose refinement does. A headset takes a
+ * frame for every 0.30 m or 20 degrees, so eight is a couple of metres of walking.
+ */
+const MIN_WALK_KEYFRAMES = 8
+
+/**
+ * Queues the camera solve for a walk `finalize` has just registered as a scan, as `finalizeStationCapture` does for a
+ * tripod's: a walk exports no model, and `colmap-poses` writes its first one. A `finalize` sent again queues nothing more
+ * for the same frames. A walk under `MIN_WALK_KEYFRAMES` is not solved: the job is recorded as skipped, with the reason,
+ * and the scan asks for a rescan. Call inside the world's write; returns the job it added, or null.
+ */
+function queueWalkSolve(
+  world: WorldProject,
+  scan: ScanManifest,
+  walk: { source: string; sessionId: string; frameCount: number; projectId: string | null; areaId: string | null },
+): WorldJob | null {
+  const solved = world.jobs.some((job) => job.type === 'colmap-poses' && job.scanId === scan.scanId &&
+    job.status !== 'failed' && job.payload?.['frameCount'] === walk.frameCount)
+  if (solved) return null
+  const { job, created } = findOrCreateWorldJob(world, 'colmap-poses', scan.scanId, walk)
+  if (created && walk.frameCount < MIN_WALK_KEYFRAMES) {
+    const reason = `only ${walk.frameCount} camera frame(s), and a reconstruction needs at least ${MIN_WALK_KEYFRAMES}. ` +
+      'Walk the room again, further and more slowly.'
+    job.status = 'completed'
+    job.progress = 1
+    job.result = `COLMAP skipped: ${reason}`
+    job.artifacts = [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { sessionId: walk.sessionId, skippedReason: reason } }]
+    stampJobOutcome(job)
+    scan.status = 'needs-rescan'
+  }
+  return created ? job : null
+}
+
 app.post('/sessions/:id/finalize', async (c) => {
   const id = c.req.param('id')
   const dir = sessionDir(id)
@@ -2181,19 +2216,23 @@ app.post('/sessions/:id/finalize', async (c) => {
     const sessionId = String(record['sessionId'])
     let registeredWorld: WorldProject | null = null
     let registeredScan: ScanManifest | null = null
+    let walkSolve: WorldJob | null = null
     if (wantsSessionScan) {
       const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
       if (projectId) await loadProjectWorld(projectId)
       let sidecar: Promise<void> | undefined
-      const updated = await updateWorld(targetSlug, (world) =>
-        registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, (write) => {
+      const updated = await updateWorld(targetSlug, (world) => {
+        const scan = registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, (write) => {
           sidecar = write
-        }),
-      )
+        })
+        const solve = queueWalkSolve(world, scan, { source, sessionId, frameCount: keyframeCount, projectId, areaId })
+        return { scan, solve }
+      })
       // Waited for, so that no sidecar is written after the withdrawal that waits for this has removed it.
       await sidecar
       registeredWorld = updated.world
-      registeredScan = updated.value
+      registeredScan = updated.value.scan
+      walkSolve = updated.value.solve
       glbFilename = registeredScan.filename
     }
 
@@ -2216,6 +2255,9 @@ app.post('/sessions/:id/finalize', async (c) => {
     await fs.writeFile(`${dir}/session.json`, JSON.stringify(record, null, 2))
     console.log(`[session] finalized ${sessionId} — ${keyframeCount} keyframes` +
       (glbFilename ? ` → ${glbFilename}` : ''))
+    // Started only now, with the record written: the job reads the session.
+    if (walkSolve?.status === 'queued') await completeJobSoon(registeredWorld!.shareSlug, walkSolve.jobId)
+    else if (walkSolve) broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: registeredWorld!.worldId, job: walkSolve }, scopeOfWorld(registeredWorld!))
 
     if (glbFilename?.endsWith('.glb') && !registeredScan) {
       try {
