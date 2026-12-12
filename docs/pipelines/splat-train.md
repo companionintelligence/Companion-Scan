@@ -154,6 +154,17 @@ Both write the same format, so `buildBrushDataset` reads either through one
 path (ADR 0001); COLMAP is tried first because it is the one that can run
 anywhere. See [`colmap-poses.md`](colmap-poses.md).
 
+LingBot-Map reconstructs a capped number of frames (`LINGBOT_MAP_MAX_FRAMES`,
+16 by default), spread over the whole walk, so on a long walk its pose file
+poses a small share of the frames. When it covers less than
+`SPLAT_TRAIN_MIN_POSE_COVERAGE` (0.8 by default) of the frames that carry no
+capture pose, `splat-train` asks COLMAP to pose them all and trains on COLMAP's
+poses. If COLMAP cannot (not installed, or the capture has no parallax), or
+`SPLAT_TRAIN_AUTO_POSES=0`, it trains on LingBot's share as before, and the
+manifest's `poseCoverage` (`needed`, `posed`, `source`, `partial`) says so
+(`tests/unit/server/splat_pose_coverage.test.ts`). A LingBot run that judged its
+own reconstruction degenerate is not a pose source at all.
+
 A session that has capture poses trains on them. To train on poses a `pose-refine`
 job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
 It is off by default. See [`pose-refine.md`](pose-refine.md).
@@ -609,6 +620,7 @@ right one for a room scan.
 | `error`: `brush exited 1: … no usable training views …` | The dataset's `images/` entries do not resolve | Should be impossible now (see the absolute-paths section). Check `ls -lL <session>/brush-dataset/images/` for dangling links. |
 | `error`: `brush exited 0 but produced no .ply in …` | Export landed outside the export dir | `find <session> -name 'splat_*.ply'` — a relative `--export-path` got through. |
 | `error`: `no camera poses: …` with `SPLAT_TRAIN_AUTO_POSES=0` | Auto-chaining disabled | Queue `colmap-poses` on the session by hand, then re-queue `splat-train`. |
+| `ok`, with `poseCoverage.partial` set | LingBot-Map posed only some of the frames and COLMAP could not pose the rest | The splat covers only the frames in `poseCoverage.posed`. Install COLMAP (or fix what `partial` names), then re-queue `splat-train`. |
 | `skipped`: `… does not take options the stage passes: …` | The installed COLMAP lacks an option name the stage passes (3.12, Ubuntu's apt package, lacks the `FeatureExtraction.*` ones) | Install COLMAP 3.13 or 4.x, or set `COLMAP_BIN` to one ([COLMAP_SETUP.md](../operations/COLMAP_SETUP.md#option-names-313-and-4x)). The names are read from the binary's own `-h` before any step runs (`tests/unit/server/splat_train_colmap_args.test.ts`). |
 | `error`: `feature_extractor failed (exit 1): … Failed to parse options …` | An enum value the installed build rejects | COLMAP validates option names *and* enum members strictly and aborts the step. The names, and the SIFT matcher's type (`SIFT` on 3.13, `SIFT_BRUTEFORCE` on 4.x), follow the binary's own `-h`; another value set in `COLMAP_FEATURE_TYPE` or `COLMAP_MATCHER_TYPE` is passed as written, so check it against `colmap feature_extractor -h` or `colmap exhaustive_matcher -h`. |
 | `ok` from `colmap-poses`, but a bad splat | Sparse registration | `ok` only means COLMAP registered *at least one* image. Compare `registeredImages` against `frameCount` in `colmap-poses.manifest.json` — a 17-frame sweep of ours solved only **3 images / 5 points**, which is a capture problem (wide baselines, heavy JPEG compression), not a tooling one. |

@@ -342,6 +342,21 @@ A file is built whole, in memory, on the server's event loop
 (`server/point_cloud_las.ts`): other requests wait while it is built, which grows
 with the point count, and downloads made at once add up in memory.
 
+## Which frames it reconstructs
+
+The model holds every frame it reconstructs in GPU memory at once, so the job
+caps them: `LINGBOT_MAP_MAX_FRAMES`, 16 by default (16 frames took about 17 s on
+a 12 GB RTX 4080 and 24 ran out of memory). The worker spreads the cap evenly
+over the whole walk, first and last frame included, by the same rule as
+`sampleEvenly` (`src/shared/sample-even.ts`). It used to keep the first 16, so a
+two-minute video was reconstructed from its first seconds. The manifest lists the
+frames it used in `sampledFrames`, beside `frameCount` and `totalCapturedFrames`
+(`tests/unit/python/test_lingbot_manifest_worker.py`).
+
+So the pose file poses only those frames. `splat-train` does not train on so
+small a share without saying so: see "Camera poses are a prerequisite" in
+[`splat-train.md`](splat-train.md).
+
 ## Skipping / error contract
 
 The Python worker is intentionally graceful: every run writes

@@ -1865,6 +1865,7 @@ export type {
   SplatTrainManifest,
   SplatHoldoutScores,
   SplatBlurFilterRecord,
+  SplatPoseCoverage,
   SplatDetectManifest,
   PanopticScanManifest,
   PanopticLiftManifest,

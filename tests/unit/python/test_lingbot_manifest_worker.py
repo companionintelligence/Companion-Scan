@@ -157,5 +157,64 @@ class UnreadablePriorGivesAPlainWrite(ManifestCase):
         self.assert_plain_write()
 
 
+def frames(n):
+    return [worker.FrameMeta(file=f"kf-{i:05d}.jpg", index=i, timestamp_ms=i * 500.0, pose=None, intrinsics=None) for i in range(n)]
+
+
+def js_sample_evenly(items, limit):
+    """src/shared/sample-even.ts, transcribed: the rule the worker must match frame for frame."""
+    import math
+
+    slots = math.floor(limit)
+    if slots < 1:
+        return []
+    n = len(items)
+    if n <= slots:
+        return list(items)
+    if slots == 1:
+        return [items[math.floor((n - 1) / 2)]]
+    # Math.round rounds half up, which Python's round() does not.
+    return [items[math.floor((i * (n - 1)) / (slots - 1) + 0.5)] for i in range(slots)]
+
+
+class SampleFramesSpreadsOverTheWalk(unittest.TestCase):
+    """The worker used to keep the first max_frames frames, so with the 16-frame cap a 120-frame walk was
+    reconstructed from its first 8 s."""
+
+    def files(self, sampled):
+        return [f.index for f in sampled]
+
+    def test_sixteen_of_120_reach_the_last_frame(self):
+        picked = self.files(worker._sample_frames(frames(120), 1, 16))
+        self.assertEqual(len(picked), 16)
+        self.assertEqual(picked[0], 0)
+        self.assertEqual(picked[-1], 119)
+        self.assertEqual(picked, sorted(set(picked)))
+
+    def test_matches_the_shared_typescript_rule(self):
+        for n in (2, 3, 16, 17, 31, 120, 299, 300):
+            for cap in (1, 2, 3, 15, 16, 24, 512):
+                with self.subTest(n=n, cap=cap):
+                    want = [f.index for f in js_sample_evenly(frames(n), cap)]
+                    self.assertEqual(self.files(worker._sample_frames(frames(n), 1, cap)), want)
+
+    def test_one_slot_takes_the_middle_frame(self):
+        self.assertEqual(self.files(worker._sample_frames(frames(9), 1, 1)), [4])
+        self.assertEqual(self.files(worker._sample_frames(frames(10), 1, 1)), [4])
+
+    def test_a_walk_under_the_cap_is_used_whole(self):
+        self.assertEqual(self.files(worker._sample_frames(frames(10), 1, 16)), list(range(10)))
+
+    def test_no_cap_uses_every_frame(self):
+        self.assertEqual(self.files(worker._sample_frames(frames(40), 1, 0)), list(range(40)))
+
+    def test_the_keyframe_interval_applies_before_the_cap(self):
+        # Every 3rd of 60 is 20 frames (0..57); 5 of those spread out.
+        self.assertEqual(self.files(worker._sample_frames(frames(60), 3, 5)), [0, 15, 30, 42, 57])
+
+    def test_an_empty_session_samples_nothing(self):
+        self.assertEqual(worker._sample_frames([], 1, 16), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

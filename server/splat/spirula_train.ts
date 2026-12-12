@@ -292,6 +292,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   const dataset = built.dataset
   baseManifest.frameCount = dataset.frameCount
   if (dataset.blurFilter) baseManifest.blurFilter = dataset.blurFilter
+  if (dataset.poseCoverage) baseManifest.poseCoverage = dataset.poseCoverage
   if (refined) baseManifest.refinedPoses = refinedPoseUse(refined, dataset.refinedFrames)
 
   // 3. Spawn Spirula headless.
