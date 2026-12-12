@@ -28,7 +28,18 @@ is [mobile/README.md](../../mobile/README.md).
   (`tests/unit/node/person_clip_camera.test.ts`; Checklist D rows 21 and 22).
 - `ScanAR` hands the page camera frames (`captureFrame`, a portrait JPEG with pose, projection,
   lens, exposure and a motion-blur estimate), exact hit tests (`hitTest`), pose, feature-point and
-  hit-grid events, and LiDAR depth on a phone that has it.
+  hit-grid events, and, on a phone with a LiDAR scanner, its scene depth: with each keyframe in a
+  build made with `VITE_ENABLE_KEYFRAME_DEPTH=true`, and as the LiDAR layer below.
+- **The LiDAR layer** (off by default). Where `capabilities()` says `lidar` (ARKit has scene depth),
+  the start screen offers a **LiDAR depth points** switch. With it on, the plugin sends the
+  scanner's depth about twice a second as coloured points with ARKit's confidence, the page keeps
+  them (one to a 2 cm cell in each tracking epoch, a million at most), and the scan's GLB carries
+  them as the `lidar-points` group, which the editor lists as Depth. The reader, the page, the file
+  and the editor are in [mobile/README.md](../../mobile/README.md#the-lidar-layer-ios-off-by-default);
+  what it keeps and where it goes is in [PRIVACY.md](../operations/PRIVACY.md). Tests:
+  `tests/unit/node/lidar_layer_ios.test.ts` (the plugin's source), `tests/unit/node/lidar_layer_glb.test.ts`
+  (the file) and `tests/mock-lidar-layer.spec.ts` (a page with the plugin stood in, at an iPhone's
+  size and the iPad Pros'). Not run on a device: Checklist D row 24.
 - **Capture for reconstruction** ([mobile/README.md](../../mobile/README.md#keyframes-on-ios)).
   Exposure and white balance lock a second after tracking turns normal, with the shutter near
   1/250 s. Keyframes are encoded once at the upload size and carry the lens, exposure and blur; a
@@ -56,6 +67,15 @@ is [mobile/README.md](../../mobile/README.md).
   session as `stop()` does; the scanner stops the scan and offers to save it, and a camera the
   person refused reads as refused in any language (`tests/unit/node/wp-leave-scanner.test.ts`,
   `tests/unit/node/native_ar_provider.test.ts`; Checklist D row 16).
+- **iPad.** The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), so an iPad runs it in iPhone
+  compatibility mode, and the iPad has no client of its own yet
+  ([the open question](../factory/24-capture-and-solve-lessons/0001-primary-capture-clients-adr.md)).
+  The iPad Pros that have a LiDAR Scanner ([Apple's list](https://support.apple.com/guide/ipad/aside/ipad8a95fdc0/ipados))
+  are the iPad this matters for. The plugin offers the LiDAR layer by what ARKit says
+  (`supportsFrameSemantics(.sceneDepth)`, `ScanARPlugin.swift`), not by the kind of device, so the
+  switch is expected there as on an iPhone: expected from the code, not seen. No run on an iPad is
+  recorded, and nothing here says an iPhone-only app gets scene depth in compatibility mode. Making
+  the app universal is the owner's call: it adds iPad screenshots and review to the store listing.
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
   cannot install it. Sign-in runs in the system browser sheet and comes back on

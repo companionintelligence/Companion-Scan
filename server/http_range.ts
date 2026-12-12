@@ -122,8 +122,16 @@ export async function rangedResponse(opts: {
   size: number
   contentType: string
   readRange: (start: number, length: number) => Promise<Uint8Array<ArrayBuffer>>
-  readAll: () => Promise<Uint8Array<ArrayBuffer>>
+  /** The whole file held in memory. Used when no `streamAll` is given. */
+  readAll?: () => Promise<Uint8Array<ArrayBuffer>>
+  /**
+   * The whole file as a stream, for a file too large to hold in memory. Preferred over `readAll` for an unranged
+   * request: the bytes go out as they are read, so the server never holds the whole file at once.
+   */
+  streamAll?: () => ReadableStream<Uint8Array>
   cacheControl?: string
+  /** Further headers for every response, such as ETag, Last-Modified or a CORS allow. */
+  extraHeaders?: Record<string, string>
 }): Promise<Response> {
   const baseHeaders: Record<string, string> = {
     'Content-Type': opts.contentType,
@@ -131,6 +139,7 @@ export async function rangedResponse(opts: {
     // for a range only if it knows ranges are available.
     'Accept-Ranges': 'bytes',
     ...(opts.cacheControl ? { 'Cache-Control': opts.cacheControl } : {}),
+    ...(opts.extraHeaders ?? {}),
   }
 
   const parsed = parseRange(opts.rangeHeader, opts.size)
@@ -143,6 +152,13 @@ export async function rangedResponse(opts: {
   }
 
   if (parsed.kind === 'none') {
+    if (opts.streamAll) {
+      return new Response(opts.streamAll(), {
+        status: 200,
+        headers: { ...baseHeaders, 'Content-Length': String(opts.size) },
+      })
+    }
+    if (!opts.readAll) throw new Error('rangedResponse needs readAll or streamAll for an unranged request')
     const bytes = await opts.readAll()
     return new Response(bytes, {
       status: 200,
@@ -160,6 +176,17 @@ export async function rangedResponse(opts: {
       'Content-Range': contentRangeHeader(parsed.range, opts.size),
     },
   })
+}
+
+/**
+ * Whether an `If-None-Match` request header names the current ETag, so the answer is 304 and no body. The comparison is
+ * weak, as RFC 9110 has it for GET: a `W/` prefix does not matter, and `*` matches any.
+ */
+export function notModified(ifNoneMatch: string | null | undefined, etag: string): boolean {
+  if (!ifNoneMatch) return false
+  if (ifNoneMatch.trim() === '*') return true
+  const weak = (tag: string) => tag.trim().replace(/^W\//, '')
+  return ifNoneMatch.split(',').some(tag => weak(tag) === weak(etag))
 }
 
 /**

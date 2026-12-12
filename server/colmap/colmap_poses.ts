@@ -68,6 +68,7 @@ import {
   rotateImagePose,
 } from './colmap_model.ts'
 import type { ColmapPosesManifest } from '../../src/world/manifests.ts'
+import { buildPairList, exhaustivePairCount, formatMatchList, MAX_EXHAUSTIVE_IMAGES, SEQUENCE_WINDOW } from '../register/pair_list.ts'
 import type { ScanReviewStatus } from '../../src/world/types.ts'
 // The station grouping and the camera-centre conversion are both already
 // written and already tested elsewhere; per ADR 0001 this reads them rather
@@ -248,8 +249,18 @@ export interface ColmapQualityThresholds {
  * `quality?: ColmapReconstructionQuality` field to `ColmapPosesManifest` makes
  * this alias collapse to nothing, with no call-site edits.
  */
+/** How a solve matched its frames: every pair, or each frame with the next few of its own session (a long session). */
+export interface ColmapMatchingRecord {
+  kind: 'exhaustive' | 'sequence'
+  pairCount: number
+  /** For 'sequence': how many following frames each frame is matched with. */
+  sequenceWindow?: number
+}
+
 export type ColmapPosesManifestWithQuality = ColmapPosesManifest & {
   quality?: ColmapReconstructionQuality
+  /** How the frames were matched. */
+  matching?: ColmapMatchingRecord
   /** Absolute path of the scan GLB built from the seed cloud, when one was. */
   glbPath?: string
   /** Why the GLB was not built, when a build was asked for and failed. */
@@ -1098,7 +1109,22 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   let err = await step('feature_extractor', featureExtractorArgs(spelled, db, imagesDir, reader))
   if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
 
-  err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
+  // Matching. Up to MAX_EXHAUSTIVE_IMAGES frames, every pair. A longer session is frame-ordered (its keyframes are in
+  // capture order), so each frame is matched with the next SEQUENCE_WINDOW of them: about ten pairs a frame, not n(n-1)/2
+  // (300 frames: 2,945 pairs, not 44,850). The pairs are written beside the database and imported. Pairs between frames far
+  // apart in the walk are not among them: naming those needs the poses, which this solve does not read.
+  let matching: ColmapMatchingRecord
+  if (frameNames.length <= MAX_EXHAUSTIVE_IMAGES) {
+    err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
+    matching = { kind: 'exhaustive', pairCount: exhaustivePairCount(frameNames.length) }
+  } else {
+    const built = buildPairList(frameNames.map((name) => ({ name, sessionId: 'session', index: frameIndexOf(name) })))
+    if (!built.ok) return finish(manifestPath, { ...base, status: 'error', error: built.message }, 2, logs.join('\n'), started)
+    const pairsPath = `${work}/match-pairs.txt`
+    await fs.writeFile(pairsPath, formatMatchList(built.pairs))
+    err = await step('matches_importer', matchesImporterArgs(spelled, db, pairsPath))
+    matching = { kind: 'sequence', pairCount: built.pairs.length, sequenceWindow: SEQUENCE_WINDOW }
+  }
   if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
 
   const sparse = `${work}/sparse`
@@ -1265,6 +1291,7 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
     quality,
     inputFingerprint: fingerprint,
     reusedWorkspace,
+    matching,
     ...(glbPath ? { glbPath } : {}),
     ...(glbError ? { glbError } : {}),
     // `remediation` is the envelope's existing "how do I fix this" slot, and it
@@ -1295,6 +1322,11 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
  * after a seeded pass and silently throws that reconstruction away — which
  * is exactly the bug that made the grow pass a no-op.
  */
+/** The capture index a keyframe name carries (`kf-00012.jpg` is 12): the order the frames were captured in. */
+function frameIndexOf(name: string): number {
+  return Number(/\d+/.exec(name)?.[0] ?? 0)
+}
+
 async function largestModel(root: string): Promise<{ dir: string; count: number } | null> {
   let best: { dir: string; count: number } | null = null
   for (const model of await listModels(root)) {

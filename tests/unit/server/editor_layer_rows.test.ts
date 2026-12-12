@@ -8,8 +8,10 @@ import {
   hiddenObjects,
   layerCountText,
   layerHasContent,
+  layerIndexHasDepth,
   layersWithContent,
   listedLayerTypes,
+  pointsLayerOf,
   UNRENDERED_LAYER_TYPES,
   unhidePatch,
   visibilitySaveKey,
@@ -76,6 +78,57 @@ test('F-19: the toolbar metric counts the rows that have something to show, not 
   assertEquals(layerHasContent('points', { manifestCount: 0, objectCount: 0 }), false)
   // A camera layer whose manifest reports poses but that drew nothing does not count.
   assertEquals(layersWithContent((type) => type === 'cameraPath' ? { manifestCount: 40, objectCount: 0, frames: { drawn: 0, unreadable: 0 } } : NONE), 0)
+})
+
+// ─── The LiDAR depth layer (src/shared/lidar-glb.ts): Depth has a row when a scan carries one ─────────────────────────
+
+test('LiDAR layer: Depth is listed only for a Place whose scans carry the layer, in the place LAYER_ORDER gives it', () => {
+  const unlisted = LAYER_ORDER.filter((type) => type !== 'splat' && !UNRENDERED_LAYER_TYPES.has(type))
+  assertEquals(listedLayerTypes(), unlisted)
+  assertEquals(listedLayerTypes({}), unlisted)
+  assertEquals(listedLayerTypes({ depth: false }), unlisted, 'a Place that kept none is listed as it always was')
+  const withDepth = listedLayerTypes({ depth: true })
+  // Only Depth joins: Semantic masks still have no renderer, and the static splat still has its own controls.
+  assertEquals(withDepth, LAYER_ORDER.filter((type) => type !== 'splat' && type !== 'semanticMasks'))
+  assertEquals(withDepth.indexOf('depth'), withDepth.indexOf('rgbFrames') + 1, 'where LAYER_ORDER puts it')
+  assert(UNRENDERED_LAYER_TYPES.has('semanticMasks'))
+})
+
+test('LiDAR layer: its row says how many points, and counts toward the toolbar only when it is listed', () => {
+  const content = (type: LayerType): LayerContent => type === 'depth' ? { manifestCount: 1_000_000, objectCount: 2 } : NONE
+  assertEquals(layersWithContent(content), 0, 'unlisted, it was never counted')
+  assertEquals(layersWithContent(content, { depth: true }), 1)
+  assertEquals(layerCountText('depth', { manifestCount: 1_000_000, objectCount: 2 }), '1,000,000 items')
+  assertEquals(layerCountText('depth', { manifestCount: null, objectCount: 2 }), '2 objects', 'a file whose sidecar did not say')
+  assertEquals(layerCountText('depth', NONE), 'none')
+})
+
+test('LiDAR layer: the manifest the server writes says whether the GLB has the layer', () => {
+  assertEquals(layerIndexHasDepth(defaultLayerIndex({ lidarPointCount: 840_000 })), true)
+  assertEquals(layerIndexHasDepth(defaultLayerIndex({})), false)
+  assertEquals(layerIndexHasDepth(defaultLayerIndex({ pointCount: 100, detectionCount: 2, poseCount: 40, keyframeCount: 12 })), false)
+  for (const none of [undefined, null, []]) assertEquals(layerIndexHasDepth(none), false)
+  // An entry that is not in the GLB, has no points, or is another layer is not a Depth layer to draw.
+  assertEquals(layerIndexHasDepth([{ type: 'depth', encodedInGlb: false, count: 10 }]), false)
+  assertEquals(layerIndexHasDepth([{ type: 'depth', encodedInGlb: true, count: 0 }]), false)
+  assertEquals(layerIndexHasDepth([{ type: 'depth', encodedInGlb: true, count: null }]), false)
+  assertEquals(layerIndexHasDepth([{ type: 'depth', encodedInGlb: true }]), false)
+  assertEquals(layerIndexHasDepth([{ type: 'points', encodedInGlb: true, count: 10 }]), false)
+  assertEquals(layerIndexHasDepth([{ type: 'points', encodedInGlb: true, count: 10 }, { type: 'depth', encodedInGlb: true, count: 10 }]), true)
+})
+
+test('LiDAR layer: its points are filed under Depth by the exporter\'s tag, and every other cloud stays the Point cloud', () => {
+  assertEquals(pointsLayerOf({ type: 'lidar_depth_points' }), 'depth')
+  assertEquals(pointsLayerOf({ type: 'lidar_depth_points', epoch: 1, count: 40, scanId: 'scan-a' }), 'depth')
+  assertEquals(pointsLayerOf({ type: 'slam_feature_points' }), 'points')
+  assertEquals(pointsLayerOf({ type: 'point_cloud' }), 'points')
+  assertEquals(pointsLayerOf({}), 'points')
+  assertEquals(pointsLayerOf(null), 'points')
+  assertEquals(pointsLayerOf(undefined), 'points')
+  // Only the whole tag: a file that merely mentions lidar, or a look-alike, is not the layer.
+  for (const type of ['lidar', 'Lidar_Depth_Points', 'lidar_depth_points ', 'depth', 7, null, undefined]) {
+    assertEquals(pointsLayerOf({ type }), 'points', String(type))
+  }
 })
 
 test('F-41: the detection bounds start hidden, in the manifest and in the editor alike', () => {

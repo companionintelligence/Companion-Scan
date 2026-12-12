@@ -36,7 +36,7 @@ export interface FakePlugin extends ScanARPlugin {
   nextFrame: () => Promise<NativeFrame>
   nextHit: NativeHitSample
   startFails: string | null
-  startOptions: Array<{ depth: boolean; hitGrid: number; worldMap?: string }>
+  startOptions: Array<{ depth: boolean; hitGrid: number; worldMap?: string; lidar?: boolean }>
   worldMapResult: 'loaded' | 'missing' | 'unreadable' | 'rejected' | null
   saves: string[]
 }
@@ -76,7 +76,7 @@ export function fakePlugin(): FakePlugin {
     async capabilities() {
       return { platform: 'ios', engine: 'arkit', supported: true, depth: false, worldMap: true }
     },
-    async start(options: { depth: boolean; hitGrid: number; worldMap?: string }) {
+    async start(options: { depth: boolean; hitGrid: number; worldMap?: string; lidar?: boolean }) {
       if (plugin.startFails) throw new Error(plugin.startFails)
       plugin.started += 1
       plugin.startOptions.push(options)
@@ -214,5 +214,43 @@ export class ScriptedPhone {
   /** A tracking state change that is not a pose: what the plugin sends when the session stops giving poses. */
   track(state: string): void {
     this.plugin.emit('tracking', { state })
+  }
+}
+
+/** What a phone with a LiDAR scanner says about itself: the capabilities of an iPhone Pro, as the iOS plugin reports them. */
+export const LIDAR_PHONE_CAPABILITIES = { platform: 'ios', engine: 'arkit', supported: true, depth: true, worldMap: true, lidar: true } as const
+
+/**
+ * One `lidar` event as the iOS plugin writes it: the points as base64 of little-endian Float32 positions, colour bytes and
+ * confidence bytes (NativeLidarEvent, src/ar/native-bridge.ts). The settings it names are the plugin's own constants.
+ */
+export function lidarEvent(
+  points: Array<{ x: number; y: number; z: number; rgb?: [number, number, number]; confidence?: number }>,
+  timestamp = 1,
+  settings: Record<string, unknown> = {},
+) {
+  const xyz = Buffer.alloc(points.length * 12)
+  const rgb = Buffer.alloc(points.length * 3)
+  const confidence = Buffer.alloc(points.length)
+  points.forEach((point, i) => {
+    xyz.writeFloatLE(point.x, i * 12)
+    xyz.writeFloatLE(point.y, i * 12 + 4)
+    xyz.writeFloatLE(point.z, i * 12 + 8)
+    rgb.set(point.rgb ?? [200, 120, 40], i * 3)
+    confidence[i] = point.confidence ?? 2
+  })
+  return {
+    timestamp,
+    count: points.length,
+    xyzBase64: xyz.toString('base64'),
+    rgbBase64: rgb.toString('base64'),
+    confidenceBase64: confidence.toString('base64'),
+    stride: 4,
+    minConfidence: 1,
+    minDepthM: 0.2,
+    maxDepthM: 5,
+    depthWidth: 256,
+    depthHeight: 192,
+    ...settings,
   }
 }

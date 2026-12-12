@@ -147,6 +147,8 @@ test('golden: one session is solved with one shared camera, flat images and the 
       posesPath: 'colmap.poses.json',
       pointCloudPath: 'colmap.point-cloud.ply',
       registeredImages: 8,
+      // Eight frames are matched with every pair: 8 * 7 / 2.
+      matching: { kind: 'exhaustive', pairCount: 28 },
       pointCount: 150,
       upAxis: [0, -1, 0],
       gravityAligned: true,

@@ -40,6 +40,30 @@ Planning for the device targets is in wave 13:
 [factory/13-device-targets/README.md](../factory/13-device-targets/README.md). XREAL Aura and
 PICO are planned in wave 17: [factory/17-xr-device-targets/README.md](../factory/17-xr-device-targets/README.md).
 
+## Depth hardware by target
+
+A device that measures depth is not always one Scan reads depth from. This table says, for each target, what the
+devices have and what the code does with it. "LiDAR" is Apple's name for its scanner. The depth on the other targets
+comes from other hardware, or from an estimate, through other interfaces, and Scan does not call it LiDAR.
+
+| Target | Depth on its devices | What Scan reads from it |
+|---|---|---|
+| iOS app, iPhone | A LiDAR Scanner on the Pro models from the iPhone 12 Pro on ([Apple's list](https://support.apple.com/guide/iphone/aside/iphc07537a89/ios), read 2026-12-11). | ARKit's scene depth, as the [LiDAR layer](ios.md#what-it-is): a switch on the start screen, off by default, shown only where `capabilities().lidar` is true. In a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` depth also goes with each keyframe, and nothing reads it. Built; not run on a device (Checklist D row 24). |
+| iOS app, iPad | A LiDAR Scanner on the iPad Pro 11-inch (2nd generation on, M4 and M5 included), 12.9-inch (4th generation on) and 13-inch (M4 and M5) ([Apple's list](https://support.apple.com/guide/ipad/aside/ipad8a95fdc0/ipados), read 2026-12-11). | The same code. The app is iPhone-only (`TARGETED_DEVICE_FAMILY = 1`), so an iPad runs it in compatibility mode. The plugin asks ARKit what the device supports and does not look at the kind of device, so the switch is expected on a LiDAR iPad Pro. That is read from the code and has not been seen: no iPad run is recorded. A universal app is the owner's open question ([the ADR](../factory/24-capture-and-solve-lessons/0001-primary-capture-clients-adr.md)). |
+| Android app, ARCore | ARCore's Depth API needs no depth sensor: it works depth out from the camera's motion, and uses a sensor's readings where the device has one ([Google](https://developers.google.com/ar/develop/depth)). ARCore says whether a device supports depth, not what measured it. | Depth when the page asks, in ARCore's `AUTOMATIC` mode (`ScanARPlugin.java`). The plugin does not announce `lidar`, and no layer is kept. With `VITE_ENABLE_KEYFRAME_DEPTH=true` depth goes with each keyframe, and nothing reads it. Not run on a device. |
+| Web, WebXR | The `depth-sensing` feature, where the browser grants it. | Asked for only with `?xrscene=on&xrdepth=on`, to see what is granted. Nothing reads a depth frame (`src/ar/xr-session-features.ts`). |
+| Meta Quest app (`meta/`) | The Depth API on the Quest 3 and 3S. Meta's name for it is depth, not LiDAR, and it needs passthrough ([Meta](https://developers.meta.com/vr/documentation/unity/unity-depthapi-overview/), updated 2026-10-07). The Spatial SDK's environment depth has the modes `OFF`, `OCCLUSION` and `TEXTURE_ONLY`, for drawing; the pages read describe a texture for shaders and give no way to read it on the CPU. | None. The app sends no depth, and its consent screen says so. The Unity Quest app, in companion-unity, is the depth source [keyframe-depth.md](../pipelines/keyframe-depth.md) describes. |
+| PICO | A depth-sensing (iToF) camera on the PICO 4 Ultra, and none on the PICO 4 and 4 Pro ([pico.md](pico.md)). | None. The PICO build captures poses, not camera frames. |
+| XREAL Aura | WebXR depth sensing in Chrome on Android XR (Google), and a depth camera among one puck's camera devices, seen in `dumpsys media.camera` ([xreal-aura.md](xreal-aura.md)). | None. |
+
+A layer like the LiDAR layer for another target is not a port of the iOS code. Each one needs a reader of its own
+and a run on the device. The layer's file record names its source (`arkit_scene_depth`), and the start screen and
+[PRIVACY.md](../operations/PRIVACY.md) say "LiDAR", so a layer from another source would need its own source name
+and its own words. On Android and in WebXR there is also nothing that says whether a reading was measured or
+estimated. The code claims in this table are held by `tests/unit/node/wp-docs-depth-targets.test.ts`. Scan Unity
+and Scan Mapper are built from other repositories (companion-unity, Companion-Scan-Meta), and this table does not
+read them.
+
 ## Builds of `9872ccb` (2026-11-25)
 
 On 2026-11-25 every phone, web and desktop target was built and tested on a Mac from `main` at `9872ccb`, for
