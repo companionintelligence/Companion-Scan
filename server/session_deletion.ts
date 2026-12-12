@@ -617,7 +617,22 @@ export interface ScansFromSession {
    * then not all known: `filenames` holds only the scans whose sidecar names the session.
    */
   unreadRecord?: string
+  /**
+   * The scans whose sidecar cannot be read, and so may name the session: each stored since the session began, or at a time
+   * that cannot be compared with it. Not set when there is none.
+   */
+  unreadSidecars?: string[]
+  /** Set when the scans folder is not there: what is in it is not known. */
+  noScansFolder?: boolean
 }
+
+/**
+ * How long before a session began a scan has to have been stored for an unreadable sidecar of it to say nothing about the
+ * session: what is made from a session is stored after it begins, by this machine's clock or the clock of the disk that
+ * holds the scans. Adopted, not measured (ADR 0005 rule 5): an hour is far past any difference between the two, and a
+ * scan counted that need not be only holds a confirmation back.
+ */
+const STORED_BEFORE_MARGIN_MS = 60 * 60 * 1000
 
 /**
  * How long after its last write a scan's `.part` counts as one still being written. Its bytes are written in one go and its
@@ -660,13 +675,33 @@ export async function scansMadeFromSession(
     for (const entry of await fs.readdir(scansDir, { withFileTypes: true })) entries.push({ name: entry.name, isFile: entry.isFile() })
   } catch (error) {
     if (!isNotFound(error)) throw error
+    // The server makes this folder when it starts, so one that is not there was taken away (its disk, say).
+    found.noScansFolder = true
   }
   const files = new Set(entries.filter((entry) => entry.isFile).map((entry) => entry.name))
   const published = [...files].filter((name) => name.endsWith('.glb') && !DERIVED_GLB.test(name))
   // A `.part` beside its `.glb` is one whose claim lost to an upload that had just finished (scan_store.ts): not a scan.
   const parts = [...files].filter((name) => name.endsWith(`.glb${PART_SUFFIX}`) && !files.has(name.slice(0, -PART_SUFFIX.length)))
+  const began = typeof record['startedAt'] === 'string' ? Date.parse(record['startedAt']) : NaN
+  const unread: string[] = []
   await mapBounded(published, async (filename) => {
-    const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
+    let meta: Record<string, unknown>
+    try {
+      meta = await readJsonObject(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
+    } catch (error) {
+      // A scan with no sidecar names no session.
+      if (isNotFound(error) || names.has(filename)) return
+      // A damaged one (read, and not a JSON object) never mends by itself: held back for it, every later withdrawal would
+      // be, for good. So it names no session here, and is logged for someone to look at.
+      if (error instanceof SyntaxError) {
+        console.warn(`[session delete] the sidecar of ${filename} is damaged, so it is not known whether it was made from ${sessionId}`)
+        return
+      }
+      // One that cannot be read for now may name this session.
+      const stored = await fs.stat(`${scansDir}/${filename}`).catch(() => null)
+      if (!(stored && stored.mtimeMs < began - STORED_BEFORE_MARGIN_MS)) unread.push(filename)
+      return
+    }
     if (meta['sessionId'] === sessionId) names.add(filename)
   })
   const arriving = await mapBounded(parts, async (part) => {
@@ -682,6 +717,7 @@ export async function scansMadeFromSession(
   })
   found.filenames = [...names].sort()
   found.arriving = arriving.some(Boolean)
+  if (unread.length > 0) found.unreadSidecars = unread.sort()
   return found
 }
 
@@ -718,6 +754,8 @@ export interface SessionWithScansDeps {
  * With the session's record gone, `<sessionId>.glb` is deleted by name too, after the rest, and listed when anything of it was
  * there. With the record there and unreadable, what would be a 200 or a 404 is a 503, as what was made from the frames is
  * not known. The session's own deletion still runs, so asked again the record is gone and `<sessionId>.glb` goes by name.
+ * It is a 503 too while a scan that may have been made from the frames has a sidecar that cannot be read
+ * (`scansMadeFromSession`), however often it is asked.
  * The body lists each scan with what its deletion answered.
  */
 export async function deleteSessionWithScans(id: string, deps: SessionWithScansDeps): Promise<SessionDeleteReply> {
@@ -775,9 +813,15 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
       },
     }
   }
-  // Not answered as done: a walk registered as a scan has only its record to name the scan until a job writes a model.
-  if (found.unreadRecord) {
-    console.error(`[session delete] ${id} is answered 503: its record cannot be read (${found.unreadRecord}), so what was made from it is not known`)
+  // Not answered as done: a walk registered as a scan has only its record to name the scan until a job writes a model, and a
+  // scan whose sidecar cannot be read may be one made from the frames. `byName` was deleted above whatever its sidecar says.
+  const unread = [
+    ...(found.noScansFolder ? ['the scans folder'] : []),
+    ...(found.unreadRecord ? [`its record (${found.unreadRecord})`] : []),
+    ...(found.unreadSidecars ?? []).filter((filename) => filename !== byName).map((filename) => `the sidecar of ${filename}`),
+  ]
+  if (unread.length > 0) {
+    console.error(`[session delete] ${id} is answered 503: what was made from it is not known, as this cannot be read: ${unread.join(', ')}`)
     return {
       status: 503,
       body: {
