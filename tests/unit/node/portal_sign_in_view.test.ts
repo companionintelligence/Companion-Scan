@@ -10,9 +10,17 @@ import assert from 'node:assert/strict'
 import type { CodeProblem, DeviceCode, GrantStatus, SignInResult } from '../../../src/shared/portal-device-sign-in.ts'
 import type { PortalSession } from '../../../src/shared/portal-session.ts'
 import {
+  finishShellSignIn,
+  SHELL_EIGHTHWALL_RETURN_PREFIX,
+  SHELL_RETURN_PREFIX,
+  SHELL_WEBXR_RETURN_PREFIX,
+} from '../../../src/shared/shell-sign-in.ts'
+import { SCAN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
+import {
   actionText,
   approvalAddress,
   countdownText,
+  openPortalSignIn,
   openSignOutResult,
   resumePortalSignIn,
   signInView,
@@ -326,5 +334,118 @@ test('a page opens the code screen again only in a shell, and only for a code th
     assert.equal(items.has('companion-scan-portal-sign-in'), false, 'and it is forgotten')
   } finally {
     restores.forEach((put) => put())
+  }
+})
+
+// ── The server's own sign-in ──────────────────────────────────────────────────────────────────────────────────────────
+// "Sign in at <host> instead" is the Scan server's sign-in (src/shared/shell-sign-in.ts), and each Android build is sent
+// back to on its own scheme. The screen must reach it as the build it is in, not as the Play Store app.
+
+/** Enough of an element for the dialog to open, draw its screen, take a click and close. */
+class FakeElement {
+  readonly tagName: string
+  id = ''
+  className = ''
+  type = ''
+  textContent = ''
+  readonly dataset: Record<string, string> = {}
+  readonly style: Record<string, string> = {}
+  readonly classList = { add: (name: string) => { this.className = `${this.className} ${name}`.trim() } }
+  children: FakeElement[] = []
+  parent: FakeElement | null = null
+  ownerDocument: unknown = null
+  private readonly listeners = new Map<string, Array<() => void>>()
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+  get isConnected(): boolean { return this.parent !== null }
+  setAttribute(): void {}
+  addEventListener(type: string, run: () => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), run]) }
+  append(...nodes: Array<FakeElement | string>): void {
+    for (const node of nodes) {
+      if (typeof node === 'string') continue
+      node.parent = this
+      this.children.push(node)
+    }
+  }
+  replaceChildren(...nodes: FakeElement[]): void {
+    this.children = []
+    this.append(...nodes)
+  }
+  remove(): void {
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this)
+    this.parent = null
+  }
+  querySelector(): null { return null }
+  showModal(): void {}
+  close(): void { this.listeners.get('close')?.forEach((run) => run()) }
+  click(): void { this.listeners.get('click')?.forEach((run) => run()) }
+  all(): FakeElement[] { return this.children.flatMap((child) => [child, ...child.all()]) }
+}
+
+/** A page whose <head> names the runtime a build forces, as vite.config.ts writes it (null for none). */
+function fakePage(runtime: string | null) {
+  const body = new FakeElement('body')
+  const doc = {
+    body,
+    fullscreenElement: null,
+    visibilityState: 'visible',
+    createElement: (tag: string) => Object.assign(new FakeElement(tag), { ownerDocument: doc }),
+    querySelector: (selector: string) => (runtime && selector === 'meta[name="scan-ar-runtime"]' ? { getAttribute: () => runtime } : null),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }
+  return doc
+}
+
+async function until(done: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.ok(done(), what)
+}
+
+test("Sign in at <host> instead opens the server's sign-in as the build it is in, and only that build's scheme finishes it", async () => {
+  const builds = [
+    [null, '1', SHELL_RETURN_PREFIX, SHELL_EIGHTHWALL_RETURN_PREFIX],
+    ['8thwall', '8thwall', SHELL_EIGHTHWALL_RETURN_PREFIX, SHELL_RETURN_PREFIX],
+    ['webxr', 'webxr', SHELL_WEBXR_RETURN_PREFIX, SHELL_RETURN_PREFIX],
+  ] as const
+  const code = 'A'.repeat(43)
+  for (const [runtime, shell, own, other] of builds) {
+    const items = new Map<string, string>([[SCAN_SERVER_KEY, SCAN]])
+    const opened: string[] = []
+    const doc = fakePage(runtime)
+    const restores = [
+      stubGlobal('localStorage', {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => { items.set(key, value) },
+        removeItem: (key: string) => { items.delete(key) },
+      }),
+      stubGlobal('Capacitor', {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: { Browser: { open: async ({ url }: { url: string }) => { opened.push(url) }, close: async () => {} } },
+      }),
+      stubGlobal('document', doc),
+      // The Portal gives no code, so the screen says so, and offers the server's own sign-in.
+      stubGlobal('fetch', async (input: string | URL | Request) => (
+        String(input) === `${SCAN}/authenticate/shell/exchange` ? Response.json({ token: 'made-up-session' }) : new Response('', { status: 503 })
+      )),
+    ]
+    try {
+      const dialog = openPortalSignIn({ doc: doc as unknown as Document }) as unknown as FakeElement
+      const offer = () => dialog.all().find((element) => element.dataset['action'] === 'server-sign-in')
+      await until(() => offer() !== undefined, "the server's own sign-in is offered")
+      assert.equal(offer()!.textContent, 'Sign in at scan.example.org instead')
+      offer()!.click()
+      await until(() => opened.length === 1 && !dialog.isConnected, 'the browser opens and the screen closes')
+      const url = new URL(opened[0]!)
+      assert.equal(`${url.origin}${url.pathname}`, `${SCAN}/authenticate/oidc`)
+      assert.equal(url.searchParams.get('shell'), shell)
+      const returned = `?code=${code}&state=${url.searchParams.get('state')}`
+      assert.equal(await finishShellSignIn(`${other}${returned}`), null, "another app's return is not this one's")
+      assert.equal(await finishShellSignIn(`${own}${returned}`), true)
+    } finally {
+      restores.forEach((put) => put())
+    }
   }
 })
