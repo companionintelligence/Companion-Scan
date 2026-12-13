@@ -19,7 +19,9 @@
  *     does) reaches the Thing in every scan it is in, and the revert route undoes an object's own patches only. It goes
  *     on the stack all the same, as one Undo cannot take back (`undoable: false`): the button says so (THING_UNDO_NOTE)
  *     instead of offering an older edit as if it were the last one, which the server could refuse for good once the
- *     Thing's change came after it.
+ *     Thing's change came after it;
+ *   - but the Thing's move the editor saves with a moved object's is no edit of its own: it is part of that move's
+ *     entry, and undoing the object's patch takes it back (resolveEdits, src/shared/thing_tags.ts).
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { changedFields } from '../world/patch-revision.ts'
@@ -48,6 +50,8 @@ export interface UndoEntry {
   moved: boolean
   /** False for a change to a Thing, which Undo cannot take back (the header). */
   undoable: boolean
+  /** The move moved the object's Thing too, which its copies in other scans follow: its undo redraws them all. */
+  thingMoved?: boolean
 }
 
 /** Why the Undo button cannot take back a change to a Thing: on the button, as its title. */
@@ -88,6 +92,12 @@ export class ObjectUndoStack {
     if (patch.revertsPatchId) return null
     if (this.entries.some((entry) => entry.patchId === patch.patchId)) return null
     const thing = patch.scope === 'thing'
+    const last = this.entries.at(-1)
+    if (thing && last?.moved && patch.originTargetId === last.targetId && (patch.scanId ?? null) === last.scanId
+      && patch.transform?.scanPosition && undoActionOf(patch) === 'move') {
+      last.thingMoved = true
+      return last
+    }
     const entry: UndoEntry = {
       patchId: patch.patchId,
       // A Thing's change names the object it was made on, when it was, so the button can name that object.

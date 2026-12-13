@@ -170,3 +170,19 @@ test('an answer that arrives after the person switched Place is dropped', async 
   await requestObjectRevert(env, { patchId: 'patch-7' })
   assert.deepEqual(taken, [])
 })
+
+test('the Thing move saved with a moved object\'s is part of that move, so Undo still takes it back', () => {
+  const stack = new ObjectUndoStack()
+  const at = { position: { x: 1, y: 0, z: 0 }, scanPosition: { x: 1, y: 0, z: 0 } }
+  const move = patch({ targetId: 'scan-a:chair-1:lod', transform: at })
+  stack.record(move)
+  const thingMove = patch({ scope: 'thing', targetId: 'thing-1', originTargetId: 'scan-a:chair-1:lod', transform: at })
+  assert.equal(stack.record(thingMove)?.patchId, move.patchId)
+  assert.equal(stack.size, 1)
+  assert.deepEqual([stack.newest()?.undoable, stack.newest()?.thingMoved], [true, true])
+  // A Thing renamed after it is a Thing's change of its own, and so is a move of another object's Thing.
+  assert.equal(stack.record(patch({ scope: 'thing', targetId: 'thing-1', originTargetId: 'scan-a:chair-1:lod', label: 'Stool' }))?.undoable, false)
+  stack.clear()
+  stack.record(move)
+  assert.equal(stack.record(patch({ scope: 'thing', targetId: 'thing-2', originTargetId: 'scan-a:sofa-1:lod', transform: at }))?.undoable, false)
+})

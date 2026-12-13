@@ -208,3 +208,21 @@ test('an object is one object by its node\'s name and by its LOD id', () => {
   assertEquals(objectKey('scan-a', 'chair_001'), objectKey('scan-a', 'scan-a:chair_001:lod'))
   assertEquals(objectKey('scan-a', 'scan-a:user-1') === objectKey('scan-a', 'user-1'), false)
 })
+
+test('a Thing\'s move saved with an object\'s is taken back with that object\'s undo', () => {
+  const at = (x: number) => ({ position: { x, y: 0, z: 0 }, scanPosition: { x, y: 0, z: 0 } })
+  const move = (patchId: string, x: number) => onWalk('scan-a', { patchId, transform: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1], ...at(x) } })
+  const thingMove = (patchId: string, x: number): EditPatch => ({ ...patch({ patchId, scanId: 'scan-a', originTargetId: 'scan-a/chair' }), transform: at(x) })
+  const undo = (patchId: string, revertsPatchId: string, x: number) => onWalk('scan-a', { patchId, revertsPatchId, transform: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] } })
+  const two = [move('a', 1), thingMove('ta', 1), move('b', 3), thingMove('tb', 3)]
+  assertEquals(chairAfter(two).position, { x: 3, y: 0, z: 0 })
+  const once = [...two, undo('r', 'b', 1)]
+  assertEquals(chairAfter(once).position, { x: 1, y: 0, z: 0 })
+  const twice = [...once, undo('s', 'a', 0)]
+  assertEquals([chairAfter(twice).moved, chairAfter(twice).position], [false, undefined])
+  // An undo that was undone takes nothing back.
+  assertEquals(chairAfter([...once, undo('u', 'r', 3)]).position, { x: 3, y: 0, z: 0 })
+  // A Thing moved on its own afterwards, from the headset, stays.
+  const headset: EditPatch = { ...patch({ patchId: 'h' }), transform: { position: { x: 7, y: 1, z: 2 } } }
+  assertEquals(chairAfter([...twice, headset]).position, { x: 7, y: 1, z: 2 })
+})

@@ -397,6 +397,8 @@ let objectUndoBusy = false
  * sends it: only the editor knows it, from the scan's GLB (src/world/object-revert.ts).
  */
 const loadedTransforms = new WeakMap<THREE.Object3D, NonNullable<EditPatch['transform']>>()
+/** Where a node stood before it was first stood where its Thing was moved (standMovedThings): the move can be undone. */
+const stoodFrom = new WeakMap<THREE.Object3D, THREE.Vector3>()
 // Patch saves from the Edit panel. A failed save stays pending and the next save retries it.
 // initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
 // edit it takes back is the newest (renderObjectUndo).
@@ -2644,6 +2646,7 @@ function standMovedThings(root: THREE.Object3D, scan: ScanManifest, edits: Resol
   for (const node of objectNodesOf(root)) {
     const object = edits.objects.get(objectKey(scan.scanId, stableObjectId(node)))
     if (!object?.thingId || !object.position || (only && object.thingId !== only) || movedTo(root, node)) continue
+    if (!stoodFrom.has(node)) stoodFrom.set(node, node.position.clone())
     standAt(node, anchorOf(node), object.position)
     // The capture did not see it here (measure-area-tool.ts).
     node.userData['movedByHand'] = true
@@ -2658,6 +2661,16 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
   // The scan's placement is the matrix the world holds with the moves that still count replayed over it. An undone move, and the record
   // of its undo, are not replayed (replayedScanPlacement): the record carries a placement the server may since have replaced.
   applyMatrix(root, replayedScanPlacement(world.editPatches, scan))
+
+  // A node stood where its Thing was moved goes back before the replay: that move may have been undone since.
+  for (const node of objectNodesOf(root)) {
+    const home = stoodFrom.get(node)
+    if (!home) continue
+    node.position.copy(home)
+    node.updateWorldMatrix(false, true)
+    delete node.userData['movedByHand']
+    stoodFrom.delete(node)
+  }
 
   // Objects people added by hand come first, so the patches that move, edit or delete them find them.
   for (const spec of userObjectsForScan(patches, scan.scanId)) {
@@ -7668,8 +7681,9 @@ async function undoObjectEdit(): Promise<void> {
       stillCurrent: () => gen === worldGen,
       take: (answered, patch) => {
         world = scopeWorldToActiveProject(answered)
-        // The undo's scan, which draws it, and any other editor's patches the answer brought.
-        drawTakenWorld(patch, [entry.scanId])
+        // The undo's scan, which draws it (every scan, when the move took its Thing along), and any other editor's
+        // patches the answer brought.
+        drawTakenWorld(patch, [entry.thingMoved ? null : entry.scanId])
         // A selected object the undo changed shows its fields again. One the undo took away (an add) is let go.
         if (node && editor.selectedObject === node) {
           if (objectHidden(node)) clearSelection()

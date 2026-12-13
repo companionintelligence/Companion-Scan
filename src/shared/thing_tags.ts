@@ -189,6 +189,35 @@ export function objectKey(scanId: string, targetId: string): string {
 }
 
 /**
+ * The Things' moves whose object's move was undone. A moved object that is a sighting of a Thing is saved as two patches,
+ * its own and the Thing's at the same spot in the scan (moveThingWith, src/viewer/viewer.ts), and an undo names the
+ * object's alone (src/world/object-revert.ts). An undo that was itself undone takes nothing back.
+ */
+function undoneThingMoves(patches: readonly EditPatch[]): ReadonlySet<string> {
+  const undone = new Set<string>()
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const patch = patches[i]!
+    if (patch.revertsPatchId !== undefined && !undone.has(patch.patchId)) undone.add(patch.revertsPatchId)
+  }
+  const out = new Set<string>()
+  if (undone.size === 0) return out
+  // Each object's latest move up to here in the log.
+  const moves = new Map<string, EditPatch>()
+  for (const patch of patches) {
+    const at = patch.transform?.scanPosition
+    if (!at || patch.revertsPatchId !== undefined) continue
+    if (patch.scope === 'object') {
+      moves.set(objectKey(patch.scanId ?? '', patch.targetId), patch)
+    } else if (patch.scope === 'thing' && patch.originTargetId) {
+      const move = moves.get(objectKey(patch.scanId ?? '', patch.originTargetId))
+      const put = move?.transform?.scanPosition
+      if (move && put && undone.has(move.patchId) && put.x === at.x && put.y === at.y && put.z === at.z) out.add(patch.patchId)
+    }
+  }
+  return out
+}
+
+/**
  * Reads a person's edits against the given scans; a sighting or an object patch of any other scan is not read.
  *
  * **A Thing** takes the object edits of all its sightings, oldest scan first, then its own (scope 'thing') edits, each in
@@ -204,7 +233,8 @@ export function objectKey(scanId: string, targetId: string): string {
  * `scanPosition`, in its scan's frame, wins while that scan is read, so the Thing follows the scan's placement. A move
  * saved before objects recorded a position says only that the thing moved. **An undo of a move** (`revertsPatchId`,
  * planObjectRevert in src/world/object-revert.ts) puts back where the object stood before that move: not moved, for its
- * first one, though the undo carries the place its scan gave it.
+ * first one, though the undo carries the place its scan gave it. A Thing's move saved with that one (the desktop editor
+ * saves both, {@link undoneThingMoves}) goes with it.
  */
 export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): ResolvedEdits {
   const things = world.things ?? []
@@ -291,6 +321,7 @@ export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): 
     else thingPatches.set(patch.targetId, [patch])
   }
 
+  const takenBack = undoneThingMoves(patches)
   const resolvedThings = new Map<string, ResolvedThing>()
   for (const thing of things) {
     const all = sightingsByThing.get(thing.thingId) ?? []
@@ -307,7 +338,7 @@ export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): 
       const local = patch.transform?.scanPosition
       const frame = local && patch.scanId ? frames.get(patch.scanId) : undefined
       const at = local && frame ? transformPoint(frame, local) : patch.transform?.position
-      if (!at) continue
+      if (!at || takenBack.has(patch.patchId)) continue
       state.moved = true
       state.position = { x: at.x, y: at.y, z: at.z }
     }
