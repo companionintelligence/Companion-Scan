@@ -8868,7 +8868,8 @@ async function findFilenameBySessionId(sessionId: string): Promise<string | null
   if (!sessionId) return null
   try {
     for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      // A job's manifest beside a scan names its session too, and is not the scan's record.
+      if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.endsWith('.manifest.json')) continue
       try {
         const raw = await fs.readFile(`${SCANS_DIR}/${entry.name}`, 'utf8')
         const meta = JSON.parse(raw) as Record<string, unknown>
