@@ -81,6 +81,42 @@ are `tests/unit/server/agent_mcp_keys.test.ts`.
 
 The exact snippets are built by `src/agents/agent-setup.ts` (`tests/unit/node/agent_setup.test.ts`).
 
+**Tried against a running server** (13 December 2026, `scripts/agent-mcp-check/`, a made-up Place): Hermes Agent v1.0.0 (the
+CI-Hermes image) and OpenClaw 2026.12.6 (the CI-OpenClaw image) connect with the generated setup and list the 11 tools, and
+Claude Code 2.1.329 reports the server connected; each is refused with HTTP 401 for a wrong or a revoked key. Hermes names the
+tools `mcp__companion_scan__<tool>`. A setup added to either agent's config by hand survived the config-writing steps of its
+start-up scripts, run twice offline from the image. Claude Desktop and ChatGPT have not been tried.
+
+### Certificates, when the address is HTTPS
+
+The address the setup page shows, `https://<host>:5173/api/mcp`, is Vite's dev server proxying `/api/mcp` to this server. With a
+Tailscale certificate for the host (`tailscale cert`) an agent needs nothing more. Without one, Vite serves a self-signed
+certificate (`CN=example.org`, valid for `localhost`, `::1` and `127.0.0.1` only) and an agent refuses it. Each says so plainly:
+
+| Agent | Refusal | Setting that skips the check |
+| --- | --- | --- |
+| Hermes | `CERTIFICATE_VERIFY_FAILED ... self-signed certificate` | `ssl_verify: false` under the server in `config.yaml` |
+| OpenClaw | `DEPTH_ZERO_SELF_SIGNED_CERT` | `"sslVerify": false` in the server's entry in `openclaw.json` |
+| Claude Code | `DEPTH_ZERO_SELF_SIGNED_CERT` | start it with `NODE_TLS_REJECT_UNAUTHORIZED=0` |
+
+Pointing an agent at the certificate as a trusted CA does not help for a name the certificate does not list: Hermes reports a
+host name mismatch and OpenClaw `ERR_TLS_CERT_ALTNAME_INVALID` (`NODE_EXTRA_CA_CERTS` works only for a `localhost` or
+`127.0.0.1` address). A Vite without HTTPS answers `403 Blocked request` for a host name that is not in `server.allowedHosts`,
+`host.docker.internal` included; the HTTPS Vite has no such check, and its proxy shows this server the host `127.0.0.1`, so the
+rule below does not meet it either.
+
+### The name the agent reaches the server by
+
+The server answers a request only when its `Host` is a name it knows, a guard against DNS rebinding (`server/host_check.ts`):
+an IP address, `localhost`, a name of one label, `TAILSCALE_HOSTNAME`, and the host of `ALLOWED_ORIGIN_PREFIX` or
+`APP_BASE_URL`. Any other name is answered `421 misdirected-host` before a key is looked at. An agent that reaches the
+server by its tailnet name (`TAILSCALE_HOSTNAME`) does not meet this. One in a container that reaches a server on the
+same computer as `host.docker.internal` does: Hermes reports `HTTP 421` and connects once the name is allowed. Off a
+Companion Hub, set `ALLOWED_ORIGIN_PREFIX=http://host.docker.internal:<port>`
+and restart; that setting also moves the base of share links there, so set it on a server only an agent reaches that way.
+On a Hub the name is already answered (`HUB_GATEWAY_ALLOWED_HOSTS`, from Hub v0.3.17). The server logs the refused name, and
+how to allow it, once. An IP address needs no setting.
+
 `mcp-remote` is pinned to 0.1.49, the last release built from the original `geelen/mcp-remote` repository (GitHub Actions
 trusted publishing). Releases from 0.16 on come from a different repository and maintainer: moving to one is a decision.
 
@@ -230,7 +266,10 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   least 0.15 m apart. It is *gone* (`removed`) when a scan walked after it was last seen passed within 3 m of where it
   stood without the vision model seeing it, even if it had moved or appeared since the date first; one gone before the
   date did not change since. It is *new* when an earlier walk passed that close without seeing it. Both are
-  low-confidence guesses, since the vision model misses things. An object first seen where no earlier walk went is not called new, and the answer
+  low-confidence guesses, since the vision model misses things. The rule does not know about walls: in a flat, a walk of
+  the next room that passes within 3 m of an object on the other side of a wall calls it gone, so every walk made after
+  another room's walk can report that room's furniture removed. Read a `removed` as "not seen where it
+  was", not as proof that it is gone. An object first seen where no earlier walk went is not called new, and the answer
   counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
   `changeKind` says only what the last matching run did, so it is not used for a question about a date. A placed scan
   added since the Understand step last ran is left out of the comparison until the step runs again, and the notes name
