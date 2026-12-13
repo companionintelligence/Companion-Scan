@@ -321,13 +321,23 @@ once what is in it has been handed over.
   The next start of the server removes both, with a scan upload cut short more than an hour before and what was sent with it;
   delete-all removes them too, a `.tmp` copy once it is an hour old (`server/scan_deletion.ts`;
   `tests/unit/server/ingest_stream_server.test.ts`).
+- **The copy a resave replaced** (TAM-1). A scan the Quest app sends again for its capture session, after a tag edit, is stored over
+  the scan, and the copy it replaced, its photos of the objects included, is kept for 10 minutes in the scans folder's hidden
+  `.replaced/` folder, with a record a restart reads, so that the app can take the resave back. A scan a signed-in account sent is
+  replaced only by that account. A `DELETE /scans/:filename` in those 10 minutes puts that copy back instead of deleting, and answers 409 with
+  `restored: true` (the withdrawal contract's `reply.restored`: not gone, so a client asks again); asked again, it deletes the scan.
+  Every deletion of the scan, or of its session with its scans, removes the copy kept aside, and so does the end of the 10 minutes,
+  or the next start of a server that was down then (`tests/unit/server/scan_resave_route.test.ts`,
+  `tests/unit/server/scan_replace.test.ts`, `tests/unit/server/scan_contract.test.ts`).
 - **Things and their observations** (an object's label and position, found in a scan, and the description and facts its scan gave it:
   name, colours, materials, size, mass and the rest) go with the scan that saw them. Deleting a scan, deleting every scan, a scan whose
   file has gone and a scan filed under another Place all take its observations out of the Place's world, and a Thing no scan the world
   still holds saw goes with them. A Thing another scan also saw stays, made again from what that scan said: its position, the scan it was
   first and last seen in, its facts and its description are the remaining scans', and what only the deleted scan said of it is gone. A
   Thing a person made stays. A world file an earlier build wrote, which still holds a deleted scan's observations, is cleaned the next
-  time the world is read (`dropWhatGoneScansSaw` in `server/main.ts`, `tests/unit/server/scan_things_prune_route.test.ts`). A relabel or
+  time the world is read (`dropWhatGoneScansSaw` in `server/main.ts`, `tests/unit/server/scan_things_prune_route.test.ts`). A scan
+  sent again for its capture session, after a tag was deleted on the headset, takes what Things took from that tag the same way, once
+  the earlier copy can no longer be put back (`dropWhatResavesDropped`, `tests/unit/server/scan_resave_route.test.ts`). A relabel or
   other edit a person made to a Thing (a patch of scope `thing`) stays while another scan still sees the Thing, without the deleted
   scan's id in it; one about a Thing no other scan sees goes with the scan (`server/world/scan_removal_patches.ts`).
 - **A merged-away Place's world** is removed by the merge, with its export, once nothing in it is waiting (the `POST /projects/:id/merge`
@@ -394,6 +404,7 @@ contact other services, and the brief for this note said there are none. That is
 | **OpenStreetMap Nominatim** (`nominatim.openstreetmap.org`) | The phone's latitude and longitude, to six decimal places (about 0.1 m), the page's origin as Referer, and a fixed User-Agent | Each address lookup, once a GPS fix exists and this device has answered yes to the one-time card that asks whether to look up the street address (the answer is kept under `companion-scan-geocode-consent`; a no sends nothing, and a different geocoder host is asked again). The iOS location prompt says the app "looks up its street address" | `src/geo/geo-tracker.ts` (documented there as F117) |
 | **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`) | The device's IP address and user agent, to serve the Manrope typeface | When a page loads, unless offline | `index.html`, `viewer.html` |
 | **A map tile host**, only one the Scan server names (`MAP_TILE_SOURCE`; none by default, and no provider is built in since #270 took CARTO out on 2026-11-17) | Which map tiles are requested, so roughly where the map is looking, the IP address, the User-Agent and the page's origin as Referer | When the history drawer's map or the editor's map is shown, and, for a host other than the Scan server, only after this device has said yes to the one-time question about it | `src/geo/tile-source.ts`, `src/geo/basemap-layer.ts` (`tests/unit/node/tile_source.test.ts`) |
+| **A map tile host the Scan server fetches from**, when `MAP_TILE_SOURCE` has `"proxy": true` | From the Scan server, not the device: which map tiles are requested, so roughly where a map is looking, the server's own IP address and its User-Agent (`Companion-Scan-tile-proxy/1.0`). No cookie, token, Referer or visitor address is forwarded. The server keeps the tiles it fetched in `TILE_CACHE_DIR` (64 MiB at most, for as long as the provider's Cache-Control allows, seven days when it says nothing), which records which tiles were looked at | When a map is shown and its tile is not in the server's cache. The device is not asked about the host, because none of its requests leaves the Scan server's origin. OpenStreetMap's own tile servers are refused for this | `server/gis/tile_proxy.ts`, `server/gis/tile_cache_store.ts` (`tests/unit/server/tile_proxy.test.ts`, `tests/unit/node/wp-geo-map-tiles.test.ts`) |
 | **Google Play Services for AR (ARCore)**, Android app only | Whatever Google's service collects, under Google's privacy policy | While AR runs | Disclosed in the app's Legal notices (`src/ui/legal-notices.ts`) |
 | **Apple's ARKit geo tracking**, iOS app only | Whatever ARKit sends Apple, under Apple's privacy policy, to check its coverage at the phone's position and download its localization imagery there: both need a network connection (`ARConfiguration.h` in the iOS SDK). **Not verified** what the request carries | When the person opens the geo view (Places around you) on a phone that supports geo tracking, once location is allowed | `mobile/ios/App/App/GeoViewController.swift` (ADR 0017) |
 
@@ -407,8 +418,9 @@ Optional, and only if the owner turns them on:
   section 10).
 - Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB (its LiDAR depth points too, when the scan kept them), a splat, the detected objects and
   their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
-  address and display address, and the Place's georeference, with each object's description and facts. It sends no camera
-  frame.
+  address and display address, and the Place's georeference, with each object's description and facts. It also sends the
+  scan's notes, each object's notes and typed fields, and where the scan stands on the map now (its position, its height when
+  known, and its heading from true north), which a person may have set there. It sends no camera frame.
 - Off-box person reconstruction on the host named by `FDANYONE_HOST`. It receives every clip of the take, each clip's pose
   track and timing, and where its camera stood in the Place.
 - Object detection on another machine: each capture photo goes to `GDINO_URL` when `INFERENCE_MODE=grounding-dino`, and to

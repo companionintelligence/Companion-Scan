@@ -105,3 +105,20 @@ test('a box needs a centre, a turn that is not all zeros, a positive size and a 
   assertEquals(readObjectBox({ ...box, size: { x: 1, y: -1, z: 1 } }), undefined)
   assertEquals(readObjectBox({ ...box, center: { x: 1, y: 'a', z: 0 } }), undefined)
 })
+
+test('a Quest entry\'s own typed fields are read, each checked, and a bad one is left out on its own (TAM-6)', () => {
+  const [read] = readSidecarDetections([{
+    ...FULL,
+    objectId: '8f14e45f-ceea-467f-a0e6-8f1f2b3c4d5e',
+    fields: {
+      serial: { type: 'string', value: 'SN-12' },
+      bought: { type: 'date', value: '2024-05-01' },
+      seats: { type: 'integer', value: 2.5 },
+      brand: { type: 'string', value: 'Acme' },
+    },
+  }])
+  assertEquals(read?.objectId, '8f14e45f-ceea-467f-a0e6-8f1f2b3c4d5e')
+  assertEquals(read?.fields, { serial: { type: 'string', value: 'SN-12' }, bought: { type: 'date', value: '2024-05-01' } })
+  const [none] = readSidecarDetections([{ ...FULL, fields: { seats: { type: 'integer', value: 'two' } } }])
+  assertFalse(none && 'fields' in none)
+})

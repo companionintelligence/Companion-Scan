@@ -20,6 +20,7 @@ import {
   signedMediaUrl,
   signedWsUrl,
   urlTokenFor,
+  urlTokenLease,
   urlTokenScope,
 } from '../../../src/shared/url-token.ts'
 import { SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../../../src/shared/storage-keys.ts'
@@ -179,6 +180,29 @@ test('a token is handed out again while it has time left, asked for once by requ
     assert.equal(await urlTokenFor('/events', 'socket'), 't2', 'a token with less than half a minute left is not handed out')
   } finally {
     short.restore()
+  }
+})
+
+test('a lease is the token and when to ask again: half a minute before it lapses, from when urlTokenFor asks afresh', async () => {
+  const page = installPage('shell', mintsTokens())
+  try {
+    const before = Date.now()
+    const lease = await urlTokenLease('/map-tiles/', 'get')
+    const after = Date.now()
+    assert.equal(lease?.token, 't1')
+    assert.ok(lease!.renewAt >= before + 270_000 && lease!.renewAt <= after + 270_000, 'five minutes, less the half minute a held token keeps')
+    assert.deepEqual(page.requests[0]!.body, { path: '/map-tiles/', use: 'get' }, 'one token for the folder of the tiles')
+    assert.equal(await urlTokenFor('/map-tiles/', 'get'), 't1', 'the token held, handed out again while it has time left')
+    assert.equal(page.requests.length, 1)
+  } finally {
+    page.restore()
+  }
+  const browser = installPage('browser', mintsTokens())
+  try {
+    assert.equal(await urlTokenLease('/map-tiles/', 'get'), null, 'a browser sends its cookie: no lease')
+    assert.equal(browser.requests.length, 0)
+  } finally {
+    browser.restore()
   }
 })
 

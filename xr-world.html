@@ -18,6 +18,8 @@
     <section class="panel" aria-label="Headset session">
       <p id="xr-status" role="status" aria-live="polite">Loading the world…</p>
       <button id="enter-vr" class="btn" type="button" disabled>Enter VR</button>
+      <!-- The map at true scale under the scans: a switch, its opacity and its words (src/viewer/map-plane-panel.ts). -->
+      <div id="xr-map" hidden></div>
       <ul class="help">
         <li><strong>Trigger</strong> selects the marker the ray points at</li>
         <li><strong>Thumbstick up or down</strong> changes the selected marker's label</li>

@@ -253,6 +253,13 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
 
 /**
+ * localStorage key: which tags each scan this device uploaded holds, as JSON `[{filename, objectIds, at}]`, newest last
+ * (src/scene/uploaded-tags.ts). A tag edited or deleted after its scan went up is sent to those scans (TAM-5). Renaming it
+ * forgets them: an edit made after that reaches only the phone and the next scan it uploads.
+ */
+export const UPLOADED_TAGS_KEY = 'companion-scan-uploaded-tags'
+
+/**
  * localStorage key: whether the scanner takes the room with Apple's RoomPlan as a scan ends, `'on'` or `'off'`, on an
  * iPhone with LiDAR (src/ar/room-model.ts). A prototype, R-18 of the 2026-12-02 iOS review: absent means off. Written
  * when the person toggles Room in More. The name is the one wave 23's plan gives its room-model setting

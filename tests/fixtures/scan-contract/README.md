@@ -37,7 +37,11 @@ Every JSON file has `version`, which is the contract version above. A call's fil
   `request.query` names the query parameters a client may add, each with the value it sends.
 - `reply.status` lists the statuses that mean success. `withdrawal.json` lists 404 too: a deletion that finds nothing
   has nothing left to delete. Its `reply.pending` lists the statuses that mean the server has taken the request on and
-  finishes it later: the client asks again until the answer is one in `reply.status`.
+  finishes it later: the client asks again until the answer is one in `reply.status`. Its `reply.restored` lists the
+  status of a scan delete that deleted nothing because it put back the copy an upload replaced a few minutes before
+  (the Quest app takes back a resave that way, `server/world/scan_replace.ts`): the scan is not gone, so a withdrawal
+  asks again, as for any answer outside `reply.status`, and asked again the scan is deleted
+  (`tests/unit/server/scan_contract.test.ts`, `tests/unit/server/scan_resave_route.test.ts`).
 - `fields` maps a path to its JSON types. A path is the member names joined by `.`, with `[]` for the elements of an
   array (`detections[].worldPos.x`). The types are `string`, `integer`, `number`, `boolean`, `object`, `array` and
   `null`, joined by `|`. A trailing `?` means the field may be left out. A field inside an optional object is required

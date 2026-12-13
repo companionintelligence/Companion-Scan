@@ -59,6 +59,7 @@
             <label class="view-mode-row"><span>Render mode</span><select class="ci-select" id="view-mode-select" aria-label="View type"><option value="solid">Solid</option><option value="points">Points</option><option value="wireframe">Wireframe</option><option value="semantic">Semantic</option></select></label>
             <label class="view-toggle"><span>GIS map</span><input id="view-toggle-map" type="checkbox" /></label>
             <label class="view-toggle"><span>Ground grid</span><input id="view-toggle-grid" type="checkbox" checked /></label>
+            <label class="view-toggle" title="Open a Place to show the map under its scans."><span>Map under scans</span><input id="view-toggle-map-plane" type="checkbox" /></label>
             <label class="view-toggle"><span>Tags</span><input id="view-toggle-labels" type="checkbox" checked /></label>
             <label class="view-toggle" title="Where each scan's calibration origin was placed — turn on to align repeat scans of the same place"><span>Calibration anchors</span><input id="view-toggle-anchors" type="checkbox" /></label>
           </div>
@@ -259,6 +260,7 @@
                 <div class="layer-tool-body georef-body">
                   <div id="georef-status" class="layer-meta" aria-live="polite"></div>
                   <div id="georef-earlier-frame" class="layer-meta" hidden></div>
+                  <button id="georef-place-on-map" class="job-btn" type="button" hidden>Place on map</button>
                   <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -281,6 +283,14 @@
                     <button id="georef-confirm" class="job-btn" type="button">Confirm location and heading</button>
                   </div>
                   <div id="georef-message" class="layer-meta" aria-live="polite"></div>
+                  <div class="georef-actions">
+                    <button id="georef-clear" class="job-btn" type="button" disabled>Clear location</button>
+                  </div>
+                  <details id="georef-history" class="georef-history">
+                    <summary>History</summary>
+                    <p id="georef-history-note" class="georef-history-note" hidden></p>
+                    <ol id="georef-history-list" class="georef-history-list"></ol>
+                  </details>
                 </div>
               </details>
 
@@ -592,6 +602,12 @@
           <div class="sidebar-panel" id="tab-edit" role="tabpanel" aria-labelledby="tab-btn-edit">
             <div id="edit-panel-content">
               <div class="vu-save-status" id="edit-save-status" role="status" aria-live="polite"></div>
+              <!-- Undo for this editor's own object edits, a Delete included (src/viewer/object-undo.ts). It sits outside the
+                   inspector, which a Delete closes. -->
+              <div class="edit-section" id="object-undo-section" hidden>
+                <button class="job-btn vu-w-full" id="edit-undo-btn" type="button" hidden>Undo</button>
+                <span class="layer-meta" id="edit-undo-status" role="status" aria-live="polite"></span>
+              </div>
               <div class="no-selection-msg" id="edit-no-selection">
                 Click a scan or object in the viewport to move it, label it, and assign semantic categories.
               </div>
@@ -615,7 +631,7 @@
                   <label class="object-field" for="edit-obj-rename">
                     <span>Name</span>
                     <span class="object-field-row">
-                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="120" autocomplete="off" aria-label="Object name" />
+                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="80" autocomplete="off" aria-label="Object name" />
                       <button class="job-btn" id="edit-rename-btn" type="button">Rename</button>
                     </span>
                   </label>
@@ -647,6 +663,20 @@
                     <button class="job-btn details-delete" id="details-delete" type="button" title="Takes it out of the scan. It can be brought back from Hidden objects.">Delete</button>
                   </div>
                   <div class="layer-meta details-status" id="details-status" role="status" aria-live="polite"></div>
+                </div>
+
+                <!-- The object's own fields (TAM-6), the ones the headset's tag sheet adds: each edited as its type, saved at
+                     once. The rows are built by src/viewer/object-fields-panel.ts. -->
+                <div class="edit-section" id="edit-fields-section" hidden>
+                  <div class="edit-section-title">Fields</div>
+                  <p class="layer-meta" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
+                  <div class="details-fields" id="own-fields"></div>
+                  <div class="own-field-add">
+                    <input class="ci-input details-input" id="own-field-name" type="text" maxlength="40" autocomplete="off" placeholder="Field name, such as Serial number" aria-label="New field's name" />
+                    <select class="ci-select details-input" id="own-field-type" aria-label="What the new field holds"></select>
+                    <button class="job-btn" id="own-field-add" type="button">Add field</button>
+                  </div>
+                  <div class="layer-meta details-status" id="own-fields-status" role="status" aria-live="polite"></div>
                 </div>
 
                 <div class="edit-section">
@@ -766,6 +796,7 @@
                 <div class="edit-section" id="edit-notes-section">
                   <div class="edit-section-title">Notes</div>
                   <textarea class="vu-textarea-full" id="edit-notes"
+                    maxlength="10000"
                     placeholder="Add notes about this object…"
                    
                   ></textarea>
@@ -859,6 +890,9 @@
             <div id="placement-flag" hidden></div>
           </div>
 
+          <!-- The map at true scale under the scans: its opacity, basemap and credit, and a scan's nudge (src/viewer/map-plane-panel.ts) -->
+          <section id="map-plane-panel" hidden></section>
+
           <!-- Area and angle measurement (src/viewer/measure-area-tool.ts) -->
           <section id="measure-area-panel" aria-label="Area and angle measurement" hidden>
             <div class="measure-area-title">Area and angles</div>
@@ -897,7 +931,7 @@
             <form id="add-object-form">
               <div class="add-object-title" id="add-object-title">New object</div>
               <div class="add-object-row">
-                <input class="details-input" id="add-object-label" type="text" maxlength="120" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
+                <input class="details-input" id="add-object-label" type="text" maxlength="80" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
                 <button class="job-btn" type="submit">Add</button>
                 <button class="job-btn" id="add-object-cancel" type="button">Cancel</button>
               </div>

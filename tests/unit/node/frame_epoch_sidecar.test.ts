@@ -159,11 +159,13 @@ test('a caller that passes no frameEpochs gets null in the sidecar and the GLB e
   assert.equal(json.scenes?.[0].extras?.['frameEpochs'], null)
 })
 
-test('every key the sidecar had before is still there, and the only new ones are frameEpochs and the unit', async () => {
+test('every key the sidecar had before is still there, and the only new ones are frameEpochs, the unit and the bearing\'s north', async () => {
   const { metadata } = await exportWith({})
   for (const key of KEYS_BEFORE) assert.ok(key in metadata, `the sidecar lost ${key}`)
-  // scaleMode and scaleKind arrive with the units package (WP-06a), beside frameEpochs.
-  assert.deepEqual(Object.keys(metadata).filter((k) => !KEYS_BEFORE.includes(k)).sort(), ['frameEpochs', 'scaleKind', 'scaleMode'])
+  // scaleMode and scaleKind arrive with the units package (WP-06a), beside frameEpochs; geoBearingReference, the north
+  // geoBearing counts from, with G31 (null here, where there is no bearing).
+  assert.deepEqual(Object.keys(metadata).filter((k) => !KEYS_BEFORE.includes(k)).sort(), ['frameEpochs', 'geoBearingReference', 'scaleKind', 'scaleMode'])
+  assert.equal(metadata['geoBearingReference'], null)
 })
 
 test('with no frameEpochs the floor is fitted over every point, as it always was', async () => {

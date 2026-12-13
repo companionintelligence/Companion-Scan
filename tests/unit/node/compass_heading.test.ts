@@ -580,10 +580,14 @@ test('the raw sample keeps the numbers as delivered, and null where a field is n
 
 // ── What the app says about the compass ──────────────────────────────────────────────────────
 
-test('source shape: the export summary calls the compass bearing magnetic, not true north', () => {
-  // The line is user-visible text in a file that cannot be run here (it downloads and uploads), so it is read as source.
+test('source shape: the export summary says which north the compass bearing counts from, and never claims true north for it', () => {
+  // Since G31 the fix's bearing is from true north in the iOS shell (Core Location) and magnetic on the web, so the row says the
+  // fix's own north, magnetic when it names none; tests/unit/node/wp-geo-map-bearing-reference.test.ts runs it with both.
   const summary = read('src/export/summary.ts')
-  assert.ok(summary.includes('° (magnetic north) |`'), 'the Compass Bearing row says which north it is')
+  assert.ok(
+    summary.includes('`| Compass Bearing | ${bearingWithNorth(geoFix.bearing, bearingReferenceOf(geoFix) ?? \'magnetic\')} |`'),
+    'the Compass Bearing row says which north it is',
+  )
   assert.ok(!/true[- ]north/i.test(summary), 'and nothing in it says true north')
 })
 
@@ -597,11 +601,16 @@ test('source shape: the phone telemetry sender no longer says iOS applies declin
   assert.match(sender, /bearing of the TOP EDGE/)
 })
 
-test('source shape: GeoPose says it is a GPS fix and not an OGC GeoPose, and the fix says its bearing is magnetic', () => {
+test('source shape: GeoPose says it is a GPS fix and not an OGC GeoPose and which north its bearing counts from, and the fix says its bearing is magnetic on the web', () => {
   const types = read('src/world/types.ts')
   const doc = types.slice(types.lastIndexOf('/**', types.indexOf('export interface GeoPose {')), types.indexOf('export interface GeoPose {'))
   assert.match(doc, /It is NOT an OGC GeoPose/)
-  assert.match(doc, /MAGNETIC north/)
+  // Since G31 a pose's bearing may be from true north (the iOS shell's Core Location heading), so the pose names its north, and
+  // one that names none is MAGNETIC: every pose written before the field.
+  assert.match(doc, /clockwise from the north `bearingReference` names: MAGNETIC unless it says 'true'/)
+  const fields = types.slice(types.indexOf('export interface GeoPose {'), types.indexOf('\n}\n', types.indexOf('export interface GeoPose {')))
+  assert.match(fields, /bearingReference\?: 'magnetic' \| 'true' \| null/)
+  assert.match(fields, /Absent on a pose read before the field existed, whose bearing is magnetic/)
   assert.match(doc, /https:\/\/www\.ogc\.org\/standards\/geopose\//)
   const tracker = read('src/geo/geo-tracker.ts')
   assert.match(tracker.slice(tracker.indexOf('export interface GeoFix'), tracker.indexOf('export interface AddressComponents')), /clockwise from MAGNETIC north/)

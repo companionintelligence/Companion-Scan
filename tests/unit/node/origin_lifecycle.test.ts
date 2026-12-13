@@ -27,10 +27,12 @@
  * modal again on it. What a later commit must leave is checked against the only oracle that needs no opinion about
  * which objects exist: the scene a fresh page would hold after that commit alone.
  *
- * The HUD needle is main.ts's, and main.ts runs a whole app when it is loaded, so its functions (the needle, and the one
- * that takes a calibration's drawings down) are read out of the source, stripped of their types and run against a
- * stand-in document and the real scene code, and the places that drop a calibration are held to the rule by reading
- * the source, as tests/unit/node/wp-09b-wiring.test.ts does for the rest of the page.
+ * The HUD needle is main.ts's, and main.ts runs a whole app when it is loaded, so its functions (the two compass needles
+ * and the state they share, and the one that takes a calibration's drawings down) are read out of the source, stripped
+ * of their types and run against a stand-in document and the real scene and compass code, and the places that drop a
+ * calibration are held to the rule by reading the source, as tests/unit/node/wp-09b-wiring.test.ts does for the rest of
+ * the page. The frame-heading needle is drawn from the north the device needle turns from (G31): magnetic in a browser,
+ * true in the iOS shell, where its magnetic bearing is turned by the declination at the fix.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/origin_lifecycle.test.ts
  */
@@ -42,7 +44,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { buildAnchorMarker } from '../../../src/world/anchor-marker.ts'
-import { originDecalPlan } from '../../../src/world/geo.ts'
+import { normaliseBearingDeg, originDecalPlan } from '../../../src/world/geo.ts'
+import { declinationDeg } from '../../../src/world/declination.ts'
+import { bearingReferenceOf, bearingWithNorth } from '../../../src/geo/compass-heading.ts'
+import { inFixNorth, type GeoFix } from '../../../src/geo/geo-tracker.ts'
 import { buildOriginDecal } from '../../../src/world/origin-decal.ts'
 import { drawStoredConstellation, GHOST_GAP_NAME, GHOST_NAME } from '../../../src/ar/constellation-ghosts.ts'
 import type { GhostPoint } from '../../../src/ar/constellation-flow.ts'
@@ -252,45 +257,105 @@ function mainFunction(signature: string, indent = ''): string {
   return MAIN.slice(start, end + 2 + indent.length)
 }
 
-/** The needle function as the browser runs it: main.ts's own source, its types erased, over a document of the test's. */
-function needleOver(document: { getElementById(id: string): FakeNode | null }): (bearingDeg: number | null) => void {
-  const source = stripTypeScriptTypes(mainFunction('function setFrameHeadingNeedle('))
-  return new Function('document', `${source}\nreturn setFrameHeadingNeedle`)(document) as (bearingDeg: number | null) => void
+/** A top-level `let` of main.ts, the line that declares it: state the HUD's functions share. */
+function mainLet(name: string): string {
+  const line = MAIN.match(new RegExp(`^let ${name}\\b.*$`, 'm'))?.[0]
+  assert.ok(line, `main.ts has no top-level \`let ${name}\``)
+  return line
 }
 
 interface FakeNode {
   style: { setProperty(name: string, value: string): void } & Record<string, unknown>
-  classList: { add(name: string): void; remove(name: string): void; contains(name: string): boolean }
+  classList: { add(name: string): void; remove(name: string): void; toggle(name: string, on?: boolean): void; contains(name: string): boolean }
   textContent: string
 }
 
-/** A HUD node that starts hidden (the `is-hidden` class, as index.html leaves it), with a class list and custom properties of its own. */
-function hiddenNode(): FakeNode {
-  const classes = new Set(['is-hidden'])
+/** A HUD node with a class list and custom properties of its own, starting with `classes` (`is-hidden`, as index.html leaves the frame heading). */
+function fakeNode(...classes: string[]): FakeNode {
+  const list = new Set(classes)
   const style: FakeNode['style'] = { setProperty(name: string, value: string) { style[name] = value } }
   return {
     style,
-    classList: { add: (name) => { classes.add(name) }, remove: (name) => { classes.delete(name) }, contains: (name) => classes.has(name) },
+    classList: {
+      add: (name) => { list.add(name) },
+      remove: (name) => { list.delete(name) },
+      toggle: (name, on) => { if (on ?? !list.has(name)) list.add(name); else list.delete(name) },
+      contains: (name) => list.has(name),
+    },
     textContent: '',
   }
 }
 
-/** The two HUD nodes as index.html leaves them: hidden, until a frame heading is shown. */
-function hud() {
-  const nodes: Record<string, FakeNode> = {
-    'compass-frame-needle': hiddenNode(),
-    'geo-frame': hiddenNode(),
-  }
-  return { nodes, needle: needleOver({ getElementById: (id: string) => nodes[id] ?? null }) }
+interface FakeDocument {
+  getElementById(id: string): FakeNode | null
+  querySelector(selector: string): { setAttribute(name: string, value: string): void } | null
+}
+interface Hud { setFrameHeadingNeedle(bearingDeg: number | null): void; updateGeoIndicator(fix: GeoFix): void }
+
+/** The day the HUD below is drawn on: one WMM2025 covers. */
+const DRAWN_ON = '2026-12-06T12:00:00.000Z'
+/** A fix at a placeholder place the repo's tests use, where magnetic north lies about 15 degrees east of true north. */
+const FIX_AT: GeoFix = {
+  lat: 47.6062, lng: -122.3321, accuracy: 8, altitudeM: null, bearing: null, bearingReference: null,
+  fixedAt: DRAWN_ON, address: null, displayAddress: null, addressComponents: null,
+}
+/** The declination at a fix on the day the HUD is drawn, east positive, as the model gives it. */
+const declinationAt = (fix: Pick<GeoFix, 'lat' | 'lng'>, iso: string = DRAWN_ON) => declinationDeg(fix.lat, fix.lng, 0, new Date(iso)).declinationDeg
+
+
+/**
+ * The compass HUD as the browser runs it: main.ts's own source for the device needle (`updateGeoIndicator`), the frame-heading
+ * needle (`setFrameHeadingNeedle`, `drawFrameHeadingNeedle`) and the state the two share, its types erased, over a document of
+ * the test's, with the real compass modules main.ts imports for them. Its clock reads `now`, so the declination is that day's.
+ */
+function hudOver(document: FakeDocument, now: string = DRAWN_ON): Hud {
+  const source = stripTypeScriptTypes([
+    mainLet('deviceNeedleFix'),
+    mainLet('frameHeadingMagneticDeg'),
+    mainFunction('function updateGeoIndicator('),
+    mainFunction('function setFrameHeadingNeedle('),
+    mainFunction('function drawFrameHeadingNeedle('),
+  ].join('\n'))
+  const at = new Date(now).getTime()
+  class Clock extends Date { constructor() { super(at) } }
+  return new Function('document', 'hasDebugFlag', 'bearingWithNorth', 'bearingReferenceOf', 'inFixNorth', 'Date', `${source}\nreturn { setFrameHeadingNeedle, updateGeoIndicator }`)(
+    document, () => false, bearingWithNorth, bearingReferenceOf, inFixNorth, Clock,
+  ) as Hud
 }
 
-test('the frame-heading needle turns clockwise by the bearing, as the device needle does, and says it in degrees', () => {
+/** The HUD's nodes as index.html leaves them: the frame heading hidden until one is shown, and the location chip until a fix. */
+function hud(now?: string) {
+  const nodes: Record<string, FakeNode> = {
+    'compass-frame-needle': fakeNode('is-hidden'),
+    'geo-frame': fakeNode('is-hidden'),
+    'compass-needle': fakeNode(),
+    'geo-chip': fakeNode(),
+    'geo-address': fakeNode(),
+    'geo-coords': fakeNode(),
+  }
+  /** The compass ring's attributes: its accessible name gives the device needle's heading with its north. */
+  const ring: Record<string, string> = {}
+  const code = hudOver({
+    getElementById: (id) => nodes[id] ?? null,
+    querySelector: (selector) => (selector === '#compass-ring svg' ? { setAttribute: (name, value) => { ring[name] = value } } : null),
+  }, now)
+  return { nodes, ring, needle: code.setFrameHeadingNeedle, fix: code.updateGeoIndicator }
+}
+
+/** How far a node is turned, degrees, from its `--needle-rotate` (the property app.css turns a needle by). */
+function turnOf(node: FakeNode): number {
+  const m = /^(.+)deg$/.exec(String(node.style['--needle-rotate'] ?? ''))
+  assert.ok(m, `not a turn: ${node.style['--needle-rotate']}`)
+  return Number(m[1])
+}
+
+test('the frame-heading needle turns clockwise by the bearing, as the device needle does, and says it in degrees from magnetic north', () => {
   const { nodes, needle } = hud()
   needle(235)
   assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), false)
   assert.equal(nodes['compass-frame-needle']!.style['--needle-rotate'], '235deg')
   assert.equal(nodes['geo-frame']!.classList.contains('is-hidden'), false)
-  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 235°')
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 235° magnetic')
 })
 
 test('the frame-heading needle is hidden by no bearing, and shown again by the next', () => {
@@ -301,21 +366,103 @@ test('the frame-heading needle is hidden by no bearing, and shown again by the n
   assert.equal(nodes['geo-frame']!.classList.contains('is-hidden'), true)
   needle(95)
   assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), false)
-  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 95°')
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 95° magnetic')
 })
 
 test('a bearing that rounds up to 360 reads 0, as the compass readout beside it does', () => {
   const { nodes, needle } = hud()
   needle(359.6)
-  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 0°')
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 0° magnetic')
   needle(359.4)
-  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 359°')
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 359° magnetic')
 })
 
 test('the frame-heading needle copes with a page that has no HUD nodes', () => {
-  const needle = needleOver({ getElementById: () => null })
+  const { setFrameHeadingNeedle: needle, updateGeoIndicator: fix } = hudOver({ getElementById: () => null, querySelector: () => null })
   needle(10)
+  fix({ ...FIX_AT, bearing: 250, bearingReference: 'true' })
   needle(null)
+})
+
+// ── The two needles, from one north (G31) ────────────────────────────────────
+
+test('in a browser both needles turn from magnetic north, and the frame heading is drawn as the compass measured it', () => {
+  const { nodes, ring, needle, fix } = hud()
+  needle(235)
+  fix({ ...FIX_AT, bearing: 235, bearingReference: 'magnetic' })
+  assert.equal(ring['aria-label'], 'Compass heading 235° magnetic')
+  assert.equal(turnOf(nodes['compass-frame-needle']!), 235)
+  assert.equal(turnOf(nodes['compass-needle']!), 235, 'facing along the origin\'s arrow, the amber sits under the teal')
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 235° magnetic')
+})
+
+test('in the iOS shell the device needle turns from true north, so the frame heading is turned to true with the declination at the fix, and says so', () => {
+  const { nodes, ring, needle, fix } = hud()
+  needle(235)
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 235° magnetic', 'with no fix there is no other north to follow')
+  const declination = declinationAt(FIX_AT)!
+  assert.ok(declination > 14 && declination < 16, `the model's declination there: ${declination}`)
+  // Core Location's true heading for a phone facing along the origin's arrow: the magnetic 235 plus the declination there.
+  const facing = normaliseBearingDeg(235 + declination)
+  fix({ ...FIX_AT, bearing: facing, bearingReference: 'true' })
+  assert.equal(ring['aria-label'], `Compass heading ${Math.round(facing) % 360}° true`)
+  assert.ok(Math.abs(turnOf(nodes['compass-frame-needle']!) - facing) < 1e-9, `turned by the declination: ${nodes['compass-frame-needle']!.style['--needle-rotate']}`)
+  assert.ok(Math.abs(turnOf(nodes['compass-frame-needle']!) - turnOf(nodes['compass-needle']!)) < 1e-9, 'the amber sits under the teal')
+  assert.equal(nodes['geo-frame']!.textContent, `frame heading ${Math.round(facing) % 360}° true`)
+  // A later commit is drawn in that north at once.
+  needle(100)
+  assert.ok(Math.abs(turnOf(nodes['compass-frame-needle']!) - (100 + declination)) < 1e-9)
+  assert.equal(nodes['geo-frame']!.textContent, `frame heading ${Math.round(100 + declination) % 360}° true`)
+
+  // Core Location's heading lapses and the page's own compass takes over: both turn from magnetic north again.
+  fix({ ...FIX_AT, bearing: 100, bearingReference: 'magnetic' })
+  assert.equal(ring['aria-label'], 'Compass heading 100° magnetic')
+  assert.equal(turnOf(nodes['compass-frame-needle']!), 100)
+  assert.equal(nodes['geo-frame']!.textContent, 'frame heading 100° magnetic')
+})
+
+test('a fix that loses its bearing leaves the device needle where it was, and the frame heading keeps that needle\'s north', () => {
+  const { nodes, needle, fix } = hud()
+  // The tracker hands over one fix object every time, changed in place: here the compass stops being trustworthy.
+  const live: GeoFix = { ...FIX_AT, bearing: 250, bearingReference: 'true' }
+  fix(live)
+  live.bearing = null
+  live.bearingReference = null
+  fix(live)
+  assert.equal(nodes['compass-needle']!.style['--needle-rotate'], '250deg', 'the device needle is left where it was')
+  needle(235)
+  assert.equal(nodes['geo-frame']!.textContent, `frame heading ${Math.round(235 + declinationAt(FIX_AT)!) % 360}° true`)
+})
+
+test('where the model has no declination, a true device needle stands beside a frame heading that stays magnetic and says so', () => {
+  // NOAA's blackout zone near the north magnetic pole, as declination.test.ts has it: WMM2025 gives no declination there.
+  const pole = { lat: 86, lng: 160 }
+  assert.equal(declinationAt(pole), null)
+  const blackout = hud()
+  blackout.needle(235)
+  blackout.fix({ ...FIX_AT, ...pole, bearing: 10, bearingReference: 'true' })
+  assert.equal(blackout.ring['aria-label'], 'Compass heading 10° true')
+  assert.equal(turnOf(blackout.nodes['compass-frame-needle']!), 235)
+  assert.equal(blackout.nodes['geo-frame']!.textContent, 'frame heading 235° magnetic')
+  // A day after WMM2025's years, at the place that had one.
+  const later = '2030-01-02T00:00:00.000Z'
+  assert.equal(declinationAt(FIX_AT, later), null)
+  const expired = hud(later)
+  expired.needle(235)
+  expired.fix({ ...FIX_AT, bearing: 250, bearingReference: 'true' })
+  assert.equal(turnOf(expired.nodes['compass-frame-needle']!), 235)
+  assert.equal(expired.nodes['geo-frame']!.textContent, 'frame heading 235° magnetic')
+})
+
+test('a fix does not bring back a frame heading that is not shown', () => {
+  const { nodes, needle, fix } = hud()
+  fix({ ...FIX_AT, bearing: 250, bearingReference: 'true' })
+  assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), true, 'no commit yet')
+  needle(235)
+  needle(null)
+  fix({ ...FIX_AT, bearing: 251, bearingReference: 'true' })
+  assert.equal(nodes['compass-frame-needle']!.classList.contains('is-hidden'), true, 'the calibration it described was dropped')
+  assert.equal(nodes['geo-frame']!.classList.contains('is-hidden'), true)
 })
 
 // ── Where the page drops a calibration ───────────────────────────────────────

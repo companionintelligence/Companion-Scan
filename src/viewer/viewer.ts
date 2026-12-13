@@ -12,7 +12,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
-import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isPermanentEditError, objectRenderable, type EditSaveState, type ViewMode } from './editor'
+import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isPermanentEditError, objectRenderable, type EditSaveState, type ViewMode } from './editor'
 import { mountObjectPanel, type ObjectPanel } from './object-panel'
 import {
   applyObjectFields,
@@ -32,21 +32,26 @@ import {
   type ObjectFieldsPatch,
 } from './object-edits'
 import { mountDetailsPanel, type DetailsPanel } from './object-details-panel'
+import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
 import { describeObject } from './object-details'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
-import { readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
+import { buildSchematicMap, readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
 import { TAG_MENU, TAG_MENU_LABELS } from '../shared/thing-categories'
 import { formatFactsSummary } from '../shared/object-facts'
+import { isObjectId } from '../shared/object-id.ts'
+import { MAX_LABEL_CHARS } from '../shared/tag-limits.ts'
+import { readTagFields, tagFieldsLine } from '../shared/tag-fields.ts'
 import { mountShareMenu, type ShareMenu } from './share-menu'
 import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
 import { installAreaMeasure } from './measure-area-tool'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
+import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
@@ -106,7 +111,11 @@ import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } 
 import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placement'
 import { isEarlierFrame } from './georeference-form'
 import { type LocationPanel, mountLocationPanel } from './georeference-panel'
+import { createPlaceGeorefMap } from './place-georef-map'
 import { compassNeedleRad } from '../world/enu'
+import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
+import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanGeoClientEnv } from '../world/scan-geo-client'
+import { createEditorMapPlane } from './map-plane-panel'
 import {
   FLAG_LAYER,
   LAYER_LABELS,
@@ -140,6 +149,9 @@ import type {
 import { apiBase, apiCredentials, apiUrl, isNativeShell } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
+import { conflictingFields } from '../world/patch-revision.ts'
+import { conflictCopy, readRefusalReply, type RefusalReply } from './edit-conflict.ts'
+import { EditBases } from './edit-bases.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
@@ -164,8 +176,11 @@ import { senseNovaFilesLine, senseNovaSummary, worldExportLink } from './job-res
 import { jobRequiresScan } from '../world/job-types'
 import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
 import { requestRevert } from './patch-revert'
+import { ObjectUndoStack, requestObjectRevert, THING_UNDO_NOTE, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createStitchTools, type StitchTools } from './stitch-tools'
 import { createServerNeighbourMatch } from './neighbour-match.ts'
+import { matrixOf } from './stitch-session'
+import { matricesClose, plainServerError } from './transform-tools'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
 import {
   findSolvedSplat, readSolvedSplat, readSolvedSplatPly, SIGN_IN_TO_SEND_TEXT, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSendAccess,
@@ -373,14 +388,33 @@ let currentProject: Project | null = null
 // behind the first (rather than racing it) guarantees the caller that fires
 // later also finishes later, so its status always wins.
 const scanLoadChains = new Map<string, Promise<void>>()
+// This editor's own saved object edits that the Edit panel's Undo takes back (TAM-14, ./object-undo.ts). Declared
+// before editSaves, whose state changes redraw the Undo button. initWorldScene() clears it with editSaves.
+const objectUndo = new ObjectUndoStack()
+let objectUndoBusy = false
+/**
+ * Where each object sat in its scan when the scan loaded, before any patch moved it. The undo of an object's first move
+ * sends it: only the editor knows it, from the scan's GLB (src/world/object-revert.ts).
+ */
+const loadedTransforms = new WeakMap<THREE.Object3D, NonNullable<EditPatch['transform']>>()
 // Patch saves from the Edit panel. A failed save stays pending and the next save retries it.
-// initWorldScene() clears it, because the edits belong to the scene being replaced.
-const editSaves = new PendingSaves(showEditSaveState)
+// initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
+// edit it takes back is the newest (renderObjectUndo).
+const editSaves = new PendingSaves((state) => {
+  showEditSaveState(state)
+  renderObjectUndo()
+})
 /**
  * The changed, unsaved fields of each object (label, tag, notes, description, facts), under its save key. A save posts
  * only these (./object-edits.ts), so a tag chip no longer posts the label with it. Cleared with editSaves.
  */
 const objectFields = new PendingObjectFields()
+/**
+ * Which patches of the world this editor has drawn, and the revision each edit it holds was made against, under the
+ * edit's save key (TAM-7, ./edit-bases.ts). loadWorldProject() starts it with the world it draws; initWorldScene()
+ * forgets the edits with editSaves.
+ */
+const editBases = new EditBases()
 /**
  * Each scan's floor-plan file for the Room map, read when the map first draws the scan: the plan, or null when the
  * scan has none. Dropped with the Place, and for a scan when its floor-plan job finishes.
@@ -519,6 +553,10 @@ const detailsPanel: DetailsPanel = mountDetailsPanel({
   picture: (obj) => objectPicture(obj),
   describe: (image, label) => describeObject(image, label, withAccessToken('/infer')),
   remove: (obj) => hideObject(obj, 'details-delete', 'Deleted'),
+})
+/** The Edit tab's Fields section: the object's own fields (TAM-6), each edited as its type (./object-fields-panel.ts). */
+const fieldsPanel: OwnFieldsPanel = mountOwnFieldsPanel({
+  save: (obj, fields) => saveObjectFields(obj, fields),
 })
 /** The Room map: the schematic map of the scans on screen, over the 3D view (./map-panel.ts). */
 const mapPanel: MapPanel = mountMapPanel({
@@ -802,6 +840,9 @@ function initWorldScene(): void {
   if (editSaves.pendingCount > 0) droppedEdits = editSaves.pendingCount
   editSaves.clear()
   objectFields.clear()
+  editBases.clear()
+  objectUndo.clear()
+  setObjectUndoNote('')
   showEditSaveState('idle')
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
@@ -873,6 +914,7 @@ function startRenderLoop(): void {
     controls.update()
     if (scene) {
       updatePointCloudLOD()
+      mapPlane.frame()
       renderer.render(scene, camera)
       updateLabels()
       measure.updateLabel(camera)
@@ -1089,6 +1131,8 @@ async function loadWorldProject(): Promise<void> {
     knownProjects = projects
     const scopedWorld = scopeWorldToActiveProject(loadedWorld)
     world = scopedWorld
+    // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
+    editBases.loaded(scopedWorld)
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     refreshExpectedAnchorPins()
     document.title = `${scopedWorld.name} - Spatial Editor`
@@ -1446,6 +1490,10 @@ async function saveProjectHierarchy(): Promise<void> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...currentProject,
+        // The Place as this editor read it (TAM-7): someone else's save since is a 409, not overwritten. A body field, as
+        // the georeference's expectedVersion is: a shell's editor calls the server from another origin, and the server's
+        // CORS admits no If-Match header.
+        expectedUpdatedAt: currentProject.updatedAt,
         name: nextName,
         placeType: nextType || undefined,
         parentProjectId: nextType ? matchingParentProjectId(nextType, nextBuildingName, nextFloorName) : null,
@@ -1454,6 +1502,17 @@ async function saveProjectHierarchy(): Promise<void> {
         roomName: nextType === 'room' ? nextName : undefined,
       }),
     })
+    if (response.status === 409) {
+      // Someone else saved the Place after this editor read it: their version is shown, and the person saves again.
+      const answer = await response.json().catch(() => null) as { current?: Project } | null
+      if (answer?.current) {
+        currentProject = answer.current
+        knownProjects = knownProjects.map(project => project.projectId === answer.current!.projectId ? answer.current! : project)
+        renderProjectHierarchyEditor()
+      }
+      if (status) status.textContent = 'Someone else changed this Place after you opened it. Their version is shown: make your change again.'
+      return
+    }
     if (!response.ok) throw new Error(await response.text())
     const updated = await response.json() as Project
     currentProject = updated
@@ -1628,7 +1687,7 @@ function catalogueRelabelForm(row: CatalogueRow): HTMLFormElement {
   const form = document.createElement('form')
   form.className = 'catalogue-relabel'
   form.innerHTML = `
-    <input class="ci-input catalogue-relabel-input" type="text" list="catalogue-label-options" placeholder="Relabel" autocomplete="off" aria-label="New label for ${escHtml(displayLabel(catalogue))}" />
+    <input class="ci-input catalogue-relabel-input" type="text" maxlength="${MAX_LABEL_CHARS}" list="catalogue-label-options" placeholder="Relabel" autocomplete="off" aria-label="New label for ${escHtml(displayLabel(catalogue))}" />
     <button type="submit" class="catalogue-relabel-save">Save</button>
     <button type="button" class="catalogue-relabel-clear" title="Go back to the AI label"${catalogue.userLabel ? '' : ' disabled'}>Clear</button>
     <span class="catalogue-relabel-status" role="status"></span>
@@ -1874,23 +1933,42 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
     : scan.status.replace('-', ' ')
   details.innerHTML = `
     <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\.glb$/, ''))}</div>
+    <div class="scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</div>
     <div class="scan-meta-block">${scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))}</div>
     <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
   `
 
-  const displayName = scan.name || scan.filename.replace(/\.glb$/, '')
+  // Read when it is used: the scan can be renamed after its row was built (Name and notes, or another editor).
+  const displayName = () => {
+    const row = world?.scans.find((candidate) => candidate.scanId === scan.scanId) ?? scan
+    return row.name || row.filename.replace(/\.glb$/, '')
+  }
   const deleteBtn = document.createElement('button')
   deleteBtn.type = 'button'
   deleteBtn.className = 'scan-delete-btn'
   deleteBtn.textContent = '✕'
-  deleteBtn.title = `Delete ${displayName}`
-  deleteBtn.setAttribute('aria-label', `Delete scan ${displayName}`)
+  deleteBtn.title = `Delete ${displayName()}`
+  deleteBtn.setAttribute('aria-label', `Delete scan ${displayName()}`)
   deleteBtn.addEventListener('click', (event) => {
     event.stopPropagation()
-    void removeScanFromServer(scan, displayName, deleteBtn)
+    void removeScanFromServer(scan, displayName(), deleteBtn)
   })
 
-  item.append(checkbox, details, deleteBtn)
+  // The selected scan's own actions (the stylesheet shows them on the active row only): its place on the map (TAM-8) and
+  // its name and notes (TAM-9). Their clicks are theirs: the row's own click would select the scan again.
+  const actions = document.createElement('div')
+  actions.className = 'scan-item-actions'
+  actions.innerHTML = '<button type="button" data-scan-action="place" title="See and set where this scan is on a map">Place on map</button>'
+    + '<button type="button" data-scan-action="details">Name and notes</button>'
+  actions.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-scan-action]')
+    if (!button) return
+    event.stopPropagation()
+    if (button.dataset['scanAction'] === 'place') void openScanPlacement(scan.scanId)
+    else void openScanDetailsForm(item, scan.scanId)
+  })
+
+  item.append(checkbox, details, deleteBtn, actions)
   item.addEventListener('click', () => {
     // Scan selection opens its identified-item inventory; object picking still
     // opens Edit for direct annotation.
@@ -1914,7 +1992,11 @@ async function removeScanFromServer(
       headers: noQueueHeaders(),
     })
     if (response.status === 409) {
-      alert('A processing job is using this scan right now. Wait for it to finish and try again.')
+      // After a resave the server first puts back the copy the upload replaced, and deletes nothing (TAM-1): its words
+      // are shown, and the Place is read again, since the scan is what it was before the resave now.
+      const body = await response.json().catch(() => null) as { error?: unknown } | null
+      alert(typeof body?.error === 'string' && body.error ? body.error : 'The scan was not deleted. Try again.')
+      await loadWorldProject()
       return
     }
     if (!response.ok && response.status !== 404) {
@@ -1929,6 +2011,213 @@ async function removeScanFromServer(
   } finally {
     button.disabled = false
   }
+}
+
+// ─── A scan's place on the map, its name and notes (TAM-8, TAM-9) ────────────
+
+/**
+ * How the map placement editor and the details form reach the server: the page's fetch, the world routes' access token,
+ * and the header that keeps a service worker from queueing a save (src/world/scan-geo-client.ts says why).
+ */
+function scanGeoEnv(): ScanGeoClientEnv {
+  return { fetchFn: (url, init) => fetch(url, init), url: withAccessToken, noQueue: noQueueHeaders }
+}
+
+/** The box round a scan's geometry in its own frame, or null when nothing of it is drawn yet. */
+function scanLocalBounds(root: THREE.Object3D): { min: Vec3; max: Vec3 } | null {
+  root.updateMatrixWorld(true)
+  const toScan = new THREE.Matrix4().copy(root.matrixWorld).invert()
+  const box = new THREE.Box3()
+  const part = new THREE.Box3()
+  const toPart = new THREE.Matrix4()
+  root.traverse((node) => {
+    const geometry = (node as { geometry?: unknown }).geometry
+    if (!(geometry instanceof THREE.BufferGeometry) || !geometry.getAttribute('position')) return
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return
+    box.union(part.copy(geometry.boundingBox).applyMatrix4(toPart.multiplyMatrices(toScan, node.matrixWorld)))
+  })
+  if (box.isEmpty()) return null
+  return { min: { x: box.min.x, y: box.min.y, z: box.min.z }, max: { x: box.max.x, y: box.max.y, z: box.max.z } }
+}
+
+/**
+ * What the map placement editor draws of a scan, in its own frame: the floors and walls the Room map draws of it alone (its
+ * planes, else its floor-plan file when that is in the scan's frame: `buildSchematicMap` makes that call), else the rectangle
+ * of its bounds. Nothing for a scan that is not drawn: the editor then shows its origin, circle and heading only.
+ */
+function scanFootprint(scanId: string): FootprintShape[] {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded?.loaded) return []
+  const model = buildSchematicMap([{
+    scanId,
+    name: loaded.manifest.name || loaded.manifest.filename,
+    data: scanMapData(loaded.root),
+    plan: floorPlanFiles.get(scanId)?.plan ?? null,
+  }])
+  const shapes = planFootprint({
+    walls: model.walls.map((wall) => [wall.a, wall.b] as const),
+    rooms: model.floors.map((floor) => floor.points),
+  })
+  if (shapes.length > 0) return shapes
+  const box = boundsFootprint(scanLocalBounds(loaded.root))
+  return box ? [box] : []
+}
+
+/**
+ * The map placement editor saved where a scan is, or found it moved by someone else: put the scan where the server has it,
+ * and read the world again for the patch that did it (the Undo of the Edit panel and the scan's chips read the log).
+ */
+function scanPlacedOnMap(scanId: string, placement: number[]): void {
+  const loaded = loadedScans.get(scanId)
+  if (loaded) {
+    applyMatrix(loaded.root, placement)
+    // The server holds this placement: it is not a move waiting to be saved.
+    stitch?.markSaved(loaded.root, placement)
+    // A gizmo on the scan stands on where the scan is now, or its next drag would start from where it was.
+    if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)
+    updateTransformReadout()
+  }
+  // A nudge in the 3D view that the dialog's save replaced, or its own save, is in step with the server again.
+  mapPlane.scanPlaced(scanId, placement)
+  void refreshWorldScans()
+}
+
+const geoPlacement = createGeoPlacementMap({
+  worldSlug: () => world?.shareSlug ?? null,
+  env: scanGeoEnv,
+  footprintOf: scanFootprint,
+  placed: scanPlacedOnMap,
+})
+
+/** A nudge against the map plane moved a scan, not saved yet: it shows there, and a gizmo on it stands where it is now. */
+function scanNudgedOnMap(scanId: string, placement: number[]): void {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded) return
+  applyMatrix(loaded.root, placement)
+  if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)
+  updateTransformReadout()
+}
+
+/** The map at true scale under the scans, its View toggle and panel, and a scan's nudge against it (./map-plane-panel.ts). */
+const mapPlane = createEditorMapPlane({
+  scene: () => scene,
+  world: () => world,
+  camera: () => camera ?? null,
+  renderer: () => renderer ?? null,
+  selectedScanId: () => selectedScanId,
+  scanRoot: (scanId) => loadedScans.get(scanId)?.root ?? null,
+  nudged: scanNudgedOnMap,
+  placed: scanPlacedOnMap,
+  worldSlug: () => world?.shareSlug ?? null,
+  env: scanGeoEnv,
+  footprintOf: scanFootprint,
+})
+
+async function openScanPlacement(scanId: string): Promise<void> {
+  const loaded = loadedScans.get(scanId)
+  // The map starts from where the server has the scan, and a save there replaces a move in the 3D view that is not saved.
+  if (loaded?.loaded && stitch?.isUnsaved(loaded.root)
+    && !confirm('This scan has a move that is not saved. The map shows it where it was last saved, and saving on the map replaces the move. Open the map?')) return
+  // The scan's floor plan, when it has one, is its footprint on the map. A slow read does not hold the map up for long.
+  await Promise.race([ensureFloorPlanFiles([scanId]), delay(1500)])
+  await geoPlacement.open(scanId)
+}
+
+/** Puts a scan's saved name and notes on its row, and on the world the editor holds, so every list that names it agrees. */
+function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'notes'>): void {
+  for (const row of [world?.scans.find((scan) => scan.scanId === details.scanId), loadedScans.get(details.scanId)?.manifest]) {
+    if (!row) continue
+    row.name = details.name
+    if (details.notes) row.notes = details.notes
+    else delete row.notes
+  }
+  const item = scanItems.get(details.scanId)
+  const nameEl = item?.querySelector<HTMLElement>('.scan-name')
+  if (nameEl) nameEl.textContent = details.name
+  const deleteEl = item?.querySelector<HTMLButtonElement>('.scan-delete-btn')
+  if (deleteEl) {
+    deleteEl.title = `Delete ${details.name}`
+    deleteEl.setAttribute('aria-label', `Delete scan ${details.name}`)
+  }
+  const notesEl = item?.querySelector<HTMLElement>('.scan-notes')
+  if (notesEl) {
+    notesEl.textContent = details.notes ?? ''
+    notesEl.hidden = !details.notes
+  }
+}
+
+/**
+ * The form under a scan's row that names it and keeps notes about it (TAM-9). It reads the name, the notes and their
+ * revision first, and a save names that revision: one made meanwhile somewhere else is shown, not overwritten unseen.
+ */
+async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<void> {
+  if (!world) return
+  const slug = world.shareSlug
+  item.querySelector('.scan-details-form')?.remove()
+  const form = document.createElement('form')
+  form.className = 'scan-details-form'
+  form.noValidate = true
+  // The lengths are the server's caps (SCAN_NAME_MAX_LENGTH and SCAN_NOTES_MAX_LENGTH, server/world/scan_details.ts).
+  form.innerHTML = `
+    <label>Name <input name="name" maxlength="120" autocomplete="off" disabled></label>
+    <label>Notes <textarea name="notes" rows="3" maxlength="4000" disabled></textarea></label>
+    <div class="scan-details-status" role="status" aria-live="polite">Reading the name and notes…</div>
+    <div class="scan-details-actions"><button type="submit" disabled>Save</button><button type="button" data-action="cancel">Cancel</button></div>`
+  // The form's clicks and keys are its own: a click on the row would select the scan again and move the camera to it.
+  form.addEventListener('click', (event) => event.stopPropagation())
+  form.addEventListener('keydown', (event) => {
+    event.stopPropagation()
+    if (event.key === 'Escape') form.remove()
+  })
+  form.querySelector('[data-action="cancel"]')?.addEventListener('click', () => form.remove())
+  item.appendChild(form)
+  const nameInput = form.querySelector<HTMLInputElement>('input[name="name"]')!
+  const notesInput = form.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!
+  const saveButton = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  const status = form.querySelector<HTMLElement>('.scan-details-status')!
+
+  const read = await fetchScanDetails(slug, scanId, scanGeoEnv())
+  if (!form.isConnected) return
+  if (!read) {
+    status.textContent = 'Could not read this scan\'s name and notes. Check the connection and try again.'
+    return
+  }
+  let revision = read.revision
+  nameInput.value = read.name
+  notesInput.value = read.notes ?? ''
+  for (const control of [nameInput, notesInput, saveButton]) control.disabled = false
+  status.textContent = ''
+  nameInput.focus()
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    void (async () => {
+      const name = nameInput.value.trim()
+      if (!name) {
+        status.textContent = 'A scan needs a name.'
+        return
+      }
+      saveButton.disabled = true
+      status.textContent = 'Saving…'
+      const notes = notesInput.value.trim() === '' ? null : notesInput.value
+      const outcome = await saveScanDetails(slug, scanId, revision, { name, notes }, scanGeoEnv())
+      saveButton.disabled = false
+      if (!form.isConnected) return
+      if (outcome.status === 'saved') {
+        showScanDetails(outcome.details)
+        form.remove()
+        void refreshWorldScans()
+      } else if (outcome.status === 'conflict') {
+        // Someone else saved meanwhile: the row shows theirs, the form keeps these, and a second Save replaces theirs.
+        revision = outcome.current.revision
+        showScanDetails(outcome.current)
+        status.textContent = `This scan was renamed or its notes changed elsewhere while this was open: it is now "${outcome.current.name}". Save again to replace that with what is here, or Cancel to keep it.`
+      } else {
+        status.textContent = outcome.status === 'invalid' ? outcome.reasons.join(' ') : outcome.reason
+      }
+    })()
+  })
 }
 
 /**
@@ -2120,8 +2409,12 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
 
   applyMatrix(root, scan.localToWorld)
   upgradeSemanticMeshes(root, scan.scanId)
-  // Each object's own values, kept before any patch or edit changes them, so a clear can put them back.
-  for (const node of objectNodesOf(root)) baseOf(node)
+  // Each object's own values, kept before any patch or edit changes them, so a clear can put them back, and its own
+  // place, so an undo of its first move can put it back (TAM-14).
+  for (const node of objectNodesOf(root)) {
+    baseOf(node)
+    keepLoadedTransform(node)
+  }
   assignStableObjectIds(root, scan.scanId)
   applyStoredPatches(root, scan)
   // The matrix just applied is the one the server holds, unless the root this replaces had a move that was not saved.
@@ -2199,7 +2492,10 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     const parent = mesh.parent
     if (!parent) continue
 
-    const name = node.name || mesh.name || label
+    // Keyed by the objectId the exporter wrote when it has one (src/shared/object-id.ts, TAM-4), as the server keys the
+    // same box (thingLikesForScan, server/thing_match.ts): stable when tags are deleted or reordered. A scan exported
+    // before that wrote its node's name there, or nothing, so its keys are as they were.
+    const name = isObjectId(data['objectId']) ? data['objectId'] : (node.name || mesh.name || label)
     const lod = new THREE.LOD()
     lod.name = `LOD_${name}`
     lod.userData = {
@@ -2369,6 +2665,7 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
     const marker = createUserObjectMarker(spec)
     root.add(marker)
     baseOf(marker)
+    keepLoadedTransform(marker)
   }
 
   for (const patch of patches) {
@@ -2385,6 +2682,8 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
 
     // A whole scan is placed by a scan patch, which the server checks as a placement (and the Edit panel's reset, undo and
     // nudges all go through). An object patch that names the scan root moves it round that check, so it is not replayed.
+    // Where the node sat before its first stored move, for the undo of that move (TAM-14).
+    if (patch.transform?.matrix && target !== root) keepLoadedTransform(target)
     if (patch.transform?.matrix && target !== root) applyMatrix(target, patch.transform.matrix)
     // The patch state is kept on the node, so no visibility writer below shows a hidden object behind its back, and on the
     // object as a whole (its edit target). Not on the scan root: its visibility is the scan's checkbox and the timeline,
@@ -2398,6 +2697,13 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
   for (const [node, tag] of resolvedFieldsByNode(root, scan, edits)) applyResolvedTag(node, tag)
   noteSavedPlaces(root)
   standMovedThings(root, scan, edits)
+}
+
+/** Keeps where `node` sits before the first patch moves it (loadedTransforms). A node already kept keeps its first. */
+function keepLoadedTransform(node: THREE.Object3D): void {
+  if (loadedTransforms.has(node)) return
+  const transform = serializeTransform(node)
+  if (transform) loadedTransforms.set(node, transform)
 }
 
 /**
@@ -2845,6 +3151,7 @@ function selectScan(scanId: string, focus: boolean, openEdit = true): void {
     if (noSelection) noSelection.classList.remove('is-hidden')
     if (selectedInfo) selectedInfo.classList.add('is-hidden')
     detailsPanel.sync(null)
+    fieldsPanel.sync(null)
   }
   // A map of the selected scan follows the selection to the scan picked here.
   if (mapPanel.isOpen) void ensureFloorPlanFiles([scanId])
@@ -4057,7 +4364,7 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
   mapPanel.refresh()
   button.disabled = true
   const gen = worldGen
-  void editSaves.save(visibilitySaveKey(item), () => postEditPatch(unhidePatch(item))).then((saved) => {
+  void queueEditPatch(visibilitySaveKey(item), unhidePatch(item)).then((saved) => {
     if (gen !== worldGen) return
     // A save that did not reach the server leaves the row, and its button, for another try.
     if (!saved) button.disabled = false
@@ -4443,6 +4750,7 @@ function clearSelection(): void {
   noSelection.classList.remove('is-hidden')
   selectedInfo.classList.add('is-hidden')
   detailsPanel.sync(null)
+  fieldsPanel.sync(null)
   renderSenseNovaPanel()
   renderJobTypeHint()
   renderItemsPanel()
@@ -4462,6 +4770,7 @@ function showInspector(obj: THREE.Object3D): void {
   // An object added by hand has no size of its own: its marker is only drawn.
   const hasSize = obj.userData['dimensionsBasis'] !== 'marker'
   const factsLine = formatFactsSummary(data.facts)
+  const fieldsLine = tagFieldsLine(readTagFields(obj.userData['fields']))
   const origin = data.origin === 'user' ? 'added by hand' : data.origin === 'scene' ? 'room setup' : ''
 
   title.textContent = data.name || obj.name || scan?.manifest.name || '(unnamed)'
@@ -4472,6 +4781,8 @@ function showInspector(obj: THREE.Object3D): void {
     data.aiLabel && data.aiLabel !== data.label ? rowHtml('AI label', escHtml(data.aiLabel)) : '',
     origin ? rowHtml('Origin', escHtml(origin)) : '',
     factsLine ? rowHtml('Facts', escHtml(factsLine)) : '',
+    // The wearer's own typed fields from the Quest, with any a patch set over them (TAM-6, src/shared/tag-fields.ts).
+    fieldsLine ? rowHtml('Fields', escHtml(fieldsLine)) : '',
     data.confidence !== undefined ? rowHtml('Conf', `<span class="inspector-confidence inspector-confidence-${confTone}">${Math.round(data.confidence * 100)}%</span>`) : '',
     // 'Scan' comes from the viewer's own loaded-scan registry — which file this
     // node was loaded from. 'Source' comes from the node's baked-in extras —
@@ -4523,6 +4834,7 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
   document.getElementById('edit-scan-notes-hint')!.hidden = !wholeScan
   objectPanel.sync(obj, nameEl.textContent ?? '')
   detailsPanel.sync(obj)
+  fieldsPanel.sync(obj)
 
   const grid = document.getElementById('tag-grid')!
   const activeTag = tagInfo?.tag ?? data.tag
@@ -4566,6 +4878,9 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
   // Where a move put an object, in its scan's frame, for the readers that have no scene to work it out from.
   const put = scope === 'object' && scan ? movedTo(scan.root, target) : null
   if (put && transform) transform.scanPosition = put
+  // The revision the move was made on: the one kept for it under a redraw (./edit-bases.ts), else what is drawn now. The
+  // Thing patch a move sends with it is made on it too, so a move of the Thing made elsewhere meanwhile is not written over.
+  const base = editBases.baseOf(moveKey(target)) ?? editBases.revision
   await postEditPatch({
     scope,
     scanId: scan?.manifest.scanId,
@@ -4576,9 +4891,11 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
   stitch?.markSaved(target, transform?.matrix)
   if (put && scan) {
     // Not saved until the Thing has it too: a save sent again posts both.
-    await moveThingWith(scan.manifest.scanId, targetId, put, gen)
+    await moveThingWith(scan.manifest.scanId, targetId, put, gen, base)
     target.userData['savedAt'] = put
   }
+  // A node moved again meanwhile keeps the revision its move was made on (./edit-bases.ts); one with no move left, none.
+  if (!stitch?.isUnsaved(target)) editBases.forget(moveKey(target))
 
   // The patch is saved either way. After a Place switch this panel is another Place's, so no flash.
   if (gen !== worldGen) return
@@ -4590,12 +4907,12 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
  * headset, and the Thing's objects in the other scans follow. Saved as a place in the Place frame and as the spot in the
  * scan's own, which carries it when that scan is placed again.
  */
-async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number): Promise<void> {
+async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number): Promise<void> {
   const thing = thingForTarget(targetId)
   if (!thing || gen !== worldGen) return
   const placement = world?.scans.find((scan) => scan.scanId === scanId)?.localToWorld
   const position = toMm(placement?.length === 16 ? transformPoint(placement, put) : put)
-  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } })
+  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base)
   if (gen !== worldGen) return
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
@@ -4812,14 +5129,25 @@ async function postObjectFields(obj: THREE.Object3D, key: string): Promise<void>
   const scan = scanForObject(obj)
   const originTargetId = stableObjectId(obj)
   const thing = thingForTarget(originTargetId)
-  await postEditPatch({
-    scope: thing ? 'thing' : 'object',
-    scanId: scan?.manifest.scanId,
-    targetId: thing?.thingId ?? originTargetId,
-    originTargetId: thing ? originTargetId : undefined,
-    ...body,
-  })
+  try {
+    // Against the revision drawn when the fields were staged (saveObjectFields), not the one drawn now (./edit-bases.ts).
+    await postEditPatch({
+      scope: thing ? 'thing' : 'object',
+      scanId: scan?.manifest.scanId,
+      targetId: thing?.thingId ?? originTargetId,
+      originTargetId: thing ? originTargetId : undefined,
+      ...body,
+    }, editBases.baseOf(key))
+  } catch (error) {
+    // The fields someone else changed first were dropped (postEditPatch). What is still staged is this person's change to
+    // other fields: sent again on its own, against the revision they were made on, which no patch of those fields is
+    // newer than. Nothing left staged takes its revision with it: a field made again is made on the world drawn now.
+    if (isEditConflictError(error) && !isEmptyObjectFields(objectFields.get(key))) void editSaves.save(key, () => postObjectFields(obj, key))
+    if (isEmptyObjectFields(objectFields.get(key))) editBases.forget(key)
+    throw error
+  }
   objectFields.settle(key, body)
+  if (isEmptyObjectFields(objectFields.get(key))) editBases.forget(key)
 }
 
 /**
@@ -4832,6 +5160,7 @@ function saveObjectFields(obj: THREE.Object3D, fields: ObjectFieldsPatch): Promi
   const key = objectFieldsKey(obj)
   applyObjectFields(obj, fields)
   objectFields.stage(key, fields)
+  editBases.stage(key)
   editor.syncFromUserData(obj, fields.category !== undefined ? true : undefined)
   objectEdited(obj)
   return editSaves.save(key, () => postObjectFields(obj, key))
@@ -5004,6 +5333,8 @@ async function addUserObject(
   adoptNewObject(loaded, marker)
   selectEditableObject(marker)
   const key = `create:${targetId}`
+  // Made on the world drawn now (./edit-bases.ts). No other patch names a new object, so none can be newer than it.
+  const base = editBases.revision
   let failure: unknown = null
   const saved = await editSaves.save(key, async () => {
     try {
@@ -5014,7 +5345,7 @@ async function addUserObject(
         label,
         create: { kind: 'object', origin: 'user', placedFrom },
         transform: { position: { x: position.x, y: position.y, z: position.z } },
-      })
+      }, base)
     } catch (error) {
       failure = error
       throw error
@@ -5180,24 +5511,75 @@ type PatchBody = Omit<Partial<EditPatch>, 'category' | 'notes'> & {
   notes?: string | null
 }
 
-async function postEditPatch(body: PatchBody): Promise<void> {
+/**
+ * A save the server refused (409) while its Place is still on screen: the world the refusal answered with is drawn.
+ * When someone else changed a field the save changes (`fields`, TAM-7), the save's value is dropped from what the editor
+ * holds unsaved first, the fields and the move alike, so the redraw does not lay it over theirs and a later save of the
+ * object does not send it again over a change its person never saw (./edit-conflict.ts).
+ */
+function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null): void {
+  const node = fields ? patchBodyNode(body) : null
+  if (fields) objectFields.drop(`fields:${body.originTargetId ?? body.targetId}`, fields)
+  if (reply.world) {
+    world = scopeWorldToActiveProject(reply.world)
+    drawTakenWorld(null, [body.scanId ?? null], node && fields?.includes('transform') ? node : null)
+    renderWorldPanel()
+  }
+  if (node) {
+    if (node.userData['scope'] !== 'scan-root') objectEdited(node)
+    if (selectedTransformTarget === node) syncEditPanel(node, false)
+    if (fields?.includes('visible')) applyLayerVisibility()
+  }
+  stitch?.refresh()
+}
+
+/**
+ * Posts one patch and takes the world the server answers with. `base` is the revision the edit was made against, which
+ * a staged edit's save hands in (editBases.baseOf). Without it, a move is made against the revision its node's move was
+ * kept under a redraw at (redrawPatchedScans), and anything else, or a move no redraw went over, against the revision
+ * drawn now: a save made at once (Save Transform, a catalogue relabel, a register proposal).
+ */
+async function postEditPatch(body: PatchBody, base?: number): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/patches`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    // The revision of the log this editor had drawn when the edit was made (TAM-7, ./edit-bases.ts): a patch stored
+    // after it that changed the same field of the same object was not on screen when the person chose this value, so the
+    // server refuses the save rather than write over it. This editor's own answered patches move it on only while no
+    // other patch lies between, and one drawn after the edit was made never does.
+    body: JSON.stringify({ ...body, baseRevision: base ?? movedNodeBase(body) ?? editBases.revision }),
   })
+  if (response.status === 409) {
+    // The server answers with the world as it is. When someone else changed a field this save changes (TAM-7), their
+    // value is drawn and this save's value is dropped from what the editor holds unsaved (takeEditRefusal).
+    const text = await response.text()
+    const reply = readRefusalReply(text)
+    const fields = reply.conflicts.length > 0 ? conflictingFields(body, reply.conflicts) : null
+    if (gen === worldGen) takeEditRefusal(body, reply, fields)
+    if (fields) {
+      editConflictNote = conflictCopy(fields, reply.conflicts, reply.error)
+      throw Object.assign(new Error(editConflictNote), { status: 409, conflict: true })
+    }
+    throw Object.assign(new Error(`409 ${text}`), { status: 409 })
+  }
   if (!response.ok) throw await httpError(response)
   const payload = await response.json() as PatchResponse
   // The patch is saved either way. Only a Place still on screen takes the returned world.
   if (gen !== worldGen) return
+  // An object edit the server stored can be undone (TAM-14). A save the service worker queued offline has no patch yet.
+  objectUndo.record(payload.patch)
   // The patch response carries every scan in the world. Scope it the way the
   // loaders do, or a save would pull other places' scans into this view.
   world = scopeWorldToActiveProject(payload.world)
+  // It can hold patches other editors stored since this editor last drew: drawn now, as takeRemotePatches draws them,
+  // with what is still unsaved on top. This save's own patch is on screen already.
+  if (drawTakenWorld(payload.patch ?? null)) renderThingsPanel()
   renderWorldPanel()
   refreshScanMeta()
   stitch?.refresh()
+  renderObjectUndo()
 }
 
 /**
@@ -5217,13 +5599,31 @@ async function postPatchRevert(scanId: string, patchId: string): Promise<void> {
     }),
     refused: httpError,
     stillCurrent: () => gen === worldGen,
-    take: (answered) => {
+    take: (answered, patch) => {
+      // The stitching tools put the scan where the undo left it (undoLastSave), and tell a move made meanwhile by where
+      // the scan is now: one not moved stays where it is while other editors' patches are drawn.
+      const root = loadedScans.get(scanId)?.root
+      const was = root && !stitch?.isUnsaved(root) ? matrixOf(root) : null
       world = scopeWorldToActiveProject(answered)
+      if (drawTakenWorld(patch)) renderThingsPanel()
+      if (root && was && !matricesClose(matrixOf(root), was)) {
+        applyMatrix(root, was)
+        stitch?.markSaved(root, was)
+      }
       renderWorldPanel()
       refreshScanMeta()
       stitch?.refresh()
     },
   }, scanId, patchId)
+}
+
+/** The node a patch body names in the loaded scans: the scan's root for a scan patch, else the object (a Thing patch names it by `originTargetId`). */
+function patchBodyNode(body: PatchBody): THREE.Object3D | null {
+  const loaded = body.scanId ? loadedScans.get(body.scanId) : undefined
+  if (!loaded?.loaded) return null
+  if (body.scope === 'scan') return loaded.root
+  const found = findObjectByTargetId(loaded.root, body.originTargetId ?? body.targetId)
+  return found ? resolveEditTarget(found) : null
 }
 
 function serializeTransform(obj: THREE.Object3D): EditPatch['transform'] {
@@ -6404,6 +6804,14 @@ function updateWorldHud(): void {
 /** The Place location and heading panel (src/viewer/georeference-panel.ts): a location saved there places the world's scans again. */
 let locationPanel: LocationPanel | null | undefined
 
+/** The Place's own origin and heading on the map (G29, src/viewer/place-georef-map.ts), opened from the panel; its saves are the panel's. */
+const placeGeorefMap = createPlaceGeorefMap({
+  projectId: () => activeProjectId,
+  world: () => world,
+  footprintOf: scanFootprint,
+  changed: () => void loadWorldProject(),
+})
+
 /** The "Mirrored placement" flag of an older world, and the action that opens the Place location panel. */
 function renderPlacementFlag(): void {
   const host = document.getElementById('placement-flag')
@@ -6416,6 +6824,7 @@ function renderPlacementFlag(): void {
       projectId: () => activeProjectId,
       worldIsMirrored: () => world !== null && mirroredPlacementCount(world) > 0,
       worldChanged: () => void loadWorldProject(),
+      placeOnMap: () => void placeGeorefMap.open(),
     })
     host.addEventListener('click', (event) => {
       if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
@@ -6737,6 +7146,9 @@ function flashButton(id: string, text: string, tone: 'ok' | 'error' = 'ok'): voi
 /** Unsaved changes that a confirmed Place switch dropped. The Edit panel says so until the next save. */
 let droppedEdits = 0
 
+/** Whose change won over the last save refused for a conflict (./edit-conflict.ts conflictCopy): the Edit panel's conflict line. */
+let editConflictNote = ''
+
 /** The copy when an unsaved edit can still be sent again. */
 const RETRY_COPY = 'Not saved. Save again to retry.'
 
@@ -6761,6 +7173,12 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (droppedEdits > 0) {
     line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before you switched Places.`
     line.className = 'vu-save-status is-error'
+    return
+  }
+  if (state === 'conflict') {
+    // A save lost to someone else's newer change, which is drawn now (TAM-7). It is not pending: nothing retries it.
+    line.textContent = `Not saved. ${editConflictNote}${editSaves.pendingCount > 0 ? ' Other changes are not saved yet.' : ''}`
+    line.className = 'vu-save-status is-warn'
     return
   }
   const failed = editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY
@@ -7166,7 +7584,7 @@ function hideObject(obj: THREE.Object3D, buttonId: string, done: string): void {
   }
   const gen = worldGen
   // One key per object for Hide and Show, so a Show pressed before this saved replaces it rather than racing it.
-  void editSaves.save(visibilitySaveKey(body), () => postEditPatch(body)).then((saved) => {
+  void queueEditPatch(visibilitySaveKey(body), body).then((saved) => {
     if (!saved || gen !== worldGen) return
     flashButton(buttonId, done)
     renderThingsPanel()
@@ -7181,6 +7599,101 @@ document.getElementById('edit-hide-object')?.addEventListener('click', () => {
   const obj = editor.selectedObject
   if (obj) hideObject(obj, 'edit-hide-object', 'Hidden')
 })
+
+/** The node `entry` names in a loaded scan, or null when its scan is not loaded. */
+function undoTargetNode(entry: UndoEntry): THREE.Object3D | null {
+  for (const loaded of loadedScans.values()) {
+    if (!loaded.loaded || (entry.scanId && loaded.manifest.scanId !== entry.scanId)) continue
+    const node = findObjectByTargetId(loaded.root, entry.targetId)
+    if (node && node !== loaded.root) return node
+  }
+  return null
+}
+
+/**
+ * The Edit panel's Undo for object edits (TAM-14). It sits above the inspector, which a Delete closes. It waits while an
+ * edit is on its way to the server: that edit is the newest, and it is on the stack only once the server has stored it.
+ */
+function renderObjectUndo(): void {
+  const section = document.getElementById('object-undo-section')
+  const button = document.getElementById('edit-undo-btn') as HTMLButtonElement | null
+  const note = document.getElementById('edit-undo-status')
+  if (!section || !button) return
+  const entry = objectUndo.newest()
+  section.hidden = !entry && !note?.textContent
+  button.hidden = !entry
+  if (!entry) return
+  const node = undoTargetNode(entry)
+  const label = node ? String(node.userData['label'] ?? '').trim() : ''
+  if (!entry.undoable) {
+    // The last change was to a Thing, which Undo cannot take back (./object-undo.ts): said so, and no older edit offered.
+    button.textContent = label ? `Can't undo ${entry.action}: ${label}` : `Can't undo ${entry.action}`
+    button.title = THING_UNDO_NOTE
+    button.disabled = true
+    return
+  }
+  button.title = ''
+  button.textContent = label ? `Undo ${entry.action}: ${label}` : `Undo ${entry.action}`
+  button.disabled = objectUndoBusy || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
+}
+
+function setObjectUndoNote(text: string): void {
+  const note = document.getElementById('edit-undo-status')
+  if (note) note.textContent = text
+  renderObjectUndo()
+}
+
+/** Take back this editor's newest object edit (TAM-14). What is asked, and what is kept, is in ./object-undo.ts. */
+async function undoObjectEdit(): Promise<void> {
+  const entry = objectUndo.newest()
+  if (!entry || !entry.undoable || !world || objectUndoBusy) return
+  const node = undoTargetNode(entry)
+  // The replay that draws the undo sets the object's stored moves again, so a move of it not saved yet would be lost.
+  if (node && stitch?.isUnsaved(node)) {
+    setObjectUndoNote('This object has a move that is not saved. Save or discard it, then undo.')
+    return
+  }
+  const gen = worldGen
+  const path = `/worlds/${encodeURIComponent(world.shareSlug)}/patches/revert`
+  objectUndoBusy = true
+  setObjectUndoNote('Undoing…')
+  try {
+    await requestObjectRevert({
+      post: (body) => fetch(withAccessToken(path), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }),
+      refused: httpError,
+      stillCurrent: () => gen === worldGen,
+      take: (answered, patch) => {
+        world = scopeWorldToActiveProject(answered)
+        // The undo's scan, which draws it, and any other editor's patches the answer brought.
+        drawTakenWorld(patch, [entry.scanId])
+        // A selected object the undo changed shows its fields again. One the undo took away (an add) is let go.
+        if (node && editor.selectedObject === node) {
+          if (objectHidden(node)) clearSelection()
+          else syncEditPanel(node, false)
+        }
+        applyLayerVisibility()
+        renderWorldPanel()
+        renderThingsPanel()
+        mapPanel.refresh()
+      },
+    }, entry, entry.moved && node ? loadedTransforms.get(node) : null)
+    objectUndo.remove(entry.patchId)
+    if (gen === worldGen) setObjectUndoNote('Undone.')
+  } catch (error) {
+    if (gen !== worldGen) return
+    if (undoLeavesStack(error)) objectUndo.remove(entry.patchId)
+    setObjectUndoNote(plainServerError(error, 'Could not undo. Try again.'))
+  } finally {
+    objectUndoBusy = false
+    renderObjectUndo()
+  }
+}
+
+document.getElementById('edit-undo-btn')?.addEventListener('click', () => void undoObjectEdit())
 
 function setTransformMode(mode: 'translate' | 'rotate' | 'scale'): void {
   // A scan's size is locked: its gizmo has no Scale. "Fix size" in the Edit panel is the one way to change it.
@@ -7218,8 +7731,19 @@ async function connectServerEvents(): Promise<void> {
       const msg = JSON.parse(String(event.data)) as EventPayload
       if (msg.type === EVENT.SCAN_ADDED || msg.type === EVENT.SESSION_FINALIZED) {
         scheduleWorldRefresh()
+        // An upload stored over a scan of the same capture session keeps the scan's id (server/world/scan_replace.ts), so
+        // the refresh, which loads new ids only, would leave the old content on screen.
+        if (msg.type === EVENT.SCAN_ADDED && msg.replaced) reloadShownScan(msg.filename)
       } else if (msg.type === EVENT.SCAN_DELETED || msg.type === EVENT.SCANS_CLEARED) {
         void loadWorldProject()
+      } else if (msg.type === EVENT.WORLD_PATCHED) {
+        // Another editor's patch (TAM-7), read and drawn unless it is drawn already: this editor's own, which its save
+        // answered with, or one that came in with an answer (drawTakenWorld). Held is not drawn: the world can hold a patch
+        // the screen does not show yet.
+        if (world && msg.worldId === world.worldId && !editBases.isDrawn(msg.patchId)) {
+          remotelyPatchedScans.add(msg.scanId ?? '')
+          void takeRemotePatches()
+        }
       } else if (msg.type === EVENT.JOB_UPDATE) {
         handleJobUpdate(msg.job)
       } else if (msg.type === EVENT.WORLD_JOB_UPDATE) {
@@ -7309,6 +7833,8 @@ async function refreshWorldScans(): Promise<void> {
     // A response for a Place that was switched away from must not replace this Place's world.
     if (gen !== worldGen) return
     world = scopeWorldToActiveProject(updated)
+    // Patches other editors stored that no event brought (a socket refused or closed) are drawn with it.
+    drawTakenWorld()
     knownProjects = projects
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? currentProject
     // The stored frame is part of the Place that was just re-read, and the white pins are drawn from it, so they are
@@ -7339,6 +7865,119 @@ async function refreshWorldScans(): Promise<void> {
     updateHudInfo()
   } catch (error) {
     console.warn('[viewer] world refresh failed:', error)
+  }
+}
+
+/**
+ * Draws the loaded scans again from the world's patch log, or only `scanId`'s: after a patch this editor did not make
+ * reached it (TAM-7), or after its own save was refused for one. The fields still waiting to be saved stay on top, and
+ * so does a move not saved yet, but the move of `refusedMove`: its save lost to someone else's move, which is drawn.
+ */
+function redrawPatchedScans(scanId: string | null, refusedMove: THREE.Object3D | null = null): void {
+  for (const loaded of loadedScans.values()) {
+    if (!loaded.loaded || (scanId && loaded.manifest.scanId !== scanId)) continue
+    const scan = world?.scans.find((candidate) => candidate.scanId === loaded.manifest.scanId)
+    if (!scan) continue
+    // The replay sets every stored move again. A move this person has not saved yet stays where they put it; a node the
+    // replay moved is saved where it went, so the placement tools do not count it as this person's unsaved move.
+    const nodes = [loaded.root, ...objectNodesOf(loaded.root)]
+    const before = new Map(nodes.map((node) => [node, matrixOf(node)] as const))
+    const unsaved = new Set(nodes.filter((node) => node !== refusedMove && stitch?.isUnsaved(node)))
+    // A move kept on top was made on the world drawn before this one (./edit-bases.ts): its save is made against that
+    // revision, or an older one it was kept under before. A node with no move kept has none to save.
+    for (const node of nodes) {
+      if (unsaved.has(node)) editBases.stage(moveKey(node))
+      else editBases.forget(moveKey(node))
+    }
+    applyStoredPatches(loaded.root, scan)
+    for (const node of nodes) {
+      const was = before.get(node)!
+      if (unsaved.has(node)) applyMatrix(node, was)
+      else if (node === refusedMove || !matricesClose(matrixOf(node), was)) stitch?.markSaved(node, matrixOf(node))
+    }
+    reapplyObjectFields(loaded)
+  }
+}
+
+/**
+ * Draws the world just taken (`world`) where it holds patches this editor has not drawn (TAM-7, ./edit-bases.ts): the
+ * scans they name are drawn again (redrawPatchedScans), with `scans` (null for every scan), and then every patch in it
+ * counts as drawn. `own` is the patch the answer stored for this editor's save or undo: the screen shows it already,
+ * so it alone redraws nothing. Returns whether any scan was drawn again.
+ */
+function drawTakenWorld(own: EditPatch | null = null, scans: Iterable<string | null> = [], refusedMove: THREE.Object3D | null = null): boolean {
+  if (!world) return false
+  // The world can hold a scan's name and notes as another editor saved them (TAM-9): the rows are not built again.
+  showWorldScanDetails()
+  const redraw = new Set<string | null>(scans)
+  for (const scanId of editBases.undrawnScans(world, own)) redraw.add(scanId)
+  if (redraw.has(null)) redrawPatchedScans(null, refusedMove)
+  else for (const scanId of redraw) redrawPatchedScans(scanId, refusedMove)
+  editBases.drew(world, own)
+  return redraw.size > 0
+}
+
+/** Every scan row's name and notes as the world has them now. The world panel and the scene tree are drawn from the world. */
+function showWorldScanDetails(): void {
+  for (const scan of world?.scans ?? []) showScanDetails({ scanId: scan.scanId, name: scan.name, notes: scan.notes ?? null })
+}
+
+/** The save key of a node's move: Save Transform's (editSaves), and the one its revision is staged under (editBases). */
+function moveKey(node: THREE.Object3D): string {
+  return `transform:${node.uuid}`
+}
+
+/** The revision a move in `body` was kept under a redraw at (redrawPatchedScans), or undefined for any other body. */
+function movedNodeBase(body: PatchBody): number | undefined {
+  if (!body.transform) return undefined
+  const node = patchBodyNode(body)
+  return node ? editBases.baseOf(moveKey(node)) : undefined
+}
+
+/**
+ * Queues `body` in the Edit panel's saves under `key` (a Hide or a Show), made against the revision drawn now: one drawn
+ * while it waits came after the person chose it (./edit-bases.ts). Its revision goes once it is saved, or refused for
+ * good; a save that only failed keeps it for the next try.
+ */
+function queueEditPatch(key: string, body: PatchBody): Promise<boolean> {
+  const stamp = editBases.stage(key)
+  return editSaves.save(key, async () => {
+    try {
+      await postEditPatch(body, editBases.baseOf(key))
+    } catch (error) {
+      if (isEditConflictError(error) || isPermanentEditError(error)) editBases.forget(key, stamp)
+      throw error
+    }
+    editBases.forget(key, stamp)
+  })
+}
+
+/** Patches other editors stored since this one last read the world, by the scan they name ('' for none). */
+const remotelyPatchedScans = new Set<string>()
+
+/** Reads the world again after another editor's patch, and draws the scans it named with it (TAM-7). */
+async function takeRemotePatches(): Promise<void> {
+  if (!world || remotelyPatchedScans.size === 0) return
+  const gen = worldGen
+  const scans = [...remotelyPatchedScans]
+  remotelyPatchedScans.clear()
+  try {
+    const updated = await fetchJson<WorldProject>(activeWorldUrl())
+    if (gen !== worldGen) return
+    world = scopeWorldToActiveProject(updated)
+    drawTakenWorld(null, scans.map((scanId) => scanId || null))
+    renderWorldPanel()
+    renderThingsPanel()
+  } catch {
+    // The next event, or the next refresh, reads it again.
+  }
+}
+
+/** Loads the scan stored as `filename` again when it is on screen. */
+function reloadShownScan(filename: string): void {
+  const scan = world?.scans.find((s) => s.filename === filename)
+  if (scan && scene && loadedScans.get(scan.scanId)?.loaded) {
+    void enqueueScanLoad(scan, scene).catch(() => { /* status chip shows the error */ })
   }
 }
 

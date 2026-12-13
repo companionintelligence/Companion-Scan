@@ -41,9 +41,11 @@ export const EVENT = {
   CLIENT_LOG: 'client-log',
 
   /**
-   * Producer: `main.ts` (1 site — a scan file finished uploading).
+   * Producer: `main.ts` (a scan file finished uploading; and, with
+   * `replaced: true`, an upload was stored over a scan of the same capture
+   * session, or a delete put the copy it replaced back: server/world/scan_replace.ts).
    * Consumer: `src/viewer/viewer.ts` (`connectServerEvents` — schedules a
-   * world refresh).
+   * world refresh, and reloads a replaced scan it shows).
    */
   SCAN_ADDED: 'scan-added',
 
@@ -112,6 +114,14 @@ export const EVENT = {
    * Not the same event as `WORLD_JOB_UPDATE` above — see file-header note.
    */
   JOB_UPDATE: 'job-update',
+
+  /**
+   * Producer: `main.ts` (a patch was stored in a world: POST /worlds/:slug/patches, its undo route, and a phone's tag edit
+   * sent against an uploaded scan). Carries ids and the revision only: a reader fetches the world, which is redacted for it.
+   * Consumer: `src/viewer/viewer.ts` (`connectServerEvents` — an editor that did not make the patch reads the world again
+   * and draws the scan it names with it, TAM-7).
+   */
+  WORLD_PATCHED: 'world-patched',
 } as const
 
 export type EventType = typeof EVENT[keyof typeof EVENT]
@@ -205,7 +215,7 @@ export type EventPayload =
     ua?: string
     ip: string
   }
-  | { type: typeof EVENT.SCAN_ADDED; filename: string; size: number }
+  | { type: typeof EVENT.SCAN_ADDED; filename: string; size: number; replaced?: boolean }
   | { type: typeof EVENT.SCAN_DELETED; filename: string }
   | { type: typeof EVENT.SCANS_CLEARED; deleted: number }
   | { type: typeof EVENT.SESSION_STARTED; sessionId: string }
@@ -231,3 +241,12 @@ export type EventPayload =
   }
   | { type: typeof EVENT.WORLD_JOB_UPDATE; worldId: string; job: WorldJob }
   | { type: typeof EVENT.JOB_UPDATE; job: LegacyJobUpdateJob }
+  | {
+    type: typeof EVENT.WORLD_PATCHED
+    worldId: string
+    slug: string
+    patchId: string
+    scanId: string | null
+    targetId: string
+    revision: number
+  }

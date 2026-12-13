@@ -32,6 +32,7 @@
  */
 import { geodeticToEnu, sceneFromEnu, sceneYawForBearingDeg } from '../../src/world/enu.ts'
 import { invertAffine } from '../../src/world/anchor-placement.ts'
+import { stampPatchRevision } from '../../src/world/patch-revision.ts'
 import { composeYUpTransform, hasGeoPose, transformPoint } from '../../src/world/geo.ts'
 import { GEO_SESSION_KEY, type GeoSession, parseGeoSession } from '../../src/world/geo-session.ts'
 import {
@@ -50,7 +51,8 @@ import {
   sameGeoreference,
   seedOriginAccuracyM,
 } from '../../src/world/georef.ts'
-import { liveScanPlacementPatches, normaliseZeros, placementTransform } from '../../src/world/scan-placement.ts'
+import { checkPlacementMatrix, liveScanPlacementPatches, normaliseZeros, placementTransform } from '../../src/world/scan-placement.ts'
+import { liveEarthAnchor, placementFromEarthAnchor, sceneEarthFrame } from '../../src/world/scan-geo.ts'
 import { isHandPlaced, sameMatrix } from '../../src/world/scan-hand-placement.ts'
 import type {
   EditPatch,
@@ -464,7 +466,7 @@ export const GEOREFERENCE_ACTOR = 'georeference'
  */
 function supersedeMoves(world: WorldProject, scan: ScanManifest, live: readonly EditPatch[], matrix: number[], version: number, createdAt: string): void {
   for (const patch of live) {
-    world.editPatches.push({
+    const record: EditPatch = {
       patchId: `${patch.patchId}-placed-again-v${version}`,
       worldId: world.worldId,
       scanId: scan.scanId,
@@ -474,7 +476,11 @@ function supersedeMoves(world: WorldProject, scan: ScanManifest, live: readonly 
       actorId: GEOREFERENCE_ACTOR,
       revertsPatchId: patch.patchId,
       createdAt,
-    })
+    }
+    // The world's next patch revision, as in `resolveEarthAnchored` below (TAM-7): a location saved, restored or put on the map
+    // (the Place location panel and Place on map, G29) places the scans again through here the next time the world is read.
+    stampPatchRevision(world, record)
+    world.editPatches.push(record)
   }
 }
 
@@ -506,6 +512,53 @@ function carryThings(world: WorldProject, moves: ReadonlyMap<string, { from: num
   }
 }
 
+/** The patch id of a re-solve: the anchored move's own id, without an earlier re-solve's suffix, and the version. */
+function earthResolveId(patchId: string, version: number): string {
+  return `${patchId.replace(/-earth-v\d+$/, '')}-earth-v${version}`
+}
+
+/**
+ * A scan held on Earth by a person's anchor (`liveEarthAnchor`, src/world/scan-geo.ts) placed again under the world's origin as it
+ * is now: the matrix that puts the anchor's position and heading where they are on Earth (`placementFromEarthAnchor`), recorded as
+ * a scan patch from the server (`GEOREFERENCE_ACTOR`) carrying the same anchor, so the log replayed in order ends where the world
+ * says the scan is, and the scan is still held by its anchor. Returns false, and changes nothing, for a scan no anchor holds or a
+ * solve that is not a valid placement: the scan is then handled as any other scan moved by hand.
+ */
+function resolveEarthAnchored(
+  world: WorldProject,
+  scan: ScanManifest,
+  moves: Map<string, { from: number[]; to: number[] }>,
+  version: number,
+  createdAt: string,
+): boolean {
+  const held = liveEarthAnchor(world.editPatches, scan)
+  if (!held) return false
+  const framed = sceneEarthFrame(world)
+  const matrix = framed.ok ? placementFromEarthAnchor(framed.frame, scan.localToWorld, held.anchor) : null
+  if (!matrix || !checkPlacementMatrix(matrix).ok) return false
+  if (!sameMatrix(scan.localToWorld, matrix)) {
+    moves.set(scan.scanId, { from: scan.localToWorld, to: matrix })
+    const patch: EditPatch = {
+      patchId: earthResolveId(held.patch.patchId, version),
+      worldId: world.worldId,
+      scanId: scan.scanId,
+      targetId: scan.filename,
+      scope: 'scan',
+      transform: placementTransform(matrix),
+      actorId: GEOREFERENCE_ACTOR,
+      geoAnchor: held.anchor,
+      createdAt,
+    }
+    // The world's next patch revision, so the re-solve counts as a move in TAM-7's conflict check: an editor that still shows
+    // the scan where it was gets a 409 for a drag of it, not a silent overwrite.
+    stampPatchRevision(world, patch)
+    world.editPatches.push(patch)
+    scan.localToWorld = matrix
+  }
+  delete scan.placementStale
+  return true
+}
+
 /**
  * Brings a world's placements into line with its Place's georeference, when the Place's version is not the one the world's
  * were made under. Runs inside the world's lock (ADR 0004), on every read; does nothing unless the version differs.
@@ -522,6 +575,9 @@ function carryThings(world: WorldProject, moves: ReadonlyMap<string, { from: num
  *    number as it was, or the origin moved, which moves the whole scene with it) is nothing to flag. Its
  *    `calibratedLocalToWorld` is the new placement, so that undoing the move lands it where the georeference says. A scan of
  *    another frame (a one-point scan of a two-point Place) is not placed by the georeference, so there is nothing stale about it.
+ *  - A scan a person put on the map (its last live move carries an `EditPatch.geoAnchor`) is held on Earth, not in the scene: its
+ *    matrix is solved again from the anchor under the new origin (`resolveEarthAnchored`), recorded as another patch carrying the
+ *    same anchor, and nothing about it is stale.
  *  - Things and observations follow the scans that were placed again (`carryThings`).
  *  - A world whose Place no longer has a georeference (it never could erase one: a registration made for another alignment of the
  *    Place is not used, and so is a record a person edited into nonsense) keeps every placement it has, forgets the record it was
@@ -553,6 +609,7 @@ export function applyPlaceGeoreference(world: WorldProject, place: PlaceFacts, h
       const live = liveScanPlacementPatches(world.editPatches, scan)
       scan.calibratedLocalToWorld = placement.matrix
       scan.geoDistanceM = placement.geoDistanceM
+      if (handPlaced && resolveEarthAnchored(world, scan, moves, place.georefVersion, writtenAt)) return
       if (handPlaced) {
         // Out of date when the georeference puts the scan somewhere other than where it is, and somewhere other than where it put it
         // when the move was made (the move was made from that placement, so a version that left it alone is no news). A scan of another

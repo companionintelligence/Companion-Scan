@@ -10,7 +10,9 @@ import type { ScanManifest } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
+import { readWorld, startServer, writeScan } from './georef_server_support.ts'
 import { serveFetch } from './http_server.ts'
+import { sidecarOf } from './world_placement_fixtures.ts'
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assertion failed: ${msg}`)
@@ -277,8 +279,9 @@ const TWO_POINT_NOW: ScanManifest = { ...TWO_POINT_BEFORE, calibrationMethod: 't
 // Two changes, pinned exactly so a later change to either is a decision and not a side effect.
 //
 //  1. `location.bearing` was the phone's compass heading when the scan was exported, read by consumers as the scan's heading. It is
-//     magnetic and it is not the heading of the scan or of its frame. It is now `device_heading_at_export` with `northReference:
-//     'magnetic'`, and the old key stays, with the same number, marked deprecated, so a consumer still reading it does not break.
+//     not the heading of the scan or of its frame. It is now `device_heading_at_export` with the `northReference` its capture
+//     names ('magnetic' unless the sidecar says 'true', below), and the old key stays, with the same number, marked deprecated,
+//     so a consumer still reading it does not break.
 //  2. `spatial_frame.georeference` carries where the Place's frame is on Earth (or an explicit null) when the caller says which Place
 //     this is. Absent that, `spatial_frame` is exactly what it was.
 
@@ -312,7 +315,7 @@ test('push: the phone\'s heading is device_heading_at_export, from magnetic nort
   const payload = await pushedFor(SCAN)
   const loc = payload.location as Record<string, unknown>
   assertEquals(loc.device_heading_at_export, 81.5, 'the heading the phone had at export')
-  assertEquals(loc.northReference, 'magnetic', 'a web compass is magnetic on every platform')
+  assertEquals(loc.northReference, 'magnetic', 'a capture that names no north: a web compass, which is magnetic')
   // The old key is still there, readable, with the same value, and says what to read instead.
   assertEquals(loc.bearing, 81.5)
   assertEquals(JSON.stringify(loc.deprecated_keys), JSON.stringify({ bearing: 'device_heading_at_export' }))
@@ -330,6 +333,60 @@ test('push: the phone\'s heading is device_heading_at_export, from magnetic nort
   assertEquals(noneLoc.device_heading_at_export, null)
   assertEquals(noneLoc.bearing, null)
   assertEquals(noneLoc.northReference, 'magnetic')
+})
+
+// ── The north of the phone's heading (geo-map's G31) ──────────────────────────
+//
+// An iOS-shell capture's `geoBearing` is Core Location's TRUE heading, and its sidecar says so with `geoBearingReference:
+// 'true'`. The scan's geoPose carries that as `bearingReference` (server/main.ts geoPoseFromMeta), and the push sends
+// `northReference: 'true'` only then: 'magnetic', no reference, or one it does not know, is magnetic, so a magnetic heading is
+// never sent as a true one.
+
+test('push: location.northReference is the north the scan\'s geoPose names, and true only when it says true', async () => {
+  const sent = async (geoPose: ScanManifest['geoPose']) => {
+    const loc = (await pushedFor({ ...SCAN, geoPose })).location as Record<string, unknown>
+    return `${loc.device_heading_at_export} ${loc.bearing} ${loc.northReference}`
+  }
+  assertEquals(await sent({ ...SCAN.geoPose, bearingReference: 'true' }), '81.5 81.5 true', 'the iOS shell\'s Core Location heading')
+  assertEquals(await sent({ ...SCAN.geoPose, bearingReference: 'magnetic' }), '81.5 81.5 magnetic')
+  assertEquals(await sent(SCAN.geoPose), '81.5 81.5 magnetic', 'a pose read before the field existed')
+  const unknown = { ...SCAN.geoPose, bearingReference: 'grid' } as unknown as ScanManifest['geoPose']
+  assertEquals(await sent(unknown), '81.5 81.5 magnetic', 'a north it does not know is not taken for true')
+})
+
+test('push: from the sidecar, through the real server, a true heading goes as true and every other as magnetic', async () => {
+  const at = Date.parse('2026-11-01T10:00:00.000Z')
+  const fix = { lat: 51.5007, lng: -0.1246, accuracy: 6, altitudeM: 11, bearing: 81.5, fixedAt: '2026-11-01T09:59:50.000Z' }
+  // The sidecar's `geoBearingReference` (absent: undefined), its `geoBearing`, and what the push says.
+  const cases: Array<{ name: string; reference: string | undefined; bearing: number | null; geoPose: 'true' | 'magnetic' | null; sent: string }> = [
+    { name: 'north-true', reference: 'true', bearing: 81.5, geoPose: 'true', sent: '81.5 true' },
+    { name: 'north-magnetic', reference: 'magnetic', bearing: 81.5, geoPose: 'magnetic', sent: '81.5 magnetic' },
+    { name: 'north-unnamed', reference: undefined, bearing: 81.5, geoPose: 'magnetic', sent: '81.5 magnetic' },
+    { name: 'north-unknown', reference: 'grid', bearing: 81.5, geoPose: 'magnetic', sent: '81.5 magnetic' },
+    // No compass reading: no heading, and no north for one.
+    { name: 'no-compass', reference: 'true', bearing: null, geoPose: null, sent: 'null magnetic' },
+  ]
+  const server = await startServer({}, {
+    scans: async (dir) => {
+      for (const [i, { name, reference, bearing }] of cases.entries()) {
+        const meta = { ...sidecarOf(name, { ...fix, bearing }, null), ...(reference === undefined ? {} : { geoBearingReference: reference }) }
+        await writeScan(dir, name, meta, at + i * 60_000)
+      }
+    },
+  })
+  try {
+    // The world's rows, refreshed from the sidecars on every read: the push job is given one (claimJobScan).
+    const world = await readWorld(server)
+    for (const { name, reference, geoPose, sent } of cases) {
+      const row = world.scans.find((scan) => scan.name === name)
+      assert(row, `${name}: a row in the world`)
+      assertEquals(row.geoPose.bearingReference ?? null, geoPose, `${name}: the scan's geoPose carries the north its sidecar names`)
+      const loc = (await pushedFor(row)).location as Record<string, unknown>
+      assertEquals(`${loc.device_heading_at_export} ${loc.northReference}`, sent, `${name} (the sidecar says ${reference ?? 'nothing'})`)
+    }
+  } finally {
+    await server.stop()
+  }
 })
 
 test('push: spatial_frame carries the Place\'s georeference, or an explicit null, when the caller says which Place this is', async () => {
