@@ -28,8 +28,13 @@
  * Wire contract (CI-Server main):
  *   POST {base}/files/upload   multipart field `files` → 200 [{ id }]
  *   POST {base}/v1/events      { events: [CaptureEvent] } → { ingested, duplicate, rejected }
- * Idempotency is (source_system, source_id); re-pushing a scan counts as
- * `duplicate` rather than erroring, so a retried job is safe.
+ *   POST {base}/v1/ingest/finish  { stages: ['promote_observation'] } → promotes this scan's
+ *                              sightings now, instead of at Memory's nightly run. Best effort:
+ *                              the event is already recorded, so a failure here is logged and
+ *                              the push still succeeds.
+ * Idempotency is (source_system, source_id); re-pushing an unedited scan counts as
+ * `duplicate` rather than erroring, so a retried job is safe. An edited scan carries its
+ * Tags' revision in its source_id, so the edit arrives as a new event (see `sourceId` below).
  *
  * Each detected object travels as a full oriented box — centre, orientation,
  * 3D extent (metres and whole millimetres), detector confidence and vote count
@@ -52,8 +57,8 @@
  *   mesh_objects                 the detections gltf.ts recorded during
  *                                capture: label, world position, confidence,
  *                                and each object's facts in ci.objects names
- *                                (see "Capture-time detections"); Memory's
- *                                promote stage does not read them yet
+ *                                (see "Capture-time detections"); Memory
+ *                                promotes them to sightings
  *   location                     where on Earth the whole thing sits
  */
 import type { Context, Hono } from 'hono'
@@ -73,6 +78,7 @@ import { asScaleKind, type ScaleKind, scaleKindOfScan } from '../src/world/scale
 import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
 import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/object-facts.ts'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { isNotFound, readBytes } from './fs_util.ts'
 import { MEASURED_BOX_BASES, readSidecarDetections, type SidecarDetection } from './world/sidecar_detections.ts'
@@ -135,8 +141,20 @@ export interface MemoryPushResult {
   spatialFrameMetric: boolean
   /** Capture-time VLM detections shipped with a real world position. */
   meshObjectCount: number
-  /** The `source_id` used — stable per scan, so re-pushes dedupe. */
+  /**
+   * The `source_id` used: the scan id, plus a revision when the scan has Tags (see `sourceId` in
+   * pushScanToMemory). Re-pushing the same scan with the same Tags gives the same id, so it dedupes.
+   */
   sourceId: string
+  /** Whether Memory was asked to promote the scan's sightings now. Never fails the push. */
+  observationPromotion: ObservationPromotion
+}
+
+/** The outcome of asking Memory to promote a scan's sightings now. */
+export interface ObservationPromotion {
+  ok: boolean
+  /** Why it was not requested or did not succeed. Absent when it did. */
+  reason?: string
 }
 
 export interface PushDeps {
@@ -665,10 +683,9 @@ function spatialFrame(
 // different contract (see src/world/detect-objects.ts), and fusing the two
 // would produce one list whose entries mean two different things.
 //
-// NOTE: Companion Memory's `promote.observation` stage reads only `payload.objects`
-// today (ObservationPromoteStage in CI-Server); `mesh_objects` lands whole in the
-// event's metadata and becomes no sighting. Everything below is carried so that a
-// Memory-side reader can use it without another change here.
+// Companion Memory's `promote.observation` stage reads `mesh_objects` too, as
+// sightings of the same shape as `objects`, in the frame `mesh_object_frame` names.
+// Everything below is carried in full, so Memory can use every field it is sent.
 //
 // From 0.2.2 a sidecar entry also carries the object's facts in Memory's names
 // (src/shared/object-facts.ts): each entry ships them snake_case, as ci.objects
@@ -686,6 +703,58 @@ function spatialFrame(
 //
 // The sidecar is read by server/world/sidecar_detections.ts, the reader thing
 // correspondence uses too, so the two can no longer disagree on what an entry is.
+
+/**
+ * JSON with object keys sorted at every depth and undefined members dropped, so the same
+ * data always encodes to the same bytes, whatever order it was built in.
+ */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((v) => stableJson(v)).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const members = Object.keys(record)
+      .filter((k) => record[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(record[k])}`)
+    return `{${members.join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+/**
+ * The revision of a scan's Tags: a short hash of exactly the entries sent for them. The same Tags
+ * give the same revision, so a re-push dedupes; a changed Tag (label, position, facts, box) gives a
+ * new one, so the edit arrives as its own event instead of being dropped as a duplicate.
+ */
+function meshRevision(meshObjects: readonly unknown[]): string {
+  return createHash('sha256').update(stableJson(meshObjects)).digest('hex').slice(0, 12)
+}
+
+/**
+ * Asks Memory to promote this scan's sightings now, through `POST /v1/ingest/finish`, instead of
+ * at its nightly run. Best effort: the event is already recorded when this runs, so every failure
+ * is logged and reported in the result, and none of them fails the push.
+ */
+async function requestObservationPromotion(cfg: MemoryPushConfig, doFetch: typeof fetch): Promise<ObservationPromotion> {
+  try {
+    const resp = await doFetch(`${cfg.baseUrl}/v1/ingest/finish`, {
+      method: 'POST',
+      headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stages: ['promote_observation'] }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    })
+    if (!resp.ok) {
+      const reason = `HTTP ${resp.status}: ${redact(await resp.text().catch(() => ''), cfg).slice(0, 300)}`
+      console.warn(`[memory-push] observation promotion not requested (${reason})`)
+      return { ok: false, reason }
+    }
+    return { ok: true }
+  } catch (err) {
+    const reason = `error: ${redact(String(err), cfg).slice(0, 200)}`
+    console.warn(`[memory-push] observation promotion not requested (${reason})`)
+    return { ok: false, reason }
+  }
+}
 
 /** One capture-time detection on the wire. Only what the sidecar carried: nothing is defaulted. */
 function meshObjectWire(d: SidecarDetection) {
@@ -913,7 +982,6 @@ export async function pushScanToMemory(
   const readFile = deps.readFile ?? ((path: string) => readBytes(path))
   const readTextFile = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
   const statFile = deps.statFile ?? ((path: string) => fs.stat(path))
-  const sourceId = scan.scanId
   const base = scan.filename.replace(/\.glb$/i, '')
 
   // 1. GLB → POST {base}/files/upload (multipart field `files`).
@@ -998,6 +1066,11 @@ export async function pushScanToMemory(
     meshDetections = readSidecarDetections(meta?.['detections']).filter((d) => d.label.trim() !== '')
   } catch { /* no upload sidecar (or an older one without positions) */ }
   const meshObjects = meshDetections.map(meshObjectWire)
+
+  // The source_id. A scan without Tags keeps its plain scan id, the id every scan has always been
+  // recorded under. A scan with Tags adds their revision: Memory dedupes on (source_system,
+  // source_id), so edited Tags under the old id would be silently dropped as a duplicate.
+  const sourceId = meshObjects.length ? `${scan.scanId}:${meshRevision(meshObjects)}` : scan.scanId
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
   // the controller folds `payload` into event.metadata — so location travels in
@@ -1099,6 +1172,10 @@ export async function pushScanToMemory(
     throw new Error(`Companion Memory rejected the scan event: ${ingest.rejected[0]?.reason ?? 'unknown reason'}`)
   }
 
+  // 7. Only now, with the event recorded (new or duplicate), ask for the sightings to be promoted.
+  //    Never throws: a failure here leaves the scan in Memory and the promotion to its nightly run.
+  const observationPromotion = await requestObservationPromotion(cfg, doFetch)
+
   return {
     glbFileId,
     ...(glbSkippedReason ? { glbSkippedReason } : {}),
@@ -1111,6 +1188,7 @@ export async function pushScanToMemory(
     spatialFrameMetric: fit !== null,
     meshObjectCount: meshDetections.length,
     sourceId,
+    observationPromotion,
   }
 }
 

@@ -68,6 +68,10 @@ interface Seen {
    * hide however many attempts came before it.
    */
   uploads: Array<{ name: string; bytes: number }>
+  /** The routes hit, in order: `upload`, `events`, then `finish`. */
+  order: string[]
+  finishAuth?: string | null
+  finishBody?: unknown
   eventAuth?: string | null
   eventBody?: {
     events: Array<{
@@ -85,16 +89,18 @@ interface Seen {
 async function stubServer(opts: {
   uploadStatus?: number
   eventStatus?: number
+  finishStatus?: number
   duplicate?: boolean
   rejectReason?: string
 } = {}) {
-  const seen: Seen = { uploads: [] }
+  const seen: Seen = { uploads: [], order: [] }
   let nextFileId = 0
   const server = await serveFetch(async (req) => {
     const u = new URL(req.url)
     // Path is the API base + route: the gateway strips /api before CI-Server,
     // so the stub accepts either shape.
     if (u.pathname.endsWith('/files/upload') && req.method === 'POST') {
+      seen.order.push('upload')
       seen.uploadAuth = req.headers.get('x-api-key')
       if (opts.uploadStatus && opts.uploadStatus >= 400) {
         return new Response('nope', { status: opts.uploadStatus })
@@ -112,6 +118,7 @@ async function stubServer(opts: {
       return Response.json([{ id: `file-uuid-${++nextFileId}` }])
     }
     if (u.pathname.endsWith('/v1/events') && req.method === 'POST') {
+      seen.order.push('events')
       seen.eventAuth = req.headers.get('x-api-key')
       seen.eventBody = await req.json()
       if (opts.eventStatus && opts.eventStatus >= 400) {
@@ -123,6 +130,15 @@ async function stubServer(opts: {
       return Response.json(
         opts.duplicate ? { ingested: 0, duplicate: 1, rejected: [] } : { ingested: 1, duplicate: 0, rejected: [] },
       )
+    }
+    if (u.pathname.endsWith('/v1/ingest/finish') && req.method === 'POST') {
+      seen.order.push('finish')
+      seen.finishAuth = req.headers.get('x-api-key')
+      seen.finishBody = await req.json()
+      if (opts.finishStatus && opts.finishStatus >= 400) {
+        return new Response('finish failed', { status: opts.finishStatus })
+      }
+      return Response.json({ ok: true })
     }
     return new Response('not found', { status: 404 })
   })
@@ -586,6 +602,153 @@ test('push: a per-event rejection surfaces as a failure with its reason', async 
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })
+  }
+})
+
+// ── Observation promotion and the source id ───────────────────────────────────
+//
+// After the event is recorded, the push asks Memory to promote the scan's sightings now. A failure
+// there is reported in `observationPromotion` and never thrown: the event is already in Memory.
+
+/** Two Tags, one with a score: the sidecar the promotion and source-id tests push. */
+const TAGS_SIDECAR = {
+  detections: [
+    { label: 'lamp', worldPos: { x: 1, y: 2, z: 3 }, confidence: 0.62 },
+    { label: 'chair', worldPos: { x: 0, y: 0, z: 1 } },
+  ],
+}
+
+/** A fetch that answers every request as the real one does, except the promotion request, which cannot connect. */
+function unreachableFinishFetch(): typeof fetch {
+  const real = fetch
+  const wrapped = (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.endsWith('/v1/ingest/finish')) return Promise.reject(new Error('socket hang up'))
+    return real(input, init)
+  }
+  return wrapped as typeof fetch
+}
+
+test('push: the promotion is requested after the event, with the same key and the one stage', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(srv.seen.order.join(','), 'upload,events,finish', 'the promotion comes last, after the event')
+    assertEquals(srv.seen.finishAuth, 'secret-key', 'the promotion sends x-api-key')
+    assertEquals(
+      JSON.stringify(srv.seen.finishBody),
+      JSON.stringify({ stages: ['promote_observation'] }),
+      'names only the one stage',
+    )
+    assertEquals(result.observationPromotion.ok, true)
+    assertEquals(result.observationPromotion.reason, undefined)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a duplicate event is still promoted, so a retry completes a push whose promotion failed', async () => {
+  const srv = await stubServer({ duplicate: true })
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(result.eventDuplicate, 1)
+    assertEquals(srv.seen.order.includes('finish'), true, 'the promotion is requested for a duplicate too')
+    assertEquals(result.observationPromotion.ok, true)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a failed promotion request does not fail the push, and its reason never carries the token', async () => {
+  const srv = await stubServer({ finishStatus: 500 })
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(result.eventIngested, 1, 'the event is recorded and the push succeeds')
+    assertEquals(result.observationPromotion.ok, false)
+    const reason = result.observationPromotion.reason ?? ''
+    assert(reason.includes('500'), `expected the status in the reason, got: ${reason}`)
+    assert(!reason.includes('secret-key'), 'the API key must never appear in the reason')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a promotion request that cannot connect does not fail the push', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir, fetch: unreachableFinishFetch() })
+    assertEquals(result.eventIngested, 1, 'the event is recorded and the push succeeds')
+    assertEquals(srv.seen.order.join(','), 'upload,events', 'the promotion never reached the server')
+    assertEquals(result.observationPromotion.ok, false)
+    assert(
+      (result.observationPromotion.reason ?? '').includes('socket hang up'),
+      `got: ${result.observationPromotion.reason}`,
+    )
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a scan without Tags keeps its plain scan id', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none')
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(result.sourceId, 'scan-session-123')
+    assertEquals(srv.seen.eventBody!.events[0].source_id, 'scan-session-123')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a scan with Tags carries their revision in its source id, and the event uses it', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assert(/^scan-session-123:[0-9a-f]{12}$/.test(result.sourceId), `got: ${result.sourceId}`)
+    assertEquals(srv.seen.eventBody!.events[0].source_id, result.sourceId)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: the same Tags keep their source id, and an edited Tag gets a new one', async () => {
+  const srv = await stubServer()
+  const first = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  const again = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  const moved = await tempScans('none', {
+    sidecars: {
+      'room.json': {
+        detections: [
+          { label: 'lamp', worldPos: { x: 1, y: 2, z: 3 }, confidence: 0.62 },
+          { label: 'chair', worldPos: { x: 0, y: 0, z: 1.5 } },
+        ],
+      },
+    },
+  })
+  try {
+    const a = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: first })
+    const b = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: again })
+    const c = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: moved })
+    assertEquals(b.sourceId, a.sourceId, 'a re-push of unchanged Tags dedupes in Memory')
+    assert(c.sourceId !== a.sourceId, 'a moved Tag arrives as its own event, not as a duplicate')
+    assert(c.sourceId.startsWith('scan-session-123:'), 'the revision stays namespaced by the scan')
+  } finally {
+    await srv.close()
+    await fs.rm(first, { recursive: true })
+    await fs.rm(again, { recursive: true })
+    await fs.rm(moved, { recursive: true })
   }
 })
 
