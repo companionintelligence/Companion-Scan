@@ -128,6 +128,14 @@ import {
  * the start screen with no "Other ways" drawer. The worst screen is 178 words,
  * 190 with the boot-help line, which is the ceiling: as before, nothing is left
  * over, so a new line of copy has to replace one.
+ *
+ * On 2026-12-12 a signed-in phone or desktop app's Sign-in row gained "Sign
+ * out" beside "Delete account": App Review asks for the second, and the first
+ * came with the apps' code sign-in. Those two words are paid for by the shell's
+ * pinned counts, not by this ceiling: only a signed-in app reads them. Its
+ * worst screen is 185 without the boot-help line. With it, 197: a shell was
+ * already over this ceiling there, and that is still an open copy decision
+ * (tests/unit/node/startup_word_budget.test.ts).
  */
 export const WORDS_BEFORE_CAMERA_MAX = 190
 

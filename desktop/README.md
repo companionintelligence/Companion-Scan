@@ -187,13 +187,41 @@ session folder: `scan-splat-solve --session scans/sessions/<id> --out <empty fol
 
 The app's page is on its own origin (`tauri://localhost`, or `http://tauri.localhost`
 on Windows), so the Scan server's session cookie never reaches it. The server accepts
-those origins (`server/origin.ts`). The app signs in the way the phone app does,
-through the person's default browser:
+those origins (`server/origin.ts`). The app signs in the way the phone app does
+([mobile/README.md](../mobile/README.md#companion-account-sign-in)): at the Companion
+Portal with a code, or at the Scan server through the person's default browser.
 
-1. The account control at the foot of the editor's Navigate menu ("Connect account")
-   opens the server's sign-in in the default browser, with `shell=desktop`, a PKCE
-   challenge and a random state the app made (`src/shared/shell-sign-in.ts`). With no
-   Scan server set, it asks for one first.
+**At the Portal, with a code.** The account control at the foot of the editor's Navigate
+menu ("Connect account"), and "Sign in to find it" beside the Scan server address, open
+the Companion Account screen (`src/ui/portal-sign-in-dialog.ts`). It shows the code, the
+Portal's `/device` address, a countdown, and a QR code of the approval page with the
+code in it, which a phone can read off the screen; "Open sign-in page" opens that page
+in the default browser (`tests/unit/node/portal_sign_in_view.test.ts`). Once the
+sign-in is approved, the app finds the person's Scan server through the Portal as the
+phone app does, and tries a server the Portal lists as on this machine too, last. That
+one may be at plain `http://localhost:<port>`, how the Portal lists a self-hosted server
+added as on this computer. It is the one plain http address the app uses: no network is
+crossed, and its content security policy admits `http://localhost:*`. The policy does not admit
+`http://127.0.0.1` or `http://[::1]`, so the screen says a server listed there is at an
+address the app cannot use; add it on the Portal as `http://localhost:<port>`, or with
+https. An address typed in is https (`tests/unit/node/portal_device_sign_in.test.ts`,
+`tests/unit/node/api_base.test.ts`). The app has no native HTTP, so it
+calls the Portal with the page's fetch, and the Portal has to admit the app's origins on
+each route it calls. Its code and token routes do (CI-Portal `corsAllowOrigin.ts`); the
+app list, the renewal and the revocation need the same (S5 of the 2026-12-04 sign-in
+plan). On a Portal without it, a sign-in finishes but finds no server (the screen says
+the Portal could not be asked, and the address typed in stays), and a sign-out cannot
+tell the Portal, which the screen says too. Signed in either way, the account control
+opens the same screen, which says who is signed in and has Sign out
+(`src/shared/sign-out.ts`). Not verified: none of this has run against a real Portal or
+in the built app.
+
+**At the Scan server, through the browser.** This is what "Sign in at <host> instead"
+does, on the Companion Account screen once a Scan server is set and unless the Portal
+sign-in already serves it (`tests/unit/node/portal_sign_in_view.test.ts`):
+
+1. The app opens the server's sign-in in the default browser, with `shell=desktop`, a
+   PKCE challenge and a random state the app made (`src/shared/shell-sign-in.ts`).
 2. After CI-Portal, the server sends the browser to
    `computer.ci.scan.desktop://auth?code=…&state=…`, a one-time code that lasts 60
    seconds and the app's state (`DESKTOP_RETURN_URL` in `server/portal_auth.ts`).

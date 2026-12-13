@@ -1314,6 +1314,17 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan #scanner-action-rail > [aria-pressed] { gap: 3px; }
 
+/* Account's state (src/ui/account-chip.ts) is a name, which can be long: one line, cut short, and in full in its name and tooltip. */
+
+.page-scan #scanner-action-rail > #account-rail-btn { gap: 3px; }
+
+.page-scan #account-rail-btn .rail-state {
+        box-sizing: border-box; max-width: 100%; padding: 0 6px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+
+.page-scan #account-rail-btn[data-state="no-server"] .rail-state { color: #ffd166; }
+
 /* Panel content scroll */
 
 .page-scan #panel-content {
@@ -3376,6 +3387,35 @@ body.page-scan:has(#project-calibration) #scan-bar,
 /* The side panel's top corner sits under this button. While the panel is open that corner is the panel's, so the help button steps aside. */
 
 body.page-scan.side-panel-open #help-btn { visibility: hidden; }
+
+/* ── The Companion Account chip ── (src/ui/account-chip.ts) Across the top from the help button, inside
+         #start-screen, so it goes when the start screen does. An icon alone: the start screen's words are budgeted
+         (tests/support/startup-budget.ts), so its colour and shape show the state, and its words are its name and tooltip. */
+
+.page-scan #start-account-chip {
+        position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: max(14px, env(safe-area-inset-left));
+        width: 44px; height: 44px; padding: 0; border-radius: 50%;
+        background: var(--ci-bg-elevated); border: 1px solid var(--ci-line); color: var(--ci-muted);
+        cursor: pointer; display: flex; align-items: center; justify-content: center;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+.page-scan #start-account-chip[hidden] { display: none; }
+
+.page-scan #start-account-chip[data-state="signed-in"] { color: var(--ci-accent); border-color: var(--ci-accent); }
+
+/* Signed in, the figure is filled: a shape apart from the outline of signed out, not a colour alone (WCAG 1.4.1). */
+
+.page-scan #start-account-chip[data-state="signed-in"] svg :is(circle + circle, path) { fill: currentColor; }
+
+/* Signed in at the Portal, with no Scan server found: amber, with a dot, as the account screen says. */
+
+.page-scan #start-account-chip[data-state="no-server"] { color: #ffd166; border-color: #ffd166; }
+
+.page-scan #start-account-chip[data-state="no-server"]::after {
+        content: ''; position: absolute; top: 2px; right: 2px;
+        width: 10px; height: 10px; border-radius: 50%; background: #ffd166;
+      }
 
 /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
          stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
@@ -6753,6 +6793,18 @@ html:has(> body.page-viewer) {
 .cs-btn.cs-btn-danger { background: #c93a40; border-color: #ff8a8f; color: #fff; }
 .ftue-control { margin-top: 6px; }
 .ftue-row .cs-server-form { margin-top: 10px; }
+/* The Companion Account screen (src/ui/portal-sign-in-dialog.ts), on the scanner and the editor: the code is the largest
+   text, the Portal's address next. */
+.cs-portal { display: grid; gap: 12px; }
+.cs-portal-code {
+  font-size: clamp(34px, 11vw, 52px); font-weight: 800; letter-spacing: .08em; line-height: 1.1; text-align: center;
+  color: #eff0f0; font-variant-numeric: tabular-nums; -webkit-user-select: all; user-select: all;
+}
+.cs-portal-address { font-size: 20px; font-weight: 700; text-align: center; color: #72ddd4; overflow-wrap: anywhere; }
+.cs-portal-countdown { text-align: center; color: rgba(239,240,240,.78); font-variant-numeric: tabular-nums; }
+.cs-portal-setting summary { cursor: pointer; color: rgba(239,240,240,.78); min-height: 44px; display: flex; align-items: center; }
+.cs-portal-qr { margin: 0; display: grid; justify-items: center; gap: 6px; color: rgba(239,240,240,.78); }
+.cs-portal-qr svg { display: block; border-radius: 5px; }
 /* Drawn in the page, over an AR session (overArSession below). */
 .cs-shade { position: fixed; inset: 0; z-index: 2147483646; background: rgba(4,22,32,.72); }
 .cs-dialog.cs-in-page { position: fixed; left: 0; right: 0; z-index: 2147483647; }

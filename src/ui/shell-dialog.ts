@@ -1,12 +1,13 @@
 /**
  * The small dialogs and controls the native shells add to the scanner and the
- * editor: the Scan server address (src/ui/server-setting.ts) and the legal
- * notices (src/ui/legal-notices.ts).
+ * editor: the Scan server address (src/ui/server-setting.ts), the legal
+ * notices (src/ui/legal-notices.ts) and the Companion Account screen
+ * (src/ui/portal-sign-in-dialog.ts).
  *
- * The hosted web app never draws any of this, so the styles live here and are
- * added to the page the first time a shell draws one of them. The two pages
- * share the CI design tokens (--background, --card, --primary), and every rule
- * is scoped to a `cs-` class, so nothing here can restyle the page around it.
+ * The hosted web app draws only the account screen, to sign out. Their styles are
+ * in public/styles/app.css, shared by the two pages: they use the CI design tokens
+ * (--background, --card, --primary), and every rule is scoped to a `cs-` class, so
+ * nothing there can restyle the page around it.
  */
 
 import { publishVisibleViewport } from './keyboard.ts'

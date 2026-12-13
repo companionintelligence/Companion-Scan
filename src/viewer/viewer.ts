@@ -137,8 +137,9 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, isNativeShell } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
+import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
@@ -300,7 +301,21 @@ async function refreshAccountChip(): Promise<void> {
     if (!response.ok) return
     const account = await response.json() as { name?: string | null; email?: string | null }
     chip.textContent = account.name || account.email || 'Companion account'
+    chip.dataset['account'] = chip.textContent
     chip.title = 'Connected to your Companion Intelligence Portal account. Spatial captures can be sent to Companion Memory by a processing job.'
+    // Signed in, the chip opens the account screen, with Sign out (GAP-04), instead of signing in again. In a shell the
+    // menu has wired it already (./shell-menu.ts); a browser's sign-out ends its cookie session and reloads.
+    if (!isNativeShell()) {
+      chip.addEventListener('click', (event) => {
+        event.preventDefault()
+        let changed = false
+        openPortalSignIn({
+          account: chip.dataset['account'] ?? null,
+          onChange: () => { changed = true },
+          onClose: () => { if (changed) location.reload() },
+        })
+      })
+    }
   } catch {
     // OIDC is optional in local and self-hosted installs; the connect link stays useful.
   }
