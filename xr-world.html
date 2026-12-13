@@ -19,10 +19,12 @@
       <p id="xr-status" role="status" aria-live="polite">Loading the world…</p>
       <button id="enter-vr" class="btn" type="button" disabled>Enter VR</button>
       <ul class="help">
-        <li><strong>Trigger</strong> selects the marker the ray points at</li>
-        <li><strong>Thumbstick up or down</strong> changes the selected marker's label</li>
-        <li><strong>Grip and move</strong> moves the selected marker; release to save</li>
+        <li><span class="help-icon" data-icon="hand"></span><span><strong>Pinch or trigger</strong> selects the marker you point or look at</span></li>
+        <li><span class="help-icon" data-icon="list"></span><span><strong>The card in the headset</strong> renames, moves, undoes and finishes</span></li>
+        <li><span class="help-icon" data-icon="move"></span><span><strong>Hold and move</strong> your hand to move the selected marker</span></li>
+        <li><span class="help-icon" data-icon="bolt"></span><span><strong>Controller shortcuts:</strong> thumbstick up or down renames, grip moves</span></li>
       </ul>
+      <a id="flat-editor" class="flat-link" href="/viewer.html">Edit on a flat screen instead</a>
     </section>
 
     <script type="module" src="/src/viewer/xr-world.ts"></script>

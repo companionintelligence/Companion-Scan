@@ -402,7 +402,9 @@ export interface SchematicMap {
 
 /** Andrew's monotone chain: the convex hull of the points, counter-clockwise in (u, v). */
 export function convexHull(points: PlanPoint[]): PlanPoint[] {
-  const sorted = [...points].sort((a, b) => a.u - b.u || a.v - b.v)
+  // Corners that differ by a rounding error are one corner: sorted by their exact values they break the chain below.
+  const snap = (value: number): number => Math.round(value * 1e9) / 1e9
+  const sorted = points.map((point) => ({ ...point, u: snap(point.u), v: snap(point.v) })).sort((a, b) => a.u - b.u || a.v - b.v)
   if (sorted.length <= 2) return sorted
   const cross = (o: PlanPoint, a: PlanPoint, b: PlanPoint) => (a.u - o.u) * (b.v - o.v) - (a.v - o.v) * (b.u - o.u)
   const lower: PlanPoint[] = []

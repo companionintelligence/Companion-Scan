@@ -864,8 +864,11 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(rows.filter({ hasText: 'laundry basket' })).toHaveCount(1)
     await expect(rows.filter({ hasText: 'keys' })).toHaveCount(1)
     await expect(rows.filter({ hasText: 'mug' })).toHaveCount(1)
-    await expect(rows).toHaveCount(3)
-    await expect(page.locator('#things-panel-summary')).toHaveText('3 identified things in the visible scan range.')
+    // The scan's own detections are in no Thing either, and each is still listed once: they were all left out as soon as
+    // one Thing existed, while the 3D view went on drawing them.
+    for (const label of ['chair', 'lamp', 'sofa']) await expect(rows.filter({ hasText: label })).toHaveCount(1)
+    await expect(rows).toHaveCount(6)
+    await expect(page.locator('#things-panel-summary')).toHaveText('6 identified things in the visible scan range.')
     expect(errors, errors.join('\n')).toEqual([])
   })
 })

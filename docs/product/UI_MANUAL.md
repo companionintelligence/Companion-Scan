@@ -51,6 +51,18 @@ action.
 | **Start AR** button | Resolves the boot sequence: synchronously calls `DeviceOrientationEvent/DeviceMotionEvent.requestPermission()` (Safari requires this inside a real click handler with **no awaits before it**), removes the start screen, then starts the AR provider. | `src/main.ts:448-466`; rationale comment at `index.html:1106` and `src/main.ts:443-446` |
 | **`#ar-help` hint** (hidden by default) | Populated and revealed only when no AR runtime is available — per-platform guidance (Safari/HelloXR on iOS, Chrome+ARCore on Android, "open on a phone" on desktop). | `src/main.ts:625-639`, markup `index.html:1116` |
 
+### Scans on your server
+
+Below the capture paths, once first-run setup is done, **Scans on your server** lists the
+Places the Scan server holds, newest first, and their scans: name, date, object count, the
+capture check's verdict and processing state (a scan with no check reads "Not checked").
+Each scan has **View 3D** and **Edit**, which open the editor on that scan (`?project=&scan=`,
+with `edit=1` for Edit); in a browser with `immersive-vr`, a Place also offers **Edit this
+place in VR**. Where the server will not let this page save (with sign-in on, a session gives
+no role in a Place), neither edit button is offered, and the Place says that moving and
+renaming need its Edit link. It reads only, and says so when the server wants a sign-in, cannot be reached
+or has nothing yet (`src/ui/server-library.ts`, `tests/unit/node/server_library.test.ts`).
+
 State behaviour:
 
 - On an insecure context (plain HTTP), the button is disabled at 40 % opacity and the
@@ -382,16 +394,34 @@ camera, per-object labels, transform gizmo, and the floating inspector (top-righ
 |---|---|---|
 | **Companion Scan + account** | Compact two-line product mark followed by the signed-in Companion Intelligence account link. Portal OIDC identifies the user; it is separate from later Companion Memory publishing. | top bar |
 | **Place status** | Current Place name, scan count, layer count (the Layers rows with something to show), and jobs finished out of all jobs, with a progress bar. | top bar |
-| **Share** | Three entries, **Copy view-only link**, **Comment** and **Edit**, each copying the Place's existing link for that role. A role with no link here is disabled and says "Coming soon". The owner link is not listed; the scanner link, with its QR, is in the Navigate menu. | `#share-menu`, `src/viewer/share-menu.ts` |
+| **Share** | **Copy view-only link**, **Comment** and **Edit**, each copying the Place's existing link for that role (a role with no link here is disabled and says "Coming soon"); **Open on another device**, a QR code and link to this Place's editor with no key on it; and **Connect an AI agent**. The owner link is not listed; the scanner link, with its QR, is in the Navigate menu. A copy the page cannot make itself (plain http) leaves the text selected in a field. | `#share-menu`, `src/viewer/share-menu.ts`, `src/viewer/device-entry.ts`, `src/ui/copy-text.ts` |
+| **Help** | How to turn, slide, zoom and select, worded for touch or a mouse, and what the coloured outline, label, frame, line and pins in the view mean (`tests/unit/node/editor_help.test.ts`). | `#help-menu` |
 | **View** | Six layer toggles (camera trail; scanned images & frustums; detected objects; hit points; planes; splats & photogrammetry) with **Show all** and **Hide all**; a layer this Place has no data for is disabled and says why. Below them: the object filter, render mode, GIS map, ground grid, tags and calibration anchors. Render style is a view setting, not a row of persistent toolbar buttons. | `#view-menu` |
 | **📏 Measure** | Toggles the two-click measurement tool (below). | `viewer.html:815`, `viewer.ts:1877-1883` |
 | **🗺 Map** | No longer a toolbar button: the geo-map drawer (Leaflet, scan pins) opens from the View menu's "GIS map" checkbox. | `#view-toggle-map` in `viewer.html` |
 | **📡 Live** | Toggles the live-feed panel (WebRTC stream from a phone mid-scan; live frustum + points + detections). | `viewer.html:817`, `viewer.ts:1872-1875`, `livefeed.ts` |
 | **← AR App / 🥽 WebXR** | Navigation back to the phone scanner surfaces. | `viewer.html:818-819` |
 
-On small screens the bar prioritises the current Place, View, Share, and the
-drawer chevrons; information that does not fit moves into the relevant drawer
-rather than becoming a horizontal row of tiny buttons.
+On small screens the bar prioritises the current Place, View, Help, Navigate and Share;
+information that does not fit moves into the relevant drawer rather than becoming a
+horizontal row of tiny buttons. A menu closes on a press outside it or on Escape.
+
+#### Phones, tablets and short screens
+
+On a screen 720 px wide or less the two drawers are sheets over the foot of the view,
+opened by **Scans** and **Details** and shown one at a time; they start closed, as they do
+on a screen 500 px tall or less. A tap on an object, or on its label, selects it and shows
+its card without covering the view: **Details** then opens its editor. In the left sheet
+the Scans and Things tabs stay there, and Project, Layers and Edit take its place in the
+right sheet.
+
+#### Move mode
+
+The **Move** button beside the tools (`#btn-move`, `src/viewer/move-mode.ts`) turns moving
+on. Outside it, a drag only turns the view, except with a mouse on a thing the person picked.
+While something is moved and unsaved, a banner names it and offers **Save** and **Discard**,
+plus **Done** in Move mode; a second finger cancels a drag, and Escape cancels a drag or leaves the mode
+(`tests/unit/node/move_mode.test.ts`).
 
 #### Measurement tool
 
@@ -404,8 +434,10 @@ new measurement, and toggling off clears everything. A point goes only on scan
 geometry: the raycast uses the area tool's `isPickable` (`src/viewer/measure-area-tool.ts`),
 which skips anything not drawn, the editor's overlays and the move tool's gizmo
 (`MeasureTool.handleClick` in `src/viewer/measure.ts`, tested in
-`tests/unit/node/measure_tool.test.ts`; click routing `viewer.ts:225` region). The world is metric ENU, so measurements are
-ground-truth against `expected.json` in tests. The Measure button ships in every build;
+`tests/unit/node/measure_tool.test.ts`; click routing `viewer.ts:225` region). A length reads "m" only where the scan records a
+metre unit, "units" where it is arbitrary, or the object was resized or moved, and
+"≈ m · unit not confirmed" where no unit is recorded; the inspector's position and size
+follow the same rule with "≈". The Measure button ships in every build;
 the test hook `window.__measureTool` is set only in a dev build or under `?mock=editor`.
 
 #### Area and angle tool
@@ -422,6 +454,14 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
 
 - **Project** = current Place details, global/GIS anchor, Area structure, sharing
   context, and time range.
+- **Scan health**: each scan row carries a status (**Capture looks good**, **Check scan**,
+  **Scan again**, **Not checked**, **Needs a look** or **Has problems**) that opens a checklist:
+  Capture, Measurements, Position in the Place, Photos, 3D reconstruction, Processing and
+  Objects. Each row reads **Passed**, **Check**, **Problem** or **Not known**, with one next step
+  where there is one (**Check next**, **Move it**, **Scan again**, **Fix size**). A row with no
+  evidence reads **Not known**, never **Passed**, and nothing claims a scan is complete
+  (`src/viewer/scan-health.ts`, `src/viewer/scan-health-panel.ts`,
+  `tests/unit/node/scan_health.test.ts`).
 - **Scan row** = visibility checkbox + name + meta (captured date, alignment/accuracy,
   Place/Area provenance)
   + status line. The checkbox toggles the scan's whole subtree without selecting it

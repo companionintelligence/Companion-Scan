@@ -5,42 +5,40 @@
  * drawn between them, labelled with the straight-line distance in the scene's
  * *world* units.
  *
- * **The "m" suffix is only earned by geometry that arrived metric.** The label
- * (`_draw` below) writes `m` unconditionally, and the raycast accepts any
- * scan geometry the area tool does (`isPickable`, ./measure-area-tool.ts): a
- * drawn `THREE.Mesh`/`THREE.Points` that is not an overlay or the move tool's
- * gizmo. It does not ask where the geometry's scale came from. Today that
- * splits three ways:
+ * **The unit is what the two points' scans say it is**, by the rule the area tool reads them with (./measure-area.ts):
+ * "m" when both record metres, "≈ m" when the AR runtime estimated them, "units" for geometry known not to be metres
+ * (a LingBot-Map cloud, a scan in the runtime's own unit, one resized or moved in the editor). A scan that records no
+ * unit, which is most uncalibrated phone scans, reads "≈ m · unit not confirmed": likely metres, and not shown to be.
  *
- *  - **GLB scan geometry — metres.** Exported from an AR session whose poses are
- *    already metric (subject to SLAM drift, but in real units). This is the case
- *    the test-home corpus exercises, and the only one where a reading is a
- *    real-world dimension.
- *  - **LingBot-Map point clouds — NOT metres.** `src/viewer/lingbot-map.ts`
- *    attaches `lingbot-map.point-cloud.ply` under the scan root with no scale
- *    recovery, and `scripts/lingbot_map_worker.py` writes the model's
- *    `world_points` verbatim. Monocular reconstruction is scale-blind (see
- *    `server/splat/splat_align.ts`'s header), so measuring across those points
- *    yields an arbitrary-unit number wearing a metre suffix.
- *  - **Trained splats — not measurable at all.** SparkJS's `SplatMesh` extends
- *    `SplatGenerator extends THREE.Object3D`, so the filter in `handleClick`
- *    never returns one. `attachSparkRenderer` suppresses ray hits against the
- *    compositor mesh, whose triangles are only used to draw splats.
- *
- * Making the readout state its own frame — the way `splat-layer.ts`'s
- * `formatAlignmentStatus` does for a splat — is unfinished work, not a decision.
+ * Trained splats are not measurable: SparkJS's `SplatMesh` extends `SplatGenerator extends THREE.Object3D`, so the
+ * filter in `handleClick` never returns one, and `attachSparkRenderer` suppresses ray hits against the compositor
+ * mesh, whose triangles are only used to draw splats.
  *
  * Exposed as `window.__measureTool` for automated tests, in a dev build opened with `?mock=editor` only (viewer.ts).
  */
 import * as THREE from 'three'
+import { formatLength, measureUnitFor, type PointSource } from './measure-area.ts'
 import { isPickable } from './measure-area-tool.ts'
 
 const MARKER_RADIUS = 0.025
 const POINTS_THRESHOLD = 0.06
 
+/** What the label reads for a distance between two points, given what is known about each. */
+export function distanceLabel(distance: number, sources: readonly (PointSource | null)[]): string {
+  const known = sources.filter((source): source is PointSource => source !== null)
+  if (known.length === 2) {
+    const unit = measureUnitFor(known)
+    if (unit !== 'units') return formatLength(distance, unit)
+    const notMetres = known.some((source) => !['metric', 'estimated-metric', 'unrecorded', 'no-scan'].includes(source.scale))
+    if (notMetres) return formatLength(distance, 'units')
+  }
+  return `${formatLength(distance, 'm-estimated')} · unit not confirmed`
+}
+
 export class MeasureTool {
   private _active = false
   private _points: THREE.Vector3[] = []
+  private _sources: Array<PointSource | null> = []
   private _group: THREE.Group | null = null
   private _label: HTMLElement | null = null
   private _lastDistance: number | null = null
@@ -50,10 +48,16 @@ export class MeasureTool {
   // tests/unit/node/measure_tool.test.ts load this file.
   private readonly getScene: () => THREE.Scene | null
   private readonly viewport: HTMLElement
+  private readonly sourceOf: (object: THREE.Object3D) => PointSource | null
 
-  constructor(getScene: () => THREE.Scene | null, viewport: HTMLElement) {
+  constructor(
+    getScene: () => THREE.Scene | null,
+    viewport: HTMLElement,
+    sourceOf: (object: THREE.Object3D) => PointSource | null = () => null,
+  ) {
     this.getScene = getScene
     this.viewport = viewport
+    this.sourceOf = sourceOf
     this._raycaster.params.Points = { threshold: POINTS_THRESHOLD }
   }
 
@@ -80,6 +84,7 @@ export class MeasureTool {
 
   clear(): void {
     this._points = []
+    this._sources = []
     this._lastDistance = null
     if (this._group) {
       this._group.removeFromParent()
@@ -113,6 +118,7 @@ export class MeasureTool {
     const point = hit.point.clone()
     if (this._points.length >= 2) this.clear()
     this._points.push(point)
+    this._sources.push(this.sourceOf(hit.object))
     this._draw(scene)
 
     if (this._points.length === 2) {
@@ -175,7 +181,7 @@ export class MeasureTool {
       const distance = this._points[0].distanceTo(this._points[1])
       this._label = document.createElement('div')
       this._label.id = 'measure-label'
-      this._label.textContent = `${distance.toFixed(2)} m`
+      this._label.textContent = distanceLabel(distance, this._sources)
       this._label.className = 'viewer-measure-label'
       this.viewport.appendChild(this._label)
     }

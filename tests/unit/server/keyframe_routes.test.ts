@@ -1752,6 +1752,8 @@ test('finalizing a walk as a scan queues its camera solve, which writes the firs
     const [skipped] = await short.solves()
     assertEquals([skipped?.status, skipped?.outcome], ['completed', 'skipped'])
     assertStringIncludes(skipped!.result!, 'COLMAP skipped: only 7 camera frame(s)')
+    // What the capture review says to do about it, in place of its "queue it again".
+    assertEquals(skipped!.artifacts?.[0]?.metadata?.['remediation'], 'Walk the room again, further and more slowly.')
     assertEquals(await short.status(), 'needs-rescan')
     assertFalse(await exists(`${server.dirs.scans}/${short.sessionId}.glb`))
     await short.finalize()

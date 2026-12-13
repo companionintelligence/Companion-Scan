@@ -78,7 +78,7 @@ test('source shape: the scanner still awaits before it registers, which is why t
   // re-read it: the test says so out loud instead of letting the comment in page-load.ts go stale.
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const awaited = main.indexOf('await acquireScannerRole(navigator)')
-  const registered = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner })')
+  const registered = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner, withoutWorker: runQueueHere })')
   assert.ok(awaited > 0 && registered > 0, 'both calls are in main.ts')
   assert.ok(awaited < registered, 'the writer-role await comes before registerPWA(): registration can run after load')
 })

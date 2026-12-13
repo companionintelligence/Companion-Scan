@@ -23,6 +23,7 @@ import {
   type ScanSplatLayer,
   type SplatAlignment,
 } from '../../../src/viewer/splat-layer.ts'
+import { splatState } from '../../../src/viewer/quality-tier.ts'
 
 const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
@@ -79,6 +80,7 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     return found
   }
   const scope = {
+    splatState,
     describeSplatRefusal,
     formatAlignmentStatus,
     formatFinishStats,

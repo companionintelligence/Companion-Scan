@@ -618,6 +618,31 @@ Not fixed:
 
 - Android Chrome without ARCore moves to 8th Wall only after its install bar is dismissed.
 
+## Simulator and emulator run, 2026-12-13: the editor's menus and the launch rule
+
+What ran with no physical phone, tablet or headset, on the editor and on the rule that camera frames kept on a device
+are deleted, unsent, when the app is next opened (`src/shared/app-launch.ts`, `docs/operations/PRIVACY.md` section 3).
+None of it fills a row of the checklists or the results matrix, which are for hardware. The pages were served over plain
+HTTP by `vite.http.config.ts` (a secure context on `localhost`, and no certificate for a simulator to trust) in front of
+a server started with `INFERENCE_MODE=mock`. The iOS Simulator reaches the Mac as `localhost`; the Android emulator
+needs `adb reverse tcp:5199 tcp:5199`. Taps and drags were real: `axe tap` and `axe swipe` on iOS, DevTools
+`Input.dispatchTouchEvent` on Android.
+
+| What | Where it ran | Result |
+|---|---|---|
+| The editor's top-bar menus on a phone | iOS Simulator, iPhone 17 Pro, Safari on iOS 27 | **Found a fault no Chromium run showed.** Help, View, Share and Navigate opened (`toggle` fired, the panel was `display:block` and `visible`) and drew nothing. On a phone each panel is `position: fixed` under a top bar that scrolls sideways (`overflow-x: auto`), and iOS Safari clips a fixed panel to the bar that scrolls; Chrome does not. With the bar's `overflow` removed in the test page, the same panel drew. |
+| The same, after the change | The same, and Chrome 134 on an Android 16 emulator | `wireMenuPanels` (`src/viewer/editor-layout.ts`) draws an open phone-layout panel as a popover, in the browser's top layer, which no bar can clip. All four menus draw in the right place on both; a tap outside closes one; opening another closes the first. `tests/mock-editor-panel-reach.spec.ts` holds it in Chromium (fails with the wiring removed) |
+| The editor's touch editing | The same iPhone | Move mode with its arrows, a drag that moved a scan and turned the banner to "moved · not saved" with Discard, Save and Done, and Discard putting it back |
+| The editor on a tablet | iPad Pro 11-inch (M5) simulator | The wide layout draws, with the scan status chips. Its Help panel, placed under its button, draws unclipped (opened from script: touch was not delivered in that session) |
+| The launch rule in Safari | iOS Simulator: a page running the real `appLaunch()`, `forgetFramesFromBeforeLaunch()` and IndexedDB, leaving for another origin and returning by address | Opens the app again, a new run, the earlier frame deleted. Through the real `/scanner.html`: the start screen says "Deleted 1 camera frame not sent before the app closed." Safari has `window.navigation`, `navigation.activation` and `navigator.locks`. **The page Safari kept in its page cache (`pagehide` with `persisted: true`) was not holding the lock** when the app was reopened, even with the release removed, so the Chromium fault that `holdOpen` guards against did not show in Safari and the guard changes nothing there |
+| The launch rule on Android | Chrome 134, Android 16 emulator | The returning page opens the app again and the frame is deleted. The emulator's Chrome did not use its page cache (`persisted: false`), so the cache case was not exercised there: `tests/mock-held-frames.spec.ts` runs it in desktop Chromium with the cache on |
+| A headset | Not run | Meta Spatial Simulator runs Android app panels and Meta XR Simulator runs native OpenXR apps; neither is Quest Browser's WebXR. The headset editor is covered by the IWER specs. The Quest (Kotlin) and Unity clients keep no camera frame across launches: a bounded queue in memory, nothing written |
+| The world hand-over spec | `npm run spec:world`, with `QUINT_HOME` seeded from the registry's evaluator archive after its sha256 was checked | 67 of 67 steps |
+| Saving from a signed-in browser (SSO-01) | Chromium and the iOS Simulator, against a server with sign-in on and two allowlisted accounts | Before the change a signed-in account was refused: `POST /worlds/default/patches` answered 401 and the editor said "Not saved. This link cannot save changes." After it, each account gets 200 and "Saved" in Chromium. Safari on iOS 27 sends the session cookie on a same-origin write: a patch 200, the share links as owner, a comment 201. With no cookie, every one of them 401 |
+
+The Android emulator draws the 3D canvas dark under software rendering, and Playwright's own `page.goBack()` hangs on a
+page restored from the page cache: a test reads that from another tab (`tests/mock-held-frames.spec.ts`).
+
 ## The splat solve on an iPhone, 2026-12-08
 
 *Make a splat on this iPhone* on hardware: an iPhone 17 Pro Max. The run of 2026-12-08 used a development build of

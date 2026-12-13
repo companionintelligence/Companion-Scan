@@ -144,6 +144,18 @@ class FakeElement {
     this.children.push(child)
     return child
   }
+  get parentElement() { return this.parent }
+  insertBefore(child: FakeElement, before: FakeElement) {
+    if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1)
+    child.parent = this
+    this.children.splice(this.children.indexOf(before), 0, child)
+    return child
+  }
+  prepend(...children: FakeElement[]) {
+    for (const child of children) this.appendChild(child)
+    this.children.splice(this.children.length - children.length, children.length)
+    this.children.unshift(...children)
+  }
   setAttribute(name: string, value: string) { this.attributes.set(name, value) }
   getAttribute(name: string) { return this.attributes.get(name) ?? null }
   addEventListener(type: string, listener: () => void) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]) }
@@ -175,6 +187,38 @@ test('FN-064: the drawer layout moves the Project, Layers and Edit panels and th
     assert(!panel.classList.contains('sidebar-panel') && !panel.classList.contains('active'))
   }
   assertEquals(layerInfo.children.map((child) => child.id), ['quality-section', 'scene-layers'])
+})
+
+test('where the drawers are sheets the left rail\'s Layers and Project sections head their panels, and go back', async () => {
+  const { arrangeDrawerPanels } = await import('../../../src/viewer/editor-layout.ts')
+  const layerInfo = new FakeElement('sidebar-layer-info')
+  const sidebar = new FakeElement('sidebar')
+  const hierarchy = new FakeElement('project-hierarchy-editor')
+  const switcher = new FakeElement('project-switcher')
+  for (const node of [hierarchy, switcher, layerInfo]) sidebar.appendChild(node)
+  const projectPanel = new FakeElement('tab-world', ['sidebar-panel'])
+  projectPanel.appendChild(new FakeElement('world-panel-content'))
+  const layersPanel = new FakeElement('layers-panel-content')
+  const sceneLayers = new FakeElement('scene-layers', ['layer-tool'], 'details')
+  layersPanel.appendChild(sceneLayers)
+  layersPanel.appendChild(new FakeElement('floor-plan-tools'))
+  const quality = new FakeElement('quality-section')
+  let change = (_event: { matches: boolean }): void => {}
+  const phone = { matches: true, addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => { change = listener } }
+  const host = new FakeElement('details-panel-host')
+  arrangeDrawerPanels(
+    fakeDocument([host, layerInfo, layersPanel, quality, sidebar, hierarchy, switcher, projectPanel]) as unknown as Document,
+    { matchMedia: () => phone as unknown as MediaQueryList },
+  )
+  assertEquals(layersPanel.children.map((child) => child.id), ['quality-section', 'scene-layers', 'floor-plan-tools'])
+  assertEquals(projectPanel.children.map((child) => child.id), ['project-hierarchy-editor', 'project-switcher', 'world-panel-content'])
+  assertEquals(layerInfo.children.length, 0)
+  change({ matches: false })
+  assertEquals(layerInfo.children.map((child) => child.id), ['quality-section', 'scene-layers'])
+  assertEquals(sidebar.children.map((child) => child.id), ['project-hierarchy-editor', 'project-switcher', 'sidebar-layer-info'])
+  change({ matches: true })
+  assertEquals(layersPanel.children.map((child) => child.id), ['quality-section', 'scene-layers', 'floor-plan-tools'])
+  assertEquals(projectPanel.children.map((child) => child.id), ['project-hierarchy-editor', 'project-switcher', 'world-panel-content'])
 })
 
 test('FN-064: each drawer collapses and reopens, keeping aria-expanded and its chevron in step, then resizes', async () => {
@@ -229,6 +273,45 @@ test('on a phone both drawers start closed, with the buttons saying so; a wider 
     new RegExp(`@media ${query} \\{(?:[^{}]*\\{[^{}]*\\})*?[^{}]*\\.page-viewer #details-drawer \\{`).test(css),
     'the width the sheets begin at is the one the stylesheet uses',
   )
+})
+
+/** Both drawers, open, with their buttons. */
+function drawers() {
+  const elements = ['sidebar', 'sidebar-collapse-btn', 'sidebar-reopen-tab', 'details-drawer', 'details-collapse-btn', 'details-reopen-tab']
+    .map((id) => new FakeElement(id))
+  const [sidebar, , reopen, details, , detailsReopen] = elements
+  const shut = () => [sidebar!.classList.contains('collapsed'), details!.classList.contains('collapsed')]
+  return { doc: fakeDocument(elements) as unknown as Document, reopen: reopen!, detailsReopen: detailsReopen!, shut }
+}
+
+test('a screen too short for two drawers starts with both closed, a narrow one with the right drawer closed', async () => {
+  const { wireDrawerCollapse, SHORT_LAYOUT_QUERY, NARROW_LAYOUT_QUERY } = await import('../../../src/viewer/editor-layout.ts')
+  // A phone held sideways is wider than the sheet layout begins at, and a tablet held upright is tall.
+  for (const [matching, closed] of [[SHORT_LAYOUT_QUERY, [true, true]], [NARROW_LAYOUT_QUERY, [false, true]]] as const) {
+    const page = drawers()
+    wireDrawerCollapse(page.doc, {
+      setTimeout: ((): number => 0) as unknown as Window['setTimeout'],
+      dispatchEvent: () => true,
+      matchMedia: ((query: string) => ({ matches: query === matching })) as unknown as Window['matchMedia'],
+    })
+    assertEquals(page.shut(), [...closed], matching)
+  }
+})
+
+test('a window that becomes as narrow as a phone shuts both drawers, so one sheet does not lie over the other', async () => {
+  const { wireDrawerCollapse, SHEET_LAYOUT_QUERY } = await import('../../../src/viewer/editor-layout.ts')
+  let change = (_event: { matches: boolean }): void => {}
+  const sheets = { matches: false, addEventListener: (_type: string, listener: typeof change) => { change = listener } }
+  const page = drawers()
+  wireDrawerCollapse(page.doc, {
+    setTimeout: ((): number => 0) as unknown as Window['setTimeout'],
+    dispatchEvent: () => true,
+    matchMedia: ((query: string) => (query === SHEET_LAYOUT_QUERY ? sheets : { matches: false })) as unknown as Window['matchMedia'],
+  })
+  assertEquals(page.shut(), [false, false])
+  change({ matches: true })
+  assertEquals(page.shut(), [true, true])
+  assertEquals([page.reopen.getAttribute('aria-expanded'), page.detailsReopen.getAttribute('aria-expanded')], ['false', 'false'])
 })
 
 test('FN-064: viewer.html has no inline script left, and viewer.ts arranges the layout before anything else', async () => {

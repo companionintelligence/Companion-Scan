@@ -1,16 +1,19 @@
 /**
  * The setup snippets the "Connect an AI agent" page hands out (src/agents/agent-setup.ts): each one parses, carries
- * the endpoint and the key where its client reads them, and says plainly whether it works on a tailnet.
+ * the endpoint and the key where its client reads them, and says plainly whether it works on a tailnet. The page itself
+ * (src/agents/agents-page.ts) is run in a stand-in DOM (./support/fake-event-dom.ts) for what it keeps off the screen
+ * and what it sends.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/agent_setup.test.ts
  */
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AGENT_CLIENTS, agentEndpoint, agentSetup, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
+import { addressReach, AGENT_CLIENTS, agentEndpoint, agentSetup, maskKey, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
 import { agentsPageHref } from '../../../src/viewer/share-menu.ts'
+import { FakeWindow, type FakeElement } from './support/fake-event-dom.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const URL_ = 'https://scan-host.example.ts.net:5173/api/mcp'
@@ -30,6 +33,48 @@ test('Claude Desktop: an mcpServers entry that runs the pinned bridge, with the 
   assert.deepEqual(entry.args, ['-y', MCP_REMOTE_PACKAGE, URL_, '--header', 'Authorization:${AUTH_HEADER}'])
   assert.equal(entry.env['AUTH_HEADER'], `Bearer ${KEY}`)
   assert.match(MCP_REMOTE_PACKAGE, /^mcp-remote@\d+\.\d+\.\d+$/, 'pinned to an exact version')
+})
+
+test('Claude Desktop allows plain http only when the address is not this computer, and says the key is in clear', () => {
+  const lan = agentSetup('claude-desktop', { url: 'http://192.168.1.20:8000/api/mcp', key: KEY })
+  const args = (JSON.parse(lan.snippet) as { mcpServers: Record<string, { args: string[] }> }).mcpServers['companion-scan']!.args
+  assert.equal(args.at(-1), '--allow-http')
+  assert.ok(lan.notes.some((note) => note.includes('unencrypted')))
+  for (const url of ['http://localhost:8000/api/mcp', 'http://127.0.0.1:8000/api/mcp', URL_]) {
+    const setup = agentSetup('claude-desktop', { url, key: KEY })
+    assert.ok(!setup.snippet.includes('--allow-http'), url)
+  }
+})
+
+test('Cursor and VS Code: a url entry with the Bearer header, each in its own file shape', () => {
+  const cursor = JSON.parse(agentSetup('cursor', input).snippet) as { mcpServers: Record<string, { url: string; headers: Record<string, string> }> }
+  assert.deepEqual(cursor.mcpServers['companion-scan'], { url: URL_, headers: { Authorization: `Bearer ${KEY}` } })
+  const code = JSON.parse(agentSetup('vscode', input).snippet) as { servers: Record<string, { type: string; url: string; headers: Record<string, string> }> }
+  assert.deepEqual(code.servers['companion-scan'], { type: 'http', url: URL_, headers: { Authorization: `Bearer ${KEY}` } })
+  assert.equal(agentSetup('other', input).snippet, `URL: ${URL_}\nHeader: Authorization: Bearer ${KEY}`)
+})
+
+test('who can reach an address is read from its host', () => {
+  const cases: Array<[string, ReturnType<typeof addressReach>]> = [
+    ['https://localhost:5173/api/mcp', 'this-computer'],
+    ['http://127.0.0.1:8000/api/mcp', 'this-computer'],
+    ['http://[::1]:8000/api/mcp', 'this-computer'],
+    ['https://scan-host.example.ts.net:5173/api/mcp', 'tailnet'],
+    ['http://100.101.102.103:8000/api/mcp', 'tailnet'],
+    ['http://100.20.0.1:8000/api/mcp', 'public'],
+    ['http://192.168.1.20:8000/api/mcp', 'local-network'],
+    ['http://172.20.0.4:8000/api/mcp', 'local-network'],
+    ['http://ci-web-xr-scan:8000/api/mcp', 'local-network'],
+    ['https://scan.example.com/api/mcp', 'public'],
+  ]
+  for (const [url, reach] of cases) assert.equal(addressReach(url), reach, url)
+})
+
+test('a key can be hidden in the steps that carry it outside the snippet', () => {
+  const step = agentSetup('openclaw', input).steps[0]!
+  assert.ok(!maskKey(step, KEY).includes(KEY))
+  assert.ok(maskKey(step, KEY).includes('COMPANION_SCAN_KEY=••••••••'))
+  assert.equal(maskKey('no key here', ''), 'no key here')
 })
 
 test('ChatGPT: the key rides in the URL, and the page says it needs the public internet', () => {
@@ -121,4 +166,88 @@ test('source shape: the page is built, served beside the editor, and linked from
   const page = readFileSync(join(ROOT, 'agents.html'), 'utf8')
   assert.match(page, /src="\/src\/agents\/agents-page\.ts"/)
   assert.match(readFileSync(join(ROOT, 'viewer.html'), 'utf8'), /id="share-agents"/)
+})
+
+// ─── The page, run ───────────────────────────────────────────────────────────
+
+const ORIGIN = 'https://scan.example'
+/** A made-up view token. */
+const PLACE_KEY = 'viewer-key-0001'
+
+async function until(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 500 && !done(); turn++) await new Promise((resolve) => setImmediate(resolve))
+}
+
+/**
+ * agents-page.ts loaded into a stand-in DOM that has agents.html's elements, opened from the editor of the one Place on
+ * a Scan server, at an address with no clipboard. `copy` names this test's own instance of the module.
+ */
+async function agentsPage(t: TestContext, copy: string) {
+  const doc = new FakeWindow().document
+  Object.assign(doc, { defaultView: { navigator: {} } })
+  const add = (id: string, tag = 'div', parent: FakeElement = doc.body): FakeElement => {
+    const element = doc.createElement(tag)
+    element.id = id
+    parent.appendChild(element)
+    return element
+  }
+  for (const id of ['places', 'client-tabs', 'client-where', 'client-steps', 'client-notes', 'test-result', 'server-status', 'endpoint', 'questions']) add(id)
+  add('client-snippet', 'pre').className = 'masked' // as agents.html ships it
+  add('back-to-editor', 'a')
+  const row = add('snippet-row')
+  add('copy-snippet', 'button', row).disabled = true
+  add('reveal-snippet', 'button', row)
+  add('test-connection', 'button').disabled = true
+
+  const asked: Array<{ url: string; init?: RequestInit }> = []
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    asked.push({ url: String(input), init })
+    const path = new URL(String(input), ORIGIN).pathname
+    if (path === '/worlds') return Response.json([{ shareSlug: 'home', name: 'Home', scanCount: 1 }])
+    if (path === '/worlds/home/share') return Response.json({ links: { viewer: `${ORIGIN}/editor?world=home&token=${PLACE_KEY}` } })
+    // What /api/mcp says to a request with no key.
+    return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Companion Scan needs a key.' } }, { status: 401 })
+  })
+  const scope = globalThis as { document?: unknown; location?: unknown }
+  const before = { document: scope.document, location: scope.location }
+  scope.document = doc
+  scope.location = new URL(`${ORIGIN}/agents.html?world=home&token=editor-key-0001`)
+  t.after(() => Object.assign(scope, before))
+
+  await import(`../../../src/agents/agents-page.ts?${copy}`)
+  const byId = (id: string): FakeElement => doc.getElementById(id)!
+  await until(() => !byId('copy-snippet').disabled && byId('server-status').children.length > 0)
+  return { doc, byId, asked }
+}
+
+test('the page keeps the key off the screen until it is shown, in the steps and in a field for a copy by hand', async (t) => {
+  const { doc, byId } = await agentsPage(t, 'key')
+  // OpenClaw's first step is the one that carries the key.
+  byId('client-tabs').children.find((tab) => tab.textContent === 'OpenClaw')!.click()
+  const steps = byId('client-steps')
+  const fields = () => doc.body.byClass('copy-fallback')
+
+  assert.match(steps.textContent, /COMPANION_SCAN_KEY=••••••••/)
+  assert.equal(steps.textContent.includes(PLACE_KEY), false)
+  byId('copy-snippet').click()
+  await until(() => fields().length > 0)
+  assert.deepEqual(fields().map((box) => box.className), ['copy-fallback is-secret'])
+
+  byId('reveal-snippet').click()
+  assert.ok(steps.textContent.includes(`COMPANION_SCAN_KEY=${PLACE_KEY}`), 'shown when asked for')
+  byId('copy-snippet').click()
+  await until(() => fields().length > 0)
+  assert.deepEqual(fields().map((box) => box.className), ['copy-fallback'], 'nothing to blur while the key is on show')
+
+  byId('reveal-snippet').click()
+  assert.equal(steps.textContent.includes(PLACE_KEY), false, 'and hidden again')
+})
+
+test('the access check sends no cookies, so a sign-in in front of the server is not passed as an agent cannot', async (t) => {
+  const { byId, asked } = await agentsPage(t, 'probe')
+  const probes = asked.filter((request) => request.url === `${ORIGIN}/api/mcp`)
+  assert.equal(probes.length, 1)
+  assert.equal(probes[0]!.init?.credentials, 'omit')
+  assert.equal(new Headers(probes[0]!.init?.headers).has('Authorization'), false, 'and no key')
+  assert.equal(byId('server-status').children[0]!.textContent, 'Agent access is on')
 })

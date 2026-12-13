@@ -22,6 +22,7 @@ import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-ba
 import { beginShellSignIn, shellSignedIn } from '../shared/shell-sign-in.ts'
 import { mountServerForm } from './server-setting.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
+import { keepRunInNewTab } from '../shared/app-launch.ts'
 import { ensureShellStyles } from './shell-dialog.ts'
 
 export interface MemoryStatus {
@@ -275,6 +276,8 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
         a.rel = 'noopener noreferrer'
         a.textContent = row.account.text
         openInAppSheet(a)
+        // After the sheet's own handler: where it takes the click, no tab is opened here.
+        keepRunInNewTab(a)
         text.append(' ', a)
       }
       li.append(text)

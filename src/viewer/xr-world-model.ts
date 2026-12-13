@@ -1,10 +1,12 @@
 /**
  * Pure model for the headset world editor (xr-world.html).
  *
- * No DOM and no three.js. The page (src/viewer/xr-world.ts) owns the scene and the
- * controllers; this file owns the decisions it makes with them: which label a
- * thumbstick flick lands on, how one stick push counts, where a gripped marker goes,
- * and which world a page opens. Kept apart so those rules run under node --test.
+ * No DOM and no three.js of its own. The page (src/viewer/xr-world.ts) owns the scene,
+ * the controllers and the card's canvas; this file owns the decisions it makes with
+ * them: which label a thumbstick flick lands on, how one stick push counts, where a
+ * gripped or pinched marker goes, what Undo sends, what the card in the headset says
+ * and offers, where it hangs, and which world a page opens. Kept apart so those rules
+ * run under node --test.
  *
  * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts, wave 27
  * ticket 0004): Memory's categories as groups, each with the labels filed under it.
@@ -17,7 +19,11 @@
  * Run: npm run test:xr-world-model
  */
 import type { Vec3 } from '../world/types.ts'
-import { LABEL_CHOICES, OTHER_LABEL, TAG_MENU } from '../shared/thing-categories.ts'
+import type { Pose } from '../ar/provider.ts'
+import type { IconName } from '../ui/icons.ts'
+import { PANEL_PX, panelPlacement, type PanelPlacement } from '../ar/xr-panel-layout.ts'
+import { LABEL_CHOICES, OTHER_LABEL, TAG_MENU, TAG_MENU_LABELS } from '../shared/thing-categories.ts'
+import { newestPlace, unassignedWorldWithNewestScan, worldSlugFrom } from './world-rules.ts'
 
 export { LABEL_CHOICES } from '../shared/thing-categories.ts'
 
@@ -83,8 +89,235 @@ export function thumbstickStep(y: number, latch: StickLatch): StickStep {
   return { step: 0, latch }
 }
 
+// ─── Which world a page opens ────────────────────────────────────────────────
+
 /**
- * The world a page opens. One rule for both editors, kept in ./world-rules.ts and re-exported here for the
- * importers that already read it from this module.
+ * The slug rule both editors share, kept in ./world-rules.ts and re-exported here for the importers that already read it
+ * from this module.
  */
 export { worldSlugFrom } from './world-rules.ts'
+
+/** What the page reads to find the newest scan. Both answer with an empty list when the server cannot be asked. */
+export interface WorldReads {
+  /** `GET /project-locations`: the Places, each with how many scans it holds and when its newest was captured. */
+  places(): Promise<ReadonlyArray<{ projectId: string; scanCount: number; capturedAt: string | null }>>
+  /** The scans of the world `slug`. */
+  scansOf(slug: string): Promise<ReadonlyArray<{ capturedAt?: string | null }>>
+}
+
+/**
+ * The world the headset page opens, and the path it is read from: the rule of the desktop editor (./viewer.ts). A link
+ * that names a world or a Place opens it. A bare link opens where the newest scan is, so that a scan filed under a Place
+ * or under "Unassigned" is not missed by landing on `default`.
+ */
+export async function startWorld(search: string, reads: WorldReads): Promise<{ slug: string; path: string }> {
+  const bySlug = (slug: string) => ({ slug, path: `/worlds/${encodeURIComponent(slug)}` })
+  const query = new URLSearchParams(search)
+  if (query.get('world') || query.get('project')) return bySlug(worldSlugFrom(search))
+  const place = newestPlace(await reads.places())
+  if (!place) return bySlug(worldSlugFrom(search))
+  if (place !== 'proj-default') return { slug: `project-${place}`, path: `/projects/${encodeURIComponent(place)}/world` }
+  const [placeScans, looseScans] = await Promise.all([reads.scansOf('project-proj-default'), reads.scansOf('default')])
+  return bySlug(unassignedWorldWithNewestScan(placeScans, looseScans))
+}
+
+// ─── Pinch and trigger moves ─────────────────────────────────────────────────
+
+/**
+ * A trigger or a pinch held on the selected marker moves it once the hand has travelled this far, in metres. Less is a
+ * tap: a hand shifts a little as its fingers close.
+ */
+export const DRAG_START_M = 0.04
+
+export function dragStarted(anchor: Vec3, now: Vec3): boolean {
+  return Math.hypot(now.x - anchor.x, now.y - anchor.y, now.z - anchor.z) >= DRAG_START_M
+}
+
+/** Where a marker that stood at `start` is once the hand has gone from `anchor` to `now`: as far as the hand went. */
+export function draggedTo(start: Vec3, anchor: Vec3, now: Vec3): Vec3 {
+  return moveThing(start, { x: now.x - anchor.x, y: now.y - anchor.y, z: now.z - anchor.z })
+}
+
+/** A controller has a thumbstick (gamepad axes 2 and 3); a hand, and eyes with a pinch, have none. */
+export function hasThumbstick(source: { hand?: unknown; gamepad?: { axes: ArrayLike<number> } | null }): boolean {
+  return !source.hand && (source.gamepad?.axes.length ?? 0) >= 4
+}
+
+// ─── Undo ────────────────────────────────────────────────────────────────────
+
+/** The patch fields that put a thing back. */
+export type UndoFields = { label: string | null } | { transform: { position: Vec3 } }
+
+/**
+ * The fields that put a thing back as it stood before a change. `before.label` is the name a person had given it
+ * (resolveEdits' `tag.label`): without one, `null` clears the change's name, so the thing shows its own label again
+ * rather than gaining a person's copy of it. A move has no clear, so it goes back to the position it stood at.
+ */
+export function undoFields(change: 'label' | 'move', before: { label?: string; position: Vec3 }): UndoFields {
+  return change === 'label'
+    ? { label: before.label ?? null }
+    : { transform: { position: { x: before.position.x, y: before.position.y, z: before.position.z } } }
+}
+
+// ─── The card in the headset ─────────────────────────────────────────────────
+
+/**
+ * Headset browsers draw no page inside an immersive session, so the editor draws a card in the room: the scanner's panel
+ * geometry (src/ar/xr-panel-layout.ts: 880 x 600 pixels on 0.44 x 0.30 m), hung to the right of where the viewer looked,
+ * so it does not cover what is straight ahead. 1 pixel is half a millimetre, so the smallest button is 46 mm tall.
+ */
+const CARD_DISTANCE_M = 0.7
+const CARD_DROP_M = 0.25
+/** How far the card is turned from straight ahead about the viewer: negative is to the right. */
+const CARD_TURN_RAD = (-28 * Math.PI) / 180
+/** The viewer this far from the card, along the floor, has walked away from it: it is brought to them again. */
+export const CARD_FOLLOW_M = 2
+
+export function cardPlacement(viewer: Pose): PanelPlacement {
+  const ahead = panelPlacement(viewer, CARD_DISTANCE_M, CARD_DROP_M)
+  const dx = ahead.position.x - viewer.position.x
+  const dz = ahead.position.z - viewer.position.z
+  const cos = Math.cos(CARD_TURN_RAD)
+  const sin = Math.sin(CARD_TURN_RAD)
+  return {
+    position: { x: viewer.position.x + dx * cos + dz * sin, y: ahead.position.y, z: viewer.position.z - dx * sin + dz * cos },
+    yaw: ahead.yaw + CARD_TURN_RAD,
+  }
+}
+
+/**
+ * What the card shows: `home` with nothing selected, `item` for the selected thing, `rename` its list of names, `move`
+ * while a held pinch or trigger carries it from anywhere.
+ */
+export type EditorView = 'home' | 'item' | 'rename' | 'move'
+
+export type EditorAction = 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}`
+
+export interface EditorCardState {
+  view: EditorView
+  /** The world's name. */
+  place: string
+  things: number
+  /** A line kept from loading (scans without geometry), or ''. */
+  loadNote: string
+  /** The selected thing's label, or null when nothing is selected. */
+  label: string | null
+  /** The tag menu group its menu is on, and whether the thumbstick is stepping the groups rather than the labels. */
+  group: string | null
+  choosingGroup: boolean
+  /** The latest message: saved, saving, or why not. */
+  status: string
+  tone: 'info' | 'error'
+  canUndo: boolean
+  /** A controller with a thumbstick is connected, so its shortcuts are named. */
+  thumbstick: boolean
+}
+
+export interface EditorButton {
+  action: EditorAction
+  text: string
+  icon: IconName | null
+  /** The rectangle in canvas pixels, from the top left. */
+  x: number
+  y: number
+  w: number
+  h: number
+  enabled: boolean
+  /** The label the selected thing has now. */
+  current: boolean
+}
+
+/** The names the card offers: every label of the one tag menu, and its catch-all. */
+export const CARD_LABELS: readonly string[] = [...TAG_MENU_LABELS, OTHER_LABEL]
+
+const CARD_MARGIN = 40
+const CARD_GAP = 16
+const CARD_BUTTON_H = 104
+const LABEL_COLUMNS = 4
+const LABEL_BUTTON_H = 92
+const LABEL_GAP = 14
+
+type ButtonSpec = { action: EditorAction; text: string; icon?: IconName; enabled?: boolean; current?: boolean }
+
+/** A row of buttons across the card at `y`, each as wide as the row allows. */
+function buttonRow(y: number, h: number, specs: readonly ButtonSpec[], columns = specs.length): EditorButton[] {
+  const w = (PANEL_PX.width - CARD_MARGIN * 2 - CARD_GAP * (columns - 1)) / columns
+  return specs.map((spec, k) => ({
+    action: spec.action,
+    text: spec.text,
+    icon: spec.icon ?? null,
+    x: CARD_MARGIN + k * (w + CARD_GAP),
+    y,
+    w,
+    h,
+    enabled: spec.enabled ?? true,
+    current: spec.current ?? false,
+  }))
+}
+
+/** The card's buttons for a state: at least 92 pixels (46 mm) tall, at the bottom of the card. */
+export function editorButtons(state: EditorCardState): EditorButton[] {
+  const bottom = PANEL_PX.height - CARD_MARGIN - CARD_BUTTON_H
+  const undo: ButtonSpec = { action: 'undo', text: 'Undo', icon: 'undo', enabled: state.canUndo }
+  const done: ButtonSpec = { action: 'done', text: 'Done', icon: 'check' }
+  const back: ButtonSpec = { action: 'back', text: 'Back' }
+  if (state.view === 'home') return buttonRow(bottom, CARD_BUTTON_H, [undo, { action: 'exit', text: 'Exit VR', icon: 'headset' }])
+  if (state.view === 'move') return buttonRow(bottom, CARD_BUTTON_H, [back, undo, done])
+  if (state.view === 'item') {
+    return [
+      ...buttonRow(bottom - CARD_GAP - CARD_BUTTON_H, CARD_BUTTON_H, [
+        { action: 'rename', text: 'Rename', icon: 'pencil' },
+        { action: 'move', text: 'Move', icon: 'move' },
+      ]),
+      ...buttonRow(bottom, CARD_BUTTON_H, [undo, done]),
+    ]
+  }
+  // rename: the labels in rows above Back and Undo.
+  const last = PANEL_PX.height - 32 - LABEL_BUTTON_H
+  const rows = Math.ceil(CARD_LABELS.length / LABEL_COLUMNS)
+  const top = last - 18 - rows * LABEL_BUTTON_H - (rows - 1) * LABEL_GAP
+  const labels = Array.from({ length: rows }, (_, r) => buttonRow(
+    top + r * (LABEL_BUTTON_H + LABEL_GAP),
+    LABEL_BUTTON_H,
+    CARD_LABELS.slice(r * LABEL_COLUMNS, (r + 1) * LABEL_COLUMNS)
+      .map((label): ButtonSpec => ({ action: `label:${label}`, text: label, current: label === state.label })),
+    LABEL_COLUMNS,
+  )).flat()
+  return [...labels, ...buttonRow(last, LABEL_BUTTON_H, [back, undo])]
+}
+
+/** The first button under a canvas point, each grown by `slop` pixels on every side, or null. */
+export function editorButtonAt(px: number, py: number, buttons: readonly EditorButton[], slop = 0): EditorButton | null {
+  return buttons.find((b) => px >= b.x - slop && px <= b.x + b.w + slop && py >= b.y - slop && py <= b.y + b.h + slop) ?? null
+}
+
+/** The words above the buttons: what is selected, and what to do next. The status line is the state's own. */
+export function editorText(state: EditorCardState): { icon: IconName; title: string; hints: string[] } {
+  const label = state.label ?? ''
+  if (state.view === 'rename') return { icon: 'pencil', title: `Rename ${label}`, hints: [] }
+  if (state.view === 'move') {
+    return { icon: 'move', title: `Move ${label}`, hints: ['Pinch or pull the trigger and hold, move your hand, then let go.'] }
+  }
+  if (state.view === 'item') {
+    return {
+      icon: 'tag',
+      title: label,
+      hints: [
+        ...(state.group ? [state.choosingGroup ? `Choosing a group: ${state.group}` : `Group: ${state.group}`] : []),
+        'Hold pinch or trigger on its marker to drag it.',
+        ...(state.thumbstick ? ['Controller: thumbstick renames, grip moves.'] : []),
+      ],
+    }
+  }
+  return {
+    icon: 'target',
+    title: state.place,
+    hints: [
+      state.things > 0
+        ? 'Point at a marker, then pinch or pull the trigger to select it.'
+        : 'No things in this Place yet. Run Understand in the web editor, then come back.',
+      ...(state.loadNote ? [state.loadNote] : []),
+      'Pinch or trigger at empty space to bring this card to you.',
+    ],
+  }
+}

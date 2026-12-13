@@ -116,6 +116,120 @@ export function fullScanGlbPath(scan: { glbUrl: string }, manifest: Optimization
   return optimized ? `/scans/${encodeURIComponent(optimized.filename)}` : scan.glbUrl
 }
 
+/**
+ * How this page may read scans, as it has found out. Once sign-in is on, `/scans/*` asks for a Companion session, so
+ * someone who opened a view, comment or edit link was refused there and saw no 3D (EA-02), though the link's token may
+ * read each scan's GLB through the Place's own route (server/main.ts, GET /worlds/:slug/scans/:filename).
+ */
+export interface ScanAccess {
+  /** The loaded world's share slug. */
+  worldSlug: string
+  /** The page was opened with a world token (`?token=`). */
+  linkToken: boolean
+  /** A `/scans/…` request of this page answered 401: it has no session, and the server asks for one. */
+  scansRefused: boolean
+}
+
+/** True when this page reads scans through the Place: it holds a link's token and `/scans/*` has refused it. */
+export function readsScansThroughWorld(access: ScanAccess): boolean {
+  return access.linkToken && access.scansRefused
+}
+
+/**
+ * A scan's own GLB through the Place that lists it. That route serves the scan's GLB only: not the optimized copy, its
+ * previews, splats or plans, which stay behind the session.
+ */
+export function worldScanGlbPath(worldSlug: string, filename: string): string {
+  return `/worlds/${encodeURIComponent(worldSlug)}/scans/${encodeURIComponent(filename)}`
+}
+
+/** The GLB to show at full quality: through the Place for a link holder with no session, else {@link fullScanGlbPath}. */
+export function scanGlbPath(
+  scan: { filename: string; glbUrl: string },
+  manifest: OptimizationManifest | null,
+  access: ScanAccess,
+): string {
+  return readsScansThroughWorld(access) ? worldScanGlbPath(access.worldSlug, scan.filename) : fullScanGlbPath(scan, manifest)
+}
+
+/**
+ * What an editor needs before it loads a scan's GLB: the optimization manifest, whether /scans refused this page, and
+ * where the GLB is read from. Both editors load a scan through this, so a refusal is noted and acted on in one place.
+ *
+ * `request` fetches a served path (the caller's, so it carries the caller's token). `access` is what the page knows of
+ * itself, asked after the reply, so a refusal another scan met in the meantime counts for this one too. The answer's
+ * `scansRefused` is that one or this scan's own, for the page to remember.
+ */
+export async function readScanSource(
+  scan: { filename: string; glbUrl: string },
+  request: (path: string) => Promise<Response>,
+  access: () => ScanAccess,
+): Promise<{ manifest: OptimizationManifest | null; scansRefused: boolean; readonly glbPath: string }> {
+  let refused = false
+  const manifest = await fetchOptimizationManifest(scan.filename, async (path) => {
+    const response = await request(path)
+    if (response.status === 401) refused = true
+    return response
+  })
+  return {
+    manifest,
+    scansRefused: access().scansRefused || refused,
+    // Read when the file is asked for, which in the desktop editor is after the preview has loaded.
+    get glbPath() {
+      const now = access()
+      return scanGlbPath(scan, manifest, { ...now, scansRefused: now.scansRefused || refused })
+    },
+  }
+}
+
+/** A loader's error as words. Three's Draco worker fails with its own message object rather than an Error. */
+export function errorWords(error: unknown): string {
+  if (error instanceof Error) return error.message
+  const inner = (error as { error?: unknown } | null | undefined)?.error
+  return typeof inner === 'string' ? inner : String(error)
+}
+
+/** A loader's words for a file the server does not have. Only the status counts: a file's name may hold "404" too. */
+export function isMissingFile(message: string): boolean {
+  return /responded with 404\b/.test(message)
+}
+
+/**
+ * An error's words with any address taken out. An address may hold brackets and apostrophes, so it runs to the next space
+ * or double quote.
+ */
+function withoutAddresses(message: string): string {
+  return message
+    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"]+/gi, '(address)')
+    .replace(/(^|[\s"'(=:])\/[^\s"]+/g, '$1(address)')
+    .replace(/\btoken=[^\s"&]+/gi, 'token=…')
+}
+
+/**
+ * What a failed scan load says. The loader's own message names the whole address, so none is repeated here.
+ * The connection is blamed only when no answer came; a file that arrived and could not be read says why.
+ */
+export function scanLoadFailureText(message: string): string {
+  const status = /responded with (\d{3})/.exec(message)?.[1]
+  if (status === '401') return 'Sign in to open this scan.'
+  if (status === '403') return 'This link is not allowed to open this scan.'
+  if (status) return `This scan could not be loaded (the server answered ${status}).`
+  // No answer, or one cut off part way, in Chrome's, Safari's and Firefox's words.
+  if (/failed to fetch|load failed|network ?error/i.test(message)) return 'This scan could not be loaded. Check the connection, then reload.'
+  return `This scan could not be opened: ${withoutAddresses(message)}`
+}
+
+/**
+ * What a failed splat load says. SparkJS quotes the whole address it asked for, and that address can carry the access
+ * key or a signature, so only the server's status is shown, or the words with any address taken out. `what` names the
+ * splat: the scan's trained one, or one a person added by its address.
+ */
+export function splatLoadFailureText(message: string, what = 'trained splat'): string {
+  const status = /^Failed to fetch ".*": (\d{3})\b/s.exec(message)?.[1]
+  if (status) return `Failed to load ${what}: the server answered ${status}.`
+  return `Failed to load ${what}: ${withoutAddresses(message)}`
+}
+
 /** The coarsest level of detail, shown while the full GLB loads, or null when the manifest has none. */
 export function previewScanGlb(manifest: OptimizationManifest | null): { path: string; bytes: number } | null {
   const preview = manifest?.artifacts.lods?.[0]

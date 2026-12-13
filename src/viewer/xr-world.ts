@@ -1,26 +1,33 @@
 /**
  * Headset world editor (xr-world.html): one world's Things, edited inside an immersive-vr session.
  *
- * The page opens the world the desktop editor opens (worldSlugFrom), loads each scan's GLB under its
- * localToWorld matrix, and draws each Thing as a marker at its position. In VR a controller ray picks
- * a marker (trigger), the thumbstick relabels it (up / down), and grip plus motion moves it. Every
- * committed change is POSTed to /worlds/:slug/patches, the endpoint and body the desktop editor uses:
- * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }.
+ * The page opens the world the desktop editor opens: the one its link names, else where the newest scan is (startWorld,
+ * ./xr-world-model.ts). It loads each scan's GLB under its localToWorld matrix, and draws each Thing as a marker at its
+ * position. Headset browsers draw no page inside a session, so a card in the room says what is selected, what happened to
+ * the last change and what to do next, and holds Rename, Move, Undo, Done and Exit VR.
  *
- * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004). A
- * selected marker's menu opens on the group its label is in, and the thumbstick steps that group's
- * labels. The trigger on the selected marker again goes to the groups, which the thumbstick steps, and
- * the trigger on it once more opens the group named. A relabel files nothing: a Thing patch carries a
- * label and a move. (Groups on the stick and the trigger is the ticket's proposal, open until a headset
- * run confirms it.)
+ * Everything can be done with WebXR's `select` alone, whether that is a controller's trigger, a hand's pinch or a look and
+ * a pinch. On a marker it selects it. Held on the selected marker (or anywhere, after Move) and moved, it carries it. On a
+ * card button, let go there, it presses it. A controller also keeps its shortcuts: the thumbstick relabels the selected
+ * marker (up / down), and grip plus motion moves it. The trigger on the selected marker again goes to the menu's groups,
+ * which the thumbstick steps, and once more opens the group named; a hand or eyes, which have no thumbstick, get the list
+ * of names there instead. (Groups on the stick and the trigger is wave 27 ticket 0004's proposal, open until a headset run
+ * confirms it.)
+ *
+ * Every committed change is POSTed to /worlds/:slug/patches, the endpoint and body the desktop editor uses:
+ * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }. Undo sends the patch
+ * that puts the Thing back as it stood before the last change made here (`label: null` where nobody had named it).
+ *
+ * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004). A relabel files
+ * nothing: a Thing patch carries a label and a move.
  *
  * What a person did on either editor is read by resolveEdits (src/shared/thing_tags.ts), as every reader of the
  * patch log reads it: a marker is labelled and placed by it, a Thing whose every box was deleted has none, and a
  * scan's hidden boxes are not drawn while its moved ones stand where they were put.
  *
- * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
- * the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in ./world-rules.ts.
- * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
+ * The decisions (label order, stick steps, drags, undo, the card's words and buttons) live in ./xr-world-model.ts. The
+ * rules it shares with the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in
+ * ./world-rules.ts. ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
  * tests/mock-xr-world.spec.ts drives it.
  */
 import * as THREE from 'three'
@@ -28,6 +35,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { accessTokenFrom, addAccessToken } from '../shared/access-token'
+import { forgetFramesFromBeforeLaunch } from '../capture/held-frames'
+import { sayFramesFromBeforeLaunch } from '../ui/queue-notice'
+import { NO_QUEUE_HEADER } from '../shared/offline-queue'
 import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedThing } from '../shared/thing_tags'
 import type {
   EditPatch,
@@ -37,19 +47,50 @@ import type {
   Vec3,
   WorldProject,
 } from '../world/types.ts'
+import type { Pose } from '../ar/provider.ts'
+import { PANEL_PX, PANEL_SIZE_M, panelPointToWorld, rayPanelHit, type PanelPlacement } from '../ar/xr-panel-layout'
 import { TAG_MENU } from '../shared/thing-categories'
-import { cycleLabel, moveThing, stepTagGroup, tagGroupIndexOf, thumbstickStep, type StickLatch } from './xr-world-model'
+import { icon, type IconName } from '../ui/icons'
+import { categoryColor } from '../ui/category-color'
+import {
+  CARD_FOLLOW_M,
+  cardPlacement,
+  cycleLabel,
+  dragStarted,
+  draggedTo,
+  editorButtonAt,
+  editorButtons,
+  editorText,
+  hasThumbstick,
+  startWorld,
+  stepTagGroup,
+  tagGroupIndexOf,
+  thumbstickStep,
+  undoFields,
+  type EditorAction,
+  type EditorButton,
+  type EditorCardState,
+  type EditorView,
+  type StickLatch,
+  type UndoFields,
+} from './xr-world-model'
 import { hideDepthLayer } from './layer-rows'
-import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, standAt, worldSlugFrom } from './world-rules'
+import { applyLocalToWorld, isMissingFile, readScanSource, standAt } from './world-rules'
 import { objectNodesOf } from './object-edits'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
+/** A marker's glow, and its glow while a ray is on it. */
+const IDLE_GLOW = 0x0b3b3a
+const HOVER_GLOW = 0x2f9e93
 const MARKER_RADIUS_M = 0.07
 const SELECTED_SCALE = 1.6
 const RAY_LENGTH_M = 2
 /** A grip that moves a marker less than this is a click: it moves nothing and saves nothing. */
 const MIN_MOVE_M = 0.002
+/** A card button still counts when let go this near it, in card pixels: a ray drifts as a pinch opens. */
+const RELEASE_SLOP_PX = 48
+const HISTORY_LIMIT = 100
 
 interface Marker {
   thingId: string
@@ -61,15 +102,31 @@ interface Marker {
   position: Vec3
   group: THREE.Group
   sphere: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>
+  sprite: THREE.Sprite
   canvas: HTMLCanvasElement
   labelTexture: THREE.CanvasTexture
 }
 
+/** A marker held by a grip, or by a trigger or pinch (`select`). */
 interface Grab {
   hand: number
   marker: Marker
+  via: 'grip' | 'select'
+  /** Which pose carries it: the grip where the input has one, else the ray's origin. */
+  point: 'grip' | 'ray'
   start: Vec3
-  last: Vec3
+  /** Where the hand was when the hold began; null until the first frame of a trigger or pinch hold. */
+  anchor: Vec3 | null
+  moving: boolean
+  /** A hold on the marker already selected: let go without moving, it is a tap. */
+  tap: boolean
+}
+
+/** A change made here, and the fields that take it back. */
+interface UndoEntry {
+  marker: Marker
+  change: 'label' | 'move'
+  fields: UndoFields
 }
 
 /** The body POSTed to /worlds/:slug/patches. Field names and nesting match the desktop editor's patches. */
@@ -78,7 +135,7 @@ interface ThingPatchBody {
   scanId: string
   targetId: string
   originTargetId?: string
-  label?: string
+  label?: string | null
   transform?: TransformPatch
 }
 
@@ -115,6 +172,242 @@ function centreOf(node: THREE.Object3D): THREE.Vector3 {
   return box.isEmpty() ? node.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3())
 }
 
+// ─── The card ───────────────────────────────────────────────────────────────
+
+const BUTTON_FILL: Readonly<Record<string, string>> = {
+  rename: '#0a6358',
+  move: '#1e4f8f',
+  undo: '#6b4a00',
+  done: '#2c6b35',
+  back: '#34495a',
+  exit: '#6d2f3f',
+  label: '#15323f',
+}
+const CARD_FONT = 'Manrope, "Avenir Next", system-ui, sans-serif'
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y, x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r)
+  ctx.arcTo(x, y, x + w, y, r)
+  ctx.closePath()
+}
+
+/** `text` in at most `width` pixels, cut short with an ellipsis. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, width: number): string {
+  if (ctx.measureText(text).width <= width) return text
+  let cut = text
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > width) cut = cut.slice(0, -1)
+  return `${cut}…`
+}
+
+/** `text` in lines of at most `width` pixels, no more than `lines` of them. */
+function wrapText(ctx: CanvasRenderingContext2D, text: string, width: number, lines: number): string[] {
+  const out: string[] = []
+  let line = ''
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word
+    if (line && ctx.measureText(next).width > width) {
+      out.push(line)
+      line = word
+    } else {
+      line = next
+    }
+  }
+  if (line) out.push(line)
+  if (out.length > lines) out.splice(lines - 1, out.length, out.slice(lines - 1).join(' '))
+  return out.map((part) => fitText(ctx, part, width))
+}
+
+/**
+ * The card in the room, which stands in for the page no headset shows inside a session. Its place and its rays are the
+ * scanner panel's (src/ar/xr-panel-layout.ts); its words and buttons are the model's (editorText, editorButtons).
+ */
+class EditorCard {
+  placement: PanelPlacement | null = null
+  private readonly canvas = document.createElement('canvas')
+  private readonly context: CanvasRenderingContext2D | null
+  private readonly texture: THREE.CanvasTexture
+  private readonly mesh: THREE.Mesh
+  private readonly cursor: THREE.Mesh
+  private readonly images = new Map<string, HTMLImageElement>()
+  private recenterAsked = false
+  private drawn = ''
+
+  constructor(scene: THREE.Scene) {
+    this.canvas.width = PANEL_PX.width
+    this.canvas.height = PANEL_PX.height
+    this.context = this.canvas.getContext('2d')
+    this.texture = new THREE.CanvasTexture(this.canvas)
+    this.texture.colorSpace = THREE.SRGBColorSpace
+    this.mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(PANEL_SIZE_M.width, PANEL_SIZE_M.height),
+      // Over the scans and the markers: a card half inside a wall could not be read or pressed.
+      new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide }),
+    )
+    this.mesh.renderOrder = 1000
+    this.mesh.visible = false
+    this.cursor = new THREE.Mesh(
+      new THREE.SphereGeometry(0.006, 12, 8),
+      new THREE.MeshBasicMaterial({ color: SELECTED_COLOR, depthTest: false, depthWrite: false }),
+    )
+    this.cursor.renderOrder = 1002
+    this.cursor.visible = false
+    scene.add(this.mesh, this.cursor)
+  }
+
+  /** Brings the card in front of the viewer again, on the next frame. */
+  recenter(): void {
+    this.recenterAsked = true
+  }
+
+  /** Each frame: hangs the card on the first, and again when asked or once the viewer has walked away from it. */
+  follow(viewer: Pose): void {
+    const at = this.placement?.position
+    const away = at ? Math.hypot(viewer.position.x - at.x, viewer.position.z - at.z) > CARD_FOLLOW_M : true
+    if (!away && !this.recenterAsked) return
+    this.placement = cardPlacement(viewer)
+    this.recenterAsked = false
+    this.mesh.position.set(this.placement.position.x, this.placement.position.y, this.placement.position.z)
+    this.mesh.rotation.set(0, this.placement.yaw, 0)
+    this.mesh.visible = true
+  }
+
+  hide(): void {
+    this.placement = null
+    this.mesh.visible = false
+    this.cursor.visible = false
+  }
+
+  /** Where a ray meets the card, in its canvas pixels, or null. */
+  hit(ray: THREE.Ray): { x: number; y: number; distance: number } | null {
+    if (!this.placement) return null
+    const hit = rayPanelHit(ray.origin, ray.direction, this.placement)
+    return hit ? { x: hit.u * PANEL_PX.width, y: hit.v * PANEL_PX.height, distance: hit.distance } : null
+  }
+
+  setCursor(at: THREE.Vector3 | null): void {
+    this.cursor.visible = at !== null
+    if (at) this.cursor.position.copy(at)
+  }
+
+  /** The middle of a button in the room, or null before the card hangs: for a test to aim at. */
+  centreOf(button: EditorButton): Vec3 | null {
+    return this.placement ? panelPointToWorld(button.x + button.w / 2, button.y + button.h / 2, this.placement) : null
+  }
+
+  draw(state: EditorCardState, buttons: readonly EditorButton[], hover: EditorAction | null): void {
+    const ctx = this.context
+    if (!ctx) return
+    const text = editorText(state)
+    const key = JSON.stringify([text, state.status, state.tone, buttons, hover])
+    if (key === this.drawn) return
+    this.drawn = key
+    const { width, height } = PANEL_PX
+    ctx.clearRect(0, 0, width, height)
+    roundRect(ctx, 2, 2, width - 4, height - 4, 36)
+    ctx.fillStyle = 'rgba(4, 22, 32, 0.95)'
+    ctx.fill()
+    ctx.lineWidth = 4
+    ctx.strokeStyle = 'rgba(114, 221, 212, 0.6)'
+    ctx.stroke()
+
+    ctx.textAlign = 'start'
+    ctx.textBaseline = 'middle'
+    const selected = state.label !== null
+    this.icon(ctx, text.icon, selected ? '#ffd166' : '#72ddd4', 40, 26, 52)
+    ctx.fillStyle = selected ? '#ffd166' : '#eff0f0'
+    ctx.font = `700 48px ${CARD_FONT}`
+    ctx.fillText(fitText(ctx, text.title, width - 148), 108, 54)
+
+    // The status, then as many hint lines as the buttons leave room for. An error may take a third line: it is not cut.
+    const top = Math.min(...buttons.map((button) => button.y))
+    ctx.textBaseline = 'top'
+    ctx.font = `600 34px ${CARD_FONT}`
+    const failed = state.tone === 'error'
+    if (failed) this.icon(ctx, 'warning', '#ff8a80', 40, 96, 38)
+    ctx.fillStyle = failed ? '#ff8a80' : '#ffffff'
+    let y = 98
+    const room = Math.max(1, Math.floor((top - 98) / 42))
+    for (const line of wrapText(ctx, state.status, width - (failed ? 130 : 80), Math.min(room, failed ? 3 : 2))) {
+      ctx.fillText(line, failed ? 90 : 40, y)
+      y += 42
+    }
+    ctx.font = `500 30px ${CARD_FONT}`
+    ctx.fillStyle = 'rgba(239, 240, 240, 0.86)'
+    y += 6
+    for (const hint of text.hints) {
+      for (const line of wrapText(ctx, hint, width - 80, 2)) {
+        if (y + 32 > top) break
+        ctx.fillText(line, 40, y)
+        y += 36
+      }
+    }
+    for (const button of buttons) this.button(ctx, button, button.action === hover)
+    this.texture.needsUpdate = true
+  }
+
+  private button(ctx: CanvasRenderingContext2D, button: EditorButton, hot: boolean): void {
+    const { x, y, w, h } = button
+    const named = button.action.startsWith('label:')
+    roundRect(ctx, x, y, w, h, 22)
+    ctx.fillStyle = button.enabled ? BUTTON_FILL[named ? 'label' : button.action]! : '#1c2b33'
+    ctx.fill()
+    if (hot || button.current) {
+      ctx.lineWidth = 7
+      ctx.strokeStyle = hot ? '#ffffff' : '#ffd166'
+      ctx.stroke()
+    }
+    const ink = button.enabled ? '#ffffff' : 'rgba(239, 240, 240, 0.42)'
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'start'
+    // A mark before the words: a name's own colour (the colour its pins and boxes are drawn in), or the action's icon.
+    const mark = named ? 20 : button.icon ? 40 : 0
+    const gap = mark ? 12 : 0
+    // A long word is drawn smaller before it is cut short.
+    let size = named ? 36 : 40
+    ctx.font = `600 ${size}px ${CARD_FONT}`
+    while (size > 28 && ctx.measureText(button.text).width > w - 20 - mark - gap) {
+      size -= 2
+      ctx.font = `600 ${size}px ${CARD_FONT}`
+    }
+    const words = fitText(ctx, button.text, w - 20 - mark - gap)
+    let left = x + (w - mark - gap - ctx.measureText(words).width) / 2
+    if (named) {
+      ctx.beginPath()
+      ctx.arc(left + mark / 2, y + h / 2, mark / 2, 0, Math.PI * 2)
+      ctx.fillStyle = categoryColor(button.text)
+      ctx.fill()
+      ctx.lineWidth = 2
+      ctx.strokeStyle = '#eff0f0'
+      ctx.stroke()
+    } else if (button.icon) {
+      this.icon(ctx, button.icon, button.enabled ? '#ffffff' : '#6d7c83', left, y + (h - mark) / 2, mark)
+    }
+    left += mark + gap
+    ctx.fillStyle = ink
+    ctx.fillText(words, left, y + h / 2)
+  }
+
+  /** Draws an icon of the shared set (src/ui/icons.ts). The first time, it loads and the card is drawn again. */
+  private icon(ctx: CanvasRenderingContext2D, name: IconName, color: string, x: number, y: number, size: number): void {
+    const key = `${name} ${color}`
+    let image = this.images.get(key)
+    if (!image) {
+      image = new Image()
+      image.onload = () => { this.drawn = '' }
+      const svg = icon(name, { size: '64px' }).replace('<svg', `<svg xmlns="http://www.w3.org/2000/svg" color="${color}"`)
+      image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+      this.images.set(key, image)
+    }
+    if (image.complete && image.naturalWidth > 0) ctx.drawImage(image, x, y, size, size)
+  }
+}
+
+// ─── The editor ─────────────────────────────────────────────────────────────
+
 class HeadsetWorldEditor {
   private readonly token = accessTokenFrom(location.search)
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true })
@@ -132,9 +425,17 @@ class HeadsetWorldEditor {
     new THREE.Vector3(0, 0, -RAY_LENGTH_M),
   ])
   private readonly controllers: THREE.XRTargetRaySpace[]
+  private readonly grips: THREE.XRGripSpace[]
+  private readonly rays: THREE.Line[]
+  private readonly card: EditorCard
   private readonly inputSources: Array<XRInputSource | null> = [null, null]
   private readonly latches: StickLatch[] = ['neutral', 'neutral']
+  /** The card button each input's trigger or pinch went down on. */
+  private readonly presses: Array<EditorAction | null> = [null, null]
   private readonly markers = new Map<string, Marker>()
+  /** Every marker's dot and name, for the rays. */
+  private readonly pickables: THREE.Object3D[] = []
+  private readonly history: UndoEntry[] = []
   private readonly enterButton = element('enter-vr') as HTMLButtonElement
   private readonly statusEl = element('xr-status')
   private readonly worldNameEl = element('world-name')
@@ -143,11 +444,17 @@ class HeadsetWorldEditor {
   private readonly roots = new Map<string, THREE.Group>()
   private world: WorldProject | null = null
   private selectedId: string | null = null
+  private hoveredId: string | null = null
+  /** What the card shows for the selected marker; `home` while nothing is selected. */
+  private view: EditorView = 'home'
   /** The selected marker's place in TAG_MENU: the group, and whether the thumbstick steps its labels or the groups. */
   private menuGroup = 0
   private menuOpen = true
+  private status: { text: string; tone: 'info' | 'error' } = { text: 'Loading the world…', tone: 'info' }
+  private loadNote = ''
   private grab: Grab | null = null
   private saveQueue: Promise<void> = Promise.resolve()
+  private pendingSaves = 0
 
   constructor() {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -176,31 +483,48 @@ class HeadsetWorldEditor {
     this.loader.setDRACOLoader(draco)
 
     this.controllers = [0, 1].map(index => this.renderer.xr.getController(index))
+    this.grips = [0, 1].map(index => this.renderer.xr.getControllerGrip(index))
+    this.rays = this.controllers.map((controller) => {
+      const line = new THREE.Line(this.rayGeometry, new THREE.LineBasicMaterial({ color: IDLE_COLOR }))
+      controller.add(line)
+      return line
+    })
+    this.scene.add(...this.controllers, ...this.grips)
+    this.card = new EditorCard(this.scene)
     this.controllers.forEach((controller, hand) => {
-      controller.add(new THREE.Line(this.rayGeometry, new THREE.LineBasicMaterial({ color: IDLE_COLOR })))
-      this.scene.add(controller)
       controller.addEventListener('connected', (event) => { this.inputSources[hand] = event.data })
       controller.addEventListener('disconnected', () => {
         this.inputSources[hand] = null
+        this.presses[hand] = null
         this.endGrab(hand, false)
       })
-      controller.addEventListener('selectstart', () => this.pick(hand))
+      // selectstart and selectend, never `select`: a hold has to be followed from its start to its end.
+      controller.addEventListener('selectstart', () => this.selectStart(hand))
+      controller.addEventListener('selectend', () => this.selectEnd(hand))
       controller.addEventListener('squeezestart', () => this.beginGrab(hand))
-      controller.addEventListener('squeezeend', () => this.endGrab(hand, true))
+      controller.addEventListener('squeezeend', () => this.endGrab(hand, true, 'grip'))
     })
 
     this.enterButton.addEventListener('click', () => { void this.enterVr() })
   }
 
   async start(): Promise<void> {
-    this.renderer.setAnimationLoop(() => this.frame())
+    this.renderer.setAnimationLoop((_time, frame) => this.frame(frame))
 
-    const slug = worldSlugFrom(location.search)
     const blocked = await this.vrBlocker()
+    let named = 'default'
     try {
-      this.world = await this.loadWorld(slug)
+      const start = await startWorld(location.search, {
+        places: async () => {
+          const places = await this.readJson<Array<{ projectId: string; scanCount: number; capturedAt: string | null }>>('/project-locations')
+          return Array.isArray(places) ? places : []
+        },
+        scansOf: async (slug) => (await this.readJson<WorldProject>(`/worlds/${slug}`))?.scans ?? [],
+      })
+      named = start.slug
+      this.world = await this.loadWorld(start.path)
     } catch (error) {
-      this.setStatus(`Could not load the world "${slug}": ${errorMessage(error)}.`, 'error')
+      this.setStatus(`Could not load the world "${named}": ${errorMessage(error)}.`, 'error')
       return
     }
 
@@ -225,7 +549,14 @@ class HeadsetWorldEditor {
     this.fitPreview()
 
     const things = `${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} in "${world.name}"`
-    const noGeometry = failed ? `; ${failed} scan${failed === 1 ? '' : 's'} without geometry` : ''
+    // "No geometry" only where the server has none: a refused or broken load must not read as never built.
+    const onlyMissing = results.every(result => result.status === 'fulfilled' || isMissingFile(errorMessage(result.reason)))
+    const noGeometry = failed ? `; ${failed} scan${failed === 1 ? '' : 's'} ${onlyMissing ? 'without geometry' : 'not loaded'}` : ''
+    if (failed) {
+      this.loadNote = onlyMissing
+        ? `${failed} scan${failed === 1 ? ' has' : 's have'} no geometry to show.`
+        : `${failed} scan${failed === 1 ? '' : 's'} could not be loaded.`
+    }
     if (blocked) {
       this.setStatus(`${things}${noGeometry}. ${blocked} This 2D view is read-only.`, 'error')
     } else {
@@ -253,11 +584,12 @@ class HeadsetWorldEditor {
     this.setStatus('Starting the VR session…')
     let session: XRSession | null = null
     try {
-      session = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] })
+      // Hands are asked for, not required: without them the controllers and the browser's own pinch still select.
+      session = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] })
       session.addEventListener('end', () => this.onSessionEnd())
       await this.renderer.xr.setSession(session)
       document.body.dataset['mode'] = 'vr'
-      this.setStatus('In VR. Point the ray at a marker and pull the trigger to select it.')
+      this.setStatus(`${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} here.`)
     } catch (error) {
       if (session) await session.end().catch(() => undefined)
       this.enterButton.disabled = false
@@ -271,19 +603,155 @@ class HeadsetWorldEditor {
     if (grab) this.endGrab(grab.hand, false)
     this.latches.fill('neutral')
     this.inputSources.fill(null)
+    this.presses.fill(null)
+    this.card.hide()
+    this.setHover(null)
+    this.view = this.selectedId ? 'item' : 'home'
     document.body.dataset['mode'] = 'preview'
     this.enterButton.disabled = false
     this.setStatus('Left VR. Back to the read-only 2D view.')
   }
 
-  private frame(): void {
+  private frame(frame?: XRFrame): void {
     if (this.renderer.xr.isPresenting) {
+      if (frame) this.followViewer(frame)
       for (let hand = 0; hand < this.controllers.length; hand++) this.readThumbstick(hand)
       this.trackGrab()
+      this.point()
     } else {
       this.controls.update()
     }
     this.renderer.render(this.scene, this.preview)
+  }
+
+  private followViewer(frame: XRFrame): void {
+    const space = this.renderer.xr.getReferenceSpace()
+    const pose = space ? frame.getViewerPose(space) : null
+    if (!pose) return
+    const { position: p, orientation: q } = pose.transform
+    this.card.follow({ position: { x: p.x, y: p.y, z: p.z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } })
+  }
+
+  /** Each frame in VR: how far each ray reaches, what a select would press or pick, and the card. */
+  private point(): void {
+    const state = this.cardState()
+    const buttons = editorButtons(state)
+    let hover: EditorAction | null = null
+    let cursor: THREE.Vector3 | null = null
+    let marked: string | null = null
+    this.controllers.forEach((controller, hand) => {
+      // three hides a controller it has no pose for.
+      if (!controller.visible) return
+      const ray = this.aim(hand)
+      const hit = this.card.hit(ray)
+      this.rays[hand].scale.z = hit ? hit.distance / RAY_LENGTH_M : 1
+      if (!hit) {
+        marked = this.pickMarker()?.thingId ?? marked
+        return
+      }
+      cursor = ray.at(hit.distance, new THREE.Vector3())
+      const button = editorButtonAt(hit.x, hit.y, buttons)
+      if (button?.enabled) hover = button.action
+    })
+    this.setHover(marked)
+    this.card.setCursor(cursor)
+    this.card.draw(state, buttons, hover)
+  }
+
+  /** Points the raycaster along one input's ray. */
+  private aim(hand: number): THREE.Ray {
+    const controller = this.controllers[hand]
+    controller.updateMatrixWorld(true)
+    this.raycaster.setFromXRController(controller)
+    // A marker's name is a sprite, which is hit as the viewer sees it.
+    this.raycaster.camera = this.renderer.xr.getCamera()
+    return this.raycaster.ray
+  }
+
+  /** The marker the aimed ray is on, by its dot or its name. */
+  private pickMarker(): Marker | null {
+    const hit = this.raycaster.intersectObjects(this.pickables, false)[0]
+    return hit ? this.markers.get(String(hit.object.userData['thingId'])) ?? null : null
+  }
+
+  /** A trigger or a pinch went down: on a card button, on a marker, or on neither. */
+  private selectStart(hand: number): void {
+    const hit = this.card.hit(this.aim(hand))
+    if (hit) {
+      const button = editorButtonAt(hit.x, hit.y, editorButtons(this.cardState()))
+      this.presses[hand] = button?.enabled ? button.action : null
+      return
+    }
+    // A move under way takes no other pick; a hold that has not moved gives way to this one.
+    if (this.grab?.moving) return
+    if (this.grab) this.endGrab(this.grab.hand, false)
+    const marker = this.pickMarker()
+    if (this.view === 'move') {
+      if (marker && marker.thingId !== this.selectedId) {
+        this.select(marker.thingId)
+        this.view = 'move'
+      }
+      this.holdSelected(hand, false)
+      return
+    }
+    if (marker && marker.thingId === this.selectedId) this.holdSelected(hand, true)
+    else if (marker) this.select(marker.thingId)
+    else if (this.selectedId !== null) this.select(null)
+    // Nothing selected and nothing hit: the person is asking where the card went.
+    else this.card.recenter()
+  }
+
+  private selectEnd(hand: number): void {
+    const pressed = this.presses[hand]
+    this.presses[hand] = null
+    if (!pressed) {
+      this.endGrab(hand, true, 'select')
+      return
+    }
+    // Let go on the button, or near it: let go elsewhere takes the press back.
+    const hit = this.card.hit(this.aim(hand))
+    const button = editorButtons(this.cardState()).filter((candidate) => candidate.action === pressed && candidate.enabled)
+    if (hit && editorButtonAt(hit.x, hit.y, button, RELEASE_SLOP_PX)) this.press(pressed)
+  }
+
+  /** One card button. */
+  private press(action: EditorAction): void {
+    if (action === 'exit') {
+      void this.renderer.xr.getSession()?.end()
+      return
+    }
+    if (action === 'undo') {
+      this.undo()
+      return
+    }
+    const marker = this.selectedMarker()
+    if (!marker) return
+    if (action === 'done') {
+      this.select(null)
+    } else if (action === 'back') {
+      this.view = 'item'
+      this.setStatus(`Selected ${marker.label}.`)
+    } else if (action === 'move') {
+      this.view = 'move'
+      this.setStatus(`Ready to move ${marker.label}.`)
+    } else if (action === 'rename') {
+      this.openNames(marker)
+    } else {
+      const label = action.slice('label:'.length)
+      this.view = 'item'
+      this.menuGroup = tagGroupIndexOf(label)
+      this.menuOpen = true
+      if (label === marker.label) this.setStatus(`${label} is already its name.`)
+      else this.relabel(marker, label)
+    }
+  }
+
+  /** The list of names for the selected marker. */
+  private openNames(marker: Marker): void {
+    this.view = 'rename'
+    this.menuGroup = tagGroupIndexOf(marker.label)
+    this.menuOpen = true
+    this.setStatus('Pick a name.')
   }
 
   private readThumbstick(hand: number): void {
@@ -294,36 +762,26 @@ class HeadsetWorldEditor {
     if (step !== 0) this.cycleSelected(step)
   }
 
-  private pick(hand: number): void {
-    const controller = this.controllers[hand]
-    controller.updateMatrixWorld(true)
-    this.raycaster.setFromXRController(controller)
-    const spheres = [...this.markers.values()].map(marker => marker.sphere)
-    const hit = this.raycaster.intersectObjects(spheres, false)[0]
-    const thingId = hit ? String(hit.object.userData['thingId']) : null
-    // The trigger on the marker already selected moves between its group's labels and the groups.
-    if (thingId !== null && thingId === this.selectedId) this.toggleMenu()
-    else this.select(thingId)
-  }
-
   private select(thingId: string | null): void {
+    const before = this.selectedMarker()
     this.selectedId = thingId
     document.body.dataset['selected'] = thingId ?? ''
-    for (const marker of this.markers.values()) this.paint(marker)
+    if (before) this.paint(before)
     const marker = this.selectedMarker()
     if (marker) {
+      this.paint(marker)
       this.menuGroup = tagGroupIndexOf(marker.label)
       this.menuOpen = true
     }
-    this.setStatus(marker
-      ? `Selected ${marker.label} (${TAG_MENU[this.menuGroup]!.name}). Thumbstick up or down changes its label; trigger on it again for the other groups; hold grip to move it.`
-      : 'Nothing selected. Point the ray at a marker and pull the trigger.')
+    this.view = marker ? 'item' : 'home'
+    this.setStatus(marker ? `Selected ${marker.label}.` : 'Nothing selected.')
   }
 
   /** Between the open group's labels and the groups: the thumbstick then steps the other. */
   private toggleMenu(): void {
     const marker = this.selectedMarker()
     if (!marker) return
+    this.view = 'item'
     this.menuOpen = !this.menuOpen
     const group = TAG_MENU[this.menuGroup]!.name
     this.setStatus(this.menuOpen
@@ -339,78 +797,154 @@ class HeadsetWorldEditor {
       this.setStatus(`Group ${TAG_MENU[this.menuGroup]!.name}. Trigger on the marker to open it.`)
       return
     }
-    const previous = marker.label
-    const next = cycleLabel(previous, step, TAG_MENU[this.menuGroup]!.labels)
-    if (next === previous) return
-    this.paintLabel(marker, next)
-    this.commit(
-      { ...this.patchBase(marker), label: next },
-      () => this.paintLabel(marker, previous),
-      `Saved label ${next}.`,
-    )
-    this.setStatus(`Label ${next}. Saving…`)
+    const next = cycleLabel(marker.label, step, TAG_MENU[this.menuGroup]!.labels)
+    if (next !== marker.label) this.relabel(marker, next)
+  }
+
+  private relabel(marker: Marker, label: string): void {
+    this.paintLabel(marker, label)
+    this.commit(marker, 'label', { label }, `Saved label ${label}.`)
+    this.setStatus(`Label ${label}. Saving…`)
+  }
+
+  /** A trigger or pinch held on the selected marker, or anywhere after Move: it moves once the hand does. */
+  private holdSelected(hand: number, tap: boolean): void {
+    const marker = this.selectedMarker()
+    if (!marker) return
+    const point = this.inputSources[hand]?.gripSpace && this.grips[hand].visible ? 'grip' : 'ray'
+    this.grab = { hand, marker, via: 'select', point, start: { ...marker.position }, anchor: null, moving: false, tap }
   }
 
   private beginGrab(hand: number): void {
     const marker = this.selectedMarker()
-    if (this.grab || !marker) return
-    this.grab = { hand, marker, start: { ...marker.position }, last: this.handPosition(hand) }
+    // Nothing to move: a squeeze brings the card in front again, as it does the scanner's panel.
+    if (!marker) {
+      this.card.recenter()
+      return
+    }
+    if (this.grab?.moving) return
+    const anchor = this.handPosition(hand, 'ray')
+    this.grab = { hand, marker, via: 'grip', point: 'ray', start: { ...marker.position }, anchor, moving: true, tap: false }
     document.body.dataset['drag'] = 'active'
     this.setStatus(`Moving ${marker.label}. Release grip to save.`)
   }
 
-  /** Carries the gripped marker by however far the controller moved since the last frame. */
+  /** Carries the held marker as far as the hand has gone since the hold began. */
   private trackGrab(): void {
     const grab = this.grab
     if (!grab) return
-    const now = this.handPosition(grab.hand)
-    const delta = { x: now.x - grab.last.x, y: now.y - grab.last.y, z: now.z - grab.last.z }
-    grab.last = now
-    this.placeMarker(grab.marker, moveThing(grab.marker.position, delta))
+    const now = this.handPosition(grab.hand, grab.point)
+    if (!grab.anchor) {
+      grab.anchor = now
+      document.body.dataset['drag'] = 'held'
+      return
+    }
+    if (!grab.moving) {
+      if (!dragStarted(grab.anchor, now)) return
+      grab.moving = true
+      document.body.dataset['drag'] = 'active'
+      this.setStatus(`Moving ${grab.marker.label}. Let go to save.`)
+    }
+    this.placeMarker(grab.marker, draggedTo(grab.start, grab.anchor, now))
   }
 
-  /** Ends a grip and saves the move as one patch. `sample` takes the controller's pose at this release. */
-  private endGrab(hand: number, sample: boolean): void {
+  /**
+   * Ends a grip or a hold and saves the move as one patch. `sample` takes the hand's pose at this release; `via` ends
+   * only a hold of that kind.
+   */
+  private endGrab(hand: number, sample: boolean, via?: Grab['via']): void {
     const grab = this.grab
-    if (!grab || grab.hand !== hand) return
+    if (!grab || grab.hand !== hand || (via && grab.via !== via)) return
     if (sample) this.trackGrab()
     this.grab = null
     delete document.body.dataset['drag']
     const { marker, start } = grab
-    if (distance(start, marker.position) < MIN_MOVE_M) {
+    if (!grab.moving || distance(start, marker.position) < MIN_MOVE_M) {
       this.placeMarker(marker, start)
+      // A save that failed while this marker was held could not draw it then.
+      if (this.pendingSaves === 0) this.syncMarkers()
+      if (sample && grab.tap && !grab.moving) this.tapSelected(hand)
       return
     }
-    this.commit(
-      { ...this.patchBase(marker), transform: { position: { ...marker.position } } },
-      () => this.placeMarker(marker, start),
-      `Saved position of ${marker.label}.`,
+    this.commit(marker, 'move', { transform: { position: { ...marker.position } } }, `Saved position of ${marker.label}.`)
+    this.setStatus(`Saving the position of ${marker.label}…`)
+  }
+
+  /** The trigger or a pinch, let go in place, on the marker already selected. */
+  private tapSelected(hand: number): void {
+    const marker = this.selectedMarker()
+    const source = this.inputSources[hand]
+    if (!marker) return
+    if (source && hasThumbstick(source)) this.toggleMenu()
+    else this.openNames(marker)
+  }
+
+  /** Sends one change already drawn on its marker. A refused one is taken back when the saves settle (send). */
+  private commit(marker: Marker, change: 'label' | 'move', fields: Pick<ThingPatchBody, 'label' | 'transform'>, doneText: string): void {
+    this.send(
+      async () => {
+        // Read before this patch goes out: what the thing comes to now is what Undo puts back.
+        const edit = this.edits.things.get(marker.thingId)
+        const before = { label: edit?.tag.label, position: edit?.position ?? edit?.thing.position ?? marker.position }
+        await this.post({ ...this.patchBase(marker), ...fields })
+        this.history.push({ marker, change, fields: undoFields(change, before) })
+        if (this.history.length > HISTORY_LIMIT) this.history.shift()
+        this.setStatus(doneText)
+      },
+      (error) => this.setStatus(`Not saved, so the change was reverted: ${errorMessage(error)}.`, 'error'),
+    )
+  }
+
+  /** Takes back the newest change made here. It waits for the saves before it, so it takes back a change that was made. */
+  private undo(): void {
+    const entry = this.history.at(-1)
+    if (!entry || this.pendingSaves > 0) return
+    const { marker, change, fields } = entry
+    this.setStatus('Undoing…')
+    this.send(
+      async () => {
+        await this.post({ ...this.patchBase(marker), ...fields })
+        this.history.pop()
+        const label = this.asSaved(marker)?.label ?? marker.label
+        this.setStatus(change === 'label' ? `Undone: the name is ${label} again.` : `Undone: ${label} is back where it was.`)
+      },
+      (error) => this.setStatus(`Could not undo: ${errorMessage(error)}.`, 'error'),
     )
   }
 
   /**
-   * Sends one patch. Patches go out one at a time, in order, so each response's world is
-   * the state after every earlier edit. A failed one reverts its own change.
+   * Patches go out one at a time, in order, so each response's world is the state after every earlier edit. Once all are
+   * answered the markers are drawn as that world has them, which shows an undo and takes back what was refused.
    */
-  private commit(body: ThingPatchBody, revert: () => void, doneText: string): void {
+  private send(task: () => Promise<void>, failed: (error: unknown) => void): void {
+    this.pendingSaves += 1
     this.saveQueue = this.saveQueue
-      .then(async () => {
-        const slug = this.world?.shareSlug ?? ''
-        const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        if (!response.ok) throw new Error(`the Scan server answered ${response.status}`)
-        const payload = await response.json() as PatchResponse
-        this.world = payload.world
-        this.showEdits()
-        this.setStatus(doneText)
+      .then(task)
+      .catch(failed)
+      .finally(() => {
+        this.pendingSaves -= 1
+        if (this.pendingSaves === 0) this.syncMarkers()
       })
-      .catch((error: unknown) => {
-        revert()
-        this.setStatus(`Not saved, so the change was reverted: ${errorMessage(error)}.`, 'error')
-      })
+  }
+
+  /**
+   * One patch to the world, whose answer is the world as it then is. Never queued while offline: the markers are drawn
+   * from that answer, and a queued write has none, so it is said not to be saved and is taken back.
+   */
+  private async post(body: ThingPatchBody): Promise<void> {
+    const slug = this.world?.shareSlug ?? ''
+    const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [NO_QUEUE_HEADER]: '1' },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const barred = response.status === 401 || response.status === 403
+      throw new Error(`the Scan server answered ${response.status}${barred ? ' (this link may not edit)' : ''}`)
+    }
+    const payload = await response.json() as PatchResponse
+    this.world = payload.world
+    this.showEdits()
   }
 
   private patchBase(marker: Marker): Pick<ThingPatchBody, 'scope' | 'scanId' | 'targetId' | 'originTargetId'> {
@@ -422,10 +956,20 @@ class HeadsetWorldEditor {
     }
   }
 
-  private async loadWorld(slug: string): Promise<WorldProject> {
-    const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}`, this.token))
+  private async loadWorld(path: string): Promise<WorldProject> {
+    const response = await fetch(addAccessToken(path, this.token))
     if (!response.ok) throw new Error(`the Scan server answered ${response.status}`)
     return await response.json() as WorldProject
+  }
+
+  /** A read that may fail: null when the server cannot be asked. */
+  private async readJson<T>(path: string): Promise<T | null> {
+    try {
+      const response = await fetch(addAccessToken(path, this.token))
+      return response.ok ? await response.json() as T : null
+    } catch {
+      return null
+    }
   }
 
   private async loadScan(scan: ScanManifest): Promise<void> {
@@ -434,8 +978,13 @@ class HeadsetWorldEditor {
     applyLocalToWorld(root, scan.localToWorld)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
-    const manifest = await fetchOptimizationManifest(scan.filename, (path) => fetch(addAccessToken(path, this.token)))
-    const gltf = await this.loader.loadAsync(addAccessToken(fullScanGlbPath(scan, manifest), this.token))
+    // A link holder with no session is refused by /scans/*: the link's token reads the GLB through the Place instead.
+    const source = await readScanSource(
+      scan,
+      (path) => fetch(addAccessToken(path, this.token)),
+      () => ({ worldSlug: this.world?.shareSlug ?? '', linkToken: this.token !== '', scansRefused: false }),
+    )
+    const gltf = await this.loader.loadAsync(addAccessToken(source.glbPath, this.token))
     // This page has no layer switches, and the scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden
     // everywhere: so it is left out of the room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
@@ -461,7 +1010,40 @@ class HeadsetWorldEditor {
     }
   }
 
-  /** What tests/mock-xr-world.spec.ts reads: the markers, and each scan's boxes as they are drawn. */
+  /** A marker's Thing as the world the server last answered with has it. */
+  private asSaved(marker: Marker): { label: string; position: Vec3 } | null {
+    const edit = this.edits.things.get(marker.thingId)
+    return edit ? { label: edit.tag.label ?? edit.thing.canonicalLabel, position: edit.position ?? edit.thing.position } : null
+  }
+
+  /** Every marker as saved, but the one in a hand. */
+  private syncMarkers(): void {
+    for (const marker of this.markers.values()) {
+      const saved = this.asSaved(marker)
+      if (!saved || this.grab?.marker === marker) continue
+      this.placeMarker(marker, saved.position)
+      if (saved.label !== marker.label) this.paintLabel(marker, saved.label)
+    }
+  }
+
+  private cardState(): EditorCardState {
+    const marker = this.selectedMarker()
+    return {
+      view: marker ? this.view : 'home',
+      place: this.world?.name ?? 'Headset editor',
+      things: this.markers.size,
+      loadNote: this.loadNote,
+      label: marker?.label ?? null,
+      group: marker ? TAG_MENU[this.menuGroup]!.name : null,
+      choosingGroup: marker !== null && !this.menuOpen,
+      status: this.status.text,
+      tone: this.status.tone,
+      canUndo: this.history.length > 0 && this.pendingSaves === 0,
+      thumbstick: this.inputSources.some((source) => source !== null && hasThumbstick(source)),
+    }
+  }
+
+  /** What tests/mock-xr-world.spec.ts reads: the markers, each scan's boxes as they are drawn, and the card. */
   testHook() {
     return {
       markers: () => [...this.markers.values()].map(({ thingId, label, position, scanId, originTargetId }) =>
@@ -470,6 +1052,21 @@ class HeadsetWorldEditor {
         const root = this.roots.get(scan.scanId)
         return root ? boxesOf(root).map(({ objectId, node }) => ({ scan: root.name, objectId, visible: node.visible, at: centreOf(node).toArray() })) : []
       }),
+      card: () => {
+        const state = this.cardState()
+        return {
+          view: state.view,
+          title: editorText(state).title,
+          status: state.status,
+          tone: state.tone,
+          buttons: editorButtons(state).map((button) => ({
+            action: button.action,
+            enabled: button.enabled,
+            current: button.current,
+            at: this.card.centreOf(button),
+          })),
+        }
+      },
     }
   }
 
@@ -478,7 +1075,7 @@ class HeadsetWorldEditor {
     const group = new THREE.Group()
     const sphere = new THREE.Mesh(
       new THREE.SphereGeometry(MARKER_RADIUS_M, 20, 14),
-      new THREE.MeshStandardMaterial({ color: IDLE_COLOR, emissive: 0x0b3b3a, roughness: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: IDLE_COLOR, emissive: IDLE_GLOW, roughness: 0.5 }),
     )
     sphere.userData['thingId'] = thing.thingId
     group.add(sphere)
@@ -492,6 +1089,7 @@ class HeadsetWorldEditor {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture, transparent: true, depthWrite: false }))
     sprite.scale.set(0.5, 0.1875, 1)
     sprite.position.set(0, 0.17, 0)
+    sprite.userData['thingId'] = thing.thingId
     group.add(sprite)
     this.markerRoot.add(group)
 
@@ -503,12 +1101,14 @@ class HeadsetWorldEditor {
       position: { x: 0, y: 0, z: 0 },
       group,
       sphere,
+      sprite,
       canvas,
       labelTexture,
     }
     this.markers.set(thing.thingId, marker)
+    this.pickables.push(sphere, sprite)
     this.placeMarker(marker, edit.position ?? thing.position)
-    this.paintLabel(marker, edit.tag.label ?? thing.canonicalLabel)
+    marker.label = edit.tag.label ?? thing.canonicalLabel
     this.paint(marker)
   }
 
@@ -519,17 +1119,33 @@ class HeadsetWorldEditor {
 
   private paintLabel(marker: Marker, label: string): void {
     marker.label = label
+    this.drawName(marker)
+  }
+
+  /** A marker's name, on a stripe of its label's colour, framed while it is selected. */
+  private drawName(marker: Marker): void {
     const context = marker.canvas.getContext('2d')
     if (context) {
       const { width, height } = marker.canvas
       context.clearRect(0, 0, width, height)
-      context.fillStyle = 'rgba(4, 22, 32, 0.86)'
+      context.fillStyle = 'rgba(4, 22, 32, 0.9)'
       context.fillRect(0, 0, width, height)
+      context.fillStyle = categoryColor(marker.label)
+      context.fillRect(0, height - 24, width, 24)
+      if (marker.thingId === this.selectedId) {
+        context.lineWidth = 16
+        context.strokeStyle = '#ffd166'
+        context.strokeRect(8, 8, width - 16, height - 16)
+      }
       context.fillStyle = '#eff0f0'
-      context.font = '600 88px "Avenir Next", "Helvetica Neue", Arial, sans-serif'
+      const font = (px: number) => `600 ${px}px "Avenir Next", "Helvetica Neue", Arial, sans-serif`
+      context.font = font(88)
+      // A long name is drawn smaller rather than cut off at the sides.
+      const wide = context.measureText(marker.label).width
+      if (wide > width - 56) context.font = font(Math.floor((88 * (width - 56)) / wide))
       context.textAlign = 'center'
       context.textBaseline = 'middle'
-      context.fillText(label, width / 2, height / 2)
+      context.fillText(marker.label, width / 2, height / 2 - 8)
     }
     marker.labelTexture.needsUpdate = true
   }
@@ -538,17 +1154,26 @@ class HeadsetWorldEditor {
     const selected = marker.thingId === this.selectedId
     marker.sphere.material.color.setHex(selected ? SELECTED_COLOR : IDLE_COLOR)
     marker.sphere.scale.setScalar(selected ? SELECTED_SCALE : 1)
+    this.drawName(marker)
+  }
+
+  /** Lights the marker a ray is on, so a person can see what a select will take. */
+  private setHover(thingId: string | null): void {
+    if (thingId === this.hoveredId) return
+    this.markers.get(this.hoveredId ?? '')?.sphere.material.emissive.setHex(IDLE_GLOW)
+    this.markers.get(thingId ?? '')?.sphere.material.emissive.setHex(HOVER_GLOW)
+    this.hoveredId = thingId
   }
 
   private selectedMarker(): Marker | null {
     return this.selectedId ? this.markers.get(this.selectedId) ?? null : null
   }
 
-  /** The controller's position in the scene, which is the Place frame the markers use. */
-  private handPosition(hand: number): Vec3 {
-    const controller = this.controllers[hand]
-    controller.updateMatrixWorld(true)
-    const position = new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld)
+  /** Where the hand is in the scene, which is the Place frame the markers use: its grip, or its ray's origin. */
+  private handPosition(hand: number, point: Grab['point']): Vec3 {
+    const space = point === 'grip' ? this.grips[hand] : this.controllers[hand]
+    space.updateMatrixWorld(true)
+    const position = new THREE.Vector3().setFromMatrixPosition(space.matrixWorld)
     return { x: position.x, y: position.y, z: position.z }
   }
 
@@ -572,9 +1197,27 @@ class HeadsetWorldEditor {
   }
 
   private setStatus(text: string, tone: 'info' | 'error' = 'info'): void {
+    this.status = { text, tone }
     this.statusEl.textContent = text
     this.statusEl.dataset['tone'] = tone
   }
+}
+
+// ─── The page ───────────────────────────────────────────────────────────────
+
+/** The page's own parts, which do not need WebGL: the help's icons and the way to the flat editor. */
+function dressPage(): void {
+  for (const slot of document.querySelectorAll<HTMLElement>('[data-icon]')) {
+    // The icon set's own markup (src/ui/icons.ts), named by this page: no data.
+    slot.innerHTML = icon(slot.dataset['icon'] as IconName)
+  }
+  const flat = document.getElementById('flat-editor') as HTMLAnchorElement | null
+  if (!flat) return
+  // The same world and the same access as this page, on the editor that works with a mouse or a finger.
+  const query = new URLSearchParams(location.search)
+  query.delete('mock')
+  const search = query.toString()
+  flat.href = `/viewer.html${search ? `?${search}` : ''}`
 }
 
 function reportFailure(message: string): void {
@@ -585,6 +1228,7 @@ function reportFailure(message: string): void {
 }
 
 async function boot(): Promise<void> {
+  dressPage()
   // The emulator goes in before the renderer is built: three reads the XRWebGLBinding global when a
   // WebXR manager is constructed, and the emulator changes that global. src/main.ts does the same.
   // Dev builds only, like the desktop editor's ?mock=editor hooks: import.meta.env.DEV is a build-time
@@ -599,6 +1243,8 @@ async function boot(): Promise<void> {
   await editor.start()
 }
 
+// A page of the app: it holds the run open, and deletes the camera frames an earlier run kept (../capture/held-frames.ts).
+void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
 boot().catch((error: unknown) => {
   reportFailure(`This browser cannot run the headset editor (${errorMessage(error)}).`)
 })

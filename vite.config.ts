@@ -281,10 +281,11 @@ const FILE_SERVER_DENY = [
 ]
 
 // main.ts's static handler rewrites `/editor` (the Spatial Editor's canonical
-// URL — see README.md, docs/product/UX_FLOW.md) to viewer.html; Vite's dev server has
+// URL — see README.md, docs/product/UX_FLOW.md) to viewer.html; Vite's dev and preview servers have
 // no equivalent, so the same URL falls through to the SPA fallback (index.html,
 // the scanner start screen) instead. Mirror the rewrite here so `/editor` works
-// identically on `vite dev` and the server's production static handler.
+// identically on `vite dev`, `vite preview` (what the systemd and launchd installs run) and the
+// server's production static handler.
 /**
  * `/editor`, `/editor/`, either with a query: viewer.html with that query; null for any other path. The same rule as
  * rewriteEditorPath in server/wp-a-static.ts, which main.ts's static handler uses. This is a copy, not an import, because
@@ -299,16 +300,20 @@ function rewriteEditorPath(pathWithQuery: string): string | null {
 }
 
 function rewriteEditorRoute() {
+  type Middleware = (req: { url?: string }, res: unknown, next: () => void) => void
+  type Server = { middlewares: { use: (fn: Middleware) => void } }
+  const rewrite: Middleware = (req, _res, next) => {
+    // The rule main.ts's static handler applies (rewriteEditorPath above): `/editor`, `/editor/`, either with a query.
+    const rewritten = rewriteEditorPath(req.url ?? '')
+    if (rewritten) req.url = rewritten
+    next()
+  }
+  // Both hooks add the middleware before Vite's own static files and SPA fallback. `vite preview` has its own hook:
+  // without it, the built app answered /editor, and so every view, comment and edit link, with the scanner.
   return {
     name: 'rewrite-editor-route',
-    configureServer(server: { middlewares: { use: (fn: (req: { url?: string }, res: unknown, next: () => void) => void) => void } }) {
-      server.middlewares.use((req, _res, next) => {
-        // The rule main.ts's static handler applies (rewriteEditorPath above): `/editor`, `/editor/`, either with a query.
-        const rewritten = rewriteEditorPath(req.url ?? '')
-        if (rewritten) req.url = rewritten
-        next()
-      })
-    },
+    configureServer(server: Server) { server.middlewares.use(rewrite) },
+    configurePreviewServer(server: Server) { server.middlewares.use(rewrite) },
   }
 }
 
