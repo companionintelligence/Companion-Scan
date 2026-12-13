@@ -233,7 +233,10 @@ import {
 } from './world/rtc_rooms.ts'
 import { pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
+  accountId,
+  accountRole,
   effectiveRole,
+  heldRole,
   redactWorldForCaller,
   ROLE_RANK,
   shareableRoles,
@@ -289,6 +292,8 @@ import {
 import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
 import {
   configFromEnv as portalAuthConfig,
+  headerSessionFor,
+  isOwnerEmail,
   isPersonClipFetch,
   portalConfigProblem,
   registerPortalAuth,
@@ -2245,12 +2250,12 @@ function queueWalkSolve(
   if (solved) return null
   const { job, created } = findOrCreateWorldJob(world, 'colmap-poses', scan.scanId, walk)
   if (created && walk.frameCount < MIN_WALK_KEYFRAMES) {
-    const reason = `only ${walk.frameCount} camera frame(s), and a reconstruction needs at least ${MIN_WALK_KEYFRAMES}. ` +
-      'Walk the room again, further and more slowly.'
+    const remediation = 'Walk the room again, further and more slowly.'
+    const reason = `only ${walk.frameCount} camera frame(s), and a reconstruction needs at least ${MIN_WALK_KEYFRAMES}. ${remediation}`
     job.status = 'completed'
     job.progress = 1
     job.result = `COLMAP skipped: ${reason}`
-    job.artifacts = [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { sessionId: walk.sessionId, skippedReason: reason } }]
+    job.artifacts = [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { sessionId: walk.sessionId, skippedReason: reason, remediation } }]
     stampJobOutcome(job)
     scan.status = 'needs-rescan'
   }
@@ -4586,10 +4591,26 @@ async function worldAccess(
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
   const authorization = c.req.header('authorization')
-  const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
+  const seen = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
+  // A signed-in account holds a role here (SSO-01), and a valid one beside a stale link is not a refusal. The owner's routes
+  // of a Place's visual maps ask for a member token and for nothing else, so they read no account.
+  const account = opts.requireToken ? null : await accountOf(c)
+  const caller: WorldCaller = account ? { ...seen, invalid: false, account: account.role, accountId: account.id } : seen
   const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict })
   return { caller, denied: denial ? c.json(denial.body, denial.status) : null }
+}
+
+/**
+ * The Companion account a request is signed in as, and the role it holds on every world here: an editor, and an owner for the
+ * first account on the allowlist (server/world/world_access.ts, "Accounts"). Read from the session cookie or the Bearer
+ * header and never from a URL (A-03), and only while sign-in is on: a session left over from when it was, with no
+ * allowlist to answer to, holds nothing.
+ */
+async function accountOf(c: WorldRequest): Promise<{ role: MemberRole; id: string } | null> {
+  if (!signInEnabled(scanAuthCfg)) return null
+  const claims = await headerSessionFor(c, scanAuthCfg)
+  return claims ? { role: accountRole(isOwnerEmail(scanAuthCfg, claims.email)), id: accountId(claims.sub) } : null
 }
 
 function objectKey(value: unknown): string | null {
@@ -7800,9 +7821,10 @@ app.post('/worlds/:slug/members', async (c) => {
   return c.json({ member: memberRecord(value.member), token: value.member.token }, 201)
 })
 
-// Revoking a member: the world's owner only, by its owner token, on every install (an install without strict world auth
-// lets a request with no token act as an editor, never as an owner). Any member but an owner; a share link's member is
-// replaced by a new one of its role, so the old link stops working and the Place keeps a link for that role.
+// Revoking a member: the world's owner only, by its owner token or as the owner account, on every install (an install
+// without strict world auth lets a request with no token act as an editor, never as an owner). Any member but an owner; a
+// share link's member is replaced by a new one of its role, so the old link stops working and the Place keeps a link for
+// that role.
 app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const slug = c.req.param('slug')
   const memberId = c.req.param('memberId')
@@ -7810,7 +7832,7 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'owner')
   if (denied) return denied
-  if (caller.member?.role !== 'owner') return c.json({ error: 'The owner\'s token is required to revoke a key' }, 401)
+  if (heldRole(caller) !== 'owner') return c.json({ error: 'The owner\'s token is required to revoke a key' }, 401)
   const target = world.members.find((member) => member.memberId === memberId)
   if (!target) return c.json({ error: 'No such member in this Place' }, 404)
   if (target.role === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
@@ -7891,7 +7913,7 @@ app.post('/worlds/:slug/patches', async (c) => {
       ...(fields.facts ? { facts: fields.facts } : {}),
       ...(fields.create ? { create: fields.create } : {}),
       visible: typeof body.visible === 'boolean' ? body.visible : undefined,
-      actorId: actor?.memberId ?? 'local-editor',
+      actorId: actor?.memberId ?? caller.accountId ?? 'local-editor',
       originTargetId: objectKey(body.originTargetId) ?? undefined,
       ...(guard.kind === 'ok' ? { provenance: guard.provenance } : {}),
       createdAt: new Date().toISOString(),
@@ -7930,7 +7952,7 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
       if (!plan.ok) throw new PlacementRefused(plan.status, plan.message)
       const patch = buildRevertPatch(world.worldId, plan, {
         patchId: `patch-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-        actorId: actor?.memberId ?? 'local-editor',
+        actorId: actor?.memberId ?? caller.accountId ?? 'local-editor',
         createdAt: new Date().toISOString(),
       })
       world.editPatches.push(patch)
@@ -7984,8 +8006,8 @@ app.post('/worlds/:slug/comments', async (c) => {
       scanId,
       thingId,
       areaId,
-      actorId: actor?.memberId ?? 'local-commenter',
-      actorRole: actor?.role ?? 'local',
+      actorId: actor?.memberId ?? caller.accountId ?? 'local-commenter',
+      actorRole: actor?.role ?? caller.account ?? 'local',
       createdAt: new Date().toISOString(),
     }
     ;(world.comments ??= []).push(comment)

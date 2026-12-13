@@ -41,7 +41,7 @@ async function worldFiles(server: RunningServer): Promise<string[]> {
  * Makes a Place with one scan, then does to it, with `opts` as the only credential, everything the README says the
  * routes outside /worlds/<slug> allow. The world's own jobs route has to refuse the same caller.
  */
-async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer?: string }): Promise<void> {
+async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer?: string }, worldRoutes: 'refused' | 'open' = 'refused'): Promise<void> {
   const why = (what: string) => `${what}\n${server.log()}`
   const made = await server.post('/projects', { name: 'A Place' }, opts)
   assertEquals(made.status, 201, why('create the Place'))
@@ -52,8 +52,9 @@ async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer
   await fs.writeFile(`${server.scansDir}/scan-in-a-place.json`, JSON.stringify({ projectId: place.projectId }))
 
   assertEquals((await server.get(`/worlds/${slug}`, opts)).status, 200, why('the Place\'s world is built on first read'))
-  assertEquals((await server.get(`/worlds/${slug}/share`, opts)).status, 401, why('share links'))
-  assertEquals((await server.post(`/worlds/${slug}/jobs`, { type: 'export-world' }, opts)).status, 401, why('the world\'s jobs route'))
+  // With no credential the world's own routes ask for a token. A signed-in account holds a role, so they take it (SSO-01).
+  assertEquals((await server.get(`/worlds/${slug}/share`, opts)).status, worldRoutes === 'open' ? 200 : 401, why('share links'))
+  assertEquals((await server.post(`/worlds/${slug}/jobs`, { type: 'export-world' }, opts)).status, worldRoutes === 'open' ? 202 : 401, why('the world\'s jobs route'))
   const jobCount = async () => (await server.get(`/worlds/${slug}/jobs`, opts)).json<unknown[]>().length
   const jobsBefore = await jobCount()
 
@@ -200,16 +201,21 @@ test('world access, sign-in on (strict world auth)', async (t) => {
     const tokens = await defaultWorldTokens(server)
     const session = await companionSession()
 
-    await t.test('F-05: a signed-in shell reads a world with its session, and still needs the world token to write', async () => {
+    await t.test('F-05: a signed-in shell reads a world with its session, and its account may write (SSO-01)', async () => {
       for (const path of ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs']) {
         assertEquals((await server.get(path, { bearer: session })).status, 200, why(`${path}, session as Bearer`))
       }
       const note = { scope: 'world', targetId: 'note', notes: 'x' }
-      assertEquals((await server.post('/worlds/default/patches', note, { bearer: session })).status, 401, why('session alone, a write'))
+      // The account is an editor of every world here, so a session alone saves: it did not, and the editor opened from
+      // the scanner or an app, which carries no world token, could look and not save.
+      assertEquals((await server.post('/worlds/default/patches', note, { bearer: session })).status, 200, why('session alone, a write'))
       assertEquals((await server.post('/worlds/default/patches', note, { token: tokens.editor, bearer: session })).status, 200, why('editor token beside the session'))
-      assertEquals((await server.get('/worlds/default/frames/scan-x', { bearer: session })).status, 401, why('frames need a viewer token'))
-      // The inventory names keyframes, so it is scan data like the frames (server/inventory.ts).
-      assertEquals((await server.get('/worlds/default/inventory', { bearer: session })).status, 401, why('the inventory needs a viewer token'))
+      // The frames and the inventory name keyframes, so they are scan data (server/inventory.ts): a viewer or better, which
+      // an account is. No scan of that name is in the world.
+      assertEquals((await server.get('/worlds/default/frames/scan-x', { bearer: session })).status, FRAMES_OF_A_SCAN_NOT_THERE, why('frames, a session'))
+      assertEquals((await server.get('/worlds/default/frames/scan-x')).status, 401, why('frames, no credential'))
+      assertEquals((await server.get('/worlds/default/inventory', { bearer: session })).status, 200, why('the inventory, a session'))
+      assertEquals((await server.get('/worlds/default/inventory')).status, 401, why('the inventory, no credential'))
       const inventory = await server.get('/worlds/default/inventory', { token: tokens.viewer })
       assertEquals(inventory.status, 200, why('the inventory, viewer token'))
       assertEquals(inventory.json<{ schemaVersion: number; rows: unknown[] }>().rows, [])
@@ -229,10 +235,11 @@ test('world access, sign-in on (strict world auth)', async (t) => {
 
       assertEquals((await server.get('/worlds')).status, 401, why('the world list is behind the session guard'))
       assertEquals((await server.post('/worlds/default/comments', { body: 'x' })).status, 401, why('comment, no credential'))
-      assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { bearer: session })).status, 401, why('comment, session only'))
+      assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { bearer: session })).status, 201, why('comment, an account'))
       assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { token: tokens.viewer })).status, 403, why('comment, viewer token'))
       assertEquals((await server.post('/worlds/default/comments', { body: 'x' }, { token: tokens.commenter })).status, 201, why('comment, commenter token'))
-      assertEquals((await server.post('/worlds/default/patches/revert', {}, { bearer: session })).status, 401, why('undo, session only'))
+      assertEquals((await server.post('/worlds/default/patches/revert', {}, { bearer: session })).status, UNDO_OF_NOTHING, why('undo, an account: past the gate, with nothing to undo'))
+      assertEquals((await server.post('/worlds/default/patches/revert', {})).status, 401, why('undo, no credential'))
       assertEquals((await server.post('/worlds/default/patches/revert', {}, { token: tokens.commenter })).status, 403, why('undo, commenter token'))
       assertEquals((await server.get('/worlds/default/share', { token: tokens.commenter })).status, 403, why('share, commenter token'))
     })
@@ -252,16 +259,19 @@ test('world access, sign-in on (strict world auth)', async (t) => {
       assertEquals(await worldFiles(server), before)
     })
 
-    await t.test('F-04: strict mode already asks every job for an editor token', async () => {
+    await t.test('F-04: strict mode already asks every job for an editor, which a token or an account is', async () => {
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' })).status, 401)
-      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { bearer: session })).status, 401)
+      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' })).status, 401, 'no credential')
+      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { token: tokens.viewer })).status, 403, 'a viewer')
+      assertEquals((await server.post('/worlds/default/jobs', { type: 'memory-push', scanId: 'x' }, { bearer: session })).status, MEMORY_PUSH_QUEUED, 'an account is an editor, which a job that sends data off the box asks for')
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, { token: tokens.editor })).status, 202)
+      assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, { bearer: session })).status, 202)
     })
 
     // README.md ("Strict world authorisation"): if one of these routes starts to ask for a world token, change both.
     await t.test('the Place, scan and process-scan routes ask for the session and no world token', async () => {
       assertEquals((await server.request('DELETE', '/projects/proj-none')).status, 401, why('no session'))
-      await changePlaceWithNoWorldToken(server, { bearer: session })
+      await changePlaceWithNoWorldToken(server, { bearer: session }, 'open')
     })
 
     // README.md ("Strict world authorisation"): the photos a Place's frames and inventory name (wave 25, ticket 0009).
@@ -293,6 +303,121 @@ test('world access, sign-in on (strict world auth)', async (t) => {
     await server.stop()
   }
 })
+
+// ── A signed-in account holds a role on every world here (SSO-01) ────────────────────────────────────────────────────────
+
+const SECOND_EMAIL = 'second@example.com'
+
+/** The session cookie a browser sends, as server/portal_auth.ts sets it. */
+const cookieOf = (session: string): string => `cs_session=${encodeURIComponent(session)}`
+
+test('SSO-01: a signed-in account saves, comments, shares and queues jobs, by cookie or Bearer, and a session in the URL counts for nothing', async (t) => {
+  const server = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${SECOND_EMAIL}` })
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const tokens = await defaultWorldTokens(server)
+    const first = await companionSession(TEST_EMAIL)
+    const second = await companionSession(SECOND_EMAIL)
+    const note = { scope: 'world', targetId: 'note', notes: 'x' }
+
+    await t.test('a browser\'s cookie and an app\'s Bearer each hold the role, and no credential still holds none', async () => {
+      for (const [how, opts] of [['cookie', { cookie: cookieOf(second) }], ['Bearer', { bearer: second }]] as const) {
+        assertEquals((await server.post('/worlds/default/patches', note, opts)).status, 200, why(`a patch, ${how}`))
+        assertEquals((await server.post('/worlds/default/comments', { body: 'seen' }, opts)).status, 201, why(`a comment, ${how}`))
+        assertEquals((await server.get('/worlds/default/share', opts)).status, 200, why(`the share links, ${how}`))
+        assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' }, opts)).status, 202, why(`a job, ${how}`))
+      }
+      assertEquals((await server.post('/worlds/default/patches', note)).status, 401, why('no credential'))
+    })
+
+    await t.test('a session in ?token= is read as no session: a URL is logged and passed on (A-03)', async () => {
+      assertEquals((await server.post('/worlds/default/patches', note, { token: second })).status, 403, why('a session as ?token='))
+      assertEquals((await server.get('/worlds/default/share', { token: second })).status, 403, why('the share links, a session as ?token='))
+    })
+
+    await t.test('a cookie that is no session, or one left from another key, is no credential, and is no refusal either', async () => {
+      assertEquals((await server.get('/worlds/default', { cookie: 'cs_session=not-a-session' })).status, 200, why('an open read'))
+      assertEquals((await server.post('/worlds/default/patches', note, { cookie: 'cs_session=not-a-session' })).status, 401, why('a write'))
+      assertEquals((await server.post('/worlds/default/patches', note, { cookie: 'cs_session=%E0%A4%A' })).status, 401, why('a cookie that does not decode'))
+      const stranger = await companionSession('stranger@example.com')
+      assertEquals((await server.post('/worlds/default/patches', note, { cookie: cookieOf(stranger) })).status, 401, why('a session of an account off the allowlist'))
+    })
+
+    await t.test('a valid account beside a stale link is not refused, and a stale link alone still is', async () => {
+      assertEquals((await server.get('/worlds/default/share', { cookie: cookieOf(second), token: 'a-link-since-revoked' })).status, 200, why('account and stale link'))
+      assertEquals((await server.get('/worlds/default/share', { token: 'a-link-since-revoked' })).status, 403, why('stale link alone'))
+    })
+
+    await t.test('a caller holds the higher of its link\'s role and its account\'s', async () => {
+      // A viewer link opened by someone signed in: the account is an editor.
+      assertEquals((await server.post('/worlds/default/patches', note, { token: tokens.viewer })).status, 403, why('the viewer link alone'))
+      assertEquals((await server.post('/worlds/default/patches', note, { token: tokens.viewer, cookie: cookieOf(second) })).status, 200, why('the viewer link and an editor account'))
+      // An owner link opened by an editor account: the link is the higher.
+      const links = (await server.get('/worlds/default/share', { token: tokens.owner, cookie: cookieOf(second) })).json<ShareReply>()
+      assertEquals([links.role, 'owner' in links.links], ['owner', true], why('an owner link and an editor account'))
+    })
+
+    await t.test('what an account writes names it by a digest, and not by its email or its name', async () => {
+      await server.post('/worlds/default/comments', { body: 'by the second account' }, { cookie: cookieOf(second) })
+      const comments = await server.get('/worlds/default/comments')
+      assertEquals(comments.status, 200, why('comments read with no credential'))
+      assertMatch(comments.text, /"actorId":\s*"account-[0-9a-f]{12}"/)
+      for (const secret of [SECOND_EMAIL, TEST_EMAIL, 'Test']) assertFalse(comments.text.includes(secret), `the comments hold no "${secret}"`)
+      const patches = await server.get('/worlds/default/patches')
+      assertMatch(patches.text, /"actorId":\s*"account-[0-9a-f]{12}"/)
+      assertFalse(patches.text.includes(SECOND_EMAIL), 'the patches hold no email')
+    })
+
+    await t.test('the first account on the allowlist is the owner, and the others are editors', async () => {
+      const links = async (session: string) => (await server.get('/worlds/default/share', { cookie: cookieOf(session) })).json<ShareReply>()
+      const owner = await links(first)
+      assertEquals(owner.role, 'owner')
+      assert('owner' in owner.links, 'the owner account is given the owner link')
+      const editor = await links(second)
+      assertEquals(editor.role, 'editor')
+      assertEquals(Object.keys(editor.links).sort(), ['commenter', 'editor', 'scanner', 'viewer'], 'an editor account is given none above its role')
+
+      // The record shows every member's token to an owner and only its own to anyone else (F-02).
+      const ownerSees = (await server.get('/worlds/default', { cookie: cookieOf(first) })).text
+      const editorSees = (await server.get('/worlds/default', { cookie: cookieOf(second) })).text
+      for (const [role, token] of Object.entries(tokens)) {
+        assert(ownerSees.includes(token), `the owner account sees the ${role} token`)
+        assertFalse(editorSees.includes(token), `an editor account does not see the ${role} token`)
+      }
+
+      // Revoking is the owner's: an editor may make an agent key and may not take one back.
+      const made = await server.post('/worlds/default/members', { days: 7, label: 'an agent' }, { cookie: cookieOf(second) })
+      assertEquals(made.status, 201, why('an editor account makes an agent key'))
+      const memberId = made.json<{ member: { memberId: string } }>().member.memberId
+      assertEquals((await server.post(`/worlds/default/members/${memberId}/revoke`, {}, { cookie: cookieOf(second) })).status, 403, why('an editor account revokes: below an owner, as an editor token is'))
+      assertEquals((await server.post(`/worlds/default/members/${memberId}/revoke`, {})).status, 401, why('no credential revokes'))
+      assertEquals((await server.post(`/worlds/default/members/${memberId}/revoke`, {}, { cookie: cookieOf(first) })).status, 200, why('the owner account revokes'))
+    })
+  } finally {
+    await server.stop()
+  }
+})
+
+test('SSO-01: with sign-in off, a session left over holds no role, and nobody is made an owner', async () => {
+  const server = await startServer(OPEN_WITH_SESSIONS)
+  try {
+    const left = await companionSession(TEST_EMAIL)
+    const share = await server.get('/worlds/default/share', { cookie: cookieOf(left) })
+    assertEquals(share.status, 200, share.text)
+    assertFalse('owner' in share.json<ShareReply>().links, 'a request with no member token acts as an editor here, never as an owner')
+    const made = await server.post('/worlds/default/members', { days: 7 }, { cookie: cookieOf(left) })
+    assertEquals(made.status, 201, made.text)
+    const memberId = made.json<{ member: { memberId: string } }>().member.memberId
+    assertEquals((await server.post(`/worlds/default/members/${memberId}/revoke`, {}, { cookie: cookieOf(left) })).status, 401, 'the leftover session does not revoke')
+  } finally {
+    await server.stop()
+  }
+})
+
+// What the routes answer once an account is past the gate: no such scan, nothing to undo, a job queued.
+const FRAMES_OF_A_SCAN_NOT_THERE = 404
+const UNDO_OF_NOTHING = 409
+const MEMORY_PUSH_QUEUED = 202
 
 const PHOTO_SESSION = 'sess-kf-photos'
 const OTHER_SESSION = 'sess-kf-elsewhere'

@@ -56,7 +56,8 @@
  *   HUB_TRUSTED_PROXY_CIDRS    proxies besides loopback whose X-Forwarded-* headers are believed: for the
  *                              address above, the per-address budgets and a cookie's Secure flag. A
  *                              Companion Hub writes it (forwarded.ts says what it holds)
- *   PORTAL_OIDC_ALLOWED_EMAILS comma-separated account allowlist (empty = reject)
+ *   PORTAL_OIDC_ALLOWED_EMAILS comma-separated account allowlist (empty = reject). Each account may edit every Place
+ *                              on this server; the first is its owner (isOwnerEmail)
  *   PORTAL_OIDC_JWKS_URI       optional JWKS override (default: the discovered jwks_uri)
  *   PORTAL_OIDC_AUDIENCE       comma-separated accepted aud values (default: client id)
  *   SESSION_SECRET             HMAC key for the session cookie and the shells' tokens. Unset or blank,
@@ -458,6 +459,14 @@ export function isAllowedEmail(cfg: PortalAuthConfig, email: string | undefined 
 }
 
 /**
+ * Whether `email` is the owner account of this server: the first on the allowlist, which is the one the person who set
+ * the server up writes first. The rest of the list are editors (server/world/world_access.ts, `accountRole`).
+ */
+export function isOwnerEmail(cfg: PortalAuthConfig, email: string | undefined | null): boolean {
+  return !!email && cfg.allowedEmails[0] === email.trim().toLowerCase()
+}
+
+/**
  * The claims of one token when it is a valid session of an allowlisted account, else null. The one test every reader of
  * a session applies: the guard below, whoami, and main.ts's world routes, which are sent a session as Bearer by a
  * signed-in shell and must not read it as a bad world token (F-05).
@@ -469,9 +478,10 @@ export async function sessionClaimsFor(token: string, cfg: PortalAuthConfig): Pr
 
 /**
  * The Companion Account session a request carries in a header: the session cookie in a browser, or the shell's Bearer
- * token in the app. Never one in the URL. Only an allowlisted email counts.
+ * token in the app. Never one in the URL. Only an allowlisted email counts. The world routes ask it too, to give the
+ * account a role there (server/world/world_access.ts).
  */
-async function headerSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+export async function headerSessionFor(c: HeaderReader, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const candidates: string[] = []
   const sess = cookie(c, SESSION_COOKIE)
   if (sess) candidates.push(sess)
@@ -649,7 +659,12 @@ const SHELL_EXCHANGE_WINDOW_MS = 60_000
 /** A PKCE verifier or challenge: 32 random bytes, base64url, 43 characters. */
 const PKCE_SHAPE = /^[A-Za-z0-9_-]{43}$/
 
-function cookie(c: Context, name: string): string | null {
+/** What reading a header takes of a request: a Hono context, or the part of one a world route hands on. */
+export interface HeaderReader {
+  req: { header(name: string): string | undefined }
+}
+
+function cookie(c: HeaderReader, name: string): string | null {
   const header = c.req.header('cookie') ?? ''
   for (const part of header.split(/;\s*/)) {
     const eq = part.indexOf('=')
