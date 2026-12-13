@@ -2,7 +2,7 @@
  * The export-world job with `payload.includeLayers` (G16), over HTTP on a spawned server (server/main.ts
  * `_runExportWorldJob`, `exportLayerSources`): each scan's layer files on disk go under its node in `<slug>.world.glb`,
  * a scan with no layers is exported as it was, a record whose file is gone is not offered, and a job that does not ask
- * gets no layers.
+ * gets no layers. A share link reads none of the scan's recorded owner (server/scan_owner.ts), in the export or around it.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/server/server_core_world_export_layers.test.ts
  */
@@ -15,7 +15,7 @@ import { upsertScanLayer } from '../../../server/layers/scan_layers.ts'
 import { buildSplatLayerGlb, splatLayerPlacement } from '../../../server/layers/splat_layer.ts'
 import { lidarLayerRecord, writeLidarLayerGlb } from '../../../server/layers/lidar_layer.ts'
 import { pointsScanDocument, splatDocument, writeGlb } from './layers_fixture.ts'
-import { startServer, waitForJob, type RunningServer } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, type RunningServer } from './server_core_harness.ts'
 
 const ROOM = '1700000000101_room.glb'
 const HALL = '1700000000102_hall.glb'
@@ -86,6 +86,42 @@ test('export-world with includeLayers: each scan\'s layers on disk under its nod
     const plainMetadata = plain.job.artifacts?.find((artifact) => artifact.type === 'world-glb')?.metadata ?? {}
     assertFalse(Object.hasOwn(plainMetadata, 'layerCount'), JSON.stringify(plainMetadata))
     assertEquals(plain.scanNode(ROOM).listChildren().map((node) => node.getName()), ['Points'])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a share link to a world whose scan records its owner: nothing it reads carries the owner\'s email', async () => {
+  const server = await startServer(SIGN_IN_ON, async (dirs) => {
+    await seed(dirs)
+    const owner = { sub: `sub-${TEST_EMAIL}`, email: TEST_EMAIL }
+    await fs.writeFile(`${dirs.scansDir}/1700000000101_room.json`, JSON.stringify({ name: 'Room', pointCount: 8, owner }))
+  })
+  try {
+    const session = await companionSession()
+    const tokens = await defaultWorldTokens(server)
+    const queued = await server.request('POST', '/worlds/default/jobs', { bearer: tokens['owner']!, json: { type: 'export-world', payload: { includeLayers: true } } })
+    assertEquals(queued.status, 202, `${queued.text}\n${server.log()}`)
+    const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { token: tokens['owner']! })
+    assertEquals(job.status, 'completed', `${job.error ?? job.result}\n${server.log()}`)
+    const viewer = { token: tokens['viewer']! }
+    for (const path of [
+      '/worlds/default',
+      '/worlds/default/jobs',
+      '/worlds/default/inventory',
+      '/worlds/default/export.glb',
+      `/worlds/default/scans/${ROOM}`,
+    ]) {
+      const reply = await server.get(path, viewer)
+      assertEquals(reply.status, 200, `${path}: ${reply.text.slice(0, 200)}`)
+      assertFalse(Buffer.from(reply.body).includes(TEST_EMAIL), `${path} carries the owner's email`)
+    }
+    // The scan's own layer routes are not the share link's to read.
+    for (const path of [`/scans/${ROOM}/layers`, `/scans/${ROOM}/bundle.glb`, '/scans']) {
+      assertEquals((await server.get(path, viewer)).status, 401, path)
+    }
+    assertFalse((await server.get(`/scans/${ROOM}/layers`, { bearer: session })).text.includes(TEST_EMAIL))
+    assertFalse(Buffer.from((await server.get(`/scans/${ROOM}/bundle.glb`, { bearer: session })).body).includes(TEST_EMAIL))
   } finally {
     await server.stop()
   }
