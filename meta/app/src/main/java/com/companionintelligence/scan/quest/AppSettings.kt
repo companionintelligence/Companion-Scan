@@ -102,6 +102,20 @@ class AppSettings(
         get() = prefs.getString(KEY_SPLAT, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SPLAT, value).apply()
 
+    /**
+     * Settings' Stylus row: off, or the hand a Logitech MX Ink is held in. Off until it is set; a kept value this build
+     * does not know, or one that is not text, reads as off.
+     */
+    var stylus: Stylus
+        get() = Stylus.stored(
+            try {
+                prefs.getString(KEY_STYLUS, null)
+            } catch (e: ClassCastException) {
+                null
+            },
+        )
+        set(value) = prefs.edit().putString(KEY_STYLUS, value.stored).apply()
+
     /** The Companion Account page has asked the Portal for a code by itself once: later launches wait for New code. */
     var accountOffered: Boolean
         get() = prefs.getBoolean(KEY_ACCOUNT_OFFERED, false)
@@ -412,6 +426,7 @@ class AppSettings(
         const val KEY_DATASET = "recordLocalDataset"
         const val KEY_MIRROR = "mirrorSplat"
         const val KEY_SPLAT = "splatInput"
+        const val KEY_STYLUS = "stylus"
         const val KEY_SEALED_PENDING = "sealed.signInPending"
         const val KEY_SEALED_SESSION = "sealed.session"
         const val KEY_SEALED_PORTAL = "sealed.portalAccount"

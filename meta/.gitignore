@@ -3,4 +3,6 @@ build/
 .kotlin/
 local.properties
 app/build/
+# CMake's build folders for the MX Ink layer (externalNativeBuild).
+app/.cxx/
 *.apk

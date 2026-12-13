@@ -26,7 +26,8 @@
 
     <!-- Tracked hands, from Meta's "Enable Hand Tracking" page (checked 2026-12-05): without these Horizon OS gives
          the app no hands, and on the owner's Quest 3 (2026-12-05) the panel could not be used with them at all. Not
-         required, so controllers still work. The panel hovers over the left hand (HandPanel.kt). -->
+         required, so controllers still work. The panel hovers over the left hand, or the right one while a stylus is set
+         for the left (HandPanel.kt, Stylus.kt). -->
     <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
     <uses-feature android:name="oculus.software.handtracking" android:required="false" />
 
@@ -48,7 +49,7 @@
             android:name="com.oculus.supportedDevices"
             android:value="quest3|quest3s" />
 
-        <!-- Hand tracking at the higher rate Meta's hand tracking page offers: the panel follows the left hand. -->
+        <!-- Hand tracking at the higher rate Meta's hand tracking page offers: the panel follows a hand. -->
         <meta-data
             android:name="com.oculus.handtracking.frequency"
             android:value="HIGH" />

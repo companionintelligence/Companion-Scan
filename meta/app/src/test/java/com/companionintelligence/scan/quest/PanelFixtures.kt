@@ -98,6 +98,8 @@ internal object PanelFixtures {
         signInHeld: Boolean = false,
         signInKeeping: Boolean = false,
         startWaiting: Boolean = false,
+        stylus: Stylus = Stylus.OFF,
+        mxInk: MxInkFinding = MxInkFinding.NONE,
     ) = PanelInputs(
         capture = capture,
         upload = upload,
@@ -120,6 +122,8 @@ internal object PanelFixtures {
         signInHeld = signInHeld,
         signInKeeping = signInKeeping,
         startWaiting = startWaiting,
+        stylus = stylus,
+        mxInk = mxInk,
     )
 
     /** What discovery finds for Ana: the Scan server and the Memory on her Hub. */
@@ -258,6 +262,13 @@ internal object PanelFixtures {
 
     /** Server saved, signed in, camera streaming, nothing sent yet. */
     fun ready() = inputs()
+
+    /** Ready, with Settings' Stylus row on [stylus]: a Logitech MX Ink in that hand. */
+    fun stylus(stylus: Stylus) = inputs(stylus = stylus)
+
+    /** Ready, Settings' Stylus row on [stylus], and the MX Ink layer active and finding the stylus in [hand]. */
+    fun mxInkFound(stylus: Stylus, hand: Hand) =
+        inputs(stylus = stylus, mxInk = MxInkFinding(active = true, left = hand == Hand.LEFT, right = hand == Hand.RIGHT))
 
     fun noServer() = inputs(serverAddress = "", session = null)
 

@@ -1,9 +1,10 @@
 /**
  * The Quest app's third-party notices (scripts/native/third-party-notices.mjs --shell quest): its release build's
  * dependency lock (meta/app/gradle.lockfile) against what meta/app/build.gradle.kts declares, the licence each locked
- * library gets, the Meta Spatial SDK's notice and agreement, and the two files the SDK's AARs carry. Everything here
- * reads the repo, a temporary folder or stand-ins, except the whole generation at the end, which reads the AARs from
- * the Gradle cache that the Quest app's build fills, and is skipped where they are not.
+ * library gets, the Meta Spatial SDK's notice and agreement, the two files the SDK's AARs carry, and the OpenXR headers
+ * vendored for the MX Ink layer. Everything here reads the repo, a temporary folder or stand-ins, except the whole
+ * generation at the end, which reads the AARs from the Gradle cache that the Quest app's build fills, and is skipped
+ * where they are not.
  *
  * What this cannot see: the transitive libraries, which only Gradle resolves. The Quest Build workflow's step
  * 'Check the release dependency lock against Gradle' confirms the lock when someone dispatches it: in meta/,
@@ -14,7 +15,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +26,8 @@ import {
   META_SPATIAL_SDK_NOTICE,
   QUEST_LICENCES,
   QUEST_LOCKFILE,
+  QUEST_OPENXR_HEADERS,
+  QUEST_OPENXR_HEADERS_DIR,
   QUEST_PRODUCT,
   TEXTS_DIR,
   androidLicenceTexts,
@@ -210,7 +214,8 @@ test("a BOM the lockfile pins is left out of the Quest notices, as it is of the 
     '',
   ].join('\n')
   const { notices, metaSdkNotices } = build({ lockfile, readMetaSdk })
-  assert.deepEqual(notices.components.map((c) => c.name), ['com.microsoft.onnxruntime:onnxruntime-android'], 'a BOM, even one no entry names, is not listed and does not stop the notices')
+  assert.deepEqual(notices.components.map((c) => c.name), ['com.microsoft.onnxruntime:onnxruntime-android', QUEST_OPENXR_HEADERS.name],
+    'a BOM, even one no entry names, is not listed and does not stop the notices; the vendored OpenXR headers follow the libraries')
   assert.deepEqual(entriesFor('org.jetbrains.kotlinx:kotlinx-serialization-bom'), [], 'the table names no BOM')
   assert.deepEqual(asked, [], 'with no SDK module pinned, no AAR is read')
   assert.equal(metaSdkNotices, null)
@@ -312,9 +317,9 @@ test('the Quest notices list each pinned library once, by name, at its pinned ve
   // Every pin but the BOMs, once, in order of name.
   assert.ok(pins.some((l) => l.artifact.endsWith('-bom')), 'control: the lockfile pins BOMs')
   const names = pins.filter((l) => !l.artifact.endsWith('-bom')).map((l) => `${l.group}:${l.artifact}`).sort()
-  assert.deepEqual(notices.components.map((c) => c.name), names)
+  assert.deepEqual(notices.components.map((c) => c.name), [...names, QUEST_OPENXR_HEADERS.name], 'the libraries, then the vendored OpenXR headers')
   assert.ok(!notices.components.some((c) => c.name.endsWith('-bom')), 'no BOM is listed: it puts nothing in the APK')
-  for (const component of notices.components) {
+  for (const component of notices.components.slice(0, names.length)) {
     const pin = pins.find((l) => `${l.group}:${l.artifact}` === component.name)!
     const [entry] = entriesFor(component.name)
     assert.equal(component.group, 'quest', component.name)
@@ -335,11 +340,56 @@ test('the Quest notices list each pinned library once, by name, at its pinned ve
   assert.match(printed, /^Scan for Quest 0\.1\.0 - third-party notices\nFor: Scan for Quest \(meta\/\), release APK\n/)
   assert.ok(printed.includes('\n== Libraries in the Quest app (from meta/app/gradle.lockfile) ==\n'))
   assert.ok(!printed.includes('Android runtime and libraries'), "none of the Android app's headings")
+  assert.ok(printed.includes(`\n== Components no package manager lists ==\n\n* ${QUEST_OPENXR_HEADERS.name} 1.1.65: Apache-2.0 OR MIT\n`),
+    'the OpenXR headers, as vendored code')
   const sdkModules = notices.components.filter((c) => c.name.startsWith('com.meta.spatial:')).map((c) => `${c.name} ${c.version}`)
   assert.equal(sdkModules.length, 5)
   assert.ok(printed.includes(`\n---- Applies to: ${sdkModules.join(', ')}\n\n${META_SPATIAL_SDK_NOTICE}\n\n---- Applies to: ${sdkModules.join(', ')}\n\n${META_AGREEMENT}\n`),
     "the SDK's notice under its modules' names, then its agreement")
   assert.match(renderNotices(notices, '0.1.0'), /^Companion Scan 0\.1\.0 - third-party notices\n/, 'the first line names Companion Scan unless told otherwise')
+})
+
+/** A file's git blob SHA, as `git hash-object` gives it: the SHA-1 of "blob <size>\0" and the bytes. */
+const blobSha = (bytes: Buffer) => createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])).digest('hex')
+
+/** Every file under `dir`, by its path from there with forward slashes. */
+function filesUnder(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+    ? filesUnder(join(dir, entry.name), `${prefix}${entry.name}/`)
+    : [`${prefix}${entry.name}`])).sort()
+}
+
+test('the OpenXR headers the MX Ink layer is compiled against are the files their README names, unmodified, and the notices list them with the LICENSE beside them', () => {
+  const readme = readFileSync(join(QUEST_OPENXR_HEADERS_DIR, 'README.md'), 'utf8')
+  const rows = [...readme.matchAll(/^\| ((?:include\/openxr\/)?[\w.]+) \| ([0-9a-f]{40}) \| (\d+) \|$/gm)].map(([, path, sha, bytes]) => ({ path: path!, sha: sha!, bytes: Number(bytes) }))
+  const headers = ['openxr.h', 'openxr_platform.h', 'openxr_platform_defines.h', 'openxr_loader_negotiation.h'].map((name) => `include/openxr/${name}`)
+  assert.deepEqual(rows.map((row) => row.path), [...headers, 'LICENSE'], 'the README names the four headers and the LICENSE, each with its blob SHA and size')
+  for (const { path, sha, bytes } of rows) {
+    const data = readFileSync(join(QUEST_OPENXR_HEADERS_DIR, path))
+    assert.equal(data.length, bytes, `${path}: the size the README gives`)
+    assert.equal(blobSha(data), sha, `${path}: unmodified, as git hash-object gives it`)
+  }
+  assert.deepEqual(filesUnder(QUEST_OPENXR_HEADERS_DIR), [...headers, 'LICENSE', 'README.md'].sort(), 'the folder holds nothing else')
+  assert.ok(readme.includes('[KhronosGroup/OpenXR-SDK](https://github.com/KhronosGroup/OpenXR-SDK), tag `release-1.1.65`'), 'the README names the source and the tag')
+  assert.ok(readme.includes('SPDX `Apache-2.0 OR MIT`') && readme.includes('are unmodified'), 'and the licence, and that the files are unmodified')
+  for (const header of headers) {
+    assert.ok(readFileSync(join(QUEST_OPENXR_HEADERS_DIR, header), 'utf8').includes('SPDX-License-Identifier: Apache-2.0 OR MIT'), `${header} states the licence the notices give`)
+  }
+  assert.ok(readFileSync(join(QUEST_OPENXR_HEADERS_DIR, headers[0]!), 'utf8').includes('#define XR_CURRENT_API_VERSION XR_MAKE_VERSION(1, 1, 65)\n'),
+    'openxr.h is the release the notices name')
+  assert.ok(read('.gitattributes').includes('\n/meta/app/src/main/cpp/third_party/openxr/** -text\n'), 'no checkout converts their line endings')
+  // In the notices, after the libraries, with the LICENSE kept beside them.
+  assert.equal(QUEST_OPENXR_HEADERS.group, 'vendored', 'as the web shells list their vendored code')
+  assert.equal(QUEST_OPENXR_HEADERS.licence, 'Apache-2.0 OR MIT')
+  assert.equal(QUEST_OPENXR_HEADERS.version, '1.1.65')
+  assert.equal(QUEST_OPENXR_HEADERS.source, 'https://github.com/KhronosGroup/OpenXR-SDK/tree/release-1.1.65')
+  const { readMetaSdk } = standIn()
+  const { notices } = build({ lockfile: `${lockLine('com.microsoft.onnxruntime:onnxruntime-android', '1.32.0')}\n`, readMetaSdk })
+  const listed = notices.components.find((c) => c.name === QUEST_OPENXR_HEADERS.name)!
+  assert.deepEqual({ ...listed, texts: undefined }, { ...QUEST_OPENXR_HEADERS, texts: undefined })
+  const licence = readFileSync(join(QUEST_OPENXR_HEADERS_DIR, 'LICENSE'), 'utf8').trim()
+  assert.match(licence, /^Apache License\n\s+Version 2\.0, January 2004\n/)
+  assert.deepEqual(listed.texts.map((id) => notices.texts[id]), [licence], 'its text is the LICENSE beside the headers')
 })
 
 // The whole generation, as `node scripts/native/third-party-notices.mjs --shell quest` runs it after the app's build:
@@ -364,7 +414,8 @@ test("the Quest notices are written with the SDK's own agreement, and its notice
     assert.ok(text.includes(`\n\n${agreement}\n`), 'the agreement as the AAR carries it')
     assert.equal(text.split(META_AGREEMENT + '\n').length - 1, 1, 'printed once for the five modules')
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'third-party-notices.json'), 'utf8')), JSON.parse(JSON.stringify(notices)), 'and the JSON a merge reads')
-    assert.equal(notices.components.length, locked().filter((l) => !l.artifact.endsWith('-bom')).length, 'every pin but the BOMs')
+    assert.equal(notices.components.length, locked().filter((l) => !l.artifact.endsWith('-bom')).length + 1, 'every pin but the BOMs, and the OpenXR headers')
+    assert.deepEqual(notices.components.filter((c) => c.group !== 'quest').map((c) => c.name), [QUEST_OPENXR_HEADERS.name])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -10,9 +10,10 @@ import kotlin.math.exp
 
 /**
  * Where the control panel goes, as plain math, the way Companion Scan's Unity app places its hand panel
- * (companion-unity `HandPanelPlacement` and `HandPanelAnchor`): above the left hand, its lower edge [LIFT] over the
- * hand and its centre [OUTWARD] beyond it, away from the head along the floor, turned to face the eyes in yaw and
- * pitch and never rolled, so it reads level however the wrist turns. With no hand tracked it sits in front of the eyes.
+ * (companion-unity `HandPanelPlacement` and `HandPanelAnchor`): above the panel's hand (the left hand, or the right one
+ * while a stylus is set for the left: PanelHands), its lower edge [LIFT] over the hand and its centre [OUTWARD] beyond
+ * it, away from the head along the floor, turned to face the eyes in yaw and pitch and never rolled, so it reads level
+ * however the wrist turns. The same numbers serve either hand. With no hand tracked it sits in front of the eyes.
  *
  * A panel's +Z points away from the viewer, as in [com.companionintelligence.scan.quest.pose.CoordinateConversions.yawFacing].
  */
@@ -72,12 +73,14 @@ object HandPanelPlacement {
 }
 
 /**
- * Moves the panel over the left hand each frame, as Companion Scan's Unity `HandPanelAnchor` does:
- * - it follows the hand smoothly ([FOLLOW_S]);
- * - while the other hand is close to it ([REACH_M]) it holds still, since a panel that moves while the other hand
- *   reaches for it gets missed presses, unless its own hand moves away by more than [BREAK_HOLD_M];
- * - when the left hand has not been tracked for [LOST_GRACE_MS], it goes in front of the eyes once and stays there
- *   until the hand is back. A controller counts as the hand: the panel then hovers above the left controller.
+ * Moves the panel over its hand each frame, as Companion Scan's Unity `HandPanelAnchor` does. The panel's hand is the
+ * left one, or the right one while a stylus is set for the left (PanelHands); the pressing hand is the other, with the
+ * stylus when there is one:
+ * - it follows the panel's hand smoothly ([FOLLOW_S]);
+ * - while the pressing hand (or the stylus in it) is close to it ([REACH_M]) it holds still, since a panel that moves
+ *   while it is reached for gets missed presses, unless its own hand moves away by more than [BREAK_HOLD_M];
+ * - when the panel's hand has not been tracked for [LOST_GRACE_MS], it goes in front of the eyes once and stays there
+ *   until the hand is back. A controller counts as the hand: the panel then hovers above that controller.
  *
  * Plain math, no Spatial SDK types: ImmersiveActivity reads the poses and writes [update]'s result to the panel.
  */
@@ -98,20 +101,21 @@ class HandPanelFollower(private val panelHeight: Double) {
     }
 
     /**
-     * The panel's pose for this frame, or null to leave it where it is. [leftHand] and [rightHand] are null when that
-     * hand is not tracked; [dtS] is the time since the last frame, in seconds.
+     * The panel's pose for this frame, or null to leave it where it is. [panelHand] is where the hand the panel floats
+     * over is, and [pressingHand] where the hand that presses it is (the stylus, when one is set); each is null when that
+     * hand is not tracked. [dtS] is the time since the last frame, in seconds.
      */
-    fun update(nowMs: Long, dtS: Double, head: RigidPose, leftHand: Vec3?, rightHand: Vec3?): RigidPose? {
+    fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?): RigidPose? {
         val current = pose
-        if (leftHand != null) {
+        if (panelHand != null) {
             lastTrackedMs = nowMs
             inFront = false
-            if (current != null && rightHand != null && (rightHand - current.position).length() < REACH_M) {
-                val from = holdFrom ?: leftHand.also { holdFrom = it }
-                if ((leftHand - from).length() < BREAK_HOLD_M) return null
+            if (current != null && pressingHand != null && (pressingHand - current.position).length() < REACH_M) {
+                val from = holdFrom ?: panelHand.also { holdFrom = it }
+                if ((panelHand - from).length() < BREAK_HOLD_M) return null
             }
             holdFrom = null
-            val target = HandPanelPlacement.aboveHand(leftHand, head.position, panelHeight)
+            val target = HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight)
             val next = if (current == null) target else lerpPose(current, target, follow(dtS))
             pose = next
             return next

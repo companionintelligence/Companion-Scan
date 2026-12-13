@@ -6,6 +6,11 @@
 /public/xr*.js -text
 /public/resources/** -text
 
+# The Quest app's OpenXR headers are Khronos's files, unmodified, and their README gives each file's git blob SHA,
+# which tests/unit/node/quest_notices.test.ts checks against the copy on disk. A checkout that converts line endings
+# changes the files and fails that check. Never convert them.
+/meta/app/src/main/cpp/third_party/openxr/** -text
+
 # LemmaScript writes its proofs with LF and compares them with the committed ones byte for byte,
 # and spec:sign plants its bug by removing one LF-terminated line, so a checkout that converts
 # line endings fails spec:sign on the conversion alone. Keep the folder LF everywhere.

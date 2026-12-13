@@ -53,6 +53,10 @@ internal data class PanelInputs(
     val signInKeeping: Boolean = false,
     /** A Start waits for the account's Scan server to be found, or for a sign-in to be finished (StartWait). */
     val startWaiting: Boolean = false,
+    /** Settings' Stylus row: the main page's help line says how a stylus presses, and which hand the panel follows. */
+    val stylus: Stylus = Stylus.OFF,
+    /** What the MX Ink layer says of the stylus (MxInkFinding.of): where it is held, ahead of [stylus]'s hand. */
+    val mxInk: MxInkFinding = MxInkFinding.NONE,
 )
 
 /**
@@ -117,6 +121,9 @@ internal object PanelStatus {
             consent = consent(i.consentServer ?: server?.toString()),
             canWithdraw = !withdrawing && canWithdraw(u),
             withdrawing = withdrawing,
+            stylus = i.stylus,
+            stylusHand = i.stylus.heldHand(i.mxInk),
+            mxInkFound = i.mxInk.found(i.stylus.hand),
         )
     }
 
