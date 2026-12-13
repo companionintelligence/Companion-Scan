@@ -2,8 +2,7 @@
  * A scan's pose on Earth as the Memory push sends it (G23, ./memory_push.ts): where the scan is now that people placed it,
  * moved in the editor or put on the map, which the capture's own fix in the event's `location` is not.
  *
- * It reads the shapes the geo-map package gives a scan's pose in (its src/world/scan-geo.ts, read as that package had it
- * while this was built; this tree has neither the route nor the reader): the `pose` of the geo-pose route's reply
+ * It reads the shapes a scan's pose is given in (src/world/scan-geo.ts): the `pose` of the geo-pose route's reply
  * (`GET /worlds/:slug/scans/:scanId/geo-pose`, ScanGeoPoseReply), that pose alone (ScanEarthPose), or the result of
  * `scanGeoPoseOf(world, scan)`, which adds the OGC GeoPose Basic-Quaternion of the scan's frame. A result that says there
  * is no pose (`ok: false`), and a pose with no finite latitude and longitude in range, is none.
@@ -13,8 +12,8 @@
  * sends no heading, so a magnetic bearing is never sent as a true one. The phone's compass at export stays in `location`,
  * labelled with the north the capture's sidecar names: magnetic unless it says true (./memory_push.ts).
  *
- * INTEGRATION (geo-map): server/main.ts gives the push `geoPose: scanGeoPoseOf(placed, scan)` (see _runMemoryPushJob), which
- * this reads as it is; the types here can then be swapped for that package's.
+ * server/main.ts gives the push `geoPose: scanGeoPoseOf(placed, scan)` (see _runMemoryPushJob), which this reads as it is.
+ * The types here stay the push's own reading of it, so the push takes the route's reply or the pose alone as well.
  *
  * Node-API-free.
  */

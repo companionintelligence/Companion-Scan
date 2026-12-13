@@ -20,8 +20,10 @@ import { enuToGeodetic, sceneFromEnu } from '../../../src/world/enu.ts'
 import { twoPointToProjectTransform } from '../../../src/world/geo.ts'
 import { buildGeoreference } from '../../../src/world/georef.ts'
 import type { GeoSession } from '../../../src/world/geo-session.ts'
+import { scanGeoPoseOf } from '../../../src/world/scan-geo.ts'
 import type { EditPatch, Project, ProjectGeoreference, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { gridMatrix, multiplyColumnMajor, placeCalibratedScan } from '../../../server/world/world_origin.ts'
+import { memoryGeoPose } from '../../../server/memory_geo_pose.ts'
 import { composeYUpTransform } from '../../../src/world/geo.ts'
 import { type RunningServer, readWorld, startServer, writeScan } from './georef_server_support.ts'
 import { FIRST_SCANS, HEADING_MARKER, LANDMARK, PROJECT_TRANSFORM, sidecarOf } from './world_placement_fixtures.ts'
@@ -607,9 +609,9 @@ test('the export job says where the Place is, or that nobody has said, and write
     }
   })
 
-test('the Companion Memory push says where the Place is: the georeference of its world, or an explicit null', async () => {
+test('the Companion Memory push says where the Place is: the georeference of its world, or an explicit null, and where its scan is now', async () => {
     // A stand-in for Companion Memory: it takes the upload and the event, and keeps the events.
-    const events: Array<{ payload: { spatial_frame?: { georeference?: Record<string, unknown> | null } } }> = []
+    const events: Array<{ payload: { spatial_frame?: { georeference?: Record<string, unknown> | null }; geo_pose?: unknown } }> = []
     const memory = await serveFetch(async (request) => {
       const path = new URL(request.url).pathname
       if (path === '/files/upload') {
@@ -658,6 +660,12 @@ test('the Companion Memory push says where the Place is: the georeference of its
       const block = placed1.payload.spatial_frame?.georeference as { bearingDeg: number; origin: { lat: number; lng: number }; georefVersion: number; crs: string; confirmedAt: string | null }
       assertEquals([block.bearingDeg, block.origin.lat, block.origin.lng, block.georefVersion, block.crs], [30, LONDON.lat, LONDON.lng, 1, 'WGS84'])
       assertEquals(typeof block.confirmedAt, 'string')
+      // And where the scan sits on Earth under it, heading from true north: the pose the editor's world gives it (G23).
+      const world = await readWorld(server, '/projects/proj-1/world')
+      const sent = memoryGeoPose(scanGeoPoseOf(world, world.scans[0]!))
+      assert(sent, 'the placed scan has a pose')
+      assertEquals(sent.north_reference, 'true')
+      assertEquals(placed1.payload.geo_pose, JSON.parse(JSON.stringify(sent)))
     } finally {
       await server.stop()
       await memory.close()

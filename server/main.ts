@@ -351,6 +351,7 @@ import {
 } from './world/patch_validate.ts'
 import { storeUploadedScan } from './world/scan_store.ts'
 import { baseRevisionOf, currentPatchRevision, expectedVersionOf, newerConflicts, nextUpdatedAt, stampPatchRevision } from '../src/world/patch-revision.ts'
+import { scanGeoPoseOf } from '../src/world/scan-geo.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { scanObjectEdits } from '../src/shared/scan-object-edits.ts'
@@ -6978,9 +6979,9 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       // What people did to the scan's tags in the editor goes with it (TAM-2, src/shared/scan-object-edits.ts), and the
       // version it names counts the scan's own patches too: a rename, its notes, a move, its place on the map (G23).
       edits: scanObjectEdits(placed, scan),
-      // INTEGRATION (geo-map, G23): `geoPose: scanGeoPoseOf(placed, scan)` (that package's src/world/scan-geo.ts) goes here,
-      // so the scan's pose on Earth as people placed it is sent as `geo_pose` (server/memory_geo_pose.ts). This tree has no
-      // reader of it, so no `geo_pose` is sent yet.
+      // Where the scan is on Earth now that people placed it (moved in the editor or put on the map), sent as `geo_pose`
+      // (server/memory_geo_pose.ts). The scan's row is the one of the world just read, placed under the Place as it is now.
+      geoPose: scanGeoPoseOf(placed, placed.scans.find((row) => row.scanId === scan.scanId) ?? scan),
     })
 
     await commitWorldJob(slug, jobId, (currentJob) => {
