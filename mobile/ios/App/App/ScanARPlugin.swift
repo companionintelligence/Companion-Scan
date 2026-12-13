@@ -594,6 +594,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         let endForGonePage = {
             self.pageGeneration += 1
             self.stopLocationFeed()
+            // The page asked for Core Location's heading once a second (heading()); a page that goes cannot ask it to stop, and
+            // the location and compass would run until the app is closed.
+            self.headingStream?.stop()
             self.endSession {}
         }
         // The reset runs on the main queue. A call from the page comes on the bridge's queue.

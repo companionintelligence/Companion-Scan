@@ -231,6 +231,13 @@ test('an iOS ARKit walk keeps the screen awake, and the end of its session puts 
   assert.match(read('mobile/ios/SplatKit/Sources/SplatSolve/UI/SplatSolveModel.swift'), /screen = \.capturing\s+keepAwake\(true\)/, 'the splat capture does so too')
 })
 
+// Read, not run: no iPhone has been timed on this. A page that goes cannot ask for the stop itself.
+test('an iOS page that goes stops Core Location’s heading updates with its location feed', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const gone = swiftMethod(plugin, 'public override func removeAllListeners(_ call: CAPPluginCall) {')
+  assert.match(gone, /self\.stopLocationFeed\(\)(\s*\/\/[^\n]*)*\s+self\.headingStream\?\.stop\(\)\s+self\.endSession \{\}/)
+})
+
 test('the Capacitor app id matches the Android applicationId and the iOS bundle id', () => {
   assert.equal(config.appId, 'com.companionintelligence.scan')
   assert.match(read('mobile/android/app/build.gradle'), /applicationId "com\.companionintelligence\.scan"/)
