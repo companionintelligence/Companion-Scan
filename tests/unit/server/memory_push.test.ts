@@ -2077,6 +2077,34 @@ test('push: a moved tag in the optimizer\'s GLB is sent where the editor drew it
   assertEquals('moved_by_hand' in unread, false)
 })
 
+test('push: a Thing a person put somewhere from the headset is sent there, in the scan\'s frame, its measured box as it was (TAM-2)', async () => {
+  // The scan sits 10 m along x in the Place, and the headset moved the table's Thing: a place in the Place's frame only.
+  const placed = { ...SCAN, localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1] } as ScanManifest
+  const world = {
+    things: [{ thingId: 'thing-table' }],
+    thingObservations: [{ observationId: 'obs-1', thingId: 'thing-table', scanId: SCAN.scanId, targetId: `${SCAN.scanId}:table_001:lod` }],
+    editPatches: [{
+      patchId: 'patch-1', worldId: 'world-a', scanId: SCAN.scanId, targetId: 'thing-table', scope: 'thing',
+      createdAt: '2026-12-04T10:01:00.000Z', transform: { position: { x: 14, y: 0.4, z: -2 } },
+    }],
+  } as unknown as Parameters<typeof scanObjectEdits>[0]
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': FACTS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), placed, { scansDir: dir, edits: scanObjectEdits(world, placed) })
+    const [table, chair] = payloadOf(srv.seen).mesh_objects as Array<Record<string, unknown>>
+    assertDeepEquals(table!.world_pos, { x: 4, y: 0.4, z: -2 })
+    assertEquals(table!.moved_by_hand, true)
+    assertDeepEquals(table!.extent_m, { x: 1.6, y: 0.75, z: 0.9 }, 'only its place changed')
+    assertDeepEquals(chair!.world_pos, { x: 0, y: 0.45, z: -1 })
+    assertEquals('moved_by_hand' in chair!, false)
+    assertEquals(versionOf(result.sourceId), `${SCAN.scanId}#patch-1`, 'the move is a new event of the scan')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 /** A `source_id` without the Tags' revision a scan with Tags carries after it: the scan's version (memorySourceId). */
 const versionOf = (sourceId: string): string => sourceId.replace(/:[0-9a-f]{12}$/, '')
 

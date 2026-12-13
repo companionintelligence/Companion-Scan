@@ -866,6 +866,8 @@ async function requestObservationPromotion(cfg: MemoryPushConfig, doFetch: typeo
  * A move is placed with the tag node's frames in the scan's GLB (`frames`, server/world/scan_tag_frames.ts): its point
  * goes where the move took the node, and a measured box turns and stretches with it (tagMotion, src/shared/object-move.ts).
  * Without the frames nobody can say where the move put it, and it goes where the capture put it, not marked moved.
+ * A sighting of a Thing a person put somewhere, in this scan or another or from the headset, goes where its Thing stands
+ * (`edit.position`, in this scan's frame), as the editor and the world export stand it, with or without the frames.
  */
 function meshObjectWire(d: SidecarDetection, edit: ObjectEdit = {}, frames?: ScanTagFrames) {
   const measured = d.obb && MEASURED_BOX_BASES.has(d.obb.basis) ? d.obb : null
@@ -876,9 +878,11 @@ function meshObjectWire(d: SidecarDetection, edit: ObjectEdit = {}, frames?: Sca
   // A person's fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts): a key they
   // set replaces the scan's value of it, and the scan's other keys are still sent (TAM-6).
   const fields = edit.fields ? applyTagFieldsPatch(d.fields, edit.fields) : d.fields
+  const at = edit.position ?? (motion ? transformPoint(motion.matrix, d.worldPos) : d.worldPos)
+  const moved = motion !== null || edit.position !== undefined
   return {
     label: capText((edit.label ?? d.label).trim(), MAX_LABEL_CHARS),
-    world_pos: motion ? transformPoint(motion.matrix, d.worldPos) : d.worldPos,
+    world_pos: at,
     ...(d.confidence !== null ? { confidence: d.confidence } : {}),
     ...(d.objectId ? { object_id: d.objectId } : {}),
     ...(edit.description ?? d.description ? { description: edit.description ?? d.description } : {}),
@@ -891,7 +895,7 @@ function meshObjectWire(d: SidecarDetection, edit: ObjectEdit = {}, frames?: Sca
     ...(edit.notes ? { notes: capText(edit.notes, MAX_NOTES_CHARS) } : {}),
     // A person's own typed fields, in the Quest's wire form ({key: {type, value}}): their keys are never Memory's names.
     ...(fields ? { fields } : {}),
-    ...(motion ? { moved_by_hand: true } : {}),
+    ...(moved ? { moved_by_hand: true } : {}),
     ...(measured
       ? motion
         ? {
