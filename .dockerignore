@@ -15,3 +15,5 @@ docs
 *.log
 # The key that signs sign-in sessions (server/session_secret.ts), in whatever folder WORLDS_DIR names.
 **/.session-secret*
+# The Hub link of `npm run hub` (server/hub_link.ts), which holds an API key.
+**/.hub-link*

@@ -95,7 +95,7 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
 /** What a rescan sends: the walk goes to this server, and each capture photo to whatever INFERENCE_MODE detects with. */
 const RESCAN_FACTS = {
   sendsDataOffServer: 'if-configured' as SendsOffServer,
-  dataDestination: 'The new capture goes to this Scan server. Capture photos also go to the object detection host if that is another machine: GDINO_URL when INFERENCE_MODE is grounding-dino, OLLAMA_HOST in the default ollama mode.',
+  dataDestination: 'The new capture goes to this Scan server. Capture photos also go to the object detection host if that is another machine: GDINO_URL when INFERENCE_MODE is grounding-dino, OLLAMA_HOST (or the Companion Hub of a Hub link) in the default ollama mode.',
 }
 
 // ── Job outcomes ────────────────────────────────────────────────────────────

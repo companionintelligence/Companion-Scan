@@ -21,12 +21,16 @@ import {
   inferRequestFrom,
   isQwen3Model,
   MAX_INFER_LABEL_CHARS,
+  ModelServerError,
   NO_THINK_PROBE_PROMPT,
   noThinkSettingFrom,
   numPredictFrom,
   QWEN3_NO_THINK_PREFILL,
+  sendsKeyInClear,
 } from '../../../server/inference.ts'
 import { DESCRIBE_PROMPT, SPATIAL_DETECTION_PROMPT } from '../../../server/prompt.ts'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 
 interface Seen {
@@ -289,4 +293,131 @@ test('inferRequestFrom: the /infer form\'s mode and label', () => {
   assertEquals(inferRequestFrom(new File(['x'], 'mode.txt'), null).ok, false)
   assertEquals(inferRequestFrom('describe', new File(['x'], 'label.txt')), { ok: false, error: 'label must be text' })
   assertEquals(inferRequestFrom('describe', 'x'.repeat(MAX_INFER_LABEL_CHARS + 1)).ok, false)
+})
+
+/** A stand-in that only lets callers with the key in, as a Companion Hub's pool does, and keeps every call's header. */
+function keyedOllama(key: string, models: string[] = ['qwen3-vl:4b']) {
+  const headers: Array<string | null> = []
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const sent = new Headers(init?.headers).get('authorization')
+    headers.push(sent)
+    if (sent !== `Bearer ${key}`) return new Response('Unauthorized', { status: 401 })
+    if (String(input).endsWith('/api/tags')) return Response.json({ models: models.map((name) => ({ name })) })
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, any>
+    if (body.prompt === NO_THINK_PROBE_PROMPT) return Response.json(PROBE_ANSWERS)
+    return Response.json({ response: DETECT_REPLY, done_reason: 'stop' })
+  }) as typeof fetch
+  return { fetch: fetchImpl, headers }
+}
+
+const POOL = 'https://hub.example.ts.net/api/inference/pool'
+const poolEngine = (fetchImpl: typeof fetch, key: string, model?: string) => {
+  const env: Record<string, string | undefined> = { INFERENCE_MODE: 'ollama', OLLAMA_HOST: POOL, OLLAMA_API_KEY: key, OLLAMA_MODEL: model }
+  return new InferenceEngine({ env: (name) => env[name], fetch: fetchImpl })
+}
+
+test('OLLAMA_API_KEY goes with every call, so a server that asks for one lets Scan in', async () => {
+  const hub = keyedOllama('k-test')
+  const engine = poolEngine(hub.fetch, ' k-test ')
+  await engine.load()
+  const found = await engine.infer(IMAGE, {})
+  assertEquals(found.map((d) => d.label), ['sofa', 'lamp'])
+  assertEquals(hub.headers, ['Bearer k-test', 'Bearer k-test', 'Bearer k-test'])
+})
+
+test('a refused call says which setting to fix, and never reads as unreachable or shows the key', async () => {
+  for (const key of ['', 'wrong-key']) {
+    const hub = keyedOllama('k-test')
+    const err = await poolEngine(hub.fetch, key).load().then(() => null, (e: Error) => e)
+    assert(err !== null)
+    assert(/HTTP 401/.test(err.message) && /OLLAMA_API_KEY/.test(err.message), err.message)
+    assertFalse(/unreachable/.test(err.message))
+    assertFalse(key !== '' && err.message.includes(key))
+    assertEquals(hub.headers, [key === '' ? null : `Bearer ${key}`])
+  }
+})
+
+test('neither a key that cannot be sent nor one a server echoes reaches the log or an error', async () => {
+  const front = createServer((req, res) => {
+    if (req.url === '/api/tags') return void res.end(JSON.stringify({ models: [{ name: 'moondream:latest' }] }))
+    res.writeHead(500).end(`bad request with ${req.headers.authorization}`)
+  })
+  const url = await new Promise<string>((done) => front.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${(front.address() as AddressInfo).port}`)))
+  const engine = (key: string) => {
+    const env: Record<string, string> = { INFERENCE_MODE: 'ollama', OLLAMA_HOST: url, OLLAMA_API_KEY: key, OLLAMA_MODEL: 'moondream' }
+    return new InferenceEngine({ env: (name) => env[name] })
+  }
+  const logged: string[] = []
+  const realError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  try {
+    // fetch quotes a header it cannot send, and the engine logs why it could not connect.
+    const broken = await engine('first-half\nsecond-half').load().then(() => null, (e: Error) => e)
+    assert(broken !== null)
+    assertFalse(/first-half|second-half/.test(`${broken.message}\n${logged.join('\n')}`), logged.join('\n'))
+
+    const echoed = engine('k-echoed')
+    await echoed.load()
+    const failed = await echoed.infer(IMAGE).then(() => null, (e: Error) => e)
+    assert(failed instanceof ModelServerError)
+    assertEquals(failed.detail, 'bad request with Bearer <OLLAMA_API_KEY>')
+  } finally {
+    console.error = realError
+    front.close()
+  }
+})
+
+test('with a key, the model named is loaded or nothing is: a pool lists models that cannot see', async () => {
+  const hub = keyedOllama('k-test', ['llama3.2:3b', 'qwen3.5:4b'])
+  const err = await poolEngine(hub.fetch, 'k-test', 'qwen3-vl:4b').load().then(() => null, (e: Error) => e)
+  assert(err !== null && /does not list the model "qwen3-vl:4b"/.test(err.message), String(err))
+  // A pool that lists nothing is not this machine's Ollama: pulling a model here would not help.
+  const empty = await poolEngine(keyedOllama('k-test', []).fetch, 'k-test', 'qwen3-vl:4b').load().then(() => null, (e: Error) => e)
+  assert(empty !== null && /does not list the model/.test(empty.message) && !/ollama pull/.test(empty.message), String(empty))
+  const named = poolEngine(keyedOllama('k-test', ['llama3.2:3b', 'qwen3.5:4b']).fetch, 'k-test', 'qwen3.5:4b')
+  await named.load()
+  assertEquals(named.modelId, 'Ollama/qwen3.5:4b')
+})
+
+test('with a key, a call that fails later carries the status, and what the server said stays apart', async () => {
+  const hub = keyedOllama('k-test', ['moondream:latest'])
+  let answer = () => new Response('upstream-detail is invalid', { status: 502 })
+  const engine = poolEngine((async (input, init) =>
+    String(input).endsWith('/api/generate') ? answer() : hub.fetch(input, init)) as typeof fetch, 'k-test', 'moondream')
+  await engine.load()
+  const failed = await engine.infer(IMAGE).then(() => null, (e: Error) => e)
+  assert(failed instanceof ModelServerError)
+  assertEquals([failed.status, failed.refused, failed.message], [502, false, 'Ollama API error: 502'])
+  assertEquals(failed.detail, 'upstream-detail is invalid')
+  answer = () => new Response('Unauthorized', { status: 401 })
+  const revoked = await engine.infer(IMAGE).then(() => null, (e: Error) => e)
+  assert(revoked instanceof ModelServerError && revoked.refused)
+})
+
+test('a key over plain HTTP to another machine is noticed', () => {
+  assert(sendsKeyInClear('http://hub.lan:5002/api/inference/pool'))
+  assertFalse(sendsKeyInClear('https://hub.example.ts.net/api/inference/pool'))
+  assertFalse(sendsKeyInClear('http://127.0.0.1:11434'))
+  assertFalse(sendsKeyInClear('not a url'))
+})
+
+test('with a key, a redirect is not followed, so no call goes on to another address', async () => {
+  const reached: string[] = []
+  const elsewhere = createServer((req, res) => {
+    reached.push(String(req.url))
+    res.end('{}')
+  })
+  const listening = (server: typeof elsewhere) =>
+    new Promise<string>((done) => server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)))
+  const target = await listening(elsewhere)
+  const front = createServer((req, res) => res.writeHead(307, { location: `${target}${req.url}` }).end())
+  const env: Record<string, string> = { INFERENCE_MODE: 'ollama', OLLAMA_HOST: await listening(front), OLLAMA_API_KEY: 'k-test' }
+  try {
+    const err = await new InferenceEngine({ env: (name) => env[name] }).load().then(() => null, (e: Error) => e)
+    assert(err !== null && /redirect \(HTTP 307\)/.test(err.message), String(err))
+    assertEquals(reached, [])
+  } finally {
+    front.close()
+    elsewhere.close()
+  }
 })

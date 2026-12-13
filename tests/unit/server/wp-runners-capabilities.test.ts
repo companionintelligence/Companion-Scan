@@ -20,6 +20,7 @@ import {
   probeCapabilities,
   serviceOrigin,
   type ToolCapability,
+  withoutAddress,
 } from '../../../server/capabilities.ts'
 import { VPS_WORKER_PIN, VPS_WORKER_REMEDIATION } from '../../../server/vps/vps_worker.ts'
 import { test } from 'node:test'
@@ -140,6 +141,27 @@ test('capabilities: the default Ollama address is not found until something answ
   })
   const engine = row(on, 'inference-engine')
   assertEquals([engine.found, engine.reachable, engine.via], [true, true, 'fallback'])
+})
+
+test('capabilities: with OLLAMA_API_KEY the pool is asked with it, no redirect is followed, and the report holds no key', async () => {
+  const seen: Array<{ url: string; auth: string | null; redirect: RequestRedirect | undefined }> = []
+  const report = await probe({ OLLAMA_HOST: 'https://hub.example.ts.net/api/inference/pool', OLLAMA_API_KEY: ' pool-key ' }, {
+    versions: true,
+    _fetch: (input, init) => {
+      seen.push({ url: String(input), auth: new Headers(init?.headers).get('authorization'), redirect: init?.redirect })
+      return Promise.resolve(new Response('Unauthorized', { status: 401 }))
+    },
+  })
+  assertEquals(seen, [{ url: 'https://hub.example.ts.net/api/inference/pool/api/tags', auth: 'Bearer pool-key', redirect: 'manual' }])
+  const engine = row(report, 'inference-engine')
+  assertEquals([engine.reachable, engine.detail], [false, 'refused the credentials (HTTP 401)'])
+  assertFalse((JSON.stringify(report) + formatCapabilityReport(report)).includes('pool-key'))
+
+  // For a report anyone can read, the pool's address is left out of every line that would name it.
+  const open = withoutAddress(report, 'https://hub.example.ts.net/api/inference/pool', 'a Companion Hub')
+  assertEquals(row(open, 'inference-engine').path, 'a Companion Hub')
+  assertFalse((JSON.stringify(open) + formatCapabilityReport(open)).includes('hub.example.ts.net'))
+  assertStringIncludes(JSON.stringify(report), 'hub.example.ts.net')
 })
 
 test('capabilities: INFERENCE_MODE=onnx is found when its model directory exists', async () => {

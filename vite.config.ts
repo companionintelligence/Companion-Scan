@@ -208,9 +208,10 @@ for (const route of ['/rtc-signal', '/events']) {
 // with its command line, scan and session paths among them: WORKER_GROUPS_DIR, server/subprocess.ts) and the secrets a
 // machine can keep inside the repo: .mcp.local.json and .claude/ in its root, and in any folder the Android release signing files (mobile/android/keystore.properties
 // holds the keystore's passwords, beside *.jks or *.keystore keystores; see mobile/README.md, "Publishing") and the key
-// that signs sign-in sessions (.session-secret, which the server keeps in the worlds folder: server/session_secret.ts).
+// that signs sign-in sessions (.session-secret, which the server keeps in the worlds folder: server/session_secret.ts),
+// with the Hub link beside it (.hub-link, which holds an API key: server/hub_link.ts).
 // Certificates, keys, .env files and .git are on Vite's own list, kept below. A data folder one of those variables
-// moves elsewhere inside the repo is not covered, the session key aside. tests/unit/node/wp-vite-file-server.test.ts
+// moves elsewhere inside the repo is not covered, those two files aside. tests/unit/node/wp-vite-file-server.test.ts
 // holds this list, and plants a file wherever server/main.ts keeps data by default, so a default that moves, or a new
 // one, fails it.
 
@@ -275,6 +276,8 @@ const FILE_SERVER_DENY = [
   ...['jks', 'keystore'].map((extension) => `*.${foldedGlob(extension)}*`),
   // The session key, in any folder, with anything after it: worlds/ above holds it, and so may a WORLDS_DIR elsewhere.
   `${foldedGlob('.session-secret')}*`,
+  // The Hub link beside it, the same, and the temp file it is first written to.
+  `${foldedGlob('.hub-link')}*`,
 ]
 
 // main.ts's static handler rewrites `/editor` (the Spatial Editor's canonical

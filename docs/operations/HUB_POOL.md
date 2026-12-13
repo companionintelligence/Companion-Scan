@@ -1,0 +1,92 @@
+# A Scan server using a Companion Hub's pool
+
+A Scan server on your own machine can ask a Companion Hub of your organization to find the objects in its captures. You
+sign in once with your Companion Account and pick the Hub. Any member of the Hub's organization can do this.
+
+A Scan installed on a Hub from the Companion App Store needs none of it: it already uses that Hub
+([COMPANION_HUB.md](COMPANION_HUB.md)).
+
+## What you need
+
+- A Companion Account with a verified email address, in the organization the Hub is paired to.
+- A Hub new enough to offer organization access, with it left on and a vision model installed (`qwen3-vl:4b`, for
+  one). `connect` refuses an older Hub: see [An older Hub](#an-older-hub).
+- The Hub reachable from the Scan server at its public address, where the key is asked for (`--url` names another).
+
+## Connect
+
+```sh
+npm run hub -- connect
+```
+
+1. The command shows a Portal address and a code. Open the address in any browser, sign in and check the code.
+2. It lists the Hubs of your organizations. With one Hub there is nothing to choose.
+3. It checks that the Hub at that address reports the id of the Hub you picked, and trades a short-lived token from
+   Portal for an API key of that Hub. The key opens the Hub's inference pool and nothing else, and lasts 180 days.
+4. It takes a vision model the pool lists, sends it one small test picture, and saves the link.
+
+Then restart the Scan server. Its log names the Hub and the model, and `/health` reports the model in use.
+
+| Option | What it does |
+|---|---|
+| `--hub <name or id>` | Picks the Hub without asking. |
+| `--url <address>` | Uses this address of the Hub, for the key and for the captures: its tailnet address, for one, when the public one does not answer from here. |
+| `--portal <address>` | Signs in to another Portal. Without it, `CI_PORTAL_URL`, else `https://hub.ci.computer`. |
+| `--model <name>` | Takes this model of the pool instead of choosing one. |
+
+Every address must be `https` (plain `http` only to the same machine), and no redirect is followed.
+
+`npm run hub -- status` shows the link and asks whether the pool still answers. `npm run hub -- disconnect` gives the key
+back to the Hub and removes the link; restart the server after it.
+
+## Where the captures go
+
+Each capture photo, and an object's picture when the editor asks for its details, goes to the Hub you picked. The Hub
+may run the request on another Hub of its pool.
+
+The command uses the Hub's tailnet address when that answers from this machine as the same Hub, so the pictures stay on
+your tailnet. Otherwise it uses the Hub's public address and says that camera frames will cross the internet. With
+`--url`, both the key and the captures use the address you give.
+
+## What is kept
+
+The link is `WORLDS_DIR/.hub-link`, readable by its owner alone: the pool's address, the key and the model. No Portal
+token is written anywhere. The server reads the file at start and uses it as `OLLAMA_HOST`, `OLLAMA_API_KEY` and
+`OLLAMA_MODEL`, over the values in its environment. It leaves the file alone when `HUB_DEVICE_ID` is set (the server
+runs on a Hub), when `INFERENCE_MODE` is not `ollama`, and with `SCAN_HUB_LINK=0`.
+
+The Hub knows the key by the name `Scan on <machine>`, so connecting again from the same machine replaces it. The Hub
+deletes it when you leave the organization. Connect again when it expires.
+
+## Where to run the command
+
+Run it as the user the server runs as, so that both read the same worlds folder. It reads `.env`, as `npm run server`
+does.
+
+- **systemd or launchd services** ([DEPLOY.md](DEPLOY.md)) read `~/.config/cscan/env`, which the command does not. If
+  that file sets `WORLDS_DIR`, give the command the same one: `WORLDS_DIR=<that folder> npm run hub -- connect`. Before
+  the server starts, the units wait up to 60 seconds for that file's `OLLAMA_HOST`, then start it anyway.
+- **Docker:** `docker exec -it <container> node server/hub_link.ts connect`, then restart the container. The link is in
+  the worlds volume. A container that cannot reach your tailnet uses the Hub's public address.
+
+## An older Hub
+
+`connect` refuses a Hub from before organization access. Update it, or use a key you make yourself:
+
+1. On the Hub, make an API key with the `inference` scope: `cihub api-key create --name scan --scope inference`.
+2. Set these for the Scan server, and restart it:
+
+```sh
+OLLAMA_HOST=https://<hub address>/api/inference/pool
+OLLAMA_API_KEY=<the key>
+OLLAMA_MODEL=<a vision model the pool lists>
+```
+
+Without `SCAN_HUB_LINK=0`, a saved link stands over these.
+
+## When it stops working
+
+- `status` says the pool refuses the key, or captures answer `model-failed`: the key has expired or been deleted, or you
+  are no longer in the organization. Run `connect` again and restart the server.
+- The server started while the Hub was off: the next capture tries again, no sooner than 10 seconds after the last
+  failure.

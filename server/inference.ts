@@ -4,6 +4,8 @@
  * Supports four modes (INFERENCE_MODE env, read by inferenceModeFrom in ./inference_mode.ts):
  * 1. "ollama" (default) — POSTs to an Ollama API (OLLAMA_HOST, OLLAMA_MODEL; DEFAULT_MODEL_TAG in
  *                         src/shared/model-catalog.ts). Ollama runs the model on whatever accelerator it has.
+ *                         With OLLAMA_API_KEY, every call carries it (a Companion Hub's pool from outside that Hub),
+ *                         no redirect is followed and no other model is put in place of the one named.
  * 2. "onnx"             — runs LFM2.5-VL-1.6B-ONNX in this process via onnxruntime-node, on the CPU only
  *                         (executionProviders: ['cpu'] in load()), loaded dynamically to avoid load errors
  * 3. "mock"             — deterministic colour-blob detector for tests/CI; recognises the
@@ -82,6 +84,27 @@ export function describeUnsupportedText(engineMode: InferenceMode): string {
   return `This server's detector (${engineMode}) finds objects but cannot describe one. Describing needs INFERENCE_MODE=ollama.`
 }
 
+/**
+ * A model server that was sent a key (a Companion Hub's pool) answered a call with an error. The message carries the
+ * status only; the server's own text is kept in `detail`, for the log.
+ */
+export class ModelServerError extends Error {
+  readonly status: number
+  readonly detail: string
+
+  constructor(status: number, detail: string) {
+    super(`Ollama API error: ${status}`)
+    this.name = 'ModelServerError'
+    this.status = status
+    this.detail = detail
+  }
+
+  /** The key was turned away (401, 403), or the answer was a redirect, which is not followed with a key. */
+  get refused(): boolean {
+    return this.status === 401 || this.status === 403 || (this.status >= 300 && this.status < 400)
+  }
+}
+
 /** Thrown for a `describe` request to an engine that can only find boxes. /infer answers 501 with describeUnsupportedText. */
 export class DescribeUnsupportedError extends Error {
   readonly engineMode: InferenceMode
@@ -133,6 +156,18 @@ export const OLLAMA_TIMEOUT_MS = 55_000
  * this prefilled as the assistant's turn the same request answers at once: 326 tokens and about 3 s for the test frame.
  */
 export const QWEN3_NO_THINK_PREFILL = '<think>\n\n</think>\n\n'
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** True when a key sent to this address would cross a network unencrypted. */
+export function sendsKeyInClear(address: string): boolean {
+  try {
+    const url = new URL(address)
+    return url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname)
+  } catch {
+    return false
+  }
+}
 
 /**
  * Whether a model is of the Qwen3 family (qwen3-vl, qwen3.5, qwen3.8 and their builds), by its tag or by the family
@@ -200,7 +235,7 @@ const DEFAULT_NUM_CTX = 8192
 // to stop a 262144-token window reserving ~44 GB of KV cache, and 262144 is the
 // most natural wrong value to supply — it is what `ollama show` prints.
 const MAX_NUM_CTX = 131072
-const OLLAMA_NUM_CTX = (() => {
+export const OLLAMA_NUM_CTX = (() => {
   const raw = process.env.OLLAMA_NUM_CTX
   if (raw == null || raw.trim() === '') return DEFAULT_NUM_CTX
   const n = Number(raw)
@@ -356,6 +391,10 @@ export class InferenceEngine {
   // Ollama configuration
   private ollamaUrl: string
   private ollamaModel: string
+  /** OLLAMA_API_KEY: sent with every call, for a server that asks for one (a Companion Hub's pool, from outside it). */
+  private readonly ollamaKey: string | null
+  /** The model is the one named or none: nothing is substituted for it. */
+  private readonly exactModel: boolean
   /** The family Ollama reported for the model in use, from /api/tags at load. */
   private ollamaFamily: string | null = null
   /** OLLAMA_NO_THINK as read: a fixed method, or `auto` to decide at load. */
@@ -380,13 +419,19 @@ export class InferenceEngine {
   /** Most tokens one Ollama reply may take (OLLAMA_NUM_PREDICT). */
   readonly numPredict: number
 
-  /** `env` and `fetch` are for tests; the server reads its own environment and the global fetch. */
-  constructor(options: { env?: (name: string) => string | undefined; fetch?: typeof fetch } = {}) {
+  /**
+   * `env` is the server's own environment unless a Hub link stands over it (server/hub_link.ts) or a test gives one;
+   * `fetch` is for tests. `exactModel` defaults to true when there is a key: a pool lists models of every kind, so a
+   * substitute may well be one that cannot see.
+   */
+  constructor(options: { env?: (name: string) => string | undefined; fetch?: typeof fetch; exactModel?: boolean } = {}) {
     const env = options.env ?? ((name: string) => process.env[name])
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init))
     this._mode = inferenceModeFrom(env('INFERENCE_MODE'))
     this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
     this.ollamaModel = env('OLLAMA_MODEL') ?? DEFAULT_MODEL_TAG
+    this.ollamaKey = env('OLLAMA_API_KEY')?.trim() || null
+    this.exactModel = options.exactModel ?? this.ollamaKey !== null
     this.numPredict = numPredictFrom(env('OLLAMA_NUM_PREDICT'))
     this.noThinkSetting = noThinkSettingFrom(env('OLLAMA_NO_THINK'))
     this._noThinkMethod = this.noThinkSetting !== 'auto'
@@ -414,6 +459,20 @@ export class InferenceEngine {
     return this._lastInferAt
   }
 
+  /** One call to the Ollama-shaped server, carrying its key when there is one. The key goes nowhere else. */
+  private ollamaFetch(route: string, init?: RequestInit): Promise<Response> {
+    const url = `${this.ollamaUrl}${route}`
+    if (!this.ollamaKey) return this.fetchImpl(url, init)
+    const headers = { ...(init?.headers as Record<string, string> | undefined), Authorization: `Bearer ${this.ollamaKey}` }
+    // Not followed with a key: a redirect would send the frame on to an address nobody configured.
+    return this.fetchImpl(url, { ...init, headers, redirect: 'manual' })
+  }
+
+  /** Text bound for the log, without the key: fetch quotes a header it cannot send, and a server may repeat one. */
+  private withoutKey(text: string): string {
+    return this.ollamaKey ? text.replaceAll(this.ollamaKey, '<OLLAMA_API_KEY>') : text
+  }
+
   async load(): Promise<void> {
     if (this._mode === 'mock') {
       const jimpMod = await import('jimp')
@@ -428,18 +487,39 @@ export class InferenceEngine {
       // is reported as "Ollama is unreachable", so a model-selection failure
       // inside it would be misattributed to the network — the same defect this
       // pass fixed in the AR start handler.
-      let installed: string[]
+      if (this.ollamaKey && sendsKeyInClear(this.ollamaUrl)) {
+        console.warn(`[engine] OLLAMA_API_KEY travels over plain HTTP to ${this.ollamaUrl}. Use https where there is an https address.`)
+      }
+      let installed: string[] = []
+      let refused: number | null = null
       const families = new Map<string, string | null>()
       try {
-        const res = await this.fetchImpl(`${this.ollamaUrl}/api/tags`)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json() as { models: Array<{ name: string; details?: { family?: unknown } }> }
-        installed = data.models.map(m => m.name)
-        for (const m of data.models) families.set(m.name, typeof m.details?.family === 'string' ? m.details.family : null)
+        const res = await this.ollamaFetch('/api/tags')
+        if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) {
+          refused = res.status
+        } else {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const data = await res.json() as { models: Array<{ name: string; details?: { family?: unknown } }> }
+          installed = data.models.map(m => m.name)
+          for (const m of data.models) families.set(m.name, typeof m.details?.family === 'string' ? m.details.family : null)
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        console.error(`[engine] Failed to connect to Ollama:`, message)
+        console.error(`[engine] Failed to connect to Ollama:`, this.withoutKey(message))
         throw new Error(`Ollama is unreachable. Ensure Ollama is running at ${this.ollamaUrl}.`)
+      }
+      if (refused !== null && refused < 400) {
+        throw new Error(
+          `The model server at ${this.ollamaUrl} answers with a redirect (HTTP ${refused}), which is not followed with a key. ` +
+            'Set OLLAMA_HOST to the address it points to.',
+        )
+      }
+      if (refused !== null) {
+        throw new Error(
+          `The model server at ${this.ollamaUrl} refused the request (HTTP ${refused}). ` +
+            (this.ollamaKey ? 'It does not accept OLLAMA_API_KEY.' : 'Set OLLAMA_API_KEY to a key it accepts.') +
+            " For a Companion Hub's pool: `npm run hub -- connect` gets a key, or use an API key with the inference scope.",
+        )
       }
 
       // Which model will actually run? resolveOllamaModel() is a pure function
@@ -448,6 +528,12 @@ export class InferenceEngine {
       // one-line predicate no test could reach, and it made /health report
       // ready for a model that 404'd on every capture.
       const choice = resolveOllamaModel(this.ollamaModel, installed)
+      if (this.exactModel && choice?.reason !== 'exact') {
+        throw new Error(
+          `The model server at ${this.ollamaUrl} does not list the model "${this.ollamaModel}". Set OLLAMA_MODEL to one it ` +
+            'lists, or run `npm run hub -- connect` again for a Companion Hub link.',
+        )
+      }
       if (!choice) {
         // Reachable but empty is a real, distinct state, and naming the pull
         // command is the whole of the fix.
@@ -728,7 +814,7 @@ export class InferenceEngine {
     if (this.noThinkSetting !== 'auto') return { method: this.noThinkSetting, why: 'OLLAMA_NO_THINK' }
     if (!isQwen3Model(this.ollamaModel, this.ollamaFamily)) return { method: 'think-false', why: 'not a Qwen3-family model' }
     try {
-      const res = await this.fetchImpl(`${this.ollamaUrl}/api/generate`, {
+      const res = await this.ollamaFetch('/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -789,7 +875,7 @@ export class InferenceEngine {
     const start = Date.now()
     let res: Response
     try {
-      res = await this.fetchImpl(`${this.ollamaUrl}${route}`, {
+      res = await this.ollamaFetch(route, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -803,7 +889,9 @@ export class InferenceEngine {
     }
 
     if (!res.ok) {
-      throw new Error(`Ollama API error: ${res.status} ${await res.text()}`)
+      const detail = await res.text()
+      if (this.ollamaKey) throw new ModelServerError(res.status, this.withoutKey(detail))
+      throw new Error(`Ollama API error: ${res.status} ${detail}`)
     }
 
     const data = await res.json() as {

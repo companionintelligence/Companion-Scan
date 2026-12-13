@@ -12,7 +12,8 @@
  * .mcp.local.json, .claude/, the Android release signing files in mobile/android/ (keystore.properties holds the
  * keystore's passwords), and the key that signs sign-in sessions, which the server keeps in its worlds folder
  * (worlds/.session-secret, server/session_secret.ts) and which is refused in any folder, for a WORLDS_DIR elsewhere in
- * the repo. Vite's own list covers none of them.
+ * the repo, as is the Hub link beside it (worlds/.hub-link, server/hub_link.ts), which holds an API key. Vite's own
+ * list covers none of them.
  *
  * The data is not only the names typed out below: a file is also planted wherever server/main.ts keeps data unless
  * told otherwise (SERVER_DATA, each `process.env.<NAME>_DIR` or `_FILE` default in the repo, written with a leading
@@ -101,6 +102,9 @@ const PLANTED_FILES = [
   // The key that signs sign-in sessions, in the worlds folder and in one a WORLDS_DIR could name inside the repo.
   'worlds/.session-secret',
   'data/worlds/.session-secret',
+  // The Hub link, which holds an API key, in the same two places.
+  'worlds/.hub-link',
+  'data/worlds/.hub-link',
   'scans/scan-1/model.json',
   'summaries/summary.json',
   'projects.json',
@@ -263,6 +267,12 @@ test('every spelling of the data folders, projects.json and the secret files is 
       '/data/worlds/.%73ession-secret',
       '/data/worlds/.%C5%BFession-secret', // ſ, which APFS opens as s
       '/data/worlds/.session-secret?raw',
+      // The Hub link beside it, in the same way.
+      '/Worlds/.Hub-Link',
+      '/data/worlds/.hub-link',
+      '/Data/Worlds/.HUB-LINK',
+      '/data/worlds/.hub-lin%E2%84%AA', // the Kelvin sign, which APFS opens as k
+      '/data/worlds/.hub-link?raw',
       // The signing passwords and keystores, in a folder below the root, under a case change, a percent-encoded letter
       // and the Kelvin sign.
       '/mobile/android/keystore.properties',
@@ -311,6 +321,7 @@ test('a /@fs/ address is refused too, including one that spells the root itself 
       `${viaFs(root)}/.runtime/worker-groups/4242.json`,
       `${viaFs(root)}/worlds/.session-secret`,
       `${viaFs(root)}/data/worlds/.session-secret`,
+      `${viaFs(root)}/data/worlds/.hub-link`,
       `${viaFs(root)}/mobile/android/keystore.properties`,
       `${viaFs(root)}/mobile/android/Upload.Jks`,
       // Vite admits a /@fs/ path under its root by comparing lower case, and the Kelvin sign lowercases to k: without
@@ -367,6 +378,7 @@ test('vite preview serves the build output alone, so the data beside it is out o
       '/.claude/settings.local.json',
       '/Worlds/.session-secret',
       '/data/worlds/.session-secret',
+      '/data/worlds/.hub-link',
       '/Projects.json',
       '/mobile/android/keystore.properties',
       `${viaFs(root)}/worlds/default.json`,
