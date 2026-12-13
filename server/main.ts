@@ -94,8 +94,9 @@ import { startWsHeartbeat } from './ws_heartbeat.ts'
 import { type Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { REPO_ROOT } from './repo-root.ts'
-import { DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom } from './inference.ts'
-import { type CapabilityReport, formatCapabilityReport, probeCapabilities } from './capabilities.ts'
+import { DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom, ModelServerError } from './inference.ts'
+import { type CapabilityReport, formatCapabilityReport, probeCapabilities, withoutAddress } from './capabilities.ts'
+import { hubLinkAtBoot } from './hub_link.ts'
 import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText } from '../src/geo/tile-source.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
 import { optimizeScan } from './pipeline.ts'
@@ -739,22 +740,43 @@ const worldJobPump = new WorldJobPump(
 // race while still satisfying ADR 0003's actual requirement: recovery
 // completes before the server starts accepting requests.
 
+// A Hub link (`npm run hub -- connect`, server/hub_link.ts) stands over OLLAMA_HOST, OLLAMA_API_KEY and OLLAMA_MODEL.
+const HUB_LINK = await hubLinkAtBoot(WORLDS_DIR, (name) => process.env[name])
+if (HUB_LINK.note !== null) {
+  if (HUB_LINK.warn) console.warn(`[server] ${HUB_LINK.note}`)
+  else console.log(`[server] ${HUB_LINK.note}`)
+}
+
 let modelLoaded = false
-let engineLoadSettled = false
-const engine = new InferenceEngine()
-if (engine.mode === 'ollama' && process.env.OLLAMA_MODEL === undefined) {
+const engine = new InferenceEngine({ env: HUB_LINK.env })
+if (engine.mode === 'ollama' && HUB_LINK.env('OLLAMA_MODEL') === undefined) {
   console.log(formatSetupBanner())
 }
-const engineLoadPromise = engine.load().then(() => {
-  console.log('[server] Model sessions ready')
-  modelLoaded = true
-}).catch((e) => {
-  console.error('[server] Model load failed:', e.message)
-  // The server never falls back to WebGPU: the browser's on-device path is opt-in and separate.
-  console.error('[server] Running in server-only mode: inference is unavailable, so scans get no object labels (GET /health reports engineLoadState)')
-}).finally(() => {
-  engineLoadSettled = true
-})
+// A load that failed (the model server was not there yet) is tried again when a frame comes, this long after it failed.
+// Not the ONNX engine's: it waits for no server, and each attempt reads its models into memory again.
+const ENGINE_RETRY_MS = 10_000
+let engineLoading: Promise<void> | null = null
+let engineFailedAt = -Infinity
+
+/** Loads the engine, one attempt at a time. Resolves when the attempt ends, or at once when there is none to make. */
+function loadEngine(): Promise<void> {
+  if (engineLoading) return engineLoading
+  const waits = engine.mode === 'onnx' ? Infinity : ENGINE_RETRY_MS
+  if (modelLoaded || Date.now() - engineFailedAt < waits) return Promise.resolve()
+  engineLoading = engine.load().then(() => {
+    console.log('[server] Model sessions ready')
+    modelLoaded = true
+  }).catch((e) => {
+    engineFailedAt = Date.now()
+    console.error('[server] Model load failed:', e.message)
+    // The server never falls back to WebGPU: the browser's on-device path is opt-in and separate.
+    console.error('[server] Running in server-only mode: inference is unavailable, so scans get no object labels (GET /health reports engineLoadState)')
+  }).finally(() => {
+    engineLoading = null
+  })
+  return engineLoading
+}
+void loadEngine()
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -951,7 +973,7 @@ app.get('/health', (c) => c.json({
   mode: engine.mode,
   // How the Ollama model is kept from reasoning (server/inference.ts, OLLAMA_NO_THINK): `think-false` or `prefill`.
   noThink: engine.mode === 'ollama' ? engine.noThinkMethod : null,
-  engineLoadState: !engineLoadSettled ? 'loading' : modelLoaded ? 'ready' : 'failed',
+  engineLoadState: modelLoaded ? 'ready' : engineLoading ? 'loading' : 'failed',
   uptimeMs: Date.now() - SERVER_STARTED_AT,
   lastInferMs: engine.lastInferMs,
   lastInferAt: engine.lastInferAt,
@@ -1029,7 +1051,7 @@ app.get('/capabilities', async (c) => {
       hit = 'coalesced'
       report = await running
     } else {
-      const probe = probeCapabilities({ versions }).then((r) => {
+      const probe = probeCapabilities({ versions, env: HUB_LINK.env }).then((r) => {
         capabilityCache.set(key, { at: Date.now(), report: r })
         return r
       }).finally(() => capabilityInFlight.delete(key))
@@ -1037,6 +1059,9 @@ app.get('/capabilities', async (c) => {
       report = await probe
     }
   }
+
+  // With no session guard anyone can read this, and a Hub link's address names the Hub.
+  if (HUB_LINK.link && !SESSION_GUARD_ON) report = withoutAddress(report, HUB_LINK.link.poolUrl, 'a Companion Hub')
 
   c.header('Cache-Control', `private, max-age=${Math.floor(CAPABILITY_TTL_MS / 1000)}`)
   c.header('X-Capability-Cache', hit)
@@ -1062,12 +1087,12 @@ app.post('/infer', async (c) => {
   if (!asked.ok) return c.json({ error: asked.error, code: 'bad-request' }, 400)
   const mode = asked.request.mode ?? 'detect'
 
-  // Bounded wait for model load — never park phone requests indefinitely.
-  await Promise.race([engineLoadPromise, sleep(ENGINE_LOAD_WAIT_MS)])
+  // Bounded wait for model load — never park phone requests indefinitely. A load that failed is tried again here.
+  await Promise.race([loadEngine(), sleep(ENGINE_LOAD_WAIT_MS)])
   if (!modelLoaded) {
-    return engineLoadSettled
-      ? c.json({ error: 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
-      : c.json({ error: `Model still loading after ${ENGINE_LOAD_WAIT_MS / 1000}s — retry shortly.`, code: 'model-loading' }, 503)
+    return engineLoading
+      ? c.json({ error: `Model still loading after ${ENGINE_LOAD_WAIT_MS / 1000}s — retry shortly.`, code: 'model-loading' }, 503)
+      : c.json({ error: 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
   }
 
   try {
@@ -1102,6 +1127,16 @@ app.post('/infer', async (c) => {
     if (err instanceof DescribeUnsupportedError) {
       // A fixed sentence that names the engine mode, never an error's own text (FN-118).
       return c.json({ error: describeUnsupportedText(err.engineMode), code: 'describe-unsupported' }, 501)
+    }
+    if (err instanceof ModelServerError) {
+      // A model server's own error text is not passed on to callers: it stays in the log.
+      console.error(`[infer error] ${err.message}: ${err.detail.slice(0, 500)}`)
+      if (err.refused) {
+        return c.json({ error: "The model server refused this server's key. The server log says more.", code: 'model-failed' }, 503)
+      }
+      return (err.status === 400 || err.status === 500) && isDecodeError(err.detail)
+        ? c.json({ error: 'Image could not be decoded', code: 'bad-image' }, 400)
+        : c.json({ error: 'Internal server error' }, 500)
     }
     // A decoder throwing on truncated or corrupt pixel data is bad input, not a
     // server fault — a phone uploading a half-written frame must not read as a

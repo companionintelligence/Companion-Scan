@@ -458,7 +458,7 @@ interface ServiceProbe {
   /** The row with `found`, `path` (an origin), `via` and `remediation` filled. */
   row: ToolCapability
   /** The health request, when the service has a cheap one. Credentials go in headers, never in the row. */
-  health?: { url: string; headers: Record<string, string>; ok: (res: Response) => Promise<string | null> }
+  health?: { url: string; headers: Record<string, string>; redirect?: 'manual'; ok: (res: Response) => Promise<string | null> }
   /**
    * The address is a default nobody configured. An unmeasured default is not
    * evidence of anything, so the row is found only when its health request was
@@ -599,6 +599,7 @@ export function serviceProbes(env: EnvReader): ServiceProbe[] {
     const configured = Boolean(env('OLLAMA_HOST'))
     const ollama = normalizeOllamaHost(env('OLLAMA_HOST'))
     const origin = serviceOrigin(ollama)
+    const key = env('OLLAMA_API_KEY')?.trim()
     probes.push({
       row: {
         id: 'inference-engine',
@@ -616,7 +617,8 @@ export function serviceProbes(env: EnvReader): ServiceProbe[] {
         ? {
           health: {
             url: `${ollama}/api/tags`,
-            headers: {},
+            // As the engine asks: with the key when there is one, and then following no redirect.
+            ...(key ? { headers: { Authorization: `Bearer ${key}` }, redirect: 'manual' as const } : { headers: {} }),
             ok: async (res) => {
               const body = await res.json().catch(() => null) as { models?: unknown[] } | null
               const n = Array.isArray(body?.models) ? body!.models!.length : 0
@@ -657,6 +659,7 @@ async function probeServiceHealth(
   try {
     const res = await doFetch(probe.health.url, {
       headers: probe.health.headers,
+      ...(probe.health.redirect ? { redirect: probe.health.redirect } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) {
@@ -1440,6 +1443,15 @@ export async function probeVulkan(opts: {
       'Install the loader (`apt install libvulkan1`) and a driver (NVIDIA proprietary, or ' +
       '`mesa-vulkan-drivers`), plus `vulkan-tools` so this can be measured rather than inferred.',
   }
+}
+
+/**
+ * `report` with every mention of the service at `address` said to be `as` instead: for a report anyone can read, when
+ * the address names a Companion Hub (server/hub_link.ts).
+ */
+export function withoutAddress(report: CapabilityReport, address: string, as: string): CapabilityReport {
+  const origin = serviceOrigin(address)
+  return origin ? JSON.parse(JSON.stringify(report).replaceAll(origin, as)) as CapabilityReport : report
 }
 
 // ── Text rendering ───────────────────────────────────────────────────────────

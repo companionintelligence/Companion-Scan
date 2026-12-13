@@ -385,6 +385,12 @@ Optional, and only if the owner turns them on:
   `OLLAMA_HOST` in the default `ollama` mode, which defaults to the same machine. Frames sent to a model host the owner points
   at a hosted API would be a 5.1.2(i) disclosure; nothing in the code does so by default.
 - Describing an object: the editor sends that object's picture to the model host in `OLLAMA_HOST` when asked.
+- A Companion Hub of the owner's organization (`npm run hub -- connect`, `server/hub_link.ts`,
+  [HUB_POOL.md](HUB_POOL.md)). Each capture photo, and an object's picture when asked, then goes to that Hub instead of
+  `OLLAMA_HOST`, over the tailnet or over the internet (the command says which), and the Hub may run the request on
+  another Hub pooled with it. To sign in, the server's owner approves a code on the Companion Portal; Portal issues the
+  token the Hub checks, and no picture goes to Portal. Signing in also gives Portal this machine's name and platform,
+  and connecting gives the Hub the name. `npm run hub -- disconnect` and a restart of the server end it.
 
 **PhysAg3D, when the owner sets it up** (`PHYSAG3D_DIR` and `PHYSAG3D_CONFIG`, `server/physag3d/physag3d.ts`,
 `docs/pipelines/physag3d.md`). Nothing goes anywhere until someone with a Place's editor token requests a

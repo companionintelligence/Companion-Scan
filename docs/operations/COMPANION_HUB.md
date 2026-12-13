@@ -7,6 +7,7 @@ model it asks to find objects. This page covers where each one comes from and wh
 must be true for sign-on to work. The first-run rows and their copy are in the README's
 [First-run setup status and settings](../../README.md#first-run-setup-status-and-settings), and
 the settings table is in [Settings the server reads](../../README.md#settings-the-server-reads).
+A Scan server that runs outside a Hub can use a Hub's inference pool instead: [HUB_POOL.md](HUB_POOL.md).
 
 ## What the Hub provides
 

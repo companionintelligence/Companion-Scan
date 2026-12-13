@@ -78,6 +78,7 @@
     "test:scene-labels": "node --experimental-strip-types --no-warnings --test tests/unit/node/scene_labels.test.ts",
     "preview": "vite preview --host",
     "server": "node --env-file-if-exists=.env --watch server/main.ts",
+    "hub": "node --env-file-if-exists=.env server/hub_link.ts",
     "migrate:jobs": "node server/migrations/migrate_jobs.ts",
     "migrate:scan-ids": "node server/migrations/migrate_scan_ids.ts",
     "start": "concurrently --raw --names \"infer,vite\" -c \"cyan,green\" \"npm run server\" \"npm run dev\"",
