@@ -16,6 +16,7 @@
  * Pure, so the rules are tested without a page (tests/unit/server/editor_scan_layers.test.ts).
  */
 import type { EditPatch } from '../world/types.ts'
+import { MAX_LABEL_CHARS, squeezeText } from '../shared/tag-limits.ts'
 
 /** The start of the targetId of every splat a Place keeps, so its patches are told from any other 'layer' patch. */
 export const PLACE_SPLAT_PREFIX = 'place-splat:'
@@ -38,15 +39,15 @@ export function placeSplatTargetId(url: string): string {
  * length. Cut to 80, the patch is valid under either rule: that one, or a cap on every scope's label. A splat's label is
  * its file name, which can be longer.
  */
-export const PLACE_SPLAT_LABEL_MAX = 80
+export const PLACE_SPLAT_LABEL_MAX = MAX_LABEL_CHARS
 
 /**
  * A splat's label as a patch stores it: white space squeezed and trimmed, then cut to {@link PLACE_SPLAT_LABEL_MAX}, the
- * way cleanLabel in src/shared/tag-limits.ts cuts a tag's (use that once it is in this tree). The cut does not split a
+ * limit and squeeze a tag's label gets (src/shared/tag-limits.ts). Unlike cleanLabel there, the cut does not split a
  * character made of two UTF-16 units, which would leave half of it.
  */
 export function placeSplatLabel(raw: string): string {
-  const squeezed = raw.replace(/\s+/g, ' ').trim()
+  const squeezed = squeezeText(raw)
   if (squeezed.length <= PLACE_SPLAT_LABEL_MAX) return squeezed
   const last = squeezed.charCodeAt(PLACE_SPLAT_LABEL_MAX - 1)
   const end = last >= 0xd800 && last <= 0xdbff ? PLACE_SPLAT_LABEL_MAX - 1 : PLACE_SPLAT_LABEL_MAX

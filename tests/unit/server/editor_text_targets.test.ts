@@ -31,9 +31,7 @@ const TOUCH_TARGET_PX = 44
 /**
  * Rules still under the floor, by selector, each with why. The test fails once one is fixed, so the entry goes with it.
  */
-const KNOWN_UNDER_FLOOR = new Map<string, string>([
-  ['.vu-save-status', 'the Edit tab\'s save line (#edit-save-status): its markup borders another change; raise it with that'],
-])
+const KNOWN_UNDER_FLOOR = new Map<string, string>([])
 
 interface Rule {
   selector: string
