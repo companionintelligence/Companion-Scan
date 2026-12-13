@@ -91,6 +91,21 @@ test('each edit a person makes is told, with the detection before and after it, 
   assert.equal(heard.length, 1)
 })
 
+test('a record a merge folds into another is told with the one that took it in, and no removal listener hears of it', async () => {
+  const store = new DetectionStore()
+  store.startArRun('run')
+  await store.upsert(new Map([['chair:a', detection('chair', 0)], ['chair:b', detection('chair', 2, { placement: 'fallback' })]]), new Map())
+  const [kept, gone] = [store.getDetection('chair:a')!, store.getDetection('chair:b')!]
+  const folded: Array<[string | undefined, string | undefined]> = []
+  const removed: string[] = []
+  store.onDetectionFolded((from, into) => folded.push([from.objectId, into.objectId]))
+  store.onDetectionRemoved((key) => removed.push(key))
+  await store.upsert(one('chair:a', detection('chair', 0, { confidence: 0.9 })), new Map(), new Map([['chair:b', 'chair:a']]))
+  assert.deepEqual(folded, [[gone.objectId, kept.objectId]])
+  assert.deepEqual(removed, [])
+  assert.equal(store.getDetection('chair:b'), undefined)
+})
+
 test('a listener that throws does not undo the edit or stop the others', async () => {
   const store = new DetectionStore()
   store.startArRun('run')

@@ -139,7 +139,7 @@ import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
-import { keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
+import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { putPlaceChange } from './project/place-write.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
@@ -846,6 +846,14 @@ async function main() {
   })
   // A Delete hides the tag in the scans it went up in, as the editor's Delete does.
   store.onDetectionRemoved((_key, det) => sendUploadedTagChange(det.objectId, { visible: false }))
+  // A 2 m default duplicate the merge folded into the tag that found its surface is hidden where a scan holds both:
+  // there it would stay a second tag of one object under its old name.
+  store.onDetectionFolded((gone, into) => {
+    const scans = foldedTagScans(uploadedTags, gone.objectId, into.objectId)
+    void sendTagEdit(tagEditSender, uploadedTags, gone.objectId, { visible: false }, scans).then(({ failed }) => {
+      if (failed.length > 0) console.warn(`[tags] a folded duplicate is still in ${failed.length} uploaded scan(s): ${failed.join(', ')}`)
+    })
+  })
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.

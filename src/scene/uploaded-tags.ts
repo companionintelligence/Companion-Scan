@@ -154,7 +154,17 @@ async function readReply(response: Response): Promise<{ code: string | null; kep
 }
 
 /**
- * Send `change` for the tag `objectId` to each uploaded scan that holds it. Gives the scans that took it, those that did
+ * The uploaded scans where a tag a merge folded away (`gone`) is a second tag of the object `into` names: those that
+ * hold both. A scan that holds only `gone` keeps it, as its one mark of that object.
+ */
+export function foldedTagScans(tags: UploadedTags, gone: string | undefined, into: string | undefined): string[] {
+  if (!isObjectId(gone) || !isObjectId(into)) return []
+  const both = new Set(tags.scansHolding(into))
+  return tags.scansHolding(gone).filter((filename) => both.has(filename))
+}
+
+/**
+ * Send `change` for the tag `objectId` to each uploaded scan that holds it (or to `filenames`, when given). Gives the scans that took it, those that did
  * not, and the facts it cleared that a scan went up with and keeps (`kept`). A scan that is gone or does not hold the
  * tag (a 404 with code `scan-not-found` or `tag-not-in-scan`) is not asked again; any other failure, a scan still waiting
  * for its Place among them, leaves the record as it was. A scan that kept every fact the change cleared, and had nothing
@@ -165,13 +175,14 @@ export async function sendTagEdit(
   tags: UploadedTags,
   objectId: string | undefined,
   change: TagChange,
+  filenames?: readonly string[],
 ): Promise<{ sent: string[]; failed: string[]; kept: ObjectFactKey[] }> {
   const sent: string[] = []
   const failed: string[] = []
   const kept = new Set<ObjectFactKey>()
   if (!isObjectId(objectId)) return { sent, failed, kept: [] }
   const body = JSON.stringify({ objectId, ...change })
-  for (const filename of tags.scansHolding(objectId)) {
+  for (const filename of filenames ?? tags.scansHolding(objectId)) {
     try {
       const response = await sender.post(filename, body)
       const reply = await readReply(response)

@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { keptFactsLine, MAX_REMEMBERED_SCANS, sendTagEdit, tagEditOf, UploadedTags, type TagEditSender } from '../../../src/scene/uploaded-tags.ts'
+import { foldedTagScans, keptFactsLine, MAX_REMEMBERED_SCANS, sendTagEdit, tagEditOf, UploadedTags, type TagEditSender } from '../../../src/scene/uploaded-tags.ts'
 import { DELETE_TAG_CONFIRM } from '../../../src/ui/detection-facts.ts'
 
 const KEY = 'test-uploaded-tags'
@@ -121,6 +121,21 @@ test('an edit goes to every uploaded scan that holds the tag, named by its objec
     { filename: 'walk-end.glb', body: { objectId: SOFA, label: 'Couch' } },
     { filename: 'walk-autosave-1.glb', body: { objectId: SOFA, label: 'Couch' } },
   ])
+})
+
+test('a folded duplicate is hidden only in the scans that also hold the tag that took it in', async () => {
+  const tags = new UploadedTags(memoryStorage(), KEY)
+  tags.record('lamp-only.glb', [LAMP], 1)
+  tags.record('both.glb', [SOFA, LAMP], 2)
+  tags.record('sofa-only.glb', [SOFA], 3)
+  assert.deepEqual(foldedTagScans(tags, LAMP, SOFA), ['both.glb'])
+  assert.deepEqual(foldedTagScans(tags, LAMP, undefined), [], 'never every scan the folded tag is in')
+  const to = sender(() => 200)
+  await sendTagEdit(to, tags, LAMP, { visible: false }, foldedTagScans(tags, LAMP, SOFA))
+  assert.deepEqual(to.sent, [{ filename: 'both.glb', body: { objectId: LAMP, visible: false } }])
+  // Nothing to hide in: no request at all, not one to every scan.
+  await sendTagEdit(to, tags, LAMP, { visible: false }, [])
+  assert.equal(to.sent.length, 1)
 })
 
 test('a deleted tag is sent as hidden, the editor\'s Delete', async () => {

@@ -335,6 +335,8 @@ export class DetectionStore {
   private readonly removedListeners = new Set<(key: string, det: StoredDetection) => void>()
   /** Told of each person's edit updateDetection applies, the same values again included. See onDetectionEdited. */
   private readonly editedListeners = new Set<(key: string, before: StoredDetection, after: StoredDetection) => void>()
+  /** Told of each record a merge folded into another. See onDetectionFolded. */
+  private readonly foldedListeners = new Set<(gone: StoredDetection, into: StoredDetection) => void>()
   private db: IDBDatabase | null = null
   /** Fixed at construction. A read-only store writes nothing: see the constructor. */
   private readonly readOnly: boolean
@@ -765,6 +767,14 @@ export class DetectionStore {
         if (!renamed.has(record)) renamed.set(record, record.detectionKeys)
         record.detectionKeys = [...new Set(record.detectionKeys.map((key) => (key === gone ? now : key)))]
       }
+      const kept = this._detections.get(now)
+      for (const listener of kept ? [...this.foldedListeners] : []) {
+        try {
+          listener(det, kept!)
+        } catch (err) {
+          console.warn('[store] a listener failed after a detection was folded into another:', err)
+        }
+      }
     }
     return [...renamed].map(([record, before]) => ({ record, before }))
   }
@@ -908,6 +918,18 @@ export class DetectionStore {
     this.editedListeners.add(listener)
     return () => {
       this.editedListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Call `listener` with a record a merge folded away (upsert's `folded`) and the record that took it in. No person
+   * deleted anything, so removal listeners do not hear of it: the scanner uses this to hide the folded tag in the
+   * uploaded scans that also hold the one that took it in. Returns the function that stops it.
+   */
+  onDetectionFolded(listener: (gone: StoredDetection, into: StoredDetection) => void): () => void {
+    this.foldedListeners.add(listener)
+    return () => {
+      this.foldedListeners.delete(listener)
     }
   }
 

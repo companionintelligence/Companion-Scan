@@ -43,6 +43,8 @@ test('TAM-5: a person\'s edit or Delete on the phone is sent to the uploaded sca
   assert.match(main, /store\.onDetectionEdited\(\(_key, before, after\) => \{\s*const change = tagEditOf\(before, after\)/)
   // A Delete is the editor's Delete: the tag is hidden in the scan, not cut out of the file.
   assert.match(main, /store\.onDetectionRemoved\(\(_key, det\) => sendUploadedTagChange\(det\.objectId, \{ visible: false \}\)\)/)
+  // And a duplicate the merge folded away, only in the scans that also hold the tag that took it in.
+  assert.match(main, /store\.onDetectionFolded\(\(gone, into\) => \{\s*const scans = foldedTagScans\(uploadedTags, gone\.objectId, into\.objectId\)\s*void sendTagEdit\(tagEditSender, uploadedTags, gone\.objectId, \{ visible: false \}, scans\)/)
   assert.match(main, /apiUrl\(`\/scans\/\$\{encodeURIComponent\(filename\)\}\/tag-edits`\)/)
 })
 
