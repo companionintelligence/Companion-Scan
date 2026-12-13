@@ -19,6 +19,7 @@
  * rows for every state they can show.
  */
 import { apiBase, apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
+import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
 import { mountServerForm } from './server-setting.ts'
@@ -84,7 +85,7 @@ export interface ShellServer {
   origin: string | null
 }
 
-export const SIGN_IN_HREF = '/authenticate/oidc?redirect=%2F'
+export { SIGN_IN_HREF }
 /** The control's words after a shell sign-in that failed. Short on purpose: the first-run word budget is tight. */
 export const SIGN_IN_FAILED = 'Sign-in failed. Try again.'
 
@@ -156,7 +157,7 @@ function modelRow(e: EngineStatus | null): FtueRow {
 function signInRow(s: SignInStatus | null): FtueRow {
   if (!s) return { label: 'Sign-in', text: UNAVAILABLE }
   if (s.signedIn) return { label: 'Sign-in', text: 'Signed in.', control: { action: 'sign-out', text: 'Sign out' } }
-  if (s.enabled) return { link: { href: apiUrl(SIGN_IN_HREF), text: s.problem ?? 'Sign in with Companion Account' } }
+  if (s.enabled) return { link: { href: apiUrl(signInHref()), text: s.problem ?? 'Sign in with Companion Account' } }
   return { label: 'Sign-in', text: 'Off on this install.' }
 }
 

@@ -9,14 +9,15 @@
  */
 import type { AddressReach } from '../agents/agent-setup.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
+import { placeName, placeNamesIn, placeSearchOf } from '../shared/place-link.ts'
 import { worldSlugFrom } from './world-rules.ts'
 
 /**
- * The editor address for the Place on screen, with no key. `shareLink` is any of the Place's share links (GET
- * /worlds/:slug/share), which names the world and the server's own address; without one, the page's query and
- * `fallbackBase` are used. A Place is named by `?project=`, any other world by `?world=`.
+ * The server's own address with no page on it, the world on screen and the Place it is filtered to. `shareLink` is any of
+ * the Place's share links (GET /worlds/:slug/share), which names the world and the server's own address; without one, the
+ * page's query and `fallbackBase` are used. Nothing of a link's key is read.
  */
-export function deviceEditorLink(shareLink: string | undefined, pageSearch: string, fallbackBase: string): string {
+function placeAddress(shareLink: string | undefined, pageSearch: string, fallbackBase: string): { base: string; world: string; project: string | null } {
   let base = fallbackBase
   let world = worldSlugFrom(pageSearch)
   if (shareLink) {
@@ -29,17 +30,37 @@ export function deviceEditorLink(shareLink: string | undefined, pageSearch: stri
       }
     } catch { /* not a link: the page's own address and world */ }
   }
-  const project = new URLSearchParams(pageSearch).get('project')
+  const page = new URLSearchParams(pageSearch).get('project')
+  let project = page
+  if (!(page && world === `project-${page}`) && /^project-proj-\d+$/.test(world)) project = world.slice('project-'.length)
+  return { base: base.replace(/\/+$/, ''), world, project }
+}
+
+/**
+ * The editor address for the Place on screen, with no key. A Place is named by `?project=`, any other world by `?world=`.
+ */
+export function deviceEditorLink(shareLink: string | undefined, pageSearch: string, fallbackBase: string): string {
+  const { base, world, project } = placeAddress(shareLink, pageSearch, fallbackBase)
   const query = new URLSearchParams()
   if (project && world === `project-${project}`) {
     query.set('project', project)
-  } else if (/^project-proj-\d+$/.test(world)) {
-    query.set('project', world.slice('project-'.length))
   } else {
     query.set('world', world)
     if (project) query.set('project', project)
   }
-  return `${base.replace(/\/+$/, '')}/editor?${query.toString()}`
+  return `${base}/editor?${query.toString()}`
+}
+
+/**
+ * The scanner address for the Place on screen, with no key: the Place's name and nothing else. `?project=` is what picks
+ * the Place the scanner works in, and `?world=` is the world the scanner's live view meets the editor in (src/main.ts, the
+ * room of the live feed; the editor's own room is the same world). A phone that is not signed in is asked to sign in there
+ * and comes back to the same Place (src/shared/sign-in-link.ts, `signInHref`). Only a well-formed name goes in
+ * (src/shared/place-link.ts); a name that is not one is left out, so the scanner asks which Place.
+ */
+export function phoneScanLink(shareLink: string | undefined, pageSearch: string, fallbackBase: string): string {
+  const { base, world, project } = placeAddress(shareLink, pageSearch, fallbackBase)
+  return `${base}/scanner.html${placeSearchOf({ world: placeName(world), project: placeName(project) })}`
 }
 
 /** What this server gives a device that opens the link, as far as it could be asked. */
@@ -87,6 +108,70 @@ export function deviceNote(access: DeviceAccess, reach: AddressReach, editLink: 
     return { offer: true, tone: 'check', text: `The link holds no key, so names and positions cannot be changed with it. This server has no sign-in, though: anyone who can reach this address can still delete its scans and Places. To change names or positions there, ${toChange}.` }
   }
   return { offer: true, tone: 'check', text: 'The link holds no key. What the other device may do with it could not be checked.' }
+}
+
+/** What "Scan with a phone" gives: the address, whether it holds a key, and what to say about it. */
+export interface PhoneScan {
+  url: string
+  /** The address is the Place's scanner link as the server gave it, key and all. See {@link phoneScan}. */
+  holdsKey: boolean
+  tone: 'info' | 'check'
+  /** What the phone needs, said under "Scan with a phone". */
+  text: string
+  /** Said under the code; null for the share codes' own words, which say the code holds a role. */
+  caption: string | null
+}
+
+const SCAN_PLAIN = 'Point a phone camera here to capture into this place.'
+
+/**
+ * The phone-scan link, the code and what is said of them. With sign-in on, the link names the Place and holds no key: a
+ * phone signs in, and a signed-in account holds a role on every Place (server/world/world_access.ts, `accountRole`), so
+ * its scans land in the Place the link names, with nothing secret in an address that is logged or a code that can be
+ * photographed. The scanner page reads no `?token=`, so the key the server's scanner link holds does nothing there.
+ *
+ * `links` are the Place's share links (GET /worlds/:slug/share). Only the server's address and the Place's name are read
+ * from them, and never the key of the link this page was opened with: a page opened on a share link with no session
+ * gives a link with none, and says the phone has to sign in.
+ *
+ * With sign-in off the link holds no key either where a device with none may change the Place (`keyless` is 'change').
+ * Where a server has no sign-in and still asks for a world's key (the strict settings, `keyless` 'look' or 'none'), or
+ * could not be asked, the link is the scanner link the server gave, as it was, with the Place named as well.
+ */
+export function phoneScan(
+  links: Partial<Record<string, string>> | null | undefined,
+  pageSearch: string,
+  fallbackBase: string,
+  access: DeviceAccess,
+): PhoneScan {
+  const shareLink = links?.['scanner'] ?? links?.['editor'] ?? links?.['commenter'] ?? links?.['viewer']
+  const plain = phoneScanLink(shareLink, pageSearch, fallbackBase)
+  if (access.signIn === 'on') {
+    return {
+      url: plain,
+      holdsKey: false,
+      tone: access.signedIn ? 'info' : 'check',
+      text: access.signedIn
+        ? 'Point a phone camera here. The link holds no key: sign in on the phone with your Companion Account, and its scans go into this place.'
+        : 'Point a phone camera here. The link holds no key, so the phone has to sign in with a Companion Account to scan into this place.',
+      caption: 'Opens the scanner for this place. The code holds no key: the phone signs in with a Companion Account.',
+    }
+  }
+  if (access.signIn === 'off' && access.keyless === 'change') {
+    return { url: plain, holdsKey: false, tone: 'info', text: SCAN_PLAIN, caption: 'Opens the scanner for this place. The code holds no key.' }
+  }
+  let url = plain
+  let holdsKey = false
+  try {
+    const link = new URL(links?.['scanner'] ?? '')
+    const project = placeNamesIn(new URL(plain).search).project
+    if (project && !link.searchParams.has('project')) link.searchParams.set('project', project)
+    if (link.searchParams.get('token')) {
+      url = link.toString()
+      holdsKey = true
+    }
+  } catch { /* no scanner link to keep: the one with no key */ }
+  return { url, holdsKey, tone: 'info', text: SCAN_PLAIN, caption: holdsKey ? null : 'Opens the scanner for this place. The code holds no key.' }
 }
 
 /** Asks the server what the link gives: whether sign-in is on, whether this page is signed in, what no key may do. */

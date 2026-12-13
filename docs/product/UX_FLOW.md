@@ -269,7 +269,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - The **Navigate** menu (`#workspace-menu`):
     - **Scan a Place** (`#scan-place-link`). In the desktop app it reads **Add media to a Place**, because a computer can upload a walkthrough but cannot walk a room.
     - The WebXR scanner, which the native shells drop.
-    - **Scan with a phone**: the Place's scanner link, with its QR on a click, when the Place issues one.
+    - **Scan with a phone**: a link to the scanner for this Place, with its QR on a click, when the Place issues a scanner link. It names the Place and holds no key: with sign-in on, the phone signs in and the scan goes into the Place it names (the sign-in returns to the scanner on that Place); a page opened on a share link, with no session, gets the same link and a note that the phone has to sign in. With sign-in off and a server that still asks for a key, it is the scanner link the server gave, with the Place named as well (`phoneScan`, `src/viewer/device-link.ts`; `tests/unit/node/phone_scan_link.test.ts`).
     - The account chip.
     - Inside a shell, also the Scan server and Legal notices.
   - The **Share** menu.
@@ -508,7 +508,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 **User goal:** hand a specific person a private, explorable copy — scoped to what they should see.
 
 **Screens/controls today:**
-- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. Below them, **Connect an AI agent** opens `/agents.html` for this Place with the best token the caller has (`agentsPageHref`, `src/viewer/share-menu.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`). The scanner link is in the Navigate menu as **Scan with a phone**, with a QR that shows only on a click. Recipients open only the granted Place in the Spatial Editor.
+- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. Below them, **Connect an AI agent** opens `/agents.html` for this Place with the best token the caller has (`agentsPageHref`, `src/viewer/share-menu.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`). The link to the scanner for this Place is in the Navigate menu as **Scan with a phone**, with a QR that shows only on a click; it names the Place and, where a sign-in does the job, holds no key. Recipients open only the granted Place in the Spatial Editor.
 - **Publish** (Project tab, `GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`) queues:
   - `memory-push`, which pushes the scan to Companion Memory;
   - `export-world`, which writes the Place's `.world.glb`.

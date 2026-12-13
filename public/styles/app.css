@@ -4515,6 +4515,7 @@ html:has(> body.page-viewer) {
       .page-viewer .scanner-share-head { display: grid; gap: 3px; min-width: 0; }
       .page-viewer .scanner-share-head span { font-size: var(--ci-text-min); font-weight: 800; color: var(--ci-mint); }
       .page-viewer .scanner-share-head small { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
+      .page-viewer .scanner-share-head small[data-tone="check"] { color: #ffc15e; }
       .page-viewer .scanner-share .world-link-actions { justify-content: flex-start; }
 
       /* Share QR. The plate is fixed light with dark modules and does NOT flip

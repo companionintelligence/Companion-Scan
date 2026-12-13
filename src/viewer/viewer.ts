@@ -48,6 +48,8 @@ import { readTagFields, tagFieldsLine } from '../shared/tag-fields.ts'
 import { mountShareMenu, type ShareMenu } from './share-menu'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
+import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
+import { drawScannerShare } from './scanner-share.ts'
 import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
@@ -6396,10 +6398,10 @@ function clearShareLinks(): void {
 }
 
 /** Copy-to-clipboard wiring, shared by the scanner block and the role rows. */
-function bindCopyLink(button: HTMLButtonElement, url: string): void {
+function bindCopyLink(button: HTMLButtonElement, url: string, secret = true): void {
   button.addEventListener('click', () => {
-    // Works over plain http too; the link carries a key, so a field for a copy by hand is drawn blurred.
-    void copyText(url, { after: button.parentElement ?? button, secret: true }).then((outcome) => {
+    // Works over plain http too; a link that carries a key has a field for a copy by hand drawn blurred.
+    void copyText(url, { after: button.parentElement ?? button, secret }).then((outcome) => {
       button.textContent = outcome === 'copied' ? 'Copied' : 'Copy it below'
       setTimeout(() => { button.textContent = 'Copy' }, 1200)
     })
@@ -6476,11 +6478,15 @@ async function loadShareLinks(): Promise<void> {
   if (activeProjectId) onScreen.set('project', activeProjectId)
 
   try {
+    // What a phone with no key gets is asked while the links load: it decides what the phone-scan link holds (./device-link.ts).
+    const access = fetchDeviceAccess(world.shareSlug)
     const payload = await fetchJson<ShareLinksResponse>(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
     shareMenu.apply(payload.links, onScreen.toString())
-    renderScannerShare(payload.links['scanner'])
+    const scan = payload.links['scanner'] ? phoneScan(payload.links, onScreen.toString(), apiBase() || location.origin, await access) : undefined
+    if (gen !== worldGen) return
+    renderScannerShare(scan)
   } catch (error) {
     // A failed fetch for a Place that has since been switched away from does not write to this menu.
     if (gen !== worldGen) return
@@ -6493,39 +6499,21 @@ async function loadShareLinks(): Promise<void> {
 /**
  * The phone-scan link is not one of the three SHARE entries, so it is offered from the Navigate
  * menu instead, where "Scan a Place" already points to the scanner. Its QR stays behind an
- * explicit click, as before.
+ * explicit click, as before. The link names this Place and holds no key where a sign-in does the job
+ * (./device-link.ts, `phoneScan`).
  */
-function renderScannerShare(scannerUrl: string | undefined): void {
+function renderScannerShare(scan: PhoneScan | undefined): void {
   const target = document.getElementById('scanner-share-host')
   if (!target) return
   target.replaceChildren()
   shareQrClosers.length = 0
   // After the closers are reset, so the phone server's own code registers with them again.
-  phoneServer?.setScannerLink(scannerUrl)
-  if (!scannerUrl) return
-  const block = document.createElement('div')
-  block.className = 'scanner-share'
-  const head = document.createElement('div')
-  head.className = 'scanner-share-head'
-  // A loopback address means the phone itself: its code would lead nowhere.
-  const unreachable = addressReach(new URL(scannerUrl, location.href).href) === 'this-computer'
-  head.innerHTML = unreachable
-    ? '<span>Scan with a phone</span><small>This address works only on this computer. To get a code a phone can use, open the editor at the server\'s network or tailnet address.</small>'
-    : '<span>Scan with a phone</span><small>Point a phone camera here to capture into this place.</small>'
-  head.title = scannerUrl
-  const actions = document.createElement('div')
-  actions.className = 'world-link-actions'
-  const scannerQr = buildQrDisclosure(scannerUrl, SHARE_ROLE_LABELS['scanner'] ?? 'Scanner', 'Show QR', 240)
-  scannerQr.button.classList.add('primary')
-  const scannerCopy = document.createElement('button')
-  scannerCopy.type = 'button'
-  scannerCopy.className = 'copy-link-btn'
-  scannerCopy.textContent = 'Copy'
-  bindCopyLink(scannerCopy, scannerUrl)
-  if (!unreachable) actions.append(scannerQr.button)
-  actions.append(scannerCopy)
-  block.append(head, actions, scannerQr.panel)
-  target.appendChild(block)
+  phoneServer?.setScannerLink(scan?.url)
+  if (!scan) return
+  drawScannerShare(target, scan, addressReach(new URL(scan.url, location.href).href), {
+    qr: (url, caption) => buildQrDisclosure(url, SHARE_ROLE_LABELS['scanner'] ?? 'Scanner', 'Show QR', 240, caption ?? undefined),
+    copy: bindCopyLink,
+  })
 }
 
 async function queueJob(type: WorldJobType): Promise<void> {

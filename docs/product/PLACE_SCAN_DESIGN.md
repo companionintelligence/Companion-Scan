@@ -127,7 +127,7 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
 - Connected Companion Intelligence portal account entry point.
 - Current Place name, scan count, layer count, and a finished/total job indicator with a progress bar.
 - **Share** menu with three entries, View only, Comment and Edit, each copying the
-  Place's existing link for that role. The scanner link is in the Navigate menu, and
+  Place's existing link for that role. The link to the scanner for this Place (it names the Place and, with sign-in on, holds no key) is in the Navigate menu, and
   the owner link is not in the menu. Capability links are scoped to the current Place
   workspace. Below them, **Connect an AI agent** opens the setup page for the agent MCP
   server (`/agents.html`, [AGENT_MCP.md](../operations/AGENT_MCP.md)).

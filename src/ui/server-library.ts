@@ -19,7 +19,8 @@ import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
 import { statusChip } from '../viewer/status-chip.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
 import type { ScanManifest, WorldJob } from '../world/types.ts'
-import { SIGN_IN_FAILED, SIGN_IN_HREF } from './ftue-status.ts'
+import { SIGN_IN_FAILED } from './ftue-status.ts'
+import { signInHref } from '../shared/sign-in-link.ts'
 import { icon, type IconName } from './icons.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
@@ -502,7 +503,7 @@ export function mountServerLibrary(root: HTMLElement | null, options: ServerLibr
 
   function signInControl(): HTMLElement {
     if (!isNativeShell()) {
-      return link('sign-in', 'Sign in', 'server-library-action is-primary', 'link', apiUrl(SIGN_IN_HREF), 'Sign in with Companion Account')
+      return link('sign-in', 'Sign in', 'server-library-action is-primary', 'link', apiUrl(signInHref(doc.defaultView?.location.search)), 'Sign in with Companion Account')
     }
     // An app signs in through the system browser; main.ts calls refresh() when it comes back.
     return button('sign-in', 'Sign in', 'server-library-action is-primary', 'link', () => {
