@@ -111,7 +111,8 @@ test('sign-in: a held session says so and offers Sign out (GAP-04); a failed sig
   assert.equal(signedIn.link, undefined, 'no second sign-in')
   assert.deepEqual(signedIn.control, { action: 'sign-out', text: 'Sign out' })
   const shell = ftueRows({ memory: null, engine: null, signIn: { enabled: true, signedIn: true } }, { origin: 'https://scan.example.ts.net:8443' })
-  assert.deepEqual(shell[3], signedIn, 'the same row in a shell, after its Server row')
+  assert.deepEqual(shell[3], { ...signedIn, account: { href: ACCOUNT_MANAGEMENT_URL, text: 'Delete account' } },
+    'the same row in a shell, after its Server row, with account deletion beside Sign out')
 
   const failed = ftueRows({ memory: null, engine: null, signIn: { enabled: true, problem: SIGN_IN_FAILED } })[2]!
   assert.deepEqual(failed.link, { href: SIGN_IN_HREF, text: SIGN_IN_FAILED })
@@ -258,10 +259,11 @@ test('browser: no control is drawn but a signed-in session\'s Sign out, so the h
   assert.deepEqual(signedIn.map((row) => row.control?.action).filter(Boolean), ['sign-out'])
 })
 
-test('shell: a signed-in row offers account deletion, by the link Legal notices has; no other row does', () => {
+test('shell: a signed-in row offers account deletion, by the link Legal notices has, and keeps Sign out; no other row has the link', () => {
   const signedIn: FtueSnapshot = { ...ANSWERED, signIn: { enabled: true, signedIn: true } }
   const rows = ftueRows(signedIn, { origin: SERVER })
-  assert.deepEqual(rows.filter((row) => row.account).map(ftueRowText), ['Sign-in Signed in. Delete account'])
+  assert.deepEqual(rows.filter((row) => row.account).map(ftueRowText), ['Sign-in Signed in. Delete account Sign out'])
+  assert.deepEqual(rows.find((row) => row.account)?.control, { action: 'sign-out', text: 'Sign out' })
   assert.deepEqual(rows.find((row) => row.account)?.account, { href: ACCOUNT_MANAGEMENT_URL, text: 'Delete account' })
   assert.ok(ftueRows(signedIn).every((row) => !row.account), 'the hosted site keeps its rows')
   assert.ok(ftueRows(ANSWERED, { origin: SERVER }).every((row) => !row.account), 'signed out there is no account to delete')
@@ -298,6 +300,8 @@ test('shell: the account link is drawn in the signed-in row, and opens in the in
     const link = drawn.flatMap((item) => item.all()).find((node) => node.tag === 'a')
     assert.ok(link, 'a link is drawn')
     assert.deepEqual([link.textContent, link.href, link.target, link.rel], ['Delete account', ACCOUNT_MANAGEMENT_URL, '_blank', 'noopener noreferrer'])
+    const signOut = drawn.flatMap((item) => item.all()).find((node) => node.tag === 'button' && node.textContent === 'Sign out')
+    assert.equal(signOut?.dataset['action'], 'sign-out', 'and Sign out is drawn in the same list')
     let prevented = false
     link.listeners.forEach((listener) => listener({ preventDefault: () => { prevented = true } }))
     await new Promise((done) => setImmediate(done))
