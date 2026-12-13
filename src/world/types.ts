@@ -1893,8 +1893,6 @@ export type {
   SplatFinishManifest,
   SplatFinishSizes,
   SplatCleanReport,
-  SplatCleanRule,
-  SplatCleanRuleName,
   FloorPlanAlignment,
   FloorPlanEstimatedOpening,
   FloorPlanFile,

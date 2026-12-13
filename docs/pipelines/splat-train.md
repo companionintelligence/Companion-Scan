@@ -419,7 +419,7 @@ log goes with its scan. A log is served with the server paths in it cut to file 
 
 The three binary files (`.splat.ply`, `.compressed.ply`, `.sog`) are streamed, not read whole. A `Range` request gets that part, at most 8 MiB per response, and each response carries an `ETag` and `Last-Modified`, so a browser revalidates on each use and gets a 304 with no body while the file is unchanged (`tests/unit/server/splat_sidecar_serving.test.ts`). A retrain removes the `.sog`, the finish manifest and, unless it wrote one, the `.compressed.ply` it replaced (`tests/unit/server/splat_derivatives_retrain.test.ts`).
 
-The `.sog` and `.compressed.ply` of the finish step can be made with stray blobs taken out, leaving the `.splat.ply` as
+The `.sog` and `.compressed.ply` of the finish step can be made with faint blobs taken out, leaving the `.splat.ply` as
 trained: [splat-toolbox.md, Clean-up](splat-toolbox.md#clean-up-opt-in). Off unless `SPLAT_FINISH_CLEAN=1`.
 
 ## Skipping / error contract

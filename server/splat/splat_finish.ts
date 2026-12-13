@@ -13,9 +13,6 @@
  *   <base>.compressed.ply  SuperSplat compressed PLY — ~4x smaller, loads
  *                          through Spark's standard PLY path.
  *
- * With the clean-up on (the `clean` option; splat_clean.ts) both are made from a
- * copy of the splat with its stray blobs taken out. The `.splat.ply` is not written.
- *
  * The driver never hard-crashes the server:
  *   - a missing input splat, a missing splat-transform CLI or a missing node
  *     yields a `skipped` result with a remediation hint (exactly like
@@ -39,7 +36,7 @@
 
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import { makeTempDir } from '../fs_util.ts'
-import { cleanSplat, type SplatCleanInputs } from './splat_clean.ts'
+import { cleanSplat } from './splat_clean.ts'
 import { parsePlyHeader, plyShDegree } from './splat_ply_stats.ts'
 import { countPlyVertices } from './splat_train.ts'
 import { budgetFromEnv, finishRun, intFromEnv, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
@@ -73,18 +70,12 @@ export interface SplatFinishRunOptions {
   nodeBin?: string
   /** splat-transform cli.mjs path. Falls back to env SPLAT_TRANSFORM_CLI, then the local node_modules copy. */
   cliPath?: string
-  /**
-   * What SOG compression runs on: "auto", "cpu" or an adapter index. Env SPLAT_FINISH_GPU, then "auto" (runSogLeg).
-   * The clean-up's floater filter runs on the same adapter, and is left out on the CPU.
-   */
+  /** What SOG compression runs on: "auto", "cpu" or an adapter index. Env SPLAT_FINISH_GPU, then "auto" (runSogLeg). */
   gpu?: string
   /** SH-compression k-means iterations. Env SPLAT_FINISH_SH_ITERS, then 10. */
   iterations?: number
-  /**
-   * Take stray blobs out before the small files are written (splat_clean.ts, which says what each rule needs to
-   * know). Off when absent. The floater rule runs only when `gpu` or SPLAT_FINISH_GPU names an adapter.
-   */
-  clean?: SplatCleanInputs
+  /** Write both small files from a copy without the faint blobs (splat_clean.ts). */
+  clean?: boolean
   /**
    * For testing: whether `bin` is a node that can be run. Defaults to the
    * shared resolver, so a `_spawn` test does not depend on the host's node.
@@ -248,7 +239,6 @@ async function runSogLeg(
   opts: SplatFinishRunOptions,
   params: ReturnType<typeof resolveParams>,
   splat: { path: string; count: number | undefined; harmonics: boolean },
-  listGpu: () => ReturnType<typeof findGpu>,
 ): Promise<SogRun> {
   const attempt = (gpu: string) =>
     runLeg(nodeBin, buildSogArgs(params.cliPath, splat.path, opts.outputSogPath, { ...params, gpu }), opts)
@@ -256,7 +246,7 @@ async function runSogLeg(
   let gpu = params.gpu
   let fellBack: SogRun['fellBack']
   if (gpu === 'auto') {
-    const adapter = splat.harmonics ? await listGpu() : null
+    const adapter = splat.harmonics ? await findGpu(nodeBin, params.cliPath, opts) : null
     if (opts.signal?.aborted) return { run: null, gpu }
     if (adapter) {
       const run = await attempt(adapter.index)
@@ -356,10 +346,6 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     ...toolSkip(nodeLookup, { found: false, path: nodeBin, searched: [nodeBin] }, 'node for splat-transform'),
   }, 0, legLog(run))
 
-  // The first GPU splat-transform lists, looked for at most once: the clean-up and the .sog leg both use it.
-  let listed: ReturnType<typeof findGpu> | undefined
-  const listGpu = () => (listed ??= findGpu(nodeBin, params.cliPath, opts))
-
   // 4. The clean-up, when asked for. Its copy is what both legs read; it goes once they have.
   const workDir = opts.clean ? await makeTempDir({ prefix: 'splat-clean-' }) : null
   let compressedRun: LegRun
@@ -367,9 +353,8 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   try {
     // What the legs read: the trained splat, or the cleaned copy with its own count.
     const splat = { path: opts.splatPlyPath, count: gaussianCount, harmonics }
-    if (opts.clean && workDir) {
-      const gpu = params.gpu === 'auto' ? (await listGpu())?.index : params.gpu
-      const cleaned = await cleanForLegs(nodeBin, opts, params.cliPath, workDir, opts.clean, gpu)
+    if (workDir) {
+      const cleaned = await cleanForLegs(nodeBin, opts, params.cliPath, workDir)
       baseManifest.clean = cleaned.report
       if (cleaned.path) {
         splat.path = cleaned.path
@@ -384,7 +369,7 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, splat.path, opts.outputCompressedPlyPath), opts)
     sog = opts.signal?.aborted || isMissingNode(compressedRun)
       ? { run: null, gpu: params.gpu }
-      : await runSogLeg(nodeBin, opts, params, splat, listGpu)
+      : await runSogLeg(nodeBin, opts, params, splat)
   } finally {
     if (workDir) await fs.rm(workDir, { recursive: true, force: true })
   }
@@ -453,21 +438,10 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
 }
 
 /** The clean-up, run with the same CLI, deadline and stop signal as the legs. A tool it cannot run is its error. */
-function cleanForLegs(
-  nodeBin: string,
-  opts: SplatFinishRunOptions,
-  cliPath: string,
-  workDir: string,
-  inputs: SplatCleanInputs,
-  /** An adapter index, or "cpu" or unset, which leave the floater filter out: it has no CPU form. */
-  gpu: string | undefined,
-) {
+function cleanForLegs(nodeBin: string, opts: SplatFinishRunOptions, cliPath: string, workDir: string) {
   return cleanSplat({
-    ...inputs,
     inputPath: opts.splatPlyPath,
     workDir,
-    gpu,
-    signal: opts.signal,
     runTool: async (args) => {
       const run = await runLeg(nodeBin, [cliPath, ...args], opts)
       if ('spawnError' in run) return { code: 3, stderr: errorText(run.spawnError) }

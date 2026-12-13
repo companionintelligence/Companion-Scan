@@ -358,7 +358,7 @@ export function formatFinishStats(finish: SplatFinishManifest | undefined): stri
     : ''
   const clean = finish.clean?.status === 'ok' ? finish.clean : undefined
   const removed = (clean?.inputCount ?? 0) - (clean?.outputCount ?? clean?.inputCount ?? 0)
-  const cleaned = removed > 0 ? `, ${removed.toLocaleString('en-US')} stray blobs removed` : ''
+  const cleaned = removed > 0 ? `, ${removed.toLocaleString('en-US')} faint blobs removed` : ''
   return `Compressed: ${parts.join(' · ')}${ratio}${cleaned}`
 }
 

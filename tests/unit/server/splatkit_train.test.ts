@@ -361,14 +361,3 @@ test('a log from an earlier run is not left beside the manifest of one that skip
     await rm(root, { recursive: true, force: true })
   }
 })
-
-test('the background splats the solve reports are recorded, so splat-finish\'s clean-up can leave them alone', async () => {
-  const { root, sessionDir } = await sessionFolder()
-  try {
-    const { spawn } = solvingCommand(JSON.stringify({ event: 'done', gaussians: 42, frames: 60, background: 12 }))
-    await runSplatKitTrain({ sessionDir, outputPlyPath: join(root, 'scan.splat.ply'), splatkitBin: '/nonexistent/scan-splat-solve', _spawn: spawn })
-    assert.equal((await manifestIn(root)).backgroundCount, 12)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})

@@ -203,8 +203,6 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
   await fs.rm(outDir, { recursive: true, force: true })
 
   const frames = Number(event['frames'])
-  // How many rows at the end of the PLY are the baked background, which splat-finish's clean-up must leave alone.
-  const background = Number(event['background'])
   // What the file holds, from its header: the editor sizes a raw PLY from this before it requests it.
   const header = parsePlyHeader(ply)
   const shDegree = header ? plyShDegree(header) : null
@@ -215,7 +213,6 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     plyPath: opts.outputPlyPath.split('/').pop(),
     gaussianCount,
     ...(Number.isFinite(frames) ? { frameCount: frames } : {}),
-    ...(Number.isInteger(background) && background >= 0 ? { backgroundCount: background } : {}),
     ...(solveLog ? { solveLog } : {}),
     ...holdout,
     timing: { elapsedMs: Date.now() - started },

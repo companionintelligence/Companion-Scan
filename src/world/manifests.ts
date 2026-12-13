@@ -635,8 +635,6 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   compressedPlyPath?: string
   /** Number of gaussians in the exported PLY. */
   gaussianCount?: number
-  /** SplatKit only: how many of them, at the end of the PLY, are the background sphere it bakes in. */
-  backgroundCount?: number
   /** Frames fed to the trainer. */
   frameCount?: number
   /**
@@ -958,15 +956,6 @@ export interface SplatFinishSizes {
   compressedBytes?: number | null
 }
 
-/** The rules of the splat clean-up (server/splat/splat_clean.ts), in the order they run. */
-export type SplatCleanRuleName = 'nonFinite' | 'faint' | 'oversized' | 'unseen' | 'floaters'
-
-/** What one rule did: the blobs it removed, or why it removed none. */
-export interface SplatCleanRule {
-  removed: number
-  skipped?: string
-}
-
 /** What splat-finish's clean-up took out before it wrote the .sog and the compressed PLY. The .splat.ply keeps it all. */
 export interface SplatCleanReport {
   /** 'skipped' or 'error': nothing was taken out and the small files hold the whole splat. */
@@ -975,13 +964,7 @@ export interface SplatCleanReport {
   inputCount?: number
   /** Blobs in the copy the small files were written from. */
   outputCount?: number
-  /** Blobs at the end of the file that no rule touches: SplatKit's background sphere. */
-  backgroundCount?: number
-  /** Training cameras the three-camera rule counted. */
-  cameraCount?: number
-  /** The splat's unit is the metre, so the rules that take lengths could run. */
-  metres?: boolean
-  rules?: Partial<Record<SplatCleanRuleName, SplatCleanRule>>
+  /** Why nothing was taken out. */
   error?: string
 }
 

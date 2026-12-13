@@ -273,7 +273,7 @@ import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
 import { holdoutNote } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
-import { cleanNote, type CleanTrainFacts, splatCleanInputs } from './splat/splat_clean.ts'
+import { cleanNote } from './splat/splat_clean.ts'
 import { removeSplatDerivativesOfPreviousRun, runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
@@ -577,7 +577,7 @@ const UPLOAD_MAX_SUMMARY_BYTES = Number(process.env.UPLOAD_MAX_SUMMARY_BYTES ?? 
 const PLACE_JSON_MAX_BYTES = 1_000_000
 // Auto-enqueue a splat-finish job when splat-train completes ok (kill switch: SPLAT_FINISH_AUTO=0).
 const SPLAT_FINISH_AUTO = process.env.SPLAT_FINISH_AUTO !== '0'
-// splat-finish takes stray blobs out before it writes the small files (server/splat/splat_clean.ts). Off unless '1'.
+// splat-finish takes faint blobs out before it writes the small files (server/splat/splat_clean.ts). Off unless '1'.
 const SPLAT_FINISH_CLEAN = process.env.SPLAT_FINISH_CLEAN === '1'
 // Auto-enqueue a floor-plan job when lingbot-map-reconstruct completes ok (kill switch: FLOORPLAN_AUTO=0).
 const FLOORPLAN_AUTO = process.env.FLOORPLAN_AUTO !== '0'
@@ -6692,14 +6692,6 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
     const outputSogPath = `${SCANS_DIR}/${base}.sog`
     const outputCompressedPlyPath = `${SCANS_DIR}/${base}.compressed.ply`
     const manifestPath = `${SCANS_DIR}/${base}.splat-finish.manifest.json`
-    const clean = SPLAT_FINISH_CLEAN
-      ? await splatCleanInputs({
-        train: await fs.readFile(`${SCANS_DIR}/${base}.splat-train.manifest.json`, 'utf8')
-          .then((text) => JSON.parse(text) as CleanTrainFacts).catch(() => null),
-        sessionDir: sessionDir(scan.sessionId),
-        scaleKind: scaleKindOfScan(scan),
-      })
-      : undefined
     const result = await runSplatFinish({
       splatPlyPath,
       outputSogPath,
@@ -6707,7 +6699,7 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
       manifestPath,
       signal,
       provenance: { sessionId: scan.sessionId ?? undefined, scanId: scan.scanId },
-      ...(clean ? { clean } : {}),
+      clean: SPLAT_FINISH_CLEAN,
     })
 
     await commitWorldJob(slug, jobId, (currentJob, current) => {

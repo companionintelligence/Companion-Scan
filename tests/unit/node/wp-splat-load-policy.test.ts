@@ -217,7 +217,7 @@ test('finished files the clean-up thinned are sized and counted by what they kep
   const layer = await cleaned.run()
   assert.deepEqual(cleaned.requested, [SOG])
   assert.equal(layer?.gaussianCount, kept)
-  assert.match(formatFinishStats(layer?.finish), /, 2,000 stray blobs removed$/)
+  assert.match(formatFinishStats(layer?.finish), /, 2,000 faint blobs removed$/)
 
   // The raw PLY holds them all, so a scan with nothing else is still sized by the trained count.
   const failed = finishManifest({}, { gaussianCount: trained, clean: { status: 'error', inputCount: trained } })
