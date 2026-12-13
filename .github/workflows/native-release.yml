@@ -158,10 +158,15 @@ jobs:
       # ubuntu:22.04 has none of git, curl, sudo or a C toolchain, and the steps below need them.
       - name: Prepare the ubuntu:22.04 container
         if: runner.os == 'Linux'
+        # A job in a container runs a step with sh, which has no pipefail; this one is written for bash.
+        shell: bash
         run: |
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git sudo build-essential pkg-config libssl-dev python3 file rpm
+          # The checkout is owned by the runner's user, not this container's root: without this, git refuses the repository, and
+          # the `prepare` script of npm ci (git config core.hooksPath) fails with "fatal: not in a git directory".
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
