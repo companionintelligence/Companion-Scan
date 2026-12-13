@@ -304,6 +304,72 @@ test('a resave from a Quest that numbers its tags, or one carrying other geometr
   }
 })
 
+// ── Things follow their scans ──
+
+/** A second tag's objectId, as a Quest with stable ids mints it. */
+const LAMP_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+
+/** What the Quest app sends for a capture of a sofa and a lamp, or of the sofa alone once the lamp's tag is deleted. */
+const furnished = (sessionId: string, objectIds: readonly string[]): Record<string, unknown> => ({
+  ...sidecarOf(sessionId, 'sofa'),
+  detections: objectIds.map((objectId) => ({ objectId, label: objectId === SOFA_ID ? 'sofa' : 'lamp', worldPos: [1, 0, 2], confidence: 0.9 })),
+  detectionCount: objectIds.length,
+})
+
+test('a resave that drops a tag takes what Things took from it, once the take-back window has ended', async () => {
+  const first = await startServer()
+  let server = first
+  try {
+    const sessionId = await openSession(server)
+    const sent = await upload(server, 'quest-scan.glb', glbBytes(600, 1), furnished(sessionId, [SOFA_ID, LAMP_ID]))
+    assertEquals(sent.status, 200, JSON.stringify(sent.body))
+    const name = sent.body.filename!
+    await finalize(server, sessionId, name)
+    const scanId = (await readWorld(server)).scans.find((scan) => scan.filename === name)!.scanId
+    await server.stop(true)
+
+    // What a thing-correspondence run files (a Thing and its sighting for each tag), and a person's edit of the lamp's Thing.
+    const worldPath = `${first.root}/worlds/default.json`
+    const world = JSON.parse(await fs.readFile(worldPath, 'utf8')) as WorldProject
+    const at = '2026-12-04T10:00:00.000Z'
+    const filed = [['sofa', SOFA_ID], ['lamp', LAMP_ID]] as const
+    world.things = filed.map(([label, objectId]) => ({
+      thingId: `thing-${label}`, worldId: world.worldId, projectId: null, areaId: null, canonicalLabel: label,
+      representativeTargetId: `${scanId}:${objectId}:lod`, position: { x: 1, y: 0, z: 2 }, firstSeenScanId: scanId, lastSeenScanId: scanId,
+      observationIds: [`obs-${label}`], createdAt: at, updatedAt: at, origin: 'matcher',
+    }))
+    world.thingObservations = filed.map(([label, objectId]) => ({
+      observationId: `obs-${label}`, thingId: `thing-${label}`, scanId, projectId: null, areaId: null, sessionId, targetId: `${scanId}:${objectId}:lod`,
+      label, canonicalLabel: label, confidence: 0.9, worldPos: { x: 1, y: 0, z: 2 }, observedAt: at, origin: 'matcher',
+    }))
+    world.editPatches = [{
+      patchId: 'patch-lamp', worldId: world.worldId, scanId, targetId: 'thing-lamp', scope: 'thing', label: 'Reading lamp', createdAt: at,
+    }]
+    await fs.writeFile(worldPath, JSON.stringify(world))
+
+    server = await startServer({}, { root: first.root })
+    // The lamp's tag is deleted on the headset and the scan sent again.
+    const resent = await upload(server, 'quest-scan.glb', glbBytes(900, 2), furnished(sessionId, [SOFA_ID]))
+    assertEquals([resent.body.filename, resent.body.replaced], [name, true], JSON.stringify(resent.body))
+    await finalize(server, sessionId, name)
+    const inWindow = await readWorld(server)
+    assertEquals((inWindow.things ?? []).map((thing) => thing.thingId), ['thing-sofa', 'thing-lamp'], 'a take-back could still bring the lamp back')
+    await server.stop(true)
+
+    // The window ends while the server is down.
+    const recordPath = `${first.root}/scans/.replaced/${name}.kept`
+    const record = JSON.parse(await fs.readFile(recordPath, 'utf8')) as Record<string, unknown>
+    await fs.writeFile(recordPath, JSON.stringify({ ...record, keptUntil: 0 }))
+    server = await startServer({}, { root: first.root })
+    const after = await readWorld(server)
+    assertEquals((after.things ?? []).map((thing) => thing.thingId), ['thing-sofa'])
+    assertEquals((after.thingObservations ?? []).map((sighting) => sighting.thingId), ['thing-sofa'])
+    assertEquals(after.editPatches.filter((patch) => patch.scope === 'thing'), [], 'the lamp\'s edit goes with it')
+  } finally {
+    await server.stop()
+  }
+})
+
 // ── Whose scan, and its photo crops ──────────────────────────────────────────
 
 const SESSION_SECRET = 'scan-resave-route-test-secret'

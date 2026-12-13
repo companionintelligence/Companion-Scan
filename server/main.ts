@@ -385,7 +385,7 @@ import {
 } from './vps/vps_map_deletion.ts'
 import { createVpsWorkerClient } from './vps/vps_worker.ts'
 import {
-  guessedSightingsNote, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan,
+  guessedSightingsNote, pruneThingSightings, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, scansLeftOutNote, thingLikesForScan,
   type DetectionLike, withoutGuessedSightings,
   type ScanDetectionInput,
 } from './thing_match.ts'
@@ -4196,6 +4196,32 @@ function dropWhatGoneScansSaw(world: WorldProject): boolean {
   return true
 }
 
+/**
+ * A scan sent again for its capture session (server/world/scan_replace.ts) may no longer list a tag the copy it replaced
+ * had: one deleted on the headset before the resave. What Things took from that tag goes with it, as what a deleted scan saw
+ * does (dropWhatGoneScansSaw), but only once the replacement can no longer be taken back, since a take-back brings the tag
+ * back. A scan never sent again is left as it is. Returns whether anything went.
+ */
+function dropWhatResavesDropped(world: WorldProject, metaOf: (filename: string) => Record<string, unknown> | undefined): boolean {
+  // The sightings a resaved scan still lists, as thingLikesForScan files them, under each id its row has had.
+  const listed = new Map<string, Set<string>>()
+  for (const scan of world.scans) {
+    const meta = metaOf(scan.filename)
+    const detections = meta?.['detections']
+    if (!(Number(meta?.['replacements']) > 0) || !Array.isArray(detections) || scanReplacements.isKept(scan.filename)) continue
+    for (const scanId of [scan.scanId, legacyScanId(scan)]) {
+      listed.set(scanId, new Set(detections.map((detection) => `${scanId}:${(detection as { objectId?: unknown } | null)?.objectId}:lod`)))
+    }
+  }
+  if (listed.size === 0) return false
+  const pruned = pruneThingSightings(world, (sighting) => listed.get(sighting.scanId)?.has(sighting.targetId) ?? true)
+  if (!pruned.changed) return false
+  world.things = pruned.things
+  world.thingObservations = pruned.observations
+  dropThingPatches(world, pruned.droppedThingIds)
+  return true
+}
+
 /** A person's edits of a Thing go with the Thing: a patch of scope `thing` that names a Thing no longer in the world is no edit of anything. */
 function dropThingPatches(world: WorldProject, thingIds: readonly string[]): void {
   if (thingIds.length === 0) return
@@ -4588,6 +4614,8 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
   // or that an earlier build left behind) is not the world's to keep. After the hand-over and the additions above, which decide
   // which scans it holds.
   if (dropWhatGoneScansSaw(world)) changed = true
+  // And what a resave no longer lists, once it can no longer be taken back.
+  if (dropWhatResavesDropped(world, (filename) => storedByFilename.get(filename)?.meta)) changed = true
 
   warnOnScanIdCollision(world)
 

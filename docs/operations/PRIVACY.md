@@ -307,7 +307,9 @@ once what is in it has been handed over.
   still holds saw goes with them. A Thing another scan also saw stays, made again from what that scan said: its position, the scan it was
   first and last seen in, its facts and its description are the remaining scans', and what only the deleted scan said of it is gone. A
   Thing a person made stays. A world file an earlier build wrote, which still holds a deleted scan's observations, is cleaned the next
-  time the world is read (`dropWhatGoneScansSaw` in `server/main.ts`, `tests/unit/server/scan_things_prune_route.test.ts`). A relabel or
+  time the world is read (`dropWhatGoneScansSaw` in `server/main.ts`, `tests/unit/server/scan_things_prune_route.test.ts`). A scan
+  sent again for its capture session, after a tag was deleted on the headset, takes what Things took from that tag the same way, once
+  the earlier copy can no longer be put back (`dropWhatResavesDropped`, `tests/unit/server/scan_resave_route.test.ts`). A relabel or
   other edit a person made to a Thing (a patch of scope `thing`) stays while another scan still sees the Thing, without the deleted
   scan's id in it; one about a Thing no other scan sees goes with the scan (`server/world/scan_removal_patches.ts`).
 - **A merged-away Place's world** is removed by the merge, with its export, once nothing in it is waiting (the `POST /projects/:id/merge`
