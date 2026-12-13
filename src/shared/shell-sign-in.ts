@@ -30,7 +30,8 @@ import {
   shellSessionReady,
   shellSessionToken,
 } from './api-base.ts'
-import { dropShellSession, keepShellSession } from './shell-session-store.ts'
+import { loadPortalSession, portalTokenFor } from './portal-session.ts'
+import { dropShellSession, keepShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 
 /** The phone app's URL scheme and sign-in host. Keep in step with SHELL_RETURN_URL in server/portal_auth.ts. */
 export const SHELL_RETURN_PREFIX = 'com.companionintelligence.scan://auth'
@@ -176,7 +177,10 @@ function pendingSignIn(): PendingSignIn | null {
   }
 }
 
-/** How this build opens a page in the system browser: the Browser sheet on a phone, the default browser on a desktop. */
+/**
+ * How this build opens a page in the system browser: the Browser sheet on a phone, the default browser on a desktop.
+ * The Portal sign-in opens its approval page with it too (src/ui/portal-sign-in-dialog.ts).
+ */
 export function systemBrowser(): ((url: string) => Promise<void>) | null {
   if (isDesktopShell()) {
     const opener = desktopPlugins().opener
@@ -253,7 +257,7 @@ async function exchangeCode(code: string, verifier: string): Promise<CodeExchang
 }
 
 /** The phone's browser sheet belongs to the app and is closed. A desktop's browser is the person's own. */
-function closeBrowserSheet(): void {
+export function closeBrowserSheet(): void {
   void plugins().Browser?.close().catch(() => undefined)
 }
 
@@ -347,6 +351,40 @@ export async function shellSignedIn(fetchFn: typeof fetch = fetch): Promise<bool
 }
 
 /**
+ * Tells the Scan server this device is signing out: POST /authenticate/logout once for each token the device holds
+ * for it (the session the server issued, and a Companion Portal access token), each as the Bearer header, so a server
+ * that ends the session a Bearer token names refuses it from then on. src/shared/sign-out.ts runs this before it
+ * forgets the tokens. True when the server answered every one, or has sign-in off (404); false when one got no answer;
+ * null outside a shell or with nothing to send. Never rejects.
+ *
+ * It waits for the stores to be read, and not for a Portal renewal (shellSessionReady would): signing out must not
+ * spend a refresh token, or wait on a Portal that does not answer. A Portal token that has run out is not sent, and
+ * the server would refuse it anyway.
+ */
+export async function endServerSessions(fetchFn: typeof fetch = fetch): Promise<boolean | null> {
+  if (!isNativeShell()) return null
+  const server = apiBase()
+  await Promise.all([loadShellSession(server), loadPortalSession()])
+  const tokens = [...new Set([storedShellToken(server), portalTokenFor(server)])].filter((token): token is string => !!token)
+  if (!server || tokens.length === 0) return null
+  let told = true
+  for (const token of tokens) {
+    try {
+      const res = await fetchFn(apiUrl('/authenticate/logout'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'omit',
+        signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      })
+      if (!res.ok && res.status !== 404) told = false
+    } catch {
+      told = false
+    }
+  }
+  return told
+}
+
+/**
  * Listens for the app's URL opens, so a sign-in that ends while the app runs is finished here,
  * and so is one that launched the app from cold. `onFinished` gets the result of each sign-in
  * this app started. Does nothing outside a shell.
@@ -386,10 +424,13 @@ let sessionFetchInstalled = false
  * request to any other origin never gets the token. `server` defaults to the current Scan server
  * (apiBase()); tests pass their own.
  *
- * On iOS the session is read from the Keychain once per page, which takes a moment: a fetch made
- * before that waits for it. An XMLHttpRequest cannot wait (its header is set when it opens), so it
- * takes the session read so far. The read starts here, as the module loads, and the XHR uploads
- * start from files the person picks, well after it has finished.
+ * On iOS the session is read from the Keychain once per page, which takes a moment: a fetch to the
+ * server made before that waits for it, and so does one made in the last minute of a Portal access
+ * token, while it is renewed (src/shared/portal-session.ts). A fetch to any other origin never
+ * waits, and nor does one that sets its own Authorization. An XMLHttpRequest cannot wait (its
+ * header is set when it opens), so it takes the session
+ * read so far. The read starts here, as the module loads, and the XHR uploads start from files the
+ * person picks, well after it has finished.
  */
 export function installShellSession(server: string | (() => string) = apiBase): void {
   if (sessionFetchInstalled || !isNativeShell() || typeof globalThis.fetch !== 'function') return
@@ -401,12 +442,19 @@ export function installShellSession(server: string | (() => string) = apiBase): 
   }
   const nativeFetch = globalThis.fetch.bind(globalThis)
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    // Only a request to the Scan server waits for the session. The Portal renewal that readiness may wait on is itself
+    // a fetch in the desktop app (src/shared/portal-session.ts), and must not wait on itself.
+    if (!toServer(url)) return nativeFetch(input, init)
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    // A request that brings its own Authorization goes as it is, at once: the session would not be added to it, and
+    // the sign-out's own requests must not wait on a Portal renewal (endServerSessions).
+    if (headers.has('Authorization')) return nativeFetch(input, init)
     await shellSessionReady()
     const token = shellSessionToken()
-    const url = input instanceof Request ? input.url : String(input)
+    // Asked again after the wait: the person may have saved another server meanwhile, and the token read now is its.
     if (!token || !toServer(url)) return nativeFetch(input, init)
-    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-    if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
+    headers.set('Authorization', `Bearer ${token}`)
     return nativeFetch(input, { ...init, headers })
   }) as typeof fetch
 

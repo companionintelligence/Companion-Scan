@@ -11,7 +11,8 @@
  *
  * In the Android and desktop apps the token stays in localStorage under SHELL_SESSION_KEY, as before. The Android app
  * keeps its data out of backups (mobile/android, `allowBackup="false"`, tested in
- * tests/unit/node/mobile_shell_config.test.ts). A Keystore store there would need a plugin and a dependency of its own.
+ * tests/unit/node/mobile_shell_config.test.ts). Its ScanKeystore plugin, which seals a value with a Keystore key, holds
+ * the Companion Portal sign-in alone (src/shared/portal-session.ts); this token is not moved there yet.
  *
  * The Keychain answers asynchronously, so a page reads it once ({@link loadShellSession}) and keeps the session in
  * memory, where the request wrappers in src/shared/shell-sign-in.ts read it. An iOS build from before this kept the token
@@ -48,8 +49,11 @@ const KEYCHAIN_TIMEOUT_MS = 5_000
 
 let state: KeychainState | null = null
 
-/** The Keychain plugin, or null outside the iOS app: the Android and desktop apps register none. */
-function keychain(): KeychainPlugin | null {
+/**
+ * The Keychain plugin, or null outside the iOS app: the Android and desktop apps register none. The Portal sign-in keeps
+ * its tokens in it too (src/shared/portal-session.ts), and in the Android app's ScanKeystore plugin there.
+ */
+export function keychain(): KeychainPlugin | null {
   const cap = (globalThis as unknown as {
     Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { ScanKeychain?: KeychainPlugin } }
   }).Capacitor
@@ -85,7 +89,7 @@ function writeWebStorage(value: string | null): boolean {
 }
 
 /** `call`'s answer, or a rejection once KEYCHAIN_TIMEOUT_MS has passed without one. */
-function inTime<T>(call: Promise<T>): Promise<T> {
+export function inTime<T>(call: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('The Keychain did not answer')), KEYCHAIN_TIMEOUT_MS)

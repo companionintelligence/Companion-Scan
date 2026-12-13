@@ -54,6 +54,9 @@ const RAIL: Array<[id: string, caption: string]> = [
   ['room-model-btn', 'Room'],
   ['history-btn', 'History'],
   ['finish-scan-btn', 'Export'],
+  // Shown once the account is read, hidden where there is nothing to sign in to (tests/unit/node/account_chip.test.ts).
+  ['account-rail-btn', 'Account'],
+  ['help-rail-btn', 'Help'],
 ]
 
 /** Every captioned capture-bar control. The shutter is the one without a word. */

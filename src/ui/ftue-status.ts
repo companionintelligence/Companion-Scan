@@ -18,10 +18,12 @@
  * (tests/unit/node/startup_word_budget.test.ts), and that budget counts these
  * rows for every state they can show.
  */
-import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
-import { beginShellSignIn, shellSignedIn } from '../shared/shell-sign-in.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
+import { shellSignedIn } from '../shared/shell-sign-in.ts'
+import { signOut } from '../shared/sign-out.ts'
 import { mountServerForm } from './server-setting.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
+import { openPortalSignIn, openSignOutResult } from './portal-sign-in-dialog.ts'
 import { ensureShellStyles } from './shell-dialog.ts'
 
 export interface MemoryStatus {
@@ -38,7 +40,7 @@ export interface EngineStatus {
 
 export interface SignInStatus {
   enabled: boolean
-  /** A shell that holds a session the server still accepts. */
+  /** A session the server accepts: a browser's cookie, or a shell's token (its own sign-in's, or the Portal's). */
   signedIn?: boolean
   /** Set after a shell sign-in that did not finish. The control shows it and still starts another try. */
   problem?: string
@@ -57,13 +59,17 @@ export interface FtueSnapshot {
 export interface FtueRow {
   label?: string
   text?: string
-  /** The sign-in control. It returns to the scanner, not the editor. In a shell it starts the browser sheet. */
+  /**
+   * The sign-in control. It returns to the scanner, not the editor. In a shell it opens the Companion
+   * Account screen, which signs in at the Portal with a code (src/ui/portal-sign-in-dialog.ts).
+   */
   link?: { href: string, text: string }
   /**
-   * A shell's control, drawn as a button after the row's text. `server` opens the Scan server
-   * form; `legal` opens the legal notices (src/ui/legal-notices.ts).
+   * A control drawn as a button after the row's text. `server` opens a shell's Scan server form;
+   * `legal` opens a shell's legal notices (src/ui/legal-notices.ts); `sign-out` signs out, in a
+   * browser or a shell (src/shared/sign-out.ts).
    */
-  control?: { action: 'server' | 'legal', text: string }
+  control?: { action: 'server' | 'legal' | 'sign-out', text: string }
   /** A signed-in shell's link, after the row's text, to the account's settings page, where the account is deleted. */
   account?: { href: string, text: string }
 }
@@ -148,7 +154,7 @@ function modelRow(e: EngineStatus | null): FtueRow {
 
 function signInRow(s: SignInStatus | null): FtueRow {
   if (!s) return { label: 'Sign-in', text: UNAVAILABLE }
-  if (s.signedIn) return { label: 'Sign-in', text: 'Signed in.' }
+  if (s.signedIn) return { label: 'Sign-in', text: 'Signed in.', control: { action: 'sign-out', text: 'Sign out' } }
   if (s.enabled) return { link: { href: apiUrl(SIGN_IN_HREF), text: s.problem ?? 'Sign in with Companion Account' } }
   return { label: 'Sign-in', text: 'Off on this install.' }
 }
@@ -199,7 +205,8 @@ export async function hideWithoutServer(el: Pick<HTMLElement, 'hidden'> | null, 
 /**
  * Asks the three endpoints in parallel. A failure, a timeout, or a reply with the
  * wrong shape becomes null for that field. Each field is rebuilt from the named
- * keys only. A shell also checks the session it stored, once sign-in is on.
+ * keys only. Once sign-in is on, a shell checks the session it stored, and a
+ * browser asks /authenticate/whoami whether its cookie still signs in.
  * Only Companion Memory is session-guarded, so only its 401 can be SIGNED_OUT rather than null,
  * and only while sign-in is on: the sign-in reply decides.
  */
@@ -222,7 +229,23 @@ export async function fetchFtueSnapshot(fetchFn: typeof fetch = fetch): Promise<
 }
 
 async function toSignIn(enabled: boolean, fetchFn: typeof fetch): Promise<SignInStatus> {
-  return enabled && await shellSignedIn(fetchFn) ? { enabled, signedIn: true } : { enabled }
+  if (!enabled) return { enabled }
+  const signedIn = isNativeShell() ? await shellSignedIn(fetchFn) : await browserSignedIn(fetchFn)
+  return signedIn ? { enabled, signedIn: true } : { enabled }
+}
+
+/** Whether this browser's session cookie still signs in at its Scan server. Any failure reads as signed out. */
+async function browserSignedIn(fetchFn: typeof fetch): Promise<boolean> {
+  try {
+    const res = await fetchFn(apiUrl('/authenticate/whoami'), {
+      credentials: apiCredentials(),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
 }
 
 function toMemory(r: MemoryReply | null): MemoryStatus | null {
@@ -285,7 +308,7 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
       button.className = 'cs-btn ftue-control'
       button.dataset['action'] = row.control.action
       if (row.control.action === 'server') button.setAttribute('aria-expanded', 'false')
-      else button.setAttribute('aria-haspopup', 'dialog')
+      else if (row.control.action === 'legal') button.setAttribute('aria-haspopup', 'dialog')
       button.textContent = row.control.text
       li.append(button)
     }
@@ -311,8 +334,10 @@ export async function renderFtueStatus(
   const snapshot = shell && !shell.origin ? { ...NOTHING_ANSWERED } : await fetchFtueSnapshot(fetchFn)
   if (problem && snapshot.signIn?.enabled && !snapshot.signIn.signedIn) snapshot.signIn.problem = problem
   drawFtueRows(list, ftueRows(snapshot, shell))
-  wireShellSignIn(list)
-  wireServerControl(list, () => { void renderFtueStatus(list, fetchFn) })
+  const redraw = () => { void renderFtueStatus(list, fetchFn) }
+  wireShellSignIn(list, redraw)
+  wireServerControl(list, redraw)
+  wireSignOut(list, redraw)
   list.querySelector('button.ftue-control[data-action="legal"]')?.addEventListener('click', () => { openLegalNotices() })
 }
 
@@ -331,20 +356,37 @@ function wireServerControl(list: HTMLElement, redraw: () => void): void {
       button.setAttribute('aria-expanded', 'false')
       return
     }
-    mountServerForm(row, { autofocus: true, onSaved: redraw })
+    // A shell can also find its server by signing in at the Portal, which lists the person's servers.
+    mountServerForm(row, { autofocus: true, onSaved: redraw, portalSignIn: () => { openPortalSignIn({ onChange: redraw }) } })
     button.setAttribute('aria-expanded', 'true')
   })
 }
 
 /**
- * In a shell the sign-in control starts the browser sheet. Its href would open the
- * server's page inside the shell, where the session cannot follow.
+ * In a shell the sign-in control opens the Companion Account screen, which signs in at the
+ * Portal with a code (src/ui/portal-sign-in-dialog.ts), and offers the server's own sign-in
+ * when the Portal cannot be used. Its href would open the server's page inside the shell,
+ * where the session cannot follow.
  */
-function wireShellSignIn(list: HTMLElement): void {
+function wireShellSignIn(list: HTMLElement, redraw: () => void): void {
   if (!isNativeShell()) return
   list.querySelector<HTMLAnchorElement>('a.ftue-signin')?.addEventListener('click', (event) => {
     event.preventDefault()
-    // The sheet did not open. The control says so and stays ready for another try.
-    void beginShellSignIn().catch(() => renderFtueStatus(list, fetch, SIGN_IN_FAILED))
+    openPortalSignIn({ onChange: redraw })
+  })
+}
+
+/**
+ * The signed-in row's Sign out (GAP-04): a browser ends its server's cookie session, and a
+ * shell revokes its Portal sign-in and forgets its tokens (src/shared/sign-out.ts). When the
+ * Portal or the server could not be told, a dialog says so.
+ */
+function wireSignOut(list: HTMLElement, redraw: () => void): void {
+  const button = list.querySelector<HTMLButtonElement>('button.ftue-control[data-action="sign-out"]')
+  button?.addEventListener('click', async () => {
+    button.disabled = true
+    const result = await signOut()
+    openSignOutResult(result)
+    redraw()
   })
 }
