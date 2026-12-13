@@ -180,9 +180,14 @@ let here: Promise<AppLaunch> | undefined
 export function appLaunch(): Promise<AppLaunch> {
   if (here) return here
   // Every link to the server's sign-in, those added later too: taken before the link's own handlers, one of which
-  // copies this tab's sessionStorage into the tab it opens.
+  // copies this tab's sessionStorage into the tab it opens. Not a click with a key held down on a link that stays in this
+  // tab: the browser opens that one in another tab or window, and this tab is not the one going to sign in.
   globalThis.document?.addEventListener?.('click', (event) => {
-    if ((event.target as Element | null)?.closest?.('a[href*="/authenticate/oidc"]')) leavingToSignIn()
+    const link = (event.target as Element | null)?.closest?.('a[href*="/authenticate/oidc"]') as HTMLAnchorElement | null | undefined
+    if (!link) return
+    const elsewhere = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+    if (elsewhere && link.target !== '_blank') return
+    leavingToSignIn()
   }, true)
   return here = readAppLaunch({
     session: storageNamed('sessionStorage'),

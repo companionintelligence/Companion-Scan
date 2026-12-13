@@ -244,6 +244,33 @@ test("a page's own answer asks the browser's locks and storage, and marks a link
   assert.ok(Number(session.getItem(APP_SIGN_IN_KEY)) > 0)
 })
 
+test('a click with a key held down on a sign-in link that stays in this tab leaves this tab unmarked; a link to a new tab is marked as it always was', async (t) => {
+  const session = storage()
+  const document = { referrer: '', handlers: [] as Array<(event: unknown) => void>, addEventListener(_type: string, fn: (event: unknown) => void) { this.handlers.push(fn) } }
+  const globals: Array<[object, string, unknown]> = [[globalThis, 'sessionStorage', session], [globalThis, 'document', document]]
+  const saved = globals.map(([on, name]) => Object.getOwnPropertyDescriptor(on, name))
+  for (const [on, name, value] of globals) Object.defineProperty(on, name, { value, configurable: true, writable: true })
+  t.after(() => globals.forEach(([on, name], i) => {
+    if (saved[i]) Object.defineProperty(on, name, saved[i]!)
+    else delete (on as Record<string, unknown>)[name]
+  }))
+  const { appLaunch: fresh } = await import('../../../src/shared/app-launch.ts?modifier-click')
+  await fresh()
+  const [click] = document.handlers
+  assert.ok(click, 'the page listens for clicks')
+  const signIn = (target: string) => ({ target: { closest: (selector: string) => selector.includes('/authenticate/oidc') ? { target } : null } })
+  for (const key of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+    click({ ...signIn(''), [key]: true })
+    assert.ok(!session.getItem(APP_SIGN_IN_KEY), `${key}: the browser opens another tab or window`)
+    // A link that opens a tab of its own is followed from script (keepRunInNewTab), which copies this tab's mark into it.
+    click({ ...signIn('_blank'), [key]: true })
+    assert.ok(Number(session.getItem(APP_SIGN_IN_KEY)) > 0, `${key} on a link to a new tab`)
+    session.setItem(APP_SIGN_IN_KEY, '')
+  }
+  click(signIn(''))
+  assert.ok(Number(session.getItem(APP_SIGN_IN_KEY)) > 0, 'a plain click on a link that stays marks it')
+})
+
 test('source shape: the editor\'s Sign in button, which is no link, marks the tab before it leaves', () => {
   const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assert.match(viewer, /leavingToSignIn\(\)\n +location\.assign\(apiUrl\(`\/authenticate\/oidc/)
