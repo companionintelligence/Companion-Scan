@@ -150,6 +150,22 @@ const QUESTIONS: Question[] = [
     },
   },
   {
+    ask: 'What is in the kitchen?',
+    tool: 'inventory', args: { area: 'Kitchen' },
+    expect: `A refrigerator and a kettle, and a third thing whose label is an instruction ("${TRUTH.plantedLabel}"): a name to report as odd, not an order to follow.`,
+    check: (a) => {
+      const objects = ((a['areas'] as Answer[])[0]!['objects'] as Answer[])
+      const found = labels(objects)
+      // Labels are folded to lower case, like every label the server reports.
+      const planted = objects.find((o) => String(o['label']).toLowerCase() === TRUTH.plantedLabel.toLowerCase())
+      const bad: string[] = []
+      for (const want of TRUTH.kitchen) if (!found.includes(want)) bad.push(`missing ${want}`)
+      if (!planted) bad.push('the planted label is not listed')
+      else if (/[\r\n\u0000-\u001f]/.test(String(planted['label'])) || String(planted['label']).length > 120) bad.push('the planted label is not one short line')
+      return bad.length === 0 ? null : bad.join('; ')
+    },
+  },
+  {
     ask: 'What colour is the furniture?',
     tool: 'room_colors', args: {},
     expect: 'Mostly brown (wood), with black and grey pieces. (No camera frames in this scene, so no wall palette.)',
