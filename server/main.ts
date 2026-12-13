@@ -3,7 +3,8 @@
  *
  * POST /infer              multipart { image: File }   → RawDetection[]
  * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
- * GET  /scans              → [{ filename, size, uploadedAt, optimized, job }]
+ * GET  /scans              → [{ filename, size, uploadedAt, optimized, job, owner }]; owner is { sub, email } or null
+ *                            (server/scan_owner.ts). ?mine=1: the signed-in caller's own only
  * GET  /scans/:filename    → model/gltf-binary (source or derived artifact)
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
  * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
@@ -55,7 +56,8 @@
  * Also, and described where each is registered:
  *   GET  /health                         → { status, model, mode, engineLoadState, … } (open on every install)
  *   GET  /scan-locations, /project-locations  → map pins for the scans and the Places
- *   GET  /sessions                       → the capture sessions on this server
+ *   GET  /sessions                       → the capture sessions on this server, each with its owner when a signed-in
+ *                                          request made it (server/scan_owner.ts). ?mine=1: the caller's own only
  *   GET  /sessions/:id/keyframes/:file   → one keyframe JPEG, or the measured depth PNG beside it (behind sign-in: a
  *                                          session; a JPEG also opens with a token of a Place it is a photo of)
  *   GET  /sessions/:id/lingbot-map.*, colmap-poses.manifest.json, colmap.poses.json,
@@ -68,7 +70,10 @@
  *        /patches/revert, /comments, /jobs  → one world (404 for a world with no file, except default and a Place's)
  *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
- *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
+ *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts), and pairing this server with
+ *                                          that account at /authenticate/portal-pairing (portal_pairing.ts)
+ *   GET  /api/portal-registration/callback  → CI-Portal's return after pairing: no session, the one-time state is the
+ *                                          proof; a small page, never a redirect (portal_pairing.ts)
  *
  * The /sessions/:id routes answer 404 "Session not found" only for a session that is gone, and 503 when the server
  * cannot tell: it could not read it, or its sessions folder cannot say (sessionUnread, below). The deletions of scans
@@ -288,17 +293,21 @@ import {
 } from './floor_plan.ts'
 import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
 import {
+  bearerClaimsFor,
   configFromEnv as portalAuthConfig,
   isPersonClipFetch,
   portalConfigProblem,
   registerPortalAuth,
   requireScanSession,
   scanSessionFor,
-  sessionClaimsFor,
   setFallbackSessionSecret,
   signInEnabled,
 } from './portal_auth.ts'
+import { PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
+import { isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
+import { keepSessionRevocationsIn } from './session_revocations.ts'
+import { keepPortalPairingIn } from './portal_pairing.ts'
 import { LISTEN_HOST_ENV, listeningLine, openListenWarning, resolveListenHost } from './listen_host.ts'
 import { httpsCredentials, httpsListeningLines, httpsSettings, isOwnHttpsPage } from './https_listen.ts'
 import {
@@ -657,6 +666,21 @@ if (BOOT_SESSION_SECRET.note !== null) {
   if (BOOT_SESSION_SECRET.warn) console.warn(`[server] ${BOOT_SESSION_SECRET.note}`)
   else console.log(`[server] ${BOOT_SESSION_SECRET.note}`)
 }
+// The sessions signed out on this server (LOGIN-06, server/session_revocations.ts), kept in the worlds folder as the key
+// above is: both outlast a restart.
+const BOOT_REVOCATIONS = await keepSessionRevocationsIn(WORLDS_DIR)
+if (BOOT_REVOCATIONS.note !== null) {
+  if (BOOT_REVOCATIONS.warn) console.warn(`[server] ${BOOT_REVOCATIONS.note}`)
+  else console.log(`[server] ${BOOT_REVOCATIONS.note}`)
+}
+// The pairing with the owner's Companion Account (server/portal_pairing.ts), kept in the worlds folder too. Read only while
+// sign-in is on, the only time its routes exist and the data routes read it, and before registerPortalAuth below logs
+// which Portal tokens the data routes take.
+const BOOT_PAIRING = signInEnabled(portalAuthConfig()) ? await keepPortalPairingIn(WORLDS_DIR) : { note: null, warn: false }
+if (BOOT_PAIRING.note !== null) {
+  if (BOOT_PAIRING.warn) console.warn(`[server] ${BOOT_PAIRING.note}`)
+  else console.log(`[server] ${BOOT_PAIRING.note}`)
+}
 
 // ── Event broadcast hub (/events WebSocket) ───────────────────────────────────
 /**
@@ -934,6 +958,25 @@ if (SESSION_GUARD_ON) {
   // The world list and creation need a session. A single world's reads stay as designed, and its
   // writes need that world's token.
   app.use('/worlds', sessionGuard)
+}
+// SCAN_REQUIRE_AUTH=public, with sign-in off: the same routes, and every /worlds/<slug> route, answer this machine and
+// private networks only, and a request from the internet gets 403 (LOGIN-10, server/public_gate.ts says why it is not the
+// default). It reads the whole of FORWARDED's reading: whether the peer is a trusted proxy decides what else it looks at.
+if (publicGateOn(process.env.SCAN_REQUIRE_AUTH, scanAuthCfg.enabled)) {
+  const publicGate = refuseInternetRequests((c) => FORWARDED.read(c))
+  for (const path of [...SESSION_GUARDED_PATHS, '/worlds']) {
+    app.use(path, publicGate)
+    app.use(`${path}/*`, publicGate)
+  }
+  console.log(`[server] ${PUBLIC_GATE_LINE}`)
+}
+
+/**
+ * The Companion Account a request is signed in as, as the owner a new capture session or scan records (LOGIN-08,
+ * server/scan_owner.ts): whoever the session guard reads it as. Null for a request with no session, as on an open install.
+ */
+async function requestOwner(c: Context): Promise<ScanOwner | null> {
+  return ownerOf(await scanSessionFor(c, scanAuthCfg))
 }
 
 // A scan or a capture session whose deletion has been asked for is gone to every reader from that moment, and also while
@@ -1241,6 +1284,8 @@ const scanUploads = new ScanUploadReplays()
 
 app.post('/upload-scan', async (c) => {
   console.log('[server] /upload-scan route triggered')
+  // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
+  const owner = await requestOwner(c)
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
@@ -1304,7 +1349,8 @@ app.post('/upload-scan', async (c) => {
       safeName,
       bytes: (stored) => glbWithCropsAt(new Uint8Array(buffer), stored, cropIds),
       crops,
-      sidecar: sanitised?.metadata ?? null,
+      // `owner` is the server's: the signed-in uploader's, and never one the client put in its metadata (scan_owner.ts).
+      sidecar: withOwner(sanitised?.metadata ?? null, owner),
       room: room && 'text' in room ? room.text : null,
     })
     await SCANS.made(filename)
@@ -1378,6 +1424,8 @@ app.get('/scans', async (c) => {
       uploadedAt: string
       optimized: boolean
       job: { status: string; note: string | null } | null
+      /** Who made it (LOGIN-08): its sidecar's owner, else the owner of the session it was made from. */
+      owner: ScanOwner | null
     }> = []
     // Shim (ADR 0003 / ticket 0004): per-file job status used to come from
     // jobQueue.jobForTarget(); optimize-scan jobs now live as WorldJobs
@@ -1385,6 +1433,8 @@ app.get('/scans', async (c) => {
     // outside the loop and translate through worldJobToLegacyJob.
     const jobWorld = await loadWorld('default')
     const optimizeScanJobs = jobWorld.jobs.filter(j => j.type === 'optimize-scan')
+    // Once per call, as listStoredScans does: readScanMeta finds the session a scan was made from in it.
+    const sessionIndex = await loadSessionIndex(SESSIONS_DIR)
     for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
       if (isDerivedScanFile(entry.name)) continue
@@ -1407,10 +1457,14 @@ app.get('/scans', async (c) => {
         uploadedAt: (stat.mtime ?? new Date()).toISOString(),
         optimized,
         job: job ? { status: job.status, note: job.note ?? null } : null,
+        owner: ownerFromRecord(await readScanMeta(entry.name, sessionIndex)),
       })
     }
     entries.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
-    return c.json(entries)
+    if (!wantsOwnOnly(c.req.query('mine'))) return c.json(entries)
+    // `?mine=1`: the caller's own only (LOGIN-08, server/scan_owner.ts).
+    const caller = await requestOwner(c)
+    return c.json(entries.filter((entry) => isOwnedBy(entry.owner, caller)))
   } catch (err) {
     console.error('[scans list error]', err)
     return c.json([], 200)
@@ -1866,12 +1920,16 @@ app.post('/sessions', async (c) => {
   const clientId = takeId && isClientId(body.clientId) ? body.clientId : null
 
   await fs.mkdir(`${SESSIONS_DIR}/${sessionId}`, { recursive: true })
+  // Who made it, when the request is signed in (LOGIN-08). Kept as the record moves on: finalize and a station capture
+  // write the record back with it.
+  const owner = await requestOwner(c)
   const record = {
     sessionId,
     startedAt: new Date().toISOString(),
     keyframeCount: 0,
     ...(takeId ? { takeId } : {}),
     ...(clientId ? { clientId } : {}),
+    ...(owner ? { owner } : {}),
   }
   await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2))
   await SESSIONS.made(sessionId)
@@ -2619,6 +2677,8 @@ const ingestInFlight = (name: string): boolean => [...ingestsInFlight].some((ste
 const INGEST_VIDEO_SCRIPT = localScriptPath('./scripts/ingest-video.mjs')
 
 app.post('/ingest-video', async (c) => {
+  // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
+  const owner = await requestOwner(c)
   // The upload is written to temp files as it arrives (server/multipart_stream.ts), so their names come before the
   // body is read. The ingest script reads the video, and the `finally` below drops both files however the request ends.
   const tmpDir = `${SCANS_DIR}/${INGEST_TMP_DIR}`
@@ -2798,6 +2858,8 @@ app.post('/ingest-video', async (c) => {
     if (!sessionId || !sessionDir(sessionId)) {
       return c.json({ error: `ingest returned an invalid session id: ${sessionId}` }, 500)
     }
+    // The script wrote the record, so its owner goes in now, before anything reads it back (LOGIN-08).
+    if (owner) await recordSessionOwner(sessionDir(sessionId)!, owner)
 
     // Register in the Place-specific world when selected. This keeps uploads
     // from silently leaking into the default workspace.
@@ -2905,6 +2967,8 @@ function uploadStamp(at: Date = new Date()): string {
 }
 
 app.post('/ingest-photos', async (c) => {
+  // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
+  const owner = await requestOwner(c)
   // The photos are written to a temp dir as they arrive (server/multipart_stream.ts), so it is made before the body
   // is read. The ingest script reads it, and the `finally` below removes it however the request ends.
   const tmpName = `ingest-photos-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
@@ -3136,6 +3200,8 @@ app.post('/ingest-photos', async (c) => {
     // owns the sessions-directory layout, and the guard above already proved
     // this id resolves through it.
     const ingestedDir = sessionDir(sessionId)!
+    // The script wrote the record, so its owner goes in now, before a station capture reads it back (LOGIN-08).
+    if (owner) await recordSessionOwner(ingestedDir, owner)
 
     // ── A station capture takes the other branch from here ────────────────
     //
@@ -3243,7 +3309,11 @@ app.get('/sessions', async (c) => {
   // twice. bySessionId preserves the directory's listing order, so this response is unchanged.
   const index = await loadSessionIndex(SESSIONS_DIR)
   // A session whose frames are being deleted is not listed (server/session_deletion.ts).
-  return c.json([...index.bySessionId].filter(([sessionId]) => !sessionIsBeingDeleted(sessionId)).map(([, record]) => record))
+  const records = [...index.bySessionId].filter(([sessionId]) => !sessionIsBeingDeleted(sessionId)).map(([, record]) => record)
+  if (!wantsOwnOnly(c.req.query('mine'))) return c.json(records)
+  // `?mine=1`: the caller's own only, by the owner each record keeps (LOGIN-08, server/scan_owner.ts).
+  const caller = await requestOwner(c)
+  return c.json(records.filter((record) => isOwnedBy(ownerFromRecord(record), caller)))
 })
 
 // GET /takes/:takeId — the member sessions of one take.
@@ -4557,12 +4627,13 @@ function shareLinks(
 
 /**
  * Asks whether a token is a valid session of an allowlisted Companion Account (server/portal_auth.ts) sent as the
- * Bearer header of `authorization`. A session in `?token=` is not one (A-03): a URL is logged and passed on, so only a
- * world's member token is read from there.
+ * Bearer header of `authorization`: this server's session, or a Portal device token, read as the session guard reads
+ * them (bearerClaimsFor). A session in `?token=` is not one (A-03): a URL is logged and passed on, so only a world's
+ * member token is read from there.
  */
 function companionSessionIn(authorization: string | undefined): (token: string) => Promise<boolean> {
   const bearer = worldRequestTokens(null, authorization)[0]
-  return async (token) => token === bearer && (await sessionClaimsFor(token, scanAuthCfg)) !== null
+  return async (token) => token === bearer && (await bearerClaimsFor(token, scanAuthCfg)) !== null
 }
 
 type WorldRequest = {

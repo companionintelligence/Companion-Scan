@@ -1,0 +1,119 @@
+/**
+ * public_gate.test.ts — SCAN_REQUIRE_AUTH=public, with sign-in off, keeps the data routes to this machine and private
+ * networks (server/public_gate.ts, LOGIN-10). Run: node --test public_gate.test.ts
+ */
+import { Hono } from 'hono'
+import { test } from 'node:test'
+import { readForwarded, trustedProxies } from '../../../server/forwarded.ts'
+import {
+  isFromInternet,
+  isPrivateAddress,
+  namesInternetClient,
+  PUBLIC_GATE_LINE,
+  PUBLIC_REFUSAL,
+  publicGateOn,
+  refuseInternetRequests,
+} from '../../../server/public_gate.ts'
+import { assert, assertEquals } from './assert.ts'
+
+const request = (headers: Record<string, string> = {}) => ({ req: { url: 'http://scan.example/scans', header: (name: string) => headers[name] } })
+/** A peer forwarded.ts does not trust: the client's address is the peer's own. */
+const untrusted = (clientAddress: string) => ({ clientAddress, trusted: false })
+/** A trusted proxy (this machine, or one in HUB_TRUSTED_PROXY_CIDRS): the client's address is the one it forwarded. */
+const viaTrusted = (clientAddress: string) => ({ clientAddress, trusted: true })
+
+test('publicGateOn: only SCAN_REQUIRE_AUTH=public, and only while sign-in is off', () => {
+  assertEquals(publicGateOn('public', false), true)
+  assertEquals(publicGateOn(' Public ', false), true)
+  assertEquals(publicGateOn('public', true), false, 'sign-in on: the session guard is on instead')
+  for (const value of [undefined, '', '1', '0', 'true', 'local']) assertEquals(publicGateOn(value, false), false, String(value))
+})
+
+test('isPrivateAddress: this machine, the private ranges and a tailnet; nothing else', () => {
+  const local = [
+    '127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.20', '169.254.10.1', '100.64.0.1', '100.127.255.254',
+    '::1', 'fd7a:115c:a1e0::1', 'fc00::1', 'fe80::1', 'fe80::1%en0', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:192.168.0.5',
+  ]
+  for (const address of local) assertEquals(isPrivateAddress(address), true, address)
+  const internet = [
+    '8.8.8.8', '172.32.0.1', '100.128.0.1', '192.169.0.1', '2001:db8::1', '2a00:1450::1', '::ffff:8.8.8.8', 'unknown', '', 'localhost',
+  ]
+  for (const address of internet) assertEquals(isPrivateAddress(address), false, address)
+})
+
+test('isFromInternet: an address off the private ranges, or a Cloudflare edge header whatever the address', () => {
+  assertEquals(isFromInternet(request(), untrusted('192.168.1.20')), false)
+  assertEquals(isFromInternet(request(), untrusted('203.0.113.7')), true)
+  assertEquals(isFromInternet(request({ 'cf-connecting-ip': '203.0.113.7' }), untrusted('172.18.0.5')), true, 'a tunnel behind an untrusted proxy')
+  assertEquals(isFromInternet(request({ 'cf-ray': '8a1b2c3d4e5f-AMS' }), viaTrusted('127.0.0.1')), true)
+})
+
+test('isFromInternet: a proxy the server does not trust, which forwarded the request for an internet address, is refused', () => {
+  // W3's reproduction: HUB_TRUSTED_PROXY_CIDRS unset, and Caddy on the LAN, or a compose container, in front of the server.
+  for (const proxy of ['192.168.1.2', '172.18.0.3']) {
+    assertEquals(isFromInternet(request({ 'x-forwarded-for': '203.0.113.7' }), untrusted(proxy)), true, `through ${proxy}`)
+    assertEquals(isFromInternet(request({ 'x-forwarded-for': '192.168.1.50' }), untrusted(proxy)), false, `a LAN client through ${proxy}`)
+    assertEquals(isFromInternet(request(), untrusted(proxy)), false, 'a relay that names no client looks private: the limit the docs state')
+  }
+  // Every entry counts, whoever wrote it: they are read only to refuse, so a forged one shuts out its own sender alone.
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': '10.0.0.1, 203.0.113.7' }), untrusted('192.168.1.2')), true, 'the nearest proxy appended the internet client')
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': '203.0.113.7, 10.0.0.9' }), untrusted('192.168.1.2')), true, 'two private proxies, the first reached from the internet')
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': '203.0.113.7:51234' }), untrusted('192.168.1.2')), true, 'with a port')
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': '[2001:db8::1]:443' }), untrusted('192.168.1.2')), true, 'IPv6 in brackets')
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': 'unknown, _hidden' }), untrusted('192.168.1.2')), false, 'an entry that is not an address names no one')
+  assertEquals(isFromInternet(request({ 'x-real-ip': '198.51.100.4' }), untrusted('192.168.1.2')), true, 'X-Real-IP alone, as an nginx proxy may send it')
+  assertEquals(isFromInternet(request({ 'x-real-ip': '192.168.1.50' }), untrusted('192.168.1.2')), false)
+})
+
+test("isFromInternet: a Hub's Private VPN path still passes, and a Funnel request does not", () => {
+  // `tailscale serve` reaches the app from a bridge address the Hub does not list, and sets X-Forwarded-For to the
+  // visitor's address: a tailnet one, or, for a Funnel request, the public client's.
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': '100.101.102.103', 'x-forwarded-host': 'hub.tailnet.example' }), untrusted('172.18.0.1')), false)
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': 'fd7a:115c:a1e0::5' }), untrusted('172.18.0.1')), false, 'a tailnet IPv6 address')
+  assertEquals(isFromInternet(request({ 'x-forwarded-for': '203.0.113.7' }), untrusted('172.18.0.1')), true, 'Funnel')
+})
+
+test('isFromInternet: through a trusted proxy the client is the one forwarded.ts reads, and the entries behind it are not read', () => {
+  const listed = trustedProxies('192.168.1.2/32')
+  const hosts = { names: new Set<string>(), suffixes: new Set<string>(), onHub: false }
+  const read = (peer: string, headers: Record<string, string>, proxies = listed) => {
+    const seen = readForwarded({ peer, url: 'http://scan.example/scans', header: (name) => headers[name] }, proxies, hosts)
+    return isFromInternet(request(headers), seen)
+  }
+  assertEquals(read('192.168.1.2', { 'x-forwarded-for': '203.0.113.7' }), true, 'listed: the client it forwarded for')
+  assertEquals(read('192.168.1.2', { 'x-forwarded-for': '192.168.1.50' }), false)
+  // A LAN client that sends an X-Forwarded-For of its own through a proxy that appends to it: the listed proxy's entry decides.
+  assertEquals(read('192.168.1.2', { 'x-forwarded-for': '203.0.113.7, 192.168.1.50' }), false, 'the nearest untrusted entry, as forwarded.ts reads it')
+  // The same proxy, not listed (HUB_TRUSTED_PROXY_CIDRS unset): this passed before the gate read the headers of an untrusted peer.
+  assertEquals(read('192.168.1.2', { 'x-forwarded-for': '203.0.113.7' }, trustedProxies(undefined)), true, 'not listed, still refused')
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '100.101.102.103' }), false, 'Vite or tailscale serve on this machine, for a tailnet visitor')
+})
+
+test('namesInternetClient: reads X-Forwarded-For and X-Real-IP back from the last entry, and nothing else', () => {
+  assertEquals(namesInternetClient(request()), false)
+  assertEquals(namesInternetClient(request({ forwarded: 'for=203.0.113.7' })), false, 'RFC 7239 Forwarded is not read')
+  const padded = [...Array.from({ length: 40 }, () => '10.0.0.1'), '203.0.113.7'].join(', ')
+  assertEquals(namesInternetClient(request({ 'x-forwarded-for': padded })), true, 'the last entry, which the nearest proxy wrote, is always read')
+})
+
+test('refuseInternetRequests: 403 with the reason for the internet, the route for this machine and private networks', async () => {
+  const app = new Hono()
+  app.use('/scans', refuseInternetRequests((c) => untrusted(c.req.header('x-test-client') ?? 'unknown')))
+  app.get('/scans', (c) => c.json([]))
+  const from = (address: string, headers: Record<string, string> = {}) => app.request('/scans', { headers: { 'x-test-client': address, ...headers } })
+  assertEquals((await from('100.101.102.103')).status, 200, 'a tailnet')
+  assertEquals((await from('127.0.0.1')).status, 200, 'this machine')
+  const refused = await from('198.51.100.4')
+  assertEquals(refused.status, 403)
+  assertEquals(await refused.json(), { error: PUBLIC_REFUSAL })
+  assert(PUBLIC_REFUSAL.includes('PORTAL_OIDC_ENABLED'), 'says what to turn on')
+  assertEquals((await app.request('/scans')).status, 403, 'an address that cannot be read is not private')
+  assertEquals((await from('192.168.1.2', { 'x-forwarded-for': '203.0.113.7' })).status, 403, 'through a proxy of your own, from the internet')
+  assertEquals((await from('192.168.1.2', { 'x-forwarded-for': '192.168.1.50' })).status, 200, 'through it, from the LAN')
+})
+
+test('the boot line says to list a proxy, and names the relay the gate cannot see through', () => {
+  assert(PUBLIC_GATE_LINE.includes('HUB_TRUSTED_PROXY_CIDRS'), PUBLIC_GATE_LINE)
+  assert(PUBLIC_GATE_LINE.includes('X-Forwarded-For'), PUBLIC_GATE_LINE)
+  assert(PUBLIC_GATE_LINE.includes('look private'), PUBLIC_GATE_LINE)
+})

@@ -492,8 +492,14 @@ The last three rows are what Companion Account sign-in hands the app, on a serve
 reach needs (`docs/targets/server.md`). `POST /authenticate/shell/exchange` answers with the session token, the email and the
 name (`server/portal_auth.ts`). The token's payload, which the app can read, holds the id (`sub`), the email and the name
 (`SessionClaims`, `signSession`). The app keeps the token in the iOS Keychain and sends it as `Authorization: Bearer` on every
-signed-in request (`src/shared/shell-sign-in.ts`), and the server logs the email at sign-in (`server/portal_auth.ts`;
-`tests/unit/server/portal_auth.test.ts` covers the sign-in). The owner and counsel can still change these answers (section 10).
+signed-in request (`src/shared/shell-sign-in.ts`; `tests/unit/server/portal_auth.test.ts` covers the sign-in). The server
+logs the email at sign-in and sign-out (`server/portal_auth.ts`), and when the owner pairs the server with their Companion
+Account or unpairs it (`server/portal_pairing.ts`). The pairing it keeps holds the Portal's id for the server and the `sub`
+of the account that paired it, so its page can tell that account from another, and no one's email
+(`tests/unit/server/portal_pairing.test.ts`). It also keeps the `sub` and email as the owner of each capture session and
+uploaded scan a signed-in request makes, in the session's record and the scan's sidecar, and lists them with the sessions and
+scans (`server/scan_owner.ts`; `tests/unit/server/scan_owner.test.ts`). The owner and counsel can still change these answers
+(section 10).
 
 Not answered yet, for either store: whether a Place's address is Apple's Physical address rather than other data, and the map
 area a tile host learns from its tiles (section 7). Section 10 lists them for the owner and counsel.

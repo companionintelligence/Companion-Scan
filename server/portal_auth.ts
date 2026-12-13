@@ -33,13 +33,19 @@
  *                                        that cannot carry a header. Signed in by cookie or Bearer only (A-03)
  *   GET  /authenticate/whoami          → { sub, email, name } for a valid session; also accepts the
  *                                        shell's Bearer token, or a Portal-issued Bearer JWT (JWKS-verified).
- *                                        Every branch applies PORTAL_OIDC_ALLOWED_EMAILS
- *   POST /authenticate/logout          → clears the session cookie
+ *                                        Every branch applies PORTAL_OIDC_ALLOWED_EMAILS, a Portal device
+ *                                        token's too (`via: "portal-device"`, below)
+ *   POST /authenticate/logout          → clears the session cookie, and ends the session the cookie or the Bearer
+ *                                        header carries on this server (session_revocations.ts): { ok, revoked }
  *   POST /authenticate/device/code     → sign in with a code, for apps that cannot finish a browser redirect
  *   POST /authenticate/device/token      (the Unity apps on a headset or phone): the OAuth device grant shape,
  *   GET|POST /authenticate/device        RFC 8628. The device shows a code and a QR, the person approves it on this
  *                                        server's page after the usual web sign-in, and the device's poll gets the
  *                                        same session token as the shell exchange. See device_sign_in.ts
+ *   GET|POST /authenticate/portal-pairing → the owner's page: pair this server with the Companion Account, or unpair it.
+ *                                        For an allowlisted session in the browser's cookie only. See portal_pairing.ts
+ *   GET  /api/portal-registration/callback → CI-Portal's return after pairing. No session: the one-time state is the
+ *                                        proof. Answers with a small page, never a redirect
  *
  * Env (names follow CI-Server / CI-Common):
  *   PORTAL_OIDC_ENABLED        master switch (default: off). On without OIDC_ISSUER_URL, the server
@@ -58,16 +64,47 @@
  *                              Companion Hub writes it (forwarded.ts says what it holds)
  *   PORTAL_OIDC_ALLOWED_EMAILS comma-separated account allowlist (empty = reject)
  *   PORTAL_OIDC_JWKS_URI       optional JWKS override (default: the discovered jwks_uri)
- *   PORTAL_OIDC_AUDIENCE       comma-separated accepted aud values (default: client id)
+ *   PORTAL_OIDC_AUDIENCE       comma-separated accepted aud values (default: client id), for whoami's
+ *                              Portal JWT only
+ *   PORTAL_APPLIANCE_AUDIENCE  the appliance this server is, as a Portal token names it: `urn:ci:device:<id>`, or
+ *                              the bare id, made into that URN. Outside a Companion Hub, pairing at
+ *                              /authenticate/portal-pairing names the appliance without it (portal_pairing.ts). By
+ *                              hand instead: add the server in CI-Portal as a Companion Scan server (User settings >
+ *                              Self-hosted) and set this to the resource value it shows (README "Portal device tokens").
+ *                              Both need a CI-Portal that has Companion Scan servers; until then the apps use the code
+ *                              sign-in at /authenticate/device
+ *   HUB_DEVICE_ID             the Hub's device id, which a Companion Hub writes into every app's env. Used as
+ *                              `urn:ci:device:<HUB_DEVICE_ID>` when PORTAL_APPLIANCE_AUDIENCE is unset.
+ *                              Which names the appliance, first hit wins: PORTAL_APPLIANCE_AUDIENCE, then HUB_DEVICE_ID,
+ *                              then the pairing (kept in WORLDS_DIR/.portal-pairing, which is read at boot; the pairing
+ *                              is held in memory and asked on every check, so pairing and Unpair on the pairing page
+ *                              need no restart, and a change to the file by hand counts from the next start). A setting
+ *                              that is set but names no appliance stops there. With none, no Portal token is accepted
+ *                              on the data routes
+ *   PORTAL_DEVICE_CLIENTS      comma-separated OAuth clients whose Portal tokens the data routes accept, matched
+ *                              against `azp` (default: companion-unity-scan)
  *   SESSION_SECRET             HMAC key for the session cookie and the shells' tokens. Unset or blank,
  *                              the key main.ts keeps in the worlds folder (session_secret.ts), so
  *                              sessions outlast a restart; random per process if it could not keep one
+ *
+ * Portal device tokens (the PORTAL SIGN-IN CONTRACT, LOGIN-02). A Scan app on a headset or phone signs in at CI-Portal
+ * itself, with the Portal's device grant (RFC 8628) as OAuth client companion-unity-scan, and sends the Portal's access
+ * token as `Authorization: Bearer`, with no exchange. The data routes take it ({@link portalDeviceVerdict}) when its
+ * signature is the Portal's (its JWKS) and its issuer this Portal; its `aud` names this server's appliance (above); its
+ * `azp` is in PORTAL_DEVICE_CLIENTS; `email_verified` is true; and its email is on PORTAL_OIDC_ALLOWED_EMAILS, which
+ * stays a second check as it is for every sign-in here: an empty list admits nobody. Only while sign-in is on. The Portal
+ * puts an appliance in `aud` only for a person who can reach it, and checks again at every refresh; whether that alone
+ * should let a person in, with no allowlist, is the owners' decision (open question 2 of the 2026-12-04 sign-in review).
+ * The token lasts about an hour; the app refreshes it at the Portal, which this server never sees. This server's own
+ * code sign-in (device_sign_in.ts) and its HMAC sessions keep working beside it.
  */
 import type { Context, Hono } from 'hono'
-import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { createRemoteJWKSet, decodeJwt, type JWTPayload, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { registerDeviceSignIn } from './device_sign_in.ts'
 import { defaultForwardedView, type ForwardedView } from './forwarded.ts'
+import { pairedAudienceFor, PORTAL_PAIRING_PATH, registerPortalPairing } from './portal_pairing.ts'
 import { configuredSessionSecret } from './session_secret.ts'
+import { isSessionRevoked, newSessionId, revokeSession } from './session_revocations.ts'
 import { readTextCapped } from './wp-a-body.ts'
 import { HitLimiter } from './wp-a-client-logs.ts'
 
@@ -85,6 +122,53 @@ export interface PortalAuthConfig {
   sessionSecret: string
   /** Session lifetime in seconds (default 7 days). */
   sessionTtlSec: number
+  /**
+   * The appliance this server is, as a Portal access token names it in `aud` (`urn:ci:device:<id>`), from its settings.
+   * Null or left out: the pairing names it, if there is one and no setting is set ({@link portalDeviceAudience}); else no
+   * Portal token is accepted on the data routes ({@link portalDeviceVerdict}).
+   */
+  applianceAudience?: string | null
+  /**
+   * The setting that names the appliance, whether or not its value can be one: PORTAL_APPLIANCE_AUDIENCE when it is set,
+   * else HUB_DEVICE_ID when that is. Null or left out when neither is. A setting that is set wins over a pairing even when
+   * it names no appliance, so a mistyped value is never quietly replaced by an older pairing.
+   */
+  applianceSetting?: 'PORTAL_APPLIANCE_AUDIENCE' | 'HUB_DEVICE_ID' | null
+  /** Whether a Companion Hub runs this server (HUB_DEVICE_ID is set). The Hub lists it in the account, so it never pairs. */
+  onHub?: boolean
+  /** The OAuth clients whose Portal tokens the data routes accept, matched against `azp`. Left out: companion-unity-scan. */
+  deviceClients?: string[]
+}
+
+/** How CI-Portal names an appliance in a token's `aud` (CI-Portal applianceAudience.ts, Companion-Memory's copy). */
+export const APPLIANCE_AUDIENCE_PREFIX = 'urn:ci:device:'
+
+/** The one OAuth client every non-browser Scan app signs in at the Portal as (the PORTAL SIGN-IN CONTRACT). */
+export const DEFAULT_DEVICE_CLIENTS: readonly string[] = ['companion-unity-scan']
+
+/**
+ * The appliance audience this server accepts, or null. PORTAL_APPLIANCE_AUDIENCE wins: a URN as it is, a bare id made
+ * into `urn:ci:device:<id>`. Else HUB_DEVICE_ID, which a Companion Hub writes into every app's env, made into that URN.
+ * The rule Companion-Memory follows (api/src/domains/auth/utils/applianceAudience.ts), so one token for a Hub opens the
+ * Scan server and the Memory on it alike. A value with a space or a comma, or a URN that names nothing, is none.
+ */
+export function applianceAudienceFrom(configured: string | undefined, hubDeviceId: string | undefined): string | null {
+  const own = configured?.trim() ?? ''
+  if (own !== '') return asApplianceUrn(own)
+  const hub = hubDeviceId?.trim() ?? ''
+  return hub !== '' ? asApplianceUrn(hub) : null
+}
+
+function asApplianceUrn(value: string): string | null {
+  if (/[\s,]/.test(value)) return null
+  const urn = value.toLowerCase().startsWith('urn:') ? value : `${APPLIANCE_AUDIENCE_PREFIX}${value}`
+  return urn.endsWith(':') ? null : urn
+}
+
+/** Which setting names the appliance, by the order {@link applianceAudienceFrom} reads them in: the first that is set. */
+export function applianceSettingFrom(configured: string | undefined, hubDeviceId: string | undefined): PortalAuthConfig['applianceSetting'] {
+  if ((configured?.trim() ?? '') !== '') return 'PORTAL_APPLIANCE_AUDIENCE'
+  return (hubDeviceId?.trim() ?? '') !== '' ? 'HUB_DEVICE_ID' : null
 }
 
 /**
@@ -117,7 +201,17 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
       .split(',').map((s) => s.trim()).filter(Boolean),
     sessionSecret: configuredSessionSecret(env('SESSION_SECRET')) ?? fallbackSessionSecret,
     sessionTtlSec: 7 * 24 * 60 * 60,
+    applianceAudience: applianceAudienceFrom(env('PORTAL_APPLIANCE_AUDIENCE'), env('HUB_DEVICE_ID')),
+    applianceSetting: applianceSettingFrom(env('PORTAL_APPLIANCE_AUDIENCE'), env('HUB_DEVICE_ID')),
+    onHub: (env('HUB_DEVICE_ID')?.trim() ?? '') !== '',
+    deviceClients: listOf(env('PORTAL_DEVICE_CLIENTS')) ?? [...DEFAULT_DEVICE_CLIENTS],
   }
+}
+
+/** A comma-separated setting as its entries, or null when it is unset or holds none. */
+function listOf(value: string | undefined): string[] | null {
+  const entries = (value ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  return entries.length > 0 ? entries : null
 }
 
 // ── CI-Portal metadata (OpenID Connect Discovery) ────────────────────────────
@@ -298,7 +392,24 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   )
 }
 
-export interface SessionClaims { sub: string; email: string; name?: string; exp: number }
+export interface SessionClaims {
+  sub: string
+  email: string
+  name?: string
+  exp: number
+  /**
+   * The session's own id, which signing out ends (session_revocations.ts). Every session signed from this change on has
+   * one; an older one has none and cannot be ended alone. A Portal device token's is `portal:<jti>`.
+   */
+  sid?: string
+  /** Set on the claims of a Portal device token ({@link portalDeviceVerdict}), never on a session this server signs. */
+  via?: 'portal-device'
+}
+
+/** A new session's claims carry an id of their own, so signing out can end that session alone (session_revocations.ts). */
+function withNewSessionId(claims: SessionClaims): SessionClaims {
+  return { ...claims, sid: newSessionId() }
+}
 
 export async function signSession(claims: SessionClaims, secret: string): Promise<string> {
   const payload = b64url(new TextEncoder().encode(JSON.stringify(claims)))
@@ -306,11 +417,15 @@ export async function signSession(claims: SessionClaims, secret: string): Promis
   return `${payload}.${b64url(new Uint8Array(sig))}`
 }
 
+/** The claims of a session this server signed, while it has not expired and has not been signed out. */
 export async function verifySession(token: string, secret: string): Promise<SessionClaims | null> {
   const claims = await signedPayload(token, await hmacKey(secret)) as SessionClaims | null
   if (!claims) return null
   if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) return null
   if (typeof claims.sub !== 'string' || typeof claims.email !== 'string') return null
+  if (claims.sid !== undefined && (typeof claims.sid !== 'string' || isSessionRevoked(claims.sid))) return null
+  // Only a Portal token is read as one: a signed session never speaks for a Portal token, whatever its payload says.
+  if (claims.via !== undefined) return null
   return claims
 }
 
@@ -359,6 +474,10 @@ export interface UrlTokenClaims {
   path: string
   use: UrlTokenUse
   exp: number
+  /** The id of the session it was made from: signing that session out ends the URL token too. */
+  sid?: string
+  /** `portal-device` when it was made from a Portal device token: it opens only while this server takes those. */
+  via?: 'portal-device'
 }
 
 /** How long a URL token lives, at most. Never past the session it was made from. */
@@ -390,6 +509,8 @@ export async function verifyUrlToken(token: string, secret: string): Promise<Url
   if (typeof claims['sub'] !== 'string' || typeof claims['email'] !== 'string') return null
   if (typeof claims['path'] !== 'string' || urlTokenPath(claims['path']) === null) return null
   if (claims['use'] !== 'get' && claims['use'] !== 'socket') return null
+  if (claims['sid'] !== undefined && typeof claims['sid'] !== 'string') return null
+  if (claims['via'] !== undefined && claims['via'] !== 'portal-device') return null
   return claims as unknown as UrlTokenClaims
 }
 
@@ -433,10 +554,16 @@ function requestUse(c: Context): UrlTokenUse | null {
   return null
 }
 
-/** The account a URL token speaks for, when it was made for this request and its account is still allowlisted. */
+/**
+ * The account a URL token speaks for, when it was made for this request, the session it was made from has not been
+ * signed out, and its account is still allowlisted. One made from a Portal device token opens only while this server
+ * still takes those (an appliance audience, sign-in on), as the token it was made from would.
+ */
 async function urlTokenClaimsFor(c: Context, token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const claims = await verifyUrlToken(token, cfg.sessionSecret)
   if (!claims || !isAllowedEmail(cfg, claims.email)) return null
+  if (claims.sid !== undefined && isSessionRevoked(claims.sid)) return null
+  if (claims.via === 'portal-device' && portalDeviceAudience(cfg) === null) return null
   if (requestUse(c) !== claims.use) return null
   let pathname: string
   try {
@@ -445,7 +572,13 @@ async function urlTokenClaimsFor(c: Context, token: string, cfg: PortalAuthConfi
     return null
   }
   if (!urlTokenCovers(claims.path, pathname)) return null
-  return { sub: claims.sub, email: claims.email, exp: claims.exp }
+  return {
+    sub: claims.sub,
+    email: claims.email,
+    exp: claims.exp,
+    ...(claims.sid !== undefined ? { sid: claims.sid } : {}),
+    ...(claims.via !== undefined ? { via: claims.via } : {}),
+  }
 }
 
 /**
@@ -467,21 +600,189 @@ export async function sessionClaimsFor(token: string, cfg: PortalAuthConfig): Pr
   return claims && isAllowedEmail(cfg, claims.email) ? claims : null
 }
 
+// ── Portal device tokens (the PORTAL SIGN-IN CONTRACT, LOGIN-02) ─────────────
+
 /**
- * The Companion Account session a request carries in a header: the session cookie in a browser, or the shell's Bearer
- * token in the app. Never one in the URL. Only an allowlisted email counts.
+ * The audience a Portal token must name to be taken on the data routes, or null when none is taken: sign-in off, or no
+ * appliance. First hit wins: PORTAL_APPLIANCE_AUDIENCE, then HUB_DEVICE_ID (applianceAudience), then the pairing with
+ * the Companion Account, when no setting is set and it was made with this Portal (portal_pairing.ts). Asked on every
+ * check, and the pairing is held in memory, so pairing and Unpair on the pairing page take effect without a restart; its
+ * file is read only at boot.
+ */
+export function portalDeviceAudience(cfg: PortalAuthConfig): string | null {
+  if (!signInEnabled(cfg)) return null
+  if (cfg.applianceAudience) return cfg.applianceAudience
+  return cfg.applianceSetting ? null : pairedAudienceFor(cfg.issuerUrl)
+}
+
+/** The clients whose Portal tokens the data routes take (PORTAL_DEVICE_CLIENTS). */
+function deviceClientsOf(cfg: PortalAuthConfig): readonly string[] {
+  return cfg.deviceClients && cfg.deviceClients.length > 0 ? cfg.deviceClients : DEFAULT_DEVICE_CLIENTS
+}
+
+/** The prefix of a Portal device token's session id: `portal:<jti>`. */
+export const PORTAL_SESSION_ID_PREFIX = 'portal:'
+
+/**
+ * Each Portal's signing keys, one set for each issuer and JWKS override, shared by every config built for it: the guard's,
+ * whoami's and main.ts's world routes'. jose caches the keys it fetches inside a set, and fetches again for a key id it
+ * does not know, no more often than its cooldown.
+ */
+const portalKeySets = new Map<string, JWTVerifyGetKey>()
+
+function portalKeySetId(cfg: Pick<PortalAuthConfig, 'issuerUrl' | 'jwksUri'>): string {
+  return `${cfg.issuerUrl}|${cfg.jwksUri}`
+}
+
+/** The Portal's published keys: PORTAL_OIDC_JWKS_URI, else the jwks_uri its metadata names (discoverPortal). */
+function remotePortalKeys(issuerUrl: string, jwksUri: string): JWTVerifyGetKey {
+  const metadata = jwksUri ? null : createMetadataCache(issuerUrl, fetch)
+  let remote: { url: string; keys: ReturnType<typeof createRemoteJWKSet> } | null = null
+  return async (header, token) => {
+    const url = jwksUri || (await metadata!()).jwksUri
+    if (remote === null || remote.url !== url) remote = { url, keys: createRemoteJWKSet(new URL(url)) }
+    return await remote.keys(header, token)
+  }
+}
+
+function portalKeysFor(cfg: PortalAuthConfig): JWTVerifyGetKey {
+  const id = portalKeySetId(cfg)
+  let keys = portalKeySets.get(id)
+  if (!keys) {
+    keys = remotePortalKeys(cfg.issuerUrl, cfg.jwksUri)
+    portalKeySets.set(id, keys)
+  }
+  return keys
+}
+
+/**
+ * Tests: check this Portal's tokens against `keys` (jose's createLocalJWKSet of keys the test made) instead of fetching
+ * its JWKS. Null goes back to fetching.
+ */
+export function usePortalKeys(cfg: Pick<PortalAuthConfig, 'issuerUrl' | 'jwksUri'>, keys: JWTVerifyGetKey | null): void {
+  if (keys) portalKeySets.set(portalKeySetId(cfg), keys)
+  else portalKeySets.delete(portalKeySetId(cfg))
+}
+
+/** What one Bearer value is as a Portal device token: the person it speaks for, a token this server refuses, or not one. */
+export type PortalDeviceVerdict = { claims: SessionClaims } | { refused: string } | null
+
+/**
+ * Reads a Bearer value as a Portal access token for this server's appliance. Null when it is not one this server can
+ * take: no appliance audience (or sign-in off), not a JWT, an `aud` that does not name this appliance, a signature that
+ * is not the Portal's, another issuer, an expired token, or one signed out here (session_revocations.ts). `refused` when
+ * it is one, but its client, its email's verification or the allowlist say no. Otherwise the person, with `exp` the
+ * token's own, so nothing made from it (a URL token) outlives it.
+ */
+export async function portalDeviceVerdict(token: string, cfg: PortalAuthConfig): Promise<PortalDeviceVerdict> {
+  const audience = portalDeviceAudience(cfg)
+  if (audience === null || token.split('.').length !== 3) return null
+  // Read before any key is fetched: a token that names another appliance, or none, is not for this server whoever
+  // signed it, and a stranger's junk never makes this server call the Portal.
+  let unverified: JWTPayload
+  try {
+    unverified = decodeJwt(token)
+  } catch {
+    return null
+  }
+  const named = Array.isArray(unverified.aud) ? unverified.aud : [unverified.aud]
+  if (!named.includes(audience)) return null
+  let payload: JWTPayload
+  try {
+    // The metadata names the bare origin as issuer, and the Better-Auth jwt plugin puts `${origin}/api/auth` in iss, so
+    // both name this Portal, as in whoami. `exp` is required: a token without one would never end.
+    const verified = await jwtVerify(token, portalKeysFor(cfg), {
+      issuer: [cfg.issuerUrl, `${cfg.issuerUrl}/api/auth`],
+      audience,
+      requiredClaims: ['exp', 'sub'],
+    })
+    payload = verified.payload
+  } catch {
+    return null
+  }
+  if (typeof payload.sub !== 'string' || payload.sub === '' || typeof payload.exp !== 'number') return null
+  const jti = typeof payload.jti === 'string' && payload.jti !== '' ? payload.jti : null
+  const sid = jti === null ? null : `${PORTAL_SESSION_ID_PREFIX}${jti}`
+  if (sid !== null && isSessionRevoked(sid)) return null
+  const azp = payload['azp']
+  if (typeof azp !== 'string' || !deviceClientsOf(cfg).includes(azp)) {
+    return { refused: `its client (${typeof azp === 'string' ? azp.slice(0, 64) : 'none'}) is not in PORTAL_DEVICE_CLIENTS` }
+  }
+  // Authorizing on an email the Portal has not verified is the account-takeover path the web sign-in closes (below):
+  // absent counts as unverified.
+  const email = typeof payload['email'] === 'string' ? payload['email'] : ''
+  if (email === '' || payload['email_verified'] !== true) return { refused: 'its email is not verified' }
+  // The allowlist stays a second check, fail-closed as for every other sign-in (the contract; COMPANION_HUB.md).
+  if (!isAllowedEmail(cfg, email)) return { refused: 'its email is not on PORTAL_OIDC_ALLOWED_EMAILS' }
+  const name = typeof payload['name'] === 'string' ? payload['name'] : undefined
+  return {
+    claims: {
+      sub: payload.sub,
+      email,
+      ...(name !== undefined ? { name } : {}),
+      exp: payload.exp,
+      ...(sid !== null ? { sid } : {}),
+      via: 'portal-device',
+    },
+  }
+}
+
+/** The claims of a Portal device token this server takes, else null. */
+async function portalDeviceClaimsFor(token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+  const verdict = await portalDeviceVerdict(token, cfg)
+  return verdict !== null && 'claims' in verdict ? verdict.claims : null
+}
+
+/**
+ * Who a Bearer value speaks for: a session this server signed, for an allowlisted account ({@link sessionClaimsFor}), or
+ * a Portal device token ({@link portalDeviceVerdict}). The guard, the URL tokens and main.ts's world routes read a Bearer
+ * value through this, so the three accept the same tokens.
+ */
+export async function bearerClaimsFor(token: string, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
+  return (await sessionClaimsFor(token, cfg)) ?? (await portalDeviceClaimsFor(token, cfg))
+}
+
+/**
+ * One line for the boot log: which Portal tokens the data routes take, or why they take none. A pairing made or removed
+ * later changes what is taken without a restart; the pairing page says what is in effect then (portal_pairing.ts).
+ */
+export function portalDeviceTokensLine(cfg: PortalAuthConfig): string {
+  const audience = portalDeviceAudience(cfg)
+  if (!signInEnabled(cfg)) return 'Portal device tokens are off: sign-in is off.'
+  const pairingPage = `${cfg.publicBaseUrl || ''}${PORTAL_PAIRING_PATH}`
+  if (audience === null) {
+    if (cfg.applianceSetting) {
+      // Set, but to nothing a token can name: it still wins, so the pairing is not read either (portalDeviceAudience).
+      return `Portal device tokens are off on the data routes: ${cfg.applianceSetting} is set but names no appliance ` +
+        '(urn:ci:device:<id>, or the bare id, with no space or comma). Fix it or remove it, and restart.'
+    }
+    // Outside a Hub the value comes from the Portal, so the line says where to get it, not only what to set.
+    return 'Portal device tokens are off on the data routes: this server does not know its appliance. A Companion Hub ' +
+      'sets HUB_DEVICE_ID; elsewhere, with a CI-Portal that has Companion Scan servers, pair this server with the ' +
+      `Companion Account at ${pairingPage}, or add it there by hand (User settings > Self-hosted, as a Companion Scan ` +
+      'server) and set PORTAL_APPLIANCE_AUDIENCE to the resource value it shows. The code sign-in at ' +
+      '/authenticate/device works either way, and is the apps’ way in until CI-Portal has them.'
+  }
+  const allowlist = cfg.allowedEmails.length > 0
+    ? `for the ${cfg.allowedEmails.length} account(s) on PORTAL_OIDC_ALLOWED_EMAILS`
+    : 'but PORTAL_OIDC_ALLOWED_EMAILS is empty, which admits nobody'
+  const paired = cfg.applianceAudience ? '' : ` (paired with the Companion Account; unpair at ${pairingPage})`
+  return `Portal device tokens are taken on the data routes for ${audience}${paired} from ${deviceClientsOf(cfg).join(', ')}, ${allowlist}.`
+}
+
+/**
+ * The Companion Account session a request carries in a header: the session cookie in a browser, or the Bearer token of an
+ * app, which is this server's session or a Portal device token ({@link bearerClaimsFor}). Never one in the URL. The
+ * cookie is only ever this server's session.
  */
 async function headerSessionFor(c: Context, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
-  const candidates: string[] = []
   const sess = cookie(c, SESSION_COOKIE)
-  if (sess) candidates.push(sess)
-  const auth = c.req.header('authorization')
-  if (auth?.startsWith('Bearer ')) candidates.push(auth.slice(7))
-  for (const token of candidates) {
-    const claims = await sessionClaimsFor(token, cfg)
+  if (sess) {
+    const claims = await sessionClaimsFor(sess, cfg)
     if (claims) return claims
   }
-  return null
+  const auth = c.req.header('authorization')
+  return auth?.startsWith('Bearer ') ? await bearerClaimsFor(auth.slice(7), cfg) : null
 }
 
 /**
@@ -571,7 +872,10 @@ export interface PortalAuthDeps {
   ownerDestination: () => Promise<string>
   /** Carries discovery and the Portal's token and userinfo calls. Tests pass a stub. */
   fetch?: typeof fetch
-  /** The clock for code sign-ins (device_sign_in.ts): their five minutes and the poll interval. Tests pass their own. */
+  /**
+   * The clock for code sign-ins (device_sign_in.ts): their five minutes and the poll interval; and for pairing
+   * (portal_pairing.ts): its state's ten minutes. Tests pass their own.
+   */
   now?: () => number
   /**
    * Reads who the client is behind a proxy (forwarded.ts): its address, whether it came over HTTPS, and the origin it
@@ -722,6 +1026,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     return
   }
   console.log(`[portal-auth] Companion Account sign-in enabled (issuer ${cfg.issuerUrl}, client ${cfg.clientId})`)
+  console.log(`[portal-auth] ${portalDeviceTokensLine(cfg)}`)
   const portalFetch = deps.fetch ?? fetch
   const forwarded = deps.forwarded ?? defaultForwardedView()
   const metadata = createMetadataCache(cfg.issuerUrl, portalFetch)
@@ -746,7 +1051,8 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
 
   // Sign in with a code (device_sign_in.ts). The approving browser uses the web sign-in below; the device collects the
   // same signed session a shell exchange hands out. The approval page reads the session cookie only, never a Bearer
-  // header or `?token=`, so a link cannot carry someone's session into it.
+  // header or `?token=`, so a link cannot carry someone's session into it, and a Portal token of an hour never becomes a
+  // session of seven days.
   registerDeviceSignIn(app, {
     baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
     clientAddress: (c) => forwarded.clientAddress(c),
@@ -754,8 +1060,29 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       const token = cookie(c, SESSION_COOKIE)
       return token ? await sessionClaimsFor(token, cfg) : null
     },
-    issueToken: (claims) => signSession(claims, cfg.sessionSecret),
+    // The device's session gets an id of its own, never the approving browser's, so signing out on the device ends the
+    // device's session alone (LOGIN-06).
+    issueToken: (claims) => signSession(withNewSessionId(claims), cfg.sessionSecret),
     sessionTtlSec: cfg.sessionTtlSec,
+    secret: cfg.sessionSecret,
+    now: deps.now,
+  })
+
+  // Pair this server with its owner's Companion Account (portal_pairing.ts). The owner is an allowlisted session in the
+  // browser's cookie, read as the approval page above reads it: this server has no admin path of its own. CI-Portal's
+  // return needs no session, since its one-time state is the proof.
+  registerPortalPairing(app, {
+    issuerUrl: cfg.issuerUrl,
+    publicBaseUrl: cfg.publicBaseUrl,
+    onHub: cfg.onHub === true,
+    applianceSetting: cfg.applianceSetting ?? null,
+    audienceInEffect: () => portalDeviceAudience(cfg),
+    baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
+    clientAddress: (c) => forwarded.clientAddress(c),
+    webSession: async (c) => {
+      const token = cookie(c, SESSION_COOKIE)
+      return token ? await sessionClaimsFor(token, cfg) : null
+    },
     secret: cfg.sessionSecret,
     now: deps.now,
   })
@@ -871,12 +1198,13 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
       return c.text('This Companion Account is not authorized for this scanner', 403)
     }
 
-    const claims: SessionClaims = {
+    // Its own id, so signing out ends this session alone: the browser's, or the one app's that exchanges the code.
+    const claims: SessionClaims = withNewSessionId({
       sub: profile.sub,
       email: profile.email,
       name: profile.name,
       exp: Math.floor(Date.now() / 1000) + cfg.sessionTtlSec,
-    }
+    })
     const shellChallenge = cookie(c, SHELL_CHALLENGE_COOKIE)
     // The marked app's fixed URL; no mark (or a mark that names no app) is the phone app, as before.
     const appReturn = shellReturnFor(cookie(c, SHELL_APP_COOKIE)) ?? SHELL_RETURN_URL
@@ -989,6 +1317,17 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
         if (!isAllowedEmail(cfg, claims.email)) return c.json({ error: 'Not authorized for this scanner' }, 403)
         return c.json({ sub: claims.sub, email: claims.email, name: claims.name ?? null, via: 'shell-token' })
       }
+      // A Portal token that names this server's appliance: the one the data routes take (portalDeviceVerdict). One that
+      // names no appliance, or another, falls through to the Portal JWT below, which checks PORTAL_OIDC_AUDIENCE.
+      const device = await portalDeviceVerdict(auth.slice(7), cfg)
+      if (device !== null && 'refused' in device) {
+        console.warn(`[portal-auth] refused a Portal device token: ${device.refused}`)
+        return c.json({ error: 'Not authorized for this scanner' }, 403)
+      }
+      if (device !== null) {
+        const { sub, email, name } = device.claims
+        return c.json({ sub, email, name: name ?? null, via: 'portal-device' })
+      }
     }
     if (auth?.startsWith('Bearer ')) {
       try {
@@ -1028,13 +1367,47 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     if (!path || !use) return c.json({ error: 'A URL token names one server path and its use, get or socket.' }, 400)
     const now = Math.floor(Date.now() / 1000)
     const exp = Math.min(now + URL_TOKEN_TTL_SEC, session.exp)
-    const token = await signUrlToken({ typ: 'url', sub: session.sub, email: session.email, path, use, exp }, cfg.sessionSecret)
+    // The session's id and kind ride along, so signing it out ends the URL token too, and one made from a Portal device
+    // token opens only while this server takes those (urlTokenClaimsFor).
+    const token = await signUrlToken({
+      typ: 'url',
+      sub: session.sub,
+      email: session.email,
+      path,
+      use,
+      exp,
+      ...(session.sid !== undefined ? { sid: session.sid } : {}),
+      ...(session.via !== undefined ? { via: session.via } : {}),
+    }, cfg.sessionSecret)
     c.header('Cache-Control', 'no-store')
     return c.json({ token, expiresIn: exp - now })
   })
 
-  app.post('/authenticate/logout', (c) => {
+  // Signing out ends the session the request carries on this server, not only the browser's cookie (LOGIN-06): the
+  // cookie's session, and the Bearer token's, which is an app's session or a Portal device token. A device's session is
+  // its own (issueToken above), so this ends that device alone. A Portal token is ended here only: the app also revokes
+  // its grant at the Portal (POST /api/auth/oauth2/revoke), which this server never sees. `revoked` is false when nothing
+  // could be ended here: no session, or one signed before sessions had ids, which lasts until it expires.
+  app.post('/authenticate/logout', async (c) => {
+    const ended: SessionClaims[] = []
+    const sess = cookie(c, SESSION_COOKIE)
+    if (sess) {
+      const claims = await verifySession(sess, cfg.sessionSecret)
+      if (claims) ended.push(claims)
+    }
+    const auth = c.req.header('authorization')
+    if (auth?.startsWith('Bearer ')) {
+      const claims = (await verifySession(auth.slice(7), cfg.sessionSecret)) ?? (await portalDeviceClaimsFor(auth.slice(7), cfg))
+      if (claims) ended.push(claims)
+    }
+    let revoked = false
+    for (const claims of ended) {
+      if (claims.sid === undefined) continue
+      await revokeSession(claims.sid, claims.exp)
+      revoked = true
+    }
     clearCookie(c, SESSION_COOKIE)
-    return c.json({ ok: true })
+    if (revoked) console.log(`[portal-auth] ${ended[0]?.email ?? 'a session'} signed out on this server`)
+    return c.json({ ok: true, revoked })
   })
 }

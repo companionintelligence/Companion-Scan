@@ -145,9 +145,10 @@ function lastEntry(value: string | undefined): string | null {
 
 /**
  * The address in one X-Forwarded-For entry, or null when it holds none. An entry is an address, an IPv6 address in
- * brackets, or either with a port (`203.0.113.7:51234`, `[2001:db8::1]:443`), as some proxies write it.
+ * brackets, or either with a port (`203.0.113.7:51234`, `[2001:db8::1]:443`), as some proxies write it. public_gate.ts
+ * reads the entries with it too.
  */
-function entryAddress(entry: string): string | null {
+export function entryAddress(entry: string): string | null {
   const value = entry.trim()
   if (isIP(value) !== 0) return value
   const bracketed = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(value)
