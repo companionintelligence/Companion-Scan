@@ -109,13 +109,13 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | --- | --- |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
-| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
+| `list_objects` | Objects after repeat sightings merged, with where each was last seen, the ids of its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
 | `estimate_floor_area` | m² and ft² (in [session units](#units) when no record says the capture's unit is a metre), with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
-| `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure` ([how](#seats-and-repeat-scans)). |
+| `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure`, with `shortBy` ([how](#seats-and-repeat-scans)). Only when `guests` is passed: without it the answer is the seat count alone, so an agent asked "could I seat 30?" must pass `guests: 30`. |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
-| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
+| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), so "What brand is the drill?" needs no second call. `matchedOn` names the fields the query hit, `brand` or `model` among them. |
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
-| `inventory` | Object facts by Area: category, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
+| `inventory` | The full set of object facts by Area: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
 | `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
@@ -244,7 +244,7 @@ your Hermes or OpenClaw model). The camera-frame consent words ("they go only to
 
 **Can be sent:** the Place's key and its name with any stored address cut out; when the agent's key for it expires; scan
 ids, names, dates, the device model and how many camera frames each scan keeps; the names and kinds of the Place's Areas;
-object labels, the vision model's short names, colours, materials, sizes, brands, models, condition, weight and capacity,
+object labels, the vision model's short names, colours, materials, sizes, subcategories, brands, models, condition, weight and capacity,
 and where each was last seen within a scan or the Place, which together describe what is in your rooms and how they are
 laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; floor areas and seat
 counts, each with its basis, method and confidence; the colour palette of the frames; server paths of the 3D model
