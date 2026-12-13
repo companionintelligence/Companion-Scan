@@ -398,10 +398,11 @@ curl -s localhost:8000/health        # "model", "noThink" and "engineLoadState":
 To go back, copy the backup over the env file and restart `cscan-server` again.
 
 **Thinking models.** Some vision models reason before they answer, and their builds differ in how that is turned
-off. At start-up the server sends a Qwen3-family model one short text request with `think: false`, which also
-loads it. A build that answers without reasoning (qwen3.5) is then asked with `think: false`. A build that reasons
-anyway (qwen3-vl on Ollama 0.40) is answered with its reasoning already closed. Every other model gets
-`think: false`, as before. `OLLAMA_NO_THINK=think-false` or `prefill` skips the check. The start-up log line and
+off. At start-up the server sends a Qwen3 or Qwen4 model one short text request with `think: false`, which also
+loads it. (Qwen4's 37 GB build can take longer to load than the request waits, 2 minutes; the server then keeps
+`think: false` for it.) A build that answers without reasoning (qwen3.5) is then asked with `think: false`. A build
+that reasons anyway (qwen3-vl on Ollama 0.40) is answered with its reasoning already closed. Every other model gets
+`think: false`, as before. For Qwen4, `think: false` is its `off` level. `OLLAMA_NO_THINK=think-false` or `prefill` skips the check. The start-up log line and
 `/health`'s `noThink` say which one is in use (`tests/unit/server/inference_ollama.test.ts`). A capture that comes back
 empty with the warning "spent N tokens reasoning and gave no answer" means the build ignored the choice: set the other
 one.

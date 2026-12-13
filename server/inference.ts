@@ -169,6 +169,12 @@ export function sendsKeyInClear(address: string): boolean {
   }
 }
 
+/** Whether a model is of the family `prefix` names, by its tag or by the family Ollama reports for it. */
+function isModelOfFamily(prefix: string, name: string, family: string | null | undefined): boolean {
+  const base = name.trim().toLowerCase().split('/').pop() ?? ''
+  return base.startsWith(prefix) || (typeof family === 'string' && family.trim().toLowerCase().startsWith(prefix))
+}
+
 /**
  * Whether a model is of the Qwen3 family (qwen3-vl, qwen3.5, qwen3.8 and their builds), by its tag or by the family
  * Ollama reports for it ("qwen3vl", "qwen35"). Their builds differ in how they can be kept from reasoning, so the
@@ -176,8 +182,18 @@ export function sendsKeyInClear(address: string): boolean {
  * `think: false`, as before.
  */
 export function isQwen3Model(name: string, family?: string | null): boolean {
-  const base = name.trim().toLowerCase().split('/').pop() ?? ''
-  return base.startsWith('qwen3') || (typeof family === 'string' && family.trim().toLowerCase().startsWith('qwen3'))
+  return isModelOfFamily('qwen3', name, family)
+}
+
+/**
+ * Whether a model is a Qwen4 build (`qwen4:35b-a3b-q4_K_M` and its other builds; Ollama reports the family "qwen4exp").
+ * Its thinking has four levels, one of them `off`. Ollama lists such an `off` level as `false` among a model's `think`
+ * values (qwen3.8's are false, low, medium, xhigh), and does not know the string "off" there, so it is asked as any model
+ * is, with `think: false`. It is probed at load like a Qwen3 one, to be sure the build honours that, and when the probe
+ * cannot be made it keeps `think: false` instead of the Qwen3 prefill.
+ */
+export function isQwen4Model(name: string, family?: string | null): boolean {
+  return isModelOfFamily('qwen4', name, family)
 }
 
 /**
@@ -190,7 +206,7 @@ export function isQwen3Model(name: string, family?: string | null): boolean {
 export type NoThinkMethod = 'think-false' | 'prefill'
 
 /**
- * OLLAMA_NO_THINK: `auto` (the default: a Qwen3-family model is probed once at load, any other is asked with
+ * OLLAMA_NO_THINK: `auto` (the default: a Qwen3 or Qwen4 model is probed once at load, any other is asked with
  * `think: false`), or `think-false` / `prefill` to skip the probe. Anything else is ignored with a warning.
  */
 export function noThinkSettingFrom(raw: string | undefined): NoThinkMethod | 'auto' {
@@ -805,14 +821,16 @@ export class InferenceEngine {
   }
 
   /**
-   * How to keep the model in use from reasoning: OLLAMA_NO_THINK when set; else, for a Qwen3-family model, one short
+   * How to keep the model in use from reasoning: OLLAMA_NO_THINK when set; else, for a Qwen3 or Qwen4 model, one short
    * text request with `think: false` (it also loads the model, so the first capture runs warm). A build that answers
    * it without reasoning is asked that way; one that reasons anyway gets the prefill. If the probe fails, a Qwen3 model
-   * keeps the prefill, as before this choice existed. Any other model is asked with `think: false`.
+   * keeps the prefill, as before this choice existed, and a Qwen4 model keeps `think: false`, the way Ollama names its
+   * `off` level. Any other model is asked with `think: false`.
    */
   private async chooseNoThinkMethod(): Promise<{ method: NoThinkMethod; why: string }> {
     if (this.noThinkSetting !== 'auto') return { method: this.noThinkSetting, why: 'OLLAMA_NO_THINK' }
-    if (!isQwen3Model(this.ollamaModel, this.ollamaFamily)) return { method: 'think-false', why: 'not a Qwen3-family model' }
+    const qwen4 = isQwen4Model(this.ollamaModel, this.ollamaFamily)
+    if (!qwen4 && !isQwen3Model(this.ollamaModel, this.ollamaFamily)) return { method: 'think-false', why: 'not a Qwen3 or Qwen4 model' }
     try {
       const res = await this.ollamaFetch('/api/generate', {
         method: 'POST',
@@ -834,10 +852,10 @@ export class InferenceEngine {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.warn(
-        `[engine] Could not probe whether ${this.ollamaModel} honours think: false (${message}); asking it with its ` +
-          'reasoning closed, as before. Set OLLAMA_NO_THINK to choose.',
+        `[engine] Could not probe whether ${this.ollamaModel} honours think: false (${message}); asking it ` +
+          (qwen4 ? 'with think: false' : 'with its reasoning closed, as before') + '. Set OLLAMA_NO_THINK to choose.',
       )
-      return { method: 'prefill', why: 'probe failed' }
+      return { method: qwen4 ? 'think-false' : 'prefill', why: 'probe failed' }
     }
   }
 
@@ -913,7 +931,7 @@ export class InferenceEngine {
     if (!text.trim() && typeof reasoning === 'string' && reasoning.length > 0) {
       console.warn(
         `[engine] Ollama ${what}: ${this.ollamaModel} spent ${tokens ?? '?'} tokens reasoning and gave no answer. It is a ` +
-          'thinking build that ignores think: false; for a Qwen3 build set OLLAMA_NO_THINK=prefill, else use a non-thinking ' +
+          'thinking build that ignores think: false; for a Qwen3 or Qwen4 build set OLLAMA_NO_THINK=prefill, else use a non-thinking ' +
           'build, or raise OLLAMA_NUM_PREDICT so the answer fits after the reasoning.',
       )
     }

@@ -7,6 +7,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import {
   clientNameFor,
+  DEFAULT_WORLDS_DIR,
   HUB_LINK_FILE,
   type HubContext,
   type HubLink,
@@ -14,6 +15,7 @@ import {
   readHubLink,
   runHubCommand,
   secureOrigin,
+  testImageTimeoutMs,
   writeHubLink,
 } from '../../../server/hub_link.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -22,7 +24,8 @@ import { runCommand } from '../../../server/subprocess.ts'
 import { companionSession, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
 import * as fs from 'node:fs/promises'
-import { join } from 'node:path'
+import { hostname } from 'node:os'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
@@ -181,6 +184,7 @@ test('connect signs in, takes a key for the Hub, checks a vision model and keeps
   // The person is shown the code, Portal's pace is kept, and nothing secret is printed.
   assertStringIncludes(done.out, 'ABCD-WXYZ')
   assertStringIncludes(done.out, 'over your tailnet')
+  assertStringIncludes(done.out, 'Restart the Scan server to use it: a running one reads the link only when it starts.')
   assertEquals(done.waits, [5000, 5000, 10_000])
   for (const secret of ['portal-token', 'hub-token', 'pool-key', 'device-code']) assertFalse(done.out.includes(secret), secret)
 
@@ -535,6 +539,8 @@ test('connecting again gives the earlier key back, and on a Hub there is nothing
   const done = await run(connect, { devices: { [HUB_URL]: STUDIO.deviceId, [TAILNET]: STUDIO.deviceId, [old]: 'hub-old' } }, { worldsDir })
   assertEquals(done.code, 0, done.out)
   assertEquals(done.calls.filter((call) => call.method === 'DELETE').map((call) => [call.url, call.auth]), [[`${old}/api/pool-access/key`, 'Bearer old-key']])
+  // A server that is running still holds the earlier key, which is given back: the person is told to restart it.
+  assertStringIncludes(done.out, 'Restart the Scan server now: a running one still holds the earlier key.')
 
   const onHub = await run(connect, {}, { vars: { HUB_DEVICE_ID: 'hub-studio' } })
   assertEquals(onHub.code, 1)
@@ -663,10 +669,297 @@ test('at start the link stands over the environment, unless the server is on a H
   }
 })
 
+/** What a Hub takes for a key's name: 1 to 64 printable characters. */
+const takenAsKeyName = (name: string): boolean => /^[^\p{C}\p{Zl}\p{Zp}]{1,64}$/u.test(name.trim()) && name.isWellFormed()
+
 test('the key is named for the machine, in the 64 printable characters a Hub takes', () => {
   assertEquals(clientNameFor('studio-mac.local'), 'Scan on studio-mac')
   assertEquals(clientNameFor(''), 'Scan on this machine')
   assertEquals(clientNameFor(`a${'b'.repeat(100)}\n`).length, 64)
+  assertEquals(clientNameFor(' \u2028 '), 'Scan on this machine')
+  assertEquals(clientNameFor('studio\u2028mac\u200b'), 'Scan on studiomac')
+})
+
+test('the key is named for the worlds folder too, unless that is the default one, so servers on one machine keep their own key', () => {
+  // The default folder keeps the plain name, so a link made before this keeps replacing its own key.
+  for (const folder of [undefined, DEFAULT_WORLDS_DIR, 'worlds', './worlds/', resolve('worlds'), 'a/../worlds']) {
+    assertEquals(clientNameFor('studio-mac', folder), 'Scan on studio-mac', String(folder))
+  }
+
+  const dev = clientNameFor('studio-mac', '/srv/scan-dev/worlds')
+  const stable = clientNameFor('studio-mac', '/srv/scan/worlds')
+  assert(/^Scan on studio-mac \([0-9a-f]{6}\)$/.test(dev), dev)
+  assert(/^Scan on studio-mac \([0-9a-f]{6}\)$/.test(stable), stable)
+  assert(dev !== stable && dev !== 'Scan on studio-mac', 'each folder has a name of its own')
+  // The same folder, said another way, is the same name; another machine's name is another.
+  assertEquals(clientNameFor('studio-mac', '/srv/scan-dev/other/../worlds'), dev)
+  assertEquals(clientNameFor('studio-mac', '/srv/scan-dev/worlds/'), dev)
+  assertEquals(clientNameFor('studio-mac.local', '/srv/scan-dev/worlds'), dev)
+  assert(clientNameFor('den-mac', '/srv/scan-dev/worlds') !== dev)
+  // The folder's path is not in the name: only a label made from it.
+  assertFalse(dev.includes('srv') || dev.includes('scan-dev'))
+  // The label does not change from one release to the next. (A POSIX path: Windows makes it absolute with a drive.)
+  if (process.platform !== 'win32') assertEquals(dev, 'Scan on studio-mac (fca4cc)')
+})
+
+test('the key name stays within 64 characters and printable, whatever the machine and the folder are called', () => {
+  const folders = [
+    '/srv/scan/worlds',
+    `/${'a-very-long-folder-name/'.repeat(400)}worlds`,
+    '/données/Müller/世界/ワールド',
+    '/home/Zoë/\u{1F600}\u{1F600}\u{1F600}/worlds',
+    '/tmp/with\nnewline\u2028/worlds',
+  ]
+  const hosts = [
+    'studio-mac',
+    'a'.repeat(100),
+    '東京のスタジオ'.repeat(20),
+    `${'a'.repeat(50)}${'\u{1F600}'.repeat(30)}`,
+    `${'a'.repeat(44)}\u{1F600}${'b'.repeat(30)}`,
+    'tab\there\u0007',
+    '',
+  ]
+  for (const host of hosts) {
+    for (const folder of [undefined, ...folders]) {
+      const name = clientNameFor(host, folder)
+      assert(takenAsKeyName(name), `${JSON.stringify(host)} ${JSON.stringify(folder)}: ${JSON.stringify(name)}`)
+      assert(name.startsWith('Scan on '), name)
+      // A folder that is not the default shows its label, even when the machine's name has to give way for it.
+      if (folder !== undefined) assert(/ \([0-9a-f]{6}\)$/.test(name), name)
+    }
+  }
+  // Names cut for length keep the same label, so the same folder is the same name.
+  const long = 'x'.repeat(100)
+  assertEquals(clientNameFor(long, folders[1]).slice(-9), clientNameFor('short', folders[1]).slice(-9))
+  assertEquals(Array.from(clientNameFor(long, folders[1])).length, 64)
+  assertEquals(Array.from(clientNameFor(long)).length, 64)
+})
+
+test('a folder named in another form of the same text is the same folder (composed and decomposed accents)', () => {
+  const composed = clientNameFor('studio-mac', '/srv/Caf\u00e9/worlds')
+  const decomposed = clientNameFor('studio-mac', '/srv/Cafe\u0301/worlds')
+  assertEquals(composed, decomposed)
+  assert(composed !== clientNameFor('studio-mac', '/srv/Cafe/worlds'))
+})
+
+test('the command names the key for the worlds folder it runs with', { skip: process.platform === 'win32' }, async () => {
+  // The name Portal is told as the device's, which is also the key's: the real command, one request to a Portal stand-in.
+  const names: string[] = []
+  const portal = await serveFetch(async (req) => {
+    names.push(String((await req.json() as { device_name?: unknown }).device_name))
+    return new Response('no', { status: 500 })
+  })
+  const home = await makeTempDir({ prefix: 'hub-link-name-' })
+  const script = fileURLToPath(new URL('server/hub_link.ts', REPO_ROOT))
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'WORLDS_DIR'))
+  const connectIn = (env: Record<string, string>) =>
+    runCommand(process.execPath, { args: [script, 'connect', '--portal', portal.url], cwd: home, clearEnv: true, env: { ...clean, ...env } })
+  try {
+    assertEquals((await connectIn({})).code, 1)
+    assertEquals((await connectIn({ WORLDS_DIR: './worlds' })).code, 1)
+    assertEquals((await connectIn({ WORLDS_DIR: join(home, 'second') })).code, 1)
+    const [plain, plainAgain, second] = names
+    assertEquals(plainAgain, plain)
+    assertEquals(plain, clientNameFor(hostname()))
+    assertEquals(second, clientNameFor(hostname(), join(home, 'second')))
+    assert(second !== plain)
+    assertEquals(names.length, 3)
+  } finally {
+    await portal.close()
+  }
+})
+
+// ── A certificate that is not accepted ──────────────────────────────────────
+
+/** What Node's fetch throws when the TLS handshake ends over the certificate: the code is on the error's cause. */
+const rejectedCertificate = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('certificate problem'), { code }) })
+
+const CERTIFICATES: Array<[code: string, said: string]> = [
+  ['CERT_HAS_EXPIRED', 'it has expired'],
+  ['CERT_NOT_YET_VALID', 'it is not valid yet'],
+  ['ERR_TLS_CERT_ALTNAME_INVALID', 'it was made for a different name'],
+  ['DEPTH_ZERO_SELF_SIGNED_CERT', 'it was issued by an authority this machine does not trust'],
+  ['SELF_SIGNED_CERT_IN_CHAIN', 'it was issued by an authority this machine does not trust'],
+  ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'it was issued by an authority this machine does not trust'],
+  ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'it was issued by an authority this machine does not trust'],
+  ['CERT_REVOKED', 'it was revoked'],
+]
+
+/** Nothing about getting past a certificate: no setting to turn checking off, no way to skip it. */
+const offersNoWayPast = (out: string): boolean => !/unauthorized|insecure|disable|ignore|skip|bypass|override|\bcurl\b| -k\b/i.test(out)
+
+/** The Hub's addresses named, from `rejecting`, answer with a rejected certificate; any other is as the stand-in has it. */
+const rejecting = (code: string, ...origins: string[]): World['instead'] => (call) => {
+  if (origins.some((origin) => call.url.startsWith(`${origin}/`))) throw rejectedCertificate(code)
+  return null
+}
+
+test('an address whose certificate is rejected is told as a certificate problem, with what is wrong with it, and is sent nothing', async () => {
+  await Promise.all(CERTIFICATES.map(async ([code, said]) => {
+    // Both addresses of the Hub: the last message says what the certificate is, and no token or key was sent.
+    const done = await run(connect, { instead: rejecting(code, HUB_URL, TAILNET) })
+    assertEquals(done.code, 1, code)
+    assertStringIncludes(done.out, `${HUB_URL} has a certificate problem (${said}): trying ${TAILNET}.`)
+    assertStringIncludes(done.out, `The certificate of ${TAILNET} was rejected: ${said}. Nothing was sent to it.`)
+    assertFalse(done.out.includes('does not answer as'), code)
+    assert(offersNoWayPast(done.out), done.out)
+    assertEquals(done.calls.filter((call) => call.auth !== null && !call.url.startsWith(PORTAL)), [], code)
+    assertFalse(done.calls.some((call) => call.url.endsWith('/token') && call.url.includes('/users/me/hubs/')), 'no Hub token is asked for')
+    for (const secret of ['portal-token', 'hub-token', 'pool-key']) assertFalse(done.out.includes(secret), secret)
+    assert(await missing(done.worldsDir))
+  }))
+})
+
+test('a certificate that is rejected at one address passes over to the other, as an address that does not answer does', async () => {
+  const done = await run(connect, { instead: rejecting('CERT_HAS_EXPIRED', HUB_URL) })
+  assertEquals(done.code, 0, done.out)
+  assertStringIncludes(done.out, `${HUB_URL} has a certificate problem (it has expired): trying ${TAILNET}.`)
+  const link = await kept(done.worldsDir)
+  assertEquals([link.hubUrl, link.poolUrl], [TAILNET, `${TAILNET}/api/inference/pool`])
+  assertEquals(done.calls.filter((call) => call.url.startsWith(HUB_URL) && call.auth !== null), [])
+
+  // And when the tailnet address is the one that is rejected, after the public one made the key: the captures go to the
+  // public address, and the person is told why.
+  const other = await run(connect, { instead: rejecting('ERR_TLS_CERT_ALTNAME_INVALID', TAILNET) })
+  assertEquals(other.code, 0, other.out)
+  assertStringIncludes(other.out, `cross the internet to ${HUB_URL}: the Hub's tailnet address has a certificate problem (it was made for a different name).`)
+  assertEquals((await kept(other.worldsDir)).poolUrl, `${HUB_URL}/api/inference/pool`)
+  assertEquals(other.calls.filter((call) => call.url.startsWith(TAILNET) && call.auth !== null), [])
+})
+
+test('--url with a certificate that is rejected ends the command in words, with nothing sent', async () => {
+  const done = await run([...connect, '--url', 'studio.lan.example'], { instead: rejecting('CERT_HAS_EXPIRED', 'https://studio.lan.example') })
+  assertEquals(done.code, 1)
+  assertStringIncludes(done.out, 'The certificate of https://studio.lan.example was rejected: it has expired. Nothing was sent to it.')
+  assertStringIncludes(done.out, '--url')
+  assert(offersNoWayPast(done.out), done.out)
+  assertEquals(done.calls.filter((call) => call.url.startsWith('https://studio.lan.example') && call.auth !== null), [])
+  assert(await missing(done.worldsDir))
+})
+
+test('a certificate code that is not about certificates is still told as no answer, and an unknown certificate code is told as rejected', async () => {
+  for (const code of ['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT']) {
+    const done = await run(connect, { instead: rejecting(code, HUB_URL, TAILNET) })
+    assertEquals(done.code, 1, code)
+    assertStringIncludes(done.out, `${TAILNET} does not answer as "Studio"`)
+    assertFalse(done.out.includes('certificate'), code)
+  }
+  const unknown = await run(connect, { instead: rejecting('ERR_SSL_SOMETHING_NEW', HUB_URL, TAILNET) })
+  assertEquals(unknown.code, 1)
+  assertStringIncludes(unknown.out, `The certificate of ${TAILNET} was rejected. Nothing was sent to it.`)
+})
+
+test('Portal, the pool and status with a certificate that is rejected: told as that, never retried, never followed by a key', async () => {
+  // Portal's, at the sign-in poll: not tried again until the code expires.
+  const poll = await run(connect, {
+    instead: (call) => {
+      if (call.url === `${PORTAL}/api/auth/device/token`) throw rejectedCertificate('CERT_HAS_EXPIRED')
+      return null
+    },
+  })
+  assertEquals(poll.code, 1)
+  assertStringIncludes(poll.out, `The certificate of ${PORTAL} was rejected: it has expired. Nothing was sent to it.`)
+  assertEquals(poll.calls.filter((call) => call.url === `${PORTAL}/api/auth/device/token`).length, 1)
+  assertEquals(poll.waits.length, 1)
+
+  // The pool's, after the key is made: the key is given back.
+  const pool = await run(connect, { instead: (call) => { if (call.url.includes('/api/inference/pool/')) throw rejectedCertificate('SELF_SIGNED_CERT_IN_CHAIN'); return null } })
+  assertEquals(pool.code, 1)
+  assertStringIncludes(pool.out, 'was rejected: it was issued by an authority this machine does not trust.')
+  assert(pool.calls.some((call) => call.method === 'DELETE' && call.auth === 'Bearer pool-key'), 'the key is given back')
+  assert(await missing(pool.worldsDir))
+
+  // status says it on the pool's line.
+  const worldsDir = await makeTempDir({ prefix: 'hub-link-' })
+  await writeHubLink(worldsDir, LINK)
+  const status = await run(['status'], { instead: (call) => { if (call.url.includes('/api/inference/pool/')) throw rejectedCertificate('CERT_HAS_EXPIRED'); return null } }, { worldsDir })
+  assertEquals(status.code, 0)
+  assertStringIncludes(status.out, `Pool    ${TAILNET}/api/inference/pool: The certificate of ${TAILNET} was rejected: it has expired.`)
+})
+
+// ── Qwen4 ───────────────────────────────────────────────────────────────────
+
+const QWEN4 = 'qwen4:35b-a3b-q4_K_M'
+const QWEN4_CAPABILITIES = ['completion', 'vision', 'tools', 'thinking']
+/** The model each test image of a run asked, in order. */
+const tried = (calls: Call[]): unknown[] => calls.filter((call) => call.url.endsWith('/api/generate')).map((call) => call.body!.model)
+
+test('a Qwen4 build is chosen when the pool does not list the default model, and not otherwise', async () => {
+  const other = { 'llama3.2:3b': ['completion'], 'moondream:latest': VISION, 'qwen3.5:4b': VISION, 'gemma4:e4b': VISION }
+
+  // No default there: Qwen4 first, though it is listed last, and asked in the way every model is (think: false).
+  const without = await run(connect, { models: { ...other, [QWEN4]: QWEN4_CAPABILITIES } })
+  assertEquals(without.code, 0, without.out)
+  assertEquals((await kept(without.worldsDir)).model, QWEN4)
+  assertEquals(tried(without.calls), [QWEN4])
+  const asked = without.calls.find((call) => call.url.endsWith('/api/generate'))!.body!
+  assertEquals([asked.think, asked.stream, asked.images.length], [false, false, 1])
+
+  // Its other builds and a bare name count too.
+  for (const name of ['qwen4:latest', 'qwen4:35b-a3b-nvfp4', 'library/qwen4:35b-a3b']) {
+    const done = await run(connect, { models: { ...other, [name]: QWEN4_CAPABILITIES } })
+    assertEquals((await kept(done.worldsDir)).model, name)
+  }
+
+  // The default model there: the choice is the default's, as it was, with Qwen4 never asked.
+  const withDefault = await run(connect, { models: { ...other, [QWEN4]: QWEN4_CAPABILITIES, 'qwen3-vl:4b': VISION } })
+  assertEquals((await kept(withDefault.worldsDir)).model, 'qwen3-vl:4b')
+  assertEquals(tried(withDefault.calls), ['qwen3-vl:4b'])
+
+  // The default there but not taking the image: the next of the old order, still not Qwen4.
+  const refusing = await run(connect, { models: { ...other, [QWEN4]: QWEN4_CAPABILITIES, 'qwen3-vl:4b': VISION }, seeing: ['qwen3.5:4b', QWEN4, 'moondream:latest'] })
+  assertEquals((await kept(refusing.worldsDir)).model, 'qwen3.5:4b')
+  assertEquals(tried(refusing.calls), ['qwen3-vl:4b', 'qwen3.5:4b'])
+})
+
+test('a Qwen4 build that does not say it has vision, or does not take the image, is passed over for the next model', async () => {
+  const models = { [QWEN4]: ['completion', 'tools', 'thinking'], 'qwen4:35b-a3b-nvfp4': QWEN4_CAPABILITIES, 'moondream:latest': VISION }
+  const done = await run(connect, { models, seeing: ['moondream:latest'] })
+  assertEquals(done.code, 0, done.out)
+  assertEquals(tried(done.calls), ['qwen4:35b-a3b-nvfp4', 'moondream:latest'])
+  assertEquals((await kept(done.worldsDir)).model, 'moondream:latest')
+})
+
+test('--model takes a Qwen4 build named in full or by its bare name, with or without the default model in the pool', async () => {
+  const models = { 'qwen3-vl:4b': VISION, [QWEN4]: QWEN4_CAPABILITIES, 'qwen4:latest': QWEN4_CAPABILITIES }
+  const full = await run([...connect, '--model', QWEN4], { models })
+  assertEquals(full.code, 0, full.out)
+  assertEquals((await kept(full.worldsDir)).model, QWEN4)
+  assertEquals(tried(full.calls), [QWEN4])
+
+  const bare = await run([...connect, '--model', 'qwen4'], { models })
+  assertEquals((await kept(bare.worldsDir)).model, 'qwen4:latest')
+
+  const missingBuild = await run([...connect, '--model', 'qwen4:35b-a3b-bf16'], { models })
+  assertEquals(missingBuild.code, 1)
+  assertStringIncludes(missingBuild.out, 'does not list "qwen4:35b-a3b-bf16"')
+
+  const textOnly = await run([...connect, '--model', QWEN4], { models: { [QWEN4]: ['completion', 'thinking'] } })
+  assertEquals(textOnly.code, 1)
+  assertStringIncludes(textOnly.out, 'is not a model that takes images here')
+})
+
+test('a model that is slow to answer the test image is told as slow, not as one that cannot see, and a big one gets longer', async () => {
+  assertEquals(testImageTimeoutMs(null), 120_000)
+  assertEquals(testImageTimeoutMs(3.3e9), 120_000)
+  assertEquals(testImageTimeoutMs(20e9), 300_000)
+  assertEquals(testImageTimeoutMs(37e9), 300_000)
+
+  const slow = (call: Call) => {
+    if (call.url.endsWith('/api/generate')) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    return null
+  }
+  const named = await run([...connect, '--model', QWEN4], { models: { [QWEN4]: QWEN4_CAPABILITIES }, instead: slow })
+  assertEquals(named.code, 1)
+  assertStringIncludes(named.out, `"${QWEN4}" did not answer the test image in time.`)
+  assertStringIncludes(named.out, 'run connect again once the Hub has loaded it')
+  assertFalse(named.out.includes('is not a model that takes images'))
+  assert(named.calls.some((call) => call.method === 'DELETE' && call.auth === 'Bearer pool-key'), 'the key is given back')
+
+  const auto = await run(connect, { models: { [QWEN4]: QWEN4_CAPABILITIES }, instead: slow })
+  assertEquals(auto.code, 1)
+  assertStringIncludes(auto.out, "No vision model in this Hub's pool answered. A large model that is not loaded yet can take longer")
+  assert(await missing(auto.worldsDir))
 })
 
 test('the ignore files keep the link out of the repository and the image', async () => {

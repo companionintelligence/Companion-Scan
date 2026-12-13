@@ -11,7 +11,7 @@
  * Every request that carries a token or a key goes over HTTPS (HTTP to this machine excepted) and follows no redirect,
  * and a Portal token goes only to an address whose /api/auth/portal/desktop-config names the chosen Hub.
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { constants, promises as fs } from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -19,7 +19,7 @@ import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { DEFAULT_MODEL_TAG, MODEL_CATALOG } from '../src/shared/model-catalog.ts'
 import { withTag } from '../src/shared/ollama-model.ts'
-import { OLLAMA_NUM_CTX, sendsKeyInClear } from './inference.ts'
+import { isQwen4Model, OLLAMA_NUM_CTX, sendsKeyInClear } from './inference.ts'
 import { inferenceModeFrom } from './inference_mode.ts'
 
 /** The link's name in the worlds folder. World listings read `*.json` or `*.world.glb` only, so none sees it. */
@@ -33,6 +33,15 @@ const MAX_LINK_BYTES = 8192
 const REQUEST_TIMEOUT_MS = 15_000
 /** A model that is not loaded yet takes its time over the first image. */
 const TEST_IMAGE_TIMEOUT_MS = 120_000
+/** A model this big (the 35B Qwen4 builds are 37 GB) can take a few minutes to load on a node with little GPU memory. */
+const LARGE_MODEL_BYTES = 20e9
+const LARGE_MODEL_TEST_IMAGE_TIMEOUT_MS = 300_000
+
+/** How long the first test image of a model of `size` bytes (as the pool lists it; unknown is small) may take. */
+export function testImageTimeoutMs(size: number | null): number {
+  return size !== null && size >= LARGE_MODEL_BYTES ? LARGE_MODEL_TEST_IMAGE_TIMEOUT_MS : TEST_IMAGE_TIMEOUT_MS
+}
+
 /** A 64 by 64 grey PNG: enough to find out whether a model takes an image. */
 const TEST_IMAGE = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAAAAACPAi4CAAAAKUlEQVR42u3MQREAAAwCIKMb3RD77SAA6VEEAoFAIBAIBAKBQCAQfA8G320AeXC6efoAAAAASUVORK5CYII='
 /** The vision models a Hub usually holds that are quick enough for a live scan, best first. */
@@ -62,6 +71,59 @@ export class HubLinkError extends Error {}
 
 /** No answer came at all. */
 class Unreachable extends HubLinkError {}
+
+/** An answer did not come in time. */
+class TimedOut extends Unreachable {}
+
+/** What a rejected certificate is told as: what is wrong with it, and what to do about it. */
+interface CertificateKind {
+  reason: string | null
+  advice: string
+}
+
+const CERTIFICATE_KINDS: Readonly<Record<string, CertificateKind>> = {
+  expired: { reason: 'it has expired', advice: 'Renew it on the Hub, or use another address of the Hub with --url.' },
+  early: { reason: 'it is not valid yet', advice: "Check this machine's date and time." },
+  name: { reason: 'it was made for a different name', advice: "Check the address (--url, or the Hub's address in Portal)." },
+  issuer: {
+    reason: 'it was issued by an authority this machine does not trust',
+    advice: 'A network that inspects HTTPS traffic does this: its authority has to be trusted on this machine first.',
+  },
+  revoked: { reason: 'it was revoked', advice: 'Replace it on the Hub.' },
+  other: { reason: null, advice: "Check the Hub's certificate." },
+}
+
+/** The kind of a TLS error code (Node's, OpenSSL's), or null when the code is not about a certificate. */
+function certificateKindOf(code: string | undefined): CertificateKind | null {
+  if (!code) return null
+  if (code === 'CERT_HAS_EXPIRED') return CERTIFICATE_KINDS.expired!
+  if (code === 'CERT_NOT_YET_VALID') return CERTIFICATE_KINDS.early!
+  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID' || code === 'HOSTNAME_MISMATCH') return CERTIFICATE_KINDS.name!
+  if (code === 'CERT_REVOKED') return CERTIFICATE_KINDS.revoked!
+  if (/^(DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_GET_ISSUER_CERT(_LOCALLY)?|UNABLE_TO_VERIFY_LEAF_SIGNATURE|CERT_UNTRUSTED)$/.test(code)) {
+    return CERTIFICATE_KINDS.issuer!
+  }
+  return /^(CERT_|ERR_TLS_CERT|ERR_SSL_|X509_|INVALID_CA|PATH_LENGTH_EXCEEDED|UNSUPPORTED_CERTIFICATE_PURPOSE)/.test(code) ? CERTIFICATE_KINDS.other! : null
+}
+
+/**
+ * The address answers over TLS and its certificate is not accepted. The handshake ends the connection before any request
+ * is sent, so nothing was sent to it: no token, no key. There is no way past it here, and none is offered.
+ */
+class CertificateProblem extends HubLinkError {
+  /** What is wrong with it, when the error says. */
+  readonly reason: string | null
+
+  constructor(origin: string, kind: CertificateKind) {
+    super(`The certificate of ${origin} was rejected${kind.reason ? `: ${kind.reason}` : ''}. Nothing was sent to it. ${kind.advice}`)
+    this.reason = kind.reason
+  }
+
+  /** For a line that goes on to say what is tried next, or why another address is used. */
+  get aside(): string {
+    return `a certificate problem${this.reason ? ` (${this.reason})` : ''}`
+  }
+}
 
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -198,19 +260,39 @@ export interface HubContext {
   clientName: string
 }
 
-export function clientNameFor(host: string): string {
-  return `Scan on ${host.replace(/\.local$/i, '').replace(/\p{C}/gu, '') || 'this machine'}`.slice(0, 64)
+/** Where the server keeps its worlds, and so the link, unless WORLDS_DIR says otherwise. */
+export const DEFAULT_WORLDS_DIR = './worlds'
+/** The most characters (not UTF-16 units) a Hub takes for a key's name. */
+const KEY_NAME_MAX = 64
+
+/** A key's name: printable only, `text` cut to `room` characters without splitting a surrogate pair. */
+const printable = (text: string): string => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '')
+const clip = (text: string, room: number): string => Array.from(text).slice(0, Math.max(0, room)).join('').trimEnd()
+
+/**
+ * What the Hub calls the key: `Scan on <host>`, with a short label of the worlds folder added when that is not the default
+ * one. The Hub keeps one key per name and person, so two Scan servers on a machine, each with a folder of its own, would
+ * otherwise take each other's key. The label is a hash of the folder's absolute path (never the path), so it is short,
+ * plain and the same each time for the same folder.
+ */
+export function clientNameFor(host: string, worldsDir: string = DEFAULT_WORLDS_DIR): string {
+  const machine = printable(host.replace(/\.local$/i, '')).trim() || 'this machine'
+  const folder = resolve(worldsDir)
+  const label = folder === resolve(DEFAULT_WORLDS_DIR)
+    ? ''
+    : ` (${createHash('sha256').update(folder.normalize('NFC')).digest('hex').slice(0, 6)})`
+  return clip(`Scan on ${machine}`, KEY_NAME_MAX - label.length) + label
 }
 
 /** One request. It follows no redirect: most carry a token or a key. */
 async function call(ctx: HubContext, url: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<{ status: number; body: Record<string, unknown> }> {
   const { origin } = new URL(url)
-  const unreachable = (error: unknown): Unreachable => {
+  const unreachable = (error: unknown): Unreachable | CertificateProblem => {
     // Never the error's own message: fetch quotes a header it cannot send, token and all.
-    const cause = error instanceof Error && error.name === 'TimeoutError'
-      ? `no answer within ${timeoutMs / 1000} s`
-      : (error as { cause?: { code?: string } }).cause?.code ?? 'the request failed'
-    return new Unreachable(`Could not reach ${origin} (${cause}).`)
+    if (error instanceof Error && error.name === 'TimeoutError') return new TimedOut(`Could not reach ${origin} (no answer within ${timeoutMs / 1000} s).`)
+    const code = (error as { cause?: { code?: string } }).cause?.code
+    const certificate = certificateKindOf(code)
+    return certificate ? new CertificateProblem(origin, certificate) : new Unreachable(`Could not reach ${origin} (${code ?? 'the request failed'}).`)
   }
   let res: Response
   try {
@@ -323,13 +405,19 @@ async function chooseHub(ctx: HubContext, hubs: PortalHub[], wanted: string | un
   return picked
 }
 
-/** What `origin` says of itself, asked before a token or the key is sent there. Null when it does not say. */
-async function desktopConfig(ctx: HubContext, origin: string): Promise<Record<string, unknown> | null> {
+/** What `origin` says of itself: its answer, or null when it says none, or why its certificate was not accepted. */
+interface AskedConfig {
+  config: Record<string, unknown> | null
+  certificate: CertificateProblem | null
+}
+
+/** Asked before a token or the key is sent there. */
+async function desktopConfig(ctx: HubContext, origin: string): Promise<AskedConfig> {
   try {
     const res = await call(ctx, `${origin}/api/auth/portal/desktop-config`)
-    return res.status === 200 ? res.body : null
-  } catch {
-    return null
+    return { config: res.status === 200 ? res.body : null, certificate: null }
+  } catch (error) {
+    return { config: null, certificate: error instanceof CertificateProblem ? error : null }
   }
 }
 
@@ -342,17 +430,18 @@ async function reachHub(ctx: HubContext, hub: PortalHub, given: string | null, t
     .filter((address): address is string => address !== null)
   if (addresses.length === 0) throw new HubLinkError(`Portal has no address for "${hub.name}". Pass its address with --url.`)
   let older = false
+  let last: AskedConfig = { config: null, certificate: null }
   for (const [i, address] of addresses.entries()) {
-    const config = await desktopConfig(ctx, address)
-    if (config?.deviceId === hub.deviceId) return address
+    last = await desktopConfig(ctx, address)
+    if (last.config?.deviceId === hub.deviceId) return address
     // Hubs before 0.3.17 name no device id. Nothing is sent to one, and it is not called a wrong address.
-    older ||= config !== null && 'portalUrl' in config && !('deviceId' in config)
+    older ||= last.config !== null && 'portalUrl' in last.config && !('deviceId' in last.config)
     const next = addresses[i + 1]
-    if (next !== undefined) ctx.log(`${address} does not answer as "${hub.name}": trying ${next}.`)
+    if (next !== undefined) ctx.log(`${address} ${last.certificate ? `has ${last.certificate.aside}` : `does not answer as "${hub.name}"`}: trying ${next}.`)
   }
-  throw new HubLinkError(older
-    ? OLDER_HUB
-    : `${addresses.at(-1)} does not answer as "${hub.name}". Check that the Hub is on and reachable from here, or pass its address with --url.`)
+  if (older) throw new HubLinkError(OLDER_HUB)
+  throw last.certificate ??
+    new HubLinkError(`${addresses.at(-1)} does not answer as "${hub.name}". Check that the Hub is on and reachable from here, or pass its address with --url.`)
 }
 
 /** Portal's short-lived token for one Hub, which that Hub alone accepts. */
@@ -413,8 +502,8 @@ async function deleteKey(ctx: HubContext, link: Pick<HubLink, 'hubUrl' | 'poolUr
   return 'unreached'
 }
 
-/** Whether the model answers a request with an image in it. */
-async function takesImage(ctx: HubContext, poolUrl: string, apiKey: string, model: string): Promise<boolean> {
+/** Whether the model answers a request with an image in it: `slow` when it did not answer in time. */
+async function takesImage(ctx: HubContext, poolUrl: string, apiKey: string, model: string, size: number | null): Promise<'yes' | 'no' | 'slow'> {
   try {
     const res = await call(ctx, `${poolUrl}/api/generate`, post({
       model,
@@ -424,24 +513,36 @@ async function takesImage(ctx: HubContext, poolUrl: string, apiKey: string, mode
       think: false,
       // The window the server asks for, so the model is loaded once for both.
       options: { num_ctx: OLLAMA_NUM_CTX, num_predict: 8 },
-    }, apiKey), TEST_IMAGE_TIMEOUT_MS)
-    if (res.status === 200 && typeof res.body.response === 'string') return true
+    }, apiKey), testImageTimeoutMs(size))
+    if (res.status === 200 && typeof res.body.response === 'string') return 'yes'
     ctx.log(`  ${model} did not take it (HTTP ${res.status}).`)
   } catch (error) {
     ctx.log(`  ${messageOf(error)}`)
+    if (error instanceof TimedOut) return 'slow'
   }
-  return false
+  return 'no'
 }
 
-/** A model of the pool that says it has vision and takes a test image: `wanted`, else the best one there is. */
+/**
+ * A model of the pool that says it has vision and takes a test image: `wanted`, else the best one there is. The default
+ * model comes first, as it is the one Scan's detections were measured with. Where the pool does not list it, a Qwen4
+ * build comes before the rest; where it does, the choice is what it was before Qwen4.
+ */
 async function chooseModel(ctx: HubContext, poolUrl: string, apiKey: string, wanted: string | undefined): Promise<string> {
   const tags = await call(ctx, `${poolUrl}/api/tags`, bearer(apiKey))
   if (tags.status !== 200 || !Array.isArray(tags.body.models)) throw new HubLinkError(`The pool did not list its models (HTTP ${tags.status}).`)
-  // `auto` is the Hub's own pick of a model, which may be one that cannot see.
-  const listed = tags.body.models
-    .flatMap((m: unknown) => isRecord(m) ? text(m.name) ?? [] : [])
-    .filter((name) => withTag(name) !== 'auto:latest')
+  const sizes = new Map<string, number>()
+  const listed: string[] = []
+  for (const model of tags.body.models) {
+    const name = isRecord(model) ? text(model.name) : null
+    // `auto` is the Hub's own pick of a model, which may be one that cannot see.
+    if (name === null || withTag(name) === 'auto:latest') continue
+    listed.push(name)
+    if (isRecord(model) && typeof model.size === 'number') sizes.set(name, model.size)
+  }
+  const hasDefault = listed.some((name) => withTag(name) === withTag(DEFAULT_MODEL_TAG))
   const rank = (name: string): number => {
+    if (!hasDefault && isQwen4Model(name)) return -1
     const at = PREFERRED_MODELS.indexOf(withTag(name))
     return at === -1 ? PREFERRED_MODELS.length : at
   }
@@ -451,16 +552,22 @@ async function chooseModel(ctx: HubContext, poolUrl: string, apiKey: string, wan
   if (wanted !== undefined && candidates.length === 0) {
     throw new HubLinkError(`The Hub's pool does not list "${wanted}". It lists: ${listed.join(', ') || 'no models'}.`)
   }
+  let slow = false
   for (const model of candidates) {
     const show = await call(ctx, `${poolUrl}/api/show`, post({ model }, apiKey)).catch(() => null)
     const capabilities = show?.status === 200 && Array.isArray(show.body.capabilities) ? show.body.capabilities : null
     // A model that says what it can do must say vision. One that says nothing is tried only when it was named.
     if (capabilities ? !capabilities.includes('vision') : wanted === undefined) continue
     ctx.log(`Checking ${model} with a test image...`)
-    if (await takesImage(ctx, poolUrl, apiKey, model)) return model
+    const result = await takesImage(ctx, poolUrl, apiKey, model, sizes.get(model) ?? null)
+    if (result === 'yes') return model
+    slow ||= result === 'slow'
   }
+  const hint = slow ? ' A large model that is not loaded yet can take longer than this: run connect again once the Hub has loaded it.' : ''
   throw new HubLinkError(wanted === undefined
-    ? "No vision model in this Hub's pool answered. Install one on the Hub (for example qwen3-vl:4b), then run connect again."
+    ? `No vision model in this Hub's pool answered.${hint || ' Install one on the Hub (for example qwen3-vl:4b), then run connect again.'}`
+    : slow
+    ? `"${wanted}" did not answer the test image in time.${hint}`
     : `"${wanted}" is not a model that takes images here. Choose another with --model.`)
 }
 
@@ -490,14 +597,17 @@ async function connect(ctx: HubContext, options: ConnectOptions): Promise<void> 
   let link: HubLink
   try {
     // Inference goes over the tailnet when the Hub answers there, else to the address that issued the key.
-    const onTailnet = given === null && tailnet !== null &&
-      (tailnet === hubUrl || (await desktopConfig(ctx, tailnet))?.deviceId === hub.deviceId)
+    const asked = given === null && tailnet !== null && tailnet !== hubUrl ? await desktopConfig(ctx, tailnet) : null
+    const onTailnet = given === null && tailnet !== null && (tailnet === hubUrl || asked?.config?.deviceId === hub.deviceId)
     const poolOrigin = onTailnet ? tailnet : hubUrl
+    const why = !tailnet ? 'the Hub reports no tailnet address'
+      : asked?.certificate ? `the Hub's tailnet address has ${asked.certificate.aside}`
+      : "the Hub's tailnet address does not answer as this Hub from here"
     ctx.log(onTailnet
       ? `Camera frames will go to the Hub over your tailnet (${poolOrigin}).`
       : given !== null
       ? `Camera frames will go to ${poolOrigin}. Unless that is on your own network or tailnet, they cross the internet.`
-      : `Camera frames will cross the internet to ${poolOrigin}: ${tailnet ? "the Hub's tailnet address does not answer as this Hub from here" : 'the Hub reports no tailnet address'}.`)
+      : `Camera frames will cross the internet to ${poolOrigin}: ${why}.`)
     const poolUrl = `${poolOrigin}${key.poolPath}`
     link = {
       version: 1,
@@ -526,10 +636,14 @@ async function connect(ctx: HubContext, options: ConnectOptions): Promise<void> 
     throw error
   }
 
-  if (previous.kind === 'link' && previous.link.apiKey !== link.apiKey && await deleteKey(ctx, previous.link) === 'unreached') {
+  const replaced = previous.kind === 'link' && previous.link.apiKey !== link.apiKey
+  if (replaced && await deleteKey(ctx, previous.link) === 'unreached') {
     ctx.log(`The earlier key for "${previous.link.hubName}" could not be given back: delete it on that Hub.`)
   }
-  ctx.log(`Linked to "${hub.name}" with ${link.model}. The link is in ${resolve(ctx.worldsDir, HUB_LINK_FILE)}. Restart the Scan server to use it.`)
+  ctx.log(`Linked to "${hub.name}" with ${link.model}. The link is in ${resolve(ctx.worldsDir, HUB_LINK_FILE)}. ` +
+    (replaced
+      ? 'Restart the Scan server now: a running one still holds the earlier key.'
+      : 'Restart the Scan server to use it: a running one reads the link only when it starts.'))
   const ignored = hubLinkIgnored(ctx.env)
   if (ignored) ctx.log(`Note: the server will not use it, because ${ignored}.`)
 }
@@ -619,13 +733,14 @@ async function askAtTerminal(question: string): Promise<string> {
 }
 
 if (import.meta.main) {
+  const worldsDir = process.env.WORLDS_DIR ?? DEFAULT_WORLDS_DIR
   process.exitCode = await runHubCommand(process.argv.slice(2), {
     fetch: (input, init) => fetch(input, init),
     env: (name) => process.env[name],
     log: (line) => console.log(line),
     ask: process.stdin.isTTY ? askAtTerminal : null,
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
-    worldsDir: process.env.WORLDS_DIR ?? './worlds',
-    clientName: clientNameFor(hostname()),
+    worldsDir,
+    clientName: clientNameFor(hostname(), worldsDir),
   })
 }
