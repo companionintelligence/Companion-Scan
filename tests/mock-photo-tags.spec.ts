@@ -22,8 +22,8 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
 const STAMP = '2026-12-08T10:00:00.000Z'
 const CHAIR_ID = 'chair_001'
-/** The id the editor writes the chair's edits against: its LOD's, the same id a 3D-view edit names. */
-const TARGET_ID = `${SCAN_ID}:chair:lod`
+/** The id the editor writes the chair's edits against: its LOD's, keyed by the node's objectId, the same id a 3D-view edit names. */
+const TARGET_ID = `${SCAN_ID}:${CHAIR_ID}:lod`
 
 /** A 2 × 2 grey PNG: the browser sniffs the type, so it stands in for the keyframe JPEG. */
 const PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNcuXIlAwMDEwMDAwMDAwATRQIRDRJWYQAAAABJRU5ErkJggg==', 'base64')

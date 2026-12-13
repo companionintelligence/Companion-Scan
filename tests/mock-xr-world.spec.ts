@@ -313,7 +313,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect(page.locator('#xr-status')).toContainText('Someone else renamed it to “desk” first.')
     await expect(page.locator('#xr-status')).toHaveAttribute('data-tone', 'error')
 
-    // The marker shows "desk" now, so the next step is desk -> plant, made on the world the 409 answered with.
+    // The marker shows "desk" now, so the next step is desk -> other, the next of its group, made on the world the 409 answered with.
     await tiltStick(page, 'right', -1)
     await expect.poll(() => captured.length).toBe(2)
     await tiltStick(page, 'right', 0)
@@ -322,10 +322,10 @@ test.describe('headset world editor on the emulated Quest', () => {
       scanId: 'scan-a',
       targetId: 'thing-chair',
       originTargetId: 'scan-a/thing-chair-node',
-      label: 'plant',
+      label: 'other',
       baseRevision: 1,
     })
-    await expect(page.locator('#xr-status')).toHaveText('Saved label plant.')
+    await expect(page.locator('#xr-status')).toHaveText('Saved label other.')
   })
 
   test('without an immersive-vr session the page says so and stays read-only', async ({ page }) => {

@@ -402,7 +402,7 @@ test.describe('moving a matched object', () => {
     // The box's centre, 0.25 m into the triangle, a metre along: in the scan's frame on the object, and in the Place's too
     // on the Thing.
     expect(state.posted[0]).toMatchObject({ scope: 'object', scanId: SCAN_ID, targetId: CHAIR_LOD, transform: { scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
-    expect(state.posted[1]).toEqual({ scope: 'thing', scanId: SCAN_ID, targetId: 'thing-chair', originTargetId: CHAIR_LOD, transform: { position: { x: 11.25, y: 0.25, z: 0 }, scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
+    expect(state.posted[1]).toEqual({ scope: 'thing', scanId: SCAN_ID, targetId: 'thing-chair', originTargetId: CHAIR_LOD, baseRevision: 0, transform: { position: { x: 11.25, y: 0.25, z: 0 }, scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
 
     // A save that moves nothing says nothing about where the object is.
     await nudge(0)
