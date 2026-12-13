@@ -772,3 +772,26 @@ test('a scan whose GLB carries the phone\'s LiDAR points shows those alone: the 
   })
   assertEquals(lidar, [false])
 })
+
+test('the panel says which splat it draws, and switches its splat rows off when asked', async () => {
+  const page = fakePage()
+  const { host, calls, root } = fakeHost(json(LIST), layerFiles())
+  const panel = createScanLayersPanel(host)
+  panel.render()
+  await settle()
+  assertEquals(panel.drawnSplat('scan-1'), null, 'nothing is drawn before a row is on')
+  switchRow(page, 1, true)
+  assertEquals(panel.drawnSplat('scan-1'), null, 'nor while its file loads')
+  await settle()
+  const splat = root.children.find((child) => !(child instanceof THREE.Points))!
+  assertEquals(panel.drawnSplat('scan-1'), splat)
+  assertEquals(panel.drawnSplat('scan-2'), null)
+
+  const changes = calls.changed
+  panel.hideSplats('scan-1')
+  assertEquals(rows(page)[1]!.toggle.checked, false)
+  assertEquals(panel.drawnSplat('scan-1'), null)
+  panel.applyVisibility(true)
+  assertEquals(splat.visible, false)
+  assert(calls.changed > changes, 'the editor is told')
+})

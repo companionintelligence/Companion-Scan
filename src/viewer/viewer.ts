@@ -473,7 +473,8 @@ let scanSplatVisible = true
 // splat" can make that line again: it says whether the splat is hidden (renderSplatReadyStatus).
 let splatReadyLayer: ScanSplatLayer | null = null
 // The "not measured against the real room" note for the splat on screen. It sits outside the Splat tools panel, so the
-// panel being closed cannot hide it; it is shown only while "Show trained splat" is ticked (renderSplatAlignmentNote).
+// panel being closed cannot hide it; it is shown only while the "Show trained splat" setting is on
+// (renderSplatAlignmentNote), also when a Scan layers splat, usually the same one, is drawn in its place.
 let splatAlignmentNote = ''
 /**
  * The Spatial Editor panels. Each mounts once here and binds its own DOM and events. The viewer
@@ -3392,7 +3393,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         // A refused splat is not cached: there is no mesh to keep, and the next selection asks again, by when
         // splat-finish or a retrain may have written one that fits.
         if (!isSplatRefused(layer)) scanSplatLayers.set(scanId, layer)
-        if (layer.loaded) layer.loaded.mesh.visible = scanSplatVisible
+        if (layer.loaded) layer.loaded.mesh.visible = trainedSplatShown(scanId)
       }
     } catch (e) {
       if (gen !== worldGen) return
@@ -3528,14 +3529,40 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
 }
 
 /**
+ * A scan shows one splat. Its trained splat is on screen while "Show trained splat" is ticked and no Scan layers row of
+ * the scan draws a splat (splat-finish makes that row's file from the same training, so both would be one splat drawn
+ * twice).
+ */
+function trainedSplatShown(scanId: string): boolean {
+  return scanSplatVisible && !scanLayers.drawnSplat(scanId)
+}
+
+/** A Scan layers splat row went on or off: the trained splats, and what the panel says of one, follow. */
+function syncTrainedSplats(): void {
+  let moved = false
+  for (const [scanId, layer] of scanSplatLayers) {
+    const mesh = layer.loaded?.mesh
+    if (!mesh || mesh.visible === trainedSplatShown(scanId)) continue
+    mesh.visible = trainedSplatShown(scanId)
+    moved = true
+  }
+  // This runs on every layer change: the panel is written only when a trained splat came or went.
+  if (!moved) return
+  const selected = selectedScanId ? scanSplatLayers.get(selectedScanId) : undefined
+  if (selected) showSplatToggleFor(selected)
+  renderSplatReadyStatus()
+}
+
+/**
  * "Show trained splat" for the scan the Splat tools panel is showing: ticked when that scan's splat is on screen, which
- * takes the setting and a splat that loaded. A scan with no splat, one over the load budget, and a skipped or failed run
- * leave it plain, so a setting that starts on never reads as a splat that is not there. The panel's refresh writes this
- * reading for every outcome; the setting itself (scanSplatVisible) moves through setScanSplatVisible.
+ * takes the setting, a splat that loaded and no Scan layers splat in its place. A scan with no splat, one over the load
+ * budget, and a skipped or failed run leave it plain, so a setting that starts on never reads as a splat that is not
+ * there. The panel's refresh writes this reading for every outcome; the setting itself (scanSplatVisible) moves through
+ * setScanSplatVisible.
  */
 function showSplatToggleFor(layer: ScanSplatLayer | null | undefined): void {
   const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
-  if (toggle) toggle.checked = scanSplatVisible && Boolean(layer?.loaded)
+  if (toggle) toggle.checked = layer?.loaded ? trainedSplatShown(layer.scanId) : false
 }
 
 /**
@@ -3544,18 +3571,18 @@ function showSplatToggleFor(layer: ScanSplatLayer | null | undefined): void {
  */
 function renderSplatReadyStatus(): void {
   const status = document.getElementById('splat-layer-status')
-  if (status && splatReadyLayer) status.textContent = formatSplatReadyStatus(splatReadyLayer, scanSplatVisible)
+  if (status && splatReadyLayer) status.textContent = formatSplatReadyStatus(splatReadyLayer, trainedSplatShown(splatReadyLayer.scanId))
 }
 
 /** "Show trained splat": the static splat of every scan. The 4D person row drives the 4D sequences. */
 function setScanSplatVisible(visible: boolean): void {
   scanSplatVisible = visible
-  for (const layer of scanSplatLayers.values()) {
-    if (layer.loaded) layer.loaded.mesh.visible = visible
+  for (const [scanId, layer] of scanSplatLayers) {
+    if (layer.loaded) layer.loaded.mesh.visible = trainedSplatShown(scanId)
   }
   // The View menu's Splats row reaches this switch too, so the panel's own checkbox and its "hidden" line follow it.
   const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
-  if (toggle) toggle.checked = visible
+  if (toggle) toggle.checked = selectedScanId ? trainedSplatShown(selectedScanId) : visible
   renderSplatReadyStatus()
   renderSplatAlignmentNote()
 }
@@ -5113,11 +5140,11 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
   }
 }
 
-/** The splats drawn around an object: its scan's (the splat-train layer), and any splat loaded by hand. */
+/** The splats drawn around an object: its scan's (trained, or a Scan layers row's), and any splat loaded by hand. */
 function splatsAround(obj: THREE.Object3D): THREE.Object3D[] {
   const scanId = scanForObject(obj)?.manifest.scanId
-  const own = scanId ? scanSplatLayers.get(scanId)?.loaded?.mesh : undefined
-  return [...(own ? [own] : []), ...[...loadedSplats.values()].map((splat) => splat.mesh)]
+  const own = scanId ? [scanSplatLayers.get(scanId)?.loaded?.mesh, scanLayers.drawnSplat(scanId)] : []
+  return [...own.filter((splat) => splat != null), ...[...loadedSplats.values()].map((splat) => splat.mesh)]
 }
 
 function thingForTarget(targetId: string) {
@@ -6103,6 +6130,7 @@ function applyLayerVisibility(): void {
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
   // Each scan layer follows its own row; LiDAR points follow the view mode as the point cloud does.
   scanLayers.applyVisibility(pointsAllowedByMode)
+  syncTrainedSplats()
 
   // The Place's stored (white) anchor pins hang off worldGroup, not off a scan
   // root, so no scan's layerNodes holds them and the loop above never reaches
@@ -6960,7 +6988,10 @@ document.getElementById('lingbot-map-path-toggle')?.addEventListener('change', (
   setLingBotPathVisible((e.target as HTMLInputElement).checked)
 })
 document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) => {
-  setScanSplatVisible((e.target as HTMLInputElement).checked)
+  const on = (e.target as HTMLInputElement).checked
+  // Asked for, the trained splat takes the place of the selected scan's Scan layers splat.
+  if (on && selectedScanId) scanLayers.hideSplats(selectedScanId)
+  setScanSplatVisible(on)
 })
 document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) => {
   setScanDetectVisible((e.target as HTMLInputElement).checked)

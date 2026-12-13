@@ -32,7 +32,7 @@ test('a trained splat starts shown, and the panel says it is hidden once "Show t
   assert.match(source, /^let scanSplatVisible = true$/m)
   assert.match(
     fnBody('renderSplatReadyStatus'),
-    /status\.textContent = formatSplatReadyStatus\(splatReadyLayer, scanSplatVisible\)/,
+    /status\.textContent = formatSplatReadyStatus\(splatReadyLayer, trainedSplatShown\(splatReadyLayer\.scanId\)\)/,
   )
   const panel = fnBody('refreshSplatLayerPanel')
   assert.match(panel, /\} else if \(m\.status === 'ok'\) \{\n[^\n]*\n\s*splatReadyLayer = layer\n\s*renderSplatReadyStatus\(\)/)
@@ -43,7 +43,9 @@ test('a trained splat starts shown, and the panel says it is hidden once "Show t
 test('"Show trained splat" in the panel is ticked only over a splat that is drawn, and a layer change does not rewrite it', () => {
   // The switch starts on, so the box cannot be written from the switch alone: a scan with no splat, one over the load
   // budget, and a skipped or failed run would read as a splat that is shown.
-  assert.match(fnBody('showSplatToggleFor'), /toggle\.checked = scanSplatVisible && Boolean\(layer\?\.loaded\)/)
+  assert.match(fnBody('showSplatToggleFor'), /toggle\.checked = layer\?\.loaded \? trainedSplatShown\(layer\.scanId\) : false/)
+  // On screen takes the switch, and no Scan layers splat of the scan in its place.
+  assert.match(fnBody('trainedSplatShown'), /return scanSplatVisible && !scanLayers\.drawnSplat\(scanId\)/)
   const panel = fnBody('refreshSplatLayerPanel')
   // Every way a refresh can end says what the box reads: a failed load, a 4D sequence, no splat, one refused, one ready,
   // a skipped run and a failed one.
@@ -56,10 +58,13 @@ test('"Show trained splat" in the panel is ticked only over a splat that is draw
 test('ticking "Show trained splat", in the panel or in the View menu, redoes the line and the panel checkbox', () => {
   const setter = fnBody('setScanSplatVisible')
   assert.match(setter, /scanSplatVisible = visible/)
-  assert.match(setter, /getElementById\('splat-layer-toggle'\)[\s\S]*toggle\.checked = visible/)
+  assert.match(setter, /getElementById\('splat-layer-toggle'\)[\s\S]*toggle\.checked = selectedScanId \? trainedSplatShown\(selectedScanId\) : visible/)
   assert.match(setter, /renderSplatReadyStatus\(\)/)
   // The panel's checkbox and the View menu's Splats row both reach the switch through this one function.
-  assert.match(source, /getElementById\('splat-layer-toggle'\)\?\.addEventListener\('change', \(e\) => \{\n\s*setScanSplatVisible\(/)
+  // Ticked by hand, it takes the place of the selected scan's Scan layers splat.
+  assert.match(source, /getElementById\('splat-layer-toggle'\)\?\.addEventListener\('change', \(e\) => \{\n\s*const on = [^\n]*\n[^\n]*\n\s*if \(on && selectedScanId\) scanLayers\.hideSplats\(selectedScanId\)\n\s*setScanSplatVisible\(on\)/)
+  // A row going on or off moves the trained splat, on every layer change.
+  assert.match(fnBody('applyLayerVisibility'), /scanLayers\.applyVisibility\(pointsAllowedByMode\)\n\s*syncTrainedSplats\(\)/)
   assert.match(fnBody('writeViewFlags'), /state\.splat !== scanSplatVisible\) setScanSplatVisible\(state\.splat\)/)
 })
 

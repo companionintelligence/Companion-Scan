@@ -477,6 +477,9 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   reads ticked only over a loaded splat that is on screen. Once it is unticked the
   ready line ends "It is hidden: tick “Show trained splat” to see it." (pinned by
   `tests/unit/node/wp-splat-load-policy.test.ts` and `wp-splat-panel-wiring.test.ts`).
+  A scan shows one splat: while its **Scan layers** Gaussian splat row draws one, the
+  trained splat is hidden and the box is unticked; ticking it switches that row off
+  (`tests/unit/node/wp-splat-alignment-note.test.ts`).
   Skipped/failed runs surface their reason inline
   ("Skipped: …" / "Splat train error: …") instead of loading anything.
 - **Gaussian Splats** manual loader (from the Spark viewer work): URL field + file

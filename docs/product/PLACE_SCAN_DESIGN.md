@@ -197,7 +197,8 @@ Layers are source-preserving and individually toggleable.
 
 A trained Gaussian splat is a sidecar file beside the scan (`<base>.splat.ply`;
 Splat finish adds `.compressed.ply` and `.sog`). The editor shows it through
-**Show trained splat** under Splat tools, whose switch starts on (its box is ticked only over a splat that loaded), and the View
+**Show trained splat** under Splat tools, whose switch starts on (its box is ticked only over a splat that loaded and is
+not covered by the scan's own Scan layers splat, since a scan shows one of the two), and the View
 menu's **Splats & photogrammetry** switch drives the same setting
 (`tests/unit/node/wp-splat-panel-wiring.test.ts`,
 `tests/unit/node/view_layers.test.ts`). The manifest's splat row says the same:

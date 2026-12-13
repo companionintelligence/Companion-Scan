@@ -91,6 +91,10 @@ export interface ScanLayersPanel {
   adoptRoot(scanId: string, root: THREE.Object3D): void
   /** Puts each layer's visibility back (a view-mode switch shows every point). `pointsAllowed` is the view mode's say on points. */
   applyVisibility(pointsAllowed: boolean): void
+  /** The splat one of the scan's rows draws now, or null. The scan's trained splat is not drawn with it (./viewer.ts). */
+  drawnSplat(scanId: string): THREE.Object3D | null
+  /** Switches the scan's splat rows off, for a person who asks for its trained splat instead. */
+  hideSplats(scanId: string): void
   /** A job finished for the scan: its layer list may have changed, and is asked for again. */
   invalidate(scanId: string): void
   /** The Place was left: everything is freed. */
@@ -506,7 +510,11 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
     }
     if (scans.get(scan.scanId) !== state) return
     state.list = next
-    if (next.state === 'ready') mergeRecords(scan.scanId, next.list.layers)
+    if (next.state === 'ready') {
+      mergeRecords(scan.scanId, next.list.layers)
+      // A layer the server no longer lists was freed: what stands in its place is drawn again.
+      host.changed()
+    }
     render()
   }
 
@@ -677,6 +685,19 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
           // A splat's fallback points are never drawn: the splat is, once its row is on.
           if (layer.type === 'gaussian-splat' && layer.node && layer.node !== layer.object) layer.node.visible = false
         }
+      }
+    },
+
+    drawnSplat(scanId) {
+      for (const layer of scans.get(scanId)?.layers.values() ?? []) {
+        if (layer.type === 'gaussian-splat' && layer.visible && layer.state === 'ready') return layer.object
+      }
+      return null
+    },
+
+    hideSplats(scanId) {
+      for (const layer of scans.get(scanId)?.layers.values() ?? []) {
+        if (layer.type === 'gaussian-splat' && layer.visible) setVisible(scanId, layer, false)
       }
     },
 
