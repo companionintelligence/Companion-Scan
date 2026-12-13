@@ -4351,7 +4351,7 @@ function dropWhatResavesDropped(world: WorldProject, metaOf: (filename: string) 
   for (const scan of world.scans) {
     const meta = metaOf(scan.filename)
     const detections = meta?.['detections']
-    if (!(Number(meta?.['replacements']) > 0) || !Array.isArray(detections) || scanReplacements.isKept(scan.filename)) continue
+    if (!(Number(meta?.['replacements']) > 0) || !Array.isArray(detections) || scanReplacements.canBeTakenBack(scan.filename)) continue
     for (const scanId of [scan.scanId, legacyScanId(scan)]) {
       listed.set(scanId, new Set(detections.map((detection) => `${scanId}:${(detection as { objectId?: unknown } | null)?.objectId}:lod`)))
     }
