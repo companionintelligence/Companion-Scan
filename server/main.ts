@@ -70,6 +70,8 @@
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
  *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
  *
+ * The /sessions/:id routes answer 404 "Session not found" only for a session that is gone, and 503 when the server
+ * cannot tell: it could not read it, or its sessions folder cannot say (sessionUnread, below).
  * On every route, a request whose Host header names no host this server answers to gets 421 (server/host_check.ts).
  * The POST and PATCH routes that read JSON answer 415 to a body that is not blank and not sent as application/json
  * (sentAsJson, below). A browser asks before it sends a PUT or DELETE to another site, so those are left as they were.
@@ -108,7 +110,7 @@ import {
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
-import { isServerSessionId, newServerSessionId, resolveSessionDir, sessionDirPath } from './session_id.ts'
+import { isServerSessionId, newServerSessionId, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
 import { readSolvedFrames } from './solved_frames.ts'
 import {
   parseReferencePhotoMeta,
@@ -629,6 +631,8 @@ function isAllowedOrigin(origin: string): boolean {
   return isAllowedByList(origin, ORIGIN_ALLOWLIST)
 }
 
+// Before the loop below, which would make the sessions folder unseen (sessionUnread).
+const SESSIONS = await openSessionsDir(SESSIONS_DIR)
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
 }
@@ -1765,6 +1769,24 @@ function resolveSessionDirFor(id: string | null | undefined): Promise<string | n
   return resolveSessionDir(SESSIONS_DIR, id)
 }
 
+/**
+ * The answer of a route that did not find or could not read the session `id`. "Session not found" tells the Scan app the
+ * session is gone for good, and it then deletes the camera frames it holds for it: said only when that is so
+ * (openSessionsDir). Otherwise 503, which the app takes as a failure for now, keeping them. `gone` is what a route that
+ * answers something else for a session that is gone says then.
+ */
+async function sessionUnread(
+  c: Context,
+  id: string,
+  error?: unknown,
+  gone: SessionDeleteReply = { status: 404, body: { error: 'Session not found' } },
+): Promise<Response> {
+  const why = await SESSIONS.whyNotGone(id)
+  if (why === null) return c.json(gone.body, gone.status)
+  console.error(`[session] ${id} is answered 503, not as gone: ${why}${error === undefined ? '' : ` (${errorKind(error)})`}`)
+  return c.json({ error: 'The server cannot read this session at the moment. Try again later.' }, 503)
+}
+
 app.post('/sessions', async (c) => {
   // Where a streamed capture's session id is minted and its directory made. The server always names a session, which
   // is what makes the id trustworthy downstream, but this is not the only place it does: /ingest-video and
@@ -1791,6 +1813,7 @@ app.post('/sessions', async (c) => {
     ...(clientId ? { clientId } : {}),
   }
   await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2))
+  await SESSIONS.made(sessionId)
   console.log(`[session] opened ${sessionId}${takeId ? ` (take ${takeId})` : ''}`)
   broadcast({ type: EVENT.SESSION_STARTED, sessionId })
   return c.json(record, 201)
@@ -1801,8 +1824,8 @@ app.post('/sessions/:id/keyframes', async (c) => {
   if (!dir) return c.json({ error: 'Invalid session id' }, 400)
   try {
     await fs.stat(dir)
-  } catch {
-    return c.json({ error: 'Session not found' }, 404)
+  } catch (error) {
+    return sessionUnread(c, c.req.param('id'), error)
   }
 
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_FRAME_BYTES)
@@ -1875,7 +1898,10 @@ app.delete('/sessions/:id', async (c) => {
       return scan
     },
   }))
-  return c.json(reply.body, reply.status)
+  // When no frames were found, a 404, and the 200 ?withScans=1 gives for the scans alone (one that counts no bytes of
+  // frames), would still tell the app that they are deleted: said only where "Session not found" may be.
+  const noFramesFound = reply.status === 404 || (reply.status === 200 && !('bytes' in reply.body))
+  return noFramesFound ? sessionUnread(c, id, undefined, reply) : c.json(reply.body, reply.status)
 })
 
 
@@ -2196,8 +2222,8 @@ app.post('/sessions/:id/finalize', async (c) => {
     let record: Record<string, unknown>
     try {
       record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
-    } catch {
-      return c.json({ error: 'Session not found' }, 404)
+    } catch (error) {
+      return sessionUnread(c, id, error)
     }
 
     // Counted through the session's keyframe queue (wp-a-keyframes.ts), so a keyframe write still in
@@ -2381,7 +2407,7 @@ async function finalizeStationCapture(opts: {
 // the keyframe route has already written.
 app.get('/sessions/:id/station-coverage', async (c) => {
   const dir = await resolveSessionDirFor(c.req.param('id'))
-  if (!dir) return c.json({ error: 'Session not found' }, 404)
+  if (!dir) return sessionUnread(c, c.req.param('id'))
   return c.json(assessStationCoverage(await readStationCoverage(dir)))
 })
 
@@ -2397,13 +2423,13 @@ app.get('/sessions/:id/station-coverage', async (c) => {
 app.post('/sessions/:id/station-capture', async (c) => {
   const sessionId = c.req.param('id')
   const dir = await resolveSessionDirFor(sessionId)
-  if (!dir) return c.json({ error: 'Session not found' }, 404)
+  if (!dir) return sessionUnread(c, sessionId)
 
   let record: Record<string, unknown>
   try {
     record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
-  } catch {
-    return c.json({ error: 'Session not found' }, 404)
+  } catch (error) {
+    return sessionUnread(c, sessionId, error)
   }
 
   const body = await jsonBody(c) as {
@@ -2487,7 +2513,7 @@ app.post('/sessions/:id/station-capture', async (c) => {
 app.post('/sessions/:id/known-distances', async (c) => {
   const sessionId = c.req.param('id')
   const dir = await resolveSessionDirFor(sessionId)
-  if (!dir) return c.json({ error: 'Session not found' }, 404)
+  if (!dir) return sessionUnread(c, sessionId)
 
   const body = await jsonBody(c) as { knownDistances?: unknown; measurements?: unknown }
   const parsed = parseDistanceMeasurements(body.knownDistances ?? body.measurements)
@@ -2495,8 +2521,8 @@ app.post('/sessions/:id/known-distances', async (c) => {
 
   try {
     await writeKnownDistances(dir, parsed.measurements)
-  } catch {
-    return c.json({ error: 'Session not found' }, 404)
+  } catch (error) {
+    return sessionUnread(c, sessionId, error)
   }
   console.log(`[known-distances] ${sessionId} — ${parsed.measurements.length} measured distance(s)`)
   return c.json({ sessionId, measurements: parsed.measurements })
@@ -2505,7 +2531,7 @@ app.post('/sessions/:id/known-distances', async (c) => {
 // GET /sessions/:id/known-distances — what has been measured against this capture.
 app.get('/sessions/:id/known-distances', async (c) => {
   const dir = await resolveSessionDirFor(c.req.param('id'))
-  if (!dir) return c.json({ error: 'Session not found' }, 404)
+  if (!dir) return sessionUnread(c, c.req.param('id'))
   return c.json({ sessionId: c.req.param('id'), measurements: await readKnownDistances(dir) })
 })
 
@@ -3143,8 +3169,8 @@ app.get('/sessions/:id', async (c) => {
   let record: Record<string, unknown>
   try {
     record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
-  } catch {
-    return c.json({ error: 'Session not found' }, 404)
+  } catch (error) {
+    return sessionUnread(c, c.req.param('id'), error)
   }
   // The indices of the frames it holds. A keyframe whose upload failed leaves a gap, so a viewer asks for these rather
   // than for 0 to keyframeCount - 1 (wp-a-keyframes.ts).
