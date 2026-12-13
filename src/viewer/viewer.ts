@@ -54,6 +54,7 @@ import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale } from './measure-area'
+import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
 import { createGeoPlacementMap } from './geo-placement-map'
@@ -5429,10 +5430,12 @@ function mapInputs(scope: MapScope): SchematicScanInput[] {
   void ensureFloorPlanFiles(scans.map((loaded) => loaded.manifest.scanId))
   worldGroup?.updateMatrixWorld(true)
   const fromGroup = new THREE.Matrix4().copy(worldGroup?.matrixWorld ?? new THREE.Matrix4()).invert()
+  const rootScale = new THREE.Vector3()
   return scans.map((loaded) => ({
     scanId: loaded.manifest.scanId,
     name: loaded.manifest.name || loaded.manifest.filename,
     data: scanMapData(loaded.root),
+    scale: classifyPointScale({ reconstruction: false, scan: loaded.manifest, rootScale: loaded.root.getWorldScale(rootScale) }),
     ...(scans.length > 1 ? { toMap: new THREE.Matrix4().multiplyMatrices(fromGroup, loaded.root.matrixWorld).elements } : {}),
     plan: floorPlanFiles.get(loaded.manifest.scanId)?.plan ?? null,
   }))
@@ -7077,8 +7080,9 @@ function renderPlacementFlag(): void {
 function updateScaleWidget(): void {
   const scaleBar = document.getElementById('scale-bar')
   const scaleLabel = document.getElementById('scale-label')
+  const scaleWidget = document.getElementById('scale-widget')
   const viewport = document.getElementById('viewport')
-  if (!scaleBar || !scaleLabel || !viewport) return
+  if (!scaleBar || !scaleLabel || !scaleWidget || !viewport) return
 
   // The bar's WIDTH is the claim; the label only says what unit it is in. So the
   // two have to be the same measurement, and the fallback is where that broke.
@@ -7125,7 +7129,23 @@ function updateScaleWidget(): void {
 
   scaleBar.style.setProperty('--scale-bar-width', `${Math.min(MAX_PX, px).toFixed(0)}px`)
   scaleBar.classList.add('is-measured')
-  scaleLabel.textContent = meters < 1 ? `${Math.round(meters * 100)} cm` : `${meters} m`
+  // Metres only where the scans on screen record metres (./scale-bar.ts).
+  const rootScale = new THREE.Vector3()
+  const scales = scansOnScreen().map((loaded) => classifyPointScale({
+    reconstruction: false,
+    scan: loaded.manifest,
+    rootScale: loaded.root.getWorldScale(rootScale),
+  }))
+  scaleLabel.textContent = scaleBarLabel(meters, scales)
+  const note = scaleBarNote(scales)
+  if (scaleWidget.title !== note) {
+    if (note) scaleWidget.title = note
+    else scaleWidget.removeAttribute('title')
+  }
+}
+
+function scansOnScreen(): LoadedScan[] {
+  return [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
 }
 
 function projectedPixelDistance(a: THREE.Vector3, b: THREE.Vector3): number {

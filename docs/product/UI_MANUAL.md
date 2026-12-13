@@ -569,9 +569,14 @@ assign semantic categories." With a selection:
   (`viewer.ts:1533-1552`); also repurposed for tool hints ("Measure: click two
   points…").
 - **World HUD** (bottom-left, `viewer.html:991-1000`): compass that tracks the camera
-  heading, an adaptive scale bar that picks a round metre value spanning 58-130 px at
+  heading, an adaptive scale bar that picks a round length spanning 58-130 px at
   the current zoom, and an ENU + lat/lng readout of the orbit target
-  (`viewer.ts:1554-1599`).
+  (`viewer.ts:1554-1599`). The bar says metres only when every scan on screen records
+  metres, by the rule the Distance and Area tools use: "≈ 2 m" where the AR runtime
+  estimated them, "2 units" where a scan is known not to be in metres, and
+  "≈ 2 m · unit not confirmed" where a scan records no unit; its tooltip says why
+  (`src/viewer/scale-bar.ts`, `tests/unit/node/scale_bar.test.ts`). The Room map's bar
+  follows the same rule.
 - **Inspector panel** (top-right, `viewer.html:1003-1007`): name, world position,
   size, room/floor of the clicked scan or object, with ✕ to clear selection
   (`viewer.ts:1036-1062`).

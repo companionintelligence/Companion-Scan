@@ -35,6 +35,8 @@ import { resolveDetectionMesh } from './detections.ts'
 import { escapeHtml } from './html.ts'
 import { nodeFacts, objectHidden, objectNodesOf } from './object-edits.ts'
 import { sceneNodeTag, type SceneNodeInfo } from './scene-nodes.ts'
+import type { PointScale } from './measure-area.ts'
+import { scaleBarLabel } from './scale-bar.ts'
 
 // ─── Plan axes ──────────────────────────────────────────────────────────────
 
@@ -354,6 +356,8 @@ export interface SchematicScanInput {
   toMap?: readonly number[]
   /** The scan's floor-plan file (readFloorPlanFile), when the floor-plan job wrote one. */
   plan?: PlanFileData | null
+  /** What one unit of the scan is worth (classifyPointScale, ./measure-area.ts), which the scale bar's label reads. Absent: not recorded. */
+  scale?: PointScale
 }
 
 export interface MapSegment {
@@ -384,6 +388,8 @@ export interface MapScan {
   name: string
   floorY: number | null
   toMap: readonly number[]
+  /** What one unit of the scan is worth: the scale bar says metres only when every scan drawn records metres. */
+  scale: PointScale
 }
 
 export interface SchematicMap {
@@ -480,7 +486,7 @@ export function buildSchematicMap(inputs: readonly SchematicScanInput[]): Schema
     const plan = (p: Vec3) => planPointOf(transformPoint(m, p))
     const { data } = input
     const name = input.name || input.scanId
-    map.scans.push({ scanId: input.scanId, name, floorY: data.floorY, toMap: m })
+    map.scans.push({ scanId: input.scanId, name, floorY: data.floorY, toMap: m, scale: input.scale ?? 'unrecorded' })
 
     let floorCount = 0
     let wallCount = 0
@@ -707,11 +713,6 @@ export function scaleBarMeters(metersPerPx: number, targetPx = 96): number {
   return power
 }
 
-function formatMeters(m: number): string {
-  if (m >= 1) return `${Number(m.toFixed(1))} m`
-  return `${Math.round(m * 100)} cm`
-}
-
 const n = (value: number) => Number(value.toFixed(4))
 
 function pointsAttr(points: PlanPoint[]): string {
@@ -785,12 +786,12 @@ export function schematicMapSvg(map: SchematicMap, view: SchematicView, title = 
     parts.push('</g>')
   }
 
-  // The scale bar, bottom left, in round metres.
+  // The scale bar, bottom left, a round length. Metres only where every scan drawn records metres (./scale-bar.ts).
   const bar = scaleBarMeters(mpp)
   const x0 = minX + mpp * 14
   const y0 = minY + h - mpp * 16
   parts.push(`<g class="map-scale"><path d="M${n(x0)} ${n(y0 - mpp * 5)}V${n(y0)}H${n(x0 + bar)}V${n(y0 - mpp * 5)}" stroke="#ffffff" stroke-width="2" fill="none" vector-effect="non-scaling-stroke"/>`)
-  parts.push(`<text x="${n(x0 + bar + mpp * 6)}" y="${n(y0 + mpp * 1)}" font-size="${px(11)}" fill="#ffffff">${escapeHtml(formatMeters(bar))}</text></g>`)
+  parts.push(`<text x="${n(x0 + bar + mpp * 6)}" y="${n(y0 + mpp * 1)}" font-size="${px(11)}" fill="#ffffff">${escapeHtml(scaleBarLabel(bar, map.scans.map((scan) => scan.scale)))}</text></g>`)
   parts.push('</svg>')
   return parts.join('')
 }
