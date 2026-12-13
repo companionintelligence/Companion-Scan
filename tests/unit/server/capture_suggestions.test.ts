@@ -41,6 +41,10 @@ const unmet = (out: CaptureSuggestions, name: string) =>
 test('the table speaks for every job type', () => {
   assertEquals(Object.keys(WORLD_JOB_ASSIST).sort(), [...ALL_TYPES].sort())
   for (const type of PLACEHOLDER_JOB_TYPES) assertEquals(WORLD_JOB_ASSIST[type].proposable, false, type)
+  // align-scan has a runner, but it queues a check for every unplaced scan of the Place: a suggestion about one scan
+  // proposes that scan's own check, place-register.
+  assertEquals(WORLD_JOB_ASSIST['align-scan'].proposable, false)
+  assertEquals(WORLD_JOB_ASSIST['place-register'].proposable, true)
   // The jobs that delete: the retention purge, and the end of a withdrawal that had to wait for a job.
   for (const type of ['keyframe-purge', 'scan-delete', 'session-delete'] as const) assertEquals(WORLD_JOB_ASSIST[type].proposable, false, type)
   for (const type of ALL_TYPES) assert(WORLD_JOB_ASSIST[type].dataDestination.length > 0, type)

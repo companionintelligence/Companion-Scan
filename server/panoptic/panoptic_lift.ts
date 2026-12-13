@@ -664,9 +664,16 @@ const IDENTITY_4: number[][] = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0,
  * cloud, as it did before the layer existed, and so do the readers of it: the lift here and
  * place-register. Whether either should fit against the depth is a decision, not a side effect
  * of a scan having kept it.
+ *
+ * `maxPoints` caps the read: every `stride`-th point of each cloud, the
+ * stride chosen from the clouds' counts, so a 24-million-point scan is read as
+ * about `maxPoints` points without the full array being built. Without it
+ * (every caller but server/register/neighbour_match.ts) the stride is 1 and
+ * every point is read, as before.
  */
-export function collectPointPositions(doc: Document): { positions: Float32Array; count: number } {
+export function collectPointPositions(doc: Document, maxPoints = Number.POSITIVE_INFINITY): { positions: Float32Array; count: number } {
   const xyz: number[] = []
+  const stride = Number.isFinite(maxPoints) ? Math.max(1, Math.ceil(countPointPositions(doc) / Math.max(1, maxPoints))) : 1
   const walk = (node: ReturnType<Document['createNode']>, parent: number[][]): void => {
     if (node.getExtras()['type'] === LIDAR_NODE_TYPE) return
     const world = mul4(parent, nodeMatrixRowMajor(node.getMatrix()))
@@ -678,7 +685,7 @@ export function collectPointPositions(doc: Document): { positions: Float32Array;
         if (!acc) continue
         const n = acc.getCount()
         const el = [0, 0, 0]
-        for (let i = 0; i < n; i++) {
+        for (let i = 0; i < n; i += stride) {
           // getElement, not getArray: it denormalises an integer-quantized
           // accessor for us. getArray on a KHR_mesh_quantization POSITION
           // returns raw int16s.
@@ -697,6 +704,22 @@ export function collectPointPositions(doc: Document): { positions: Float32Array;
     for (const node of scene.listChildren()) walk(node, IDENTITY_4)
   }
   return { positions: new Float32Array(xyz), count: xyz.length / 3 }
+}
+
+/** How many points `collectPointPositions` reads at stride 1: the same walk, counting without reading. */
+function countPointPositions(doc: Document): number {
+  let total = 0
+  const walk = (node: ReturnType<Document['createNode']>): void => {
+    if (node.getExtras()['type'] === LIDAR_NODE_TYPE) return
+    for (const prim of node.getMesh()?.listPrimitives() ?? []) {
+      if (prim.getMode() === Primitive.Mode.POINTS) total += prim.getAttribute('POSITION')?.getCount() ?? 0
+    }
+    for (const child of node.listChildren()) walk(child)
+  }
+  for (const scene of doc.getRoot().listScenes()) {
+    for (const node of scene.listChildren()) walk(node)
+  }
+  return total
 }
 
 async function readCloudFromGlb(path: string): Promise<{ positions: Float32Array; count: number } | null> {

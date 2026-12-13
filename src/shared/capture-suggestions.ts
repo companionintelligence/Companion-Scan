@@ -46,7 +46,9 @@ const placeholder = (): JobAssistFacts => local([], false)
 export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'ingest': placeholder(),
   'extract-layers': placeholder(),
-  'align-scan': placeholder(),
+  // Not a placeholder since it got a runner (server/register/align_scan.ts), but it queues a check for every unplaced
+  // scan of the Place, which is more than a suggestion about one scan should start. That scan's own check is place-register.
+  'align-scan': local([], false),
   'merge-points': placeholder(),
   'semantic-pass': placeholder(),
   // Fuses the session's depth maps into the scan's lidar layer (server/layers/lidar_layer.ts). Not proposed: a finalize

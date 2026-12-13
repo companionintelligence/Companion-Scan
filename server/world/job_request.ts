@@ -54,10 +54,12 @@ export interface JobRule {
 }
 
 export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
-  // The five placeholders (src/shared/placeholder-jobs.ts): they compute nothing and report "No-op:".
+  // The four placeholders (src/shared/placeholder-jobs.ts): they compute nothing and report "No-op:".
   'ingest': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
   'extract-layers': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
-  'align-scan': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
+  // A whole-Place job: it queues a place-register check for each unplaced scan (server/register/align_scan.ts), whatever
+  // scan the editor had selected, and reads no frames itself. /process-scan's room-segment no longer queues it.
+  'align-scan': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world', readsSession: false },
   'merge-points': { needsScan: false, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
   'semantic-pass': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
   // The session's depth maps fused into the scan's lidar layer. A finalize whose session has depth queues it

@@ -724,6 +724,25 @@ test('the LiDAR depth layer is not in the cloud the lift and place-register read
   assertEquals([...positions], [1, 2, 3])
 })
 
+test('a capped read is strided by the cloud it reads, not by the LiDAR layer it skips', () => {
+  // The cap is for the feature cloud. Counting the layer's points with it would stride the cloud as if it were the two
+  // together, and a match would read a fraction of the points it asked for.
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const points = (xyz: number[]) => doc.createPrimitive().setMode(Primitive.Mode.POINTS).setAttribute(
+    'POSITION',
+    doc.createAccessor().setType('VEC3').setArray(new Float32Array(xyz)).setBuffer(buffer),
+  )
+  const scene = doc.createScene()
+  scene.addChild(doc.createNode('point-cloud').setMesh(doc.createMesh('pc').addPrimitive(points([1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0]))))
+  const group = doc.createNode('lidar-points').setExtras({ type: 'lidar_depth_points' })
+  group.addChild(doc.createNode('lidar-points-e0').setMesh(doc.createMesh('e0').addPrimitive(points(new Array(300).fill(9)))))
+  scene.addChild(group)
+
+  assertEquals([...collectPointPositions(doc, 4).positions], [1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0])
+  assertEquals([...collectPointPositions(doc, 2).positions], [1, 0, 0, 3, 0, 0])
+})
+
 test('a document with no POINTS geometry yields an empty cloud rather than throwing', async () => {
   const doc = new Document()
   doc.createScene()

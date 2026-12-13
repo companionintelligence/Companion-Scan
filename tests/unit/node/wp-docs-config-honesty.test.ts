@@ -347,8 +347,8 @@ const memoryPushHasButton = /publish: \[[^\]]*'memory-push'/.test(read('src/view
 /** `_xpu_result` hands back fp16_ok=False, so `use_autocast_fp16()` is false on Intel XPU. */
 const xpuStaysFp32 = /fp16_ok=False/.test(read('scripts/_torch_device.py').match(/def _xpu_result\([\s\S]*?\n\n\n/)?.[0] ?? '')
 
-/** The five job types that complete as `No-op:` have no worker (src/shared/placeholder-jobs.ts, tests/unit/node/honest_placeholders.test.ts). */
-const fiveJobTypesHaveNoWorker = ['ingest', 'extract-layers', 'align-scan', 'merge-points', 'semantic-pass']
+/** The four job types that complete as `No-op:` have no worker (src/shared/placeholder-jobs.ts, tests/unit/node/honest_placeholders.test.ts). */
+const fourJobTypesHaveNoWorker = ['ingest', 'extract-layers', 'merge-points', 'semantic-pass']
   .every((type) => (PLACEHOLDER_JOB_TYPES as string[]).includes(type))
 /** The layer index reserves `depth` and `semanticMasks`: it lists them as `future`, outside the GLB, with no count. */
 const depthAndMasksAreReserved = defaultLayerIndex({ pointCount: 10, keyframeCount: 10 })
@@ -377,7 +377,7 @@ const retired: Array<{ file: string; says: RegExp; holds: boolean; because: stri
   { file: 'docs/testing/DEVICE_TEST_KIT.md', says: /like the scan geometry it contains/, holds: true, because: 'the scan geometry sits behind the session guard once sign-in is on, and the export route does not borrow its rule from it' },
   { file: 'docs/architecture.md', says: /combined GLB \+ semantic JSON/, holds: exportWorldHasARunner, because: 'export-world writes one .world.glb with the tags in extras (server/world_export.ts), and no JSON beside it' },
   { file: 'docs/architecture.md', says: /`person-4d-reconstruct` and `memory-push` have no UI entry point/, holds: memoryPushHasButton, because: "the editor's Publish step queues memory-push (viewer.ts GUIDED_WORKFLOWS)" },
-  { file: 'docs/product/UX_FLOW.md', says: /not yet a bundled download|only writes a manifest|world-export-plan|Seven of the nineteen/, holds: exportWorldHasARunner, because: 'export-world builds the Place GLB, and six job types write only plan metadata' },
+  { file: 'docs/product/UX_FLOW.md', says: /not yet a bundled download|only writes a manifest|world-export-plan|Seven of the nineteen/, holds: exportWorldHasARunner, because: 'export-world builds the Place GLB, and four job types write only plan metadata' },
   { file: 'docs/product/UX_FLOW.md', says: /`person-4d-reconstruct` and `memory-push` only via the API/, holds: memoryPushHasButton, because: "the editor's Publish step queues memory-push" },
   { file: 'docs/roadmap.md', says: /rather than a manifest\/worker-ready step/, holds: exportWorldHasARunner, because: 'export-world already builds one GLB for the Place' },
   { file: 'docs/operations/PLATFORM_SUPPORT.md', says: /Not yet wired into the product/, holds: capabilitiesIsServed, because: 'server/main.ts serves GET /capabilities' },
@@ -386,7 +386,7 @@ const retired: Array<{ file: string; says: RegExp; holds: boolean; because: stri
   { file: 'docs/pipelines/splat-train.md', says: /Nothing in `package\.json` or `deno\.json` passes/, holds: envFileIsPassed, because: '`npm run server` passes --env-file-if-exists' },
   { file: 'docs/pipelines/panoptic-scan.md', says: /nothing passes `--env-file`/, holds: envFileIsPassed, because: '`npm run server` passes --env-file-if-exists' },
   { file: 'docs/pipelines/lingbot-map.md', says: /fp16 autocast runs on `cuda` and `xpu` only/, holds: xpuStaysFp32, because: 'XPU is fp32 until fp16 is measured on Intel hardware (_torch_device.py, _xpu_result), so autocast never runs there' },
-  { file: 'README.md', says: /world jobs cover ingest, layer extraction, alignment, point merging, semantic passes, depth reconstruction/, holds: fiveJobTypesHaveNoWorker, because: 'ingest, extract-layers, align-scan, merge-points and semantic-pass have no worker and complete as No-op:, so a list that offers them as what the queue covers claims work that is not done' },
+  { file: 'README.md', says: /world jobs cover ingest, layer extraction, alignment, point merging, semantic passes, depth reconstruction/, holds: fourJobTypesHaveNoWorker, because: 'ingest, extract-layers, merge-points and semantic-pass have no worker and complete as No-op:, so a list that offers them as what the queue covers claims work that is not done' },
   { file: 'docs/product/PLACE_SCAN_DESIGN.md', says: /Raw or filtered SLAM\/depth observations/, holds: depthAndMasksAreReserved, because: 'the Hit points layer is the GLB\'s SLAM feature points, and the depth layer is a reserved entry nothing fills' },
   { file: 'docs/product/PLACE_SCAN_DESIGN.md', says: /current manifest types \([^)]*`depth`[^)]*\)\s+implement this contract/, holds: depthAndMasksAreReserved, because: 'depth and semanticMasks are reserved layer entries (source future, no count) that the editor draws no row for, so the manifest types do not all implement the contract' },
   { file: 'NOTICE.md', says: /Google requires an app\s+that uses ARCore to tell its users|provided by Google LLC/, holds: true, because: "Google's privacy-requirements page says an app must disclose the use prominently and offers its sentence as one way to do that; the sentence says \"provided by Google\", not \"Google LLC\"" },

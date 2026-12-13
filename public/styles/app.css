@@ -4438,7 +4438,9 @@ html:has(> body.page-viewer) {
       /* Place precisely and Compare (src/viewer/stitch-tools.ts) */
       .page-viewer #stitch-section[hidden],
       .page-viewer #stitch-compare[hidden],
-      .page-viewer #stitch-match[hidden] { display: none; }
+      .page-viewer #stitch-match[hidden],
+      .page-viewer #stitch-proposal[hidden] { display: none; }
+      .page-viewer .stitch-proposal { margin-top: 8px; }
       .page-viewer #stitch-section button:disabled,
       .page-viewer #stitch-compare button:disabled,
       .page-viewer #transform-scale:disabled { opacity: 0.4; cursor: not-allowed; }

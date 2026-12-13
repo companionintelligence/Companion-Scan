@@ -182,7 +182,7 @@ test('F-24: the Advanced queue needs a scan for the job types that read one', ()
   for (const type of ['splat-train', 'splat-detect', 'splat-finish', 'lingbot-map-reconstruct', 'sensenova-vision', 'panoptic-scan', 'panoptic-lift', 'place-register', 'extract-layers', 'semantic-pass', 'depth-reconstruct']) {
     assertEquals(jobRequiresScan(type), true, type)
   }
-  for (const type of ['ingest', 'merge-points', 'thing-correspondence', 'export-world', 'optimize-scan', 'not-a-type']) {
+  for (const type of ['ingest', 'merge-points', 'thing-correspondence', 'export-world', 'optimize-scan', 'align-scan', 'not-a-type']) {
     assertEquals(jobRequiresScan(type), false, type)
   }
   assertEquals(new Set(SCAN_REQUIRED_JOB_TYPES).size, SCAN_REQUIRED_JOB_TYPES.length, 'no type listed twice')
@@ -196,6 +196,7 @@ test('F-24: every scan-backed type the Advanced queue offers is guarded, and the
   const source = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assert(/jobRequiresScan\(type\) && !selectedScanId/.test(source), 'queueSelectedJob checks the selected scan first')
   // Every offered type is either guarded or a Place-wide job the server runs without a scan.
-  const placeWide = new Set(['ingest', 'merge-points', 'thing-correspondence', 'export-world'])
+  // align-scan queues a check for each unplaced scan of the Place (server/register/align_scan.ts), whatever is selected.
+  const placeWide = new Set(['ingest', 'merge-points', 'thing-correspondence', 'export-world', 'align-scan'])
   for (const type of offered) assert(jobRequiresScan(type) || placeWide.has(type), type)
 })

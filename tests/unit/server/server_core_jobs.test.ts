@@ -32,7 +32,8 @@ test('F-24: the rules table says these three need a scan', () => {
   for (const type of ['sensenova-vision', 'panoptic-scan', 'panoptic-lift', 'splat-train', 'memory-push'] as const) {
     assert(jobNeedsScan(type), type)
   }
-  for (const type of ['export-world', 'thing-correspondence', 'keyframe-purge', 'ingest', 'optimize-scan'] as const) {
+  // align-scan works on the whole Place (server/register/align_scan.ts), so it no longer needs one either.
+  for (const type of ['export-world', 'thing-correspondence', 'keyframe-purge', 'ingest', 'optimize-scan', 'align-scan'] as const) {
     assertFalse(jobNeedsScan(type), type)
   }
 })

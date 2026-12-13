@@ -84,7 +84,7 @@ export function computeQualityTier(artifacts: QualityArtifacts): QualityTierStat
  * null for job types with no user-facing quality meaning, so the caller hides
  * the processing line for those.
  *
- * The five job types with no worker (src/shared/placeholder-jobs.ts) are among them:
+ * The four job types with no worker (src/shared/placeholder-jobs.ts) are among them:
  * this line reads "Improving your scan — aligning…", and a job that computes nothing
  * is not improving anything. They used to be named here ("aligning", "reconstructing",
  * "labeling objects"), so for the instant a no-op took, the editor said it was doing

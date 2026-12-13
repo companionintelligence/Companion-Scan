@@ -75,7 +75,8 @@ test('job rules: the jobs API takes every type it took before, and says which ar
     'floor-plan', 'pose-refine',
   ]
   assertEquals([...REQUESTABLE_JOB_TYPES].sort(), [...before].sort())
-  for (const type of ['panoptic-scan', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'sensenova-vision', 'pose-refine']) {
+  // align-scan too, since /process-scan's room-segment stopped queueing it (G22): it queues a check for every unplaced scan.
+  for (const type of ['panoptic-scan', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'sensenova-vision', 'pose-refine', 'align-scan']) {
     assert(REQUEST_ONLY_JOB_TYPES.includes(type as never), `${type} is request-only`)
   }
   for (const type of ['panoptic-lift', 'splat-finish', 'splat-align', 'lingbot-map-reconstruct', 'keyframe-purge', 'optimize-scan', 'floor-plan']) {

@@ -164,6 +164,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { createStitchTools, type StitchTools } from './stitch-tools'
+import { createServerNeighbourMatch } from './neighbour-match.ts'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
 import {
   findSolvedSplat, readSolvedSplat, readSolvedSplatPly, SIGN_IN_TO_SEND_TEXT, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSendAccess,
@@ -7029,6 +7030,17 @@ function initStitchTools(): void {
     styled: () => frameReference.apply(),
     setTransformMode,
   })
+  // "Match to neighbour" (G22): the server's match of the selected scan to the loaded scan it overlaps (./neighbour-match.ts).
+  stitch.setNeighbourMatch(createServerNeighbourMatch({
+    world: () => world,
+    loadedScan: (scanId) => loadedScans.get(scanId),
+    loadedScanIds: () => [...loadedScans.keys()],
+    post: (path, body) => fetch(withAccessToken(path), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  }))
 }
 
 // ─── A splat solved on this Mac (./mac-splat-panel.ts) ────────────────────────
