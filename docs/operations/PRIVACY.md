@@ -81,6 +81,20 @@ live socket, which cannot send a header, carries a URL token instead, made by th
 files) and that kind of request alone, and good for five minutes (`POST /authenticate/url-token`;
 `tests/unit/server/scan_session_guard.test.ts`, `tests/unit/node/url_token.test.ts`).
 
+**The Portal sign-in on the device.** A phone or desktop app can also sign in at the Companion Portal with a code
+(`src/shared/portal-device-sign-in.ts`), and then keeps the Portal's tokens too: an access token of about an hour, and a
+refresh token that lasts seven days and is replaced at each renewal (`src/shared/portal-session.ts`). The iOS app keeps
+them in the Keychain, as it does the session, and web storage holds only a marker; a Keychain item outlives the app, and a
+reinstalled app does not read these back. The Android app seals the refresh token with a key in the Android Keystore, in
+a file in the app's no-backup folder, and does not write the access token; the desktop app keeps them in its web view's
+storage. The Portal's access token goes to the Scan servers the Portal lists for the appliance the token names, each
+asked in turn who it is until one answers, and from then on to that one alone: an address typed in that the Portal does
+not list never gets it. The code on screen, with its device code, is kept in web storage for the few minutes it is good,
+so that a reloaded app goes on with it. Sign out tells the Scan server,
+revokes the sign-in at the Portal and forgets the tokens on the device, whether or not either of them answers
+(`tests/unit/node/portal_device_sign_in.test.ts`, `tests/unit/node/portal_keystore.test.ts`). Neither the iOS Keychain
+store nor the Android Keystore store has run on a phone (`mobile/README.md`, Not done).
+
 **The iOS app's "Make a splat on this iPhone" sends nothing** (`mobile/ios/SplatKit`, ARKit capture and 3D Gaussian splat
 training on the phone). No code in the package makes a network request or reads the location, and no server route takes a
 splat. What it keeps on the phone:
@@ -374,7 +388,9 @@ read for this (the licence bars it and counsel has not answered), so it needs a 
 
 Optional, and only if the owner turns them on:
 
-- Companion Account sign-in with the Companion Portal.
+- Companion Account sign-in with the Companion Portal. The phone and desktop apps also offer the Portal's own code sign-in,
+  which the person starts, whatever the server is set to; the app then calls the Portal itself (the Companion Portal row of
+  section 10).
 - Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB (its LiDAR depth points too, when the scan kept them), a splat, the detected objects and
   their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
   address and display address, and the Place's georeference, with each object's description and facts. It sends no camera
@@ -492,7 +508,10 @@ The last three rows are what Companion Account sign-in hands the app, on a serve
 reach needs (`docs/targets/server.md`). `POST /authenticate/shell/exchange` answers with the session token, the email and the
 name (`server/portal_auth.ts`). The token's payload, which the app can read, holds the id (`sub`), the email and the name
 (`SessionClaims`, `signSession`). The app keeps the token in the iOS Keychain and sends it as `Authorization: Bearer` on every
-signed-in request (`src/shared/shell-sign-in.ts`; `tests/unit/server/portal_auth.test.ts` covers the sign-in). The server
+signed-in request (`src/shared/shell-sign-in.ts`; `tests/unit/server/portal_auth.test.ts` covers the sign-in). The code
+sign-in at the Portal hands the app the Portal's access token instead, which carries the same email, name and id; the app
+reads the name from it, or else the email, keeps it as section 2 says, and sends it the same way to the Scan server the
+Portal named (`src/shared/portal-session.ts`; `tests/unit/node/portal_device_sign_in.test.ts`). The server
 logs the email at sign-in and sign-out (`server/portal_auth.ts`), and when the owner pairs the server with their Companion
 Account or unpairs it (`server/portal_pairing.ts`). The pairing it keeps holds the Portal's id for the server and the `sub`
 of the account that paired it, so its page can tell that account from another, and no one's email
@@ -567,9 +586,9 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 | Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); with LiDAR depth points on (a start-screen switch on a device with the scanner, off by default), the scan's depth points in colour with ARKit's confidence, in the scan's GLB (section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room and the LiDAR depth points with the scan they were kept for; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes, meshes and the LiDAR depth points, not the keyframe depth maps |
 | Scan server | Scans (point cloud, camera path, floor height), detected objects with their crops, each object's facts, the editor's edits, review comments, session summaries | When the person exports, saves an edit or a review comment, or exports a summary | Other User Content (`NSPrivacyCollectedDataTypeOtherUserContent`) | Yes | No | Yes |
 | Scan server | A Place's name, notes, floors and areas; a scan's street address and a Place's address | When the person creates or edits a Place; with an exported scan | Other Data Types (`NSPrivacyCollectedDataTypeOtherDataTypes`); the addresses may be Physical Address (`NSPrivacyCollectedDataTypePhysicalAddress`) instead, the open question above | Yes | No | As Other Data Types |
-| Scan server | The Companion Account session token, as a Bearer header on every signed-in request; it carries the account's email address, name and id (`sub`), and the server logs the email at sign-in (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | Yes |
+| Scan server | The Companion Account session token, or with the code sign-in the Portal's access token, as a Bearer header on every signed-in request; either carries the account's email address, name and id (`sub`), and the server logs the email at its own sign-in and at sign-out (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | Yes |
 | Scan server | The phone's console log, with the User-Agent (`POST /client-logs`, `src/debug/remote-log.ts`) | Only with `?debug=remote` or the `remote-log` storage switch, which no screen of the app sets | Other Diagnostic Data (`NSPrivacyCollectedDataTypeOtherDiagnosticData`) | Yes | No | No |
-| Companion Portal | What the person enters on the Portal's sign-in pages, in the browser sheet the app opens for them; the app's page never sees it (`src/shared/shell-sign-in.ts`). With the code sign-in the app also calls the Portal itself, with the phone's IP address: it asks for a code, naming itself "Companion Scan app" on "iOS", polls for the tokens, and with the tokens, which name the account, asks for the person's Scan servers and Memories, renews the access token, and revokes the sign-in at sign-out (`src/shared/portal-device-sign-in.ts`, `src/shared/portal-session.ts`; `tests/unit/node/portal_device_sign_in.test.ts`) | When the person signs in; while signed in, to renew the token; at sign-out | The Portal's own account data (Email Address, Name, User ID); whether data entered in that sheet is the app's to declare is for counsel | Yes | No | The types are declared, for what the app receives |
+| Companion Portal | What the person enters on the Portal's sign-in pages, in the browser sheet the app opens for them; the app's page never sees it (`src/shared/shell-sign-in.ts`). With the code sign-in the app also calls the Portal itself, with the phone's IP address: it asks for a code, naming itself "Companion Scan app" on "iOS", polls for the tokens, and with the tokens, which name the account, asks for the person's Scan servers and Memories, renews the access token, and revokes the sign-in at sign-out (`src/shared/portal-device-sign-in.ts`, `src/shared/portal-session.ts`; `tests/unit/node/portal_device_sign_in.test.ts`) | When the person opens the account screen to sign in (the code is asked for at once); while signed in, to renew the token; at sign-out | The Portal's own account data (Email Address, Name, User ID); whether data entered in that sheet is the app's to declare is for counsel | Yes | No | The types are declared, for what the app receives |
 | OpenStreetMap Nominatim | The phone's latitude and longitude to six decimal places, the page's origin as Referer and a fixed User-Agent (section 7) | Each address lookup, after this device's one-time yes | Precise Location | No: no token, account or device identifier goes with it | No | The type is declared, for the Scan server's copy; the manifest's comment names Nominatim |
 | Apple, ARKit geo tracking | What ARKit sends to check its coverage and fetch localization imagery at the phone's position (section 7) | In the geo view, on a phone that supports geo tracking | Precise or Coarse Location, if Apple's own service is the developer's to declare at all | Not by the app | No | No |
 | A map tile host the Scan server names | The addresses of the tiles a map shows, so roughly where it is looking (section 7) | When a map is shown, after this device's yes for that host | Coarse Location (`NSPrivacyCollectedDataTypeCoarseLocation`), if a map's area counts as the person's location | No | No | No |
