@@ -752,6 +752,128 @@ test('push: the same Tags keep their source id, and an edited Tag gets a new one
   }
 })
 
+test('push: removing every Tag sends an empty mesh_objects under a new source id', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const first = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    await fs.writeFile(`${dir}/room.json`, JSON.stringify({ detections: [] }))
+    const second = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assert(second.sourceId !== first.sourceId, `the removal is a new revision, got ${second.sourceId}`)
+    assertEquals(srv.seen.eventBody!.events[0].source_id, second.sourceId)
+    assertEquals(JSON.stringify(payloadOf(srv.seen).mesh_objects), '[]', 'the removal goes out as an empty array')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: Tags removed and then restored are a third revision, not a duplicate of the first push', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const a = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    await fs.writeFile(`${dir}/room.json`, JSON.stringify({ detections: [] }))
+    const b = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    await fs.writeFile(`${dir}/room.json`, JSON.stringify(TAGS_SIDECAR))
+    const c = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(
+      new Set([a.sourceId, b.sourceId, c.sourceId]).size,
+      3,
+      `three states, three ids: ${a.sourceId} ${b.sourceId} ${c.sourceId}`,
+    )
+    const restored = payloadOf(srv.seen).mesh_objects as unknown[]
+    assertEquals(restored.length, TAGS_SIDECAR.detections.length, 'the restored Tags are sent again')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: re-pushing unchanged Tags to the same scan keeps the source id', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const a = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    const b = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(b.sourceId, a.sourceId, 'the same Tags dedupe in Memory')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: an empty sidecar with no earlier Tags sends no mesh_objects and keeps the plain id', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': { detections: [] } } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assertEquals(result.sourceId, 'scan-session-123')
+    assertEquals(payloadOf(srv.seen).mesh_objects, undefined, 'nothing was removed, so nothing is sent')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test("push: a record another scan left in the folder is ignored", async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    await fs.writeFile(
+      `${dir}/room.memory-push.json`,
+      JSON.stringify({ scanId: 'some-other-scan', sourceId: 'some-other-scan:abc123abc123', meshRevision: 'x', hadTags: true }),
+    )
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assert(/^scan-session-123:[0-9a-f]{12}$/.test(result.sourceId), `got: ${result.sourceId}`)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a push record that cannot be written does not fail the push', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const result = await pushScanToMemory(cfgFor(srv.base), SCAN, {
+      scansDir: dir,
+      writeTextFile: async () => {
+        throw new Error('disk full')
+      },
+    })
+    assertEquals(result.eventIngested, 1, 'the event is recorded and the push succeeds')
+    assertEquals(result.observationPromotion.ok, true)
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a removal whose event failed is sent again, still as an empty mesh_objects', async () => {
+  const srv = await stubServer()
+  const down = await stubServer({ eventStatus: 500 })
+  const dir = await tempScans('none', { sidecars: { 'room.json': TAGS_SIDECAR } })
+  try {
+    const first = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    await fs.writeFile(`${dir}/room.json`, JSON.stringify({ detections: [] }))
+    let failed = false
+    try {
+      await pushScanToMemory(cfgFor(down.base), SCAN, { scansDir: dir })
+    } catch {
+      failed = true
+    }
+    assert(failed, 'a rejected event fails the push')
+    const retry = await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    assert(retry.sourceId !== first.sourceId, 'the removal is not recorded under the first id')
+    assertEquals(JSON.stringify(payloadOf(srv.seen).mesh_objects), '[]', 'the retry still removes the Tags')
+  } finally {
+    await srv.close()
+    await down.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 test('push: refuses to run when the integration is disabled', async () => {
   const cfg: MemoryPushConfig = { ...cfgFor('http://unused'), enabled: false }
   try {

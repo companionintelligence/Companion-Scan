@@ -142,8 +142,8 @@ export interface MemoryPushResult {
   /** Capture-time VLM detections shipped with a real world position. */
   meshObjectCount: number
   /**
-   * The `source_id` used: the scan id, plus a revision when the scan has Tags (see `sourceId` in
-   * pushScanToMemory). Re-pushing the same scan with the same Tags gives the same id, so it dedupes.
+   * The `source_id` used: the scan id, with a revision once the scan has had Tags (see `nextSourceId`). Re-pushing
+   * the same scan with the same Tags gives the same id, so it dedupes; Tags that change, or come back, get a new one.
    */
   sourceId: string
   /** Whether Memory was asked to promote the scan's sightings now. Never fails the push. */
@@ -161,6 +161,8 @@ export interface PushDeps {
   scansDir: string
   readFile?: (path: string) => Promise<Uint8Array>
   readTextFile?: (path: string) => Promise<string>
+  /** Writes this scan's push record, `<base>.memory-push.json`. */
+  writeTextFile?: (path: string, text: string) => Promise<void>
   /**
    * Size of a file without reading it. Splat artifacts run to hundreds of
    * megabytes and most of them are only ever *referenced*, so the size that
@@ -731,6 +733,52 @@ function meshRevision(meshObjects: readonly unknown[]): string {
 }
 
 /**
+ * What a scan's last successful push sent for its Tags, kept beside the GLB as `<base>.memory-push.json`.
+ * `scanId` says which scan wrote it, so a record left by a deleted scan is not taken for a new upload's.
+ */
+interface MemoryPushRecord {
+  scanId: string
+  /** The `source_id` that push sent. */
+  sourceId: string
+  /** `meshRevision` of the Tags that push sent: the revision of `[]` when it sent none. */
+  meshRevision: string
+  /** Whether that push sent any Tags. */
+  hadTags: boolean
+}
+
+/** The record as this scan wrote it, or null when the file is absent, malformed, or another scan's. */
+function recordOf(value: unknown, scanId: string): MemoryPushRecord | null {
+  if (value == null || typeof value !== 'object') return null
+  const record = value as Partial<MemoryPushRecord>
+  if (
+    record.scanId !== scanId ||
+    typeof record.sourceId !== 'string' ||
+    typeof record.meshRevision !== 'string' ||
+    typeof record.hadTags !== 'boolean'
+  ) {
+    return null
+  }
+  return { scanId, sourceId: record.sourceId, meshRevision: record.meshRevision, hadTags: record.hadTags }
+}
+
+/**
+ * The `source_id` for this push. Memory dedupes on (source_system, source_id), so the id must change when the
+ * Tags change, and must not come back when they return to an earlier state: that return would be dropped as a
+ * duplicate of the first push.
+ *
+ * With no record of an earlier push, the id is the scan's own, with the Tags' revision added when it has Tags:
+ * the id every scan has always had. With a record, the same Tags as the last push keep its id, so a re-push
+ * dedupes. Any other Tags get an id that hashes the last push's id with their own revision.
+ */
+function nextSourceId(scanId: string, previous: MemoryPushRecord | null, meshObjects: readonly unknown[]): string {
+  const revision = meshRevision(meshObjects)
+  if (previous == null) return meshObjects.length ? `${scanId}:${revision}` : scanId
+  if (previous.meshRevision === revision) return previous.sourceId
+  const chained = createHash('sha256').update(`${previous.sourceId}|${revision}`).digest('hex').slice(0, 12)
+  return `${scanId}:${chained}`
+}
+
+/**
  * Asks Memory to promote this scan's sightings now, through `POST /v1/ingest/finish`, instead of
  * at its nightly run. Best effort: the event is already recorded when this runs, so every failure
  * is logged and reported in the result, and none of them fails the push.
@@ -981,6 +1029,7 @@ export async function pushScanToMemory(
     : baseFetch
   const readFile = deps.readFile ?? ((path: string) => readBytes(path))
   const readTextFile = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
+  const writeTextFile = deps.writeTextFile ?? ((path: string, text: string) => fs.writeFile(path, text, 'utf8'))
   const statFile = deps.statFile ?? ((path: string) => fs.stat(path))
   const base = scan.filename.replace(/\.glb$/i, '')
 
@@ -1067,10 +1116,12 @@ export async function pushScanToMemory(
   } catch { /* no upload sidecar (or an older one without positions) */ }
   const meshObjects = meshDetections.map(meshObjectWire)
 
-  // The source_id. A scan without Tags keeps its plain scan id, the id every scan has always been
-  // recorded under. A scan with Tags adds their revision: Memory dedupes on (source_system,
-  // source_id), so edited Tags under the old id would be silently dropped as a duplicate.
-  const sourceId = meshObjects.length ? `${scan.scanId}:${meshRevision(meshObjects)}` : scan.scanId
+  // The source_id (see `nextSourceId`), and whether the Tags go out. They go out when there are some, and when the
+  // last push sent some and now there are none: `mesh_objects: []` is how Memory learns every Tag was removed.
+  const recordPath = `${deps.scansDir}/${base}.memory-push.json`
+  const previous = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
+  const sourceId = nextSourceId(scan.scanId, previous, meshObjects)
+  const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
   // the controller folds `payload` into event.metadata — so location travels in
@@ -1125,7 +1176,7 @@ export async function pushScanToMemory(
         : {}),
       // Capture-time detections: label + world position + confidence per Thing,
       // qualified by their own frame block for the same reason the splat boxes are.
-      ...(meshObjects.length
+      ...(sendMesh
         ? {
           mesh_objects: meshObjects,
           mesh_object_frame: meshObjectProvenance(scan, meshObjects.some((o) => 'extent_m' in o)),
@@ -1171,6 +1222,19 @@ export async function pushScanToMemory(
   if (ingest?.rejected?.length) {
     throw new Error(`Companion Memory rejected the scan event: ${ingest.rejected[0]?.reason ?? 'unknown reason'}`)
   }
+
+  // The record of this push, for the next one. Written only now, with the event recorded (new or duplicate), so it
+  // never claims a state Memory lacks. A failed write does not fail the push, but the next push then cannot tell
+  // what Memory holds, and may name a revision Memory already has, which Memory drops as a duplicate.
+  try {
+    const record: MemoryPushRecord = {
+      scanId: scan.scanId,
+      sourceId,
+      meshRevision: meshRevision(meshObjects),
+      hadTags: meshObjects.length > 0,
+    }
+    await writeTextFile(recordPath, JSON.stringify(record))
+  } catch { /* best effort, see above */ }
 
   // 7. Only now, with the event recorded (new or duplicate), ask for the sightings to be promoted.
   //    Never throws: a failure here leaves the scan in Memory and the promotion to its nightly run.
