@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { envSlug, hostLabel, parseEnvFile, parseMcpDevices, resolveDevice } from './device_registry.mjs';
+import { envSlug, expandEnvRefs, hostLabel, parseEnvFile, parseMcpDevices, resolveDevice } from './device_registry.mjs';
 
 // A trimmed copy of the repo's real .mcp.json shape, including the stdio entry that is not a
 // phone and must not be offered as one.
@@ -180,4 +180,72 @@ test('no refusal ever carries a token value', () => {
     assert.equal(r.ok, false);
     assert.ok(!JSON.stringify(r).includes(SECRET), `refusal leaked a token: ${r.error}`);
   }
+});
+
+// The tracked .mcp.json names no host: each url is a ${ANDROID_MCP_URL_<DEVICE>} placeholder that
+// Claude Code expands from its environment and this backend expands from process.env over .env.
+const PLACEHOLDER_MCP_JSON = {
+  mcpServers: {
+    'android-beam-pro-1': {
+      type: 'http',
+      url: '${ANDROID_MCP_URL_BEAM_PRO_1}',
+      headers: { Authorization: 'Bearer ${ANDROID_MCP_TOKEN_BEAM_PRO_1}' },
+    },
+    'android-tab-s9-ultra': {
+      type: 'http',
+      url: '${ANDROID_MCP_URL_TAB_S9_ULTRA:-http://127.0.0.1:8081/mcp}',
+      headers: { Authorization: 'Bearer ${ANDROID_MCP_TOKEN_TAB_S9_ULTRA}' },
+    },
+  },
+};
+
+test('expandEnvRefs expands ${VAR} and ${VAR:-default}, and leaves an unset one as written', () => {
+  assert.equal(expandEnvRefs('http://${H}:8080/mcp', { H: 'box.example.ts.net' }), 'http://box.example.ts.net:8080/mcp');
+  assert.equal(expandEnvRefs('${U:-http://127.0.0.1:1/mcp}', {}), 'http://127.0.0.1:1/mcp');
+  assert.equal(expandEnvRefs('${U:-http://127.0.0.1:1/mcp}', { U: 'http://x/mcp' }), 'http://x/mcp');
+  assert.equal(expandEnvRefs('${U}', {}), '${U}');
+  assert.equal(expandEnvRefs('${U}', { U: '' }), '${U}', 'a blank value is not an address');
+  assert.equal(expandEnvRefs('http://plain.example/mcp', {}), 'http://plain.example/mcp');
+});
+
+test('a placeholder url is read from the environment, so the tracked file can name no host', () => {
+  const env = { ANDROID_MCP_URL_BEAM_PRO_1: 'http://beam-pro-1.example.ts.net:8080/mcp', ANDROID_MCP_TOKEN_BEAM_PRO_1: SECRET };
+  const devices = parseMcpDevices(PLACEHOLDER_MCP_JSON, env);
+  const beam = devices.find((d) => d.name === 'beam-pro-1');
+  assert.equal(beam.url, 'http://beam-pro-1.example.ts.net:8080/mcp');
+  assert.equal(beam.tokenEnv, 'ANDROID_MCP_TOKEN_BEAM_PRO_1');
+  assert.equal('urlVar' in beam, false);
+  assert.equal(devices.find((d) => d.name === 'tab-s9-ultra').url, 'http://127.0.0.1:8081/mcp', 'the default applies');
+  const r = resolveDevice({ request: {}, env, devices });
+  assert.equal(r.ok, true);
+  assert.equal(r.url, 'http://beam-pro-1.example.ts.net:8080/mcp');
+  assert.equal(r.token, SECRET);
+  assert.equal(r.source, '.mcp.json android-beam-pro-1 (the only device with ANDROID_MCP_TOKEN_BEAM_PRO_1 set)');
+});
+
+test('an unset url variable is refused by name, never sent a token, and never used as an address', () => {
+  const devices = parseMcpDevices(PLACEHOLDER_MCP_JSON, {});
+  const beam = devices.find((d) => d.name === 'beam-pro-1');
+  assert.equal(beam.url, '');
+  assert.equal(beam.urlVar, 'ANDROID_MCP_URL_BEAM_PRO_1');
+  const env = { ANDROID_MCP_TOKEN_BEAM_PRO_1: SECRET };
+  const refused = resolveDevice({ request: {}, env, devices });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /ANDROID_MCP_URL_BEAM_PRO_1/);
+  assert.match(refused.remediation, /Export ANDROID_MCP_URL_BEAM_PRO_1/);
+  assert.equal(JSON.stringify(refused).includes(SECRET), false);
+  // Named, the same.
+  assert.equal(resolveDevice({ request: { device: 'beam-pro-1' }, env, devices }).ok, false);
+  // A URL on the request is not matched to the empty address, so the stored token stays home.
+  const viaRequest = resolveDevice({ request: { deviceUrl: 'http://anything.example:8080/mcp' }, env, devices });
+  assert.equal(viaRequest.ok, false);
+  assert.equal(JSON.stringify(viaRequest).includes(SECRET), false);
+  // The per-device override still works for a named phone whose entry is unresolved.
+  const named = resolveDevice({
+    request: { device: 'beam-pro-1' },
+    env: { ...env, ANDROID_MCP_URL_BEAM_PRO_1: 'http://beam-pro-1.example.ts.net:8080/mcp' },
+    devices,
+  });
+  assert.equal(named.ok, true);
+  assert.equal(named.url, 'http://beam-pro-1.example.ts.net:8080/mcp');
 });

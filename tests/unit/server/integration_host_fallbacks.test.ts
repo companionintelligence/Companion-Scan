@@ -23,6 +23,7 @@ const RESOLVERS = [
   'playwright.config.ts',
   'tests/e2e-suite.spec.ts',
   'scripts/tablet-user-suite.mjs',
+  'scripts/house-links.mjs',
 ]
 
 for (const path of RESOLVERS) {
