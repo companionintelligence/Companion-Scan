@@ -528,7 +528,7 @@ real capture has been solved by it.
 ### Licensing — process invocation only
 
 [Spirula Studio](https://github.com/harry7557558/spirula-studio) is **GPL-3.0**;
-this repo ships under a restrictive Commercial Standard License. The only
+this repo ships under the PolyForm Noncommercial License 1.0.0. The only
 permitted coupling is the one this repo already uses for Brush and COLMAP:
 **invoke a prebuilt binary as a separate process** — argv in, files out.
 

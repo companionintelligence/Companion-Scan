@@ -97,9 +97,10 @@ The 4DAnyone *code* is Apache-2.0, but the shipped weights are mixed:
 - **YOLOv8** (`yolov8x.pt`) is AGPL-3.0.
 - **VGG-19** is CC BY 4.0 (attribution).
 
-Companion Scan ships under a commercial licence. **This is unresolved**, and it is why the
-model download is an explicit opt-in step rather than automatic on first run. Do not deploy
-this into a commercial product without settling it. See ADR 0006.
+Companion Scan ships under the [PolyForm Noncommercial License 1.0.0](../../LICENSE), which
+allows noncommercial use only. **Whether the weights can ship under it is unresolved**, and it
+is why the model download is an explicit opt-in step rather than automatic on first run. Do not
+deploy this into a commercial product without settling it. See ADR 0006.
 
 ## Setup
 
