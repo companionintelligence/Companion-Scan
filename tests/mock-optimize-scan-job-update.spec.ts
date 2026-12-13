@@ -89,6 +89,12 @@ test.describe('optimize-scan job-update event drives the viewer UI', () => {
     await expect(scanItem).toBeVisible({ timeout: 30_000 })
     const statusEl = scanItem.locator('.scan-status')
 
+    // The viewer loads every scan of the Place at once, and this one is the newest, so its load can still be under way
+    // here. The GLB above has no scene, so that load ends in the line below, and it writes the chip when it ends. Started
+    // before the job events, it can end after them and replace "Optimized -" before a poll has seen it. So the job is
+    // started once the load has said how it went.
+    await expect(statusEl).toContainText(/could not be opened/, { timeout: 60_000 })
+
     // Re-optimize while the viewer's /events WebSocket is live-connected —
     // the resulting 'job-update' transitions (queued -> running -> done)
     // must reach handleJobUpdate() and update this chip with no reload.
