@@ -17,13 +17,15 @@ import {
   macSolveAvailability,
   MacSolveCancelled,
   MAX_FRAME_BYTES,
+  macSplatPly,
   readCapped,
   runMacSolve,
   saveMacSplat,
   type MacSolveProgress,
   type TauriCore,
 } from '../../../src/viewer/mac-splat-solve.ts'
-import { IDLE_TEXT, macSplatView, overallProgress, durationText } from '../../../src/viewer/mac-splat-panel.ts'
+import { IDLE_TEXT, macSplatView, overallProgress, durationText, sendMacSplat } from '../../../src/viewer/mac-splat-panel.ts'
+import { SENDING_SPLAT_TEXT, type SplatLayerUpload } from '../../../src/viewer/device-splat-send.ts'
 
 const SESSION = 'sess-0f3c1d2e-1111-2222-3333-444455556666'
 
@@ -151,7 +153,7 @@ function fake(options: FakeOptions = {}) {
         if (options.runError) throw options.runError
         return options.summary ?? { gaussians: 1000, frames: 20, iterations: 500, seconds: 12.4 }
       }
-      if (command === 'splat_solve_output') return new ArrayBuffer(8)
+      if (command === 'splat_solve_output') return new ArrayBuffer((args as { format?: string }).format === 'ply' ? 24 : 8)
       if (command === 'splat_solve_save') return true
       return null
     },
@@ -272,7 +274,7 @@ test('only a Mac desktop app whose command answers shows the block', async () =>
 // ── What the block says ──
 
 const scan = { scanId: 's1', sessionId: SESSION, name: 'Kitchen', framesPath: '/worlds/default/frames/s1' }
-const result = { job: 'j', view: new ArrayBuffer(0), gaussians: 293793, frames: 60, iterations: 500, seconds: 75 }
+const result = { job: 'j', view: new ArrayBuffer(0), gaussians: 293793, background: 6000, frames: 60, iterations: 500, seconds: 75 }
 
 test('the block is hidden, off or idle as the app and the scan allow', () => {
   assert.equal(macSplatView({ kind: 'idle' }, null, scan).hidden, true)
@@ -301,4 +303,55 @@ test('a running solve can be cancelled from any scan, and a finished one is offe
   assert.deepEqual([view.result, view.solveLabel], [true, 'Solve again'])
   assert.match(macSplatView(done, { available: true }, { ...scan, scanId: 's2' }).status, /splat of Kitchen is not saved/)
   assert.equal(durationText(9.6), '10 s')
+})
+
+// ── Send to server (src/viewer/device-splat-send.ts) ──
+
+test('the app\'s background count comes back with the splat, and its PLY is what is read to send', async () => {
+  const f = fake({ summary: { gaussians: 1000, background: 120, frames: 20, iterations: 500, seconds: 12.4 } })
+  const solved = await run(f).done
+  assert.equal(solved.background, 120)
+  assert.equal(solved.gaussians, 1000)
+  assert.equal((await run(fake()).done).background, 0, 'an app that does not say has none')
+  assert.equal((await macSplatPly(f.core, 'job-1')).byteLength, 24)
+  assert.deepEqual(f.calls.at(-1), { command: 'splat_solve_output', args: { job: 'job-1', format: 'ply' }, headers: undefined })
+})
+
+test('the block says the splat stays on this Mac until it is sent, and offers to send it where the server has the scan', () => {
+  assert.match(IDLE_TEXT, /stays on this Mac unless you send it there/)
+  assert.doesNotMatch(IDLE_TEXT, /Nothing is uploaded/)
+  const layer = { scanFile: 's1.glb' }
+  const done = { kind: 'done' as const, scanId: 's1', name: 'Kitchen', warnings: [], result, visible: true, saved: false }
+  const offered = macSplatView(done, { available: true }, { ...scan, layer })
+  assert.deepEqual([offered.send, offered.sendEnabled], [true, true])
+  assert.deepEqual([macSplatView(done, { available: true }, scan).send], [false], 'no server scan, nothing to send to')
+  const sending = macSplatView({ ...done, sending: true, note: SENDING_SPLAT_TEXT }, { available: true }, { ...scan, layer })
+  assert.deepEqual([sending.send, sending.sendEnabled], [true, false])
+  assert.equal(sending.status, `Solved on this Mac: 293,793 Gaussians from 60 frames in 1 min 15 s. ${SENDING_SPLAT_TEXT}`)
+  const sent = { ...done, sent: true, note: 'Sent: the scan\'s splat layer now holds 287,793 Gaussians.' }
+  assert.match(macSplatView(sent, { available: true }, { ...scan, layer }).status, /Sent: the scan's splat layer now holds 287,793 Gaussians\.$/)
+  // Sent is kept: another scan's view no longer warns that this splat is not saved.
+  assert.doesNotMatch(macSplatView(sent, { available: true }, { ...scan, scanId: 's2' }).status, /not saved/)
+})
+
+test('sending takes the PLY from the app, solved from this scan\'s frames, with its background and session', async () => {
+  const f = fake()
+  const asked: Array<{ upload: SplatLayerUpload, size: number }> = []
+  const host = {
+    sendSplat: async (upload: SplatLayerUpload, ply: Blob) => {
+      asked.push({ upload, size: ply.size })
+      return { ok: true as const, replaced: false, gaussians: 1, text: 'Sent.' }
+    },
+  }
+  const layer = { scanFile: 's1.glb' }
+  assert.deepEqual(await sendMacSplat(f.core, host, { ...scan, layer }, result), { ok: true, replaced: false, gaussians: 1, text: 'Sent.' })
+  assert.deepEqual(asked, [{
+    upload: { scanFile: 's1.glb', trained: 'scan-session', background: 6000, sessionId: SESSION },
+    size: 24,
+  }])
+  assert.deepEqual(await sendMacSplat(f.core, host, scan, result),
+    { ok: false, text: 'This scan is not one the server has, so its splat cannot be sent there.' })
+  const failing = { ...f.core, invoke: async () => { throw { message: 'That solve has not finished.' } } }
+  assert.deepEqual(await sendMacSplat(failing, host, { ...scan, layer }, result),
+    { ok: false, text: 'Could not send the splat: That solve has not finished.' })
 })

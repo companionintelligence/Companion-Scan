@@ -753,9 +753,10 @@ in CI, but the served-`.ply` → `SplatMesh` data path is identical to a real ru
   `splat-align` job to place and size it. See
   [`splat-align.md`](splat-align.md).
 - The trained splat is attached under the scan's root transform, so gizmo edits
-  move it with the scan. Precise cross-scan alignment still needs an
-  `align-scan` pass; `splat-align` addresses scale and frame, not scan-to-scan
-  registration.
+  move it with the scan. Precise cross-scan alignment still needs the scan
+  moved: an Alignment check applied (`place-register`, which `align-scan` queues
+  for every unplaced scan of a Place) or Match to neighbour accepted; `splat-align`
+  addresses scale and frame, not scan-to-scan registration.
 - Brush does not emit a compressed PLY by default; the `.compressed.ply` sidecar
   is best-effort (only landed if a compressed variant appears in the export dir).
 

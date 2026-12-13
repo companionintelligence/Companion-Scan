@@ -198,7 +198,8 @@ Records borrow SpatialDDS 1.8's field names where the meaning matches, so a brid
   `placementStale`-style staleness come from ADR 0011.
 - **Registration:** the reference cache keys (`sfm_workspace.ts`), `sim3_chain.ts`, `umeyamaSimilarity`
   (`server/splat/splat_align.ts`), the proposal flow and card (`src/world/register-proposal.ts`), and the stitch tools'
-  unused "Match to neighbour" hook (`setNeighbourMatch`). Through that hook, a scan calibrated in a linked Place's
+  "Match to neighbour" hook (`setNeighbourMatch`), which holds one source and since G22 holds the server's two-scan
+  match (`src/viewer/neighbour-match.ts`). Through that hook, a scan calibrated in a linked Place's
   frame is placed through a four-degree link.
 - **The Earth:** `ACCURACY_FLOORS`, `ellipsoidalHeightM`, `toGeoPoseBasicQuaternion` (`src/world/georef.ts`) and
   `src/world/enu.ts`.

@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, openServerDialog } from '../../../src/ui/server-setting.ts'
+import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, formAddress, openServerDialog } from '../../../src/ui/server-setting.ts'
 import type { ServerAddressProblem } from '../../../src/shared/api-base.ts'
 
 const ORIGIN = 'https://scan.example.ts.net'
@@ -92,4 +92,15 @@ test('the Add server dialog says a Scan server is optional', () => {
     if (saved) Object.defineProperty(globalThis, 'document', saved)
     else delete (globalThis as unknown as Record<string, unknown>)['document']
   }
+})
+
+test('the form takes the address the device already uses as it is, and anything typed must be https', () => {
+  // The desktop app's own computer's server, which only a Portal sign-in sets (src/shared/api-base.ts, savedServerAddress).
+  const local = 'http://localhost:8000'
+  assert.deepEqual(formAddress(local, local), { ok: true, origin: local })
+  assert.deepEqual(formAddress(` ${local} `, local), { ok: true, origin: local })
+  assert.deepEqual(formAddress('http://localhost:8001', local), { ok: false, problem: 'not-https' }, 'another one typed is refused')
+  assert.deepEqual(formAddress(local, ''), { ok: false, problem: 'not-https' }, 'with no server in use, nothing is taken as it is')
+  assert.deepEqual(formAddress('scan.example.ts.net', local), { ok: true, origin: ORIGIN })
+  assert.deepEqual(formAddress('', ''), { ok: false, problem: 'empty' })
 })

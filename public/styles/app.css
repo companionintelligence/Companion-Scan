@@ -1314,6 +1314,17 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan #scanner-action-rail > [aria-pressed] { gap: 3px; }
 
+/* Account's state (src/ui/account-chip.ts) is a name, which can be long: one line, cut short, and in full in its name and tooltip. */
+
+.page-scan #scanner-action-rail > #account-rail-btn { gap: 3px; }
+
+.page-scan #account-rail-btn .rail-state {
+        box-sizing: border-box; max-width: 100%; padding: 0 6px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+
+.page-scan #account-rail-btn[data-state="no-server"] .rail-state { color: #ffd166; }
+
 /* Panel content scroll */
 
 .page-scan #panel-content {
@@ -3377,6 +3388,35 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 body.page-scan.side-panel-open #help-btn { visibility: hidden; }
 
+/* ── The Companion Account chip ── (src/ui/account-chip.ts) Across the top from the help button, inside
+         #start-screen, so it goes when the start screen does. An icon alone: the start screen's words are budgeted
+         (tests/support/startup-budget.ts), so its colour and shape show the state, and its words are its name and tooltip. */
+
+.page-scan #start-account-chip {
+        position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: max(14px, env(safe-area-inset-left));
+        width: 44px; height: 44px; padding: 0; border-radius: 50%;
+        background: var(--ci-bg-elevated); border: 1px solid var(--ci-line); color: var(--ci-muted);
+        cursor: pointer; display: flex; align-items: center; justify-content: center;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+.page-scan #start-account-chip[hidden] { display: none; }
+
+.page-scan #start-account-chip[data-state="signed-in"] { color: var(--ci-accent); border-color: var(--ci-accent); }
+
+/* Signed in, the figure is filled: a shape apart from the outline of signed out, not a colour alone (WCAG 1.4.1). */
+
+.page-scan #start-account-chip[data-state="signed-in"] svg :is(circle + circle, path) { fill: currentColor; }
+
+/* Signed in at the Portal, with no Scan server found: amber, with a dot, as the account screen says. */
+
+.page-scan #start-account-chip[data-state="no-server"] { color: #ffd166; border-color: #ffd166; }
+
+.page-scan #start-account-chip[data-state="no-server"]::after {
+        content: ''; position: absolute; top: 2px; right: 2px;
+        width: 10px; height: 10px; border-radius: 50%; background: #ffd166;
+      }
+
 /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
          stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
          Touch screens only, so desktop sizes stay as designed. These fields are built in src/ (main.ts,
@@ -3482,6 +3522,7 @@ body.page-scan.side-panel-open #help-btn { visibility: hidden; }
 /* Leaflet appends divIcon html inside the map container, which sits inside .page-scan. */
 .page-scan .scan-geo-marker-here { width: 12px; height: 12px; background: #80ffe1; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 4px rgba(128,255,225,0.3); }
 .page-scan .scan-geo-marker-scan { width: 8px; height: 8px; background: #ef7070; border-radius: 50%; border: 1.5px solid #fff; }
+.page-scan .scan-geo-marker-arrow { display: block; }
 .page-scan .scan-link-accent { color: var(--ci-accent); }
 
 /* ################################################################
@@ -3513,6 +3554,14 @@ html:has(> body.page-viewer) {
         --ci-muted: rgba(239,240,240,0.58);
         --ci-line: rgba(239,240,240,0.14);
         --ci-mint: var(--aqua-light);
+        /* The smallest text in the editor: 12px, and 14px on a touch screen (the block below). A rule that sized its
+           text under that reads this instead, and one between the two keeps its size with max(). Held by
+           tests/unit/server/editor_text_targets.test.ts. */
+        --ci-text-min: 12px;
+      }
+
+      @media (pointer: coarse) {
+        html:has(> body.page-viewer) { --ci-text-min: 14px; }
       }
 
 /* ===== BASE: viewer ===== */
@@ -3579,7 +3628,7 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer #top-toolbar-title {
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         color: var(--ci-paper);
         letter-spacing: 0.08em;
@@ -3604,7 +3653,7 @@ html:has(> body.page-viewer) {
         border: 1px solid var(--ci-line);
         background: rgba(255,255,255,0.04);
         color: rgba(255,255,255,0.72);
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         font-weight: 600;
         cursor: pointer;
         transition: transform 0.15s ease-out, background 0.2s ease-out, border-color 0.2s ease-out, color 0.2s ease-out, box-shadow 0.2s ease-out;
@@ -3681,7 +3730,7 @@ html:has(> body.page-viewer) {
         color: var(--ci-paper);
         cursor: pointer;
         writing-mode: vertical-rl;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         letter-spacing: 0.08em;
         text-transform: uppercase;
@@ -3718,7 +3767,7 @@ html:has(> body.page-viewer) {
         background: transparent;
         border: none;
         color: rgba(255,255,255,0.45);
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         letter-spacing: 0.04em;
         text-transform: uppercase;
@@ -3754,7 +3803,7 @@ html:has(> body.page-viewer) {
       .page-viewer .scan-item.out-of-time { opacity: 0.45; }
 
       .page-viewer .scan-name {
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         font-weight: 600;
         color: #fff;
         white-space: nowrap;
@@ -3764,7 +3813,7 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer .scan-meta {
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.6);
       }
 
@@ -3772,7 +3821,7 @@ html:has(> body.page-viewer) {
         padding: 32px 14px;
         text-align: center;
         color: rgba(255,255,255,0.25);
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         line-height: 1.6;
       }
 
@@ -3791,7 +3840,7 @@ html:has(> body.page-viewer) {
         border-radius: 4px;
         background: transparent;
         color: rgba(255, 255, 255, 0.42);
-        font-size: 13px;
+        font-size: max(13px, var(--ci-text-min));
         cursor: pointer;
       }
       .page-viewer .scan-delete-btn:hover {
@@ -3808,6 +3857,55 @@ html:has(> body.page-viewer) {
         width: 16px;
         height: 16px;
         accent-color: #72ddd4;
+      }
+
+      /* What a person wrote about a scan (TAM-9), two lines of it in the list; and the selected scan's own actions,
+         its place on the map and its name and notes, shown on the selected row only. */
+      .page-viewer .scan-notes {
+        margin-bottom: 3px;
+        font-size: var(--ci-text-min);
+        color: rgba(255,255,255,0.72);
+        white-space: pre-line;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+      }
+      .page-viewer .scan-notes[hidden] { display: none; }
+      .page-viewer .scan-item-actions { display: none; grid-column: 2; flex-wrap: wrap; gap: 6px; }
+      .page-viewer .scan-item.active .scan-item-actions { display: flex; }
+      .page-viewer .scan-item-actions button,
+      .page-viewer .scan-details-actions button {
+        min-height: 28px;
+        padding: 0 10px;
+        border-radius: 7px;
+        border: 1px solid rgba(114,221,212,0.42);
+        background: rgba(114,221,212,0.08);
+        color: #fff;
+        font: inherit;
+        font-size: var(--ci-text-min);
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .page-viewer .scan-details-form { grid-column: 2; display: flex; flex-direction: column; gap: 6px; cursor: default; }
+      .page-viewer .scan-details-form label { display: flex; flex-direction: column; gap: 3px; font-size: var(--ci-text-min); color: rgba(255,255,255,0.72); }
+      .page-viewer .scan-details-form input,
+      .page-viewer .scan-details-form textarea {
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255,255,255,0.22);
+        background: rgba(255,255,255,0.06);
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+      }
+      .page-viewer .scan-details-form textarea { resize: vertical; }
+      .page-viewer .scan-details-status { min-height: 14px; font-size: var(--ci-text-min); color: rgba(255,255,255,0.72); }
+      .page-viewer .scan-details-actions { display: flex; gap: 6px; }
+      .page-viewer .scan-details-actions button[disabled] { opacity: 0.45; cursor: default; }
+      @media (pointer: coarse) {
+        .page-viewer .scan-item-actions button,
+        .page-viewer .scan-details-actions button { min-height: 44px; }
       }
 
       .page-viewer .place-actions {
@@ -3837,7 +3935,7 @@ html:has(> body.page-viewer) {
         justify-content: space-between;
         margin-bottom: 5px;
         color: rgba(255,255,255,0.46);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         letter-spacing: 0.05em;
         text-transform: uppercase;
@@ -3901,7 +3999,7 @@ html:has(> body.page-viewer) {
       .page-viewer #timeline-scrubber input[type="range"]::-moz-range-track { background: transparent; }
       .page-viewer #timeline-label {
         margin-top: 4px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.58);
       }
 
@@ -3936,7 +4034,7 @@ html:has(> body.page-viewer) {
 
       .page-viewer .scan-status {
         margin-top: 3px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.6);
       }
 
@@ -3944,7 +4042,7 @@ html:has(> body.page-viewer) {
          The words carry the meaning; the colour only echoes it. */
       .page-viewer .scan-calibration-note {
         margin-top: 2px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.6);
       }
       .page-viewer .scan-calibration-note[data-tone="warn"] { color: #ffb74d; }
@@ -3956,7 +4054,7 @@ html:has(> body.page-viewer) {
       .page-viewer #processing-flow-status[hidden] { display: none; }
 
       /* The Edit tab's hidden objects, each with Show (src/viewer/viewer.ts, renderHiddenObjects). */
-      .page-viewer .hidden-object-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; }
+      .page-viewer .hidden-object-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.06); font-size: var(--ci-text-min); }
       .page-viewer .hidden-object-row:first-child { border-top: 0; }
       .page-viewer .hidden-object-name { color: #fff; font-weight: 600; overflow-wrap: anywhere; }
       .page-viewer .hidden-object-row small { grid-column: 1; color: rgba(255,255,255,0.5); }
@@ -3964,13 +4062,13 @@ html:has(> body.page-viewer) {
       .page-viewer #hidden-objects-section[hidden], .page-viewer #world-export-section[hidden], .page-viewer #sensenova-files[hidden], .page-viewer #world-export-detail[hidden] { display: none; }
 
       /* Which reference a scan was made against (src/viewer/frame-banner.ts): a chip on the row, a banner, and the Previous reference layer. */
-      .page-viewer .frame-banner { margin: 8px 10px; padding: 8px 10px; border: 1px solid rgba(255,183,77,0.35); border-radius: 5px; background: rgba(255,183,77,0.08); color: rgba(255,255,255,0.85); font-size: 11px; line-height: 1.45; }
+      .page-viewer .frame-banner { margin: 8px 10px; padding: 8px 10px; border: 1px solid rgba(255,183,77,0.35); border-radius: 5px; background: rgba(255,183,77,0.08); color: rgba(255,255,255,0.85); font-size: var(--ci-text-min); line-height: 1.45; }
       .page-viewer .frame-banner[hidden] { display: none; }
       .page-viewer .frame-banner div + div { margin-top: 3px; }
       .page-viewer .scan-frame-line { margin-top: 3px; }
-      .page-viewer .scan-frame-chip { display: inline-block; padding: 1px 7px; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: rgba(255,255,255,0.75); font-size: 10px; font-weight: 700; }
+      .page-viewer .scan-frame-chip { display: inline-block; padding: 1px 7px; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: rgba(255,255,255,0.75); font-size: var(--ci-text-min); font-weight: 700; }
       .page-viewer .scan-frame-chip[data-kind="previous-reference"] { border-color: rgba(255,183,77,0.6); color: #ffb74d; }
-      .page-viewer .scan-group-heading { padding: 10px 14px 4px; color: rgba(255,255,255,0.6); font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+      .page-viewer .scan-group-heading { padding: 10px 14px 4px; color: rgba(255,255,255,0.6); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
       /* A scan of a previous reference is set apart by the heading above it and a quieter name. The row is not dimmed as a whole: that left
          the chip and the meta text below the contrast small text needs, and overrode the timeline's dimming of a scan outside the window. */
       .page-viewer .scan-item.scan-previous-reference .scan-name { color: rgba(255,255,255,0.7); }
@@ -3997,7 +4095,7 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer .edit-section-title {
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         color: rgba(255,255,255,0.65);
         text-transform: uppercase;
@@ -4008,9 +4106,9 @@ html:has(> body.page-viewer) {
       /* The outliner mirrors the Place containment model, with scan Things
          nested below their source scan instead of mixing provenance together. */
       .page-viewer .items-intro { padding: 6px 4px 2px; }
-      .page-viewer .items-eyebrow { display:block; color:var(--ci-mint); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
+      .page-viewer .items-eyebrow { display:block; color:var(--ci-mint); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
       .page-viewer .items-intro h2 { margin:4px 0 3px; color:var(--ci-paper); font-size:16px; letter-spacing:-.02em; }
-      .page-viewer .items-intro p { margin:0; color:var(--ci-muted); font-size:11px; line-height:1.45; }
+      .page-viewer .items-intro p { margin:0; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.45; }
       .page-viewer #items-list { display:flex; flex-direction:column; gap:7px; }
       .page-viewer .scene-tree-group { margin:0; border-left:1px solid rgba(114,221,212,.15); }
       .page-viewer .scene-tree-group > *:not(summary) { margin-left:12px; }
@@ -4032,15 +4130,15 @@ html:has(> body.page-viewer) {
       .page-viewer .scene-tree-row::before { position:absolute; left:8px; top:50%; content:'›'; color:var(--ci-mint); font-size:16px; line-height:1; transform:translateY(-50%) rotate(0deg); transition:transform .16s ease-out; }
       .page-viewer .scene-tree-group[open] > .scene-tree-row::before { transform:translateY(-50%) rotate(90deg); }
       .page-viewer .scene-tree-row:hover { border-color:rgba(114,221,212,.22); background:rgba(114,221,212,.055); }
-      .page-viewer .scene-tree-label { grid-column:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:800; }
-      .page-viewer .scene-tree-meta { grid-column:2; color:var(--ci-muted); font-size:9px; font-weight:700; white-space:nowrap; }
+      .page-viewer .scene-tree-label { grid-column:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--ci-text-min); font-weight:800; }
+      .page-viewer .scene-tree-meta { grid-column:2; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:700; white-space:nowrap; }
       .page-viewer .scene-tree-place { border-left:0; }
       .page-viewer .scene-tree-place > .scene-tree-row { min-height:40px; padding:0 9px 0 27px; background:rgba(114,221,212,.09); border-color:rgba(114,221,212,.22); }
       .page-viewer .scene-tree-place > .scene-tree-row .scene-tree-label { color:var(--ci-mint); }
-      .page-viewer .scene-tree-building > .scene-tree-row .scene-tree-label::before { content:'Building · '; color:var(--ci-muted); font-size:9px; letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-floor > .scene-tree-row .scene-tree-label::before { content:'Floor · '; color:var(--ci-muted); font-size:9px; letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-room > .scene-tree-row .scene-tree-label::before { content:'Room · '; color:var(--ci-muted); font-size:9px; letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-things > .scene-tree-row .scene-tree-label::before { content:'Things · '; color:var(--ci-muted); font-size:9px; letter-spacing:.06em; text-transform:uppercase; }
+      .page-viewer .scene-tree-building > .scene-tree-row .scene-tree-label::before { content:'Building · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
+      .page-viewer .scene-tree-floor > .scene-tree-row .scene-tree-label::before { content:'Floor · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
+      .page-viewer .scene-tree-room > .scene-tree-row .scene-tree-label::before { content:'Room · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
+      .page-viewer .scene-tree-things > .scene-tree-row .scene-tree-label::before { content:'Things · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
       .page-viewer .scene-tree-scan,
       .page-viewer .scene-tree-thing {
         display:grid;
@@ -4058,11 +4156,11 @@ html:has(> body.page-viewer) {
       .page-viewer .scene-tree-scan:hover,
       .page-viewer .scene-tree-thing:hover { border-color:rgba(114,221,212,.3); background:rgba(114,221,212,.065); }
       .page-viewer .scene-tree-scan.active { border-color:rgba(114,221,212,.55); background:rgba(114,221,212,.13); box-shadow:inset 3px 0 0 var(--ci-mint); }
-      .page-viewer .scene-tree-scan-name { min-width:0; overflow:hidden; color:var(--ci-paper); font-size:11px; font-weight:800; text-overflow:ellipsis; white-space:nowrap; }
-      .page-viewer .scene-tree-scan-meta { color:var(--ci-muted); font-size:9px; font-weight:700; white-space:nowrap; }
+      .page-viewer .scene-tree-scan-name { min-width:0; overflow:hidden; color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:800; text-overflow:ellipsis; white-space:nowrap; }
+      .page-viewer .scene-tree-scan-meta { color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:700; white-space:nowrap; }
       .page-viewer .scene-tree-thing { grid-template-columns:minmax(0, 1fr); gap:3px; padding:7px 8px; }
-      .page-viewer .scene-tree-thing span { min-width:0; overflow:hidden; color:var(--ci-paper); font-size:11px; font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
-      .page-viewer .scene-tree-thing small { color:var(--ci-muted); font-size:9px; line-height:1.35; }
+      .page-viewer .scene-tree-thing span { min-width:0; overflow:hidden; color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
+      .page-viewer .scene-tree-thing small { color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
       /* Why a scan lists no Things. Sits where the Things group would be, but is
          not a button and does not hover: there is no position to focus on, which
          is the whole content of the note. Amber = this capture cannot place
@@ -4078,31 +4176,31 @@ html:has(> body.page-viewer) {
         border-radius:5px;
         background:rgba(255,183,77,.06);
       }
-      .page-viewer .scene-tree-note span { color:var(--ci-paper); font-size:11px; font-weight:700; line-height:1.35; }
-      .page-viewer .scene-tree-note small { color:var(--ci-muted); font-size:10px; line-height:1.45; }
+      .page-viewer .scene-tree-note span { color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:700; line-height:1.35; }
+      .page-viewer .scene-tree-note small { color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.45; }
       .page-viewer .scene-tree-note.pending {
         border-color:rgba(255,255,255,.09);
         border-left-color:rgba(255,255,255,.22);
         background:rgba(255,255,255,.025);
       }
-      .page-viewer .inventory-empty { padding:24px 10px; border:1px dashed rgba(255,255,255,.14); border-radius:5px; color:var(--ci-muted); font-size:12px; line-height:1.5; text-align:center; }
+      .page-viewer .inventory-empty { padding:24px 10px; border:1px dashed rgba(255,255,255,.14); border-radius:5px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.5; text-align:center; }
       .page-viewer .review-comments { margin-top:14px; padding-top:13px; border-top:1px solid rgba(255,255,255,.1); }
       .page-viewer .review-comments-heading { display:flex; align-items:end; justify-content:space-between; gap:10px; }
       .page-viewer .review-comments-heading h3 { margin:3px 0 0; color:var(--ci-paper); font-size:14px; }
       .page-viewer .review-comments-list { display:flex; flex-direction:column; gap:7px; margin-top:9px; }
       .page-viewer .review-comment { padding:9px 10px; border:1px solid rgba(255,255,255,.09); border-radius:5px; background:rgba(255,255,255,.025); }
-      .page-viewer .review-comment-body { color:var(--ci-paper); font-size:12px; line-height:1.45; white-space:pre-wrap; }
-      .page-viewer .review-comment-meta { margin-top:6px; color:var(--ci-muted); font-size:10px; }
-      .page-viewer .review-comment-composer { display:grid; gap:6px; margin-top:10px; color:var(--ci-muted); font-size:11px; font-weight:700; }
+      .page-viewer .review-comment-body { color:var(--ci-paper); font-size:var(--ci-text-min); line-height:1.45; white-space:pre-wrap; }
+      .page-viewer .review-comment-meta { margin-top:6px; color:var(--ci-muted); font-size:var(--ci-text-min); }
+      .page-viewer .review-comment-composer { display:grid; gap:6px; margin-top:10px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:700; }
       .page-viewer .review-comment-composer textarea { min-height:60px; resize:vertical; }
       .page-viewer .review-comment-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; }
       .page-viewer .review-comment-actions .job-btn { width:auto; min-height:34px; padding:0 12px; }
 
       /* Layers is a workflow surface, not one long form. */
       .page-viewer .layers-intro { padding: 6px 4px 2px; }
-      .page-viewer .layers-eyebrow { display:block; color:var(--ci-mint); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
+      .page-viewer .layers-eyebrow { display:block; color:var(--ci-mint); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
       .page-viewer .layers-intro h2 { margin:4px 0 3px; color:var(--ci-paper); font-size:16px; letter-spacing:-.02em; }
-      .page-viewer .layers-intro p { margin:0; color:var(--ci-muted); font-size:11px; line-height:1.45; }
+      .page-viewer .layers-intro p { margin:0; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.45; }
       .page-viewer .layer-tool { border:1px solid rgba(255,255,255,.09); border-radius:5px; background:rgba(255,255,255,.035); overflow:hidden; }
       /* The panels are flex columns that scroll. A section clips its own overflow, so a column may shrink it to nothing,
          and it shrank the sections instead of scrolling: their buttons could not be reached (tests/mock-editor-panel-reach.spec.ts). */
@@ -4112,8 +4210,8 @@ html:has(> body.page-viewer) {
       .page-viewer .layer-tool > summary::-webkit-details-marker { display:none; }
       .page-viewer .layer-tool > summary::after { content:'+'; width:26px; height:26px; display:grid; place-items:center; color:var(--ci-mint); border:1px solid rgba(114,221,212,.28); border-radius:50%; font-size:16px; line-height:1; }
       .page-viewer .layer-tool[open] > summary::after { content:'−'; }
-      .page-viewer .layer-tool-name { display:block; color:var(--ci-paper); font-size:12px; font-weight:800; }
-      .page-viewer .layer-tool-hint { display:block; margin-top:2px; color:var(--ci-muted); font-size:10px; line-height:1.35; }
+      .page-viewer .layer-tool-name { display:block; color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:800; }
+      .page-viewer .layer-tool-hint { display:block; margin-top:2px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
       .page-viewer .layer-tool-body { padding:0 12px 12px; border-top:1px solid rgba(255,255,255,.07); }
       /* Place location and heading (src/viewer/georeference-panel.ts) */
       .page-viewer .georef-body { display:grid; gap:8px; padding-top:10px; }
@@ -4123,12 +4221,24 @@ html:has(> body.page-viewer) {
       .page-viewer #georef-earlier-frame, .page-viewer #georef-replaces-confirmed, .page-viewer #georef-old-scans, .page-viewer #georef-height-note { color:#ffb74d; }
       .page-viewer #georef-message[data-tone="error"] { color:#ff8a80; }
       .page-viewer .georef-actions { display:grid; gap:6px; }
+      /* Place on map, Clear location and History (G29: src/viewer/place-georef-history.ts). No text under 12px. */
+      .page-viewer #georef-place-on-map, .page-viewer #georef-clear { min-height:34px; font-size:var(--ci-text-min); }
+      .page-viewer .georef-history summary { cursor:pointer; font-size:var(--ci-text-min); font-weight:700; color:var(--ci-paper); }
+      .page-viewer .georef-history-note { margin:6px 0 0; font-size:var(--ci-text-min); color:rgba(255,255,255,0.72); }
+      .page-viewer .georef-history-list { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:8px; }
+      .page-viewer .georef-history-row { display:grid; gap:2px; font-size:var(--ci-text-min); color:rgba(255,255,255,0.78); }
+      .page-viewer .georef-history-title { font-weight:700; color:#fff; }
+      .page-viewer .georef-history-row button { justify-self:start; min-height:32px; padding:0 10px; border-radius:7px; border:1px solid rgba(114,221,212,0.42); background:rgba(114,221,212,0.08); color:#fff; font:inherit; font-size:var(--ci-text-min); font-weight:700; cursor:pointer; }
+      .page-viewer .georef-history-row button[disabled] { opacity:0.45; cursor:default; }
+      @media (pointer: coarse) {
+        .page-viewer #georef-place-on-map, .page-viewer #georef-clear, .page-viewer .georef-history-row button { min-height:44px; }
+      }
       /* The mirrored-placement flag of an older world, beside the location readout */
       /* The HUD lets clicks through to the canvas, so the flag takes its own, or its button is out of reach. */
-      .page-viewer #placement-flag { pointer-events:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; padding:6px 8px; font-size:10px; color:#ffb74d; background:rgba(0,0,0,0.55); border:1px solid rgba(255,183,77,0.35); border-radius:5px; }
+      .page-viewer #placement-flag { pointer-events:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; padding:6px 8px; font-size:var(--ci-text-min); color:#ffb74d; background:rgba(0,0,0,0.55); border:1px solid rgba(255,183,77,0.35); border-radius:5px; }
       .page-viewer #placement-flag[hidden] { display:none; }
-      .page-viewer #placement-flag .hud-btn { min-height:28px; font-size:10px; }
-      .page-viewer #sensenova-section .job-btn { min-height:40px; font-size:11px; }
+      .page-viewer #placement-flag .hud-btn { min-height:28px; font-size:var(--ci-text-min); }
+      .page-viewer #sensenova-section .job-btn { min-height:40px; font-size:var(--ci-text-min); }
 
       /* Map-quality headline: tier stepper + processing line */
       .page-viewer .quality-section {
@@ -4163,30 +4273,32 @@ html:has(> body.page-viewer) {
          wrap: two short lines cost 12 px of panel height and say the whole word.
          `min-height` keeps the three steps the same height when only one wraps. */
       .page-viewer .quality-step-label {
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         letter-spacing: -0.01em;
         color: #fff;
         white-space: normal;
         overflow-wrap: anywhere;
         line-height: 1.2;
-        min-height: 24px;
+        min-height: 2.4em;
+        -webkit-hyphens: auto;
+        hyphens: auto;
       }
       .page-viewer .quality-step.current .quality-step-label { color: #72ddd4; }
       .page-viewer .quality-step-tick {
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         color: rgba(114,221,212,0.85);
-        height: 12px;
-        line-height: 12px;
+        height: 1.2em;
+        line-height: 1.2em;
       }
       .page-viewer .quality-blurb {
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.55);
         line-height: 1.5;
         margin-top: 8px;
       }
       .page-viewer .quality-next {
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: #72ddd4;
         margin-top: 4px;
       }
@@ -4198,7 +4310,7 @@ html:has(> body.page-viewer) {
         margin-top: 8px;
         padding: 7px 0 7px 9px;
         border-left: 2px solid rgba(255,255,255,0.2);
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         line-height: 1.5;
       }
       .page-viewer .quality-verdict[hidden] { display: none; }
@@ -4216,7 +4328,7 @@ html:has(> body.page-viewer) {
         display: flex;
         align-items: center;
         gap: 7px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: #ffd54f;
         margin-top: 8px;
         padding-top: 8px;
@@ -4246,7 +4358,7 @@ html:has(> body.page-viewer) {
         border: 1px solid rgba(255,255,255,0.12);
         background: transparent;
         color: rgba(255,255,255,0.5);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         cursor: pointer;
         transition: all 0.12s;
         white-space: nowrap;
@@ -4262,7 +4374,7 @@ html:has(> body.page-viewer) {
 
       .page-viewer .no-selection-msg {
         color: rgba(255,255,255,0.2);
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         text-align: center;
         padding: 24px 8px;
         line-height: 1.6;
@@ -4291,7 +4403,7 @@ html:has(> body.page-viewer) {
 
       .page-viewer .world-stat-label {
         margin-top: 3px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.65);
       }
 
@@ -4321,7 +4433,7 @@ html:has(> body.page-viewer) {
       .page-viewer .world-link-row span,
       .page-viewer .layer-name,
       .page-viewer .job-title {
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.68);
         overflow: hidden;
         text-overflow: ellipsis;
@@ -4331,7 +4443,7 @@ html:has(> body.page-viewer) {
       /* One alignment check: the place-register proposal for a scan (src/viewer/register-proposal.ts). */
       .page-viewer .register-card { display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
       .page-viewer .register-card:last-child { border-bottom: none; }
-      .page-viewer .register-headline { font-size: 12px; font-weight: 700; color: #72ddd4; }
+      .page-viewer .register-headline { font-size: var(--ci-text-min); font-weight: 700; color: #72ddd4; }
       .page-viewer .register-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
       .page-viewer .register-actions .job-btn { min-height: 34px; padding: 0 12px; }
       /* With the photo method on, a card has a block per method, the way the two differ, and what neither checked. */
@@ -4348,7 +4460,7 @@ html:has(> body.page-viewer) {
         color: #72ddd4;
         border-radius: 3px;
         padding: 5px 8px;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         cursor: pointer;
       }
@@ -4370,7 +4482,7 @@ html:has(> body.page-viewer) {
         color: #72ddd4;
         border-radius: 3px;
         padding: 5px 8px;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         cursor: pointer;
       }
@@ -4395,8 +4507,8 @@ html:has(> body.page-viewer) {
         background: rgba(114,221,212,0.07);
       }
       .page-viewer .scanner-share-head { display: grid; gap: 3px; min-width: 0; }
-      .page-viewer .scanner-share-head span { font-size: 11px; font-weight: 800; color: var(--ci-mint); }
-      .page-viewer .scanner-share-head small { font-size: 9px; font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
+      .page-viewer .scanner-share-head span { font-size: var(--ci-text-min); font-weight: 800; color: var(--ci-mint); }
+      .page-viewer .scanner-share-head small { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
       .page-viewer .scanner-share .world-link-actions { justify-content: flex-start; }
 
       /* Share QR. The plate is fixed light with dark modules and does NOT flip
@@ -4416,7 +4528,7 @@ html:has(> body.page-viewer) {
       .page-viewer .scanner-share .qr-plate svg { max-width: 240px; }
       .page-viewer .qr-caption {
         color: var(--ci-muted);
-        font-size: 9px;
+        font-size: var(--ci-text-min);
         font-weight: 600;
         line-height: 1.4;
         text-align: center;
@@ -4438,12 +4550,14 @@ html:has(> body.page-viewer) {
       /* Place precisely and Compare (src/viewer/stitch-tools.ts) */
       .page-viewer #stitch-section[hidden],
       .page-viewer #stitch-compare[hidden],
-      .page-viewer #stitch-match[hidden] { display: none; }
+      .page-viewer #stitch-match[hidden],
+      .page-viewer #stitch-proposal[hidden] { display: none; }
+      .page-viewer .stitch-proposal { margin-top: 8px; }
       .page-viewer #stitch-section button:disabled,
       .page-viewer #stitch-compare button:disabled,
       .page-viewer #transform-scale:disabled { opacity: 0.4; cursor: not-allowed; }
       .page-viewer .stitch-row { display: grid; grid-template-columns: 1fr 76px; gap: 4px 8px; align-items: center; margin-top: 8px; }
-      .page-viewer .stitch-row label { font-size: 11px; color: rgba(255,255,255,0.75); }
+      .page-viewer .stitch-row label { font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); }
       .page-viewer .stitch-unit { color: rgba(255,255,255,0.45); }
       .page-viewer .stitch-field {
         min-width: 0;
@@ -4452,18 +4566,18 @@ html:has(> body.page-viewer) {
         border: 1px solid rgba(255,255,255,0.12);
         border-radius: 3px;
         color: #fff;
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         padding: 5px 6px;
         text-align: right;
       }
       .page-viewer .stitch-nudges { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
       .page-viewer .stitch-nudges .transform-btn { padding: 4px 0; }
-      .page-viewer .stitch-snap-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 10px; font-size: 11px; color: rgba(255,255,255,0.75); }
+      .page-viewer .stitch-snap-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 10px; font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); }
       .page-viewer .stitch-actions { display: grid; grid-template-columns: 1fr; gap: 5px; margin-top: 10px; }
       .page-viewer .stitch-size { margin-top: 10px; }
-      .page-viewer .stitch-size summary { cursor: pointer; font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.65); }
+      .page-viewer .stitch-size summary { cursor: pointer; font-size: var(--ci-text-min); font-weight: 700; color: rgba(255,255,255,0.65); }
       .page-viewer .stitch-size-row { display: grid; grid-template-columns: 1fr 76px; gap: 6px 8px; align-items: center; margin-top: 6px; }
-      .page-viewer .stitch-size-row label { font-size: 11px; color: rgba(255,255,255,0.75); }
+      .page-viewer .stitch-size-row label { font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); }
       .page-viewer .stitch-size-row .job-btn { grid-column: 1 / -1; }
       .page-viewer .stitch-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
       .page-viewer .stitch-swatch {
@@ -4472,13 +4586,13 @@ html:has(> body.page-viewer) {
         border-radius: 50%;
         border: 2px solid rgba(255,255,255,0.25);
         color: rgba(255,255,255,0.8);
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         line-height: 1;
         cursor: pointer;
         background: var(--scan-tint, transparent);
       }
       .page-viewer .stitch-swatch[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 2px rgba(114,221,212,0.6); }
-      .page-viewer .stitch-ghost-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; color: rgba(255,255,255,0.75); cursor: pointer; }
+      .page-viewer .stitch-ghost-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); cursor: pointer; }
       .page-viewer #edit-save-transform.stitch-unsaved { border-color: #ffb74d; color: #ffb74d; background: rgba(255,183,77,0.14); }
       @media (pointer: coarse) {
         .page-viewer .stitch-nudges .transform-btn,
@@ -4508,7 +4622,7 @@ html:has(> body.page-viewer) {
 
       .page-viewer .layer-meta,
       .page-viewer .job-meta {
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.6);
         line-height: 1.4;
       }
@@ -4541,7 +4655,7 @@ html:has(> body.page-viewer) {
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.035);
         cursor: pointer;
         font: inherit;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
       }
       .page-viewer .ci-select:hover { border-color: rgba(114,221,212,0.56); background-color: rgba(114,221,212,0.1); }
@@ -4618,7 +4732,7 @@ html:has(> body.page-viewer) {
         backdrop-filter: blur(8px);
         border: 1px solid rgba(255,255,255,0.12);
         color: rgba(255,255,255,0.65);
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         padding: 6px 11px;
         border-radius: 5px;
         cursor: pointer;
@@ -4636,7 +4750,7 @@ html:has(> body.page-viewer) {
         border: 1px solid rgba(255,255,255,0.08);
         border-radius: 5px;
         padding: 8px 12px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.55);
         line-height: 1.7;
         display: none;
@@ -4677,7 +4791,7 @@ html:has(> body.page-viewer) {
         top: 5px;
         left: 50%;
         transform: translateX(-50%);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         color: #72ddd4;
         font-weight: 800;
       }
@@ -4699,7 +4813,7 @@ html:has(> body.page-viewer) {
         border-radius: 5px;
         backdrop-filter: blur(8px);
         padding: 7px 9px;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.65);
       }
 
@@ -4758,7 +4872,7 @@ html:has(> body.page-viewer) {
         border: 1px solid rgba(255,255,255,0.1);
         border-radius: 5px;
         padding: 10px 12px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         line-height: 1.5;
         color: rgba(255,255,255,0.82);
       }
@@ -4810,7 +4924,7 @@ html:has(> body.page-viewer) {
       .page-viewer #inspector-panel.visible { display: flex; }
 
       .page-viewer #inspector-title {
-        font-size: 13px;
+        font-size: max(13px, var(--ci-text-min));
         font-weight: 700;
         color: #fff;
         white-space: nowrap;
@@ -4836,7 +4950,7 @@ html:has(> body.page-viewer) {
         justify-content: space-between;
         align-items: flex-start;
         gap: 8px;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
       }
 
       .page-viewer .inspector-label {
@@ -4850,14 +4964,14 @@ html:has(> body.page-viewer) {
         text-align: right;
         word-break: break-all;
         font-family: 'SF Mono', 'Fira Code', monospace;
-        font-size: 10.5px;
+        font-size: var(--ci-text-min);
       }
 
       .page-viewer .inspector-confidence {
         display: inline-block;
         padding: 1px 6px;
         border-radius: 3px;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         font-family: inherit;
       }
@@ -4877,7 +4991,7 @@ html:has(> body.page-viewer) {
         border: 1px solid rgba(255,255,255,0.12);
         border-radius: 3px;
         padding: 3px 8px;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 600;
         color: #fff;
         white-space: nowrap;
@@ -4961,7 +5075,7 @@ html:has(> body.page-viewer) {
         .page-viewer .mode-btn {
           flex: 0 0 auto;
           padding: 5px 8px;
-          font-size: 11px;
+          font-size: var(--ci-text-min);
         }
 
         .page-viewer #main-area {
@@ -4989,7 +5103,7 @@ html:has(> body.page-viewer) {
 
         .page-viewer .sidebar-tab {
           padding: 9px 4px;
-          font-size: 10px;
+          font-size: var(--ci-text-min);
         }
 
         .page-viewer #viewport {
@@ -5044,7 +5158,7 @@ html:has(> body.page-viewer) {
 
         .page-viewer .hud-btn {
           padding: 5px 8px;
-          font-size: 10px;
+          font-size: var(--ci-text-min);
         }
       }
 
@@ -5063,7 +5177,7 @@ html:has(> body.page-viewer) {
         min-width: 68px;
         margin-right: 0;
         color: var(--ci-paper);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         line-height: 0.95;
         letter-spacing: 0.1em;
@@ -5091,13 +5205,13 @@ html:has(> body.page-viewer) {
         border-radius: 5px;
         overflow: hidden;
         color: var(--ci-muted);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         text-decoration: none;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .page-viewer #workspace-menu #account-chip::before { content: 'CI'; margin-right: 6px; color: var(--ci-mint); font-size: 9px; letter-spacing: .08em; }
+      .page-viewer #workspace-menu #account-chip::before { content: 'CI'; margin-right: 6px; color: var(--ci-mint); font-size: var(--ci-text-min); letter-spacing: .08em; }
       .page-viewer #workspace-menu #account-chip:hover { color: var(--ci-paper); border-color: rgba(114,221,212,.4); background:rgba(114,221,212,.06); }
 
       .page-viewer #toolbar-session-actions {
@@ -5116,12 +5230,12 @@ html:has(> body.page-viewer) {
         padding: 0 10px;
         color: var(--ci-paper);
         cursor: pointer;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         list-style: none;
       }
       .page-viewer #share-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #share-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: 13px; }
+      .page-viewer #share-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min)); }
       .page-viewer #share-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
       .page-viewer #workspace-menu > summary {
         display: flex;
@@ -5130,12 +5244,12 @@ html:has(> body.page-viewer) {
         padding: 0 10px;
         color: var(--ci-paper);
         cursor: pointer;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         list-style: none;
       }
       .page-viewer #workspace-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #workspace-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: 13px; }
+      .page-viewer #workspace-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min)); }
       .page-viewer #workspace-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
       .page-viewer .share-menu-panel {
         position: absolute;
@@ -5165,7 +5279,7 @@ html:has(> body.page-viewer) {
         background:rgba(5,24,34,.98);
         box-shadow:0 16px 36px rgba(0,0,0,.34);
       }
-      .page-viewer .workspace-menu-heading { display:block; margin:1px 2px 5px; color:var(--ci-muted); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
+      .page-viewer .workspace-menu-heading { display:block; margin:1px 2px 5px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
       .page-viewer .workspace-menu-link {
         display:grid;
         gap:2px;
@@ -5175,16 +5289,16 @@ html:has(> body.page-viewer) {
         border-radius:5px;
         color:var(--ci-paper);
         background:rgba(255,255,255,.025);
-        font-size:11px;
+        font-size:var(--ci-text-min);
         font-weight:800;
         text-decoration:none;
       }
-      .page-viewer .workspace-menu-link small { color:var(--ci-muted); font-size:9px; font-weight:600; line-height:1.3; }
+      .page-viewer .workspace-menu-link small { color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:600; line-height:1.3; }
       /* An entry drawn as a button (src/viewer/shell-menu.ts): left-aligned and pointer-cursored like the links beside it. */
       .page-viewer .workspace-menu-button { text-align:left; cursor:pointer; font-family:inherit; }
       .page-viewer .workspace-menu-link:hover { border-color:rgba(114,221,212,.36); background:rgba(114,221,212,.08); color:var(--ci-mint); }
       .page-viewer .workspace-menu-divider { height:1px; margin:2px 0; background:rgba(255,255,255,.1); }
-      .page-viewer .share-menu-heading { display:block; margin:1px 2px 7px; color:var(--ci-muted); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
+      .page-viewer .share-menu-heading { display:block; margin:1px 2px 7px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
 
       .page-viewer .toolbar-project {
         display: flex;
@@ -5196,7 +5310,7 @@ html:has(> body.page-viewer) {
         max-width: 180px;
         overflow: hidden;
         color: var(--ci-paper);
-        font-size: 13px;
+        font-size: max(13px, var(--ci-text-min));
         font-weight: 800;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -5211,12 +5325,12 @@ html:has(> body.page-viewer) {
         gap: 1px;
         padding: 2px 8px;
         color: var(--ci-muted);
-        font-size: 9px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
         line-height: 1;
         text-transform: uppercase;
       }
-      .page-viewer .toolbar-metric strong { color: var(--ci-paper); font-size: 12px; line-height: 1; }
+      .page-viewer .toolbar-metric strong { color: var(--ci-paper); font-size: var(--ci-text-min); line-height: 1; }
       .page-viewer .toolbar-metric.jobs strong { color: var(--ci-mint); }
       .page-viewer .toolbar-metric.jobs.is-active { border-color: rgba(114,221,212,.44); background: rgba(114,221,212,.09); }
 
@@ -5228,7 +5342,7 @@ html:has(> body.page-viewer) {
         padding: 0 11px;
         color: var(--ci-paper);
         cursor: pointer;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         list-style: none;
       }
@@ -5246,17 +5360,17 @@ html:has(> body.page-viewer) {
         background: rgba(5,24,34,.98);
         box-shadow: 0 16px 36px rgba(0,0,0,.34);
       }
-      .page-viewer .view-menu-heading { display: block; margin: 1px 2px 7px; color: var(--ci-muted); font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-      .page-viewer .view-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px 9px; border-bottom: 1px solid rgba(255,255,255,.08); color: var(--ci-muted); font-size: 10px; font-weight: 700; }
-      .page-viewer .view-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; color: var(--ci-paper); font-size: 11px; cursor: pointer; }
+      .page-viewer .view-menu-heading { display: block; margin: 1px 2px 7px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+      .page-viewer .view-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px 9px; border-bottom: 1px solid rgba(255,255,255,.08); color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer .view-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; color: var(--ci-paper); font-size: var(--ci-text-min); cursor: pointer; }
       .page-viewer .view-toggle input { width: 16px; height: 16px; accent-color: var(--ci-mint); }
       /* Spatial Editor v1: job progress bar, View menu layers and actions, share entries, object fields. */
       .page-viewer .toolbar-job-bar { display: block; width: 44px; height: 3px; margin: 3px 0 2px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
       .page-viewer #toolbar-job-fill { display: block; width: 0; height: 100%; background: var(--ci-mint); transition: width .2s ease; }
       .page-viewer .view-menu-actions { display: flex; gap: 6px; margin: 0 0 8px; }
-      .page-viewer .view-menu-action { flex: 1 1 0; min-height: 30px; border: 1px solid rgba(114,221,212,.3); border-radius: 5px; background: rgba(114,221,212,.08); color: var(--ci-paper); font: inherit; font-size: 10px; font-weight: 800; cursor: pointer; }
+      .page-viewer .view-menu-action { flex: 1 1 0; min-height: 30px; border: 1px solid rgba(114,221,212,.3); border-radius: 5px; background: rgba(114,221,212,.08); color: var(--ci-paper); font: inherit; font-size: var(--ci-text-min); font-weight: 800; cursor: pointer; }
       .page-viewer .view-menu-action:hover { background: rgba(114,221,212,.18); }
-      .page-viewer .view-layer-reason { margin: -4px 0 6px; color: var(--ci-muted); font-size: 10px; line-height: 1.4; }
+      .page-viewer .view-layer-reason { margin: -4px 0 6px; color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; }
       .page-viewer .view-layer-reason[hidden] { display: none; }
       .page-viewer .view-toggle.is-disabled { color: rgba(255,255,255,.42); cursor: default; }
       .page-viewer .view-toggle input:disabled { opacity: .35; cursor: not-allowed; }
@@ -5265,17 +5379,17 @@ html:has(> body.page-viewer) {
       .page-viewer .share-entry:hover:not(:disabled) { border-color: rgba(114,221,212,.4); background: rgba(114,221,212,.08); color: var(--ci-mint); }
       .page-viewer .share-entry:disabled { cursor: not-allowed; opacity: .6; }
       .page-viewer a.share-entry { text-decoration: none; }
-      .page-viewer .share-entry-label { font-size: 11px; font-weight: 800; }
-      .page-viewer .share-entry-note { color: var(--ci-muted); font-size: 9.5px; font-weight: 600; line-height: 1.35; }
-      .page-viewer .object-field { display: grid; gap: 4px; margin: 0 0 8px; color: var(--ci-muted); font-size: 10px; font-weight: 700; }
+      .page-viewer .share-entry-label { font-size: var(--ci-text-min); font-weight: 800; }
+      .page-viewer .share-entry-note { color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; }
+      .page-viewer .object-field { display: grid; gap: 4px; margin: 0 0 8px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
       .page-viewer .object-field-row { display: flex; gap: 6px; align-items: center; }
       .page-viewer .object-field-row .ci-input { flex: 1 1 auto; min-width: 0; }
-      .page-viewer .object-link-readout { color: var(--ci-paper); font-size: 11px; font-weight: 600; }
+      .page-viewer .object-link-readout { color: var(--ci-paper); font-size: var(--ci-text-min); font-weight: 600; }
       .page-viewer .transform-fields { display: grid; gap: 6px; margin: 8px 0 2px; }
       .page-viewer .transform-fields[hidden] { display: none; }
       .page-viewer .transform-field-row { display: grid; grid-template-columns: minmax(72px, auto) repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
-      .page-viewer .transform-field-label { color: var(--ci-muted); font-size: 9.5px; font-weight: 800; }
-      .page-viewer .transform-axis { width: 100%; min-width: 0; padding: 4px 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
+      .page-viewer .transform-field-label { color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; }
+      .page-viewer .transform-axis { width: 100%; min-width: 0; padding: 4px 6px; font-size: var(--ci-text-min); font-variant-numeric: tabular-nums; }
       .page-viewer .transform-axis.is-invalid { border-color: rgba(239,154,154,.8); }
 
       .page-viewer .processing-flow { display: grid; gap: 8px; }
@@ -5289,9 +5403,9 @@ html:has(> body.page-viewer) {
         border-radius: 5px;
         background: rgba(255,255,255,.025);
       }
-      .page-viewer .processing-step strong { display:block; color:var(--ci-paper); font-size:11px; }
-      .page-viewer .processing-step span { display:block; margin-top:2px; color:var(--ci-muted); font-size:10px; line-height:1.35; }
-      .page-viewer .processing-step button { width:96px; min-height:32px; padding:0 9px; font-size:10px; text-align:center; }
+      .page-viewer .processing-step strong { display:block; color:var(--ci-paper); font-size:var(--ci-text-min); }
+      .page-viewer .processing-step span { display:block; margin-top:2px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
+      .page-viewer .processing-step button { width:96px; min-height:32px; padding:0 9px; font-size:var(--ci-text-min); text-align:center; }
 
       .page-viewer .mode-btn,
       .page-viewer .hud-btn,
@@ -5337,14 +5451,15 @@ html:has(> body.page-viewer) {
         top: 12px;
         left: 18px;
         color: var(--ci-muted);
-        font-size: 9px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         letter-spacing: 0.11em;
         text-transform: uppercase;
+        line-height: 1.2;
       }
 
       .page-viewer #sidebar-title {
-        padding-top: 9px;
+        padding-top: calc(var(--ci-text-min) * 1.2 + 2px);
         font-size: 15px;
         letter-spacing: 0.02em;
       }
@@ -5368,7 +5483,7 @@ html:has(> body.page-viewer) {
         padding: 12px 9px 12px 7px;
         border-radius: 0 var(--radius) var(--radius) 0;
         background: rgba(8, 28, 38, 0.98);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
       }
 
       .page-viewer #sidebar-tabs {
@@ -5394,7 +5509,7 @@ html:has(> body.page-viewer) {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         letter-spacing: 0.05em;
         text-align: center;
       }
@@ -5463,7 +5578,7 @@ html:has(> body.page-viewer) {
       }
       .page-viewer .project-hierarchy-heading strong {
         color: var(--ci-paper);
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         letter-spacing: 0.055em;
         text-transform: uppercase;
       }
@@ -5471,14 +5586,14 @@ html:has(> body.page-viewer) {
       .page-viewer .project-hierarchy-preview,
       .page-viewer .project-hierarchy-status {
         color: var(--ci-muted);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         line-height: 1.4;
       }
       .page-viewer .project-hierarchy-field {
         display: grid;
         gap: 4px;
         color: var(--ci-paper);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 700;
       }
       .page-viewer .project-hierarchy-field[hidden] { display: none !important; }
@@ -5518,13 +5633,13 @@ html:has(> body.page-viewer) {
       }
       .page-viewer .things-panel-heading strong {
         color: var(--ci-paper);
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         letter-spacing: 0.055em;
         text-transform: uppercase;
       }
       .page-viewer #things-panel-summary {
         color: var(--ci-muted);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         line-height: 1.4;
       }
       .page-viewer .catalogue-controls { display: grid; gap: 6px; }
@@ -5532,13 +5647,13 @@ html:has(> body.page-viewer) {
       .page-viewer .catalogue-field { display: grid; gap: 3px; min-width: 0; }
       .page-viewer .catalogue-field > span {
         color: var(--ci-muted);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         letter-spacing: 0.06em;
         text-transform: uppercase;
       }
       .page-viewer .catalogue-field .ci-input,
       .page-viewer .catalogue-field .ci-select { width: 100%; min-width: 0; box-sizing: border-box; }
-      .page-viewer .catalogue-empty { color: var(--ci-muted); font-size: 11px; line-height: 1.4; padding: 4px 2px; }
+      .page-viewer .catalogue-empty { color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; padding: 4px 2px; }
       .page-viewer #things-list { display: grid; gap: 6px; }
       .page-viewer .things-list-row { display: grid; gap: 4px; }
       .page-viewer .catalogue-relabel {
@@ -5556,12 +5671,12 @@ html:has(> body.page-viewer) {
         border-radius: 5px;
         background: rgba(8, 28, 38, 0.92);
         color: var(--ci-paper);
-        font-size: 11px;
+        font-size: var(--ci-text-min);
         cursor: pointer;
       }
       .page-viewer .catalogue-relabel button:hover:not(:disabled) { border-color: rgba(114, 221, 212, 0.7); }
       .page-viewer .catalogue-relabel button:disabled { opacity: 0.45; cursor: default; }
-      .page-viewer .catalogue-relabel-status { flex-basis: 100%; color: var(--ci-muted); font-size: 10px; }
+      .page-viewer .catalogue-relabel-status { flex-basis: 100%; color: var(--ci-muted); font-size: var(--ci-text-min); }
       .page-viewer .catalogue-relabel-status:empty { display: none; }
       .page-viewer .things-list-item {
         width: 100%;
@@ -5580,8 +5695,8 @@ html:has(> body.page-viewer) {
         border-color: rgba(114, 221, 212, 0.46);
         background: rgba(114, 221, 212, 0.1);
       }
-      .page-viewer .things-list-item strong { font-size: 12px; }
-      .page-viewer .things-list-item span { color: var(--ci-muted); font-size: 10px; }
+      .page-viewer .things-list-item strong { font-size: var(--ci-text-min); }
+      .page-viewer .things-list-item span { color: var(--ci-muted); font-size: var(--ci-text-min); }
 
       .page-viewer .project-switcher-group {
         overflow: hidden;
@@ -5599,7 +5714,7 @@ html:has(> body.page-viewer) {
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         letter-spacing: 0.055em;
         list-style: none;
@@ -5624,7 +5739,7 @@ html:has(> body.page-viewer) {
         border-radius: 999px;
         background: rgba(114,221,212,0.13);
         color: var(--ci-mint);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         letter-spacing: 0;
         text-align: center;
       }
@@ -5655,12 +5770,12 @@ html:has(> body.page-viewer) {
         border-color: rgba(114,221,212,0.46);
         background: rgba(114,221,212,0.1);
       }
-      .page-viewer .project-switcher-name { font-size: 12px; font-weight: 700; }
-      .page-viewer .project-switcher-meta { color: var(--ci-muted); font-size: 10px; }
+      .page-viewer .project-switcher-name { font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer .project-switcher-meta { color: var(--ci-muted); font-size: var(--ci-text-min); }
       .page-viewer .project-switcher-empty {
         margin: 0;
         color: var(--ci-muted);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         line-height: 1.45;
       }
 
@@ -5735,7 +5850,7 @@ html:has(> body.page-viewer) {
       .page-viewer #details-drawer-title::before {
         content: 'Details & settings';
         color: var(--ci-muted);
-        font-size: 9px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         letter-spacing: 0.11em;
         text-transform: uppercase;
@@ -5778,7 +5893,7 @@ html:has(> body.page-viewer) {
         color: var(--ci-paper);
         cursor: pointer;
         writing-mode: vertical-rl;
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         letter-spacing: 0.08em;
         text-transform: uppercase;
@@ -5801,7 +5916,7 @@ html:has(> body.page-viewer) {
         background: rgba(4, 18, 27, 0.82);
         backdrop-filter: blur(10px);
         color: var(--ci-muted);
-        font-size: 10px;
+        font-size: var(--ci-text-min);
         font-weight: 800;
         letter-spacing: 0.06em;
         text-transform: uppercase;
@@ -5831,12 +5946,14 @@ html:has(> body.page-viewer) {
           justify-content: center;
         }
 
-        .page-viewer #top-toolbar-title { min-width: 54px; font-size: 8px; }
+        .page-viewer #top-toolbar-title { min-width: 54px; font-size: var(--ci-text-min); }
+        /* At that size "Companion" does not fit: the mark keeps to "Scan", and the label says both (viewer.html). */
+        .page-viewer #top-toolbar-title > span:first-child { display: none; }
         .page-viewer .toolbar-project { max-width: 116px; padding: 0 7px; }
-        .page-viewer #toolbar-project-name { max-width: 102px; font-size: 11px; }
+        .page-viewer #toolbar-project-name { max-width: 102px; font-size: var(--ci-text-min); }
         .page-viewer .toolbar-metrics { display: none; }
         .page-viewer #view-menu > summary { min-width: 44px; width: 44px; padding: 0; justify-content: center; font-size: 0; }
-        .page-viewer #view-menu > summary::after { content: '◉'; font-size: 13px; }
+        .page-viewer #view-menu > summary::after { content: '◉'; font-size: max(13px, var(--ci-text-min)); }
         .page-viewer #share-menu > summary { min-width: 44px; width:44px; justify-content:center; padding:0; font-size:0; }
         .page-viewer #share-menu > summary::after { content:'↗'; margin:0; font-size:14px; }
         .page-viewer #workspace-menu > summary { min-width:44px; width:44px; justify-content:center; padding:0; font-size:0; }
@@ -5898,11 +6015,11 @@ html:has(> body.page-viewer) {
         .page-viewer #sidebar-header::before {
           top: 9px;
           left: 16px;
-          font-size: 8px;
+          font-size: var(--ci-text-min);
         }
 
         .page-viewer #sidebar-title {
-          padding-top: 8px;
+          padding-top: calc(var(--ci-text-min) * 1.2 + 2px);
           font-size: 14px;
         }
 
@@ -6042,11 +6159,11 @@ html:has(> body.page-viewer) {
       /* ── Details (Edit tab): what an object is, in Companion Memory's Thing fields (src/viewer/object-details-panel.ts) ── */
       .page-viewer .details-origin { margin: -2px 0 8px; }
       .page-viewer .details-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-      .page-viewer .details-units { display: flex; align-items: center; gap: 6px; color: var(--ci-muted); font-size: 10px; font-weight: 700; }
-      .page-viewer .details-units-select { min-height: 28px; padding: 0 28px 0 8px; font-size: 10px; background-position: right 7px center; }
+      .page-viewer .details-units { display: flex; align-items: center; gap: 6px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer .details-units-select { min-height: 28px; padding: 0 28px 0 8px; font-size: var(--ci-text-min); background-position: right 7px center; }
       .page-viewer .details-fields { display: grid; gap: 8px; }
       .page-viewer .details-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px 6px; align-items: center; }
-      .page-viewer .details-label { color: var(--ci-muted); font-size: 10px; font-weight: 700; }
+      .page-viewer .details-label { color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
       .page-viewer .details-row.is-dirty .details-label::after { content: ' · changed'; color: #ffb74d; font-weight: 600; }
       .page-viewer .details-inputs { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; min-width: 0; }
       .page-viewer .details-input {
@@ -6059,22 +6176,22 @@ html:has(> body.page-viewer) {
         background: rgba(8,28,38,0.92);
         color: var(--ci-paper);
         font: inherit;
-        font-size: 11px;
+        font-size: var(--ci-text-min);
       }
       .page-viewer .details-input:focus-visible { outline: none; border-color: var(--ci-mint); box-shadow: 0 0 0 3px rgba(114,221,212,0.18); }
       .page-viewer select.details-input { min-height: 28px; padding: 0 28px 0 8px; background-position: right 7px center; }
       .page-viewer textarea.details-input { resize: vertical; min-height: 40px; }
       .page-viewer .details-input[data-input="currency"] { flex: 0 0 54px; text-transform: uppercase; }
       .page-viewer .details-input.is-proposed { border-color: rgba(206,147,216,0.75); background: rgba(206,147,216,0.12); }
-      .page-viewer .details-unit { flex: 0 0 auto; color: var(--ci-muted); font-size: 10px; font-weight: 700; }
+      .page-viewer .details-unit { flex: 0 0 auto; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
       .page-viewer .details-swatch { flex: 0 0 32px; width: 32px; height: 26px; padding: 0; border: 1px solid rgba(255,255,255,0.15); border-radius: 3px; background: transparent; cursor: pointer; }
-      .page-viewer .fact-badge { padding: 1px 5px; border: 1px solid rgba(176,190,197,0.35); border-radius: 3px; color: #b0bec5; font-size: 9px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+      .page-viewer .fact-badge { padding: 1px 5px; border: 1px solid rgba(176,190,197,0.35); border-radius: 3px; color: #b0bec5; font-size: var(--ci-text-min); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
       .page-viewer .fact-badge[data-source="user"] { color: #72ddd4; border-color: rgba(114,221,212,0.5); }
       .page-viewer .fact-badge[data-source="measured"] { color: #a5d6a7; border-color: rgba(165,214,167,0.5); }
       .page-viewer .fact-badge[data-source="vision"] { color: #ce93d8; border-color: rgba(206,147,216,0.45); }
       .page-viewer .fact-badge[hidden],
       .page-viewer .details-revert[hidden] { display: none; }
-      .page-viewer .details-revert { padding: 0 3px; border: 0; background: transparent; color: rgba(255,255,255,0.6); font-size: 13px; line-height: 1; cursor: pointer; }
+      .page-viewer .details-revert { padding: 0 3px; border: 0; background: transparent; color: rgba(255,255,255,0.6); font-size: max(13px, var(--ci-text-min)); line-height: 1; cursor: pointer; }
       .page-viewer .details-revert:hover { color: #fff; }
       .page-viewer .details-actions { display: flex; gap: 6px; margin-top: 10px; }
       .page-viewer .details-actions .job-btn { flex: 1 1 0; }
@@ -6083,6 +6200,11 @@ html:has(> body.page-viewer) {
       .page-viewer .details-status[data-tone="error"] { color: #ef9a9a; }
       .page-viewer .details-status[data-tone="ok"] { color: #a5d6a7; }
       .page-viewer .tag-clear-row { margin-top: 6px; }
+
+      /* ── Fields (Edit tab): a person's own fields on an object, each edited as its type (src/viewer/object-fields-panel.ts) ── */
+      .page-viewer .own-field-type { font-weight: 600; opacity: 0.75; }
+      .page-viewer .own-field-add { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
+      .page-viewer .own-field-add select.details-input { flex: 0 0 auto; }
 
       /* ── Room map: the schematic plan over the 3D view (src/viewer/map-panel.ts). Above the object chips. ── */
       .page-viewer .schematic-map-panel {
@@ -6102,8 +6224,8 @@ html:has(> body.page-viewer) {
       }
       .page-viewer .schematic-map-panel[hidden] { display: none; }
       .page-viewer .schematic-map-header { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-      .page-viewer .schematic-map-title { flex: 1 0 auto; color: var(--ci-paper); font-size: 12px; font-weight: 800; white-space: nowrap; }
-      .page-viewer .schematic-map-scope { min-height: 26px; padding: 0 26px 0 8px; font-size: 10px; background-position: right 6px center; }
+      .page-viewer .schematic-map-title { flex: 1 0 auto; color: var(--ci-paper); font-size: var(--ci-text-min); font-weight: 800; white-space: nowrap; }
+      .page-viewer .schematic-map-scope { min-height: 26px; padding: 0 26px 0 8px; font-size: var(--ci-text-min); background-position: right 6px center; }
       .page-viewer .schematic-map-header .job-btn { padding: 4px 7px; }
       .page-viewer .schematic-map-header .job-btn.active { background: rgba(114,221,212,0.32); color: #fff; }
       .page-viewer .schematic-map-canvas { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; }
@@ -6112,7 +6234,7 @@ html:has(> body.page-viewer) {
       .page-viewer .schematic-map-canvas svg { display: block; user-select: none; -webkit-user-select: none; }
       .page-viewer .schematic-map-canvas .map-object { cursor: pointer; }
       .page-viewer .schematic-map-status,
-      .page-viewer .schematic-map-notes { padding: 5px 9px; color: var(--ci-muted); font-size: 10px; line-height: 1.4; }
+      .page-viewer .schematic-map-notes { padding: 5px 9px; color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; }
       .page-viewer .schematic-map-notes { color: #ffcc80; border-top: 1px solid rgba(255,255,255,0.06); }
       .page-viewer .schematic-map-notes[hidden] { display: none; }
 
@@ -6131,7 +6253,7 @@ html:has(> body.page-viewer) {
         box-shadow: 0 8px 32px rgba(0,0,0,0.6);
       }
       .page-viewer .add-object-prompt[hidden] { display: none; }
-      .page-viewer .add-object-title { margin-bottom: 8px; color: var(--ci-paper); font-size: 12px; font-weight: 800; }
+      .page-viewer .add-object-title { margin-bottom: 8px; color: var(--ci-paper); font-size: var(--ci-text-min); font-weight: 800; }
       .page-viewer .add-object-row { display: flex; gap: 6px; }
       .page-viewer .add-object-row .details-input { min-height: 30px; }
       .page-viewer .add-object-quick { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
@@ -6152,6 +6274,28 @@ html:has(> body.page-viewer) {
         }
       }
 
+      /* Touch targets: on a touch screen every .job-btn, and the controls of the Scan layers panel and of the external
+         splat loader, are at least 44px tall, and a layer's row 48px. A job button gets there by its padding as well,
+         because some are links and labels, which do not centre their text in a taller box the way a button does, and
+         some carry `hidden` or a class that sets display. !important for the field floor's reason above: rules such as
+         .register-actions .job-btn set a height at a higher specificity; this is a floor, not a style.
+         tests/unit/server/editor_text_targets.test.ts holds it. */
+      @media (pointer: coarse) {
+        .page-viewer .job-btn {
+          min-width: 44px;
+          min-height: 44px !important;
+          padding-top: 12px !important;
+          padding-bottom: 12px !important;
+        }
+        .page-viewer #splat-url-input,
+        .page-viewer #scan-layers-color,
+        .page-viewer #scan-layers-point-size {
+          min-height: 44px;
+        }
+        .page-viewer #scan-layers-list .layer-item { min-height: 48px; }
+        .page-viewer #scan-layers-list .layer-toggle { width: 22px; height: 22px; }
+      }
+
       /* "On this Mac" in the Splat tools (src/viewer/mac-splat-panel.ts). */
       .page-viewer #mac-splat progress, .page-viewer #mac-splat input[type="checkbox"] { accent-color: var(--ci-mint); }
       .page-viewer #mac-splat button:disabled { opacity: 0.45; cursor: default; }
@@ -6169,6 +6313,7 @@ html:has(> body.page-viewer) {
         z-index: 50;
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         padding: 8px 10px;
         border: 1px solid var(--ci-line);
@@ -6176,7 +6321,7 @@ html:has(> body.page-viewer) {
         background: rgba(4,22,32,0.88);
       }
       .page-viewer #solved-splat-bar[hidden] { display: none; }
-      .page-viewer #solved-splat-back, .page-viewer #solved-splat-share {
+      .page-viewer #solved-splat-back, .page-viewer #solved-splat-share, .page-viewer #solved-splat-send, .page-viewer #solved-splat-scan {
         flex-shrink: 0;
         display: inline-flex;
         align-items: center;
@@ -6187,34 +6332,36 @@ html:has(> body.page-viewer) {
         background: transparent;
         color: var(--ci-paper);
         font: inherit;
-        font-size: 13px;
+        font-size: max(13px, var(--ci-text-min));
         font-weight: 600;
         text-decoration: none;
         cursor: pointer;
       }
-      .page-viewer #solved-splat-share[hidden] { display: none; }
+      .page-viewer #solved-splat-share[hidden], .page-viewer #solved-splat-send[hidden], .page-viewer #solved-splat-scan[hidden] { display: none; }
+      .page-viewer #solved-splat-scan { max-width: 40%; text-overflow: ellipsis; }
+      .page-viewer #solved-splat-send:disabled { opacity: 0.45; cursor: default; }
       .page-viewer #solved-splat-status {
         flex: 1;
         min-width: 0;
         color: var(--ci-paper);
-        font-size: 12px;
+        font-size: var(--ci-text-min);
         line-height: 1.4;
       }
 
 /* ===== PAGE: viewer — added on main (photos panel, phone server, safe-area) ===== */
 /* The desktop app's phone server: its addresses can be typed into a phone, so they are selectable. */
-      .page-viewer .phone-server-url { font: 600 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ci-muted); word-break: break-all; user-select: text; }
-      .page-viewer .phone-server-note { font-size: 9px; font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
+      .page-viewer .phone-server-url { font: 600 var(--ci-text-min)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ci-muted); word-break: break-all; user-select: text; }
+      .page-viewer .phone-server-note { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
       .page-viewer .phone-server-error { color: #ffb4a8; }
 /* ── Photos tab and photo viewer (wave 25, src/viewer/photo-inventory.ts) ── */
       .page-viewer #photos-panel-content { display: grid; gap: 8px; padding: 10px 12px; }
-      .page-viewer #photos-summary { color: var(--ci-muted); font-size: 10px; line-height: 1.4; }
+      .page-viewer #photos-summary { color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; }
       .page-viewer .photo-focus-chip {
-        justify-self: start; padding: 3px 8px; border-radius: 5px; font-size: 10px; cursor: pointer;
+        justify-self: start; padding: 3px 8px; border-radius: 5px; font-size: var(--ci-text-min); cursor: pointer;
         border: 1px solid rgba(114,221,212,0.5); background: rgba(114,221,212,0.18); color: #72ddd4;
       }
       .page-viewer .photo-scan { display: grid; gap: 6px; }
-      .page-viewer .photo-scan-heading { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; color: var(--ci-paper); font-size: 11px; }
+      .page-viewer .photo-scan-heading { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; color: var(--ci-paper); font-size: var(--ci-text-min); }
       .page-viewer .photo-scan-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .page-viewer .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
       .page-viewer .photo-card {
@@ -6224,8 +6371,8 @@ html:has(> body.page-viewer) {
       .page-viewer .photo-card:hover { border-color: rgba(255,255,255,0.3); }
       .page-viewer .photo-card.active { border-color: #4fc3f7; box-shadow: 0 0 0 1px #4fc3f7 inset; }
       .page-viewer .photo-card img { aspect-ratio: var(--photo-ratio, auto); width: 100%; height: auto; max-height: 120px; object-fit: cover; border-radius: 4px; background: #102a36; display: block; }
-      .page-viewer .photo-card-caption { font-size: 10px; font-weight: 700; }
-      .page-viewer .photo-card-tags { font-size: 9px; color: var(--ci-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }/* z-index: above the object chips and the HUD buttons (both 1,000,001 at most), so nothing lies over the photo
+      .page-viewer .photo-card-caption { font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer .photo-card-tags { font-size: var(--ci-text-min); color: var(--ci-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }/* z-index: above the object chips and the HUD buttons (both 1,000,001 at most), so nothing lies over the photo
          while it is open; Close (×) gives the view back. A column that does not shrink its rows: the panel scrolls. */
       .page-viewer #photo-viewer {
         position: absolute; top: 10px; left: 10px; z-index: 1000002;
@@ -6237,7 +6384,7 @@ html:has(> body.page-viewer) {
       .page-viewer #photo-viewer[hidden] { display: none; }
       .page-viewer #photo-viewer > * { flex: none; }
       .page-viewer .pv-header { display: flex; align-items: center; gap: 4px; }
-      .page-viewer .pv-title { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .page-viewer .pv-title { flex: 1; font-size: var(--ci-text-min); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .page-viewer .pv-icon {
         min-width: 28px; height: 28px; border-radius: 6px; border: 1px solid var(--ci-line);
         background: transparent; color: var(--ci-paper); font-size: 16px; line-height: 1; cursor: pointer;
@@ -6251,7 +6398,7 @@ html:has(> body.page-viewer) {
       .page-viewer .pv-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: block; cursor: crosshair; }
       .page-viewer .pv-marker {
         position: absolute; left: var(--pv-x, 50%); top: var(--pv-y, 50%); transform: translate(-50%, -50%); max-width: 45%;
-        padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: 700; cursor: pointer;
+        padding: 2px 6px; border-radius: 10px; font-size: var(--ci-text-min); font-weight: 700; cursor: pointer;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         border: 1px solid rgba(255,255,255,0.7); background: rgba(8,28,38,0.78); color: #fff;
       }
@@ -6259,10 +6406,10 @@ html:has(> body.page-viewer) {
       .page-viewer .pv-marker.active { background: #4fc3f7; color: #04121a; border-color: #4fc3f7; z-index: 1; }/* A tag being placed by a click on the photo, while its name is asked. */
       .page-viewer .pv-marker.pv-pending { cursor: default; border-style: dashed; background: rgba(255,213,79,0.92); color: #1a1400; z-index: 2; }
       .page-viewer .pv-marker.pv-pending::before { background: #1a1400; }
-      .page-viewer .pv-note { margin: 0; font-size: 10px; line-height: 1.4; }
-      .page-viewer .pv-meta { font-size: 10px; color: var(--ci-muted); line-height: 1.4; }
+      .page-viewer .pv-note { margin: 0; font-size: var(--ci-text-min); line-height: 1.4; }
+      .page-viewer .pv-meta { font-size: var(--ci-text-min); color: var(--ci-muted); line-height: 1.4; }
       .page-viewer .pv-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-      .page-viewer .pv-fade { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--ci-muted); }
+      .page-viewer .pv-fade { display: flex; align-items: center; gap: 6px; font-size: var(--ci-text-min); color: var(--ci-muted); }
       .page-viewer .pv-fade input { width: 110px; }
       .page-viewer .pv-tags { display: flex; flex-wrap: wrap; gap: 4px; }
       .page-viewer .pv-tag {
@@ -6270,17 +6417,17 @@ html:has(> body.page-viewer) {
         border: 1px solid var(--ci-line); background: transparent; color: var(--ci-paper);
       }
       .page-viewer .pv-tag.active { border-color: #4fc3f7; background: rgba(79,195,247,0.14); }
-      .page-viewer .pv-tag-label { font-size: 11px; font-weight: 700; }
-      .page-viewer .pv-tag-category { font-size: 9px; color: var(--ci-muted); }
+      .page-viewer .pv-tag-label { font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer .pv-tag-category { font-size: var(--ci-text-min); color: var(--ci-muted); }
       .page-viewer .pv-editor { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid var(--ci-line); }
       .page-viewer .pv-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
       .page-viewer .pv-row .ci-input { flex: 1; min-width: 0; }
       .page-viewer .pv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-      .page-viewer .pv-chips .ci-select { font-size: 10px; max-width: 100%; }
+      .page-viewer .pv-chips .ci-select { font-size: var(--ci-text-min); max-width: 100%; }
       .page-viewer .pv-chips .tag-chip.suggested { border-style: dashed; border-color: rgba(255,213,79,0.7); color: #ffd54f; }
       /* The open group of the tag menu: underlined, whether or not it is the thing's category. */
       .page-viewer .pv-chips .tag-chip.open { box-shadow: inset 0 -2px 0 rgba(114,221,212,0.7); color: #fff; }
-      .page-viewer .pv-current { font-size: 11px; }
+      .page-viewer .pv-current { font-size: var(--ci-text-min); }
       @media (pointer: coarse)  {
         .page-viewer .pv-icon { min-width: 40px; height: 40px; }
         .page-viewer .pv-chips .tag-chip, .page-viewer .pv-tag, .page-viewer .pv-marker { min-height: 32px; }
@@ -6292,6 +6439,9 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-mb-8 { margin-bottom:8px; }
 .page-viewer .vu-link-block-center { display:block;text-align:center;text-decoration:none; }
 .page-viewer .vu-mt-6 { margin-top:6px; }
+.page-viewer .vu-shrink-0 { flex-shrink:0; }
+/* The Scan layers panel's download link fills its row, as the other download links do. */
+.page-viewer #scan-layers-download { flex:1;text-align:center;text-decoration:none; }
 .page-viewer .vu-w-full { width:100%; }
 .page-viewer .vu-mt-8 { margin-top:8px; }
 .page-viewer .vu-check-row-spaced { display:flex;align-items:center;gap:8px;margin:12px 0 6px; }
@@ -6305,7 +6455,7 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-flex-full { flex:1 1 100%; }
 .page-viewer .vu-w-full-mt-6 { width:100%;margin-top:6px; }
 .page-viewer .vu-m-12-0-8 { margin:12px 0 8px; }
-.page-viewer .vu-text-input-full { width:100%;box-sizing:border-box;margin-bottom:6px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:11px;padding:7px 8px;outline:none; }
+.page-viewer .vu-text-input-full { width:100%;box-sizing:border-box;margin-bottom:6px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:var(--ci-text-min);padding:7px 8px;outline:none; }
 .page-viewer .vu-mt-6-wrap { margin-top:6px;overflow-wrap:anywhere; }
 .page-viewer .vu-mb-8-dim { margin-bottom:8px;opacity:0.75; }
 .page-viewer .vu-check-row-mb-6 { display:flex;align-items:center;gap:8px;margin-bottom:6px; }
@@ -6322,21 +6472,21 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-check-row-mb-10 { display:flex;align-items:center;gap:8px;margin-bottom:10px; }
 .page-viewer .vu-mb-6 { margin-bottom:6px; }
 .page-viewer .vu-btn-row-mb-6 { display:flex;gap:6px;margin-bottom:6px; }
-.page-viewer .vu-text-input-flex { flex:1;min-width:0;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:11px;padding:6px 8px;outline:none; }
+.page-viewer .vu-text-input-flex { flex:1;min-width:0;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:var(--ci-text-min);padding:6px 8px;outline:none; }
 .page-viewer .vu-check-row-mt-6 { display:flex;align-items:center;gap:8px;margin-top:6px; }
 .page-viewer .vu-mt-12 { margin-top:12px; }
 .page-viewer .vu-pointer { cursor:pointer; }
 .page-viewer .vu-my-6 { margin:6px 0; }
 .page-viewer .vu-label-btn { display:block;text-align:center;cursor:pointer; }
 .page-viewer .is-hidden { display: none !important; }
-.page-viewer .vu-save-status { font-size:11px;min-height:0;margin:0 0 8px; }
-.page-viewer .vu-obj-name { font-size:13px;font-weight:700;color:#fff;margin-bottom:6px;word-break:break-all; }
-.page-viewer .vu-obj-meta { font-size:11px;color:rgba(255,255,255,0.4);line-height:1.7; }
+.page-viewer .vu-save-status { font-size:var(--ci-text-min);min-height:0;margin:0 0 8px; }
+.page-viewer .vu-obj-name { font-size:max(13px, var(--ci-text-min));font-weight:700;color:#fff;margin-bottom:6px;word-break:break-all; }
+.page-viewer .vu-obj-meta { font-size:var(--ci-text-min);color:rgba(255,255,255,0.4);line-height:1.7; }
 .page-viewer .vu-w-full-mt-7 { width:100%;margin-top:7px; }
-.page-viewer .vu-textarea-full { width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:12px;padding:8px;resize:vertical;min-height:64px;outline:none;font-family:inherit; }
-.page-viewer .vu-btn-accent { margin-top:6px;width:100%;padding:6px;background:rgba(114,221,212,0.15);border:1px solid rgba(114,221,212,0.3);border-radius:3px;color:#72ddd4;font-size:11px;font-weight:700;cursor:pointer; }
-.page-viewer .vu-btn-danger { width:100%;padding:6px;background:rgba(239,154,154,0.12);border:1px solid rgba(239,154,154,0.3);border-radius:3px;color:#ef9a9a;font-size:11px;font-weight:700;cursor:pointer; }
-.page-viewer .vu-hint-dim { font-size:12px;opacity:0.6; }
+.page-viewer .vu-textarea-full { width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:var(--ci-text-min);padding:8px;resize:vertical;min-height:64px;outline:none;font-family:inherit; }
+.page-viewer .vu-btn-accent { margin-top:6px;width:100%;padding:6px;background:rgba(114,221,212,0.15);border:1px solid rgba(114,221,212,0.3);border-radius:3px;color:#72ddd4;font-size:var(--ci-text-min);font-weight:700;cursor:pointer; }
+.page-viewer .vu-btn-danger { width:100%;padding:6px;background:rgba(239,154,154,0.12);border:1px solid rgba(239,154,154,0.3);border-radius:3px;color:#ef9a9a;font-size:var(--ci-text-min);font-weight:700;cursor:pointer; }
+.page-viewer .vu-hint-dim { font-size:var(--ci-text-min);opacity:0.6; }
 .page-viewer .vu-dim-60 { opacity:0.6; }
 
 /* ===== COMPONENT: viewer-geomap (src/viewer/geomap.ts) ===== */
@@ -6569,6 +6719,67 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-save-status.is-error { color: #ef9a9a; }
 .page-viewer .vu-save-status.is-ok { color: #66bb6a; }
 .page-viewer .vu-save-status.is-muted { color: rgba(255,255,255,0.6); }
+/* A save that lost to someone else's newer change (TAM-7). */
+.page-viewer .vu-save-status.is-warn { color: #ffcc80; }
+
+/* ===== COMPONENT: geo-placement (src/viewer/geo-placement-map.ts): the dialog a scan is placed on a map with; the Place on
+   map dialog (place-georef-map.ts) uses the same classes. ===== */
+.page-viewer .geo-placement {position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;background:rgba(2,12,18,0.62);}
+.page-viewer .geo-placement[hidden] {display:none;}
+.page-viewer .geo-placement-card {width:min(1100px,calc(100vw - 24px));height:min(760px,calc(100vh - 24px));display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#0a222e;color:#eff0f0;border:1px solid rgba(114,221,212,0.35);font:13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
+.page-viewer .geo-placement-head {display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,0.1);}
+.page-viewer .geo-placement-head h2 {flex:1;margin:0;font-size:15px;font-weight:700;}
+.page-viewer .geo-placement-body {flex:1;display:flex;min-height:0;}
+.page-viewer .geo-placement-map {flex:1;min-width:0;position:relative;background:#0a222e;}
+.page-viewer .geo-placement-form {width:290px;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-left:1px solid rgba(255,255,255,0.1);}
+.page-viewer .geo-placement-form label {display:flex;flex-direction:column;gap:3px;font-size:12px;color:rgba(239,240,240,0.8);}
+.page-viewer .geo-placement-form input,.page-viewer .geo-placement-form select {min-height:32px;padding:0 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.06);color:#fff;font:inherit;}
+.page-viewer .geo-placement-row {display:flex;flex-wrap:wrap;gap:6px;}
+.page-viewer .geo-placement button {min-height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,0.26);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:600;cursor:pointer;}
+.page-viewer .geo-placement button[disabled] {opacity:0.45;cursor:default;}
+.page-viewer .geo-placement button.geo-placement-save {background:#72ddd4;color:#062029;border-color:#72ddd4;}
+.page-viewer .geo-placement-note {font-size:12px;color:rgba(239,240,240,0.72);}
+.page-viewer .geo-placement-status {min-height:18px;font-size:12px;}
+.page-viewer .geo-placement-status[data-tone="ok"] {color:#8be0a4;}
+.page-viewer .geo-placement-status[data-tone="warn"] {color:#ffb74d;}
+.page-viewer .geo-placement-status[data-tone="error"] {color:#ff8a80;}
+.page-viewer .geo-placement-rose {position:absolute;left:10px;bottom:34px;z-index:900;width:64px;height:64px;pointer-events:none;}
+.page-viewer .geo-placement-handle {width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#72ddd4;border:2px solid #062029;box-shadow:0 0 0 2px rgba(114,221,212,0.5);}
+.page-viewer .geo-placement-handle.turn {background:#ffb74d;box-shadow:0 0 0 2px rgba(255,183,77,0.5);}
+
+/* ===== COMPONENT: place-georef (src/viewer/place-georef-map.ts). No text under 12px; buttons a finger can hit. ===== */
+.page-viewer .place-georef-warn {color:#ffb74d;}
+.page-viewer .place-georef-legend {list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:12px;color:rgba(239,240,240,0.8);}
+.page-viewer .place-georef-legend li {display:flex;align-items:center;gap:6px;}
+.page-viewer .place-georef-swatch {flex:none;width:18px;height:0;border-top:2px solid #72ddd4;}
+.page-viewer .place-georef-swatch[data-role="by-hand"] {border-top:2px dashed #eff0f0;}
+.page-viewer .place-georef-swatch[data-role="stays"] {border-top:2px dotted #9aa5ab;}
+.page-viewer .place-georef details summary {cursor:pointer;font-size:12px;font-weight:600;}
+.page-viewer .place-georef .georef-history-list {list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px;}
+.page-viewer .place-georef .georef-history-row {display:grid;gap:2px;font-size:12px;}
+.page-viewer .place-georef .georef-history-title {font-weight:600;}
+.page-viewer .place-georef .georef-history-ended {color:rgba(239,240,240,0.72);}
+@media (pointer: coarse){.page-viewer .place-georef button {min-height:44px;}}
+
+/* ===== COMPONENT: map-plane, the desktop editor's panel (src/viewer/map-plane-panel.ts) ===== */
+.page-viewer #map-plane-panel {position:absolute;right:14px;bottom:62px;z-index:1000001;width:256px;max-width:calc(100% - 28px);box-sizing:border-box;padding:8px 10px;border-radius:10px;background:rgba(8,28,38,0.92);border:1px solid rgba(255,255,255,0.12);color:#eff0f0;font:12px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
+.page-viewer #map-plane-panel[hidden] {display:none;}
+.page-viewer .map-plane-head {display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;}
+.page-viewer .map-plane-head label {display:flex;align-items:center;gap:6px;font-weight:400;color:rgba(239,240,240,0.8);}
+.page-viewer .map-plane-head input {width:84px;accent-color:#72ddd4;}
+.page-viewer .map-plane-status,.page-viewer .map-plane-credit,.page-viewer .map-plane-nudge-status {margin:4px 0 0;color:rgba(239,240,240,0.82);}
+.page-viewer .map-plane-status strong {color:#fff;}
+.page-viewer .map-plane-credit a {color:#72ddd4;}
+.page-viewer .map-plane-row {display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:5px;}
+.page-viewer .map-plane-row:empty {display:none;}
+.page-viewer #map-plane-panel button,.page-viewer #map-plane-panel select {min-height:26px;padding:0 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.26);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:600;cursor:pointer;}
+.page-viewer #map-plane-panel button[disabled] {opacity:0.45;cursor:default;}
+.page-viewer #map-plane-panel button.map-plane-save {background:#72ddd4;color:#062029;border-color:#72ddd4;}
+.page-viewer .map-plane-nudge {margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.1);}
+.page-viewer .map-plane-nudge-status[data-tone="warn"] {color:#ffb74d;}
+.page-viewer .map-plane-nudge-status[data-tone="error"] {color:#ff8a80;}
+.page-viewer .map-plane-nudge-status[data-tone="ok"] {color:#8be0a4;}
+@media (pointer: coarse){.page-viewer #map-plane-panel {font-size:14px;}.page-viewer #map-plane-panel button,.page-viewer #map-plane-panel select {min-height:44px;}}
 
 /* ################################################################
  * SHARED COMPONENTS: src/ui, src/geo, src/ar
@@ -6710,6 +6921,18 @@ html:has(> body.page-viewer) {
 .cs-btn.cs-btn-danger { background: #c93a40; border-color: #ff8a8f; color: #fff; }
 .ftue-control { margin-top: 6px; }
 .ftue-row .cs-server-form { margin-top: 10px; }
+/* The Companion Account screen (src/ui/portal-sign-in-dialog.ts), on the scanner and the editor: the code is the largest
+   text, the Portal's address next. */
+.cs-portal { display: grid; gap: 12px; }
+.cs-portal-code {
+  font-size: clamp(34px, 11vw, 52px); font-weight: 800; letter-spacing: .08em; line-height: 1.1; text-align: center;
+  color: #eff0f0; font-variant-numeric: tabular-nums; -webkit-user-select: all; user-select: all;
+}
+.cs-portal-address { font-size: 20px; font-weight: 700; text-align: center; color: #72ddd4; overflow-wrap: anywhere; }
+.cs-portal-countdown { text-align: center; color: rgba(239,240,240,.78); font-variant-numeric: tabular-nums; }
+.cs-portal-setting summary { cursor: pointer; color: rgba(239,240,240,.78); min-height: 44px; display: flex; align-items: center; }
+.cs-portal-qr { margin: 0; display: grid; justify-items: center; gap: 6px; color: rgba(239,240,240,.78); }
+.cs-portal-qr svg { display: block; border-radius: 5px; }
 /* Drawn in the page, over an AR session (overArSession below). */
 .cs-shade { position: fixed; inset: 0; z-index: 2147483646; background: rgba(4,22,32,.72); }
 .cs-dialog.cs-in-page { position: fixed; left: 0; right: 0; z-index: 2147483647; }
@@ -7404,7 +7627,7 @@ html:has(:where(.page-xr-world)), .page-xr-world {
 }
 .page-xr-world .eyebrow {
   color: var(--accent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -7420,6 +7643,9 @@ html:has(:where(.page-xr-world)), .page-xr-world {
   border-radius: 5px;
   background: var(--panel);
   box-shadow: 0 10px 40px rgba(0,0,0,0.35);
+  /* With the scan layers open on a short window, the panel scrolls rather than run off the top. */
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
 }
 .page-xr-world #xr-status {
   font-size: 15px;
@@ -7451,11 +7677,54 @@ html:has(:where(.page-xr-world)), .page-xr-world {
 .page-xr-world .help {
   list-style: none;
   margin-top: 12px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--ink-soft);
 }
-.page-xr-world .help strong { color: var(--ink); font-weight: 700; }
+.page-xr-world .help strong, .page-xr-world .layers-help strong { color: var(--ink); font-weight: 700; }
+
+/* Scan layers (src/viewer/xr-scan-layers.ts): a row and a switch per layer, at least 48 px tall, the target Meta
+   asks for in a headset browser, and text of 14 px or more. */
+.page-xr-world .layers { margin-top: 12px; border-top: 1px solid var(--edge); }
+.page-xr-world .layers > summary { padding: 13px 0; font-size: 15px; font-weight: 700; line-height: 22px; cursor: pointer; }
+.page-xr-world .layers-status, .page-xr-world .layers-help { margin: 4px 0 8px; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+.page-xr-world .layers-list { max-height: 40vh; overflow-y: auto; }
+.page-xr-world .layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--edge);
+  cursor: pointer;
+}
+.page-xr-world .layer-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.page-xr-world .layer-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.page-xr-world .layer-meta { font-size: 14px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.page-xr-world .layer-toggle { flex-shrink: 0; width: 28px; height: 28px; accent-color: var(--accent); cursor: pointer; }
+.page-xr-world .layer-toggle:disabled { cursor: not-allowed; }
+
+/* On a touch screen no text is under 14 px, the editor's floor there (--ci-text-min). Everything else here is already. */
+@media (pointer: coarse) {
+  .page-xr-world .eyebrow { font-size: 14px; }
+}
+
+/* ===== COMPONENT: xr-map (src/viewer/map-plane-panel.ts). Rows of 48 px and text of 14 px or more: the headset browser's
+   targets, as xr-world.html's own rows have. ===== */
+.page-xr-world .xr-map {margin-top:12px;border-top:1px solid var(--edge,rgba(239,240,240,0.18));padding-top:6px;}
+.page-xr-world .xr-map[hidden] {display:none;}
+.page-xr-world .xr-map-switch {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;font-size:15px;font-weight:700;cursor:pointer;}
+.page-xr-world .xr-map-switch input {width:28px;height:28px;accent-color:var(--accent,#72ddd4);cursor:pointer;}
+.page-xr-world .xr-map-switch input:disabled {cursor:not-allowed;}
+.page-xr-world .xr-map-opacity {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;font-size:14px;color:var(--ink-soft,rgba(248,250,252,0.7));}
+.page-xr-world .xr-map-opacity input {flex:1;max-width:220px;height:28px;accent-color:var(--accent,#72ddd4);}
+.page-xr-world .xr-map-status,.page-xr-world .xr-map-credit,.page-xr-world .xr-map-help {margin:4px 0;font-size:14px;line-height:1.5;color:var(--ink-soft,rgba(248,250,252,0.7));}
+.page-xr-world .xr-map-status strong,.page-xr-world .xr-map-help strong {color:var(--ink,#eff0f0);}
+.page-xr-world .xr-map-credit a {color:var(--accent,#72ddd4);}
+.page-xr-world .xr-map-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.page-xr-world .xr-map-actions:empty {display:none;}
+.page-xr-world .xr-map-actions button {min-height:48px;padding:0 16px;border-radius:999px;border:1px solid rgba(114,221,212,0.5);background:rgba(114,221,212,0.16);color:var(--accent,#72ddd4);font:inherit;font-size:15px;font-weight:700;cursor:pointer;}
 
 /* ===== PAGE: 404 ===== */
 .page-404 {

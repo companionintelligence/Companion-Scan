@@ -8,6 +8,9 @@
  * through the same client (src/world/georef-client.ts); this is the same by numbers, so the whole pipeline works before it.
  *
  * It writes text with `textContent` only: nothing a server or a person typed reaches `innerHTML`.
+ *
+ * G29: "Place on map" opens the map editor of the same record (./place-georef-map.ts, through the host), and Clear location and
+ * History are ./place-georef-history.ts's, mounted on this panel's markup with the Place copy it holds.
  */
 import {
   adoptGeoreferenceOutcome,
@@ -42,6 +45,8 @@ import {
   useEstimateLabel,
   valuesFromRecord,
 } from './georeference-form.ts'
+import { mountPlaceLocationHistory, type PlaceLocationHistory } from './place-georef-history.ts'
+import { PLACE_ON_MAP_LABEL } from './place-georef-model.ts'
 
 /** What the panel needs from the editor. */
 export interface LocationPanelHost {
@@ -51,6 +56,8 @@ export interface LocationPanelHost {
   worldIsMirrored: () => boolean
   /** Called after a location was saved: the editor reloads the world, which the server has placed again. */
   worldChanged: () => void
+  /** Opens the Place on map editor (G29). The panel shows no "Place on map" button without it. */
+  placeOnMap?: () => void
 }
 
 export interface LocationPanel {
@@ -97,6 +104,11 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
   const oldScans = byId('georef-old-scans')
   if (!status || !claim || !estimateButton || !estimateNote || !saveButton || !confirmButton || !message || !earlierFrame || !replacesConfirmed || !oldScans) return null
   if (!geoidField || !heightNoteLine) return null
+  const placeOnMapButton = byId<HTMLButtonElement>('georef-place-on-map')
+  const clearButton = byId<HTMLButtonElement>('georef-clear')
+  const historySection = byId<HTMLDetailsElement>('georef-history')
+  const historyList = byId('georef-history-list')
+  const historyNote = byId('georef-history-note')
 
   let place: Project | null = null
   let state: FormState = { values: startingValues(), seed: null }
@@ -149,6 +161,8 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     for (const input of Object.values(inputs)) if (input) input.disabled = !hasPlace || busy
     saveButton.disabled = !hasPlace || busy
     confirmButton.disabled = !hasPlace || busy
+    if (placeOnMapButton) placeOnMapButton.disabled = !hasPlace || busy
+    historyUi?.render()
   }
 
   let estimate: Awaited<ReturnType<typeof fetchGeoreferenceSeed>> = null
@@ -163,7 +177,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
    * start, so the last draft and the last message go. The editor's own refreshes (`opened` false) leave a draft and a message alone,
    * and say nothing when the read fails: the form still holds the last good one.
    */
-  const reload = async (opened: boolean) => {
+  const reload = async (opened: boolean, keepMessage = false) => {
     if (!opened && (dirty || busy)) return
     const mine = ++reads
     if (opened) {
@@ -192,7 +206,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     if (opened) {
       if (!projectId) say('Choose a Place to set its location.')
       else if (!record) say('This Place could not be read. Check the connection and try again.', 'error')
-      else say('')
+      else if (!keepMessage) say('')
       if (focusWhenRead && record) inputs.lat?.focus()
       focusWhenRead = false
     }
@@ -221,6 +235,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
       render()
       renderEstimateButton()
       say(confirmed ? CONFIRMED_MESSAGE : SAVED_APPROXIMATE_MESSAGE)
+      void historyUi?.reload()
       host.worldChanged()
       return
     }
@@ -231,12 +246,34 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
       render()
       renderEstimateButton()
       say(GEOREFERENCE_CONFLICT_TEXT, 'error')
+      void historyUi?.reload()
       return
     }
     render()
     renderEstimateButton()
     if (outcome.status === 'invalid') say(`The server did not accept these numbers. ${outcome.reasons.join(' ')}`, 'error')
     else say(outcome.reason, 'error')
+  }
+
+  // Clear location and History (G29): what they name is the Place copy this panel holds, and after either the panel reads the
+  // Place again, as when it is opened, keeping the words that say what happened.
+  const historyUi: PlaceLocationHistory | null = clearButton && historySection && historyList && historyNote
+    ? mountPlaceLocationHistory({
+      projectId: host.projectId,
+      place: () => place,
+      busy: () => busy,
+      hasDraft: () => dirty,
+      changed: () => {
+        void reload(true, true)
+        host.worldChanged()
+      },
+      say,
+    }, { clear: clearButton, history: historySection, list: historyList, note: historyNote })
+    : null
+  if (placeOnMapButton) {
+    placeOnMapButton.textContent = PLACE_ON_MAP_LABEL
+    placeOnMapButton.hidden = !host.placeOnMap
+    placeOnMapButton.addEventListener('click', () => host.placeOnMap?.())
   }
 
   render()

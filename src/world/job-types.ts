@@ -15,7 +15,6 @@
 import type { WorldJobType } from './types.ts'
 
 export const SCAN_REQUIRED_JOB_TYPES: readonly WorldJobType[] = [
-  'align-scan',
   'extract-layers',
   'semantic-pass',
   'depth-reconstruct',

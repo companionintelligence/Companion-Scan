@@ -15,11 +15,17 @@ import { mountSplatSolveCard, SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../../src/
 import {
   findSolvedSplat,
   readSolvedSplat,
+  readSolvedSplatPly,
   solvedSplatCamera,
   solvedSplatIdFrom,
+  SIGN_IN_TO_SEND_TEXT,
   solvedSplatPage,
+  solvedSplatSendAccess,
   solvedSplatSummary,
+  solvedSplatTargets,
 } from '../../../src/viewer/solved-splat.ts'
+import { plyHeaderBytes, sendDeviceSplat, sendRefusalText, splatLayerPath } from '../../../src/viewer/device-splat-send.ts'
+import { SPLAT_BUDGETS } from '../../../src/viewer/splat-budget.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -163,12 +169,164 @@ test('a refusal from the native layer is said under the card', async () => {
 
 // ── The page, the plugin and the project agree ─────────────────────────────────
 
+// ── Send to server (src/viewer/device-splat-send.ts) ──
+
+/** A PLY's first bytes as SplatKit writes them, then rows: what the send reads its header from. */
+function ply(rows = 2): Blob {
+  const header = 'ply\nformat binary_little_endian 1.0\ncomment splatelier: turned 180 degrees about z from a y-up world\n'
+    + `element vertex ${rows}\nproperty float x\nend_header\n`
+  return new Blob([header, new Uint8Array(rows * 4)])
+}
+
+interface Sent { url: string, init: RequestInit }
+
+function server(...answers: Array<Response | Error>) {
+  const sent: Sent[] = []
+  const fetcher = (async (url: string, init: RequestInit) => {
+    sent.push({ url, init })
+    const next = answers.shift()
+    if (!next) throw new Error('no answer left')
+    if (next instanceof Error) throw next
+    return next
+  }) as unknown as typeof fetch
+  return { sent, fetcher }
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const UPLOAD = { scanFile: '1700000000001_room.glb', trained: 'own-session' as const, background: SPLAT.backgroundSplatCount }
+
+test('the phone\'s splat is sent as its PLY, read through the web view\'s file URL', async () => {
+  const asked: string[] = []
+  const fetcher = (async (url: string) => {
+    asked.push(url)
+    return new Response(new Uint8Array([1, 2, 3, 4]))
+  }) as unknown as typeof fetch
+  const blob = await readSolvedSplatPly(SPLAT, (path) => `capacitor://localhost/_capacitor_file_${path}`, fetcher)
+  assert.deepEqual(asked, [`capacitor://localhost/_capacitor_file_${SPLAT.plyPath}`])
+  assert.equal(blob.size, 4)
+  await assert.rejects(readSolvedSplatPly(SPLAT, (path) => path, (async () => new Response('', { status: 404 })) as unknown as typeof fetch), /HTTP 404/)
+})
+
+test('the scans a splat can be sent to are the server\'s, newest first; none when no server answers', async () => {
+  const listing = [{ filename: 'b.glb' }, { filename: 'a.glb' }, { filename: '../x.glb' }, { filename: 'notes.txt' }, null]
+  assert.deepEqual(await solvedSplatTargets('/scans', (async () => json(200, listing)) as unknown as typeof fetch), ['b.glb', 'a.glb'])
+  assert.deepEqual(await solvedSplatTargets('/scans', (async () => json(401, { error: 'Sign in' })) as unknown as typeof fetch), [])
+  assert.deepEqual(await solvedSplatTargets('/scans', (async () => { throw new TypeError('offline') }) as unknown as typeof fetch), [])
+  assert.deepEqual(await solvedSplatTargets('/scans', (async () => json(200, { scans: [] })) as unknown as typeof fetch), [])
+})
+
+test('the phone offers Send only signed in to a server with sign-in on; signed out it says to sign in; sign-in off, nothing', async () => {
+  const asked: Array<{ url: string; init?: RequestInit }> = []
+  const answering = (reply: () => Response) => (async (url: string, init?: RequestInit) => {
+    asked.push({ url, init })
+    return reply()
+  }) as unknown as typeof fetch
+  const whoami = 'https://scan.example.org/authenticate/whoami'
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(200, { sub: 'u1', name: 'A' })), { credentials: 'include' }), 'signed-in')
+  assert.deepEqual(asked, [{ url: whoami, init: { credentials: 'include' } }])
+  // Sign-in on, and no session: the send would be refused, so the page says what would let it in.
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(401, { error: 'Not signed in' }))), 'sign-in-first')
+  assert.match(SIGN_IN_TO_SEND_TEXT, /^Sign in with your Companion Account/)
+  // Sign-in off has no whoami: only a world's owner token lets a splat in, and the phone holds none.
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(404, { error: 'Not Found' }))), 'cannot-send')
+  // An account the server does not allow, an answer from something else, or no server at all.
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(403, { error: 'Not authorized for this scanner' }))), 'cannot-send')
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(500, {}))), 'cannot-send')
+  // A 200 that names no account is not whoami's: a page answered for every path, say, in front of a server without it.
+  const page = () => new Response('<!doctype html><title>Scan</title>', { status: 200, headers: { 'content-type': 'text/html' } })
+  assert.equal(await solvedSplatSendAccess(whoami, answering(page)), 'cannot-send')
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(200, {}))), 'cannot-send')
+  assert.equal(await solvedSplatSendAccess(whoami, answering(() => json(200, { sub: '' }))), 'cannot-send')
+  assert.equal(await solvedSplatSendAccess(whoami, (async () => { throw new TypeError('offline') }) as unknown as typeof fetch), 'cannot-send')
+  // The editor asks it before it lists the server's scans, and offers Send for 'signed-in' alone.
+  const viewer = read('src/viewer/viewer.ts')
+  const offer = viewer.slice(viewer.indexOf('async function offerSolvedSplatSend'), viewer.indexOf('// ─── Boot'))
+  assert.match(offer, /solvedSplatSendAccess\(apiUrl\('\/authenticate\/whoami'\)/)
+  assert.match(offer, /if \(access === 'sign-in-first'\) status\.textContent = `\$\{solvedSplatSummary\(splat\)\}\. \$\{SIGN_IN_TO_SEND_TEXT\}`/)
+  assert.ok(offer.indexOf('if (access !== \'signed-in\') return') < offer.indexOf('solvedSplatTargets('), 'asked before the scans are listed')
+})
+
+test('the upload path says where the splat was trained, its background, and a session only when it is one', () => {
+  assert.equal(splatLayerPath(UPLOAD), '/scans/1700000000001_room.glb/splat-layer?trained=own-session&background=6000')
+  assert.equal(
+    splatLayerPath({ ...UPLOAD, trained: 'scan-session', sessionId: 'sess-123-abc' }, true),
+    '/scans/1700000000001_room.glb/splat-layer?trained=scan-session&background=6000&session=sess-123-abc&check=1',
+  )
+  assert.equal(splatLayerPath({ ...UPLOAD, scanFile: 'a b#.glb', sessionId: 'local-1' }), '/scans/a%20b%23.glb/splat-layer?trained=own-session&background=6000')
+})
+
+test('the PLY\'s header goes first, alone, then the whole PLY; success says what the layer holds', async () => {
+  const { sent, fetcher } = server(json(200, { ok: true, gaussians: 2, bytes: 1 }), json(201, { layer: { count: 1234 }, replaced: false }))
+  const phases: string[] = []
+  const outcome = await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (path) => `https://scan.example.org${path}`, fetcher, onPhase: (p) => phases.push(p) })
+  assert.deepEqual(outcome, { ok: true, replaced: false, gaussians: 1234, text: 'Sent: the scan\'s splat layer now holds 1,234 Gaussians.' })
+  assert.deepEqual(phases, ['checking', 'sending'])
+  assert.deepEqual(sent.map((s) => s.url), [
+    'https://scan.example.org/scans/1700000000001_room.glb/splat-layer?trained=own-session&background=6000&check=1',
+    'https://scan.example.org/scans/1700000000001_room.glb/splat-layer?trained=own-session&background=6000',
+  ])
+  assert.ok(sent.every((s) => s.init.method === 'POST' && (s.init.headers as Record<string, string>)['Content-Type'] === 'application/octet-stream'))
+  const header = sent[0]!.init.body as Uint8Array
+  assert.ok(new TextDecoder().decode(header).endsWith('end_header\n'), 'only the header is checked')
+  assert.equal((sent[1]!.init.body as Blob).size, ply().size)
+  const again = server(json(200, { ok: true }), json(200, { layer: { count: 5 }, replaced: true }))
+  assert.equal((await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher: again.fetcher })).text,
+    'Sent: the scan\'s splat layer now holds 5 Gaussians, in place of the one it had.')
+})
+
+test('each refusal is said in words, and a refusal of the header sends nothing more', async () => {
+  const cases: Array<[number, unknown, RegExp]> = [
+    // A 401 asks for what the server says is missing: the session with sign-in on, the owner's link with it off.
+    [401, { error: 'Sign in with your Companion Account to use this Scan.', code: 'needs-session' }, /^Only the scan's owner can send it a splat\. Sign in with your Companion Account, then send it again\.$/],
+    [401, { error: 'Only the scan\'s owner may send it a splat', code: 'needs-owner-token' }, /^Only the scan's owner can send it a splat\. Open the scan with its owner's link, then send it again\.$/],
+    // One that names neither asks for nothing that might not work.
+    [401, { error: 'A owner token is required' }, /^Only the scan's owner can send it a splat, and the server did not take this send as the owner's\.$/],
+    [403, { error: 'owner capability required' }, /this link is not the owner's/],
+    [404, { error: 'Scan not found' }, /no longer has this scan/],
+    [408, { error: 'stopped' }, /upload stopped/],
+    // A pause may pass on another try; a rate the server will not wait for needs a faster connection, not the same one.
+    [408, { error: 'The upload stopped: nothing arrived for 120 s.', code: 'timeout' }, /^The upload stopped before it ended\. Try again\.$/],
+    [408, { error: 'The upload was too slow', code: 'too-slow' }, /^The upload was too slow for the server, which makes one splat at a time\. Send it again over a faster connection\.$/],
+    [408, { error: 'The upload took longer than 60 minutes', code: 'too-long' }, /^The upload was too slow for the server, which makes one splat at a time\. Send it again over a faster connection\.$/],
+    [413, { error: 'It holds 9000000 Gaussians, more than the 8000000 the server takes for one splat.' }, /did not take this splat\. It holds 9000000/],
+    [415, { error: 'This is an SPZ file, and the server cannot read SPZ.' }, /cannot read SPZ/],
+    [422, { error: 'Its PLY does not say which way up it is' }, /which way up/],
+    [400, { error: 'Its header declares 3 Gaussians' }, /declares 3 Gaussians/],
+    [503, { error: 'busy', code: 'busy' }, /another splat into a layer\. Try again in a moment/],
+    [500, { error: 'boom' }, /could not make this splat into a layer \(HTTP 500\)/],
+  ]
+  for (const [status, body, words] of cases) {
+    assert.match(sendRefusalText(status, body), words, String(status))
+    const { sent, fetcher } = server(json(status, body))
+    const outcome = await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher })
+    assert.equal(outcome.ok, false)
+    assert.match(outcome.text, words, String(status))
+    assert.equal(sent.length, 1, `${status}: the PLY is not sent after its header is refused`)
+  }
+  // Refused after the header passed: the whole PLY's own refusal.
+  const late = server(json(200, { ok: true }), json(422, { error: 'Gaussian 7 of the splat has a value that is not a finite number' }))
+  assert.match((await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher: late.fetcher })).text, /Gaussian 7/)
+  // A connection that ends: the server may have answered, but the page cannot tell.
+  const cut = server(json(200, { ok: true }), new TypeError('Load failed'))
+  assert.deepEqual(await sendDeviceSplat({ upload: UPLOAD, ply: ply(), url: (p) => p, fetcher: cut.fetcher }),
+    { ok: false, text: 'The connection to the server ended before it answered. Try again.' })
+})
+
+test('a splat larger than the server takes, or a file that is not a PLY, is not sent at all', async () => {
+  const { sent, fetcher } = server()
+  const huge = { size: SPLAT_BUDGETS.desktop.maxBytes + 1, slice: () => new Blob() } as unknown as Blob
+  assert.match((await sendDeviceSplat({ upload: UPLOAD, ply: huge, url: (p) => p, fetcher })).text, /more than the 1074 MB the server takes/)
+  assert.match((await sendDeviceSplat({ upload: UPLOAD, ply: new Blob([new Uint8Array([0x1f, 0x8b, 8])]), url: (p) => p, fetcher })).text, /not a PLY/)
+  assert.equal(sent.length, 0)
+  assert.equal(plyHeaderBytes(new TextEncoder().encode('ply\r\nend_header\r\nrows'))!.length, 'ply\r\nend_header\r\n'.length)
+})
+
 test('the card ships hidden, and the start screen mounts it', () => {
   assert.match(read('index.html'), new RegExp(`<button id="${SPLAT_CARD_ID}" class="start-path" type="button" hidden`))
   assert.match(read('index.html'), new RegExp(`id="${SPLAT_NOTE_ID}"[^>]*hidden`))
   assert.match(read('src/main.ts'), /void mountSplatSolveCard\(\)/)
   const viewer = read('viewer.html')
-  for (const id of ['solved-splat-bar', 'solved-splat-back', 'solved-splat-status', 'solved-splat-share']) {
+  for (const id of ['solved-splat-bar', 'solved-splat-back', 'solved-splat-status', 'solved-splat-share', 'solved-splat-scan', 'solved-splat-send']) {
     assert.ok(viewer.includes(`id="${id}"`), id)
   }
 })

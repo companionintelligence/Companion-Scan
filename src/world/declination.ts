@@ -195,6 +195,15 @@ export interface MagneticField {
 
 export type ModelValidity = 'valid' | 'expired' | 'not-yet-valid'
 
+/**
+ * Which north a bearing counts from: a compass's magnetic north, or the true north of a map and a georeference
+ * ({@link trueBearingDeg} turns one into the other). Every heading the web delivers is magnetic; `'true'` comes only
+ * from a platform that has added the declination itself (G31). The same type as `NorthReference` in
+ * src/geo/compass-heading.ts, which a server module cannot import (that file reads DOM types): this one is for the
+ * server (server/world/scan_locations.ts), and a test holds the two equal.
+ */
+export type NorthReference = 'magnetic' | 'true'
+
 /** 00:00 UTC on 1 January of `year`, in milliseconds. `Date.UTC` would read a year under 100 as 19xx. */
 function startOfYearMs(year: number): number {
   const d = new Date(0)

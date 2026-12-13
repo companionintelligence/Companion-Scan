@@ -39,10 +39,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import process from 'node:process'
 import { Accessor, NodeIO, Primitive } from '@gltf-transform/core'
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import draco3d from 'draco3dgltf'
 import { LIDAR_NODE_TYPE } from '../src/shared/lidar-glb.ts'
 import { NODE_PROVENANCE_KEYS } from '../src/shared/provenance.ts'
+import { SCAN_GLTF_EXTENSIONS } from '../server/layers/khr_gaussian_splatting.ts'
 
 /**
  * A room-sized capture that reports a 60m extent is not a big room, it is drift: tracking
@@ -635,8 +635,9 @@ function getIO() {
       // use KHR_materials_unlit, and gltf-transform throws "Missing optional extension" on read
       // — the script died with a raw stack trace and exit 1, which is indistinguishable from
       // "this scan has errors". server/panoptic/panoptic_lift.ts already reads with
-      // ALL_EXTENSIONS for the same reason.
-      .registerExtensions(ALL_EXTENSIONS)
+      // ALL_EXTENSIONS for the same reason. SCAN_GLTF_EXTENSIONS is ALL_EXTENSIONS plus the
+      // KHR_gaussian_splatting pass-through, so a splat layer or a bundle is audited, not dropped.
+      .registerExtensions(SCAN_GLTF_EXTENSIONS)
       .registerDependencies({
         'draco3d.decoder': await draco3d.createDecoderModule(),
         'draco3d.encoder': await draco3d.createEncoderModule(),

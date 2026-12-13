@@ -20,6 +20,7 @@
  */
 import type { ObjectFacts, ObjectFactsPatch } from '../world/types.ts'
 import { OBJECT_CONDITIONS, cleanFactsPatch, normalizeWordList } from '../shared/object-facts.ts'
+import { MAX_DESCRIPTION_CHARS, MAX_LABEL_CHARS } from '../shared/tag-limits.ts'
 
 /** A detection's editable text. */
 export interface DetectionText {
@@ -219,10 +220,11 @@ export function buildDetectionEditForm(options: DetectionEditFormOptions): Detec
   element.className = 'ui-edit-form'
   const conditionOptions = OBJECT_CONDITIONS.map((c) => `<option value="${c}">${CONDITION_WORDS[c] ?? c}</option>`).join('')
   // The label field stays the first <input> and the description the first <textarea>: callers and tests find them so.
+  // Their limits are the ones every client and the server keep (src/shared/tag-limits.ts, TAM-11).
   element.innerHTML = `
-    <input type="text" placeholder="Label"
+    <input type="text" placeholder="Label" maxlength="${MAX_LABEL_CHARS}"
       class="ci-field ui-edit-label" />
-    <textarea placeholder="Description" rows="2"
+    <textarea placeholder="Description" rows="2" maxlength="${MAX_DESCRIPTION_CHARS}"
       class="ci-field ci-textarea"></textarea>
     <div class="edit-facts">
       <input type="text" placeholder="Name (what it is)" class="ci-field edit-name" aria-label="Name" />

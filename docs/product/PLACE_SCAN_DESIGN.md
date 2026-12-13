@@ -122,7 +122,8 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
 
 ### Top Bar
 
-- Compact two-line **Companion / Scan** wordmark.
+- Compact two-line **Companion / Scan** wordmark; on a phone, **Scan** alone, so it fits at the 14 px text floor
+  (`tests/unit/server/editor_text_targets.test.ts`).
 - Connected Companion Intelligence portal account entry point.
 - Current Place name, scan count, layer count, and a finished/total job indicator with a progress bar.
 - **Share** menu with three entries, View only, Comment and Edit, each copying the
@@ -196,7 +197,8 @@ Layers are source-preserving and individually toggleable.
 
 A trained Gaussian splat is a sidecar file beside the scan (`<base>.splat.ply`;
 Splat finish adds `.compressed.ply` and `.sog`). The editor shows it through
-**Show trained splat** under Splat tools, whose switch starts on (its box is ticked only over a splat that loaded), and the View
+**Show trained splat** under Splat tools, whose switch starts on (its box is ticked only over a splat that loaded and is
+not covered by the scan's own Scan layers splat, since a scan shows one of the two), and the View
 menu's **Splats & photogrammetry** switch drives the same setting
 (`tests/unit/node/wp-splat-panel-wiring.test.ts`,
 `tests/unit/node/view_layers.test.ts`). The manifest's splat row says the same:

@@ -19,6 +19,7 @@ import type { DetectionStore } from '../scene/store'
 import type { PointCloud } from '../scene/pointcloud'
 import type { Pose } from '../ar/provider'
 import type { GeoFix } from '../geo/geo-tracker'
+import { bearingReferenceOf, bearingWithNorth } from '../geo/compass-heading.ts'
 import { apiUrl } from '../shared/api-base.ts'
 import { pathLengthM as walkedM } from '../shared/pose-math.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
@@ -99,7 +100,9 @@ function buildMarkdown(data: SummaryData): string {
     lines.push(`| Longitude | ${geoFix.lng.toFixed(6)}° |`)
     lines.push(`| Accuracy | ±${Math.round(geoFix.accuracy)} m |`)
     if (geoFix.altitudeM !== null) lines.push(`| Altitude | ${altitudeCell(geoFix.altitudeM)} |`)
-    if (geoFix.bearing !== null) lines.push(`| Compass Bearing | ${Math.round(geoFix.bearing)}° (magnetic north) |`)
+    // With the north the fix's bearing counts from (G31): Core Location's heading in the iOS shell is true, the web's compass
+    // is magnetic, and a fix that names none is magnetic.
+    if (geoFix.bearing !== null) lines.push(`| Compass Bearing | ${bearingWithNorth(geoFix.bearing, bearingReferenceOf(geoFix) ?? 'magnetic')} |`)
     const mapUrl = `https://maps.google.com/maps?q=${geoFix.lat.toFixed(6)},${geoFix.lng.toFixed(6)}`
     lines.push(`| Map | [View on Google Maps](${mapUrl}) |`)
     lines.push(``)

@@ -55,6 +55,16 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
   Wall scanner it appears only when `immersive-ar` is supported.
 - On a headset, `xr-world.html?world=<slug>` is the world editor (`src/viewer/xr-world.ts`): enter
   VR, then select, relabel and move a Thing with a controller. The edits are saved as patches.
+  - Each scan's LiDAR and splat layers (`GET /scans/<base>.glb/layers`) are rows under **Scan
+    layers**, a switch each, drawn as points under the scan: the splat as its `COLOR_0` fallback
+    points, since the page has no splat renderer. In VR, A or X shows or hides every LiDAR layer and
+    B or Y every splat; a press buzzes the controller where the browser can, and the status line says
+    what it did. A file is fetched the first time its layer is switched on, one at a time, within the
+    phone's splat limits, and the points drawn together are held to 200 MiB
+    (`src/viewer/xr-scan-layers.ts`, `tests/unit/server/editor_xr_scan_layers.test.ts`). Not yet run
+    on a headset.
+  - A scan whose GLB carries the LiDAR points the phone recorded has those as its LiDAR row, off at
+    first, in place of the server's LiDAR file.
 
 ## Status
 

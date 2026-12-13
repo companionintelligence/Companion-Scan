@@ -88,7 +88,7 @@ known-failures baseline" for what that file is and how the gate uses it.
   `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`,
   `memory-push`, `export-world`, `optimize-scan`, and `person-4d-reconstruct`
   (status `queued | processing | completed | failed`). The editor's Queue-Job
-  dropdown exposes 13 of these; `splat-detect` also fires from the Splat
+  dropdown exposes 12 of these; `splat-detect` also fires from the Splat
   Toolbox, and `memory-push`/`optimize-scan`/`person-4d-reconstruct` are
   triggered by their own flows (Publish, upload, and person-capture) rather
   than picked from the dropdown.
@@ -150,10 +150,13 @@ Realistic next steps that build directly on shipped surfaces.
   (`/worlds/<shareSlug>`, view/comment/edit/scanner/owner tokens) exist; add QR UI plus token
   revocation and expiry controls.
 - **Loop-closure / drift correction** — reduce SLAM drift on long walk-throughs
-  via loop closure and origin-return recalibration in the `align-scan` /
-  `merge-points` workers (alignment is a local-grid placeholder today).
-- **Multi-scan align + merge UX** — surface the manual placement and
-  align/merge flow in the editor beyond code comments; wire the Open3D refiner.
+  via loop closure and origin-return recalibration. `merge-points` is a placeholder
+  today, and `align-scan` queues place-register's wall match, which proposes one rigid
+  move per scan and corrects no drift inside a scan.
+- **Multi-scan align + merge UX** — G22 put a pairwise proposal in the editor (Match to
+  neighbour: an unsaved move with its fit, Accept or Discard) and gave `align-scan` a
+  runner that queues a check per unplaced scan; merging and the Open3D refiner are
+  still to do.
 - **Capture evidence for assistants** — publish typed quality signals with the
   existing scan summary, then expose a read-only view of the capture, jobs and
   reconstruction evidence. See the [capture and editor integration plan](product/CAPTURE_ENGINE_INTEGRATIONS.md).

@@ -19,9 +19,24 @@
  * never arrived, or a replay, is the same write. `registeredAt` is part of a record, so two registrations are never equal by
  * accident. Call it inside `mutateProjects` (server/main.ts): that queue makes the read and the write one step, and
  * `saveRegistry` makes the write whole.
+ *
+ * ## Clearing, and what a Place held before (G6)
+ *
+ * `DELETE /projects/:id/georeference` (`applyGeoreferenceClear`) takes the record away under the same rule: the body, or the
+ * query when a client cannot send a body with a DELETE, names the version it read, and the version goes up by one, so a world
+ * placed under the record notices and stops saying its scans are on the map (`applyPlaceGeoreference`, ./world_origin.ts: the
+ * placements stay). Clearing a Place that holds none is not a conflict: it is the same clear again.
+ *
+ * Every write that replaces a record, and every clear, keeps the record it ended in `Project.georeferenceHistory`, with the version
+ * it was stored at and why it ended, the newest {@link GEOREFERENCE_HISTORY_LIMIT} only, as `Project.frameHistory` keeps frames. A
+ * saved location can therefore be read back and saved again (`GET /projects/:id/georeference/history`): nothing a person registered
+ * is lost to a mistaken save.
  */
-import { isGeorefVersion, placeGeorefVersion, sameGeoreference, validateGeoreference } from '../../src/world/georef.ts'
-import type { Project, ProjectGeoreference } from '../../src/world/types.ts'
+import { isGeorefVersion, placeGeorefVersion, readStoredGeoreference, sameGeoreference, validateGeoreference } from '../../src/world/georef.ts'
+import type { GeoreferenceHistoryEntry, Project, ProjectGeoreference } from '../../src/world/types.ts'
+
+/** How many earlier records a Place keeps: as many as `Project.frameHistory` keeps frames. */
+export const GEOREFERENCE_HISTORY_LIMIT = 20
 
 /** What `PUT /projects/:id/georeference` answers. */
 export type GeoreferenceWriteReply =
@@ -94,8 +109,79 @@ export function applyGeoreferenceWrite(
     ])
   }
 
+  if (holdsGeoreference(place)) keepInHistory(place, version, 'replaced', now)
   place.georeference = check.georeference
   place.georefVersion = version + 1
   place.updatedAt = now
   return { result: { status: 200, body: { georefVersion: version + 1, georeference: check.georeference } }, save: true }
+}
+
+/** The earlier records a Place keeps, oldest first: the entries that are well formed, and none for a value that is not a list. */
+export function georeferenceHistoryOf(place: Pick<Project, 'georeferenceHistory'>): GeoreferenceHistoryEntry[] {
+  const history = place.georeferenceHistory
+  if (!Array.isArray(history)) return []
+  return history.filter((entry): entry is GeoreferenceHistoryEntry =>
+    isRecord(entry)
+    && readStoredGeoreference(entry['georeference']).ok
+    && isGeorefVersion(entry['georefVersion'])
+    && typeof entry['supersededAt'] === 'string'
+    && (entry['reason'] === 'replaced' || entry['reason'] === 'cleared'))
+}
+
+/** Appends the record a Place holds now to its history, keeping the newest {@link GEOREFERENCE_HISTORY_LIMIT}. */
+function keepInHistory(place: Project, version: number, reason: GeoreferenceHistoryEntry['reason'], now: number): void {
+  const entry: GeoreferenceHistoryEntry = {
+    georeference: place.georeference as ProjectGeoreference,
+    georefVersion: version,
+    supersededAt: new Date(now).toISOString(),
+    reason,
+  }
+  place.georeferenceHistory = [...georeferenceHistoryOf(place), entry].slice(-GEOREFERENCE_HISTORY_LIMIT)
+}
+
+/** What `DELETE /projects/:id/georeference` answers. */
+export type GeoreferenceClearReply =
+  | { status: 200; body: { georefVersion: number; georeference: null; unchanged?: true } }
+  | { status: 400; body: { error: string } }
+  | { status: 404; body: { error: string } }
+  | { status: 409; body: { error: string; current: { georeference: ProjectGeoreference | null; georefVersion: number } } }
+
+/**
+ * Applies one clear, `{ expectedVersion }`, to the registry's Places, in place: the record goes to the history and the version
+ * goes up by one. A Place that holds no record answers 200 `unchanged` whatever version is named (a retried clear), and one that
+ * holds a record at another version than the one named is 409 with what it holds. Call it inside `mutateProjects`.
+ */
+export function applyGeoreferenceClear(
+  projects: Project[],
+  projectId: string,
+  body: unknown,
+  now: number,
+): { result: GeoreferenceClearReply; save: boolean } {
+  if (!isRecord(body)) return { result: { status: 400, body: { error: 'Body must be a JSON object' } }, save: false }
+  if (!isGeorefVersion(body['expectedVersion'])) {
+    return { result: { status: 400, body: { error: 'expectedVersion must be a whole number, 0 or more' } }, save: false }
+  }
+  const place = projects.find((candidate) => candidate.projectId === projectId)
+  if (!place) return { result: { status: 404, body: { error: 'Not found' } }, save: false }
+  const version = placeGeorefVersion(place)
+  if (!holdsGeoreference(place)) {
+    return { result: { status: 200, body: { georefVersion: version, georeference: null, unchanged: true } }, save: false }
+  }
+  if (body['expectedVersion'] !== version) {
+    return {
+      result: {
+        status: 409,
+        body: {
+          error: 'The location of this Place changed since it was read',
+          current: { georeference: place.georeference as ProjectGeoreference, georefVersion: version },
+        },
+      },
+      save: false,
+    }
+  }
+  keepInHistory(place, version, 'cleared', now)
+  delete place.georeference
+  place.georefVersion = version + 1
+  place.updatedAt = now
+  return { result: { status: 200, body: { georefVersion: version + 1, georeference: null } }, save: true }
 }

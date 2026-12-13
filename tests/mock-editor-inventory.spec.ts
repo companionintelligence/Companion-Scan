@@ -164,7 +164,8 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(row).toContainText('Room A')
     await row.locator('button', { hasText: 'Show' }).click()
     await expect.poll(() => captured.posts.length).toBe(1)
-    expect(captured.posts[0]!.body).toEqual({ scope: 'object', targetId: 'scan-a/0-chair', scanId: 'scan-a', visible: true })
+    // With the revision of the log the editor drew (TAM-7): this mocked world gives no patch a revision, so 0.
+    expect(captured.posts[0]!.body).toEqual({ scope: 'object', targetId: 'scan-a/0-chair', scanId: 'scan-a', visible: true, baseRevision: 0 })
     expect(new URL(captured.posts[0]!.url).searchParams.getAll('token')).toEqual([TOKEN])
     expect(captured.posts[0]!.authorization).toBeNull()
     // The world the server answers with leaves nothing hidden, so the list goes.

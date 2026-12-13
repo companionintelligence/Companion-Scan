@@ -5,7 +5,10 @@
  * localToWorld matrix, and draws each Thing as a marker at its position. In VR a controller ray picks
  * a marker (trigger), the thumbstick relabels it (up / down), and grip plus motion moves it. Every
  * committed change is POSTed to /worlds/:slug/patches, the endpoint and body the desktop editor uses:
- * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }.
+ * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }. Each
+ * carries the revision of the world's patch log the page had drawn when the change was made (`baseRevision`,
+ * TAM-7): a save someone else's change beat draws theirs, and another editor's patch is drawn as it is stored
+ * or as a save's answer brings it. The saves and that following live in ./xr-world-patches.ts.
  *
  * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004). A
  * selected marker's menu opens on the group its label is in, and the thumbstick steps that group's
@@ -19,7 +22,8 @@
  * scan's hidden boxes are not drawn while its moved ones stand where they were put.
  *
  * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
- * the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in ./world-rules.ts.
+ * the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in ./world-rules.ts. Each
+ * scan's LiDAR and splat layers are listed and drawn as points by ./xr-scan-layers.ts.
  * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
  * tests/mock-xr-world.spec.ts drives it.
  */
@@ -29,8 +33,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { accessTokenFrom, addAccessToken } from '../shared/access-token'
 import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedThing } from '../shared/thing_tags'
+import { createXrMapPlane } from './map-plane-panel'
 import type {
-  EditPatch,
   ScanManifest,
   ThingObservation,
   TransformPatch,
@@ -42,6 +46,9 @@ import { cycleLabel, moveThing, stepTagGroup, tagGroupIndexOf, thumbstickStep, t
 import { hideDepthLayer } from './layer-rows'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, standAt, worldSlugFrom } from './world-rules'
 import { objectNodesOf } from './object-edits'
+import { createXrScanLayers, xrLayerButtonsHint } from './xr-scan-layers'
+import { signedWsUrl } from '../shared/url-token'
+import { HeadsetPatches } from './xr-world-patches'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -70,6 +77,8 @@ interface Grab {
   marker: Marker
   start: Vec3
   last: Vec3
+  /** The revision drawn when the grip began: a redraw while it is held leaves this marker where the hand has it. */
+  base: number | null
 }
 
 /** The body POSTed to /worlds/:slug/patches. Field names and nesting match the desktop editor's patches. */
@@ -80,12 +89,6 @@ interface ThingPatchBody {
   originTargetId?: string
   label?: string
   transform?: TransformPatch
-}
-
-interface PatchResponse {
-  ok: boolean
-  patch: EditPatch
-  world: WorldProject
 }
 
 function element(id: string): HTMLElement {
@@ -124,6 +127,13 @@ class HeadsetWorldEditor {
   private readonly scanRoots = new THREE.Group()
   private readonly markerRoot = new THREE.Group()
   private readonly preview = new THREE.PerspectiveCamera(60, 1, 0.05, 500)
+  /** The map at true scale under the scans, its switch in the panel, and the thumbstick press in a session (./map-plane-panel.ts). */
+  private readonly mapPlane = createXrMapPlane({
+    scene: this.scene,
+    renderer: this.renderer,
+    camera: this.preview,
+    container: document.getElementById('xr-map'),
+  })
   private readonly controls: OrbitControls
   private readonly loader = new GLTFLoader()
   private readonly raycaster = new THREE.Raycaster()
@@ -138,6 +148,15 @@ class HeadsetWorldEditor {
   private readonly enterButton = element('enter-vr') as HTMLButtonElement
   private readonly statusEl = element('xr-status')
   private readonly worldNameEl = element('world-name')
+  /**
+   * Each scan's LiDAR points and splat as points, a switch each, and A/X and B/Y in a session (./xr-scan-layers.ts). The
+   * panel is not seen in a session, so a press says what it did on the status line.
+   */
+  private readonly layers = createXrScanLayers({
+    fetchServer: (path) => fetch(addAccessToken(path, this.token)),
+    report: ({ text, tone }) => this.setStatus(text, tone),
+    listed: () => this.showLayerButtons(),
+  })
   private edits: ResolvedEdits = { things: new Map(), objects: new Map() }
   /** The loaded scans' roots, by scanId. */
   private readonly roots = new Map<string, THREE.Group>()
@@ -147,7 +166,27 @@ class HeadsetWorldEditor {
   private menuGroup = 0
   private menuOpen = true
   private grab: Grab | null = null
-  private saveQueue: Promise<void> = Promise.resolve()
+  /**
+   * Sends each change with the revision of the world drawn when it was made, and draws other editors' patches (TAM-7,
+   * ./xr-world-patches.ts).
+   */
+  private readonly patches = new HeadsetPatches({
+    world: () => this.world,
+    post: (slug, body) => fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    }),
+    load: (slug) => this.loadWorld(slug),
+    connect: async (path) => new WebSocket(await signedWsUrl(path)),
+    // Held, not drawn: the markers show the change already. The scans' boxes stand where its Thing now is.
+    keep: (world) => {
+      this.world = world
+      this.showEdits()
+    },
+    redraw: (world) => this.redraw(world),
+    status: (text, tone) => this.setStatus(text, tone),
+  })
 
   constructor() {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -206,13 +245,12 @@ class HeadsetWorldEditor {
 
     const world = this.world
     this.worldNameEl.textContent = world.name
+    this.mapPlane.setWorld(world)
     this.edits = resolveEdits(world, world.scans ?? [])
-    const observations = world.thingObservations ?? []
     for (const thing of world.things ?? []) {
       const edit = this.edits.things.get(thing.thingId)!
       // A Thing whose every box a person hid or deleted has no marker.
-      if (edit.gone) continue
-      this.addMarker(edit, latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === thing.thingId))
+      if (!edit.gone) this.addThingMarker(edit, world)
     }
 
     const scans = world.scans ?? []
@@ -232,6 +270,7 @@ class HeadsetWorldEditor {
       this.enterButton.disabled = false
       this.setStatus(`${things}${noGeometry}. Enter VR to edit.`)
     }
+    this.patches.follow(world.shareSlug)
   }
 
   /** Why a headset session cannot start here, or null when it can. */
@@ -257,12 +296,23 @@ class HeadsetWorldEditor {
       session.addEventListener('end', () => this.onSessionEnd())
       await this.renderer.xr.setSession(session)
       document.body.dataset['mode'] = 'vr'
-      this.setStatus('In VR. Point the ray at a marker and pull the trigger to select it.')
+      this.setStatus(this.vrIntro())
     } catch (error) {
       if (session) await session.end().catch(() => undefined)
       this.enterButton.disabled = false
       this.setStatus(`Could not start the VR session: ${errorMessage(error)}.`, 'error')
     }
+  }
+
+  /** The status line a session starts with: the trigger, and A/X and B/Y once a scan lists layers. */
+  private vrIntro(): string {
+    const buttons = xrLayerButtonsHint(this.layers.rows())
+    return `In VR. Point the ray at a marker and pull the trigger to select it.${buttons ? ` ${buttons}` : ''}`
+  }
+
+  /** A layer list that arrives once a session has started: the opening line names the buttons, if it still shows. */
+  private showLayerButtons(): void {
+    if (this.renderer.xr.isPresenting && this.statusEl.textContent?.startsWith('In VR.')) this.setStatus(this.vrIntro())
   }
 
   private onSessionEnd(): void {
@@ -279,10 +329,12 @@ class HeadsetWorldEditor {
   private frame(): void {
     if (this.renderer.xr.isPresenting) {
       for (let hand = 0; hand < this.controllers.length; hand++) this.readThumbstick(hand)
+      this.layers.readButtons(this.inputSources)
       this.trackGrab()
     } else {
       this.controls.update()
     }
+    this.mapPlane.frame(this.inputSources)
     this.renderer.render(this.scene, this.preview)
   }
 
@@ -354,7 +406,7 @@ class HeadsetWorldEditor {
   private beginGrab(hand: number): void {
     const marker = this.selectedMarker()
     if (this.grab || !marker) return
-    this.grab = { hand, marker, start: { ...marker.position }, last: this.handPosition(hand) }
+    this.grab = { hand, marker, start: { ...marker.position }, last: this.handPosition(hand), base: this.patches.revision() }
     document.body.dataset['drag'] = 'active'
     this.setStatus(`Moving ${marker.label}. Release grip to save.`)
   }
@@ -376,7 +428,7 @@ class HeadsetWorldEditor {
     if (sample) this.trackGrab()
     this.grab = null
     delete document.body.dataset['drag']
-    const { marker, start } = grab
+    const { marker, start, base } = grab
     if (distance(start, marker.position) < MIN_MOVE_M) {
       this.placeMarker(marker, start)
       return
@@ -385,32 +437,46 @@ class HeadsetWorldEditor {
       { ...this.patchBase(marker), transform: { position: { ...marker.position } } },
       () => this.placeMarker(marker, start),
       `Saved position of ${marker.label}.`,
+      base,
     )
   }
 
   /**
-   * Sends one patch. Patches go out one at a time, in order, so each response's world is
-   * the state after every earlier edit. A failed one reverts its own change.
+   * Sends one patch. Patches go out one at a time, in order, each with the revision of the world this page had drawn when
+   * the change was made (./xr-world-patches.ts): `base` for a grip, the revision drawn when it began. One someone else's
+   * change beat draws their change; any other failed one reverts its own.
    */
-  private commit(body: ThingPatchBody, revert: () => void, doneText: string): void {
-    this.saveQueue = this.saveQueue
-      .then(async () => {
-        const slug = this.world?.shareSlug ?? ''
-        const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        if (!response.ok) throw new Error(`the Scan server answered ${response.status}`)
-        const payload = await response.json() as PatchResponse
-        this.world = payload.world
-        this.showEdits()
-        this.setStatus(doneText)
-      })
-      .catch((error: unknown) => {
-        revert()
-        this.setStatus(`Not saved, so the change was reverted: ${errorMessage(error)}.`, 'error')
-      })
+  private commit(body: ThingPatchBody, revert: () => void, doneText: string, base?: number | null): void {
+    this.patches.save({ body, revert, doneText, base })
+  }
+
+  /**
+   * Holds and draws `world`: another editor's patch, or the change a refused save lost to (TAM-7). The boxes are drawn as
+   * showEdits draws them, and each marker takes its Thing's label and position from the world's patches, as addMarker
+   * does, but for what this page's saves change and have not had answered, and the marker a grip is moving. A Thing whose
+   * every box a person hid or deleted loses its marker, and one shown again gets it back.
+   */
+  private redraw(world: WorldProject): void {
+    this.world = world
+    // The map under the scans follows a world whose Place was placed or moved; it does nothing when neither changed.
+    this.mapPlane.setWorld(world)
+    this.showEdits()
+    for (const thing of world.things ?? []) {
+      const marker = this.markers.get(thing.thingId)
+      const edit = this.edits.things.get(thing.thingId)!
+      if (edit.gone) {
+        if (marker && this.grab?.marker !== marker) this.removeMarker(marker)
+        continue
+      }
+      if (!marker) {
+        this.addThingMarker(edit, world)
+        continue
+      }
+      const unsaved = this.patches.unsaved(thing.thingId)
+      const label = edit.tag.label ?? thing.canonicalLabel
+      if (!unsaved.has('label') && label !== marker.label) this.paintLabel(marker, label)
+      if (!unsaved.has('transform') && this.grab?.marker !== marker) this.placeMarker(marker, edit.position ?? thing.position)
+    }
   }
 
   private patchBase(marker: Marker): Pick<ThingPatchBody, 'scope' | 'scanId' | 'targetId' | 'originTargetId'> {
@@ -432,15 +498,19 @@ class HeadsetWorldEditor {
     const root = new THREE.Group()
     root.name = scan.name || scan.filename
     applyLocalToWorld(root, scan.localToWorld)
+    // In the scene before its GLB arrives: the scan's layers hang under the same root, and are drawn without the GLB.
+    this.scanRoots.add(root)
+    void this.layers.addScan(scan, root)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
     const manifest = await fetchOptimizationManifest(scan.filename, (path) => fetch(addAccessToken(path, this.token)))
     const gltf = await this.loader.loadAsync(addAccessToken(fullScanGlbPath(scan, manifest), this.token))
-    // This page has no layer switches, and the scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden
-    // everywhere: so it is left out of the room here, as the editor leaves it out until someone turns it on.
+    // The scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden everywhere: so it is left out of the
+    // room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
-    this.scanRoots.add(root)
+    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts).
+    this.layers.addPhonePoints(scan, gltf.scene)
     this.roots.set(scan.scanId, root)
     this.editBoxes(scan.scanId, root)
   }
@@ -471,6 +541,21 @@ class HeadsetWorldEditor {
         return root ? boxesOf(root).map(({ objectId, node }) => ({ scan: root.name, objectId, visible: node.visible, at: centreOf(node).toArray() })) : []
       }),
     }
+  }
+
+  /** A Thing's marker, written against its latest sighting's scan. */
+  private addThingMarker(edit: ResolvedThing, world: WorldProject): void {
+    const observations = world.thingObservations ?? []
+    this.addMarker(edit, latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === edit.thing.thingId))
+  }
+
+  private removeMarker(marker: Marker): void {
+    this.markerRoot.remove(marker.group)
+    marker.sphere.geometry.dispose()
+    marker.sphere.material.dispose()
+    marker.labelTexture.dispose()
+    this.markers.delete(marker.thingId)
+    if (this.selectedId === marker.thingId) this.select(null)
   }
 
   private addMarker(edit: ResolvedThing, observation: ThingObservation | undefined): void {

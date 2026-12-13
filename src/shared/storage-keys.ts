@@ -131,6 +131,28 @@ export const SHELL_SIGN_IN_PENDING_KEY = 'companion-scan-shell-sign-in'
 export const SHELL_SIGN_IN_CODES_KEY = 'companion-scan-shell-sign-in-codes'
 
 /**
+ * Keys of the Companion Portal sign-in a native shell runs with a code (the device grant,
+ * src/shared/portal-device-sign-in.ts):
+ *
+ * - PORTAL_ADDRESS_KEY: the Portal address the person set on this device, an https origin, when it is not the build's.
+ * - PORTAL_SESSION_KEY: the Portal tokens, the appliance they are addressed to and the Scan server found for it
+ *   (src/shared/portal-session.ts). The desktop app keeps the JSON in localStorage under this name. The iOS app keeps
+ *   it in the Keychain item of this name, and localStorage holds only the word `keychain` here. The Android app seals
+ *   it, without its access token, in the ScanKeystore plugin's file of this name, and localStorage holds only the
+ *   word `keystore` here, or `lost` once a sealed one could not be opened. So a page reads a phone's store for it
+ *   only on a phone that has kept one. The name is the sealed file's name too (KeystoreSeal.isAllowedName).
+ * - PORTAL_SIGN_IN_PENDING_KEY: the code being shown, kept for at most its five minutes, so a sign-in survives the
+ *   app being reloaded while the person approves it in the browser.
+ *
+ * Brand new, so nothing depends on the names yet; frozen from here on. Renaming the session key signs every
+ * device out of the Portal (its refresh token stays valid at the Portal for up to seven days, unused), renaming the
+ * address key sends a device back to the build's Portal, and renaming the pending key loses a sign-in in flight.
+ */
+export const PORTAL_ADDRESS_KEY = 'companion-scan-portal'
+export const PORTAL_SESSION_KEY = 'companion-scan-portal-session'
+export const PORTAL_SIGN_IN_PENDING_KEY = 'companion-scan-portal-sign-in'
+
+/**
  * IndexedDB database name for the service worker's offline upload queue
  * (queued POST/PUT/PATCH requests awaiting network). Declared here for
  * src/pwa.ts and Playwright tests; public/sw.js keeps its own literal
@@ -229,6 +251,13 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
  * Written when the person toggles Auto.
  */
 export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
+
+/**
+ * localStorage key: which tags each scan this device uploaded holds, as JSON `[{filename, objectIds, at}]`, newest last
+ * (src/scene/uploaded-tags.ts). A tag edited or deleted after its scan went up is sent to those scans (TAM-5). Renaming it
+ * forgets them: an edit made after that reaches only the phone and the next scan it uploads.
+ */
+export const UPLOADED_TAGS_KEY = 'companion-scan-uploaded-tags'
 
 /**
  * localStorage key: whether the scanner takes the room with Apple's RoomPlan as a scan ends, `'on'` or `'off'`, on an

@@ -52,6 +52,19 @@ shows them side by side:
   The card's **Check with photos** queues the same job with
   `"payload": { "method": "sfm" }`, which asks the photo method to run even when the
   wall match proposed a move.
+- **For every unplaced scan of a Place.** `align-scan` ("Alignment check, every scan"
+  in the Advanced queue, G22) queues this job, with `"payload": { "source": "align-scan" }`,
+  for each scan that has a Place calibration, no saved move, an earlier calibrated scan of
+  its area to compare with and no proposal still waiting, at most twelve a run
+  (`server/register/align_scan.ts`, `tests/unit/server/align_scan.test.ts`).
+- **For two scans the editor names, without a job.** The editor's **Match to neighbour**
+  runs the same wall match at once through `POST /worlds/:slug/neighbour-match`, between
+  the selected scan where it is shown and the loaded scan it overlaps where that one is
+  saved (the editor sends nothing while it has a move not saved,
+  `tests/unit/node/stitch_tools_dom.test.ts`), and stores nothing; the same gates decide,
+  so a pair this job would refuse is refused there for the same reason. It reads at most
+  two million points of each scan, evenly through it (`NEIGHBOUR_MATCH_MAX_POINTS`), where
+  this job reads every point (`tests/unit/server/neighbour_match.test.ts`).
 - **The photo method** runs inside the same job, after the wall match, when
   `PLACE_REGISTER_SFM=1` and either the wall match proposed nothing or the job was
   asked for it. Otherwise the result records why it did not run (`sfm.reason`), and

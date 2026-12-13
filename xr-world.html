@@ -18,11 +18,23 @@
     <section class="panel" aria-label="Headset session">
       <p id="xr-status" role="status" aria-live="polite">Loading the world…</p>
       <button id="enter-vr" class="btn" type="button" disabled>Enter VR</button>
+      <!-- The map at true scale under the scans: a switch, its opacity and its words (src/viewer/map-plane-panel.ts). -->
+      <div id="xr-map" hidden></div>
       <ul class="help">
         <li><strong>Trigger</strong> selects the marker the ray points at</li>
         <li><strong>Thumbstick up or down</strong> changes the selected marker's label</li>
         <li><strong>Grip and move</strong> moves the selected marker; release to save</li>
+        <li><strong>A or X</strong> shows or hides the scans' LiDAR layers</li>
+        <li><strong>B or Y</strong> shows or hides the scans' splats</li>
       </ul>
+      <!-- Each scan's LiDAR points and Gaussian splat, drawn as points, a switch each. Shown once a scan lists a layer;
+           src/viewer/xr-scan-layers.ts draws the rows. -->
+      <details id="xr-layers" class="layers" hidden>
+        <summary>Scan layers</summary>
+        <p id="xr-layers-status" class="layers-status" role="status" aria-live="polite"></p>
+        <div id="xr-layers-list" class="layers-list"></div>
+        <p class="layers-help"><strong>A or X</strong> in VR shows or hides every LiDAR layer, and <strong>B or Y</strong> every splat.</p>
+      </details>
     </section>
 
     <script type="module" src="/src/viewer/xr-world.ts"></script>

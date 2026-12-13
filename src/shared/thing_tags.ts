@@ -1,6 +1,7 @@
 import { identityMatrix, transformPoint } from '../world/geo.ts'
-import type { EditPatch, EditPatchCreate, ObjectFacts, Thing, ThingObservation, Vec3 } from '../world/types.ts'
+import type { EditPatch, EditPatchCreate, ObjectFacts, Thing, ThingObservation, TransformPatch, Vec3 } from '../world/types.ts'
 import { OBJECT_FACT_KEYS } from './object-facts.ts'
+import { applyTagFieldsPatch, type TagFields } from './tag-fields.ts'
 
 /**
  * What a person did to a Place's things and objects, read from the patch log. `resolveEdits` is the one reading of it:
@@ -25,6 +26,8 @@ export interface ResolvedThingTag {
    * shows its scan's value again. Values only, never `null`: apply it with applyFactsPatch().
    */
   facts?: ObjectFacts
+  /** The person's own fields (EditPatch.fields), as the patches left them: a later `null` removes a key. */
+  fields?: TagFields
 }
 
 export function buildThingObservationIndex(
@@ -72,6 +75,12 @@ function foldTag(resolved: ResolvedThingTag, patch: EditPatch): ResolvedThingTag
     }
     if (Object.keys(facts).length > 0) next.facts = facts as ObjectFacts
     else delete next.facts
+  }
+  const patchFields = patch.fields
+  if (patchFields && typeof patchFields === 'object' && !Array.isArray(patchFields)) {
+    const fields = applyTagFieldsPatch(next.fields, patchFields)
+    if (fields) next.fields = fields
+    else delete next.fields
   }
   return next
 }
@@ -143,6 +152,12 @@ export interface ResolvedObject extends ResolvedEdit {
   hidden: boolean
   /** The Thing this object is a sighting of: `tag`, `moved` and `position` are then the Thing's. */
   thingId?: string
+  /**
+   * The object's own last move that still stands, as the editor saved it (the patch's `transform`): the local transform of
+   * the node the editor moved, which the Memory push and the world export place the tag from (src/shared/object-move.ts).
+   * From its own patches only, also for a Thing's object. A hand-added object's create is not a move.
+   */
+  move?: TransformPatch
 }
 
 export interface ResolvedThing extends ResolvedEdit {
@@ -174,6 +189,35 @@ export function objectKey(scanId: string, targetId: string): string {
 }
 
 /**
+ * The Things' moves whose object's move was undone. A moved object that is a sighting of a Thing is saved as two patches,
+ * its own and the Thing's at the same spot in the scan (moveThingWith, src/viewer/viewer.ts), and an undo names the
+ * object's alone (src/world/object-revert.ts). An undo that was itself undone takes nothing back.
+ */
+function undoneThingMoves(patches: readonly EditPatch[]): ReadonlySet<string> {
+  const undone = new Set<string>()
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const patch = patches[i]!
+    if (patch.revertsPatchId !== undefined && !undone.has(patch.patchId)) undone.add(patch.revertsPatchId)
+  }
+  const out = new Set<string>()
+  if (undone.size === 0) return out
+  // Each object's latest move up to here in the log.
+  const moves = new Map<string, EditPatch>()
+  for (const patch of patches) {
+    const at = patch.transform?.scanPosition
+    if (!at || patch.revertsPatchId !== undefined) continue
+    if (patch.scope === 'object') {
+      moves.set(objectKey(patch.scanId ?? '', patch.targetId), patch)
+    } else if (patch.scope === 'thing' && patch.originTargetId) {
+      const move = moves.get(objectKey(patch.scanId ?? '', patch.originTargetId))
+      const put = move?.transform?.scanPosition
+      if (move && put && undone.has(move.patchId) && put.x === at.x && put.y === at.y && put.z === at.z) out.add(patch.patchId)
+    }
+  }
+  return out
+}
+
+/**
  * Reads a person's edits against the given scans; a sighting or an object patch of any other scan is not read.
  *
  * **A Thing** takes the object edits of all its sightings, oldest scan first, then its own (scope 'thing') edits, each in
@@ -187,7 +231,10 @@ export function objectKey(scanId: string, targetId: string): string {
  * **A move** is where the latest of those edits says the thing was put: an object's `transform.scanPosition` (or a
  * hand-added object's translation), a Thing's `transform.position`. The desktop editor's Thing patch carries both: its
  * `scanPosition`, in its scan's frame, wins while that scan is read, so the Thing follows the scan's placement. A move
- * saved before objects recorded a position says only that the thing moved.
+ * saved before objects recorded a position says only that the thing moved. **An undo of a move** (`revertsPatchId`,
+ * planObjectRevert in src/world/object-revert.ts) puts back where the object stood before that move: not moved, for its
+ * first one, though the undo carries the place its scan gave it. A Thing's move saved with that one (the desktop editor
+ * saves both, {@link undoneThingMoves}) goes with it.
  */
 export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): ResolvedEdits {
   const things = world.things ?? []
@@ -219,12 +266,37 @@ export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): 
     }
   }
 
-  /** One object patch folded into what is known of an object, or of the Thing it is a sighting of. */
-  const fold = (state: ResolvedEdit & { hidden: boolean }, patch: EditPatch, scanId: string): void => {
+  /** Where an object stood, as the fold keeps it from before each of its moves, for an undo of that move. */
+  type Stand = { moved: boolean; position?: Vec3; move?: TransformPatch }
+  type Folding = ResolvedEdit & { hidden: boolean; move?: TransformPatch }
+
+  /**
+   * One object patch folded into what is known of an object, or of the Thing it is a sighting of. `stood` holds, by
+   * patchId, where `state` stood before each move folded into it.
+   */
+  const fold = (state: Folding, stood: Map<string, Stand>, patch: EditPatch, scanId: string): void => {
     state.tag = foldTag(state.tag, patch)
     if (patch.scope !== 'object') return
     if (typeof patch.visible === 'boolean') state.hidden = !patch.visible
+    const undone = patch.revertsPatchId === undefined ? undefined : stood.get(patch.revertsPatchId)
+    // A create's place is where the object starts, not a move of it.
     const move = patch.create ? undefined : patch.transform
+    if (!undone && !move?.matrix && !move?.scanPosition && !move?.position) return
+    stood.set(patch.patchId, {
+      moved: state.moved,
+      ...(state.position ? { position: state.position } : {}),
+      ...(state.move ? { move: state.move } : {}),
+    })
+    if (undone) {
+      state.moved = undone.moved
+      if (undone.position) state.position = undone.position
+      else delete state.position
+      if (undone.move) state.move = undone.move
+      else delete state.move
+      return
+    }
+    state.move = move
+    // A bare translation says where a node was saved, not where the object stands: only a hand-added object's is read below.
     if (!move?.matrix && !move?.scanPosition) return
     state.moved = true
     // A hand-added object's node is a child of its scan's root, so its translation is where it stands.
@@ -235,7 +307,8 @@ export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): 
   const objects = new Map<string, ResolvedObject>()
   for (const [key, { scanId, name, patches: list }] of own) {
     const object: ResolvedObject = { scanId, name, tag: {}, moved: false, hidden: false }
-    for (const patch of list) fold(object, patch, scanId)
+    const stood = new Map<string, Stand>()
+    for (const patch of list) fold(object, stood, patch, scanId)
     objects.set(key, object)
   }
 
@@ -248,22 +321,24 @@ export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): 
     else thingPatches.set(patch.targetId, [patch])
   }
 
+  const takenBack = undoneThingMoves(patches)
   const resolvedThings = new Map<string, ResolvedThing>()
   for (const thing of things) {
     const all = sightingsByThing.get(thing.thingId) ?? []
     const hiddenKeys = new Set(all.map((sighting) => objectKey(sighting.scanId, sighting.targetId)).filter((key) => objects.get(key)?.hidden))
     const isHidden = (sighting: ThingObservation): boolean => hiddenKeys.has(objectKey(sighting.scanId, sighting.targetId))
     const shown = all.filter((sighting) => !isHidden(sighting))
-    const state: ResolvedEdit & { hidden: boolean } = { tag: {}, moved: false, hidden: false }
+    const state: Folding = { tag: {}, moved: false, hidden: false }
+    const stood = new Map<string, Stand>()
     for (const sighting of oldestFirst(shown)) {
-      for (const patch of own.get(objectKey(sighting.scanId, sighting.targetId))?.patches ?? []) fold(state, patch, sighting.scanId)
+      for (const patch of own.get(objectKey(sighting.scanId, sighting.targetId))?.patches ?? []) fold(state, stood, patch, sighting.scanId)
     }
     for (const patch of thingPatches.get(thing.thingId) ?? []) {
       state.tag = foldTag(state.tag, patch)
       const local = patch.transform?.scanPosition
       const frame = local && patch.scanId ? frames.get(patch.scanId) : undefined
       const at = local && frame ? transformPoint(frame, local) : patch.transform?.position
-      if (!at) continue
+      if (!at || takenBack.has(patch.patchId)) continue
       state.moved = true
       state.position = { x: at.x, y: at.y, z: at.z }
     }
@@ -271,12 +346,15 @@ export function resolveEdits(world: EditedWorld, scans: readonly EditedScan[]): 
     const hidden = all.filter(isHidden)
     resolvedThings.set(thing.thingId, { ...edit, thing, sightings: shown, hidden, gone: shown.length === 0 && hidden.length > 0 })
     for (const sighting of all) {
-      objects.set(objectKey(sighting.scanId, sighting.targetId), {
+      const key = objectKey(sighting.scanId, sighting.targetId)
+      const move = objects.get(key)?.move
+      objects.set(key, {
         ...edit,
         scanId: sighting.scanId,
         name: objectName(sighting.scanId, sighting.targetId),
         hidden: isHidden(sighting),
         thingId: thing.thingId,
+        ...(move ? { move } : {}),
       })
     }
   }

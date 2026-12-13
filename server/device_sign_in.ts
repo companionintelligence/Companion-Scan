@@ -8,9 +8,13 @@
  *   2. The person opens that page on a phone or laptop, signs in with their Companion Account the usual way
  *      (portal_auth.ts, GET /authenticate/oidc), checks the code matches the one on the device, and approves.
  *   3. The device polls (POST /authenticate/device/token) and gets the same signed session token a shell
- *      sign-in gets from POST /authenticate/shell/exchange, to send as `Authorization: Bearer`.
- * Because it is the standard grant, the same client can later sign in at the Companion Account provider itself,
- * once that provider's own device grant hands back a token this server can check.
+ *      sign-in gets from POST /authenticate/shell/exchange, to send as `Authorization: Bearer`. The token carries an
+ *      id of its own, never the approving browser's, so the device signing out (POST /authenticate/logout with it as
+ *      Bearer) ends that device's session alone (session_revocations.ts).
+ * Because it is the standard grant, the same client can sign in at the Companion Account provider instead: CI-Portal's
+ * own device grant hands back an access token this server's data routes take as Bearer (portal_auth.ts, Portal device
+ * tokens) once the server knows its appliance (HUB_DEVICE_ID on a Companion Hub, else PORTAL_APPLIANCE_AUDIENCE, or the
+ * server's pairing with the Companion Account, portal_pairing.ts). This grant stays for a server that does not.
  *
  * Routes (registered by registerPortalAuth, so only while PORTAL_OIDC_ENABLED=1; /authenticate/* is never behind
  * the session guard in main.ts):
@@ -259,8 +263,11 @@ function oauthError(c: Context, error: string, description?: string, status: 400
   return c.json(description ? { error, error_description: description } : { error }, status)
 }
 
-/** A JSON or form-encoded body as string fields, or null when it is over the cap. Anything unreadable is empty. */
-async function readParams(c: Context): Promise<Record<string, string> | null> {
+/**
+ * A JSON or form-encoded body as string fields, or null when it is over the cap. Anything unreadable is empty. The pairing
+ * page reads its form with it too (portal_pairing.ts).
+ */
+export async function readParams(c: Context): Promise<Record<string, string> | null> {
   const raw = await readTextCapped(c.req.raw, MAX_BODY_BYTES).catch(() => '')
   if (raw === null) return null
   const params: Record<string, string> = {}
@@ -307,9 +314,10 @@ function formToken(secret: string, session: SessionClaims, grant: Grant): Promis
 
 /**
  * True when the browser says the approval post came from another site. Fetch Metadata first, which current browsers
- * send; then Origin. A post with neither is let through to the token and cookie checks, which still hold.
+ * send; then Origin. A post with neither is let through to the token and cookie checks, which still hold. The pairing
+ * page's post is checked the same way (portal_pairing.ts).
  */
-function crossSitePost(c: Context, baseUrl: string): boolean {
+export function crossSitePost(c: Context, baseUrl: string): boolean {
   const site = c.req.header('sec-fetch-site')
   if (site) return site !== 'same-origin'
   const origin = c.req.header('origin')
@@ -498,18 +506,34 @@ export function registerDeviceSignIn(app: Hono, deps: DeviceSignInDeps): void {
 // ── The page ──────────────────────────────────────────────────────────────────
 
 /** Every value that reaches the page goes through this, the device's own words above all. */
-function esc(text: string): string {
+export function esc(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
-function page(c: Context, status: 200 | 400 | 403 | 410 | 413 | 429, title: string, body: string) {
+/** What a page may add to its defaults. The pairing pages use both (portal_pairing.ts); the approval page neither. */
+export interface PageOptions {
+  /**
+   * Origins a form on the page may end at besides this server: the pairing page's post answers with a redirect to
+   * CI-Portal, and a browser holds a form's redirect to form-action as well. Each is an origin this server's settings
+   * name, never one taken from the request.
+   */
+  formTargets?: readonly string[]
+  /** `no-referrer` for a page whose address carries something no other page should be sent, even on this server. */
+  referrer?: 'same-origin' | 'no-referrer'
+}
+
+/** One small page, on this server's sign-in routes: the code sign-in's approval page, and the pairing pages. */
+export function page(
+  c: Context, status: 200 | 400 | 403 | 404 | 409 | 410 | 413 | 429 | 500, title: string, body: string, options: PageOptions = {},
+) {
   noStore(c)
   // A consent page must not be framed (a click on "Connect" could be stolen), and nothing on it loads from anywhere.
+  const formAction = ["'self'", ...(options.formTargets ?? [])].join(' ')
   c.header('Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+    `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`)
   c.header('X-Frame-Options', 'DENY')
   // The code is in the address; keep it off any other site's logs.
-  c.header('Referrer-Policy', 'same-origin')
+  c.header('Referrer-Policy', options.referrer ?? 'same-origin')
   c.header('X-Content-Type-Options', 'nosniff')
   return c.html(`<!doctype html>
 <html lang="en">

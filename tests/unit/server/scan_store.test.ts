@@ -8,6 +8,7 @@
  */
 import { assert, assertEquals, assertNotEquals, assertRejects } from './assert.ts'
 import { PART_SUFFIX, storeUploadedScan, writeAll, type StoreStep } from '../../../server/world/scan_store.ts'
+import { isDerivedScanFile } from '../../../src/shared/scan-layers.ts'
 import * as fs from 'node:fs/promises'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
@@ -192,5 +193,18 @@ test('an upload that arrived keeps what it has, even if something after the last
       'late',
     )
     assertEquals(await everything(dir), ['11_done.glb', '11_done.json'])
+  })
+})
+
+test('a name that ends like a file made from a scan is stored under one the listings show', async () => {
+  await withDir(async (dir) => {
+    const names: string[] = []
+    for (const [i, safeName] of ['room.splat.glb', 'room.lidar.glb', 'room.opt.glb', 'room.lod1', 'room.v2.glb'].entries()) {
+      names.push(await storeUploadedScan({ dir, ts: 20 + i, safeName, bytes: bytesOf(10, i + 1), sidecar: '{}' }))
+    }
+    assertEquals(names, ['20_room-splat.glb', '21_room-lidar.glb', '22_room-opt.glb', '23_room-lod1.glb', '24_room.v2.glb'])
+    // Not a file made from a scan even with every other name beside it: no stored name rests on what sits next to it.
+    assert(names.every((name) => !isDerivedScanFile(name, () => true)))
+    assert(await fs.stat(`${dir}/20_room-splat.json`).then(() => true), 'the sidecar follows the name')
   })
 })

@@ -2,7 +2,9 @@
  * The iOS app's on-device splat solve in the browser, with the ScanAR plugin stood in (src/ar/splat-solve.ts,
  * src/viewer/solved-splat.ts): the start screen offers the card, the card opens the native flow, and the splat the
  * flow ends with is shown by the editor, upright, alone, and shareable. The native solve itself is Swift
- * (mobile/ios/SplatKit); the file here stands in for the SPZ it writes, in the same coordinates (Y up).
+ * (mobile/ios/SplatKit); the file here stands in for the SPZ it writes, in the same coordinates (Y up). Whether the
+ * editor offers to send it to the server hangs on the server's sign-in (solvedSplatSendAccess), so each test says what
+ * the server answers.
  *
  * Run: npx playwright test --project=chromium-mock mock-splat-solve
  */
@@ -89,6 +91,8 @@ test.use({ serviceWorkers: 'block' })
 
 test('the card makes a splat and the editor shows it, upright and alone', async ({ page }) => {
   await installShell(page, { splatSolve: true })
+  // Sign-in off: no whoami, and no send offered, so the status is the splat's own.
+  await page.route('**/authenticate/whoami', (route) => route.fulfill({ status: 404, json: { error: 'Not Found' } }))
   await page.goto('/?onboarding=0')
   const card = page.locator('#start-splat-card')
   await expect(card).toBeVisible()
@@ -139,6 +143,20 @@ test('the card makes a splat and the editor shows it, upright and alone', async 
 
   await page.locator('#solved-splat-share').click()
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-shared'))).toBe(ID)
+})
+
+test('signed out of a server with sign-in on, the editor says to sign in and offers no send', async ({ page }) => {
+  await installShell(page, { splatSolve: true })
+  await page.route('**/authenticate/whoami', (route) => route.fulfill({ status: 401, json: { error: 'not signed in' } }))
+  // Scans to send to, which the page does not offer: the send would be refused without a session.
+  await page.route('**/scans', (route) => route.fulfill({ json: [{ filename: '1700000000001_room.glb' }] }))
+  await page.goto(`/viewer.html?solvedSplat=${ID}`)
+  await expect(page.locator('#solved-splat-status')).toHaveText(
+    '2 Gaussians from 120 frames · 1.2 MB on this iPhone. Sign in with your Companion Account to send it to one of the server\'s scans.',
+    { timeout: 30_000 },
+  )
+  await expect(page.locator('#solved-splat-send')).toBeHidden()
+  await expect(page.locator('#solved-splat-scan')).toBeHidden()
 })
 
 test('a phone that cannot train is not offered the card', async ({ page }) => {

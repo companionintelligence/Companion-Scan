@@ -11,7 +11,7 @@
  *   - the world it answers with belongs to the Place it was asked about: after a Place switch it is dropped.
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
-import type { WorldProject } from '../world/types.ts'
+import type { EditPatch, WorldProject } from '../world/types.ts'
 
 export interface RevertEnvironment {
   /** POST `body` to the undo route of the Place on screen and give back the reply. */
@@ -20,8 +20,11 @@ export interface RevertEnvironment {
   refused(response: Response): Promise<Error>
   /** Whether the Place on screen is still the one the request was made for. */
   stillCurrent(): boolean
-  /** Take the world the server answered with. */
-  take(world: WorldProject): void
+  /**
+   * Take the world the server answered with, and the patch it stored for the undo (null when the answer names none): the
+   * editor counts it as its own, which the screen is about to show (./edit-bases.ts).
+   */
+  take(world: WorldProject, patch: EditPatch | null): void
 }
 
 /** What a person is told when the undo was queued and not made. In the shape of a refused reply, so it is read like one. */
@@ -34,7 +37,7 @@ export async function requestRevert(env: RevertEnvironment, scanId: string, patc
   if (isQueuedOffline(response)) {
     throw Object.assign(new Error(`${response.status} ${JSON.stringify({ error: OFFLINE_UNDO_SENTENCE })}`), { status: response.status })
   }
-  const payload = await response.json() as { world: WorldProject }
+  const payload = await response.json() as { world: WorldProject; patch?: EditPatch }
   if (!env.stillCurrent()) return
-  env.take(payload.world)
+  env.take(payload.world, payload.patch ?? null)
 }

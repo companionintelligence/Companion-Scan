@@ -1,7 +1,7 @@
 /**
- * Splat clean-up: takes the faint blobs out of a trained splat before splat-finish writes the small files from it, so
- * they reach neither the phone nor the editor. The trained `<base>.splat.ply` is only read; the compressed PLY and the
- * SOG are made from a cleaned copy in a temporary folder.
+ * Splat clean-up: takes the faint blobs out of a trained splat before splat-finish writes the small files and the splat
+ * layer from it, so they reach neither the phone nor the editor. The trained `<base>.splat.ply` is only read; the
+ * compressed PLY, the SOG and the layer are made from a cleaned copy in a temporary folder.
  *
  * It is one splat-transform pass: non-finite values go (-N), and blobs with raw opacity below MIN_RAW_OPACITY (-V).
  * SplatKit appends its background sphere at export, 90% opaque (raw 2.2, TrainingLoop.swift), so the pass leaves it.
@@ -67,11 +67,12 @@ export async function cleanSplat(opts: CleanSplatOptions): Promise<CleanSplatRes
   }
 }
 
-/** The sentence the finish job's result gains about the clean-up. */
-export function cleanNote(report: SplatCleanReport | undefined): string {
+/** The sentence the finish job's result gains about the clean-up. `layer`: the run made a splat layer as well. */
+export function cleanNote(report: SplatCleanReport | undefined, layer = false): string {
   if (!report) return ''
-  if (report.status !== 'ok') return ` Clean-up did not run: ${report.error}. The small files hold the whole splat.`
+  const made = layer ? 'small files and the splat layer' : 'small files'
+  if (report.status !== 'ok') return ` Clean-up did not run: ${report.error}. The ${made} hold the whole splat.`
   const removed = (report.inputCount ?? 0) - (report.outputCount ?? 0)
   return ` Clean-up removed ${removed.toLocaleString('en-US')} of ${(report.inputCount ?? 0).toLocaleString('en-US')} ` +
-    'blobs from the small files; the trained .splat.ply keeps them all.'
+    `blobs from the ${made}; the trained .splat.ply keeps them all.`
 }

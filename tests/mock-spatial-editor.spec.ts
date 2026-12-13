@@ -14,6 +14,8 @@
  * Run: node scripts/test-box.mjs tests/mock-spatial-editor.spec.ts --workers=1 --retries=0
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { planObjectRevert } from '../src/world/object-revert.ts'
+import type { TransformPatch } from '../src/world/types.ts'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -402,7 +404,7 @@ test.describe('moving a matched object', () => {
     // The box's centre, 0.25 m into the triangle, a metre along: in the scan's frame on the object, and in the Place's too
     // on the Thing.
     expect(state.posted[0]).toMatchObject({ scope: 'object', scanId: SCAN_ID, targetId: CHAIR_LOD, transform: { scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
-    expect(state.posted[1]).toEqual({ scope: 'thing', scanId: SCAN_ID, targetId: 'thing-chair', originTargetId: CHAIR_LOD, transform: { position: { x: 11.25, y: 0.25, z: 0 }, scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
+    expect(state.posted[1]).toEqual({ scope: 'thing', scanId: SCAN_ID, targetId: 'thing-chair', originTargetId: CHAIR_LOD, baseRevision: 0, transform: { position: { x: 11.25, y: 0.25, z: 0 }, scanPosition: { x: 1.25, y: 0.25, z: 0 } } })
 
     // A save that moves nothing says nothing about where the object is.
     await nudge(0)
@@ -410,5 +412,39 @@ test.describe('moving a matched object', () => {
     await page.waitForTimeout(500)
     expect(state.posted.length).toBe(3)
     expect((state.posted[2] as { transform: Record<string, unknown> }).transform).not.toHaveProperty('scanPosition')
+  })
+
+  test('Undo takes the object and its Thing back together, and a reload shows both where they were', async ({ page }) => {
+    const state = await mockPlace(page, LINKS, true)
+    // The undo is planned from the Place as it stands, as POST /patches/revert plans it.
+    await page.route(/\/worlds\/default\/patches\/revert(\?.*)?$/, async (route) => {
+      const world = worldFixture(state, LINKS) as unknown as Parameters<typeof planObjectRevert>[0]
+      const plan = planObjectRevert(world, route.request().postDataJSON() as { patchId: string; transform?: TransformPatch })
+      if (!plan.ok) return route.fulfill({ status: plan.status, contentType: 'application/json', body: JSON.stringify({ error: plan.message }) })
+      const patch = { ...plan.patch, patchId: `patch-${state.patches.length + 1}`, createdAt: new Date().toISOString() }
+      state.patches.push(patch)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, patch, world: worldFixture(state, LINKS) }) })
+    })
+    const chair = () => page.evaluate((scanId) => {
+      const hooks = (window as unknown as { __editorTest: MoveHooks & { worldTransform: () => { position: number[] } | null } }).__editorTest
+      return hooks.selectFirstLod(scanId) ? hooks.worldTransform()!.position.map((v) => Math.round(v * 100) / 100) : null
+    }, SCAN_ID)
+    await openEditor(page)
+    await expect.poll(chair, { timeout: 30_000 }).not.toBeNull()
+    const home = await chair()
+
+    await page.evaluate(() => (window as unknown as { __editorTest: MoveHooks }).__editorTest.nudgeAndSave(1, 0, 0))
+    await expect.poll(() => state.posted.length).toBe(2)
+    await expect.poll(chair).not.toEqual(home)
+
+    await page.locator('.sidebar-tab[data-tab="edit"]').click()
+    await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+    await page.click('#edit-undo-btn')
+    await expect(page.locator('#edit-undo-status')).toHaveText('Undone.')
+    await expect.poll(chair).toEqual(home)
+
+    // Read back from the log alone: the Thing's move went with the object's.
+    await openEditor(page)
+    await expect.poll(chair, { timeout: 30_000 }).toEqual(home)
   })
 })

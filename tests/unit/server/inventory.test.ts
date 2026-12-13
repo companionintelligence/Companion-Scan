@@ -158,6 +158,23 @@ test('a hidden object is left out until it is shown again, and a moved one says 
   assertEquals([byId(moved, CHAIR).moved, byId(moved, CHAIR).position], [true, { x: 10, y: 0.5, z: -1.5 }])
 })
 
+test('an undone move is not a move: the row stands where the scan put it again (TAM-14)', () => {
+  const at = (x: number) => ({ matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1], scanPosition: { x, y: 0.5, z: 0 } })
+  const move = patch({ patchId: 'move', targetId: CHAIR, transform: at(1) })
+  // What planObjectRevert stores for the undo of a first move: the place the scan gave the object, which is no move.
+  const undo = patch({ patchId: 'undo', targetId: CHAIR, revertsPatchId: 'move', transform: { matrix: at(0).matrix } })
+  const before = byId(buildInventory({}, [DESK]), CHAIR)
+  const undone = byId(buildInventory({ editPatches: [move, undo] }, [DESK]), CHAIR)
+  assertEquals([undone.moved, undone.position], [false, before.position])
+  // The undo of a later move goes back to the one before it.
+  const later = patch({ patchId: 'later', targetId: CHAIR, transform: at(2) })
+  const back = patch({ patchId: 'back', targetId: CHAIR, revertsPatchId: 'later', transform: at(1) })
+  assertEquals(
+    [byId(buildInventory({ editPatches: [move, later, back] }, [DESK]), CHAIR).position],
+    [byId(buildInventory({ editPatches: [move] }, [DESK]), CHAIR).position],
+  )
+})
+
 test('an object a person added is a row of its own, placed through its scan', () => {
   const added = `${SCAN}:user-0001`
   const editPatches = [patch({

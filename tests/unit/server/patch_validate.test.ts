@@ -951,3 +951,30 @@ test('where a move put an object is kept, as three real numbers', () => {
   assertEquals(cleanTransform(transform), { scanPosition: { x: 1, y: 0.5, z: -2 } })
   assertStringIncludes(patchTransformProblem('object', { scanPosition: { x: 1, y: null, z: 0 } })!, 'scanPosition')
 })
+
+test('patchFieldsProblem: a label, a category and notes are held to the limits every client keeps, and refused past them (TAM-11)', () => {
+  assertEquals(fieldsOf({ label: 'x'.repeat(80) }).ok, true)
+  assertEquals(fieldsOf({ label: 'x'.repeat(81) }), { ok: false, problem: 'label must be at most 80 characters' })
+  assertEquals(fieldsOf({ label: `  ${'x'.repeat(80)}  ` }).ok, true, 'white space round it is not counted: it is trimmed')
+  assertEquals(fieldsOf({ category: 'c'.repeat(81) }), { ok: false, problem: 'category must be at most 80 characters' })
+  assertEquals(fieldsOf({ notes: 'n'.repeat(10_000) }).ok, true)
+  assertEquals(fieldsOf({ notes: 'n'.repeat(10_001) }), { ok: false, problem: 'notes must be at most 10000 characters' })
+  assertEquals(fieldsOf({ label: null, category: null, notes: null }).ok, true, 'a clear is never too long')
+  assertEquals(fieldsOf({ label: 'x'.repeat(81) }, 'thing', 'thing-1'), { ok: false, problem: 'label must be at most 80 characters' })
+  // A layer's label is the name of the splat file it keeps in the Place, as long as that is: no tag's, so not held to
+  // a tag's limit (as before TAM-11).
+  const splatName = `${'scan-of-the-whole-ground-floor-'.repeat(3)}.sog`
+  assertEquals(fieldsOf({ label: splatName }, 'layer', 'layer-splat-1').ok, true)
+  assertEquals(fieldsOf({ label: 'x'.repeat(81) }, 'scan', 'scan-kitchen').ok, true)
+})
+
+test('patchFieldsProblem: a person\'s own fields are checked as the Quest checks them; null removes one (TAM-6)', () => {
+  assertEquals(fieldsOf({ fields: { ' Serial ': { type: 'string', value: 'SN-1' }, seats: null } }), {
+    ok: true,
+    fields: { fields: { Serial: { type: 'string', value: 'SN-1' }, seats: null } },
+  })
+  assertEquals(fieldsOf({ fields: { brand: { type: 'string', value: 'Acme' } } }).ok, false, 'a fact is set as a fact')
+  assertEquals(fieldsOf({ fields: { when: { type: 'date', value: '2024-13-01' } } }), { ok: false, problem: 'the field "when" does not hold a date' })
+  assertEquals(fieldsOf({ fields: 'serial' }).ok, false)
+  assertEquals(fieldsOf({ fields: {} }), { ok: true, fields: {} }, 'an empty edit adds nothing')
+})

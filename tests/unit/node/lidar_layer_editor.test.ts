@@ -242,7 +242,7 @@ const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
 
 test('viewer.ts asks the rule in both places it sorts Points, and nowhere decides the layer by name or by hand', () => {
   assert.match(viewer, /addLayerNode\(layers, pointsLayerOf\(obj\.userData\), obj\)/, 'collectLayerNodes files each Points node by the rule')
-  assert.match(viewer, /if \(obj instanceof THREE\.Points && pointsLayerOf\(obj\.userData\) === 'points'\) points\.push\(obj\)/, 'collectPoints leaves the layer out of the feature cloud')
+  assert.match(viewer, /if \(obj instanceof THREE\.Points && pointsLayerOf\(obj\.userData\) === 'points' && !scanLayerOf\(obj, root\)\) points\.push\(obj\)/, 'collectPoints leaves the layer out of the feature cloud')
   assert.equal(viewer.includes('lidar_depth_points'), false, 'the tag is read through the rule, not copied into the viewer')
   assert.equal(viewer.includes("addLayerNode(layers, 'points', obj)"), false, 'no Points node is filed under the Point cloud without asking')
 })
@@ -275,5 +275,7 @@ test('only the editor and the XR world viewer load a scan\'s GLB into a scene, s
     }
   }
   walk('src')
-  assert.deepEqual(loaders.sort(), ['src/viewer/viewer.ts', 'src/viewer/xr-world.ts'])
+  // The third reads a scan's layer files, never its GLB: what it draws is what each file's layer record names, and each
+  // has its own switch (src/viewer/xr-scan-layers.ts).
+  assert.deepEqual(loaders.sort(), ['src/viewer/viewer.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
 })

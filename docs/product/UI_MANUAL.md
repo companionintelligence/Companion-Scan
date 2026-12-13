@@ -380,7 +380,7 @@ camera, per-object labels, transform gizmo, and the floating inspector (top-righ
 
 | Control | What it does | Source |
 |---|---|---|
-| **Companion Scan + account** | Compact two-line product mark followed by the signed-in Companion Intelligence account link. Portal OIDC identifies the user; it is separate from later Companion Memory publishing. | top bar |
+| **Companion Scan + account** | Compact two-line product mark (on a phone, "Scan" alone, which fits at the text floor below) followed by the signed-in Companion Intelligence account link. Portal OIDC identifies the user; it is separate from later Companion Memory publishing. | top bar |
 | **Place status** | Current Place name, scan count, layer count (the Layers rows with something to show), and jobs finished out of all jobs, with a progress bar. | top bar |
 | **Share** | Three entries, **Copy view-only link**, **Comment** and **Edit**, each copying the Place's existing link for that role. A role with no link here is disabled and says "Coming soon". The owner link is not listed; the scanner link, with its QR, is in the Navigate menu. | `#share-menu`, `src/viewer/share-menu.ts` |
 | **View** | Six layer toggles (camera trail; scanned images & frustums; detected objects; hit points; planes; splats & photogrammetry) with **Show all** and **Hide all**; a layer this Place has no data for is disabled and says why. Below them: the object filter, render mode, GIS map, ground grid, tags and calibration anchors. Render style is a view setting, not a row of persistent toolbar buttons. | `#view-menu` |
@@ -477,11 +477,22 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   reads ticked only over a loaded splat that is on screen. Once it is unticked the
   ready line ends "It is hidden: tick “Show trained splat” to see it." (pinned by
   `tests/unit/node/wp-splat-load-policy.test.ts` and `wp-splat-panel-wiring.test.ts`).
+  A scan shows one splat: while its **Scan layers** Gaussian splat row draws one, the
+  trained splat is hidden and the box is unticked; ticking it switches that row off
+  (`tests/unit/node/wp-splat-alignment-note.test.ts`).
   Skipped/failed runs surface their reason inline
   ("Skipped: …" / "Splat train error: …") instead of loading anything.
 - **Gaussian Splats** manual loader (from the Spark viewer work): URL field + file
-  picker for viewing any external `.ply/.spz/.splat/.ksplat` asset alongside
-  scans — independent of the per-scan trained-splat pipeline.
+  picker for viewing any external `.ply/.spz/.splat/.ksplat` asset, or a `.glb`
+  with `KHR_gaussian_splatting`, alongside scans — independent of the per-scan
+  trained-splat pipeline. A splat from an address is kept in the Place and listed
+  when it opens; one from a file is shown in that window only
+  (`tests/unit/server/editor_scan_layers_wiring.test.ts`). A drawn splat the Place
+  keeps has **Hide**, which takes it off the screen and keeps it in the Place, and
+  **✕**, which asks before it takes the splat out of the Place for everyone. A
+  `.glb` over the device's splat limits is refused with the reason
+  (`tests/unit/server/editor_scan_layers.test.ts`,
+  `tests/unit/server/editor_scan_layers_wiring.test.ts`).
 
 ![Trained splat loaded in the viewer](../pipelines/splat-train/screenshots/viewer-real-splat-loaded.png)
 
@@ -543,6 +554,11 @@ assign semantic categories." With a selection:
   simultaneously (`viewer.ts:933-946,1011-1022`).
 - Progressive LOD loading plus per-scan status text keeps a 24-scan world interactive
   within seconds while being honest about what's still streaming.
+- **Text and targets.** No text the page's stylesheet sizes is under 12 px, or under 14 px on a
+  touch screen (one token, `--ci-text-min`), and on a touch screen every job button and the
+  Scan layers and external splat controls are at least 44 px tall. Sizes that script writes
+  (the inspector's notes, the geo-map and live-feed panels, the area tool's labels) are not
+  covered yet (`tests/unit/server/editor_text_targets.test.ts`).
 
 ### Improvement opportunities
 

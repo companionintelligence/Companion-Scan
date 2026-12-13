@@ -6,14 +6,16 @@
  *
  * The scanner (src/export/gltf.ts) and the Unity Quest app write each entry as `{label, confidence, worldPos}` and,
  * from 0.2.2, `objectId` (the GLB node's), `description`, `facts`, `factSources`, `aiLabel`, `labelSource`, `origin`,
- * `placement`, `sceneObjectId` and `obb`. A sidecar is a client's text, so every field is checked here: a value of the
- * wrong shape is left out on its own, and an entry with no label or no numeric position is not a detection at all (a
- * position given to it would be invented). The label is kept exactly as written: thing correspondence derives the GLB
- * node name from it when there is no `objectId`.
+ * `placement`, `sceneObjectId` and `obb`; the Quest app adds `fields`, a person's own typed fields. A sidecar is a
+ * client's text, so every field is checked here: a value of the wrong shape is left out on its own, and an entry with no
+ * label or no numeric position is not a detection at all (a position given to it would be invented). The label is kept
+ * exactly as written: thing correspondence derives the GLB node name from it when there is no `objectId`.
  *
  * Node-API-free, so a test can import it.
  */
 import { cleanFactValue, FACT_SOURCES, OBJECT_FACT_KEYS } from '../../src/shared/object-facts.ts'
+import { isObjectId } from '../../src/shared/object-id.ts'
+import { readTagFields, type TagFields } from '../../src/shared/tag-fields.ts'
 import type {
   FactSource, LabelSource, ObjectBox, ObjectFacts, ObjectFactSources, ObjectOrigin, ObjectPlacement, Quat, Vec3,
 } from '../../src/world/types.ts'
@@ -24,8 +26,13 @@ export interface SidecarDetection {
   /** The detection's position in the scan frame (the AR session frame of the capture), metres. */
   worldPos: Vec3
   confidence: number | null
-  /** The GLB node's objectId (`<label>_<NNN>`), which the editor's object ids are built from. */
+  /**
+   * The GLB node's objectId, which the editor's object ids are built from: a stable id minted when the object was first
+   * seen (src/shared/object-id.ts), or `<label>_<NNN>` from an exporter older than that.
+   */
   objectId?: string
+  /** A person's own typed fields (the Quest's `fields`, src/shared/tag-fields.ts), each checked; the bad ones left out. */
+  fields?: TagFields
   description?: string
   facts?: ObjectFacts
   /** One source per fact present in `facts`; a fact the client gave no source for is 'vision'. */
@@ -131,7 +138,7 @@ export function readSidecarDetections(value: unknown): SidecarDetection[] {
       confidence: finite(record['confidence']) ? record['confidence'] : null,
     }
     const objectId = record['objectId']
-    if (typeof objectId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(objectId)) detection.objectId = objectId
+    if (isObjectId(objectId)) detection.objectId = objectId
     const description = typeof record['description'] === 'string' ? record['description'].trim().slice(0, MAX_DESCRIPTION_CHARS) : ''
     if (description) detection.description = description
     const facts = readFacts(record['facts'], record['factSources'])
@@ -151,6 +158,8 @@ export function readSidecarDetections(value: unknown): SidecarDetection[] {
     if (sceneObjectId) detection.sceneObjectId = sceneObjectId
     const obb = readObjectBox(record['obb'])
     if (obb) detection.obb = obb
+    const fields = readTagFields(record['fields'])
+    if (fields) detection.fields = fields
     out.push(detection)
   }
   return out

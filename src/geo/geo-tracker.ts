@@ -5,7 +5,8 @@
  * Features:
  *   - Watches Geolocation API for continuous position updates
  *   - Samples DeviceOrientationEvent for the compass bearing, from magnetic north: where the back camera
- *     points on Android, the platform's own heading on iOS (see ./compass-heading.ts)
+ *     points on Android, the platform's own heading on iOS (see ./compass-heading.ts). In the iOS shell,
+ *     Core Location's heading from true north takes its place while it is valid (noteNativeHeading, G31)
  *   - Caches the most-recent fix in memory and in sessionStorage
  *   - Reverse-geocodes via Nominatim (OSM) — no API key required — once this
  *     device has said yes to it (./geocode-consent.ts): no answer, no request
@@ -18,15 +19,20 @@
  */
 import { GEO_FIX_SESSION_KEY } from '../shared/storage-keys.ts'
 import {
+  bearingReferenceOf,
   compassReadingFromEvent,
+  compassReadingFromNativeHeading,
   pairCompassWithPose,
   rawOrientationOf,
   type CompassReading,
   type CompassRule,
   type CompassSample,
+  type NativeHeadingSample,
+  type NorthReference,
   type PairedCompass,
 } from './compass-heading.ts'
 import type { Quat } from '../world/types.ts'
+import { declinationForGeoPose, trueBearingDeg } from '../world/declination.ts'
 import { GEOCODER_HOST, pageGeocodeConsent, type GeocodeConsent } from './geocode-consent.ts'
 
 export interface GeoFix {
@@ -43,13 +49,21 @@ export interface GeoFix {
    */
   altitudeM: number | null
   /**
-   * Compass bearing in degrees (0-360), clockwise from MAGNETIC north: no declination is applied, so it is not
-   * a bearing from true north. Null when this page has no valid reading: none yet, or the last one was flagged
-   * invalid by the platform. On Android it is where the back camera points (the top edge of the phone when the
-   * camera points more than 60 degrees up or down); which axis an iPhone's heading follows is not established.
-   * `GeoTracker.compassReading` says which axis and which north, for every reading.
+   * Compass bearing in degrees (0-360), clockwise from MAGNETIC north on the web: no declination is applied, so it
+   * is not a bearing from true north. In the iOS shell it is from TRUE north while Core Location has one (G31), and
+   * {@link GeoFix.bearingReference} says which north every bearing counts from. Null when this page has no valid
+   * reading: none yet, or the last one was flagged invalid by the platform. On Android it is where the back camera
+   * points (the top edge of the phone when the camera points more than 60 degrees up or down); which axis an
+   * iPhone's heading follows is not established. `GeoTracker.compassReading` says which axis and which north, for
+   * every reading from the page's own events.
    */
   bearing: number | null
+  /**
+   * The north {@link GeoFix.bearing} counts from (G31): `'magnetic'` or `'true'`, and null when there is no bearing.
+   * Absent on a fix written before the field existed, whose bearing is magnetic: read it with `bearingReferenceOf`
+   * (./compass-heading.ts).
+   */
+  bearingReference?: NorthReference | null
   /** ISO timestamp of the position fix */
   fixedAt: string
   /** Resolved mailing address (null until geocoding completes) */
@@ -113,6 +127,14 @@ function webPositions(): PositionSource | null {
  */
 const NOMINATIM_URL = `https://${GEOCODER_HOST}/reverse`
 const SESSION_KEY   = GEO_FIX_SESSION_KEY
+/**
+ * How long a Core Location heading stands in for the page's own compass, ms, after it was handed over
+ * (noteNativeHeading). The shell is asked once a second (./native-heading.ts), and answers with its latest heading
+ * every time, so a heading older than this means the asking has stopped, and the page's own compass is used again.
+ * Adopted, not measured (ADR 0005 rule 5).
+ */
+export const NATIVE_HEADING_MAX_AGE_MS = 3_000
+
 /** After a failed lookup a cell waits 5 s, then 10 s, 20 s and so on, up to five minutes. */
 const LOOKUP_RETRY_BASE_MS = 5_000
 const LOOKUP_RETRY_MAX_MS  = 5 * 60_000
@@ -150,6 +172,27 @@ export function compassBearingFromEvent(e: DeviceOrientationEvent, rule?: Compas
  */
 const GEO_TIMEOUT = 3
 
+/**
+ * A bearing from the page's own compass, which is from magnetic north, in the north `fix`'s bearing counts from: what the
+ * HUD's frame-heading needle is drawn with beside the device needle (`setFrameHeadingNeedle` in src/main.ts, G31). A
+ * calibration's frame heading is measured with the page's compass (`pairedCompass`), while the device needle follows the
+ * fix, whose bearing is Core Location's in the iOS shell and from true north whenever Core Location can give one. Where the
+ * fix's bearing is from true north the magnetic bearing is turned to true with the declination at the fix on `date`
+ * (WMM2025, src/world/declination.ts); otherwise it stays magnetic, as the fix's bearing is. It stays magnetic too where the
+ * model has no declination there and then (NOAA's blackout zone near a magnetic pole, a date outside its years): the one
+ * case in which the two needles count from different norths, and `north` says so.
+ */
+export function inFixNorth(
+  magneticDeg: number,
+  fix: Pick<GeoFix, 'lat' | 'lng' | 'bearing' | 'bearingReference'> | null,
+  date: Date,
+): { deg: number, north: NorthReference } {
+  if (!fix || bearingReferenceOf(fix) !== 'true') return { deg: magneticDeg, north: 'magnetic' }
+  const declination = declinationForGeoPose({ lat: fix.lat, lng: fix.lng, altitudeM: null, bearing: null, accuracyM: null }, date)
+  const deg = trueBearingDeg(magneticDeg, declination)
+  return deg === null ? { deg: magneticDeg, north: 'magnetic' } : { deg, north: 'true' }
+}
+
 export class GeoTracker {
   /** Which rule turns an Android event into a heading: the camera's bearing by default, `360 - alpha` under `?compass=alpha`. */
   private readonly _compassRule: CompassRule
@@ -161,6 +204,9 @@ export class GeoTracker {
   /** Positions other than the web's: Core Location in the iOS app. */
   private readonly _positions: PositionSource | undefined
   private _stopWatch: (() => void) | null = null
+  /** Core Location's last valid heading in the iOS shell, and when it was handed over (on `_now`'s clock). */
+  private _native: { reading: CompassReading, atMs: number } | null = null
+  private readonly _now: () => number
   private _orientationBound = false
   /** The orientation handler while it is attached to the window, so `stop()` can take it off again (FN-050). */
   private _orientationHandler: EventListener | null = null
@@ -183,10 +229,11 @@ export class GeoTracker {
    * `geocodeConsent` is what the address lookups ask first: by default this page's (localStorage for the answer, a card
    * on the document for the question). No answer means no request. `positions` replaces the web's geolocation.
    */
-  constructor(options: { compassRule?: CompassRule; geocodeConsent?: GeocodeConsent; positions?: PositionSource } = {}) {
+  constructor(options: { compassRule?: CompassRule; geocodeConsent?: GeocodeConsent; positions?: PositionSource; now?: () => number } = {}) {
     this._compassRule = options.compassRule ?? 'attitude'
     this._geocodeConsent = options.geocodeConsent ?? pageGeocodeConsent()
     this._positions = options.positions
+    this._now = options.now ?? (() => Date.now())
   }
 
   /** Callback invoked whenever the fix updates (position, bearing, or address) */
@@ -268,6 +315,35 @@ export class GeoTracker {
   pairedCompass(cameraRotation: Quat): PairedCompass | null { return pairCompassWithPose(this._sample, cameraRotation) }
 
   /**
+   * Core Location's heading in the iOS shell, as ./native-heading.ts hands it over (G31): from true north when Core Location
+   * has worked the declination out, else from magnetic north. Null takes it away (the shell has none, or it is not valid),
+   * and so does a sample `compassReadingFromNativeHeading` refuses. While one is fresh ({@link NATIVE_HEADING_MAX_AGE_MS})
+   * it is the fix's bearing ({@link heading}); the compass pairing and the session seed keep to the page's own magnetic
+   * readings, so the two norths are never mixed in one figure.
+   */
+  noteNativeHeading(sample: NativeHeadingSample | null): void {
+    const reading = compassReadingFromNativeHeading(sample)
+    this._native = reading ? { reading, atMs: this._now() } : null
+    this._refreshBearing()
+  }
+
+  /** Core Location's heading while it is fresh ({@link noteNativeHeading}), else null. */
+  get nativeHeading(): CompassReading | null {
+    const native = this._native
+    if (!native || this._now() - native.atMs > NATIVE_HEADING_MAX_AGE_MS) return null
+    return native.reading
+  }
+
+  /**
+   * The bearing a fix carries, with the north it counts from (G31): Core Location's while it is fresh, which is from true
+   * north whenever Core Location can give one, else the page's own compass, from magnetic north. Null with neither.
+   */
+  get heading(): { bearingDeg: number, reference: NorthReference } | null {
+    const reading = this.nativeHeading ?? this._compass
+    return reading ? { bearingDeg: reading.headingDeg, reference: reading.northReference } : null
+  }
+
+  /**
    * Start GPS watching and orientation listening.
    * Resolves when the platform first answers: with the fix, or with null when it reports an error. A permission
    * prompt waits as long as the person does, so no timer of this page runs against it. A fix this tab already
@@ -283,7 +359,7 @@ export class GeoTracker {
       // The restored bearing does not: it is what the compass read in an earlier page load, and only a sample taken
       // in this one says where the phone points now.
       const restored = cached ? JSON.parse(cached) as GeoFix | null : null
-      if (restored) this._fix = { ...restored, bearing: null }
+      if (restored) this._fix = { ...restored, bearing: null, bearingReference: null }
     } catch { /* ignore */ }
 
     this._startOrientation()
@@ -340,6 +416,7 @@ export class GeoTracker {
       this._orientationHandler = null
     }
     this._orientationBound = false
+    this._native = null
   }
 
   /**
@@ -348,7 +425,8 @@ export class GeoTracker {
    */
   snapshot(): GeoFix | null {
     if (!this._fix) return null
-    return { ...this._fix, bearing: this.compassBearing }
+    const heading = this.heading
+    return { ...this._fix, bearing: heading?.bearingDeg ?? null, bearingReference: heading?.reference ?? null }
   }
 
   // ── Private ──────────────────────────────────────────────────────────────────
@@ -358,12 +436,14 @@ export class GeoTracker {
     const lng = pos.coords.longitude
     // The previous address carries over only while the position stays in the cell it was looked up for.
     const prev = this._fix !== null && cellKey(this._fix.lat, this._fix.lng) === cellKey(lat, lng) ? this._fix : null
+    const heading = this.heading
     const fix: GeoFix = {
       lat,
       lng,
       accuracy:          pos.coords.accuracy,
       altitudeM:         pos.coords.altitude,
-      bearing:           this.compassBearing,
+      bearing:           heading?.bearingDeg ?? null,
+      bearingReference:  heading?.reference ?? null,
       fixedAt:           new Date(pos.timestamp).toISOString(),
       address:           prev?.address ?? null,
       displayAddress:    prev?.displayAddress ?? null,
@@ -386,15 +466,21 @@ export class GeoTracker {
         this._compass = reading
         this._sample = { raw: rawOrientationOf(e), reading }
       }
-      if (this._fix) {
-        this._fix.bearing = this.compassBearing
-        this._onUpdate?.(this._fix)
-      }
+      this._refreshBearing()
     }
 
     this._orientationHandler = handler as EventListener
     window.addEventListener('deviceorientationabsolute', this._orientationHandler, { passive: true })
     window.addEventListener('deviceorientation', this._orientationHandler, { passive: true })
+  }
+
+  /** Puts the bearing of {@link heading} on the current fix, with its north, and says so. */
+  private _refreshBearing(): void {
+    if (!this._fix) return
+    const heading = this.heading
+    this._fix.bearing = heading?.bearingDeg ?? null
+    this._fix.bearingReference = heading?.reference ?? null
+    this._onUpdate?.(this._fix)
   }
 
   /** Whether lookups may go to the geocoder, as far as is known now: this device's saved answer, else this page's. Null: not asked. */

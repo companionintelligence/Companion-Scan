@@ -30,6 +30,7 @@ import * as fs from 'node:fs/promises'
 import { isNotFound, isAlreadyExists } from '../fs_util.ts'
 import { ROOM_PLAN_SUFFIX } from '../room_plan.ts'
 import { cropsDirOf, isCropFileName } from '../scan_crops.ts'
+import { DERIVED_SCAN_GLB_RE } from '../../src/shared/scan-layers.ts'
 import type { FileHandle } from 'node:fs/promises'
 
 export const PART_SUFFIX = '.part'
@@ -87,11 +88,26 @@ export async function writeAll(handle: ByteSink, bytes: Uint8Array): Promise<voi
   while (offset < bytes.byteLength) offset += (await handle.write(bytes.subarray(offset))).bytesWritten
 }
 
-/** Stores the scan and returns the file name it was given: `<ts>_<name>.glb`, or with a suffix when that name was taken. */
+/** Writes a scan's crops into `cropsDir`, each as `<objectId>.jpg`: an upload's, and a replacement's (scan_replace.ts). */
+export async function writeCrops(cropsDir: string, crops: ReadonlyMap<string, Uint8Array>): Promise<void> {
+  await fs.mkdir(cropsDir, { recursive: true })
+  for (const [objectId, crop] of crops) {
+    // Named by objectId only: a name that could leave the folder is never written.
+    if (isCropFileName(`${objectId}.jpg`)) await fs.writeFile(`${cropsDir}/${objectId}.jpg`, crop)
+  }
+}
+
+/**
+ * Stores the scan and returns the file name it was given: `<ts>_<name>.glb`, or with a suffix when that name was taken.
+ * A name that ends like a file made from a scan (`room.splat.glb`, `room.opt.glb`: src/shared/scan-layers.ts) has its
+ * last dot made a dash, `<ts>_room-splat.glb`: under its own name `<ts>_room.opt.glb` would be stored and never listed,
+ * and `<ts>_room.splat.glb` would be a scan only while no `<ts>_room.glb` sat beside it (isDerivedScanFile).
+ */
 export async function storeUploadedScan(request: StoreRequest): Promise<string> {
   const { dir, ts, sidecar, observe } = request
   const room = request.room ?? null
-  const stem = request.safeName.replace(/\.glb$/, '')
+  const named = request.safeName.replace(/\.glb$/, '')
+  const stem = DERIVED_SCAN_GLB_RE.test(`${named}.glb`) ? named.replace(/\.(?=[^.]*$)/, '-') : named
 
   // The name is claimed by the filesystem and not by a check followed by a write, which two uploads can both win.
   let filename: string | null = null
@@ -146,11 +162,7 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
     await observe?.('bytes-written')
     if (request.crops && request.crops.size > 0) {
       cropsStored = true
-      await fs.mkdir(cropsDir, { recursive: true })
-      for (const [objectId, crop] of request.crops) {
-        // Named by objectId only: a name that could leave the folder is never written.
-        if (isCropFileName(`${objectId}.jpg`)) await fs.writeFile(`${cropsDir}/${objectId}.jpg`, crop)
-      }
+      await writeCrops(cropsDir, request.crops)
     }
     if (sidecar !== null) {
       await fs.writeFile(sidecarTemp, sidecar)

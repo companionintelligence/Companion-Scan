@@ -21,6 +21,14 @@
  * src/world/scan-placement.ts so the editor applies the same ones before it asks.
  */
 import { cleanFactsPatch } from '../../src/shared/object-facts.ts'
+import { cleanTagFieldsPatch, type TagFieldsPatch } from '../../src/shared/tag-fields.ts'
+import {
+  MAX_CATEGORY_CHARS,
+  MAX_DESCRIPTION_CHARS as SHARED_MAX_DESCRIPTION_CHARS,
+  MAX_LABEL_CHARS,
+  MAX_NOTES_CHARS,
+  textLimitProblem,
+} from '../../src/shared/tag-limits.ts'
 import { checkPlacementMatrix, checkTransformMatrix } from '../../src/world/scan-placement.ts'
 import type { EditPatch, EditPatchCreate, ObjectFactsPatch, ScanManifest, TransformPatch } from '../../src/world/types.ts'
 
@@ -93,8 +101,8 @@ export function patchProblem(
   return null
 }
 
-/** Longest description a person may give an object, in characters. */
-export const MAX_DESCRIPTION_CHARS = 500
+/** Longest description a person may give an object, in characters (src/shared/tag-limits.ts). */
+export const MAX_DESCRIPTION_CHARS = SHARED_MAX_DESCRIPTION_CHARS
 
 /** Where a person may say a hand-made object was placed from (EditPatchCreate.placedFrom). */
 const PLACED_FROM: ReadonlySet<string> = new Set(['editor-3d', 'editor-map', 'scanner', 'editor-photo'])
@@ -108,6 +116,7 @@ export interface CleanPatchFields {
   notes?: string | null
   description?: string | null
   facts?: ObjectFactsPatch
+  fields?: TagFieldsPatch
   create?: EditPatchCreate
 }
 
@@ -119,13 +128,17 @@ function textOrClear(value: unknown): string | null | undefined {
 
 /**
  * The fields of a POST /worlds/:slug/patches body that say what an object is: `category`, `notes`, `description`,
- * `facts` and `create`, checked, or the problem the route answers 400 with.
+ * `facts`, `fields` and `create`, checked, or the problem the route answers 400 with.
  *
+ *   - `label`, `category` and `notes` of a tag (scope 'object' or 'thing'): at most MAX_LABEL_CHARS, MAX_CATEGORY_CHARS
+ *     and MAX_NOTES_CHARS once trimmed (src/shared/tag-limits.ts). Another scope's label is no tag's: a layer's is the
+ *     name of the file it shows (keepSplatInPlace in src/viewer/viewer.ts), as long as that is. The route reads the label.
  *   - `category` and `notes`: text sets it, `null` clears it (as `label` always could), '' or a missing key leaves it.
  *   - `description`: text of at most MAX_DESCRIPTION_CHARS (trimmed), or `null`, which clears it back to the vision
  *     model's. '' leaves it as it is, as for the other texts.
  *   - `facts`: cleanFactsPatch (src/shared/object-facts.ts), the check the editor runs before it sends: a value sets a
  *     fact, `null` clears it, an unknown key is dropped, a bad value is the problem.
+ *   - `fields`: cleanTagFieldsPatch (src/shared/tag-fields.ts): a field sets a key of the person's own, `null` removes it.
  *   - `create`: `{kind: 'object', origin: 'user', placedFrom?}` adds an object by hand. It needs `transform.position`
  *     and a non-empty `label`, and is a scope 'object' or 'thing' patch. For scope 'object' the new object is in a scan
  *     of this world, `scanId`, and `targetId` is `<scanId>:user-<id>`; for scope 'thing' `targetId` must not name a
@@ -140,6 +153,14 @@ export function patchFieldsProblem(
     thingIds?: ReadonlySet<string>
   },
 ): { ok: true; fields: CleanPatchFields } | { ok: false; problem: string } {
+  // The lengths every client holds a tag's texts to (TAM-11, src/shared/tag-limits.ts): a longer one is refused, not cut,
+  // so a person is told rather than finding their text shortened. A tag's only: see above.
+  const tag = context.scope === 'object' || context.scope === 'thing'
+  const tooLong = !tag ? null : (textLimitProblem('label', body['label'], MAX_LABEL_CHARS) ??
+    textLimitProblem('category', body['category'], MAX_CATEGORY_CHARS) ??
+    textLimitProblem('notes', body['notes'], MAX_NOTES_CHARS))
+  if (tooLong) return { ok: false, problem: tooLong }
+
   const fields: CleanPatchFields = {}
   const category = textOrClear(body['category'])
   if (category !== undefined) fields.category = category
@@ -161,6 +182,10 @@ export function patchFieldsProblem(
   const facts = cleanFactsPatch(body['facts'])
   if (facts.problem) return { ok: false, problem: facts.problem }
   if (facts.patch) fields.facts = facts.patch
+
+  const own = cleanTagFieldsPatch(body['fields'])
+  if (!own.ok) return { ok: false, problem: own.problem }
+  if (own.patch) fields.fields = own.patch
 
   const create = body['create']
   if (create !== undefined && create !== null) {

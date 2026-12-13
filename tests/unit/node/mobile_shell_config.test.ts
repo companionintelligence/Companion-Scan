@@ -43,6 +43,20 @@ test('both shells name the app to a tile host: one distinct, stable token in the
   assert.equal(config.android?.overrideUserAgent, undefined)
 })
 
+test('the Android app has Capacitor log no plugin call, in a debuggable build too: ScanKeystore\'s carry the Portal sign-in\'s tokens', () => {
+  // Capacitor's default, `debug`, logs each call's data and each answer to logcat in a debuggable build. CapConfig.java
+  // reads android.loggingBehavior before the top-level one, so `none` here turns that off in every Android build.
+  // mobile/README.md says how a developer turns it on for a build that stays on their own phone.
+  assert.equal(config.android?.loggingBehavior, 'none')
+})
+
+test('the iOS app has Capacitor log no plugin call either: ScanKeychain\'s answers carry the sign-ins\' tokens', () => {
+  // Capacitor's default, `debug`, prints the first 256 characters of each answer to Xcode's console in a debug build
+  // (CapacitorBridge.swift, "TO JS"). CAPInstanceDescriptor.swift reads ios.loggingBehavior before the top-level one,
+  // so `none` here turns that off in every iOS build.
+  assert.equal(config.ios?.loggingBehavior, 'none')
+})
+
 test('the bundle is the one scripts build into mobile/www', () => {
   assert.equal(config.webDir, 'www')
 })
@@ -229,6 +243,13 @@ test('an iOS ARKit walk keeps the screen awake, and the end of its session puts 
   // Restored only past the guard that finds a running view: a stop with no walk leaves the timer alone, such as while a splat captures.
   assert.match(tearDown, /guard let view = arView else \{ return \}[\s\S]*view\.session\.pause\(\)[\s\S]*arView = nil\s+UIApplication\.shared\.isIdleTimerDisabled = savedIdleTimerDisabled/)
   assert.match(read('mobile/ios/SplatKit/Sources/SplatSolve/UI/SplatSolveModel.swift'), /screen = \.capturing\s+keepAwake\(true\)/, 'the splat capture does so too')
+})
+
+// Read, not run: no iPhone has been timed on this. A page that goes cannot ask for the stop itself.
+test('an iOS page that goes stops Core Location’s heading updates with its location feed', () => {
+  const plugin = read('mobile/ios/App/App/ScanARPlugin.swift')
+  const gone = swiftMethod(plugin, 'public override func removeAllListeners(_ call: CAPPluginCall) {')
+  assert.match(gone, /self\.stopLocationFeed\(\)(\s*\/\/[^\n]*)*\s+self\.headingStream\?\.stop\(\)\s+self\.endSession \{\}/)
 })
 
 test('the Capacitor app id matches the Android applicationId and the iOS bundle id', () => {

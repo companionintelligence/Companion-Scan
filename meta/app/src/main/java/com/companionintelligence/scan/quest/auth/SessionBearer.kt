@@ -17,9 +17,9 @@ import java.security.MessageDigest
  *    the account, and to no other origin. The token is addressed to the appliance the person picked when approving (its
  *    Memory and its Scan server share it), and a Memory accepts it, so it must not reach a server the person typed in:
  *    that server could replay it against the Memory. A 401 renews it once and sends the request again; a second 401 means
- *    the server does not take Portal tokens (Companion-Scan's server-auth package, feat/scan-portal-tokens, is not merged
- *    yet), so that origin is noted as refusing them for the rest of the run and the account page offers the browser
- *    sign-in for it.
+ *    the server does not take Portal tokens (an older server, or one that knows no appliance: neither on a Companion Hub
+ *    nor paired with the account), so that origin is noted as refusing them for the rest of the run and the account page
+ *    offers the browser sign-in for it.
  *
  * A request to any other origin never gets a token: the splat viewer also fetches https:// URLs on other hosts. A request
  * that sets its own Authorization keeps it.
