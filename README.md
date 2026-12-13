@@ -1141,6 +1141,7 @@ The repo defines over 140 npm scripts (`package.json`). The most common:
 | `npm test` | Playwright tests (webkit-desktop) |
 | `npm run test:mobile` | Playwright tests (webkit iPhone 15 emulation) |
 | `npm run test:iphone` | Playwright (WebKit, iPhone 15 profile) against the live tailnet URL; no real device, no USB |
+| `npm run test:ios-sim` | Optional, on a Mac with Xcode and AXe: opens the editor in Safari on an iPhone Simulator and checks that its Help, View, Share and Navigate menus draw. Starts and stops its own servers; not part of `verify` ([DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md#the-editors-menus-on-the-ios-simulator-run-by-a-script)) |
 | `npm run test:house` | Two-story-house field-acceptance suite |
 | `npm run test:box` | Self-contained browser loop — boots its own API server (`:8100`) and Vite (`:5273`) on scratch data dirs, seeds a corpus, runs the `api` + `chromium-mock` Playwright projects (or the ones `TEST_BOX_PROJECTS` names), tears it all down. Never touches the long-lived `:8000`/`:5173` servers or the real `scans/`. |
 | `npm run test:mock` / `test:api` | Mock-engine + API-only test tiers |

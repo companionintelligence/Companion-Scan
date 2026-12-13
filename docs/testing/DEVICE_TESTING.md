@@ -643,6 +643,48 @@ needs `adb reverse tcp:5199 tcp:5199`. Taps and drags were real: `axe tap` and `
 The Android emulator draws the 3D canvas dark under software rendering, and Playwright's own `page.goBack()` hangs on a
 page restored from the page cache: a test reads that from another tab (`tests/mock-held-frames.spec.ts`).
 
+## The editor's menus on the iOS Simulator, run by a script
+
+The check that found the clipped menus in the run above can be repeated by anyone with a Mac, with no phone:
+
+```bash
+brew install cameroncooke/axe/axe      # once; AXe taps and reads the Simulator's accessibility tree
+npm run test:ios-sim
+npm run test:ios-sim -- --device "iPhone 17 Pro" --out /tmp/ios-sim-shots --keep
+```
+
+`scripts/ios-sim-smoke.mjs` starts a mock API server and the editor over plain HTTP (`vite.http.config.ts`) on free ports,
+seeds eight test homes, boots the simulator if it is not already booted, and opens the editor in Safari. It waits until
+the page is drawn, then taps Help, View, Share and Navigate in turn. For each it takes a screenshot and prints one row:
+the menu, whether it **opened**, whether it **drew**, the share of the area under the top bar that changed, and the
+screenshot's path. It exits 1 if any menu does not draw, and 2, with the install command, when `xcrun`, AXe or the
+simulator is missing. `--device` takes a simulator's name or UDID (default: the booted iPhone, else iPhone 17 Pro; with
+two iPhones booted it asks you to choose, and iPads are refused because their menus are laid out another way), `--out`
+the screenshot folder (default `.test-run/ios-sim-smoke`), and `--keep` leaves what the script started running.
+
+It stops only what it started: its two servers and, when the run booted it and `--keep` is not given, the simulator. A
+simulator that was booted already stays booted, and no other simulator or process is touched. It is not part of
+`npm run verify`; the checks that need no simulator are in `tests/unit/node/ios_sim_smoke.test.ts`.
+
+*Drawn* is decided from pixels: the area under the bar, where a phone shows every panel, is compared with a screenshot
+taken just before the tap, and a panel that is drawn changes between a sixth and two fifths of it (5% counts). The
+accessibility tree is not used for this because it is wrong in exactly the case the check exists for: with `wireMenuPanels`
+removed, AXe still names every panel's text at the right place, and no pixel changes. *Opened* is the page's own answer:
+a label under the bar that was not there with the menus closed. A row that reads opened *yes*, drawn *NO* is the clipped
+menu. Two screenshots of the closed editor must agree, or the script reports that the scene was moving and gives no
+verdict.
+
+What it proves: that in Safari on this simulator's iOS, on this Mac's graphics, each menu's panel reaches the screen. What
+it does not prove: anything about a physical phone, whose Safari, GPU and browser bars differ; the editor's other
+controls; the iPad layout; or Chrome on Android. It looks for the menu buttons on one row near the top of an iPhone
+screen and does not scroll the bar, so on a narrow iPhone it may report that a button was not found.
+
+Time: a fresh simulator and a first page load took 40 to 90 seconds on a busy Mac, and a whole run about four minutes. The
+script waits up to a minute for a just-booted simulator to take input and up to two and a half minutes for the page. Leave
+the port to the script. Once, a run on a port that an earlier run had used reported all four menus as not drawn with the fix
+in place, and the same code on a new port drew them. The cause was not found; the simulator's Safari may have kept a page
+from before the source changed. A "not drawn" row is worth one repeat, on another port, before it is believed.
+
 ## The splat solve on an iPhone, 2026-12-08
 
 *Make a splat on this iPhone* on hardware: an iPhone 17 Pro Max. The run of 2026-12-08 used a development build of
