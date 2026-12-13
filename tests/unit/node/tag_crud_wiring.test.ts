@@ -46,6 +46,18 @@ test('TAM-5: a person\'s edit or Delete on the phone is sent to the uploaded sca
   assert.match(main, /apiUrl\(`\/scans\/\$\{encodeURIComponent\(filename\)\}\/tag-edits`\)/)
 })
 
+test('TAM-1: a scan delete the server answers by putting the replaced copy back says so, and the Place is read again', () => {
+  // The server's 409 is `restored` (tests/unit/server/scan_resave_route.test.ts), not a running job, which it answers 202.
+  const remove = functionBody(viewer, 'async function removeScanFromServer(')
+  const at = remove.indexOf('if (response.status === 409) {')
+  assert.ok(at >= 0, 'the 409 is handled')
+  const branch = remove.slice(at, remove.indexOf('return', at))
+  assert.match(branch, /const body = await response\.json\(\)\.catch\(\(\) => null\)/)
+  assert.match(branch, /alert\(typeof body\?\.error === 'string' && body\.error \? body\.error : /, 'the server\'s own words')
+  assert.match(branch, /await loadWorldProject\(\)/)
+  assert.doesNotMatch(remove, /processing job is using this scan/)
+})
+
 test('TAM-7: the editor\'s object saves name the revision they were made on, and Place saves the version they replace', () => {
   // The revision is the one drawn when the edit was made, not the one held when it is sent (src/viewer/edit-bases.ts; the
   // behaviour is in edit_conflict.test.ts, inputs 2 and 3). A save made at once takes the revision drawn when it is sent.

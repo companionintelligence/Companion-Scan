@@ -1898,7 +1898,11 @@ async function removeScanFromServer(
       headers: noQueueHeaders(),
     })
     if (response.status === 409) {
-      alert('A processing job is using this scan right now. Wait for it to finish and try again.')
+      // After a resave the server first puts back the copy the upload replaced, and deletes nothing (TAM-1): its words
+      // are shown, and the Place is read again, since the scan is what it was before the resave now.
+      const body = await response.json().catch(() => null) as { error?: unknown } | null
+      alert(typeof body?.error === 'string' && body.error ? body.error : 'The scan was not deleted. Try again.')
+      await loadWorldProject()
       return
     }
     if (!response.ok && response.status !== 404) {
