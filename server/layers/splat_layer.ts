@@ -27,6 +27,7 @@ import { LAYERS_HIDDEN_BY_DEFAULT } from '../../src/world/layers.ts'
 import { LAYER_NODE_NAMES, isScanLayerRecord, layerFileName, scanFileBase, type ScanLayerRecord, type ScanLayerSource } from '../../src/shared/scan-layers.ts'
 import type { SplatAlignManifest } from '../../src/world/types.ts'
 import { changeLayerFile, upsertScanLayer, writeFileAtomically } from './scan_layers.ts'
+import { splatPoseFrame, type SplatTrainFacts } from '../../src/world/splat-frame.ts'
 
 /** The constant that turns a degree-0 SH coefficient into a colour: c = SH00 · C0 + 0.5. */
 export const SH_C0 = 0.28209479177387814
@@ -66,6 +67,8 @@ const HALF_TURN_Z = [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 export interface SplatPlacementInput {
   /** The splat-train manifest's `tool`: `splatkit` trains in the capture frame. */
   trainTool?: string | null
+  /** The splat-train manifest, which says which frame the splat was posed in (src/world/splat-frame.ts). */
+  train?: SplatTrainFacts | null
   align?: Pick<SplatAlignManifest, 'status' | 'projectTransform' | 'residualM' | 'sessionToProject'> | null
   /** The scan's calibration from its sidecar, for an alignment run before the manifest recorded the one it used. */
   calibration?: { sessionToProject?: unknown } | null
@@ -82,6 +85,10 @@ export interface SplatPlacementInput {
 export function splatLayerPlacement(input: SplatPlacementInput): SplatPlacement {
   if (input.trainTool === 'splatkit') return { state: 'capture', matrix: [...IDENTITY] }
   const align = input.align
+  // A splat posed by the phone is in the scan's frame already, so the editor draws it as it stands and a fit left from
+  // an earlier solver-posed run does not move it (the editor's rule, src/viewer/splat-layer.ts).
+  const frame = splatPoseFrame(input.train ?? {}, align)
+  if (frame === 'capture' || frame === 'mixed') return { state: 'capture', matrix: [...HALF_TURN_Z] }
   if (align?.status === 'ok' && isMatrix16(align.projectTransform)) {
     const fromCalibration = input.calibration?.sessionToProject
     const s2p = isMatrix16(align.sessionToProject) ? align.sessionToProject : isMatrix16(fromCalibration) ? fromCalibration : null
@@ -280,6 +287,7 @@ export async function splatPlacementForScan(scansDir: string, scanFile: string, 
     trainTool,
     placement: splatLayerPlacement({
       trainTool,
+      train: train as SplatTrainFacts | null,
       align: align as SplatPlacementInput['align'],
       calibration: calibration && typeof calibration === 'object' ? calibration as { sessionToProject?: unknown } : null,
     }),

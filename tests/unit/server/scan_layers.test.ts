@@ -279,3 +279,12 @@ test('deleting a scan takes its layers, their index and the depth-reconstruct re
     assertEquals((await fs.readdir(dir)).sort(), theirs.sort())
   })
 })
+
+test('a splat posed by the phone takes no fit from an earlier solver run, as the editor draws it', () => {
+  const align = { status: 'ok' as const, projectTransform: [1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], sessionToProject: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  const solver = splatLayerPlacement({ trainTool: 'brush', train: { tool: 'brush', poseFrame: 'solver' }, align })
+  const phone = splatLayerPlacement({ trainTool: 'brush', train: { tool: 'brush', poseFrame: 'capture' }, align })
+  assertEquals(solver.state, 'aligned')
+  assertEquals(phone.state, 'capture')
+  assertEquals(phone.matrix, splatLayerPlacement({}).matrix)
+})
