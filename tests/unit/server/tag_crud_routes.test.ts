@@ -156,6 +156,20 @@ test('a tag edited on the phone after the upload is stored as the editor\'s obje
   }
 })
 
+test('a scan\'s name and notes, saved by their own route, are announced on /events as every stored patch is', async () => {
+  const events = await listen()
+  try {
+    const reply = await server.send('PUT', `/worlds/default/scans/${scanId}/details`, { expectedRevision: 0, notes: 'South side' })
+    assertEquals(reply.status, 200, reply.text)
+    const patch = patchOf(reply)
+    const told = await events.until(patch.patchId)
+    assert(told, 'the save is announced on /events')
+    assertEquals([told['scanId'], told['targetId'], told['revision']], [scanId, 'kitchen.glb', patch.revision])
+  } finally {
+    events.close()
+  }
+})
+
 test('a tag edit for a tag the scan does not hold, or that is not a tag edit, is refused and stores nothing', async () => {
   const before = (await storedPatches()).length
   const cases: Array<[Record<string, unknown>, number]> = [

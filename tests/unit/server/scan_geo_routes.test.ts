@@ -282,7 +282,7 @@ test('a scan whose deletion has been asked for is not found: GET and PUT are 404
   assertEquals((await put(app, { expectedRevision: 0, anchor })).status, 200)
 })
 
-test('server/main.ts hands both scan routes the deletion check (C-01)', async () => {
+test('server/main.ts hands both scan routes the deletion check (C-01) and the announcer of saved patches (TAM-7)', async () => {
   const { readFile } = await import('node:fs/promises')
   const main = await readFile(new globalThis.URL('../../../server/main.ts', import.meta.url), 'utf8')
   for (const register of ['registerScanGeoRoutes(app, {', 'registerScanDetailsRoutes(app, {']) {
@@ -290,6 +290,7 @@ test('server/main.ts hands both scan routes the deletion check (C-01)', async ()
     assert(at >= 0, `${register} is in server/main.ts`)
     const deps = main.slice(at, main.indexOf('\n})', at))
     assert(/\n  scanIsBeingDeleted,/.test(deps), `${register} is handed scanIsBeingDeleted`)
+    assert(/\n  announcePatch,/.test(deps), `${register} is handed announcePatch`)
   }
 })
 

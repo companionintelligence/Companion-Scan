@@ -11,6 +11,7 @@
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-geo-map-viewer-wiring.test.ts
  */
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSchematicMap, type PlanFileData, type ScanMapData } from '../../../src/viewer/schematic-map.ts'
@@ -85,6 +86,27 @@ test('a save on the map puts the scan where the server placed it, marks that pla
 
   // A move in the 3D view that is not saved is not dropped by the map without a word.
   inOrder(fn(viewer, 'openScanPlacement'), 'stitch?.isUnsaved(loaded.root)', 'geoPlacement.open(scanId)', 'an unsaved move is asked about before the map opens')
+})
+
+test('every world the editor reads redraws the scan rows\' names and notes, so another editor\'s save shows (TAM-7, TAM-9)', () => {
+  assert.match(fn(viewer, 'drawTakenWorld'), /showWorldScanDetails\(\)/)
+
+  // viewer.ts's own two functions, with their types erased, over stand-in rows.
+  const source = stripTypeScriptTypes(`${fn(viewer, 'showScanDetails')}\n}\n${fn(viewer, 'showWorldScanDetails')}\n}\n`)
+  const element = () => ({ textContent: '', hidden: false })
+  const name = element()
+  const notes = element()
+  const rows = new Map([['scan-a', { querySelector: (selector: string) => (selector === '.scan-name' ? name : selector === '.scan-notes' ? notes : null) }]])
+  const manifest: { name: string; notes?: string } = { name: 'kitchen', notes: 'old' }
+  const world = { scans: [{ scanId: 'scan-a', name: 'Pantry' }] as Array<{ scanId: string; name: string; notes?: string }> }
+  const show = new Function('world', 'loadedScans', 'scanItems', `${source}\nreturn showWorldScanDetails`)(world, new Map([['scan-a', { manifest }]]), rows) as () => void
+
+  show()
+  assert.deepEqual([name.textContent, notes.textContent, notes.hidden], ['Pantry', '', true])
+  assert.deepEqual(manifest, { name: 'Pantry' }, 'the loaded scan says the same, its cleared notes gone')
+  world.scans[0]!.notes = 'South side'
+  show()
+  assert.deepEqual([notes.textContent, notes.hidden, manifest.notes], ['South side', false, 'South side'])
 })
 
 test('the footprint on the map is the Room map\'s reading of the scan alone, in its own frame, so a floor plan in another frame is not drawn', () => {

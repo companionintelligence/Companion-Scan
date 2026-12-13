@@ -8282,9 +8282,8 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
 
 // A scan's pose on Earth, read and saved by the editor's map placement editor (TAM-8, server/world/scan_geo_routes.ts), and its
 // name and notes (TAM-9, server/world/scan_details.ts). Both write the patch log under the world's lock, as the patches route does,
-// and neither finds a scan whose deletion has been asked for (C-01), as GET /worlds/:slug no longer lists one.
-// W4 integration round: pass tag-crud's `announcePatch` to both (`announcePatch,` beside `scanIsBeingDeleted`), so a save is
-// told to the world's open editors as WORLD_PATCHED (TAM-7). This tree has no such event yet.
+// and neither finds a scan whose deletion has been asked for (C-01), as GET /worlds/:slug no longer lists one. A save is told
+// to the world's open editors as the patches route's is (TAM-7), so each reads it and draws it.
 const scanRouteAccess = async (c: Context, world: WorldProject, role: 'viewer' | 'editor') => {
   const { caller, denied } = await worldAccess(c, world, role, role === 'viewer' ? { allowAnonymous: true } : {})
   return { denied, actorId: caller.member?.memberId ?? 'local-editor' }
@@ -8297,6 +8296,7 @@ registerScanGeoRoutes(app, {
   maxBodyBytes: PLACE_JSON_MAX_BYTES,
   maxRadiusM: WORLD_SCAN_MAX_RADIUS_M,
   scanIsBeingDeleted,
+  announcePatch,
 })
 registerScanDetailsRoutes(app, {
   findWorld,
@@ -8305,6 +8305,7 @@ registerScanDetailsRoutes(app, {
   readTextCapped,
   maxBodyBytes: PLACE_JSON_MAX_BYTES,
   scanIsBeingDeleted,
+  announcePatch,
 })
 
 // ── Place review comments ───────────────────────────────────────────────────

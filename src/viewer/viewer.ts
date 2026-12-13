@@ -2052,7 +2052,7 @@ async function openScanPlacement(scanId: string): Promise<void> {
 }
 
 /** Puts a scan's saved name and notes on its row, and on the world the editor holds, so every list that names it agrees. */
-function showScanDetails(details: ScanDetailsAnswer): void {
+function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'notes'>): void {
   for (const row of [world?.scans.find((scan) => scan.scanId === details.scanId), loadedScans.get(details.scanId)?.manifest]) {
     if (!row) continue
     row.name = details.name
@@ -7533,12 +7533,19 @@ function redrawPatchedScans(scanId: string | null, refusedMove: THREE.Object3D |
  */
 function drawTakenWorld(own: EditPatch | null = null, scans: Iterable<string | null> = [], refusedMove: THREE.Object3D | null = null): boolean {
   if (!world) return false
+  // The world can hold a scan's name and notes as another editor saved them (TAM-9): the rows are not built again.
+  showWorldScanDetails()
   const redraw = new Set<string | null>(scans)
   for (const scanId of editBases.undrawnScans(world, own)) redraw.add(scanId)
   if (redraw.has(null)) redrawPatchedScans(null, refusedMove)
   else for (const scanId of redraw) redrawPatchedScans(scanId, refusedMove)
   editBases.drew(world, own)
   return redraw.size > 0
+}
+
+/** Every scan row's name and notes as the world has them now. The world panel and the scene tree are drawn from the world. */
+function showWorldScanDetails(): void {
+  for (const scan of world?.scans ?? []) showScanDetails({ scanId: scan.scanId, name: scan.name, notes: scan.notes ?? null })
 }
 
 /** The save key of a node's move: Save Transform's (editSaves), and the one its revision is staged under (editBases). */
