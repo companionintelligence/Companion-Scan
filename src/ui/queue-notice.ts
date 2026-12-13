@@ -17,11 +17,28 @@
  * An upload held because the server wants a sign-in also gets a banner, on the scanner's start screen and over the
  * editor, for as long as anything waits: what it is, why, and the sign-in the rest of the app uses. A status line is
  * soon written over, and the editor has none.
+ *
+ * What has waited past its bound (a day; 30 days once held for a sign-in) or failed its tries is not deleted by either
+ * queue. It gets a question in the same places, in the same look: Send now, Keep waiting, Delete. Only Delete removes
+ * anything, and it asks twice. "Keep waiting" and "Send now" quiet the question for a while (a day, an hour), so it is
+ * not asked again on every page; the times are kept on the device, beside no upload.
  */
-import { RETRY_HELD_EVENT, queueKindOfId, type QueueKind } from '../page-upload-queue.ts'
+import {
+  MAX_FLUSH_ATTEMPTS,
+  RETRY_HELD_EVENT,
+  STALLED_SUFFIX,
+  answerOverdueUploads,
+  describeQueueKinds,
+  indexedDbQueueStore,
+  isHeldQueueId,
+  isStalledQueueId,
+  queueKindOfId,
+  type QueueKind,
+  type QueueStore,
+} from '../page-upload-queue.ts'
 import { apiUrl, isNativeShell } from '../shared/api-base.ts'
 import { keepRunInNewTab } from '../shared/app-launch.ts'
-import { UNSAID_DELETED_FRAMES_KEY } from '../shared/storage-keys.ts'
+import { OVERDUE_ASKED_KEY, UNSAID_DELETED_FRAMES_KEY } from '../shared/storage-keys.ts'
 import { writeStatus, type StatusPriority } from './status-line.ts'
 
 /** The fields of a queue message this module reads. Both queues post this shape. */
@@ -40,6 +57,8 @@ export interface QueueMessage {
   here?: number
   elsewhere?: string[]
   added?: boolean
+  /** On 'offline-overdue' (src/page-upload-queue.ts `QueueNotice`): the queued records the person is asked about. */
+  ids?: string[]
   /** On 'frames-held': why the frames for the server in use wait (src/capture/held-frames.ts `WaitReason`). */
   why?: string
   /** On the banner's own message: how many of what it names are camera frames, which are not kept past this run. */
@@ -133,9 +152,118 @@ export function heldBannerText(message: QueueMessage): string {
   else why = `: the server asked you to sign in. Sign in to send what is for this server, and set ${hosts} as your Scan server again for the rest.`
   const deleted = 'deleted, unsent, the next time you open the app.'
   const kept = message.framesOnly ? `${message.count === 1 ? 'It is' : 'They are'} ${deleted}`
-    : message.frames ? `Camera frames are ${deleted} Everything else is kept for 30 days.`
-      : 'Kept for 30 days.'
+    : message.frames ? `Camera frames are ${deleted} Everything else is kept, and you are asked after 30 days.`
+      : 'Kept, and you are asked after 30 days.'
   return `${waiting}${why} ${kept}`
+}
+
+// ── What waited too long ─────────────────────────────────────────────────────
+
+/** How long "Keep waiting" quiets the question for what it was asked about. */
+export const KEEP_WAITING_MS = 24 * 60 * 60 * 1000
+/** ...and "Send now", which asks again after a failed try, once this has passed. */
+export const SEND_NOW_QUIET_MS = 60 * 60 * 1000
+/** How long Delete's first tap waits for the second. */
+const CONFIRM_DELETE_MS = 6000
+
+/** The id a record has once it is let go of from a stall: the one a revived record is kept under. */
+const unstalled = (id: string): string => (isStalledQueueId(id) ? id.slice(0, -STALLED_SUFFIX.length) : id)
+
+/** What the question says: what is on the device, and for each part why it is asked about. */
+export function overdueBannerText(ids: readonly string[]): string {
+  const stalled = ids.filter(isStalledQueueId).length
+  const aged = ids.filter((id) => !isStalledQueueId(id))
+  const heldAged = aged.filter(isHeldQueueId).length
+  const plainAged = aged.length - heldAged
+  const has = (count: number): string => (count === 1 ? 'has' : 'have')
+  const reasons = [
+    plainAged > 0 ? `${plainAged} ${has(plainAged)} waited more than a day` : '',
+    heldAged > 0 ? `${heldAged} ${has(heldAged)} waited more than 30 days for a sign-in` : '',
+    stalled > 0 ? `${stalled} could not be sent after ${MAX_FLUSH_ATTEMPTS} tries` : '',
+  ].filter(Boolean)
+  return `${describeQueueKinds([...ids])} ${ids.length === 1 ? 'is' : 'are'} still on this device: ${reasons.join(', ')}. Nothing is deleted unless you choose Delete.`
+}
+
+/** The queue ids the person has answered for, with the time each is asked about again. */
+type Asked = Record<string, number>
+
+function readAsked(storage: Pick<Storage, 'getItem'> | undefined): Asked {
+  try {
+    const parsed = JSON.parse(storage?.getItem(OVERDUE_ASKED_KEY) ?? '{}') as unknown
+    if (typeof parsed !== 'object' || parsed === null) return {}
+    return Object.fromEntries(Object.entries(parsed).filter(([, until]) => typeof until === 'number'))
+  } catch {
+    return {}
+  }
+}
+
+function writeAsked(storage: Pick<Storage, 'setItem'> | undefined, asked: Asked, now: number): void {
+  try {
+    // What has come due again is let go of, so the note stays as small as what is waiting.
+    storage?.setItem(OVERDUE_ASKED_KEY, JSON.stringify(Object.fromEntries(Object.entries(asked).filter(([, until]) => until > now))))
+  } catch { /* storage blocked: the question is asked again, which is the safe side */ }
+}
+
+/** The ids still to ask about: those the person has not just answered for. */
+export function unansweredUploads(ids: readonly string[], asked: Asked, now: number): string[] {
+  return ids.filter((id) => !((asked[unstalled(id)] ?? 0) > now))
+}
+
+/** The calls the question makes on the device. A test replaces them. */
+export const overdueEnvironment = {
+  store: (): QueueStore => indexedDbQueueStore(),
+  storage: (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } },
+  now: (): number => Date.now(),
+  /** Has the page's own queue try what it holds, and the worker's. */
+  sendNow: (): void => {
+    globalThis.dispatchEvent(new Event(RETRY_HELD_EVENT))
+    void navigator.serviceWorker?.ready.then((registration) => registration.active?.postMessage({ type: 'flushQueue' }))
+  },
+}
+
+/**
+ * Carries out an answer for the ids a question named. 'delete' removes them. 'wait' and 'send' keep them, let a stalled one
+ * be tried again, and quiet the question for a day or an hour; 'send' also has them tried now. Never throws.
+ */
+export async function answerOverdue(ids: readonly string[], answer: 'send' | 'wait' | 'delete'): Promise<void> {
+  const env = overdueEnvironment
+  const now = env.now()
+  const asked = readAsked(env.storage())
+  try {
+    if (answer === 'delete') {
+      await answerOverdueUploads(env.store(), ids, 'delete')
+      for (const id of ids) delete asked[unstalled(id)]
+    } else {
+      await answerOverdueUploads(env.store(), ids, 'revive')
+      for (const id of ids) asked[unstalled(id)] = now + (answer === 'wait' ? KEEP_WAITING_MS : SEND_NOW_QUIET_MS)
+    }
+  } catch (error) {
+    console.warn('[queue] could not carry out the answer about queued uploads:', error)
+    return
+  }
+  writeAsked(env.storage(), asked, now)
+  if (answer === 'send') env.sendNow()
+  // The held banner counts what the queue held at its last pass: a deleted upload is no longer in it.
+  if (answer === 'delete') await refreshHeldAfterDelete(ids).catch(() => undefined)
+  showOverdueBanner({ type: 'offline-overdue', ids: [], count: 0, what: '' })
+}
+
+/** After uploads were deleted by an answer, says again what the queue holds for a sign-in, from its keys alone. */
+async function refreshHeldAfterDelete(deleted: readonly string[]): Promise<void> {
+  if (!heldUploads?.count || !deleted.some(isHeldQueueId)) return
+  const held = (await overdueEnvironment.store().keys()).filter(isHeldQueueId)
+  // Which of them are for another server is not in their ids: those that were are taken to be the ones left over.
+  const elsewhere = (heldUploads.count ?? 0) - (heldUploads.here ?? 0)
+  const here = Math.max(0, held.length - elsewhere)
+  showQueueNotice({
+    type: 'offline-held',
+    count: held.length,
+    scans: held.filter((id) => queueKindOfId(id) === 'scan').length,
+    what: held.length > 0 ? describeQueueKinds(held) : '',
+    here,
+    elsewhere: here < held.length ? heldUploads.elsewhere ?? [] : [],
+    added: false,
+  })
 }
 
 /**
@@ -227,12 +355,79 @@ function showHeldBanner(message: QueueMessage): void {
   })
   actions.append(later)
   banner.append(text, actions)
+  placeBanner(banner, start)
+}
+
+/** On the scanner's start screen, above its question; elsewhere, at the page's end, where its style floats it. */
+function placeBanner(banner: HTMLElement, start: HTMLElement | null): void {
   if (!start) {
     document.body.appendChild(banner)
     return
   }
   const question = document.getElementById('capture-intent')
   start.insertBefore(banner, question?.parentElement === start ? question : null)
+}
+
+const OVERDUE_BANNER_ID = 'queue-overdue-banner'
+
+/**
+ * The question about uploads that waited too long: what they are, and Send now, Keep waiting, Delete. Where the held
+ * banner sits, in its look; over the editor it goes below that banner when there is one.
+ */
+function showOverdueBanner(message: QueueMessage): void {
+  const current = document.getElementById(OVERDUE_BANNER_ID)
+  const ids = unansweredUploads(message.ids ?? [], readAsked(overdueEnvironment.storage()), overdueEnvironment.now())
+  if (ids.length === 0) {
+    current?.remove()
+    return
+  }
+  // As the held banner: a scan under way is not interrupted, and the question is there when the start screen is.
+  const start = document.getElementById('start-screen')
+  if (!start && document.getElementById('status-text')) return
+  const words = overdueBannerText(ids)
+  if (current?.getAttribute('data-words') === words) return
+  current?.remove()
+  const banner = document.createElement('div')
+  banner.id = OVERDUE_BANNER_ID
+  banner.setAttribute('role', 'status')
+  banner.setAttribute('data-words', words)
+  const text = document.createElement('div')
+  text.textContent = words
+  const actions = document.createElement('div')
+  actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px'
+  const button = (label: string, className: string, onClick: () => void): HTMLButtonElement => {
+    const control = document.createElement('button')
+    control.type = 'button'
+    control.className = className
+    control.textContent = label
+    control.addEventListener('click', onClick)
+    return control
+  }
+  const send = button('Send now', 'cs-btn cs-btn-primary', () => void answerOverdue(ids, 'send'))
+  const wait = button('Keep waiting', 'cs-btn cs-btn-quiet', () => void answerOverdue(ids, 'wait'))
+  // The only way anything is deleted, and it is the only copy on a phone: a second tap says so.
+  let confirming: ReturnType<typeof setTimeout> | undefined
+  const remove: HTMLButtonElement = button('Delete', 'cs-btn cs-btn-quiet', () => {
+    if (confirming === undefined) {
+      remove.textContent = ids.length === 1 ? 'Tap again to delete it' : 'Tap again to delete them'
+      confirming = setTimeout(() => {
+        confirming = undefined
+        remove.textContent = 'Delete'
+      }, CONFIRM_DELETE_MS)
+      return
+    }
+    clearTimeout(confirming)
+    void answerOverdue(ids, 'delete')
+  })
+  actions.append(send, wait, remove)
+  banner.append(text, actions)
+  const held = document.getElementById(HELD_BANNER_ID)
+  banner.style.cssText = start ? HELD_BANNER_STYLE : HELD_BANNER_STYLE + HELD_BANNER_OVER
+  if (!start && held) {
+    const below = (held as HTMLElement).getBoundingClientRect?.().bottom
+    if (typeof below === 'number') banner.style.top = `${Math.round(below) + 8}px`
+  }
+  placeBanner(banner, start)
 }
 
 /** The sign-in this build uses: the system browser in an app, the server's sign-in page in a browser. */
@@ -312,6 +507,10 @@ export function sayFramesFromBeforeLaunch(count: number): void {
 export function showQueueNotice(message: QueueMessage): void {
   // A queue can be filled where there is no page to say it on.
   if (typeof document === 'undefined') return
+  if (message.type === 'offline-overdue') {
+    showOverdueBanner(message)
+    return
+  }
   if (message.type === 'offline-held') heldUploads = message
   if (message.type === 'frames-held') heldFrames = message
   if (message.type === 'offline-held' || message.type === 'frames-held') {

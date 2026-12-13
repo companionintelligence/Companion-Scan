@@ -175,6 +175,15 @@ export function leavingToSignIn(): void {
 }
 
 let here: Promise<AppLaunch> | undefined
+let known: AppLaunch | undefined
+
+/**
+ * This page's answer once it is worked out, and undefined before. For a page that is being left, which cannot wait for
+ * `appLaunch()`: what it has to write it writes in the same turn (../capture/held-frames.ts).
+ */
+export function appLaunchNow(): AppLaunch | undefined {
+  return known
+}
 
 /** This page's answer, worked out once, as it starts. */
 export function appLaunch(): Promise<AppLaunch> {
@@ -195,7 +204,7 @@ export function appLaunch(): Promise<AppLaunch> {
     locks: globalThis.navigator?.locks,
     page: typeof globalThis.addEventListener === 'function' ? globalThis : undefined,
     arrival: arrivalHere(),
-  })
+  }).then((launch) => (known = launch))
 }
 
 /**

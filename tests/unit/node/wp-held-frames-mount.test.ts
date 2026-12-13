@@ -22,7 +22,7 @@ import { sayFramesFromBeforeLaunch, showQueueNotice } from '../../../src/ui/queu
 import { startFailedNotice, startRefusedNotice, streamButtonTitle } from '../../../src/ui/stream-status.ts'
 import { MAX_HELD_AGE_MS, RETRY_HELD_EVENT, indexedDbQueueStore } from '../../../src/page-upload-queue.ts'
 import { SCAN_SERVER_CHANGE_EVENT } from '../../../src/shared/api-base.ts'
-import { APP_RUN_ID_KEY, APP_RUN_SESSION_KEY, KEYFRAME_CONSENT_KEY, OFFLINE_QUEUE_DB_NAME, UNSAID_DELETED_FRAMES_KEY } from '../../../src/shared/storage-keys.ts'
+import { APP_RUN_ID_KEY, APP_RUN_SESSION_KEY, HELD_FRAMES_DB_NAME, KEYFRAME_CONSENT_KEY, OFFLINE_QUEUE_DB_NAME, UNSAID_DELETED_FRAMES_KEY } from '../../../src/shared/storage-keys.ts'
 
 const ORIGIN = 'https://scan.example'
 const RUN = 'run-now'
@@ -502,4 +502,69 @@ test('what could not be deleted from one place does not hide what was deleted fr
   const page = await import('../../../src/capture/held-frames.ts?queue-blocked' as string) as typeof import('../../../src/capture/held-frames.ts')
   assert.equal(await page.forgetFramesFromBeforeLaunch(), 2)
   assert.equal((await store.keys()).length, 1, 'the frame of this run stays')
+})
+
+// ── A write started as the page is left ──────────────────────────────────────────────────────────
+
+/** How many transactions the store's connections have started, counted as they are asked for. */
+function countTransactions(): { count: () => number } {
+  let started = 0
+  const seen = new WeakSet<object>()
+  const watch = (): void => {
+    for (const connection of idb.connections.get(HELD_FRAMES_DB_NAME) ?? []) {
+      if (seen.has(connection)) continue
+      seen.add(connection)
+      const transaction = connection.transaction.bind(connection)
+      connection.transaction = ((...args: Parameters<typeof transaction>) => { started++; return transaction(...args) }) as typeof connection.transaction
+    }
+  }
+  return { count: () => { watch(); return started } }
+}
+
+const leftBehind = (id: string) => ({ id, sessionId: 'sess-a', index: 0, image: new Blob(['jpeg']), meta: JSON.stringify({ index: 0 }) })
+
+test('a write can be started in the turn a page is left in, once the store has a connection open, and not before', async () => {
+  await fresh()
+  const own = indexedDbHeldStore(idb.factory as unknown as IDBFactory)
+  const id = `${Date.now()}|frame|sess-a.0|${RUN}|${ORIGIN}`
+  assert.equal(own.putNow!(leftBehind(id)), false, 'nothing is open yet, and opening is a wait')
+  own.warm!()
+  await settle()
+  const transactions = countTransactions()
+  assert.equal(transactions.count(), 0)
+  assert.equal(own.putNow!(leftBehind(id)), true)
+  assert.equal(transactions.count(), 1, 'the transaction was asked for in the same turn')
+  await until(async () => (await own.keys()).includes(id))
+  const kept = await own.get(id) as { image: Blob }
+  assert.equal(await kept.image.text(), 'jpeg', 'the Blob came through the database as it went in')
+})
+
+test('one connection serves every call, and it is let go of when another page wants to change the database', async () => {
+  await fresh()
+  const open = idb.factory.open
+  const opened: string[] = []
+  idb.factory.open = (name: string, version: number) => { opened.push(name); return open(name, version) }
+  try {
+    const own = indexedDbHeldStore(idb.factory as unknown as IDBFactory)
+    await own.keys()
+    await own.put({ ...leftBehind(`${Date.now()}|frame|sess-a.1|${RUN}|${ORIGIN}`), index: 1 })
+    await own.keys()
+    assert.equal(opened.filter((name) => name === HELD_FRAMES_DB_NAME).length, 1, 'opened once')
+    assert.equal(own.putNow!(leftBehind(`${Date.now()}|frame|sess-a.2|${RUN}|${ORIGIN}`)), true)
+
+    for (const connection of idb.connections.get(HELD_FRAMES_DB_NAME) ?? []) connection.onversionchange?.({ oldVersion: 1, newVersion: 2 })
+    assert.equal(own.putNow!(leftBehind(`${Date.now()}|frame|sess-a.3|${RUN}|${ORIGIN}`)), false, 'it let go, and there is nothing to write on')
+    await own.keys()
+    assert.equal(opened.filter((name) => name === HELD_FRAMES_DB_NAME).length, 2, 'the next call opens another')
+    assert.equal(own.putNow!(leftBehind(`${Date.now()}|frame|sess-a.4|${RUN}|${ORIGIN}`)), true)
+  } finally {
+    idb.factory.open = open
+  }
+})
+
+test('the scanner\'s store gets ready as the page does, and the page reads its run without waiting', () => {
+  const ui = readFileSync(new URL('../../../src/ui/keyframe-consent-ui.ts', import.meta.url), 'utf8')
+  assert.match(ui, /runNow: \(\) => appLaunchNow\(\)\?\.run\(\) \?\? null/)
+  const held = readFileSync(new URL('../../../src/capture/held-frames.ts', import.meta.url), 'utf8')
+  assert.match(held, /options\.store\.warm\?\.\(\)/)
 })

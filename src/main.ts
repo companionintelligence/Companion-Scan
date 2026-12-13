@@ -2424,21 +2424,23 @@ async function main() {
   }
   endScanBtn.addEventListener('click', () => void stopScan())
 
+  /** What the keyframe session's finalize says when the page goes: the stop below sends it, and the streamer keeps it beside the frames it keeps. */
+  const leaveFinalizePayload = () => ({
+    glbFilename: currentSessionGlbFilename,
+    pointCount: pointCloud.count,
+    detectionCount: store.currentRunDetections().size,
+    poseCount: poseHistory.length,
+    qualitySummary: currentQualitySummary(),
+  })
+  kfStreamer.leaveFinalize = leaveFinalizePayload
+
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
   armScanTeardown(window, [
     ['rtc', () => { if (rtc?.isRunning) rtc.stop() }],
     ['autoCapture', () => { if (autoCapture.enabled) autoCapture.disable() }],
     ['keyframes', () => {
-      if (kfStreamer.active) {
-        void kfStreamer.stop({
-          glbFilename: currentSessionGlbFilename,
-          pointCount: pointCloud.count,
-          detectionCount: store.currentRunDetections().size,
-          poseCount: poseHistory.length,
-          qualitySummary: currentQualitySummary(),
-        })
-      }
+      if (kfStreamer.active) void kfStreamer.stop(leaveFinalizePayload())
     }],
     // Last, as End scan stops it. In the shells ARKit and ARCore run in the app, and leaving by a link or a reload would
     // leave them running, with the camera.

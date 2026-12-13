@@ -22,7 +22,23 @@ import type { ARProvider, Pose, RawFrame } from '../../../src/ar/provider.ts'
 
 // ─── Browser globals the streamer touches ──────────────────────────────────
 
-const page = { visibilityState: 'visible', addEventListener(): void {} }
+const pageEvents = new Map<string, Array<() => void>>()
+const page = {
+  visibilityState: 'visible',
+  addEventListener(type: string, listener: () => void): void { pageEvents.set(type, [...(pageEvents.get(type) ?? []), listener]) },
+}
+// The window the streamer listens to for a page being left (`pagehide`), and for one shown again (`pageshow`).
+const windowEvents = new Map<string, Array<() => void>>()
+;(globalThis as { addEventListener?: unknown }).addEventListener = (type: string, listener: () => void): void => {
+  windowEvents.set(type, [...(windowEvents.get(type) ?? []), listener])
+}
+/** What a browser does as a page is left, each step on its own: hidden, then gone (or shown again). Listeners run in the turn it is called in. */
+const setVisibility = (state: 'hidden' | 'visible'): void => {
+  page.visibilityState = state
+  for (const listener of pageEvents.get('visibilitychange') ?? []) listener()
+}
+const pagehide = (): void => { for (const listener of windowEvents.get('pagehide') ?? []) listener() }
+const beforeunload = (): void => { for (const listener of windowEvents.get('beforeunload') ?? []) listener() }
 ;(globalThis as { document?: unknown }).document = page
 ;(globalThis as { ImageData?: unknown }).ImageData = class {
   data: Uint8ClampedArray
@@ -135,6 +151,31 @@ function kept(): Kept {
       this.sends++
     },
   }
+}
+
+/** A place to keep frames that can also start a write in this turn, as the real one does. */
+interface KeptNow extends Kept {
+  /** In the order they were started, and what the turn held when each was. */
+  started: Array<{ index: number, session: string, image: Blob, imageBytes?: ArrayBuffer, at?: number, finalize?: undefined } | { session: string, finalize: object }>
+  canStart: boolean
+}
+
+function keptNow(): KeptNow {
+  const port: KeptNow = Object.assign(kept(), {
+    started: [] as KeptNow['started'],
+    canStart: true,
+    holdFrameNow(frame: FrameToHold): boolean {
+      if (!port.canStart) return false
+      port.started.push({ index: frame.index, session: frame.sessionId, image: frame.image, at: frame.at, ...(frame.imageBytes ? { imageBytes: frame.imageBytes } : {}) })
+      return true
+    },
+    holdFinalizeNow(sessionId: string, body: object): boolean {
+      if (!port.canStart) return false
+      port.started.push({ session: sessionId, finalize: body })
+      return true
+    },
+  })
+  return port
 }
 
 function camera(): { captures: number, x: number } & ARProvider {
@@ -333,6 +374,190 @@ for (const why of ['sign-in', 'offline'] as const) {
     assert.equal(rig.provider.captures, taken + 1)
   })
 }
+
+// ─── A page that is left with frames waiting ───────────────────────────────
+
+test('a page that is left keeps every frame still waiting, the one on its way included, in the turn it is left in', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(3)
+  setVisibility('hidden')
+  assert.deepEqual(port.started.map((entry) => 'index' in entry ? entry.index : 'end'), [0, 1, 2], 'started before anything was waited for')
+  assert.equal(await (port.started[0] as { image: Blob }).image.text(), 'jpeg')
+  assert.equal(new TextDecoder().decode((port.started[0] as { imageBytes?: ArrayBuffer }).imageBytes), 'jpeg', 'and as bytes, read when it was queued, so that the store has nothing to wait for')
+  assert.deepEqual(port.frames, [], 'and none by the way that waits')
+  pagehide()
+  // Each event starts the write again, for a browser that keeps one begun in one of them and not in another: the same record.
+  assert.deepEqual(port.started.map((entry) => 'index' in entry ? entry.index : 'end'), [0, 1, 2, 0, 1, 2])
+  const writes = port.started as Array<{ index: number, at: number }>
+  assert.deepEqual(writes.slice(3).map((entry) => entry.at), writes.slice(0, 3).map((entry) => entry.at), 'under the id it had the first time, so that it is one record and not two')
+  answered.open()
+  await settle()
+  assert.deepEqual(port.released, [['sess-1', 0], ['sess-1', 1], ['sess-1', 2]], 'the server has them after all: each kept copy is let go of')
+})
+
+test('a frame is kept on beforeunload alone, which is the one event Chromium keeps a write begun in when a page goes by navigation', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(2)
+  beforeunload()
+  assert.deepEqual(port.started.map((entry) => 'index' in entry ? entry.index : 'end'), [0, 1])
+  answered.open()
+  await settle()
+  assert.deepEqual(port.released, [['sess-1', 0], ['sess-1', 1]], 'and a person who stayed has them let go of as the server takes them')
+})
+
+test('a frame is kept on pagehide alone, as iOS Safari may fire it with no hide before', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(2)
+  pagehide()
+  assert.deepEqual(port.started.map((entry) => 'index' in entry ? entry.index : 'end'), [0, 1])
+  answered.open()
+  await settle()
+})
+
+test('the stop a leaving page makes keeps the finalize in the same turn, and the frames under the ids they had', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  server.frame = 401
+  await rig.walk(2)
+  pagehide()
+  const first = port.started.map((entry) => ('index' in entry ? entry.at : undefined))
+  void rig.stream.stop({ glbFilename: 'walk.glb' })
+  // Nothing has been waited for since pagehide: the finalize is already started.
+  assert.deepEqual(port.started.at(-1), { session: 'sess-1', finalize: { glbFilename: 'walk.glb' } })
+  const frames = port.started.filter((entry): entry is Extract<typeof entry, { index: number }> => 'index' in entry)
+  assert.deepEqual([...new Set(frames.map((entry) => entry.index))].sort(), [0, 1])
+  for (const entry of frames) assert.equal(entry.at, first[entry.index], 'each write of a frame is the same record')
+  answered.open()
+  await settle()
+  await settle()
+  assert.equal(port.frames.length, 0, 'none by the way that waits: they are kept already')
+})
+
+test('a page that is going keeps its session\'s finalize beside the frames, once, so that the server counts the frames when they are sent; one that is only hidden keeps none', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  rig.stream.leaveFinalize = () => ({ glbFilename: 'walk.glb', pointCount: 9 })
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(2)
+  setVisibility('hidden')
+  assert.equal(port.started.some((entry) => 'finalize' in entry), false, 'hidden is not gone: the session goes on')
+  beforeunload()
+  pagehide()
+  const finalizes = port.started.filter((entry): entry is { session: string, finalize: object, at?: number } => 'finalize' in entry)
+  assert.deepEqual(finalizes.map((entry) => [entry.session, entry.finalize]), Array(2).fill(['sess-1', { glbFilename: 'walk.glb', pointCount: 9 }]), 'written again by the second event, the same record')
+  answered.open()
+  await settle()
+})
+
+test('with no frame of the session kept, a page that is going keeps no finalize: the stop it makes sends its own', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  rig.stream.leaveFinalize = () => ({ glbFilename: 'walk.glb' })
+  beforeunload()
+  assert.deepEqual(port.started, [])
+})
+
+test('the finalize kept as a page goes, and the one its stop keeps, are one record, and name the scan the stream last exported', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  rig.stream.leaveFinalize = () => ({})
+  const answered = gate()
+  server.gate = answered.promise
+  server.frame = 401
+  await rig.walk(1)
+  // An earlier session of this stream exported a scan: this one has none of its own, so it follows that.
+  ;(rig.stream as unknown as { _walkScan: string })._walkScan = 'earlier.glb'
+  beforeunload()
+  void rig.stream.stop()
+  const finalizes = port.started.filter((entry): entry is { session: string, finalize: object, at?: number } => 'finalize' in entry)
+  assert.deepEqual(finalizes.map((entry) => entry.finalize), Array(2).fill({ followsGlbFilename: 'earlier.glb' }))
+  answered.open()
+  await settle()
+})
+
+test('a page that comes back after being hidden goes on, and what it kept is let go of as the server takes it', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(2)
+  setVisibility('hidden')
+  setVisibility('visible')
+  answered.open()
+  await settle()
+  assert.deepEqual(port.released, [['sess-1', 0], ['sess-1', 1]])
+  assert.equal(rig.status().failed, 0)
+  assert.equal(rig.status().sent, 2)
+})
+
+test('a page hidden while a frame fails keeps it once: it was kept already, and is not counted as failed', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  server.down = 'no answer'
+  await rig.walk(1)
+  setVisibility('hidden')
+  answered.open()
+  await settle()
+  assert.deepEqual(port.started.map((entry) => 'index' in entry ? entry.index : 'end'), [0])
+  assert.deepEqual(port.frames, [], 'the ordinary way does not write it again')
+  assert.equal(rig.status().failed, 0)
+  assert.deepEqual(port.released, [])
+})
+
+test('a frame the store could not start is left to the ordinary way, which keeps it when the server does not answer', async (t) => {
+  const port = keptNow()
+  port.canStart = false
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  server.down = 'no answer'
+  await rig.walk(1)
+  setVisibility('hidden')
+  assert.deepEqual(port.started, [])
+  answered.open()
+  await settle()
+  assert.deepEqual(port.frames.map((frame) => frame.index), [0])
+})
+
+test('nothing is kept as the page is left once the yes has been withdrawn', async (t) => {
+  const port = keptNow()
+  const rig = await streaming(t, port)
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(2)
+  const abandoned = rig.stream.abandon()
+  setVisibility('hidden')
+  pagehide()
+  answered.open()
+  await abandoned
+  assert.deepEqual(port.started, [])
+})
+
+test('a page with no place that can start a write keeps what it did before', async (t) => {
+  const rig = await streaming(t)
+  const answered = gate()
+  server.gate = answered.promise
+  await rig.walk(2)
+  setVisibility('hidden')
+  pagehide()
+  answered.open()
+  await settle()
+  assert.deepEqual(rig.held.frames, [])
+})
 
 test('stop keeps the frames still queued behind a refused one, and the finalize of their session', async (t) => {
   const rig = await streaming(t)
@@ -547,6 +772,10 @@ function memoryStore(): HeldStore & { rows: Map<string, HeldRecord>, putGate: Pr
     async get(id) { return rows.get(id) },
     async keys() { return [...rows.keys()] },
     async delete(id) { rows.delete(id) },
+    putNow(record) {
+      rows.set(record.id, record)
+      return true
+    },
   }
 }
 
@@ -572,6 +801,7 @@ function holder(store = memoryStore()) {
     consent: () => state.consent,
     server: () => state.server,
     run: async () => state.run,
+    runNow: () => state.run,
     url: (path) => `${state.server}${path}`,
     headers: () => ({ 'X-Test': '1' }),
     now: () => state.now,
@@ -600,6 +830,100 @@ const frame = (index: number, sessionId = 'sess-a', depth = false): FrameToHold 
   image: new Blob([`jpeg ${index}`]),
   meta: { index, timestamp: 9 },
   ...(depth ? { depth: { blob: new Blob(['depth']), meta: { width: 2 } } } : {}),
+})
+
+// ─── Kept in the turn a page is left in ────────────────────────────────────
+
+test('a frame kept as the page is left is a record like any other, written in that turn and sent later as it was taken', async () => {
+  const { held, store, state, sent } = holder()
+  assert.equal(held.holdFrameNow(frame(0, 'sess-a', true)), true)
+  // Looked at with nothing waited for since the call.
+  const [id] = [...store.rows.keys()]
+  assert.equal(id, '1000000|frame|sess-a.0|run-1|https://scan.example', 'the id every kept frame has: when, which frame, which run, which server')
+  const record = store.rows.get(id!) as Extract<HeldRecord, { index: number }>
+  assert.ok(record.image instanceof Blob, 'with no bytes to hand, the picture is kept as it was: the next page sends it')
+  assert.ok(record.depth!.bytes instanceof Blob)
+  assert.equal(record.meta, JSON.stringify({ index: 0, timestamp: 9 }))
+
+  await held.send()
+  assert.deepEqual(sent.map((request) => request.url), ['https://scan.example/sessions/sess-a/keyframes'])
+  assert.equal(await (sent[0]!.form!.get('image') as File).text(), 'jpeg 0')
+  assert.equal(await (sent[0]!.form!.get('depth') as File).text(), 'depth')
+  assert.equal(store.rows.size, 0)
+  assert.equal(state.run, 'run-1')
+})
+
+test('a frame whose bytes were read as it was queued is kept as bytes, depth included', async () => {
+  const { held, store, sent } = holder()
+  const bytes = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer
+  assert.equal(held.holdFrameNow({ ...frame(0, 'sess-a', true), imageBytes: bytes('jpeg 0'), depth: { blob: new Blob(['depth']), meta: { width: 2 }, bytes: bytes('depth') } }), true)
+  const record = [...store.rows.values()][0] as Extract<HeldRecord, { index: number }>
+  assert.ok(record.image instanceof ArrayBuffer && record.depth!.bytes instanceof ArrayBuffer)
+  await held.send()
+  assert.equal(await (sent[0]!.form!.get('image') as File).text(), 'jpeg 0')
+  assert.equal(await (sent[0]!.form!.get('depth') as File).text(), 'depth')
+})
+
+test('a frame kept as the page is left is kept for the server its session was opened on, not the one set when the page goes', () => {
+  const { held, store, state } = holder()
+  state.server = 'https://other.example'
+  held.holdFrameNow({ ...frame(0), server: 'https://scan.example', at: 7000 })
+  held.holdFinalizeNow('sess-a', {}, 'https://scan.example', 7000)
+  assert.deepEqual([...store.rows.keys()].sort(), ['7000|end|sess-a|run-1|https://scan.example', '7000|frame|sess-a.0|run-1|https://scan.example'])
+})
+
+test('a frame written again as another event fires is the same record: one id, whatever the clock says now', () => {
+  const { held, store, state } = holder()
+  held.holdFrameNow({ ...frame(0), at: 5000 })
+  state.now += 10_000
+  held.holdFrameNow({ ...frame(0), at: 5000 })
+  held.holdFinalizeNow('sess-a', { glbFilename: 'walk.glb' }, undefined, 5000)
+  held.holdFinalizeNow('sess-a', { glbFilename: 'walk.glb' }, undefined, 5000)
+  assert.deepEqual([...store.rows.keys()].sort(), ['5000|end|sess-a|run-1|https://scan.example', '5000|frame|sess-a.0|run-1|https://scan.example'])
+})
+
+test('such a frame follows the rule of any other: for the run of the app, deleted unsent once the app is opened again', async () => {
+  const { held, store, state, sent, dropped } = holder()
+  assert.equal(held.holdFrameNow(frame(0)), true)
+  assert.equal(held.holdFrameNow(frame(1)), true)
+  assert.equal(held.holdFinalizeNow('sess-a', { glbFilename: 'walk.glb' }), true)
+  state.run = 'run-2'
+  await held.send()
+  assert.deepEqual(sent.map((request) => request.url), ['https://scan.example/sessions/sess-a/finalize'], 'only the close, which holds no picture')
+  assert.deepEqual(dropped, [[2, 'closed']])
+  assert.equal(store.rows.size, 0)
+
+  const again = holder()
+  again.held.holdFrameNow(frame(0))
+  assert.equal(await dropFramesOfEarlierRuns(again.store, 'run-2'), 1, 'and by the launch cleanup that runs before the page does anything else')
+})
+
+test('the finalize kept as the page is left goes after the frames, with its session', async () => {
+  const { held, state, sent } = holder()
+  held.holdFinalizeNow('sess-a', { glbFilename: 'walk.glb' })
+  state.now++
+  held.holdFrameNow(frame(0))
+  await held.send()
+  assert.deepEqual(sent.map((request) => request.url.split('/').pop()), ['keyframes', 'finalize'])
+  assert.deepEqual(sent[1]!.json, { glbFilename: 'walk.glb' })
+})
+
+test('nothing is kept as the page is left where the run is not known yet, or the store cannot start a write', () => {
+  const store = memoryStore()
+  const options = { store, consent: () => 'granted' as const, server: () => 'https://scan.example', run: async () => 'run-1', url: (path: string) => path }
+  assert.equal(new HeldFrames({ ...options, runNow: () => null }).holdFrameNow(frame(0)), false, 'the run is not worked out yet')
+  assert.equal(new HeldFrames(options).holdFrameNow(frame(0)), false, 'a page that cannot say it')
+  const without: HeldStore = { ...store, putNow: undefined }
+  assert.equal(new HeldFrames({ ...options, store: without, runNow: () => 'run-1' }).holdFrameNow(frame(0)), false)
+  assert.equal(new HeldFrames({ ...options, store: without, runNow: () => 'run-1' }).holdFinalizeNow('sess-a', {}), false)
+  assert.equal(store.rows.size, 0)
+})
+
+test('the store is asked to get ready when the page is, so that a write can start when it is left', () => {
+  let warmed = 0
+  const store = Object.assign(memoryStore(), { warm: () => { warmed++ } })
+  new HeldFrames({ store, consent: () => 'granted', server: () => '', run: async () => 'run-1', url: (path) => path })
+  assert.equal(warmed, 1)
 })
 
 test('what is kept is sent as the streamer sends it, every frame before the finalize, and then deleted', async () => {
@@ -1264,11 +1588,11 @@ test('one banner says what the upload queue holds and what frames a sign-in woul
   const uploads = { type: 'offline-held', count: 1, what: '1 scan upload', here: 1, elsewhere: [] as string[] }
   const frames = { type: 'frames-held', count: 30, here: 30, elsewhere: [] as string[], why: 'sign-in' }
   const asked = 'waiting on this device: the server asked you to sign in. Sign in to send'
-  const mixed = 'Camera frames are deleted, unsent, the next time you open the app. Everything else is kept for 30 days.'
+  const mixed = 'Camera frames are deleted, unsent, the next time you open the app. Everything else is kept, and you are asked after 30 days.'
   assert.equal(heldBannerText(mergedHeld(uploads, frames, false)), `1 scan upload and 30 camera frames are ${asked} them. ${mixed}`)
   assert.equal(heldBannerText(mergedHeld(undefined, frames, false)), `30 camera frames are ${asked} them. They are deleted, unsent, the next time you open the app.`)
   assert.equal(heldBannerText(mergedHeld(undefined, { ...frames, count: 1, here: 1 }, false)), `1 camera frame is ${asked} it. It is deleted, unsent, the next time you open the app.`)
-  assert.equal(heldBannerText(mergedHeld(uploads, undefined, false)), `1 scan upload is ${asked} it. Kept for 30 days.`)
+  assert.equal(heldBannerText(mergedHeld(uploads, undefined, false)), `1 scan upload is ${asked} it. Kept, and you are asked after 30 days.`)
   assert.equal(mergedHeld(uploads, { ...frames, count: 0 }, true).what, '1 scan upload', 'frames all sent: the uploads stay')
   assert.equal(mergedHeld(undefined, { ...frames, count: 0 }, false).count, 0)
   // Frames waiting for a server that has not answered ask nothing of the person, so they raise no banner...

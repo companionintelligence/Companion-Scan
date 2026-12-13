@@ -214,6 +214,24 @@ test("a page's own answer takes how it was come to", async (t) => {
   assert.notEqual(launch.run(), 'run-before')
 })
 
+test("a page that is being left can read the run it is in without waiting: appLaunchNow is the page's own answer once it is worked out, and nothing before", async (t) => {
+  const session = storage()
+  session.setItem(APP_RUN_SESSION_KEY, '1')
+  const local = storage()
+  local.setItem(APP_RUN_ID_KEY, 'run-there-is')
+  const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  put('document', { referrer: '' })
+  put('sessionStorage', session)
+  put('localStorage', local)
+  t.after(() => { for (const name of ['document', 'sessionStorage', 'localStorage']) delete (globalThis as unknown as Record<string, unknown>)[name] })
+  // A module of its own: a page works its answer out once.
+  const page = await import('../../../src/shared/app-launch.ts?now' as string) as typeof import('../../../src/shared/app-launch.ts')
+  assert.equal(page.appLaunchNow(), undefined, 'not worked out yet')
+  const launch = await page.appLaunch()
+  assert.equal(page.appLaunchNow(), launch)
+  assert.equal(page.appLaunchNow()!.run(), 'run-there-is', 'read at once, from storage, as a page that is closing must')
+})
+
 test("a page's own answer asks the browser's locks and storage, and marks a link to sign in as it is taken", async (t) => {
   const asked: unknown[][] = []
   const locks = {

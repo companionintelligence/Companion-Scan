@@ -101,7 +101,7 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 | Pinned libraries | `mobile/android/app/gradle.lockfile` |
 | Web side | `src/ar/native.ts`, `src/ar/native-bridge.ts`, `src/ar/runtime-select.ts`, the runtime choice in `src/main.ts` |
 | Web build for the shell | `scripts/native/build-web.mjs` (`npm run build:web` in `mobile/`) |
-| Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. `src/ui/queue-notice.ts` words its notices. Not run on a device |
+| Offline queue | `src/page-upload-queue.ts`: the app has no service worker, so the scanner page queues the scan, summary and finalize uploads it cannot send, in the IndexedDB database `companion-scan-offline-queue`, and retries them at start, when the device is back online and every minute. It deletes nothing for its age or its tries: an upload that waited too long is kept and the person is asked (Send now, Keep waiting, Delete), and the small photo of each object is taken out of a scan that has to wait. `src/ui/queue-notice.ts` words its notices. Not run on a device |
 | Not used | `ArSessionPlugin.java` compiles into the app and is unregistered: neither shell puts it on the bridge ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#ar-in-the-shells)) |
 
 ## Build

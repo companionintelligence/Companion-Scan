@@ -10,7 +10,7 @@
  * (./shell-dialog.ts), a native `<dialog>`: modal, closes on Escape, and Escape or the close button is "Not now".
  */
 import { apiUrl, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
-import { appLaunch } from '../shared/app-launch.ts'
+import { appLaunch, appLaunchNow } from '../shared/app-launch.ts'
 import { KEYFRAME_CONSENT_KEY } from '../shared/storage-keys.ts'
 import { forgetFramesFromBeforeLaunch, HELD_FRAMES_RETRY_MS, HeldFrames, indexedDbHeldStore } from '../capture/held-frames.ts'
 import { RETRY_HELD_EVENT } from '../page-upload-queue.ts'
@@ -238,6 +238,8 @@ function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | n
     server: scanServerOrigin,
     // What an earlier run kept is deleted first, in one place, so that it is counted and said once.
     run: () => forgetFramesFromBeforeLaunch().then(appLaunch).then((launch) => launch.run()),
+    // For frames kept as the page is left, which cannot wait for the line above.
+    runNow: () => appLaunchNow()?.run() ?? null,
     url: apiUrl,
     headers: noQueueHeaders,
     onChange: ({ count, here, elsewhere, why, added, sessions }) => {

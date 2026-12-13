@@ -28,6 +28,11 @@
  *   - a frame the server refuses for sign-in, or gives no answer to, is kept on the device and sent later
  *     (./held-frames.ts), not dropped and not left to the offline queue
  *   - streaming pauses while the page is hidden (battery)
+ *   - a page that is left or hidden hands every frame still waiting, the one in flight included, to that store in the
+ *     same turn (keepWhatIsLeft), because a write that waits for anything may never run. Chromium keeps a write started in
+ *     `beforeunload` when the page goes by navigation and drops one started in `pagehide` or `visibilitychange`; other
+ *     browsers may not fire `beforeunload` at all. So it is started in each of the three, under one id for a frame, and a
+ *     later event writes the same record again
  */
 import type { ARProvider, EncodedKeyframe, Pose, RawFrame } from '../ar/provider'
 import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
@@ -105,6 +110,13 @@ export interface StreamerStatus {
 export interface HeldFramePort {
   holdFrame(frame: { sessionId: string, index: number, image: Blob, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth, why?: 'sign-in' | 'offline', server?: string }): Promise<'held' | 'full' | 'failed'>
   holdFinalize(sessionId: string, body: object, server?: string): Promise<boolean>
+  /**
+   * Starts keeping a frame in this turn, for a page that is being left, and says whether it could. The frame is dealt with
+   * as if kept in the ordinary way afterwards: released if the server has it.
+   */
+  holdFrameNow?(frame: { sessionId: string, index: number, image: Blob, imageBytes?: ArrayBuffer, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth & { bytes?: ArrayBuffer }, server?: string, at?: number }): boolean
+  /** The finalize of a session, started in this turn as `holdFrameNow` starts a frame. */
+  holdFinalizeNow?(sessionId: string, body: object, server?: string, at?: number): boolean
   /** Lets go of a kept frame the server has after all. */
   release(sessionId: string, index: number): Promise<void>
   /** The Scan server in use, for a session that is being opened on it. */
@@ -203,6 +215,13 @@ interface QueuedKeyframe {
   keep?: 'sign-in' | 'offline'
   /** The Scan server its session is on. */
   server?: string
+  /** When it was first kept as the page was left: the id of every write of it, so that a later event writes the same record. */
+  keptAt?: number
+  /**
+   * The picture and the depth map as bytes, read as the frame is queued: a page that is left in the next turn can store
+   * these at once, and a Blob it would have to wait to have read.
+   */
+  bytes?: { image?: ArrayBuffer, depth?: ArrayBuffer }
   /** Set once it has been handed to the device's store, which happens once: whether that is where it is dealt with. */
   keeping?: Promise<boolean>
 }
@@ -303,6 +322,8 @@ export class KeyframeStreamer {
   private _uploading = false
   private _capturing = false
   private _hidden = false
+  /** The page is being left, or is hidden and may not come back: what a close writes must be written in this turn. */
+  private _leaving = false
   /** Set by abandon(): nothing more is captured or sent until start() is called again. */
   private _halted = false
   /** The scan this stream last finalized a session against. Cleared when the stream ends, so the next stream follows nothing. */
@@ -330,6 +351,15 @@ export class KeyframeStreamer {
 
   /** Where a frame that could not go is kept. Without it, one is counted as failed and dropped. */
   held: HeldFramePort | null = null
+
+  /**
+   * What the session's finalize would say if the page were left now (src/main.ts gives the same payload its teardown stops
+   * with). Used to keep the finalize beside the frames kept as a page is left, so that the server counts them when they are
+   * sent. Without it only a stop keeps one.
+   */
+  leaveFinalize: (() => FinalizeSessionPayload) | null = null
+  /** The time the finalize kept as the page was left is kept under, the same for every write of it. */
+  private _leaveAt: number | null = null
 
   onStatus: ((s: StreamerStatus) => void) | null = null
 
@@ -359,7 +389,70 @@ export class KeyframeStreamer {
     this._opts = { ...DEFAULTS, ...opts }
     document.addEventListener('visibilitychange', () => {
       this._hidden = document.visibilityState === 'hidden'
+      this._leaving = this._hidden
+      // A hidden page may be ended by the system without another word, as a phone's browser does.
+      if (this._hidden) this.keepWhatIsLeft()
     })
+    // The page is going: left by a link, a reload, a closed tab. Registered here, before the scanner's own teardown, so
+    // that what is kept is kept before that stops the stream. `beforeunload` for the browsers that keep a write begun there
+    // and no other (see the file header); a person who stays on the page after it leaves what was kept to be let go of as
+    // the server takes the frames (_pump).
+    const leaving = (): void => {
+      this._leaving = true
+      this.keepWhatIsLeft(true)
+    }
+    globalThis.addEventListener?.('beforeunload', leaving)
+    globalThis.addEventListener?.('pagehide', leaving)
+    globalThis.addEventListener?.('pageshow', () => {
+      this._leaving = document.visibilityState === 'hidden'
+      this._leaveAt = null
+    })
+  }
+
+  /**
+   * Hands the store every frame that is waiting for its upload, the one in flight included, in writes that start in this
+   * turn (`HeldFramePort.holdFrameNow`): the page is being left or hidden, and a frame waiting in memory, or in a request
+   * a page that is gone will not finish, would be lost. Each is kept as it would have been when the server did not answer:
+   * it is sent by an open page of the app, for the run of the app that took it, and let go of at once if the server has it
+   * after all (_pump). A frame still waiting for a sharper one has no index yet and is not kept. Does nothing after abandon().
+   *
+   * With `withFinalize`, which is for a page that is going and not one that is only hidden, the session's finalize is kept
+   * too, when frames of the session are (see `leaveFinalize`): the stop a leaving page makes sends its own, and the server
+   * counts the frames it has then, not these.
+   */
+  keepWhatIsLeft(withFinalize = false): void {
+    const held = this.held
+    if (!held?.holdFrameNow || this._halted) return
+    for (const kf of this._queue) {
+      // Kept the ordinary way already: the store has it.
+      if (kf.keeping && kf.keptAt === undefined) continue
+      kf.keptAt ??= Date.now()
+      if (!held.holdFrameNow({
+        sessionId: kf.sessionId,
+        index: kf.meta['index'] as number,
+        image: kf.blob,
+        ...(kf.bytes?.image ? { imageBytes: kf.bytes.image } : {}),
+        meta: kf.meta,
+        server: kf.server,
+        at: kf.keptAt,
+        ...(kf.depth ? { depth: { ...kf.depth, ...(kf.bytes?.depth ? { bytes: kf.bytes.depth } : {}) } } : {}),
+      })) continue
+      kf.keeping ??= Promise.resolve(true)
+      this._heldSessions.add(kf.sessionId)
+      this._kept = true
+    }
+    const sessionId = this._sessionId
+    if (withFinalize && sessionId && this._state === 'active' && this.leaveFinalize && this._heldSessions.has(sessionId)) {
+      this._leaveAt ??= Date.now()
+      held.holdFinalizeNow?.(sessionId, this._finalizeBody(this.leaveFinalize()), this._sessionServer, this._leaveAt)
+    }
+  }
+
+  /** What a finalize says: the payload, naming the scan this stream last exported where it has none of its own. */
+  private _finalizeBody(finalize?: FinalizeSessionPayload): FinalizeSessionPayload {
+    const body: FinalizeSessionPayload = { ...finalize }
+    if (!body.glbFilename && this._walkScan) body.followsGlbFilename = this._walkScan
+    return body
   }
 
   get active(): boolean { return this._state === 'active' }
@@ -553,14 +646,16 @@ export class KeyframeStreamer {
     }
 
     // Bounded drain — don't trap the user on a stuck network.  Skipped when
-    // the page is hidden (going away); the keepalive finalize still lands.
+    // the page is hidden or being left (going away); the keepalive finalize still lands.
     // Skipped too when the stop is a withdrawal of consent: nothing more is sent.
-    if (drain && document.visibilityState !== 'hidden') {
+    if (drain && !this._leaving && document.visibilityState !== 'hidden') {
       const deadline = Date.now() + 5000
       while ((this._queue.length > 0 || this._uploading) && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 150))
       }
     }
+    // The page is going while a stop is made: what waits is kept in this turn, before the finalize is sent.
+    if (drain && (this._leaving || document.visibilityState === 'hidden')) this.keepWhatIsLeft()
     // Whatever did not drain belongs to the session being closed. It is never uploaded
     // into the next session under an index that session also uses: it is kept for later
     // under its own, where there is somewhere to keep it, and otherwise dropped. A frame
@@ -581,10 +676,14 @@ export class KeyframeStreamer {
 
     // A session that ends with no scan of its own, after the stream exported one, holds the frames taken after that
     // export. It is finalized as following that scan, so that deleting the scan takes them too.
-    const body: FinalizeSessionPayload = { ...finalize }
+    const body = this._finalizeBody(finalize)
     if (body.glbFilename) this._walkScan = body.glbFilename
-    else if (this._walkScan) body.followsGlbFilename = this._walkScan
     this._closed = { sessionId, body, server }
+    // The frames this session has kept want their finalize after them, and a page that is going will not get to keep one by
+    // the ordinary way below: it is started now. A later one takes its place.
+    if (drain && this._heldSessions.has(sessionId) && (this._leaving || document.visibilityState === 'hidden')) {
+      this.held?.holdFinalizeNow?.(sessionId, body, server, this._leaveAt ?? Date.now())
+    }
     // Sent before anything is kept: a page that is going away gets nothing done after it has waited, and keeping is a
     // wait (IndexedDB does not answer a page that is unloading).
     const finalizing = this._finalize(sessionId, body)
@@ -676,7 +775,9 @@ export class KeyframeStreamer {
         return
       }
       const { blob, meta, depth } = send
-      this._queue.push({ blob, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) })
+      const queued: QueuedKeyframe = { blob, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) }
+      this._queue.push(queued)
+      this._readBytes(queued)
       this._emit()
       void this._pump()
     } catch (e) {
@@ -684,6 +785,14 @@ export class KeyframeStreamer {
     } finally {
       this._capturing = false
     }
+  }
+
+  /** Reads a queued frame's picture into bytes, for keepWhatIsLeft. Only where there is somewhere to keep it that way. */
+  private _readBytes(kf: QueuedKeyframe): void {
+    if (!this.held?.holdFrameNow) return
+    const bytes: NonNullable<QueuedKeyframe['bytes']> = (kf.bytes = {})
+    void kf.blob.arrayBuffer().then((buffer) => { bytes.image = buffer }, () => undefined)
+    if (kf.depth) void kf.depth.blob.arrayBuffer().then((buffer) => { bytes.depth = buffer }, () => undefined)
   }
 
   /**

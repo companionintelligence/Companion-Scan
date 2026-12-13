@@ -711,7 +711,7 @@ graph TD
 - **Keyframe streaming** — once you have allowed camera frames, each scan streams pose+intrinsics-tagged keyframes to the server while you walk (☁ Stream under More turns it off): reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
 - **Live geometry to desktop** — the WebRTC live stream also carries point-cloud deltas, detections, and camera pose; the desktop editor shows the scan growing in real time.
 - **Companion Scan Spatial Editor** — `/editor` places scans in a shared ENU Place frame with transform gizmos, semantic tagging, layer toggles, guided processing, and progressive LOD-first loading (Draco-aware).
-- **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, keyframes, patches, jobs, summaries, and project writes.
+- **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, patches, jobs, summaries, and project writes: it deletes nothing for its age or its tries, and asks the person what to do with an upload that waited too long (camera frames and reference photos are not queued, see [docs/operations/PRIVACY.md](docs/operations/PRIVACY.md)).
 
 ---
 

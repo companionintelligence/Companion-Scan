@@ -78,7 +78,8 @@ const QUEUE_STORE = 'requests'
 // When that finally hit quota the write rejected inside networkOrQueue() and
 // the page saw a bare network error with nothing to explain it.
 //
-// Eviction is oldest-first and it is real data loss, so it is announced to
+// Eviction is one of the two things left that delete a queued write without an answer from the person (the other is the
+// server refusing it for good). It is oldest-first and it is real data loss, so it is announced to
 // clients rather than done quietly. Oldest-first is the right side to lose:
 // repeated autosaves of a scan supersede each other, so the newest body is
 // the one worth keeping.
@@ -89,13 +90,14 @@ const QUEUE_STORE = 'requests'
 // the calibration out first. Writes to /projects are therefore marked durable
 // (see DURABLE_QUEUE_KINDS) and are evicted only when nothing else is left to.
 //
-// The bound is count + age, not bytes. Measuring bytes means reading every
+// The bound is a count, not bytes. Measuring bytes means reading every
 // queued body into memory to add them up, which is the allocation this cap
 // exists to prevent; the item cap is deliberately low enough to stand in for
 // it. See the ticket note in the PR for a size-indexed alternative.
 const MAX_QUEUE_ITEMS = 24
+// The age after which a row is asked about, not deleted (see STALLED_SUFFIX): the page puts the question to the person.
 const MAX_QUEUE_AGE_MS = 24 * 60 * 60 * 1000
-/** Replay attempts before a request is given up on and dropped. */
+/** Failed replays before a request is set aside, kept, until the person answers for it. */
 const MAX_FLUSH_ATTEMPTS = 5
 
 /**
@@ -121,7 +123,15 @@ const RETRIABLE_FLUSH_STATUSES = [401, 403, 408, 429]
 const SIGN_IN_STATUSES = [401, 403]
 const MAX_HELD_AGE_MS = 30 * 24 * 60 * 60 * 1000
 const HELD_SUFFIX = '_held'
-const QUEUE_FULL_MESSAGE = 'Could not save this upload for later — the queue is full of scans waiting for sign-in.'
+// Ends the id of a row that failed MAX_FLUSH_ATTEMPTS sends. Nothing is deleted for its age or its tries: such a row is
+// kept, not sent again by itself, and the person is asked what to do with it (the page does: src/ui/queue-notice.ts). Only
+// an answer of Delete removes it. Neither is a scan upload in that state dropped to make room.
+const STALLED_SUFFIX = '_stalled'
+const QUEUE_FULL_MESSAGE = 'Could not save this upload for later — the queue is full of scans waiting to be sent, and none is deleted until you say so.'
+
+// The multipart field each object's photo travels in on a scan upload. Mirrors CROP_FIELD_PREFIX in src/shared/scan-crops.ts;
+// tests/unit/server/sync.test.ts asserts the two agree.
+const CROP_FIELD_PREFIX = 'crop:'
 
 const QUEUEABLE_WRITE_PREFIXES = [
   '/upload-scan',
@@ -279,6 +289,9 @@ function isQueueableWrite(request, url) {
   // A camera frame is never queued, whatever the page's build asks: a queue sends from a worker, after the app may
   // have been closed. The page keeps frames itself, for its own run (src/capture/held-frames.ts).
   if (isKeyframeUpload(request)) return false
+  // Nor a Place's reference photo: a photograph of the inside of a home, which the page keeps itself, for the run of the app
+  // that took it (src/project/frame-sync.ts). A queue sends from a worker, after the app may have been closed and opened again.
+  if (isReferencePhotoUpload(request)) return false
   return QUEUEABLE_WRITE_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))
 }
 
@@ -338,10 +351,24 @@ async function networkOrQueue(request) {
 }
 
 async function queueRequest(request) {
-  const id = `${Date.now()}-${queueKindOfPath(new URL(request.url).pathname)}-${Math.random().toString(36).slice(2)}`
-  const body = await request.clone().arrayBuffer()
-  const headers = Array.from(request.headers.entries())
+  const kind = queueKindOfPath(new URL(request.url).pathname)
+  const id = `${Date.now()}-${kind}-${Math.random().toString(36).slice(2)}`
+  let body = await request.clone().arrayBuffer()
+  let headers = Array.from(request.headers.entries())
     .filter(([name]) => !['content-length', 'host'].includes(name.toLowerCase()))
+  // The object photos of a scan that has to wait are not kept with it: they would outlive the run of the app that took them,
+  // and a worker may send them with no page open. The scan, its objects and their positions are all kept.
+  let withoutPictures = false
+  if (kind === 'scan') {
+    const stripped = await withoutObjectPhotos(body, request.headers.get('content-type'))
+    if (stripped) {
+      if (stripped.removed > 0) {
+        body = stripped.body
+        headers = [...headers.filter(([name]) => name.toLowerCase() !== 'content-type'), ['content-type', stripped.contentType]]
+      }
+      withoutPictures = true
+    }
+  }
   const db = await openQueueDb()
   try {
     await pruneQueue(db)
@@ -353,6 +380,7 @@ async function queueRequest(request) {
       body,
       createdAt: Date.now(),
       attempts: 0,
+      ...(withoutPictures ? { withoutPictures: true } : {}),
     })
   } finally {
     db.close()
@@ -397,6 +425,28 @@ function isHeldQueueId(id) {
   return String(id).endsWith(HELD_SUFFIX)
 }
 
+function isStalledQueueId(id) {
+  return String(id).endsWith(STALLED_SUFFIX)
+}
+
+/**
+ * The ids the person must answer for: a row older than its bound (a day, or MAX_HELD_AGE_MS once held), or one that failed
+ * MAX_FLUSH_ATTEMPTS sends. Read from the ids alone. A row that is merely old is still sent whenever the queue is flushed
+ * and the server takes it. src/page-upload-queue.ts `overdueQueueIds` is the same rule.
+ */
+function overdueQueueIds(ids, now) {
+  return ids.filter((id) => {
+    if (isStalledQueueId(id)) return true
+    const createdAt = Number(String(id).split('-')[0])
+    return Number.isFinite(createdAt) && now - createdAt > (isHeldQueueId(id) ? MAX_HELD_AGE_MS : MAX_QUEUE_AGE_MS)
+  }).sort()
+}
+
+/** A scan upload waiting on the person (held for a sign-in, or overdue): never dropped to make room. */
+function isKeptForPerson(id, now) {
+  return queueKindOfId(id) === 'scan' && (isHeldQueueId(id) || overdueQueueIds([id], now).length > 0)
+}
+
 /** The id a row is kept under once held: its own time and random part, so it keeps its place in the order. */
 function heldQueueId(id, url) {
   if (isHeldQueueId(id)) return id
@@ -420,69 +470,62 @@ function reliesOnSignIn(item) {
 }
 
 /**
- * Drop queued requests that are too old or over the item cap, oldest first.
+ * Make room for the request about to be written: over the item cap, the oldest go first. Nothing is dropped for its age.
  *
  * Reads keys only. Ids are `${Date.now()}-${kind}-${random}`, with HELD_SUFFIX once held, so they sort
  * chronologically and carry their own timestamp, kind and hold, which means age, order and durability come
  * for free without deserializing a single body. Loading the bodies to decide what to evict would allocate
- * exactly the memory the cap is here to avoid.
+ * exactly the memory the cap is here to avoid, and that is what the cap is: a count that stands in for bytes.
  *
  * Over the cap, writes that are not durable go first, oldest first, and a durable write (a Place
- * change) goes only when nothing else is left. A held scan upload does not go at all: with nothing else to
- * drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind.
+ * change) goes only when nothing else is left. A scan upload that is held, overdue or stalled does not go at all:
+ * with nothing else to drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind.
  */
 async function pruneQueue(db) {
   const keys = await idbGetAllKeys(db)
   const now = Date.now()
-  const expired = []
-  const waited = []
-  const live = []
-
-  for (const key of keys) {
-    const createdAt = Number(String(key).split('-')[0])
-    const held = isHeldQueueId(key)
-    if (Number.isFinite(createdAt) && now - createdAt > (held ? MAX_HELD_AGE_MS : MAX_QUEUE_AGE_MS)) (held ? waited : expired).push(key)
-    else live.push(key)
-  }
 
   // Leave room for the request about to be written.
-  const overflow = live.length - (MAX_QUEUE_ITEMS - 1)
-  const evictable = live.filter((key) => !(isHeldQueueId(key) && queueKindOfId(key) === 'scan'))
+  const overflow = keys.length - (MAX_QUEUE_ITEMS - 1)
+  const evictable = keys.filter((key) => !isKeptForPerson(key, now))
   const full = overflow > evictable.length
   const evicted = overflow > 0 && !full
     ? [...evictable.filter((key) => !isDurableQueueId(key)), ...evictable.filter(isDurableQueueId)].slice(0, overflow)
     : []
 
-  const dropped = [...expired, ...evicted]
-  for (const key of [...dropped, ...waited]) await idbDelete(db, key)
+  for (const key of evicted) await idbDelete(db, key)
 
-  if (dropped.length > 0) {
+  if (evicted.length > 0) {
     await notifyClients({
       type: 'offline-dropped',
-      count: dropped.length,
-      expired: expired.length,
+      count: evicted.length,
+      expired: 0,
       evicted: evicted.length,
-      message: `Dropped ${describeQueueKinds(dropped)} — the offline queue is full.`,
-    })
-  }
-  if (waited.length > 0) {
-    await notifyClients({
-      type: 'offline-dropped',
-      count: waited.length,
-      expired: waited.length,
-      evicted: 0,
-      message: `Dropped ${describeQueueKinds(waited)} — ${waited.length === 1 ? 'it' : 'they'} waited 30 days for sign-in.`,
+      message: `Dropped ${describeQueueKinds(evicted)} — the offline queue is full.`,
     })
   }
   // Something that was waiting has gone, so what the pages say about it is out of date.
   // A notice that fails must not refuse the write about to be stored.
-  if ([...dropped, ...waited].some(isHeldQueueId)) await notifyHeld(db, false).catch(() => {})
+  if (evicted.some(isHeldQueueId)) await notifyHeld(db, false).catch(() => {})
   if (full) {
     const error = new Error(QUEUE_FULL_MESSAGE)
     error.name = 'QueueFullError'
     throw error
   }
-  return dropped.length + waited.length
+  await notifyOverdue(db).catch(() => {})
+  return evicted.length
+}
+
+/**
+ * Tells the pages what waits for the person's answer, for the question they ask (src/ui/queue-notice.ts). From the keys,
+ * so no body is read. Silent while nothing did and nothing does.
+ */
+let toldOverdue = false
+async function notifyOverdue(db) {
+  const ids = overdueQueueIds(await idbGetAllKeys(db), Date.now())
+  if (ids.length === 0 && !toldOverdue) return
+  toldOverdue = ids.length > 0
+  await notifyClients({ type: 'offline-overdue', ids, count: ids.length, what: ids.length > 0 ? describeQueueKinds(ids) : '' })
 }
 
 /** Held autosaves of the same scan, older than the one just held: it takes their place. An export the person made stays. */
@@ -548,12 +591,21 @@ async function runQueueFlush() {
   let added = false
   let frames = 0 // camera frames an earlier build queued here, deleted unsent
   for (const item of items) {
+    // Failed its tries: it waits for the person's answer, and is not sent again until it has one.
+    if (isStalledQueueId(item.id)) continue
     // A camera frame, or the request that opened a session for some: this queue sends neither (see isQueueableWrite),
     // so one found here is an earlier build's, and from before the app was last opened.
     if (isKeyframeUpload(item)) {
       await idbDelete(db, item.id)
       holding ||= isHeldQueueId(item.id)
       if (new URL(item.url).pathname !== '/sessions') frames++
+      continue
+    }
+    // A reference photo an earlier build queued, deleted unsent too: the page still holds the picture, and sends it only
+    // if the app has not been opened again since (src/project/frame-sync.ts).
+    if (isReferencePhotoUpload(item)) {
+      await idbDelete(db, item.id)
+      holding ||= isHeldQueueId(item.id)
       continue
     }
     const waiting = isHeldQueueId(item.id)
@@ -563,12 +615,22 @@ async function runQueueFlush() {
       if (!waiting && await holdForSignIn(db, item, '401')) holding = added = true
       continue
     }
+    // A scan upload an earlier build stored with its object photos is sent without them.
+    // The row as it is stored now is the one counted against and written back on a failure.
+    Object.assign(item, await takeOutPhotos(db, item))
+    let response
     try {
-      const response = await fetch(item.url, {
+      response = await fetch(item.url, {
         method: item.method,
         headers: new Headers(item.headers),
         body: item.body,
       })
+    } catch {
+      // Still offline, or the server is not answering: this pass ends, and nothing is counted against the rest, as in
+      // src/page-upload-queue.ts. The network being down says nothing about the request.
+      break
+    }
+    try {
       if (response.ok) {
         await idbDelete(db, item.id)
         await notifyClients({ type: 'offline-flushed', queueId: item.id, ok: true, status: response.status })
@@ -580,7 +642,7 @@ async function runQueueFlush() {
           added ||= !waiting
         }
       } else if (response.status >= 500 || RETRIABLE_FLUSH_STATUSES.includes(response.status)) {
-        // A held write is not counted: it is kept until it is sent, refused for good, or MAX_HELD_AGE_MS old.
+        // A held write is not counted: it is kept until it is sent, or refused for good, or the person answers for it.
         if (!waiting) await recordFailedAttempt(db, item, `${response.status}`)
       } else {
         // Permanent, so the body does go — but under its own message type.
@@ -606,6 +668,7 @@ async function runQueueFlush() {
     await notifyClients({ type: 'frames-dropped', message: `Deleted ${frames} camera ${frames === 1 ? 'frame' : 'frames'} not sent before the app closed.` })
   }
   if (holding) await notifyHeld(db, added)
+  await notifyOverdue(db).catch(() => {})
   db.close()
 }
 
@@ -619,6 +682,71 @@ function isKeyframeUpload(item) {
     return false
   }
   return path === '/sessions' || /^\/sessions\/[^/]+\/keyframes$/.test(path)
+}
+
+/**
+ * A scan upload's body without its object photos (the `crop:<objectId>` parts), the Content-Type that names its new boundary,
+ * and how many photos were taken out; with none to take out they come back as they were. Null when the body cannot be read as
+ * the multipart form it says it is: the row is then left as it is. src/shared/queued-pictures.ts `withoutObjectPhotos` is the
+ * same rule, and the tests hold the two to the same answers.
+ */
+async function withoutObjectPhotos(body, contentType) {
+  if (!contentType || !/^multipart\/form-data\b/i.test(contentType)) return null
+  try {
+    const form = await new Response(body, { headers: { 'Content-Type': contentType } }).formData()
+    const photos = new Set([...form.keys()].filter((name) => name.startsWith(CROP_FIELD_PREFIX)))
+    if (photos.size === 0) return { body, contentType, removed: 0 }
+    let removed = 0
+    for (const name of photos) {
+      removed += form.getAll(name).length
+      form.delete(name)
+    }
+    const out = new Response(form)
+    const next = out.headers.get('Content-Type')
+    if (!next) return null
+    return { body: await out.arrayBuffer(), contentType: next, removed }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Takes the object photos out of a stored scan upload that still has them (a row an earlier build stored whole), writing the
+ * row back, and returns the row as it is stored now. Never deletes a row; one that is clean, not a scan upload, or cannot be
+ * read comes back as it was.
+ */
+async function takeOutPhotos(db, item) {
+  if (item.withoutPictures || queueKindOfId(item.id) !== 'scan') return item
+  const contentType = (item.headers ?? []).find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? null
+  const stripped = await withoutObjectPhotos(item.body, contentType)
+  if (!stripped) return item
+  try {
+    const written = await idbModify(db, item.id, (row) => {
+      if (row.withoutPictures) return row
+      if (stripped.removed === 0) return { ...row, withoutPictures: true }
+      return {
+        ...row,
+        body: stripped.body,
+        headers: [...(row.headers ?? []).filter(([name]) => name.toLowerCase() !== 'content-type'), ['content-type', stripped.contentType]],
+        withoutPictures: true,
+      }
+    })
+    return written ?? item
+  } catch {
+    return item
+  }
+}
+
+/** Whether a queued request, or a request, is a Place's reference photo (POST /projects/<id>[/frames/<frame>]/reference-photos). */
+function isReferencePhotoUpload(item) {
+  if (item?.method !== 'POST') return false
+  let path
+  try {
+    path = new URL(item.url).pathname
+  } catch {
+    return false
+  }
+  return /^\/projects\/[^/]+(\/frames\/[^/]+)?\/reference-photos$/.test(path)
 }
 
 /**
@@ -665,24 +793,18 @@ async function notifyClients(message) {
 }
 
 /**
- * Count a failed replay, and give up once it has failed enough times.
+ * Count a failed replay. Once it has failed MAX_FLUSH_ATTEMPTS times the row is not deleted: it is renamed with
+ * STALLED_SUFFIX, which keeps it out of every later pass, and the person is asked (notifyOverdue).
  *
- * `attempts` was incremented here and never read by anything, so a request the
- * server will never accept was retried on every reconnect forever, holding a
- * slot and its bytes against the queue for the life of the install.
+ * `attempts` was incremented here and never read by anything, so a request the server will never accept was retried on
+ * every reconnect forever, holding a slot and its bytes against the queue for the life of the install. Then it was given
+ * up on, and deleted, with a notice: a scan the person had been told was saved, gone without being asked.
  */
 async function recordFailedAttempt(db, item, lastError) {
   const attempts = (item.attempts ?? 0) + 1
   if (attempts >= MAX_FLUSH_ATTEMPTS) {
-    await idbDelete(db, item.id)
-    await notifyClients({
-      type: 'offline-gave-up',
-      queueId: item.id,
-      url: item.url,
-      attempts,
-      lastError,
-      message: `Gave up on a queued upload after ${attempts} attempts.`,
-    })
+    const id = `${item.id}${STALLED_SUFFIX}`
+    await idbModify(db, item.id, (row) => ({ ...row, id, attempts, lastError }))
     return
   }
   await idbPut(db, { ...item, attempts, lastError })

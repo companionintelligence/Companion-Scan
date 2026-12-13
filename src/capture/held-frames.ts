@@ -21,7 +21,7 @@
  * held back for want of the agreement: it closes its session with the count of those the server has, and names the
  * session's scan, so that deleting the scan takes its frames.
  */
-import { MAX_HELD_AGE_MS, SIGN_IN_STATUSES, dropQueuedFrames } from '../page-upload-queue.ts'
+import { MAX_HELD_AGE_MS, SIGN_IN_STATUSES, dropQueuedFrames, forgetQueuedPictures } from '../page-upload-queue.ts'
 import { appLaunch } from '../shared/app-launch.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { HELD_FRAMES_DB_NAME } from '../shared/storage-keys.ts'
@@ -41,16 +41,24 @@ export interface FrameToHold {
   sessionId: string
   index: number
   image: Blob
+  /** The same picture as bytes, where the caller has them: all a page being left can store without waiting for anything. */
+  imageBytes?: ArrayBuffer
   meta: Record<string, unknown>
-  depth?: { blob: Blob, meta: unknown }
+  depth?: { blob: Blob, meta: unknown, bytes?: ArrayBuffer }
   /** What stopped it going now. A sign-in, where none is named. */
   why?: WaitReason
   /** The Scan server its session is on. The one in use, where none is named. */
   server?: string
+  /** When it was kept, where the caller writes it more than once (`holdFrameNow`): the same record each time. */
+  at?: number
 }
 
+/**
+ * A picture is bytes. Written as the Blob it was taken as only where it must be written at once and nothing has read it (a
+ * Blob is read when it is stored, which a page that is closing may not outlive): the next page sends either.
+ */
 export type HeldRecord = { id: string, sessionId: string } & (
-  | { index: number, image: ArrayBuffer, meta: string, depth?: { bytes: ArrayBuffer, meta: string } }
+  | { index: number, image: ArrayBuffer | Blob, meta: string, depth?: { bytes: ArrayBuffer | Blob, meta: string } }
   | { finalize: string }
 )
 
@@ -60,6 +68,13 @@ export interface HeldStore {
   get(id: string): Promise<HeldRecord | undefined>
   keys(): Promise<string[]>
   delete(id: string): Promise<void>
+  /**
+   * Starts writing a record in this turn, and says whether it could: for a page that is being left, where nothing that
+   * waits for anything is certain to run. The write finishes if the browser lets it.
+   */
+  putNow?(record: HeldRecord): boolean
+  /** Gets ready for `putNow`, which needs a connection already open. */
+  warm?(): void
 }
 
 /** What waits: how many frames, how many of them for the server in use, and the other servers' names. */
@@ -83,6 +98,8 @@ export interface HeldFramesOptions {
   server: () => string
   /** The run of the app there is now (`appLaunch().run()`). A frame kept in another was captured before it. */
   run: () => Promise<string>
+  /** The same, at once, or null when it is not known yet: for a page that is being left (`appLaunchNow()`). */
+  runNow?: () => string | null
   /** The address of a path on it (`apiUrl`). */
   url: (path: string) => string
   fetch?: (input: string, init: RequestInit) => Promise<Response>
@@ -161,6 +178,8 @@ export class HeldFrames {
 
   constructor(options: HeldFramesOptions) {
     this.options = options
+    // A write made as the page is left needs a connection that is open already.
+    options.store.warm?.()
   }
 
   /** The Scan server in use, for a session that is being opened on it. */
@@ -197,6 +216,39 @@ export class HeldFrames {
     this.said = true
     await this.report(added)
     return 'held'
+  }
+
+  /**
+   * Starts keeping a frame in this turn, for a page that is being left: the frame is handed to the store as its bytes (a
+   * Blob where it has none), with no wait for it to be read or for the run to be looked up, and nothing is counted or said (a page that is
+   * going cannot say it, and one that stays is told by its next pass). It is not held to MAX_HELD_FRAMES: a few frames
+   * over are what the stream had waiting. False where it could not be started, and the frame is left to the ordinary way.
+   * A frame the server has after all is let go of by `release`, as for any other kept while it was in flight.
+   */
+  holdFrameNow(frame: FrameToHold): boolean {
+    const run = this.options.runNow?.()
+    const put = this.options.store.putNow
+    if (!run || !put) return false
+    const server = frame.server ?? this.options.server()
+    const at = frame.at ?? (this.options.now ?? (() => Date.now()))()
+    const record: HeldRecord = {
+      id: `${at}|frame|${frameTag(frame.sessionId, frame.index)}|${run}|${server}`,
+      sessionId: frame.sessionId,
+      index: frame.index,
+      image: frame.imageBytes ?? frame.image,
+      meta: JSON.stringify(frame.meta),
+      ...(frame.depth ? { depth: { bytes: frame.depth.bytes ?? frame.depth.blob, meta: JSON.stringify(frame.depth.meta) } } : {}),
+    }
+    return put.call(this.options.store, record)
+  }
+
+  /** The finalize of a session, started in this turn as `holdFrameNow` starts a frame. */
+  holdFinalizeNow(sessionId: string, body: object, server: string = this.options.server(), when?: number): boolean {
+    const run = this.options.runNow?.()
+    const put = this.options.store.putNow
+    if (!run || !put) return false
+    const at = when ?? (this.options.now ?? (() => Date.now()))()
+    return put.call(this.options.store, { id: `${at}|end|${sessionId}|${run}|${server}`, sessionId, finalize: JSON.stringify(body) })
   }
 
   /** Keeps the finalize of a session, to send after its frames. One a session: a later one takes its place. */
@@ -476,36 +528,64 @@ function settled<T>(request: IDBRequest<T>): Promise<T> {
   })
 }
 
-/** The records in this device's IndexedDB. */
+/**
+ * The records in this device's IndexedDB. The connection is kept open once it is opened (and let go of if another page
+ * wants to change the database, or the browser closes it), so that `putNow` can start a write in the turn a page is
+ * left in: opening one is a wait.
+ */
 export function indexedDbHeldStore(factory: IDBFactory = indexedDB): HeldStore {
-  const open = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
+  let connection: IDBDatabase | null = null
+  let opening: Promise<IDBDatabase> | null = null
+  const open = (): Promise<IDBDatabase> => {
+    if (connection) return Promise.resolve(connection)
+    if (opening) return opening
     const request = factory.open(HELD_FRAMES_DB_NAME, 1)
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE_NAME)) request.result.createObjectStore(STORE_NAME, { keyPath: 'id' })
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
+    opening = new Promise<IDBDatabase>((resolve, reject) => {
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(STORE_NAME)) request.result.createObjectStore(STORE_NAME, { keyPath: 'id' })
+      }
+      request.onsuccess = () => {
+        const db = request.result
+        const forget = (): void => { if (connection === db) connection = null }
+        db.onversionchange = () => { forget(); db.close() }
+        db.onclose = forget
+        connection = db
+        resolve(db)
+      }
+      request.onerror = () => reject(request.error)
+    })
+    const done = (): void => { opening = null }
+    opening.then(done, done)
+    return opening
+  }
   const run = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
     const db = await open()
-    try {
-      const transaction = db.transaction(STORE_NAME, mode)
-      const done = new Promise<void>((resolve, reject) => {
-        transaction.oncomplete = () => resolve()
-        transaction.onerror = () => reject(transaction.error)
-        transaction.onabort = () => reject(transaction.error)
-      })
-      const [result] = await Promise.all([settled(work(transaction.objectStore(STORE_NAME))), done])
-      return result
-    } finally {
-      db.close()
-    }
+    const transaction = db.transaction(STORE_NAME, mode)
+    const done = new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error)
+    })
+    const [result] = await Promise.all([settled(work(transaction.objectStore(STORE_NAME))), done])
+    return result
   }
   return {
     put: async (record) => { await run('readwrite', (store) => store.put(record)) },
     get: (id) => run('readonly', (store) => store.get(id) as IDBRequest<HeldRecord | undefined>),
     keys: async () => (await run('readonly', (store) => store.getAllKeys())).map(String),
     delete: async (id) => { await run('readwrite', (store) => store.delete(id)) },
+    putNow: (record) => {
+      if (!connection) return false
+      try {
+        const written = connection.transaction(STORE_NAME, 'readwrite').objectStore(STORE_NAME).put(record)
+        // Nothing waits for it: a write that fails is the frame that was not kept, which the ordinary way is then left to do.
+        written.onerror = () => console.warn('[held-frames] a frame could not be kept as the page was left:', written.error)
+        return true
+      } catch {
+        return false
+      }
+    },
+    warm: () => { void open().catch(() => undefined) },
   }
 }
 
@@ -525,7 +605,8 @@ let forgetting: Promise<number> | undefined
 
 /**
  * Deletes what was kept before the app was last opened, here and in the offline queue, and says how many frames that
- * was. Called as a page of the app starts, before anything that can fail or return: a page that never gets as far as
+ * was. As the app is opened, the object photos of the scan uploads waiting in the queue are taken out of them as well (the
+ * scans are kept). Called as a page of the app starts, before anything that can fail or return: a page that never gets as far as
  * sending, such as a scanner with no AR or one that stops on an error, must not keep them either. Once a page. Never
  * throws.
  */
@@ -535,12 +616,16 @@ export function forgetFramesFromBeforeLaunch(): Promise<number> {
     return 0
   }
   return forgetting ??= (async () => {
-    const { run } = await appLaunch()
+    const { run, opened } = await appLaunch()
     if (typeof indexedDB === 'undefined') return 0
     // Each place is emptied whether or not the other could be.
     const [kept, queued] = await Promise.all([
       dropFramesOfEarlierRuns(indexedDbHeldStore(), run()).catch(failed),
       dropQueuedFrames().catch(failed),
+      // The object photos of scan uploads an earlier build stored whole: the scan stays, its photos go. Not frames, so not
+      // counted. Only as the app is opened: a build that stores them clean leaves nothing to find, reading every waiting scan
+      // is not free, and the queue takes them out of what it sends in any case.
+      opened ? forgetQueuedPictures().catch(failed) : 0,
     ])
     return kept + queued
   })().catch(failed)

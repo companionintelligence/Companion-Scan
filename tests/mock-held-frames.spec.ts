@@ -251,6 +251,94 @@ test.describe('camera frames refused for sign-in', () => {
   })
 })
 
+test.describe('camera frames waiting when a page is left mid-walk', () => {
+  test.setTimeout(150_000)
+  // A worker's requests do not pass through page.route.
+  test.use({ serviceWorkers: 'block' })
+
+  interface Stall { holding: boolean, release: () => void, asked: number, accepted: string[], sessionId: string }
+
+  /** A server that takes the first frames, and then lets the next ones hang: they are in the page, or on their way, when it is left. */
+  async function slowServer(page: Page): Promise<Stall> {
+    let release = (): void => {}
+    const released = new Promise<void>((resolve) => { release = resolve })
+    const stall: Stall = { holding: false, release: () => release(), asked: 0, accepted: [], sessionId: '' }
+    await page.route(/\/sessions\/[^/]+\/(keyframes|finalize)$/, async (route) => {
+      if (stall.holding && route.request().url().endsWith('/keyframes')) {
+        stall.asked++
+        await released
+        await route.abort().catch(() => {})
+        return
+      }
+      stall.accepted.push(new URL(route.request().url()).pathname)
+      await route.continue()
+    })
+    page.on('response', (response) => {
+      if (response.request().method() !== 'POST' || new URL(response.url()).pathname !== '/sessions') return
+      void response.json().then((body: { sessionId: string }) => { stall.sessionId = body.sessionId }, () => {})
+    })
+    return stall
+  }
+
+  /** Streams until one frame is taken, then holds every later one, and waits until the page has some waiting. */
+  async function walkWithFramesWaiting(page: Page): Promise<Stall> {
+    const stall = await slowServer(page)
+    await startArScan(page)
+    await openScanMore(page)
+    await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
+    await expect.poll(() => stall.accepted.filter((path) => path.endsWith('/keyframes')).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
+    stall.holding = true
+    // One is on its way and the page queues more behind it, up to the streamer's queue of three.
+    await expect.poll(() => stall.asked, { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
+    await page.waitForTimeout(6_000)
+    expect(await keptFrames(page), 'nothing has been kept yet: they are waiting in the page').toBe(0)
+    return stall
+  }
+
+  test('are kept as it is left, and a page of the same run sends them with their finalize', async ({ page }) => {
+    await agreed(page)
+    const stall = await walkWithFramesWaiting(page)
+    const taken = stall.accepted.filter((path) => path.endsWith('/keyframes')).length
+
+    // A step to the editor, a page of the app: the run goes on.
+    await page.goto('/viewer.html')
+    await expect.poll(() => keptFrames(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
+    const kept = (await keptIds(page)).filter((id) => id.includes('|frame|'))
+    const run = await page.evaluate((key) => localStorage.getItem(key), APP_RUN_ID_KEY)
+    for (const id of kept) expect(id.split('|')[3], 'kept under the run of the app it was taken in').toBe(run)
+    // Indices follow the ones the server took: no frame was lost between.
+    const indices = kept.map((id) => Number(id.split('|')[2]!.split('.')[1])).sort((a, b) => a - b)
+    expect(indices[0]).toBe(taken)
+
+    stall.holding = false
+    stall.release()
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect.poll(() => keptIds(page), { timeout: 45_000 }).toEqual([])
+    const record = await session(page, stall.sessionId)
+    expect(record.keyframeIndices).toEqual(record.keyframeIndices.map((_, i) => i))
+    expect(record.keyframeCount).toBeGreaterThanOrEqual(taken + indices.length)
+  })
+
+  test('are deleted, not sent, by the next opening of the app, as any other kept frame is', async ({ page, context }) => {
+    await agreed(page)
+    const stall = await walkWithFramesWaiting(page)
+    await page.goto('/viewer.html')
+    await expect.poll(() => keptFrames(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
+    const frames = await keptFrames(page)
+    await page.close()
+
+    const next = await context.newPage()
+    await agreed(next)
+    const after = await signInGate(next)
+    await next.goto('/?mock=xr8')
+    await expect.poll(() => keptIds(next), { timeout: 45_000 }).toEqual([])
+    await next.waitForTimeout(2_000)
+    expect(after.accepted.filter((path) => path.endsWith('/keyframes')), `none of the ${frames} frames was sent`).toEqual([])
+    await expect(next.locator('#upload-video-progress')).toHaveText(`Deleted ${frames} camera ${frames === 1 ? 'frame' : 'frames'} not sent before the app closed.`)
+    expect(stall.sessionId).not.toBe('')
+  })
+})
+
 test.describe('camera frames and the offline queue', () => {
   test.setTimeout(150_000)
 

@@ -17,6 +17,8 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { exportToGLB, type ExportData, type ExportOptions } from '../../../src/export/gltf.ts'
 import {
+  HELD_SUFFIX,
+  STALLED_SUFFIX,
   MAX_FLUSH_ATTEMPTS,
   MAX_QUEUE_AGE_MS,
   MAX_QUEUE_ITEMS,
@@ -29,7 +31,17 @@ import {
   type QueuedRequest,
   dropQueuedFrames,
 } from '../../../src/page-upload-queue.ts'
-import { queueNoticeLines, showQueueNotice, type QueueMessage } from '../../../src/ui/queue-notice.ts'
+import {
+  KEEP_WAITING_MS,
+  SEND_NOW_QUIET_MS,
+  answerOverdue,
+  overdueBannerText,
+  overdueEnvironment,
+  queueNoticeLines,
+  showQueueNotice,
+  unansweredUploads,
+  type QueueMessage,
+} from '../../../src/ui/queue-notice.ts'
 import { saveServerAddress } from '../../../src/shared/api-base.ts'
 import { SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../../../src/shared/storage-keys.ts'
 import type { DetectionStore } from '../../../src/scene/store.ts'
@@ -116,7 +128,7 @@ test('a queued scan refused with 401 or 403 is kept past the give-up count, and 
   }
 })
 
-test('a held upload is kept for thirty days, and dropping it says it waited for a sign-in', async () => {
+test('a held upload past thirty days is asked about and not dropped: the person\'s answer is the only thing that deletes it', async () => {
   const r = rig()
   await r.upload('the-scan')
   r.network.down = false
@@ -126,12 +138,14 @@ test('a held upload is kept for thirty days, and dropping it says it waited for 
   r.clock.now += 29 * DAY
   await r.upload('second')
   assert.ok(r.bodies().includes('the-scan'), 'kept at 29 days')
+  assert.equal(r.ofType('offline-overdue').filter((notice) => notice['what'] === '1 scan upload').length, 0, 'and not asked about yet')
   r.notices.length = 0
   r.clock.now += 2 * DAY
   await r.upload('third')
-  assert.ok(!r.bodies().includes('the-scan'), 'gone past 30 days')
-  const [drop] = r.ofType('offline-dropped').filter((notice) => /sign-in/.test(notice.message ?? ''))
-  assert.equal(drop?.message, 'Dropped 1 scan upload — it waited 30 days for sign-in.')
+  assert.ok(r.bodies().includes('the-scan'), 'still here past 30 days')
+  assert.equal(r.ofType('offline-dropped').length, 0, 'and nothing says it was dropped')
+  const ask = r.ofType('offline-overdue').at(-1)
+  assert.deepEqual([ask?.['count'], ask?.['what']], [2, '2 scan uploads'], 'the held one, and the one queued two days before the last')
 })
 
 test('held scans are never dropped to make room: the new write is refused, and says why', async () => {
@@ -152,7 +166,7 @@ test('held scans are never dropped to make room: the new write is refused, and s
   assert.ok(r.bodies().includes('scan-0'), 'the oldest held scan is still there')
   assert.equal(r.ofType('offline-dropped').length, 0)
   const [failed] = r.ofType('offline-queue-failed')
-  assert.match(failed?.message ?? '', /waiting for sign-in/)
+  assert.match(failed?.message ?? '', /full of scans waiting to be sent/)
 })
 
 test('a held summary gives way to a new scan, which is announced, and the held scans stay', async () => {
@@ -273,7 +287,7 @@ test('held uploads are not read again on every pass while there is nothing to do
   assert.equal(reads, 0, 'a held scan can be large, and a pass runs every minute')
 })
 
-test('what the page says is held is brought up to date when a held upload ages out', async () => {
+test('what the page says is held stays true past thirty days: the upload is still held, and is asked about', async () => {
   const r = rig()
   await r.upload('the-scan')
   r.network.down = false
@@ -283,7 +297,8 @@ test('what the page says is held is brought up to date when a held upload ages o
   r.network.down = true
   r.clock.now += 31 * DAY
   await r.upload('second')
-  assert.equal(r.ofType('offline-held').at(-1)?.['count'], 0)
+  assert.equal(r.ofType('offline-held').at(-1)?.['count'], 1, 'nothing held went')
+  assert.equal(r.ofType('offline-overdue').at(-1)?.['count'], 1)
 })
 
 test('a held upload is not given up for a server error or a dropped connection either', async () => {
@@ -748,6 +763,205 @@ test('coming back from the sign-in tries the held uploads, for ten minutes and n
 test('the app\'s own sign-in has the held uploads tried at once', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   assert.match(main, /if \(signedIn\) window\.dispatchEvent\(new Event\(RETRY_HELD_EVENT\)\)/)
+})
+
+// ── The question about uploads that waited too long ───────────────────────────────────────────────
+
+const AGED = `1699000000000-scan-aaaa`
+const AGED_HELD = `1699000000001-scan-bbbb${HELD_SUFFIX}`
+const STALLED = `1699900000000-summary-cccc${STALLED_SUFFIX}`
+
+test('the question names what is on the device and why each is asked about, and says nothing is deleted without Delete', () => {
+  assert.equal(overdueBannerText([AGED]), '1 scan upload is still on this device: 1 has waited more than a day. Nothing is deleted unless you choose Delete.')
+  assert.equal(
+    overdueBannerText([AGED, AGED_HELD, STALLED]),
+    `2 scan uploads and 1 scan summary are still on this device: 1 has waited more than a day, 1 has waited more than 30 days for a sign-in, 1 could not be sent after ${MAX_FLUSH_ATTEMPTS} tries. Nothing is deleted unless you choose Delete.`,
+  )
+})
+
+test('what the person has just answered for is not asked about again until its time, a stalled one by the id it will have when revived', () => {
+  const now = 1_700_000_000_000
+  const plain = STALLED.slice(0, -STALLED_SUFFIX.length)
+  assert.deepEqual(unansweredUploads([AGED, STALLED], {}, now), [AGED, STALLED])
+  assert.deepEqual(unansweredUploads([AGED, STALLED], { [AGED]: now + 1 }, now), [STALLED])
+  assert.deepEqual(unansweredUploads([AGED, STALLED], { [AGED]: now, [plain]: now + 1 }, now), [AGED], 'at its time it is asked again')
+})
+
+/** The calls the question makes on the device, replaced: an in-memory queue, a note kept in memory, a clock, and what "send" did. */
+function overdueRig() {
+  const store = memoryStore()
+  const noted = new Map<string, string>()
+  const clock = { now: 1_700_000_000_000 }
+  const sent: string[] = []
+  const before = { ...overdueEnvironment }
+  Object.assign(overdueEnvironment, {
+    store: () => store,
+    storage: () => ({ getItem: (key: string) => noted.get(key) ?? null, setItem: (key: string, value: string) => { noted.set(key, value) } }) as unknown as Storage,
+    now: () => clock.now,
+    sendNow: () => { sent.push('send') },
+  })
+  const row = (id: string, body: string): QueuedRequest => ({ id, url: `${SERVER}/upload-scan`, method: 'POST', headers: [], body: new TextEncoder().encode(body).buffer as ArrayBuffer, createdAt: 0, attempts: id.endsWith(STALLED_SUFFIX) ? MAX_FLUSH_ATTEMPTS : 0 })
+  store.rows.set(AGED, row(AGED, 'aged'))
+  store.rows.set(STALLED, row(STALLED, 'stalled'))
+  return {
+    store, clock, sent, noted,
+    restore: () => { Object.assign(overdueEnvironment, before) },
+    ask: (ids = [AGED, STALLED]) => showQueueNotice({ type: 'offline-overdue', ids, count: ids.length, what: '' } as QueueMessage),
+    settle: () => new Promise((resolve) => setImmediate(resolve)),
+  }
+}
+
+test('the question is a banner with Send now, Keep waiting and Delete, over the editor like the held banner', () => {
+  const rig = overdueRig()
+  const document = editorPage()
+  globals.document = document
+  globals.location = new URL(`${SERVER}/`)
+  try {
+    rig.ask()
+    const banner = document.getElementById('queue-overdue-banner')
+    assert.ok(banner, 'a banner is up')
+    const labels = banner.findAll((element) => element.tagName === 'BUTTON').map((element) => element.textContent)
+    assert.deepEqual(labels, ['Send now', 'Keep waiting', 'Delete'])
+    assert.match(banner.getAttribute('data-words') ?? '', /Nothing is deleted unless you choose Delete/)
+    assert.equal(rig.store.rows.size, 2, 'asking deletes nothing')
+    // Said again by every pass of the queue: the same words are left alone.
+    rig.ask()
+    assert.equal(document.body.findAll((element) => element.id === 'queue-overdue-banner').length, 1)
+    // Nothing waits any longer: the question is withdrawn.
+    rig.ask([])
+    assert.equal(document.getElementById('queue-overdue-banner'), null)
+  } finally {
+    rig.restore()
+    delete globals.document
+    delete globals.location
+  }
+})
+
+test('Keep waiting keeps everything, lets a stalled upload be tried again, and quiets the question for a day', async () => {
+  const rig = overdueRig()
+  const document = editorPage()
+  globals.document = document
+  globals.location = new URL(`${SERVER}/`)
+  try {
+    rig.ask()
+    document.getElementById('queue-overdue-banner')!.findAll((element) => element.textContent === 'Keep waiting')[0]!.click()
+    await rig.settle()
+    assert.deepEqual([...rig.store.rows.keys()].sort(), [AGED, STALLED.slice(0, -STALLED_SUFFIX.length)].sort(), 'both kept; the stalled one is no longer set aside')
+    assert.equal(rig.store.rows.get(STALLED.slice(0, -STALLED_SUFFIX.length))?.attempts, 0)
+    assert.deepEqual(rig.sent, [], 'and nothing was told to send')
+    assert.equal(document.getElementById('queue-overdue-banner'), null)
+
+    rig.ask()
+    assert.equal(document.getElementById('queue-overdue-banner'), null, 'the next pass says the same, and it is not asked again')
+    rig.clock.now += KEEP_WAITING_MS + 1
+    rig.ask()
+    assert.ok(document.getElementById('queue-overdue-banner'), 'a day later it is')
+  } finally {
+    rig.restore()
+    delete globals.document
+    delete globals.location
+  }
+})
+
+test('Send now keeps everything, has the queues try at once, and leaves a failed try an hour before it asks again', async () => {
+  const rig = overdueRig()
+  const document = editorPage()
+  globals.document = document
+  globals.location = new URL(`${SERVER}/`)
+  try {
+    rig.ask()
+    document.getElementById('queue-overdue-banner')!.findAll((element) => element.textContent === 'Send now')[0]!.click()
+    await rig.settle()
+    assert.deepEqual(rig.sent, ['send'])
+    assert.equal(rig.store.rows.size, 2)
+    rig.clock.now += SEND_NOW_QUIET_MS - 1
+    rig.ask()
+    assert.equal(document.getElementById('queue-overdue-banner'), null)
+    rig.clock.now += 2
+    rig.ask()
+    assert.ok(document.getElementById('queue-overdue-banner'))
+  } finally {
+    rig.restore()
+    delete globals.document
+    delete globals.location
+  }
+})
+
+test('Delete asks twice, and deletes only what the question named, only on the second tap', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rig = overdueRig()
+  const document = editorPage()
+  globals.document = document
+  globals.location = new URL(`${SERVER}/`)
+  const other = `1699900000009-scan-zzzz`
+  rig.store.rows.set(other, { ...rig.store.rows.get(AGED)!, id: other })
+  try {
+    rig.ask([AGED, STALLED])
+    const remove = () => document.getElementById('queue-overdue-banner')!.findAll((element) => element.textContent.startsWith('Delete') || element.textContent.startsWith('Tap again'))[0]!
+    remove().click()
+    await rig.settle()
+    assert.equal(rig.store.rows.size, 3, 'one tap deletes nothing')
+    assert.equal(remove().textContent, 'Tap again to delete them')
+    t.mock.timers.tick(7000)
+    assert.equal(remove().textContent, 'Delete', 'and the question goes back to what it was if the second tap does not come')
+    remove().click()
+    remove().click()
+    await rig.settle()
+    assert.deepEqual([...rig.store.rows.keys()], [other], 'the two it named are gone and the other is not')
+    assert.equal(document.getElementById('queue-overdue-banner'), null)
+    assert.deepEqual(rig.sent, [], 'a deletion tells nothing to send')
+  } finally {
+    rig.restore()
+    delete globals.document
+    delete globals.location
+  }
+})
+
+test('deleting a held upload says again what is still held, so the other banner does not keep counting it', async () => {
+  const rig = overdueRig()
+  const document = editorPage()
+  globals.document = document
+  globals.location = new URL(`${SERVER}/`)
+  rig.store.rows.set(AGED_HELD, { ...rig.store.rows.get(AGED)!, id: AGED_HELD })
+  const keptHeld = `1699000000002-scan-dddd${HELD_SUFFIX}`
+  rig.store.rows.set(keptHeld, { ...rig.store.rows.get(AGED)!, id: keptHeld })
+  try {
+    showQueueNotice({ ...oneHeld, count: 2, what: '2 scan uploads', here: 2 } as QueueMessage)
+    const said = () => document.getElementById('queue-held-banner')!.getAttribute('data-words') ?? ''
+    assert.match(said(), /^2 scan uploads are waiting/)
+    await answerOverdue([AGED_HELD], 'delete')
+    assert.deepEqual([...rig.store.rows.keys()].sort(), [AGED, keptHeld, STALLED].sort())
+    assert.match(said(), /^1 scan upload is waiting/)
+  } finally {
+    showQueueNotice(noneHeld)
+    rig.restore()
+    delete globals.document
+    delete globals.location
+  }
+})
+
+test('the question sits on the start screen as the held banner does, and is not put over a scan in progress', () => {
+  const rig = overdueRig()
+  const document = fakeDocument()
+  const element = (id: string) => Object.assign(document.createElement('div'), { id }) as ReturnType<typeof document.createElement>
+  const start = element('start-screen')
+  const question = element('capture-intent')
+  const status = element('status-text')
+  ;(start['append'] as (node: unknown) => void)(question)
+  ;(document.body['append'] as (...nodes: unknown[]) => void)(start, status)
+  globals.document = document
+  globals.location = new URL(`${SERVER}/`)
+  try {
+    rig.ask()
+    assert.deepEqual(start.children.map((child) => child.id), ['queue-overdue-banner', 'capture-intent'])
+    ;(start['remove'] as () => void)()
+    rig.ask([AGED])
+    assert.equal(document.getElementById('queue-overdue-banner'), null, 'a scan under way is not interrupted')
+  } finally {
+    rig.restore()
+    delete globals.document
+    delete globals.location
+  }
 })
 
 // ── What the scanner itself says about a held scan (src/main.ts, src/ui/scan-summary.ts) ──────────────────
