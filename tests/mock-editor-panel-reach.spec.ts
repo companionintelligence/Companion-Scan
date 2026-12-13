@@ -14,6 +14,7 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-panel-reach
  */
 import { test, expect, type CDPSession, type Page } from '@playwright/test'
+import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 
 // page.route cannot see a request the editor's service worker makes.
 test.use({ serviceWorkers: 'block' })
@@ -284,6 +285,8 @@ test.describe('the top bar\'s menus', () => {
         expect(open.y, `${id} is under the bar, not over it`).toBeGreaterThanOrEqual(56)
         expect(open.bottom, `${id} fits the screen`).toBeLessThanOrEqual(844)
         await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
+        // Nothing of the 3D view shows through the panel: an opaque colour reads as rgb(), never as rgba().
+        await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
         await summary.tap()
         await expect(page.locator(`#${id}`)).toHaveJSProperty('open', false)
         expect(await panelState(page, id), `${id} is an ordinary panel again`).toMatchObject({ popover: false, attribute: null })
@@ -300,6 +303,61 @@ test.describe('the top bar\'s menus', () => {
       expect(await panelState(page, 'help-menu')).toMatchObject({ popover: false, attribute: null })
       expect((await panelState(page, 'share-menu')).popover).toBe(true)
     })
+
+    // The first press outside an open menu only closes it, and never picks anything: an object's label is part of the 3D
+    // view, so a press on it is like one on the empty view (wireMenuDismiss, src/viewer/editor-layout.ts). The chair's
+    // label is put where no menu's panel covers it and no button sits, so that the press is on the 3D view.
+    // Every menu with a finger, and every kind of pointer on the one menu that sits highest, which leaves the label most room.
+    const PRESSES = [
+      ...MENUS.map((id) => ({ pointer: 'touch' as const, id })),
+      { pointer: 'mouse' as const, id: 'help-menu' },
+      { pointer: 'pen' as const, id: 'help-menu' },
+    ]
+    for (const { pointer, id } of PRESSES) {
+      test(`with ${id} open, the first ${pointer} press on an object's label only closes it`, async ({ page, context }) => {
+        test.setTimeout(120_000)
+        await mockTinyPlace(page, [{ id: 'room', name: 'Room', capturedAt: NOW }])
+        await openTinyPlace(page, 1)
+        await tinyPlaceLoaded(page)
+        // The camera turned so that the chair's label is on the left of the 3D view, below every panel.
+        await page.evaluate(() => {
+          const hook = (window as unknown as { __editorTest: { lookFrom: (scan: string, from: number[], to: number[]) => unknown } }).__editorTest
+          hook.lookFrom('room', [0.5, 1.2, 3], [1.2, 1, -0.5])
+        })
+        const chip = page.locator('.label3d', { hasText: 'chair' }).first()
+        await expect(chip).toBeVisible()
+        const frames = (count: number) => page.evaluate(async (n) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame) }, count)
+        await frames(2)
+        const box = (await chip.boundingBox())!
+        // The right end of the label: clear of the buttons down the left side of the view.
+        const at = { x: box.x + box.width - 10, y: box.y + box.height / 2 }
+        const picked = () => page.locator('#inspector-title').textContent()
+        expect(await picked(), 'the newest scan is picked as the Place opens').toBe('Room')
+
+        await page.locator(`#${id} > summary`).tap()
+        await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, at), 'the label is on the 3D view, outside the panel').toBe('viewer-canvas')
+
+        const cdp = await context.newCDPSession(page)
+        const press = async (): Promise<void> => {
+          if (pointer === 'mouse') return page.mouse.click(at.x, at.y)
+          if (pointer === 'touch') return page.touchscreen.tap(at.x, at.y)
+          const pen = { ...at, button: 'left', clickCount: 1, pointerType: 'pen' } as const
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pen })
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pen, buttons: 1 })
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pen, buttons: 0 })
+        }
+
+        await press()
+        await expect(page.locator(`#${id}`), 'the press closes the menu').toHaveJSProperty('open', false)
+        await frames(3)
+        expect(await picked(), 'and picks nothing').toBe('Room')
+
+        // With no menu open the press picks the object, as it always did.
+        await press()
+        await expect.poll(picked).toContain('chair')
+      })
+    }
   })
 
   test('on a wide screen a panel stays under its button, and is not in the top layer', async ({ page }) => {
@@ -309,6 +367,7 @@ test.describe('the top bar\'s menus', () => {
     for (const id of MENUS) {
       await page.locator(`#${id} > summary`).click()
       await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
+      await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
       expect(await panelState(page, id), id).toMatchObject({ popover: false, attribute: null })
       await page.locator(`#${id} > summary`).click()
     }

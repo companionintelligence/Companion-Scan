@@ -23,7 +23,7 @@
     "test:pipeline:graph": "node --experimental-strip-types --no-warnings --test tests/unit/node/pipeline_detection_graph.test.ts",
     "test:editor:pick": "node --experimental-strip-types --no-warnings --test tests/unit/node/editor_pick.test.ts tests/unit/node/photo_tag_ray.test.ts",
     "test:guided-workflow": "node --experimental-strip-types --no-warnings --test tests/unit/node/guided_workflow.test.ts",
-    "test:editor-touch": "node --experimental-strip-types --no-warnings --test tests/unit/node/move_mode.test.ts tests/unit/node/menu_dismiss.test.ts tests/unit/node/editor_help.test.ts tests/unit/node/device_entry.test.ts",
+    "test:editor-touch": "node --experimental-strip-types --no-warnings --test tests/unit/node/move_mode.test.ts tests/unit/node/menu_dismiss.test.ts tests/unit/node/menu_panel_background.test.ts tests/unit/node/editor_help.test.ts tests/unit/node/device_entry.test.ts",
     "test:scan-health": "node --experimental-strip-types --no-warnings --test tests/unit/node/scan_health.test.ts tests/unit/node/scan_health_panel.test.ts tests/unit/node/quality_tier.test.ts",
     "test:server-library": "node --experimental-strip-types --no-warnings --test tests/unit/node/server_library.test.ts",
     "test:agent-setup": "node --experimental-strip-types --no-warnings --test tests/unit/node/agent_setup.test.ts",

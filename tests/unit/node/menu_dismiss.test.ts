@@ -61,6 +61,52 @@ test('a tap on the 3D view that only closes a menu does not also pick what is un
   assert.equal(picked, 1, 'the next tap picks as before')
 })
 
+// An object's label is drawn over the 3D view and takes no press of its own: a press on it lands on the canvas, and the canvas
+// picks what it finds under the click. So the rule for the 3D view is the rule for a label, whatever points at it.
+for (const pointerType of ['mouse', 'touch', 'pen']) {
+  test(`a ${pointerType} press on the 3D view only closes the menu: an object's label is drawn on it and takes no press`, () => {
+    const { view, share, outside, errors } = page()
+    let picked = 0
+    outside.addEventListener('click', () => { picked++ })
+    for (const menu of [view, share]) {
+      menu.details.open = true
+      outside.dispatchEvent(new FakeEvent('pointerdown', { pointerType, isPrimary: true }))
+      outside.dispatchEvent(new FakeEvent('pointerup', { pointerType, isPrimary: true }))
+      outside.dispatchEvent(new FakeEvent('click', { detail: 1 }))
+      assert.equal(menu.details.open, false)
+      assert.equal(picked, 0, 'the press that closed it picks nothing')
+    }
+    outside.dispatchEvent(new FakeEvent('pointerdown', { pointerType, isPrimary: true }))
+    outside.dispatchEvent(new FakeEvent('click', { detail: 1 }))
+    assert.equal(picked, 1, 'with no menu open the next press picks')
+    assert.deepEqual(errors, [])
+  })
+}
+
+test('a click on the 3D view with no menu open picks, press or no press before it (a key, a switch, a screen reader)', () => {
+  const { outside } = page()
+  let picked = 0
+  outside.addEventListener('click', () => { picked++ })
+  outside.dispatchEvent(new FakeEvent('click', { detail: 0 }))
+  assert.equal(picked, 1)
+  outside.dispatchEvent(new FakeEvent('pointerdown', { pointerType: 'touch' }))
+  outside.dispatchEvent(new FakeEvent('click', { detail: 1 }))
+  assert.equal(picked, 2)
+})
+
+test('only the 3D view is spared the click that follows a press that closed a menu: a button elsewhere is still pressed', () => {
+  const { doc, view } = page()
+  const button = doc.createElement('button')
+  doc.body.appendChild(button)
+  let pressed = 0
+  button.addEventListener('click', () => { pressed++ })
+  view.details.open = true
+  button.dispatchEvent(new FakeEvent('pointerdown'))
+  button.click()
+  assert.equal(view.details.open, false)
+  assert.equal(pressed, 1)
+})
+
 test('Escape closes an open menu and reaches nothing else; with none open it passes on', () => {
   const { doc, view, escape, heard } = page()
   view.details.open = true

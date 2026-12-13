@@ -5466,7 +5466,7 @@ html:has(> body.page-viewer) {
         padding: 10px;
         border: 1px solid rgba(114,221,212,.26);
         border-radius: 5px;
-        background: rgba(5,24,34,.98);
+        background: var(--ci-deep);
         box-shadow: 0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .workspace-menu-panel {
@@ -5479,7 +5479,7 @@ html:has(> body.page-viewer) {
         padding:10px;
         border:1px solid rgba(114,221,212,.26);
         border-radius:5px;
-        background:rgba(5,24,34,.98);
+        background:var(--ci-deep);
         box-shadow:0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .workspace-menu-heading { display:block; margin:1px 2px 5px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
@@ -5565,7 +5565,7 @@ html:has(> body.page-viewer) {
         padding: 10px;
         border: 1px solid rgba(114,221,212,.26);
         border-radius: 5px;
-        background: rgba(5,24,34,.98);
+        background: var(--ci-deep);
         box-shadow: 0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .view-menu-heading { display: block; margin: 1px 2px 7px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
@@ -8246,7 +8246,7 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-viewer #help-menu > summary { display: flex; align-items: center; justify-content: center; min-height: 38px; min-width: 38px; padding: 0 10px; border: 1px solid var(--ci-line); border-radius: 5px; background: rgba(255,255,255,0.035); color: var(--ci-paper); cursor: pointer; font-size: 10px; font-weight: 800; list-style: none; }
 .page-viewer #help-menu > summary::-webkit-details-marker { display: none; }
 .page-viewer #help-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
-.page-viewer .help-menu-panel { position: absolute; top: calc(100% + 8px); right: 0; width: 290px; max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px)); overflow-y: auto; padding: 12px; border: 1px solid rgba(114,221,212,.26); border-radius: 5px; background: rgba(5,24,34,.98); box-shadow: 0 16px 36px rgba(0,0,0,.34); color: var(--ci-paper); font-size: 12px; line-height: 1.45; }
+.page-viewer .help-menu-panel { position: absolute; top: calc(100% + 8px); right: 0; width: 290px; max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px)); overflow-y: auto; padding: 12px; border: 1px solid rgba(114,221,212,.26); border-radius: 5px; background: var(--ci-deep); box-shadow: 0 16px 36px rgba(0,0,0,.34); color: var(--ci-paper); font-size: 12px; line-height: 1.45; }
 .page-viewer .help-menu-heading { display: block; margin: 0 0 8px; color: var(--ci-muted); font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .page-viewer .help-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; margin: 0 0 14px; }
 .page-viewer .help-list dt { color: var(--ci-mint); font-weight: 800; }
