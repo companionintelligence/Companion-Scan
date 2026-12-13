@@ -9,6 +9,7 @@
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
  * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
+ * POST /scans/:filename/tag-edits    JSON { objectId, label?, category?, notes?, description?, facts?, fields?, visible? } → { ok, patch, revision, slug, kept? } | 409: a tag edited on the phone, stored as an object patch of its Place (server/world/scan_tag_edit.ts)
  * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone)
  * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset)
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
@@ -342,10 +343,16 @@ import {
   parseRevertRequest,
   patchFieldsProblem,
   patchProblem,
+  patchTransformProblem,
   rejectedTransformField,
   sanitiseUploadMetadata,
 } from './world/patch_validate.ts'
 import { storeUploadedScan } from './world/scan_store.ts'
+import { baseRevisionOf, currentPatchRevision, expectedVersionOf, newerConflicts, nextUpdatedAt, stampPatchRevision } from '../src/world/patch-revision.ts'
+import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
+import { planScanTagEdit } from './world/scan_tag_edit.ts'
+import { scanObjectEdits } from '../src/shared/scan-object-edits.ts'
+import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
 import { ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
@@ -1282,6 +1289,19 @@ app.post('/client-logs', async (c) => {
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()
 
+/** The copies that uploads sent again for their capture session replaced lately (TAM-1, server/world/scan_replace.ts). */
+const scanReplacements = new ScanReplacements({ scansDir: SCANS_DIR })
+
+/**
+ * Optimizes `filename` again from what is on disk now, after it was stored over or put back: a job already reading it is
+ * let finish (createWorldJob answers with it), and the scan is optimized once more after it.
+ */
+async function reoptimizeScan(filename: string): Promise<WorldJob> {
+  const job = await enqueueOptimizeScanJob(filename)
+  if (job.status === 'processing') scanReplacements.reoptimizeAfter(filename)
+  return job
+}
+
 app.post('/upload-scan', async (c) => {
   console.log('[server] /upload-scan route triggered')
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
@@ -1318,7 +1338,11 @@ app.post('/upload-scan', async (c) => {
         typeof metaRaw === 'string' ? metaRaw : null,
         typeof roomRaw === 'string' ? roomRaw : null,
       ),
-      (earlier) => fs.stat(`${SCANS_DIR}/${earlier.filename}`).then(() => true, () => false),
+      // A replacement that was taken back since (a delete put the earlier copy back) is not stored any more.
+      (earlier) => fs.stat(`${SCANS_DIR}/${earlier.filename}`).then(
+        () => !(earlier.replacementId && scanReplacements.wasUndone(earlier.replacementId)),
+        () => false,
+      ),
     )
     if (upload.replay) {
       console.log(`[scan] ${upload.replay.filename} was sent again with the same key and bytes: answered as before, nothing stored`)
@@ -1340,10 +1364,52 @@ app.post('/upload-scan', async (c) => {
     if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${cropsRefused.slice(0, 5).join('; ')}`)
     const cropIds = new Set(crops.keys())
 
+    // A scan sent again for the capture session it was made in (the Quest app's resave after a tag edit) is stored over
+    // the scan that session was finalized naming: same filename and id, so its patches, comments, Place and outputs stay
+    // with it (TAM-1, server/world/scan_replace.ts). Anything else is a scan of its own, and so is an upload over a scan
+    // or a session that belongs to another account (LOGIN-08).
+    let storedSidecar = sanitised?.metadata ?? null
+    let replacementId: string | null = null
+    let filename: string | null = null
+    const replacing = await scanReplacedByUpload({
+      scansDir: SCANS_DIR,
+      sessionsDir: SESSIONS_DIR,
+      sidecar: storedSidecar ? parseJsonObject(storedSidecar) : null,
+      isDerived: isDerivedScanFile,
+      beingDeleted: scanIsBeingDeleted,
+      uploader: owner,
+    })
+    if (replacing && storedSidecar) {
+      // The merge never takes `owner` from the upload: it keeps the earlier copy's (scan_replace.ts SERVER_FIELDS). The
+      // uploader's is taken only when that copy had none (server/scan_owner.ts).
+      const merged = JSON.stringify(
+        mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString()),
+        null,
+        2,
+      )
+      const sidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
+      const outcome = await scanReplacements.replace({
+        filename: replacing.filename,
+        // The GLB names its crops under the scan's name, which the upload takes over, and the crops take the earlier ones'.
+        bytes: glbWithCropsAt(new Uint8Array(buffer), replacing.filename, cropIds),
+        crops,
+        sidecar,
+        room: room && 'text' in room ? room.text : null,
+        stillTarget: async () =>
+          !scanIsBeingDeleted(replacing.filename) && await fs.stat(`${SCANS_DIR}/${replacing.filename}`).then(() => true, () => false),
+      })
+      if (outcome) {
+        filename = replacing.filename
+        replacementId = outcome.replacementId
+        storedSidecar = sidecar
+        console.log(`[scan] Stored the upload over ${filename}: it was sent again for the session that made it`)
+      }
+    }
+
     // A millisecond timestamp does NOT guarantee uniqueness, so the name is claimed atomically and disambiguated on a
     // real collision. The sidecar is stored before the .glb can be listed, and the .glb appears whole: a read of the
     // world in between would otherwise build the scan's row without its calibration (server/world/scan_store.ts).
-    const filename = await storeUploadedScan({
+    filename ??= await storeUploadedScan({
       dir: SCANS_DIR,
       ts: Date.now(),
       safeName,
@@ -1363,21 +1429,27 @@ app.post('/upload-scan', async (c) => {
     }
     if (roomPlanRejected) console.warn(`[scan] Did not keep the RoomPlan room sent with ${filename}: ${roomPlanRejected}`)
 
-    // Every uploaded scan is optimized automatically (quantize/Draco/LODs)
-    const job = await enqueueOptimizeScanJob(filename)
-    // Queued after the optimize job, so the pump reads the same GLB the editor will draw. Not awaited: an alignment check
-    // must never slow or fail an upload.
-    void queuePlaceRegisterOnJoin(filename, typeof metaRaw === 'string' ? metaRaw : null)
-    // A scan that brings the AR runtime's floor or wall planes gets its floor plan drawn from them (FLOORPLAN_AUTO=0 stops
-    // it). Not awaited either, for the same reason.
-    void queueFloorPlanOnUpload(filename, sanitised?.metadata ?? null)
-    const addedTo = sanitised ? scanProjectIdOfText(sanitised.metadata) : null
-    broadcast({ type: EVENT.SCAN_ADDED, filename, size: buffer.byteLength }, scopeOfSlug(addedTo ? projectWorldSlug(addedTo) : 'default', addedTo))
+    // Every uploaded scan is optimized automatically (quantize/Draco/LODs). A replaced one again, from its new bytes.
+    const job = replacementId ? await reoptimizeScan(filename) : await enqueueOptimizeScanJob(filename)
+    if (!replacementId) {
+      // Queued after the optimize job, so the pump reads the same GLB the editor will draw. Not awaited: an alignment check
+      // must never slow or fail an upload. A replaced scan keeps the alignment and the floor plan it has: same geometry.
+      void queuePlaceRegisterOnJoin(filename, typeof metaRaw === 'string' ? metaRaw : null)
+      // A scan that brings the AR runtime's floor or wall planes gets its floor plan drawn from them (FLOORPLAN_AUTO=0 stops
+      // it). Not awaited either, for the same reason.
+      void queueFloorPlanOnUpload(filename, sanitised?.metadata ?? null)
+    }
+    const addedTo = storedSidecar ? scanProjectIdOfText(storedSidecar) : null
+    broadcast(
+      { type: EVENT.SCAN_ADDED, filename, size: buffer.byteLength, ...(replacementId ? { replaced: true } : {}) },
+      scopeOfSlug(addedTo ? projectWorldSlug(addedTo) : 'default', addedTo),
+    )
 
     const reply = {
       filename,
       size: buffer.byteLength,
       job: job.jobId,
+      ...(replacementId ? { replaced: true, replacementId } : {}),
       ...(projectTransformRejected ? { projectTransformRejected } : {}),
       ...(roomPlanFile ? { roomPlan: roomPlanFile } : {}),
       ...(roomPlanRejected ? { roomPlanRejected } : {}),
@@ -1551,6 +1623,48 @@ app.post('/scans/:filename/optimize', async (c) => {
   }
   const job = await enqueueOptimizeScanJob(filename)
   return c.json(job, 202)
+})
+
+// A tag of an uploaded scan edited or deleted on the phone that took it (TAM-5, server/world/scan_tag_edit.ts): stored
+// as the editor's object patch in the scan's Place, so the editor, the Memory push and the world export see it. Under
+// the scans' session guard, as the scan's upload and delete are: the phone holds no world token. A Place whose world
+// was never written has no patches yet either: that is a 404 with no `code`, which the phone keeps trying, and its next
+// save of the scan carries the edit. A refusal's `code` and a reply's `kept` are planScanTagEdit's.
+app.post('/scans/:filename/tag-edits', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
+    return c.json({ error: 'Invalid filename' }, 400)
+  }
+  const text = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
+  if (text === null) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
+  const body = parseJsonObject(text)
+  if (!body) return c.json({ error: 'The edit must be a JSON object.' }, 400)
+  const sidecar = await fs.stat(`${SCANS_DIR}/${filename}`).then(() => readScanSidecar(filename), () => undefined)
+  if (sidecar === undefined) return c.json({ error: 'Scan not found', code: 'scan-not-found' }, 404)
+  const detections = readSidecarDetections(sidecar?.['detections'])
+  const objectIds = new Set(detections.flatMap((d) => d.objectId ? [d.objectId] : []))
+  const capturedFacts = new Map(detections.flatMap((d) => (d.objectId && d.facts ? [[d.objectId, d.facts] as const] : [])))
+  const projectId = sidecar ? scanProjectId(sidecar) : null
+  const slug = projectId ? projectWorldSlug(projectId) : 'default'
+  const { world, value } = await updateWorld(slug, (world) => {
+    const plan = planScanTagEdit(body, { world, filename, objectIds, capturedFacts })
+    if (!plan.ok) return plan
+    const patch: EditPatch = {
+      ...plan.patch,
+      patchId: `patch-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+      actorId: 'scanner',
+      createdAt: new Date().toISOString(),
+    }
+    stampPatchRevision(world, patch)
+    world.editPatches.push(patch)
+    return { ok: true as const, patch, kept: plan.kept }
+  }, { create: slug === 'default' })
+  if (!value.ok) {
+    return c.json({ error: value.error, ...(value.code ? { code: value.code } : {}), ...(value.kept ? { kept: value.kept } : {}) }, value.status)
+  }
+  announcePatch(world, value.patch)
+  return c.json({ ok: true, patch: value.patch, revision: value.patch.revision, slug: world.shareSlug, ...(value.kept ? { kept: value.kept } : {}) })
 })
 
 // ── Job queue state ───────────────────────────────────────────────────────────
@@ -1795,6 +1909,18 @@ function scanDeletionDeps(
   }
 }
 
+/**
+ * deleteScan, while no upload is being stored over the scan, and the copy an upload replaced goes with it
+ * (server/world/scan_replace.ts): a deleted or withdrawn scan leaves nothing of itself aside.
+ */
+function deleteScanAndReplaced(filename: string, deps: ScanDeletionDeps = scanDeletionDeps()): Promise<ScanDeleteReply> {
+  return scanReplacements.exclusive(filename, async () => {
+    const reply = await deleteScan(filename, deps)
+    if (reply.status !== 400 && reply.status !== 500) await scanReplacements.forgetHeld(filename)
+    return reply
+  })
+}
+
 /** What deleting one session's frames needs from the jobs, for the route and for the `session-delete` job. As above. */
 function sessionDeletionJobs(
   finishLater: SessionDeletionJobs['finishLater'] = (sessionId, after) => queueDeletionJob('session-delete', { sessionId }, after),
@@ -1809,6 +1935,11 @@ function sessionDeletionJobs(
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
 // cannot tell that it is gone). Never 409 for a running job (C-01).
+// A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
+// Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
+// is 409 with `restored`: the withdrawal contract's `reply.restored`, neither gone (`status`: 200, 404) nor taken on
+// (`pending`: 202), so a client withdrawing the scan asks again (tests/fixtures/scan-contract/withdrawal.json). Asked
+// again, the scan is deleted. A withdrawal also deletes the session with its scans, which deletes the scan whatever this did.
 app.delete('/scans/:filename', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
@@ -1823,7 +1954,27 @@ app.delete('/scans/:filename', async (c) => {
     console.error(`[scan delete] ${filename} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
   }
-  const reply = await deleteScan(filename, scanDeletionDeps())
+  if (scanReplacements.isKept(filename)) {
+    let size: number | null = null
+    try {
+      size = await scanReplacements.restore(filename)
+    } catch (error) {
+      console.error(`[scan] could not put back the copy an upload replaced (${errorKind(error)})`)
+      return c.json({ error: 'Could not put back the copy the last upload replaced, so nothing was deleted. Try again.' }, 500)
+    }
+    if (size !== null) {
+      const job = await reoptimizeScan(filename)
+      broadcast({ type: EVENT.SCAN_ADDED, filename, size, replaced: true })
+      console.log(`[scan] Put back the copy of ${filename} an upload replaced: it was deleted while the upload could be taken back`)
+      return c.json({
+        error: 'An upload replaced this scan a moment ago, and the copy it replaced is back, so nothing was deleted. Delete it again to delete the scan.',
+        filename,
+        restored: true,
+        job: job.jobId,
+      }, 409)
+    }
+  }
+  const reply = await deleteScanAndReplaced(filename)
   if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
   return c.json(reply.body, reply.status)
 })
@@ -1856,7 +2007,10 @@ app.delete('/scans', async (c) => {
     worldsDir: WORLDS_DIR,
     ingestInFlight,
   })
-  if (reply.status === 200) broadcast({ type: EVENT.SCANS_CLEARED, deleted: reply.body['deleted'] as number })
+  if (reply.status === 200) {
+    await scanReplacements.forgetAll()
+    broadcast({ type: EVENT.SCANS_CLEARED, deleted: reply.body['deleted'] as number })
+  }
   return c.json(reply.body, reply.status)
 })
 
@@ -2012,7 +2166,7 @@ app.delete('/sessions/:id', async (c) => {
     sessionsDir: SESSIONS_DIR,
     deleteSession,
     deleteScan: async (filename) => {
-      const scan = await deleteScan(filename, scanDeletionDeps())
+      const scan = await deleteScanAndReplaced(filename)
       if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
       return scan
     },
@@ -3558,6 +3712,9 @@ function geoPoseFromMeta(meta: Record<string, unknown>): GeoPose {
     lng: asNumber(meta['geoLng']),
     altitudeM: asNumber(meta['geoAltitudeM']),
     bearing: asNumber(meta['geoBearing']),
+    // The north that bearing counts from: 'true' only when the sidecar's `geoBearingReference` says so (the iOS shell's
+    // Core Location heading); any other value, or none, is magnetic. None with no bearing. (The Memory push reads it.)
+    bearingReference: asNumber(meta['geoBearing']) === null ? null : meta['geoBearingReference'] === 'true' ? 'true' : 'magnetic',
     accuracyM: asNumber(meta['geoAccuracy']),
     fixedAt: asString(meta['geoFixedAt']),
     address: asString(meta['geoAddress']),
@@ -5159,6 +5316,9 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
 
     if (job.type === 'optimize-scan') {
       await _runOptimizeScanJob(slug, jobId, signal)
+      // A scan stored over while this job read it is optimized again from what is there now (server/world/scan_replace.ts).
+      const optimized = job.payload?.['filename']
+      if (typeof optimized === 'string' && scanReplacements.takeReoptimize(optimized)) void enqueueOptimizeScanJob(optimized)
       return
     }
 
@@ -6765,6 +6925,12 @@ async function _runMemoryPushJob(slug: string, jobId: string, signal?: AbortSign
       scansDir: SCANS_DIR,
       signal,
       place: { georeference: placed.georeference ?? null, georefVersion: placed.georefVersion ?? 0 },
+      // What people did to the scan's tags in the editor goes with it (TAM-2, src/shared/scan-object-edits.ts), and the
+      // version it names counts the scan's own patches too: a rename, its notes, a move, its place on the map (G23).
+      edits: scanObjectEdits(placed, scan),
+      // INTEGRATION (geo-map, G23): `geoPose: scanGeoPoseOf(placed, scan)` (that package's src/world/scan-geo.ts) goes here,
+      // so the scan's pose on Earth as people placed it is sent as `geo_pose` (server/memory_geo_pose.ts). This tree has no
+      // reader of it, so no `geo_pose` is sent yet.
     })
 
     await commitWorldJob(slug, jobId, (currentJob) => {
@@ -7936,6 +8102,10 @@ app.post('/worlds/:slug/patches', async (c) => {
   })
   if (!checked.ok) return c.json({ error: checked.problem }, 400)
   const fields = checked.fields
+  // The revision of the log the editor saw (TAM-7, src/world/patch-revision.ts): a field of this object that another
+  // patch changed after it is not written over unseen. No revision is no check, as before.
+  const baseRevision = baseRevisionOf(body as Record<string, unknown>, c.req.header('If-Match'))
+  if (baseRevision === null) return c.json({ error: 'baseRevision must be a whole number: the patch revision this edit was made on' }, 400)
   const { world, value: outcome } = await updateWorld(slug, (world) => {
     // A patch that names a place-register job as its source is held to what that job proposed, and one job is applied once.
     const guard = guardRegistrationPatch(world, body)
@@ -7960,6 +8130,7 @@ app.post('/worlds/:slug/patches', async (c) => {
       notes: fields.notes,
       ...(fields.description !== undefined ? { description: fields.description } : {}),
       ...(fields.facts ? { facts: fields.facts } : {}),
+      ...(fields.fields ? { fields: fields.fields } : {}),
       ...(fields.create ? { create: fields.create } : {}),
       visible: typeof body.visible === 'boolean' ? body.visible : undefined,
       actorId: actor?.memberId ?? 'local-editor',
@@ -7967,15 +8138,42 @@ app.post('/worlds/:slug/patches', async (c) => {
       ...(guard.kind === 'ok' ? { provenance: guard.provenance } : {}),
       createdAt: new Date().toISOString(),
     }
+    if (baseRevision !== undefined) {
+      const conflicts = newerConflicts(world.editPatches, patch, baseRevision)
+      if (conflicts.length > 0) return { kind: 'conflict' as const, conflicts, revision: currentPatchRevision(world) }
+    }
+    stampPatchRevision(world, patch)
     world.editPatches.push(patch)
     applyPatchToWorld(world, patch)
     return { kind: 'created' as const, patch }
   }, { create: false })
   if (outcome.kind === 'refused') return c.json({ error: outcome.error }, outcome.status)
+  if (outcome.kind === 'conflict') {
+    return c.json({
+      error: 'Someone else changed this object after you opened it. Their change is shown; make yours again if it still stands.',
+      conflicts: outcome.conflicts,
+      revision: outcome.revision,
+      world: redactWorldForCaller(listedWorld(world), caller),
+    }, 409)
+  }
   // A client view: the other members' tokens are not for an editor to read.
   if (outcome.kind === 'duplicate') return c.json({ ok: true, duplicate: true, patch: outcome.patch, world: redactWorldForCaller(listedWorld(world), caller) })
-  return c.json({ ok: true, patch: outcome.patch, world: redactWorldForCaller(listedWorld(world), caller) })
+  announcePatch(world, outcome.patch)
+  return c.json({ ok: true, patch: outcome.patch, revision: outcome.patch.revision, world: redactWorldForCaller(listedWorld(world), caller) })
 })
+
+/** Tells every open editor of the world that a patch was stored there (TAM-7). Ids only: each reads the world it may see. */
+function announcePatch(world: WorldProject, patch: EditPatch): void {
+  broadcast({
+    type: EVENT.WORLD_PATCHED,
+    worldId: world.worldId,
+    slug: world.shareSlug,
+    patchId: patch.patchId,
+    scanId: patch.scanId ?? null,
+    targetId: patch.targetId,
+    revision: patch.revision ?? currentPatchRevision(world),
+  }, scopeOfWorld(world))
+}
 
 // Take back the last saved move of a scan (an editor action). The undo is itself recorded, as an ordinary scan patch
 // carrying the placement the scan gets back and naming the patch it undid (EditPatch.revertsPatchId), so the log keeps
@@ -7995,20 +8193,37 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
   if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const request = parseRevertRequest(text)
   if (!request.ok) return c.json({ error: request.message }, 400)
+  // An object's edit (TAM-14, src/world/object-revert.ts): `patchId` names it, and `transform` is where the object sits in
+  // its scan, which the editor sends for an undo of its first move. It is checked as an object patch's move is.
+  const rawObjectTransform = (parseJsonObject(text) ?? {})['transform']
+  const objectTransformProblem = patchTransformProblem('object', rawObjectTransform)
+  if (objectTransformProblem) return c.json({ error: objectTransformProblem }, 400)
+  const objectTransform = cleanTransform(rawObjectTransform)
   try {
     const { world, value } = await updateWorld(slug, (world) => {
-      const plan = planRevert(world, { scanId: request.scanId, patchId: request.patchId })
-      if (!plan.ok) throw new PlacementRefused(plan.status, plan.message)
-      const patch = buildRevertPatch(world.worldId, plan, {
+      const stamp = {
         patchId: `patch-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
         actorId: actor?.memberId ?? 'local-editor',
         createdAt: new Date().toISOString(),
-      })
+      }
+      if (namesObjectPatch(world.editPatches, request.patchId)) {
+        const plan = planObjectRevert(world, { patchId: request.patchId!, transform: objectTransform })
+        if (!plan.ok) throw new PlacementRefused(plan.status, plan.message)
+        const patch: EditPatch = { ...plan.patch, ...stamp }
+        stampPatchRevision(world, patch)
+        world.editPatches.push(patch)
+        return { patch, reverted: plan.reverted.patchId }
+      }
+      const plan = planRevert(world, { scanId: request.scanId, patchId: request.patchId })
+      if (!plan.ok) throw new PlacementRefused(plan.status, plan.message)
+      const patch = buildRevertPatch(world.worldId, plan, stamp)
+      stampPatchRevision(world, patch)
       world.editPatches.push(patch)
       applyPatchToWorld(world, patch)
       return { patch, reverted: plan.target.patchId, restoredTo: plan.restoredTo }
     }, { create: false })
-    return c.json({ ok: true, ...value, world: redactWorldForCaller(listedWorld(world), caller) })
+    announcePatch(world, value.patch)
+    return c.json({ ok: true, ...value, revision: value.patch.revision, world: redactWorldForCaller(listedWorld(world), caller) })
   } catch (error) {
     if (error instanceof PlacementRefused) return c.json({ error: error.message }, error.status)
     throw error
@@ -8577,19 +8792,31 @@ app.put('/projects/:id', async (c) => {
   const shapeError = placeBodyError(parsed, 'replace')
   if (shapeError) return c.json({ error: shapeError }, 400)
   const body = parsed as ProjectRecord
-  const updated = await mutateProjects<{ project: ProjectRecord | null; error?: string }>((projects) => {
+  // The record the writer read, by its `updatedAt` (TAM-7): `expectedUpdatedAt` in the body or `If-Match: "<updatedAt>"`.
+  // Another write since is a 409 with the Place as it is now, as the spatial frame's expectedRevision is. A writer that
+  // names none replaces the record as before.
+  const expectedUpdatedAt = expectedVersionOf((parsed as Record<string, unknown>)['expectedUpdatedAt'], c.req.header('If-Match'))
+  if (expectedUpdatedAt === null) return c.json({ error: 'expectedUpdatedAt must be the updatedAt of the Place this edit was made on' }, 400)
+  const updated = await mutateProjects<{ project: ProjectRecord | null; error?: string; current?: ProjectRecord }>((projects) => {
     const idx = projects.findIndex(p => p.projectId === id)
     if (idx === -1) return { result: { project: null }, save: false }
+    if (expectedUpdatedAt !== undefined && projects[idx].updatedAt !== expectedUpdatedAt) {
+      return { result: { project: null, current: projects[idx] }, save: false }
+    }
     const hierarchyError = projectHierarchyError(projects, id, body.parentProjectId)
     if (hierarchyError) return { result: { project: null, error: hierarchyError }, save: false }
     // A stored frame outlives any whole-record body; a body's frame is used only when the Place has none.
     const frameError = adoptedFrameError(parsed as Record<string, unknown>, projects[idx], id)
     if (frameError) return { result: { project: null, error: frameError }, save: false }
     // Only the fields Project declares are stored, so a body cannot write anything the registry does not read.
-    projects[idx] = placeFromBody(parsed as Record<string, unknown>, id, Date.now(), projects[idx])
+    // Later than the version it replaces, even in the same millisecond: updatedAt is what the next writer names.
+    projects[idx] = placeFromBody(parsed as Record<string, unknown>, id, nextUpdatedAt(projects[idx].updatedAt, Date.now()), projects[idx])
     return { result: { project: projects[idx] }, save: true }
   })
   if (updated.error) return c.json({ error: updated.error }, 400)
+  if (updated.current) {
+    return c.json({ error: 'This Place was changed by someone else after you opened it. Their version is shown.', current: updated.current }, 409)
+  }
   if (!updated.project) return c.json({ error: 'Not found' }, 404)
   return c.json(updated.project)
 })
@@ -9538,7 +9765,7 @@ async function _runScanDeleteJob(slug: string, jobId: string): Promise<void> {
     // A job on the scan still running now can only be one the pump stopped waiting for after its grace period: it is waited
     // for again, and this job runs after it.
     const later: { after?: readonly string[] } = {}
-    const reply = await deleteScan(filename, scanDeletionDeps(async (_filename, after) => {
+    const reply = await deleteScanAndReplaced(filename, scanDeletionDeps(async (_filename, after) => {
       later.after = after
     }))
     if (reply.status === 202 && later.after) {
@@ -9620,6 +9847,9 @@ const interrupted = [
 const interruptedCount = (key: 'removed' | 'failed'): number => interrupted.reduce((sum, run) => sum + run[key], 0)
 if (interruptedCount('removed') > 0) console.log(`[boot] removed ${interruptedCount('removed')} file(s) left by interrupted uploads and writes`)
 if (interruptedCount('failed') > 0) console.warn(`[boot] could not remove ${interruptedCount('failed')} file(s) left by interrupted uploads and writes`)
+// A replaced scan's window outlives a restart: its earlier copy stays aside until the window ends, so the Quest app's
+// take-back still puts it back instead of deleting the scan. Copies whose window ended are removed (server/world/scan_replace.ts).
+await scanReplacements.resume()
 // A worker that a killed server left running is stopped before its job is requeued below, so the job does not run
 // twice at once; from here on, the Python workers this server starts are stopped when it stops (server/subprocess.ts).
 // The records are kept per server state, as SCANS_DIR is: a test server gives its own (tests/unit/server/server_core_harness.ts).

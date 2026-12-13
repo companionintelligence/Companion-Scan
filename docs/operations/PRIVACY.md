@@ -293,6 +293,14 @@ once what is in it has been handed over.
   The next start of the server removes both, with a scan upload cut short more than an hour before and what was sent with it;
   delete-all removes them too, a `.tmp` copy once it is an hour old (`server/scan_deletion.ts`;
   `tests/unit/server/ingest_stream_server.test.ts`).
+- **The copy a resave replaced** (TAM-1). A scan the Quest app sends again for its capture session, after a tag edit, is stored over
+  the scan, and the copy it replaced, its photos of the objects included, is kept for 10 minutes in the scans folder's hidden
+  `.replaced/` folder, with a record a restart reads, so that the app can take the resave back. A scan a signed-in account sent is
+  replaced only by that account. A `DELETE /scans/:filename` in those 10 minutes puts that copy back instead of deleting, and answers 409 with
+  `restored: true` (the withdrawal contract's `reply.restored`: not gone, so a client asks again); asked again, it deletes the scan.
+  Every deletion of the scan, or of its session with its scans, removes the copy kept aside, and so does the end of the 10 minutes,
+  or the next start of a server that was down then (`tests/unit/server/scan_resave_route.test.ts`,
+  `tests/unit/server/scan_replace.test.ts`, `tests/unit/server/scan_contract.test.ts`).
 - **Things and their observations** (an object's label and position, found in a scan, and the description and facts its scan gave it:
   name, colours, materials, size, mass and the rest) go with the scan that saw them. Deleting a scan, deleting every scan, a scan whose
   file has gone and a scan filed under another Place all take its observations out of the Place's world, and a Thing no scan the world

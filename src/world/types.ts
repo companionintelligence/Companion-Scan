@@ -967,17 +967,24 @@ export interface Quat {
  * A GPS fix with the compass bearing the phone had when it was taken. It is NOT an OGC GeoPose (OGC 21-056r11,
  * https://www.ogc.org/standards/geopose/), whatever the name suggests: a GeoPose is a position and the
  * orientation of an object, and nothing here is the orientation of a frame. `bearing` is the phone's compass
- * heading, in degrees clockwise from MAGNETIC north (see src/geo/compass-heading.ts), not the bearing of any
- * scan or Place frame. `altitudeM` has no datum the code can name (w3c/geolocation issue 210 records Safari
- * returning height above mean sea level and Chrome on Android the ellipsoid value; OGC's `h` is ellipsoidal),
- * and every number may be null here where OGC requires one. `lng` is `lon` there. An export in the OGC
- * encoding is an explicit conversion, not this type under another name.
+ * heading, in degrees clockwise from the north `bearingReference` names: MAGNETIC unless it says 'true' (see
+ * src/geo/compass-heading.ts), not the bearing of any scan or Place frame. `altitudeM` has no datum the code
+ * can name (w3c/geolocation issue 210 records Safari returning height above mean sea level and Chrome on
+ * Android the ellipsoid value; OGC's `h` is ellipsoidal), and every number may be null here where OGC requires
+ * one. `lng` is `lon` there. An export in the OGC encoding is an explicit conversion, not this type under
+ * another name.
  */
 export interface GeoPose {
   lat: number | null
   lng: number | null
   altitudeM: number | null
   bearing: number | null
+  /**
+   * The north `bearing` counts from, as the capture's sidecar says (`geoBearingReference`): 'true' for a heading the
+   * phone gave from true north (the iOS shell's Core Location heading), 'magnetic' for any other compass. Null with no
+   * bearing. Absent on a pose read before the field existed, whose bearing is magnetic: anything but 'true' is.
+   */
+  bearingReference?: 'magnetic' | 'true' | null
   accuracyM: number | null
   fixedAt?: string | null
   address?: string | null
@@ -1306,6 +1313,25 @@ export interface EditPatchCreate {
   placedFrom?: 'editor-3d' | 'editor-map' | 'scanner' | 'editor-photo'
 }
 
+/** The type of a person's own field on a tag (the Quest's TagFields; checked and read in src/shared/tag-fields.ts). */
+export type TagFieldType = 'string' | 'float' | 'integer' | 'date' | 'boolean'
+
+/**
+ * One of a person's own fields on a tag. Declared here, with the patch that edits it, so this file imports no module that
+ * imports it back (tests/unit/node/wp-s0-frame-schema.test.ts); src/shared/tag-fields.ts re-exports these.
+ */
+export interface TagField {
+  type: TagFieldType
+  /** A string for text and dates, a number for float and integer, true or false for boolean. */
+  value: string | number | boolean
+}
+
+/** A tag's own fields by key, in the order they were added. */
+export type TagFields = Record<string, TagField>
+
+/** An edit to a tag's own fields: a field sets that key, `null` removes it, a key left out is untouched. */
+export type TagFieldsPatch = Record<string, TagField | null>
+
 export interface EditPatch {
   patchId: string
   worldId: string
@@ -1333,6 +1359,11 @@ export interface EditPatch {
   /** A person's edit to the object's facts: each value sets that field, `null` clears it. Absent keys are untouched. */
   facts?: ObjectFactsPatch
   /**
+   * A person's edit to the object's own fields (src/shared/tag-fields.ts, the Quest's typed `fields`): each field sets
+   * that key, `null` removes it. Absent keys are untouched.
+   */
+  fields?: TagFieldsPatch
+  /**
    * Set on the patch that adds an object by hand (scope 'object' or 'thing'). For scope 'object' the new object's
    * id is `targetId` (the editor makes one like `<scanId>:user-<uuid>`), it sits at `transform.position` in the
    * scan frame and is called `label`. Later patches on the same targetId edit it like any other object, and
@@ -1344,13 +1375,20 @@ export interface EditPatch {
   /** Fallback object id for thing-scoped patches if correspondence changes. */
   originTargetId?: string
   /**
-   * Set on the record an undo leaves: the `patchId` of the scan placement patch it undid. The record
-   * is itself an ordinary scan patch carrying the matrix the scan had before the undone one, so every
-   * reader that replays the log in order (applyPatchToWorld, the editor) lands on the same placement
+   * Set on the record an undo leaves: the `patchId` of the patch it undid. The record is itself an
+   * ordinary patch: for a scan placement it carries the matrix the scan had before the undone one, and
+   * for an object it sets back each field the undone patch changed (or clears it, `null`), its
+   * visibility, or its earlier move (src/world/object-revert.ts). So every reader that replays the log
+   * in order (applyPatchToWorld, the editor, the Memory push, the export) lands on the same state
    * without knowing about this field. liveScanPlacementPatches() in ./scan-placement.ts is the one
    * reader that does: it is how a second undo steps back past the first.
    */
   revertsPatchId?: string
+  /**
+   * The world's patch revision this patch was stored at (WorldProject.patchRevision): what a writer names as the
+   * `baseRevision` it saw, so the server can tell which patches it did not (TAM-7). Absent on a patch stored before.
+   */
+  revision?: number
   /** Set only on a scan patch a person applied from a place-register proposal. */
   provenance?: EditPatchProvenance
   createdAt: string
@@ -1867,6 +1905,11 @@ export interface WorldProject {
   comments?: ReviewComment[]
   jobs: WorldJob[]
   editPatches: EditPatch[]
+  /**
+   * The revision of the last patch stored in this world (EditPatch.revision): it only grows, also when patches are
+   * dropped with their scan. Absent until the first patch stored after it existed (TAM-7).
+   */
+  patchRevision?: number
   createdAt: string
   updatedAt: string
 }

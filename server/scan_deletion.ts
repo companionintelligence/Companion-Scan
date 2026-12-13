@@ -72,7 +72,7 @@ import { errorKind, isNotFound } from './fs_util.ts'
 
 
 /** What the optimizer writes beside a scan, by suffix. */
-const OPTIMIZER_SUFFIXES = ['.opt.glb', '.lod1.glb', '.lod2.glb', '.manifest.json'] as const
+export const OPTIMIZER_SUFFIXES = ['.opt.glb', '.lod1.glb', '.lod2.glb', '.manifest.json'] as const
 
 /** LingBot-Map's point cloud for a scan, written beside it. */
 const LINGBOT_GLB_SUFFIX = '.lingbot.glb'

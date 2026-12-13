@@ -597,11 +597,16 @@ test('source shape: the phone telemetry sender no longer says iOS applies declin
   assert.match(sender, /bearing of the TOP EDGE/)
 })
 
-test('source shape: GeoPose says it is a GPS fix and not an OGC GeoPose, and the fix says its bearing is magnetic', () => {
+test('source shape: GeoPose says it is a GPS fix and not an OGC GeoPose and which north its bearing counts from, and the fix says its bearing is magnetic on the web', () => {
   const types = read('src/world/types.ts')
   const doc = types.slice(types.lastIndexOf('/**', types.indexOf('export interface GeoPose {')), types.indexOf('export interface GeoPose {'))
   assert.match(doc, /It is NOT an OGC GeoPose/)
-  assert.match(doc, /MAGNETIC north/)
+  // Since G31 a pose's bearing may be from true north (the iOS shell's Core Location heading), so the pose names its north, and
+  // one that names none is MAGNETIC: every pose written before the field.
+  assert.match(doc, /clockwise from the north `bearingReference` names: MAGNETIC unless it says 'true'/)
+  const fields = types.slice(types.indexOf('export interface GeoPose {'), types.indexOf('\n}\n', types.indexOf('export interface GeoPose {')))
+  assert.match(fields, /bearingReference\?: 'magnetic' \| 'true' \| null/)
+  assert.match(fields, /Absent on a pose read before the field existed, whose bearing is magnetic/)
   assert.match(doc, /https:\/\/www\.ogc\.org\/standards\/geopose\//)
   const tracker = read('src/geo/geo-tracker.ts')
   assert.match(tracker.slice(tracker.indexOf('export interface GeoFix'), tracker.indexOf('export interface AddressComponents')), /clockwise from MAGNETIC north/)

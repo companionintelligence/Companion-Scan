@@ -116,7 +116,7 @@ import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
-import { exportToGLB, type UploadOutcome } from './export/gltf'
+import { exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
@@ -138,7 +138,9 @@ import { askSheet } from './ui/ask-sheet.ts'
 import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
-import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
+import { keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
+import { putPlaceChange } from './project/place-write.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
@@ -806,6 +808,44 @@ async function main() {
   let roomForUpload: RoomPlanRoom | null = null
   // The file a walk with no Scan server kept its model in (src/ui/kept-models.ts), for the card after the reload.
   let keptModelName: string | undefined
+
+  // A tag edited or deleted after its scan went up is sent to the scans that hold it (TAM-5, src/scene/uploaded-tags.ts).
+  // Each upload records the tags it carried, whichever save made it; a person's edit or Delete in History or the panel
+  // is then sent to those scans, where it was only this phone's before.
+  const uploadedTags = new UploadedTags((() => {
+    try {
+      return localStorage
+    } catch {
+      return null
+    }
+  })(), UPLOADED_TAGS_KEY)
+  onScanUploaded((filename, objectIds) => uploadedTags.record(filename, objectIds))
+  const tagEditSender: TagEditSender = {
+    post: (filename, body) => fetch(apiUrl(`/scans/${encodeURIComponent(filename)}/tag-edits`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    }),
+  }
+  function sendUploadedTagChange(objectId: string | undefined, change: TagChange): void {
+    void sendTagEdit(tagEditSender, uploadedTags, objectId, change).then(({ sent, failed, kept }) => {
+      if (failed.length > 0) {
+        console.warn(`[tags] the change did not reach ${failed.length} uploaded scan(s): ${failed.join(', ')}`)
+        setAutosaveStatus('Tag changed on this phone only: a scan it already went up in did not take it. The next save carries it.')
+      } else if (kept.length > 0) {
+        // A cleared fact the scan went up with stays in it: not a removal saved (server/world/scan_tag_edit.ts).
+        setAutosaveStatus(keptFactsLine(kept, sent.length > 0))
+      } else if (sent.length > 0) {
+        setAutosaveStatus(`Tag change saved to the uploaded scan${sent.length === 1 ? '' : 's'}`)
+      }
+    })
+  }
+  store.onDetectionEdited((_key, before, after) => {
+    const change = tagEditOf(before, after)
+    if (change) sendUploadedTagChange(after.objectId, change)
+  })
+  // A Delete hides the tag in the scans it went up in, as the editor's Delete does.
+  store.onDetectionRemoved((_key, det) => sendUploadedTagChange(det.objectId, { visible: false }))
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
@@ -3682,10 +3722,16 @@ function mountPlacePicker(
         kind,
         parentAreaId: currentSelected.areas?.find(candidate => candidate.kind === 'site')?.areaId ?? null,
       }
-      const update = { ...currentSelected, areas: [...(currentSelected.areas ?? []), area] }
-      const response = await fetch(apiUrl(`/projects/${encodeURIComponent(currentSelected.projectId)}`), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(update),
-      }).catch(() => null)
+      // Added to the Place as the server holds it (TAM-7, src/project/place-write.ts): a change someone made to it since
+      // this phone read it is kept, not written over with this copy.
+      const url = apiUrl(`/projects/${encodeURIComponent(currentSelected.projectId)}`)
+      const response = await putPlaceChange(
+        (update) => fetch(url, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(update),
+        }).catch(() => null),
+        currentSelected,
+        (place) => ({ ...place, areas: [...(place.areas ?? []), area] }),
+      )
       const saved = response ? await readCreatedPlace(response) : { ok: false as const, reason: 'needs-connection' as const }
       if (!saved.ok) {
         setStatusMessage(saved.reason === 'needs-connection' ? AREA_NEEDS_CONNECTION : 'Could not save the Area. Try again.')

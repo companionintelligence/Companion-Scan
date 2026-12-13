@@ -38,6 +38,8 @@ import { SCAN_DB_NAME } from '../shared/storage-keys.ts'
 import { applyFactsPatch, cleanFactsPatch, isFactsEmpty } from '../shared/object-facts.ts'
 import { isServerSessionId, newLocalSessionId } from '../shared/session-id.ts'
 import { newArRunId } from '../shared/ar-run-id.ts'
+import { newObjectId } from '../shared/object-id.ts'
+import { capText, cleanLabel, MAX_DESCRIPTION_CHARS } from '../shared/tag-limits.ts'
 import { quotaStatus as sharedQuotaStatus } from '../shared/storage-quota.ts'
 // Type-only, so it is erased before Node's loader sees it and needs no .ts
 // extension. Reusing CaptureResult's pose is the point: a capture record stores
@@ -105,6 +107,8 @@ export interface DetectionEdit {
  *  - a new label sets `labelSource: 'user'`. The vision model's label is kept as `aiLabel` (the first relabel of a
  *    detection the model made records it), which is what later captures are matched by. An empty label is no change;
  *  - a new description sets `descriptionSource: 'user'`;
+ *  - a label is kept to MAX_LABEL_CHARS and a description to MAX_DESCRIPTION_CHARS, the limits every client and the
+ *    server keep (src/shared/tag-limits.ts, TAM-11), so an edit the phone stored is one the editor and Memory take;
  *  - each fact in `facts` is set with the source 'user', and each `null` removes the fact and its source.
  *
  * A field the edit leaves out, or gives its current value, is left as it was, source and all.
@@ -112,15 +116,16 @@ export interface DetectionEdit {
 export function editedDetection<T extends WorldDetection>(det: T, edit: DetectionEdit): T | null {
   const next: T = { ...det }
   if (typeof edit.label === 'string') {
-    const label = edit.label.trim()
+    const label = cleanLabel(edit.label) ?? ''
     if (label !== '' && label !== det.label) {
       if (next.aiLabel === undefined && (det.origin ?? 'vision') === 'vision' && det.labelSource !== 'user') next.aiLabel = det.label
       next.label = label
       next.labelSource = 'user'
     }
   }
-  if (typeof edit.description === 'string' && edit.description !== det.description) {
-    next.description = edit.description
+  const description = typeof edit.description === 'string' ? capText(edit.description, MAX_DESCRIPTION_CHARS) : undefined
+  if (description !== undefined && description !== det.description) {
+    next.description = description
     next.descriptionSource = 'user'
   }
   if (edit.facts !== undefined) {
@@ -328,6 +333,8 @@ export class DetectionStore {
   private listeners: Set<ChangeListener> = new Set()
   /** Told of each detection a person deleted (removeDetection). See onDetectionRemoved. */
   private readonly removedListeners = new Set<(key: string, det: StoredDetection) => void>()
+  /** Told of each person's edit updateDetection applies, the same values again included. See onDetectionEdited. */
+  private readonly editedListeners = new Set<(key: string, before: StoredDetection, after: StoredDetection) => void>()
   private db: IDBDatabase | null = null
   /** Fixed at construction. A read-only store writes nothing: see the constructor. */
   private readonly readOnly: boolean
@@ -715,6 +722,8 @@ export class DetectionStore {
       const existing = this._detections.get(target)
       this._detections.set(target, {
         ...det,
+        // Minted once and kept (src/shared/object-id.ts): what the exports and the server key this object by.
+        objectId: det.objectId ?? existing?.objectId ?? newObjectId(),
         ...(run !== null ? { arRunId: run } : {}),
         // The freshly captured thumbnail wins. The previous one is kept only when this
         // capture produced none for this key — otherwise a detection resumed from an
@@ -796,6 +805,13 @@ export class DetectionStore {
     const next = editedDetection(det, patch)
     if (!next) return false
     this._detections.set(key, next)
+    for (const listener of [...this.editedListeners]) {
+      try {
+        listener(key, det, next)
+      } catch (err) {
+        console.warn('[store] a listener failed after a detection was edited:', err)
+      }
+    }
     this.notify()
     return this.persist()
   }
@@ -814,6 +830,7 @@ export class DetectionStore {
     const target = run === null ? key : this.slotFor(key, run)
     this._detections.set(target, {
       ...det,
+      objectId: det.objectId ?? newObjectId(),
       ...(run !== null ? { arRunId: run } : {}),
       ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
     })
@@ -879,6 +896,18 @@ export class DetectionStore {
     this.removedListeners.add(listener)
     return () => {
       this.removedListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Call `listener` with the key, the detection before and after, each time updateDetection applies a person's edit,
+   * also one that gave the values it already had (tagEditOf in src/scene/uploaded-tags.ts says what changed). Returns
+   * the function that stops it. The scanner sends the edit to the scans the tag already went up in (TAM-5).
+   */
+  onDetectionEdited(listener: (key: string, before: StoredDetection, after: StoredDetection) => void): () => void {
+    this.editedListeners.add(listener)
+    return () => {
+      this.editedListeners.delete(listener)
     }
   }
 

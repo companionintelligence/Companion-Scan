@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import type { Object3D } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { exportToGLB } from '../../../src/export/gltf.ts'
+import { isObjectId } from '../../../src/shared/object-id.ts'
 import { collectDetections } from '../../../src/viewer/detections.ts'
 import type { DetectionStore } from '../../../src/scene/store.ts'
 import type { PointCloud } from '../../../src/scene/pointcloud.ts'
@@ -136,11 +137,11 @@ function pose(z: number): Pose {
   return { position: { x: 0, y: 1.5, z }, rotation: { x: 0, y: 0, z: 0, w: 1 } } as unknown as Pose
 }
 
-async function exportFixture(): Promise<Upload> {
+async function exportFixture(detections: Array<[string, WorldDetection]> = DETECTIONS): Promise<Upload> {
   uploads.length = 0
   await exportToGLB(
     {
-      store: { sessionId: SESSION_ID, serverSessionOfThisRun: SESSION_ID, currentRunDetections: () => new Map(DETECTIONS) } as unknown as DetectionStore,
+      store: { sessionId: SESSION_ID, serverSessionOfThisRun: SESSION_ID, currentRunDetections: () => new Map(detections) } as unknown as DetectionStore,
       pointCloud: pointCloudStub(24),
       poseHistory: [pose(0), pose(-0.5), pose(-1)],
     },
@@ -171,12 +172,14 @@ async function loadViewerScene(glb: Uint8Array): Promise<Object3D> {
 }
 
 /**
- * The viewer's LOD id for a loaded detection (viewer.ts, upgradeSemanticMeshes: name, then objectId).
+ * The viewer's LOD id for a loaded detection (viewer.ts, upgradeSemanticMeshes): the objectId the exporter wrote in the
+ * node's extras when it is one (src/shared/object-id.ts, TAM-4), else the node's name, the mesh's or the label.
  * A copy of the rule, not a call: the CAR5-3 tests at the end tie the copy to the source.
  */
 function viewerLodId(scanId: string, node: Object3D, mesh: Object3D): string {
-  const label = String((node.userData as Record<string, unknown>)['label'])
-  const name = node.name || mesh.name || label
+  const data = node.userData as Record<string, unknown>
+  const label = String(data['label'])
+  const name = isObjectId(data['objectId']) ? data['objectId'] : (node.name || mesh.name || label)
   return `${scanId}:${name}:lod`
 }
 
@@ -230,6 +233,26 @@ test('CAR4-1: each box in the fixture has the viewer LOD id that the server rule
     assert.ok(expected, `the server writes no LOD id for ${node.name}`)
     assert.equal(viewerLodId(SCAN_ID, node, mesh), expected, `${node.name} resolves to a different LOD id in the viewer`)
   }
+})
+
+test('CAR4-1: a box with a stable objectId has the LOD id the server writes for it, keyed by that id, not its number', async () => {
+  // The store mints an objectId for every detection (TAM-4). The exporter writes it as the node's objectId, the server
+  // names the box by it (thingLikesForScan), and so must the viewer, or the Things and the edits of a new scan land on
+  // ids the editor never draws.
+  const ids = ['0b6c6f4e-1f0a-4a55-9a43-0d6f7b0e9b11', '5d2f8f0c-8a7e-4bde-b2f6-2f1c3a9e7c22', '9e4a1c2b-3d5f-4e6a-8b7c-1d2e3f4a5b33']
+  let next = 0
+  const withIds = DETECTIONS.map(([key, det]): [string, WorldDetection] => [key, det.label ? { ...det, objectId: ids[next++] } : det])
+  const { glb, metadata } = await exportFixture(withIds)
+  const boxes = collectDetections(await loadViewerScene(glb))
+  assert.equal(boxes.length, 3, 'the viewer did not find all three detection boxes')
+  const serverIds = serverLodIds(SCAN_ID, metadata)
+  const viewerIds = boxes.map(({ node, mesh }) => viewerLodId(SCAN_ID, node, mesh)).sort()
+  assert.deepEqual(viewerIds, ids.map((id) => `${SCAN_ID}:${id}:lod`).sort(), 'the viewer keys each box by its objectId')
+  for (const { node, mesh } of boxes) {
+    const data = node.userData as Record<string, unknown>
+    assert.equal(serverIds.get(boxKey(String(data['label']), data['worldPos'] as Position)), viewerLodId(SCAN_ID, node, mesh), `${node.name} resolves to a different LOD id in the viewer`)
+  }
+  assert.deepEqual(glbNodes(glb).filter((n) => n.extras?.['objectType'] === 'detection').map((n) => n.name).sort(), ['chair_001', 'coffee_table_002', 'lamp_003'], 'the node names stay the label and number, for people reading the file')
 })
 
 // ─── Source anchors (CAR5-3) ───────────────────────────────────────────────
@@ -308,8 +331,8 @@ test('CAR5-3: viewer.ts keeps the naming rule that viewerLodId() copies', () => 
   const viewer = sourceOf('src/viewer/viewer.ts')
   const upgrade = functionSource(viewer, 'function upgradeSemanticMeshes(')
   assert.ok(
-    upgrade.includes('const name = node.name || mesh.name || label'),
-    'upgradeSemanticMeshes no longer takes the name from the node, then the mesh, then the label',
+    upgrade.includes("const name = isObjectId(data['objectId']) ? data['objectId'] : (node.name || mesh.name || label)"),
+    'upgradeSemanticMeshes no longer takes the objectId, else the name from the node, then the mesh, then the label',
   )
   assert.match(
     upgrade,

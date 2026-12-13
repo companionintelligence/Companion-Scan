@@ -6084,6 +6084,11 @@ html:has(> body.page-viewer) {
       .page-viewer .details-status[data-tone="ok"] { color: #a5d6a7; }
       .page-viewer .tag-clear-row { margin-top: 6px; }
 
+      /* ── Fields (Edit tab): a person's own fields on an object, each edited as its type (src/viewer/object-fields-panel.ts) ── */
+      .page-viewer .own-field-type { font-weight: 600; opacity: 0.75; }
+      .page-viewer .own-field-add { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
+      .page-viewer .own-field-add select.details-input { flex: 0 0 auto; }
+
       /* ── Room map: the schematic plan over the 3D view (src/viewer/map-panel.ts). Above the object chips. ── */
       .page-viewer .schematic-map-panel {
         position: absolute;
@@ -6569,6 +6574,8 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-save-status.is-error { color: #ef9a9a; }
 .page-viewer .vu-save-status.is-ok { color: #66bb6a; }
 .page-viewer .vu-save-status.is-muted { color: rgba(255,255,255,0.6); }
+/* A save that lost to someone else's newer change (TAM-7). */
+.page-viewer .vu-save-status.is-warn { color: #ffcc80; }
 
 /* ################################################################
  * SHARED COMPONENTS: src/ui, src/geo, src/ar

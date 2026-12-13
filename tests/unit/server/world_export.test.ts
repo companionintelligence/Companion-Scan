@@ -686,3 +686,203 @@ test('composeWorldExport: a person\'s edits from every walk are in the file, on 
   assertVec3Close(added.getTranslation(), [1, 0.5, -2], 'the bookshelf')
   assertEquals([added.getExtras()['label'], added.getExtras()['objectId'], added.getExtras()['origin']], ['Bookshelf', bookshelf, 'user'])
 })
+
+// ── What people did in the editor (TAM-2) ────────────────────────────────────
+
+const SOFA_ID = '8f14e45f-ceea-467f-a0e6-8f1f2b3c4d5e'
+
+/**
+ * A scan GLB as src/export/gltf.ts writes one: a floor, and its tags as labelled nodes under a group, each named by its
+ * label and place, with its stable objectId in its extras. The lamp is from an exporter older than objectIds, keyed by
+ * its node name.
+ */
+async function taggedGlb(sofaExtras: Record<string, unknown> = {}): Promise<Uint8Array> {
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const acc = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer)
+  const floor = doc.createNode('floor').setMesh(doc.createMesh('floor').addPrimitive(doc.createPrimitive().setAttribute('POSITION', acc)))
+  const group = doc.createNode('Detections')
+    .addChild(doc.createNode('sofa_001').setTranslation([1, 0, 2]).setExtras({ label: 'sofa', objectId: SOFA_ID, objectType: 'detection', ...sofaExtras }))
+    .addChild(doc.createNode('lamp_002').setTranslation([3, 0, 1]).setExtras({ label: 'lamp', objectId: 'lamp_002', objectType: 'detection' }))
+  doc.createScene('scan').addChild(floor).addChild(group)
+  return io().writeBinary(doc)
+}
+
+function editedWorld(): WorldProject {
+  const object = (n: number, targetId: string, over: Partial<EditPatch>): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-test', scanId: 'scan-a', targetId, scope: 'object', createdAt: EXPORTED_AT, ...over,
+  })
+  return makeWorld({
+    scans: [scanManifest({ scanId: 'scan-a', name: 'Living room', filename: 'living.glb', localToWorld: LOCAL_TO_WORLD_A })],
+    editPatches: [
+      object(1, `scan-a:${SOFA_ID}:lod`, { label: 'Couch', notes: 'by the window', fields: { seats: { type: 'integer', value: 3 } } }),
+      object(2, `scan-a:${SOFA_ID}:lod`, { transform: { position: { x: 1.5, y: 0, z: 2 } } }),
+      object(3, 'scan-a:lamp_002:lod', { visible: false }),
+      object(4, 'scan-a:user-plant', {
+        label: 'Plant', create: { kind: 'object', origin: 'user', placedFrom: 'editor-3d' }, transform: { position: { x: 0.5, y: 0, z: 0.5 } },
+      }),
+      { patchId: 'patch-5', worldId: 'world-test', targetId: THING_CHAIR.thingId, scope: 'thing', label: 'Armchair', createdAt: EXPORTED_AT },
+    ],
+  })
+}
+
+test('composeWorldExport: a scan\'s tags are exported as people left them: renamed, moved, deleted, added by hand', async () => {
+  const source = await readScanGlb(await taggedGlb())
+  const result = await composeWorldExport(editedWorld(), new Map([['scan-a', source]]), { exportedAt: EXPORTED_AT })
+  const doc = await readOutput(result.bytes)
+
+  const sofa = nodeNamed(doc, 'sofa_001')
+  assertEquals(sofa.getExtras()['label'], 'Couch')
+  assertEquals(sofa.getExtras()['labelSource'], 'user')
+  assertEquals(sofa.getExtras()['notes'], 'by the window')
+  assertEquals(sofa.getExtras()['fields'], { seats: { type: 'integer', value: 3 } })
+  assertEquals(sofa.getExtras()['objectId'], SOFA_ID)
+  assertEquals(sofa.getExtras()['movedByHand'], true)
+  assertVec3Close(sofa.getTranslation(), [1.5, 0, 2], 'the sofa sits where it was moved, in its scan')
+
+  assertEquals(doc.getRoot().listNodes().filter((node) => node.getName() === 'lamp_002').length, 0, 'the deleted lamp is not exported')
+
+  const plant = nodeNamed(doc, 'Plant')
+  assertEquals(plant.getParentNode()?.getName(), 'Living room', 'an added object hangs off its scan, in the scan frame')
+  assertVec3Close(plant.getTranslation(), [0.5, 0, 0.5], 'the plant sits where it was placed')
+  assertEquals(plant.getExtras()['addedByHand'], true)
+  assertEquals(plant.getExtras()['objectId'], 'scan-a:user-plant')
+  assertEquals(plant.getExtras()['placedFrom'], 'editor-3d')
+
+  // The last patch that reached the scan: the Things tab's relabel of a Thing seen in it counts too.
+  assertEquals(nodeNamed(doc, 'Living room').getExtras()['editRevision'], 'patch-5')
+  // The Things tab's relabel names the Thing's node.
+  assertEquals(nodeNamed(doc, 'Armchair-d4e5f6').getExtras()['label'], 'Armchair')
+
+  // Only the copy was changed.
+  const sourceSofa = source.getRoot().listNodes().find((node) => node.getName() === 'sofa_001')
+  assertEquals(sourceSofa?.getExtras()['label'], 'sofa')
+  assertEquals(source.getRoot().listNodes().filter((node) => node.getName() === 'lamp_002').length, 1)
+})
+
+test('composeWorldExport: a person\'s fields go over the scan\'s key by key, and null brings the scan\'s value back (TAM-6)', async () => {
+  // The Quest's own typed fields on the sofa, in its node's extras.
+  const captured = { serial: { type: 'string', value: 'SN-1' }, bought: { type: 'date', value: '2024-05-01' } }
+  const patch = (n: number, fields: EditPatch['fields']): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-test', scanId: 'scan-a', targetId: `scan-a:${SOFA_ID}:lod`, scope: 'object', createdAt: EXPORTED_AT, fields,
+  })
+  const exported = async (editPatches: EditPatch[]): Promise<unknown> => {
+    const source = await readScanGlb(await taggedGlb({ fields: captured }))
+    const world = makeWorld({ scans: [scanManifest({ scanId: 'scan-a', name: 'Living room', filename: 'living.glb', localToWorld: LOCAL_TO_WORLD_A })], editPatches })
+    const doc = await readOutput((await composeWorldExport(world, new Map([['scan-a', source]]), { exportedAt: EXPORTED_AT })).bytes)
+    return nodeNamed(doc, 'sofa_001').getExtras()['fields']
+  }
+  const renumbered = [patch(1, { Serial: { type: 'string', value: 'SN-9' }, colour: { type: 'string', value: 'teal' } })]
+  assertEquals(await exported(renumbered), {
+    bought: { type: 'date', value: '2024-05-01' },
+    Serial: { type: 'string', value: 'SN-9' },
+    colour: { type: 'string', value: 'teal' },
+  })
+  assertEquals(await exported([...renumbered, patch(2, { Serial: null })]), {
+    serial: { type: 'string', value: 'SN-1' },
+    bought: { type: 'date', value: '2024-05-01' },
+    colour: { type: 'string', value: 'teal' },
+  })
+})
+
+/** A quarter turn about +Y, as the box of a detection the runtime saw sideways is turned. */
+const QUARTER_TURN: [number, number, number, number] = [0, Math.SQRT1_2, 0, Math.SQRT1_2]
+
+/**
+ * A scan GLB shaped as src/export/gltf.ts writes one: the sofa's node is its box (a centred 1.6 x 0.75 x 0.9 m mesh) at
+ * the box's centre, turned as the box is, with the wireframe overlay (lines) under it. A point cloud beside it.
+ */
+async function exporterShapedGlb(): Promise<Uint8Array> {
+  const doc = new Document()
+  const buffer = doc.createBuffer()
+  const [hx, hy, hz] = [0.8, 0.375, 0.45]
+  const corners = [-hx, -hy, -hz, hx, -hy, -hz, hx, hy, -hz, -hx, hy, -hz, -hx, -hy, hz, hx, -hy, hz, hx, hy, hz, -hx, hy, hz]
+  const triangles = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]
+  const box = (mode: number) => doc.createPrimitive().setMode(mode as 1 | 4)
+    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(corners)).setBuffer(buffer))
+    .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(triangles)).setBuffer(buffer))
+  const sofa = doc.createNode('sofa_001')
+    .setMesh(doc.createMesh('sofa').addPrimitive(box(4)))
+    .setTranslation([1, 0.375, 2])
+    .setRotation(QUARTER_TURN)
+    .setExtras({ label: 'sofa', objectId: SOFA_ID, objectType: 'detection' })
+    .addChild(doc.createNode().setMesh(doc.createMesh('sofa-wire').addPrimitive(box(1))))
+  const cloud = new Float32Array(3000)
+  for (let i = 0; i < cloud.length; i++) cloud[i] = (i % 97) / 97
+  const points = doc.createNode('point-cloud').setMesh(doc.createMesh('cloud').addPrimitive(
+    doc.createPrimitive().setMode(0).setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(cloud).setBuffer(buffer))))
+  doc.createScene('scan').addChild(points).addChild(doc.createNode('Detections').addChild(sofa))
+  return io().writeBinary(doc)
+}
+
+/** The child of `node` holding a triangle mesh: the hoisted box of an optimized scan, which the editor's LOD replaced. */
+function hoistedBox(node: GltfNode): GltfNode {
+  const found = node.listChildren().filter((child) => child.getMesh()?.listPrimitives().every((primitive) => primitive.getMode() === 4))
+  assertEquals(found.length, 1, 'one hoisted box')
+  return found[0]
+}
+
+/** `a · b`, column-major 4x4. */
+function times(a: readonly number[], b: readonly number[]): number[] {
+  const out: number[] = []
+  for (let col = 0; col < 4; col++) for (let row = 0; row < 4; row++) {
+    let sum = 0
+    for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k]
+    out.push(sum)
+  }
+  return out
+}
+
+/** A half-metre slide along x, an eighth of a turn about y, and half again as long, in the frame of the node moved. */
+function gizmoMove(from: readonly number[]): number[] {
+  const c = Math.cos(Math.PI / 4)
+  const turn = [c, 0, -c, 0, 0, 1, 0, 0, c, 0, c, 0, 0.5, 0, 0, 1]
+  const stretch = [1.5, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  return times(turn, times(from, stretch))
+}
+
+test('composeWorldExport: a moved tag keeps its turn and scale, in an upload\'s GLB and in the optimizer\'s (TAM-2)', async () => {
+  const exportOf = async (bytes: Uint8Array, editPatches: EditPatch[]) => {
+    const world = makeWorld({ scans: [scanManifest({ scanId: 'scan-a', name: 'Living room', filename: 'living.glb', localToWorld: LOCAL_TO_WORLD_A })], editPatches })
+    return readOutput((await composeWorldExport(world, new Map([['scan-a', await readScanGlb(bytes)]]), { exportedAt: EXPORTED_AT })).bytes)
+  }
+  const move = (n: number, matrix: number[], revertsPatchId?: string): EditPatch => ({
+    patchId: `patch-${n}`, worldId: 'world-test', scanId: 'scan-a', targetId: `scan-a:${SOFA_ID}:lod`, scope: 'object', createdAt: EXPORTED_AT,
+    transform: { matrix }, ...(revertsPatchId ? { revertsPatchId } : {}),
+  })
+
+  // An upload's GLB: the editor's LOD took the sofa node's place, so the move is the node's own new matrix.
+  const upload = await exporterShapedGlb()
+  const captured = [...nodeNamed(await readScanGlb(upload), 'sofa_001').getMatrix()]
+  const moved = gizmoMove(captured)
+  let sofa = nodeNamed(await exportOf(upload, [move(1, moved)]), 'sofa_001')
+  assertMatrixClose([...sofa.getMatrix()], moved, 'the sofa is turned, stretched and slid as the person left it')
+  assertEquals(sofa.getExtras()['movedByHand'], true)
+
+  // The optimizer's GLB, which the editor prefers: quantize hoisted the box into a child with its dequantization
+  // transform, the editor's LOD took that child's place inside the sofa node, and the move is in the sofa's frame.
+  const optimized = (await optimizeScan(upload)).optimized.bytes
+  const source = nodeNamed(await readScanGlb(optimized), 'sofa_001')
+  const node = [...source.getMatrix()]
+  const lod = [...hoistedBox(source).getMatrix()]
+  const lodMoved = gizmoMove(lod)
+  sofa = nodeNamed(await exportOf(optimized, [move(1, lodMoved)]), 'sofa_001')
+  // Where the editor drew the box: the sofa node, then the LOD as moved.
+  assertMatrixClose(times([...sofa.getMatrix()], [...hoistedBox(sofa).getMatrix()]), times(node, lodMoved), 'the box is where the editor drew it')
+  assertVec3Close([...sofa.getTranslation()], times(node, lodMoved).slice(12, 15), 'the sofa node sits at the box\'s new centre', 1e-6)
+  assertEquals(sofa.getExtras()['movedByHand'], true)
+
+  // Undoing the first move puts it back where the scan put it: not moved (the editor's undo sends that place).
+  sofa = nodeNamed(await exportOf(optimized, [move(1, lodMoved), move(2, lod, 'patch-1')]), 'sofa_001')
+  assertMatrixClose([...sofa.getMatrix()], node, 'the sofa is where the capture put it')
+  assertEquals('movedByHand' in sofa.getExtras(), false)
+})
+
+test('composeWorldExport: a scan nobody edited is exported exactly as it was, with no edit revision', async () => {
+  const source = await readScanGlb(await taggedGlb())
+  const world = makeWorld({ scans: [scanManifest({ scanId: 'scan-a', name: 'Living room', filename: 'living.glb', localToWorld: LOCAL_TO_WORLD_A })] })
+  const doc = await readOutput((await composeWorldExport(world, new Map([['scan-a', source]]), { exportedAt: EXPORTED_AT })).bytes)
+  assertEquals(nodeNamed(doc, 'sofa_001').getExtras(), { label: 'sofa', objectId: SOFA_ID, objectType: 'detection' })
+  assertEquals(nodeNamed(doc, 'lamp_002').getExtras()['label'], 'lamp')
+  assertEquals('editRevision' in nodeNamed(doc, 'Living room').getExtras(), false)
+})

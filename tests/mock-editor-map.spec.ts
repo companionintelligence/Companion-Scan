@@ -520,7 +520,8 @@ test.describe('Room map, details and objects added by hand', () => {
     await page.fill('#details-input-brand', 'Ikea')
     await page.click('#details-save')
     await expect.poll(() => state.posted.length).toBe(1)
-    expect(state.posted[0]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Ikea', massG: 3200 } })
+    // Every body carries the revision of the log the editor drew (TAM-7): this mocked world gives no patch a revision, so 0.
+    expect(state.posted[0]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Ikea', massG: 3200 }, baseRevision: 0 })
     await expect(page.locator('#details-status')).toHaveText('Saved.')
     await expect(page.locator('[data-badge="mass"]')).toHaveText('you')
     expect((await objectState(page, LAMP))?.['factSources']).toMatchObject({ massG: 'user', brand: 'user', colors: 'vision' })
@@ -528,23 +529,23 @@ test.describe('Room map, details and objects added by hand', () => {
     // Revert posts a null, and the scan's value and badge come back.
     await page.click('[data-revert="mass"]')
     await expect.poll(() => state.posted.length).toBe(2)
-    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null } })
+    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null }, baseRevision: 0 })
     await expect(page.locator('#details-input-mass')).toHaveValue('2.5')
     await expect(page.locator('[data-badge="mass"]')).toHaveText('AI')
 
     // A tag chip posts the category and nothing else: the label is no longer frozen by it.
     await page.click('.tag-chip[data-tag="light-fixture"]')
     await expect.poll(() => state.posted.length).toBe(3)
-    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, category: 'light-fixture' })
+    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, category: 'light-fixture', baseRevision: 0 })
     // A note, then a cleared note: an empty note is a clear.
     await page.fill('#edit-notes', 'by the window')
     await page.click('#edit-save-notes')
     await expect.poll(() => state.posted.length).toBe(4)
-    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: 'by the window' })
+    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: 'by the window', baseRevision: 0 })
     await page.fill('#edit-notes', '')
     await page.click('#edit-save-notes')
     await expect.poll(() => state.posted.length).toBe(5)
-    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: null })
+    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: null, baseRevision: 0 })
 
     // Fill with AI: the crop goes to /infer in describe mode with the label, and only empty or AI rows are filled, for review.
     await page.click('#details-fill-ai')
@@ -573,13 +574,13 @@ test.describe('Room map, details and objects added by hand', () => {
     await page.fill('#details-input-model', 'Hektar')
     await page.click('#details-save')
     await expect.poll(() => state.posted.length).toBe(7)
-    expect(state.posted[6]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, label: 'reading lamp', facts: { model: 'Hektar' } })
+    expect(state.posted[6]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, label: 'reading lamp', facts: { model: 'Hektar' }, baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['chip']).toBe('reading lamp 82%')
 
     // Delete is a hide: the object leaves the scene and the map, and Show brings it back.
     await page.click('#details-delete')
     await expect.poll(() => state.posted.length).toBe(8)
-    expect(state.posted[7]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false })
+    expect(state.posted[7]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false, baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['hidden']).toBe(true)
     await openMap(page)
     expect((await mapSummary(page))?.objects.map((object) => object.id)).not.toContain(LAMP)
@@ -588,7 +589,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(hiddenRow).toContainText('reading lamp')
     await hiddenRow.locator('button', { hasText: 'Show' }).click()
     await expect.poll(() => state.posted.length).toBe(9)
-    expect(state.posted[8]).toEqual({ scope: 'object', targetId: LAMP, scanId: SCAN_ID, visible: true })
+    expect(state.posted[8]).toEqual({ scope: 'object', targetId: LAMP, scanId: SCAN_ID, visible: true, baseRevision: 0 })
     await expect.poll(async () => (await mapSummary(page))?.objects.map((object) => object.id)).toContain(LAMP)
 
     // A reload replays the log: the facts, the description, the tag and the cleared note land where the edits left them.
@@ -668,7 +669,8 @@ test.describe('Room map, details and objects added by hand', () => {
     await page.fill('#edit-obj-rename', 'fern')
     await page.click('#edit-rename-btn')
     await expect.poll(() => state.posted.length).toBe(3)
-    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: placed['targetId'], label: 'fern' })
+    // With the revision of the log the editor drew (TAM-7): no patch of this mocked world has one, so 0.
+    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: placed['targetId'], label: 'fern', baseRevision: 0 })
 
     // A reload draws both again from their create patches, the rename laid over the second.
     await page.reload()
@@ -765,7 +767,8 @@ test.describe('Room map, details and objects added by hand', () => {
     await page.fill('#details-input-brand', 'Muuto')
     await page.click('[data-revert="mass"]')
     await expect.poll(() => state.posted.length).toBe(2)
-    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null } })
+    // With the revision of the log the editor drew (TAM-7): no patch of this mocked world has one, so 0.
+    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null }, baseRevision: 0 })
     await expect(page.locator('#details-input-mass')).toHaveValue('2.5')
     await expect(page.locator('#details-input-brand')).toHaveValue('Muuto')
     await expect(page.locator('.details-row[data-field="brand"]')).toHaveClass(/is-dirty/)
@@ -778,7 +781,7 @@ test.describe('Room map, details and objects added by hand', () => {
     state.hold = null
     release()
     await expect.poll(() => state.posted.length).toBe(3)
-    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Muuto' } })
+    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Muuto' }, baseRevision: 0 })
     await expect(page.locator('#details-status')).toHaveText('Saved.')
     await expect(page.locator('#details-input-model')).toHaveValue('Twiggy')
     await expect(page.locator('.details-row[data-field="model"]')).toHaveClass(/is-dirty/)
@@ -791,7 +794,7 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(state.posted).toHaveLength(3)
     await page.click('#details-save')
     await expect.poll(() => state.posted.length).toBe(4)
-    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: 'Twiggy' } })
+    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: 'Twiggy' }, baseRevision: 0 })
     await expect(page.locator('#details-status')).toHaveText('Saved.')
     // A failed Revert is sent again by Save as well.
     state.failNext = 1
@@ -799,7 +802,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(page.locator('#details-status')).toHaveText('Not saved. Save again to retry.')
     await page.click('#details-save')
     await expect.poll(() => state.posted.length).toBe(5)
-    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: null } })
+    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: null }, baseRevision: 0 })
 
     // Fill with AI fills the rows nobody typed in, and leaves the colours typed and not saved.
     await page.fill('#details-input-colors', 'green')
