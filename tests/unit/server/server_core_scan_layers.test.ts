@@ -6,6 +6,8 @@
  *     the comments and patches on it, given layers and a bundle, deletable. The layer of a scan beside it is none of these.
  *   - bundle.glb is the scan with its layers. A scan whose splat carries an extension this server cannot write back
  *     (SPZ compression) has no bundle and is answered 422 saying why, and optimizing it fails the job by name.
+ *   - A walk that finalize registers as a scan (`registerScan`) has no GLB, so depth-reconstruct writes no layer for it:
+ *     a layer file alone would be listed as a scan of its own.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/server/server_core_scan_layers.test.ts
  */
@@ -16,7 +18,8 @@ import { checkLayerContract, parseGlb } from '../../../server/layers/layer_contr
 import { upsertScanLayer } from '../../../server/layers/scan_layers.ts'
 import { buildSplatLayerGlb, splatLayerPlacement } from '../../../server/layers/splat_layer.ts'
 import { SPZ, pointsScanDocument, scanWithSplatDocument, splatDocument, withNestedSplatExtension, writeGlb } from './layers_fixture.ts'
-import { type RunningServer, startServer } from './server_core_harness.ts'
+import { depthDescriptor, png16 } from './png16.ts'
+import { type RunningServer, filesUnder, startServer, waitForJob } from './server_core_harness.ts'
 
 /** Stored under the name it was sent with, before uploads that end like a layer were renamed: a scan, with no `1700000000000_old.glb`. */
 const LEGACY = '1700000000000_old.splat.glb'
@@ -145,6 +148,39 @@ test('scan layers over HTTP: a layer-like name is a layer only beside its scan, 
       assertFalse((await listedScans(server)).includes(LEGACY))
       assert(await fs.stat(`${server.scansDir}/${ROOM_SPLAT}`).then(() => true, () => false), 'the other scan\'s layer is untouched')
     })
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a walk registered at finalize has no GLB: depth-reconstruct is skipped, and no file is listed as a scan', async () => {
+  const server = await startServer()
+  try {
+    const opened = await server.post('/sessions', {})
+    assertEquals(opened.status, 201, opened.text)
+    const { sessionId } = opened.json<{ sessionId: string }>()
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array(600)], { type: 'image/jpeg' }), 'kf-0.jpg')
+    form.append('meta', JSON.stringify({ index: 0, pose: { position: { x: 0, y: 1.6, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, depth: depthDescriptor() }))
+    form.append('depth', new Blob([png16(4, 3, () => 1000)], { type: 'image/png' }), 'depth.png')
+    const sent = await server.request('POST', `/sessions/${sessionId}/keyframes`, { body: form })
+    assertEquals(sent.status, 200, sent.text)
+    const finalized = await server.post(`/sessions/${sessionId}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    assertEquals(finalized.status, 200, finalized.text)
+
+    const rows = async () => (await server.get('/worlds/default')).json<{ scans: Row[] }>().scans
+    const [walk] = await rows()
+    assertEquals(walk!.filename, `${sessionId}.glb`, 'the scan made from the walk, with no file yet')
+    const queued = await server.post('/worlds/default/jobs', { type: 'depth-reconstruct', scanId: walk!.scanId })
+    assertEquals(queued.status, 202, queued.text)
+    const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId)
+    assertEquals(job.status, 'completed', `${job.error ?? job.result}\n${server.log()}`)
+    assert(job.result?.includes('no GLB'), job.result)
+
+    const files = await filesUnder(server.scansDir)
+    assertEquals(files.filter((name) => name.endsWith('.lidar.glb') || name.endsWith('.layers.json')), [], files.join(' '))
+    assertEquals((await listedScans(server)).filter((name) => name.endsWith('.glb')), [])
+    assertEquals((await rows()).map((row) => row.filename), [`${sessionId}.glb`])
   } finally {
     await server.stop()
   }

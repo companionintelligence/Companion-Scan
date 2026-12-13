@@ -169,6 +169,8 @@ async function splatFinishDir(): Promise<string> {
   const dir = await fs.mkdtemp(join(tmpdir(), 'splat-layer-test-'))
   await fs.writeFile(`${dir}/scan-1.splat.ply`, 'ply\nformat binary_little_endian 1.0\nelement vertex 5\nend_header\n')
   await fs.writeFile(`${dir}/cli.mjs`, '')
+  // The scan the layer is made for.
+  await fs.writeFile(`${dir}/scan-1.glb`, 'a model')
   return dir
 }
 
@@ -467,4 +469,20 @@ test("validator allow-list: only the invalid-attribute error on a KHR_gaussian_s
   }
   assertEquals(isKnownValidatorFalsePositive(report.issues.messages[0]), true)
   assertEquals(withoutKnownValidatorFalsePositives(report).map((m) => m.pointer), ['/meshes/0/primitives/0/attributes/ROTATION', '/accessors/0/min/0'])
+})
+
+test('splat-finish: a scan with no GLB (one registered from its session) gets its small files and no splat layer', async () => {
+  const dir = await splatFinishDir()
+  try {
+    await fs.rm(`${dir}/scan-1.glb`)
+    const result = await finishScan1(dir, await writeGlb(splatDocument()))
+    assertEquals(result.status, 'ok')
+    assertEquals(result.manifest.sogPath, 'scan-1.sog')
+    assertEquals(result.manifest.splatGlbPath, undefined)
+    assertEquals(result.manifest.splatGlbError, undefined, 'leaving the layer out is not a failure')
+    assertFalse(await exists(`${dir}/scan-1.splat.glb`))
+    assertFalse(await exists(`${dir}/scan-1.layers.json`))
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 })

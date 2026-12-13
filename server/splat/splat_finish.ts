@@ -57,7 +57,7 @@ import type { Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { buildSplatLayerGlb, type SplatPlacement } from '../layers/splat_layer.ts'
-import { changeLayerFile, readScanLayers, upsertScanLayer, writeFileAtomically } from '../layers/scan_layers.ts'
+import { changeLayerFile, readScanLayers, scanGlbOnDisk, upsertScanLayer, writeFileAtomically } from '../layers/scan_layers.ts'
 import { layerFileName } from '../../src/shared/scan-layers.ts'
 import { readBytes } from '../fs_util.ts'
 export type { SplatFinishManifest, SplatFinishSizes }
@@ -443,8 +443,11 @@ async function finishTrainedSplat(opts: SplatFinishRunOptions, scratch: { dir: s
     }, failed[0]?.exitCode ?? 0, log)
   }
 
-  // 8. Leg 3, when asked: the scan's splat layer, made from the splat the two small files were made from.
-  const layer = opts.splatLayer ? await writeSplatLayer(opts, opts.splatLayer, nodeBin, params.cliPath, splat.path) : null
+  // 8. Leg 3, when asked: the scan's splat layer, made from the splat the two small files were made from. A scan with no
+  // GLB yet gets none (server/layers/scan_layers.ts `scanGlbOnDisk`): that is no failure of this run.
+  const layer = opts.splatLayer && (await scanGlbOnDisk(opts.splatLayer.scansDir, opts.splatLayer.scanFile))
+    ? await writeSplatLayer(opts, opts.splatLayer, nodeBin, params.cliPath, splat.path)
+    : null
 
   // A .sog left out names no file, even if an earlier run of this finish left one on disk.
   const wroteSog = legs.sog.status === 'ok'

@@ -295,7 +295,8 @@ The job asks for a third output as well, the scan's splat layer
 `<base>.splat.glb`: a KHR_gaussian_splatting GLB placed in the scan's frame and
 listed in `<base>.layers.json` (`server/layers/splat_layer.ts`,
 `tests/unit/server/splat_layer.test.ts`). A layer that could not be made leaves
-the run `ok` and says why in the manifest's `splatGlbError`.
+the run `ok` and says why in the manifest's `splatGlbError`. A scan with no GLB
+yet (one registered from its capture session) gets no layer, which is no error.
 
 With the [clean-up](#clean-up-opt-in) on, all of them are made from a copy of the
 splat with its faint blobs taken out.

@@ -38,7 +38,7 @@ import {
   type ScanLayerRecord,
 } from '../../src/shared/scan-layers.ts'
 import type { DepthReconstructManifest } from '../../src/world/types.ts'
-import { upsertScanLayer, writeFileAtomically } from './scan_layers.ts'
+import { scanGlbOnDisk, upsertScanLayer, writeFileAtomically } from './scan_layers.ts'
 import { srgbToLinear } from './splat_layer.ts'
 
 export const DEFAULT_LIDAR_VOXEL_M = 0.015
@@ -136,6 +136,14 @@ export async function runLidarLayer(opts: LidarLayerOptions): Promise<LidarLayer
   }
 
   try {
+    if (!(await scanGlbOnDisk(opts.scansDir, opts.scanFile))) {
+      return await finish({
+        ...base,
+        status: 'skipped',
+        skippedReason: 'this scan has no GLB yet, and a layer is kept beside it',
+        remediation: 'Run depth-reconstruct again once a reconstruction has written the scan\'s GLB.',
+      })
+    }
     const records = await readKeyframes(opts.sessionDir)
     const withDepth = records.filter((record) => depthRecordOf(record) !== null)
     if (withDepth.length === 0) {

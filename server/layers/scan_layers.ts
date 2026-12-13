@@ -34,6 +34,15 @@ export async function readScanLayers(scansDir: string, scanFile: string): Promis
   }
 }
 
+/**
+ * Whether the scan's GLB is on disk. A layer is written only beside it: a scan registered from its session (a headset's
+ * walk, a video or photo capture) has none until a reconstruction writes one, and a layer file alone would be listed as
+ * a scan of its own, while the scan it was made for answered 404 for its layers.
+ */
+export function scanGlbOnDisk(scansDir: string, scanFile: string): Promise<boolean> {
+  return fs.stat(`${scansDir}/${scanFile}`).then((info) => info.isFile(), () => false)
+}
+
 /** The stored records whose layer file is on disk. */
 export async function presentScanLayers(scansDir: string, scanFile: string): Promise<ScanLayersFile> {
   const index = await readScanLayers(scansDir, scanFile)

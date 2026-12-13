@@ -24,6 +24,8 @@ async function withDirs(run: (dirs: { sessionDir: string; scansDir: string }) =>
   const root = await fs.mkdtemp(join(tmpdir(), 'lidar-layer-test-'))
   try {
     await fs.mkdir(`${root}/scans`)
+    // The scans the layers below are made for.
+    for (const scan of ['scan-1.glb', 'scan-2.glb']) await fs.writeFile(`${root}/scans/${scan}`, 'a model')
     await run({ sessionDir: `${root}/session`, scansDir: `${root}/scans` })
   } finally {
     await fs.rm(root, { recursive: true, force: true })
@@ -173,7 +175,7 @@ test('runLidarLayer: phone depth from two views fuses into one point per cell, c
     const after = await readScanLayers(scansDir, 'scan-1.glb')
     assertEquals(after.layers.length, 1)
     assertEquals(after.layers[0].source['voxelM'], 0.05)
-    assertEquals((await fs.readdir(scansDir)).sort(), ['scan-1.depth-reconstruct.manifest.json', 'scan-1.layers.json', 'scan-1.lidar.glb'])
+    assertEquals((await fs.readdir(scansDir)).sort(), ['scan-1.depth-reconstruct.manifest.json', 'scan-1.glb', 'scan-1.layers.json', 'scan-1.lidar.glb', 'scan-2.glb'])
   })
 })
 
@@ -277,5 +279,16 @@ test('runLidarLayer: depth that cannot be placed is counted by reason, and a run
     })
     assert(result.manifest.skippedReason?.includes('could be placed'), result.manifest.skippedReason)
     assertFalse(await exists(`${scansDir}/scan-1.lidar.glb`))
+  })
+})
+
+test('a scan with no GLB (one registered from its session) gets no layer: nothing is written beside nothing', async () => {
+  await withDirs(async ({ sessionDir, scansDir }) => {
+    await writeSession(sessionDir, [phoneFrame(0)])
+    const result = await runLidarLayer({ sessionDir, scansDir, scanFile: 'sess-walk.glb', _decodeImage: decodeImage })
+    assertEquals(result.status, 'skipped')
+    assert(result.manifest.skippedReason?.includes('no GLB'), result.manifest.skippedReason)
+    assertFalse(await exists(`${scansDir}/sess-walk.lidar.glb`))
+    assertFalse(await exists(`${scansDir}/sess-walk.layers.json`))
   })
 })

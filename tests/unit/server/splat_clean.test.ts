@@ -47,6 +47,8 @@ async function scan(t: TestContext, blobs: Blob[], harmonics = false) {
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const splatPlyPath = join(root, 'scan.splat.ply')
   await fs.writeFile(splatPlyPath, ply(blobs, harmonics))
+  // The scan a splat layer is made for.
+  await fs.writeFile(join(root, 'scan.glb'), 'a model')
   return {
     splatPlyPath,
     outputSogPath: join(root, 'scan.sog'),
