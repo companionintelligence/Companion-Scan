@@ -76,6 +76,12 @@ export const describePlaceOutput = {
   notes,
 }
 
+const fact = z.object({ value: z.string(), basis: z.enum(BASES) })
+
+/** An object's facts in words, the same in list_objects, find_object and inventory (`textFactsOf`, ./place_queries.ts). */
+const objectFacts = z.object({ subcategory: fact.optional(), brand: fact.optional(), model: fact.optional(), condition: fact.optional() })
+const FACTS_NOTE = 'Its subcategory, brand, model and condition, each with its basis (the vision model\'s reading unless it says otherwise). Absent when none is known. inventory also gives weight and capacity.'
+
 const placeObject = z.object({
   id: z.string().describe('The object\'s id, the same on every request.'),
   label: z.string().describe('What it is called: a person\'s name for it when they gave one, else the label it is filed under.'),
@@ -85,6 +91,7 @@ const placeObject = z.object({
   category: z.string().describe('Its Companion Memory category when one is known, else the editor\'s room word, else "object".'),
   categorySource: z.enum(['person', 'scan', 'suggested']).optional().describe('Whose `category` is: a person\'s, the scan\'s, or one its name suggests.'),
   sceneCategory: z.string().optional().describe('The editor\'s room word for it (furniture, lighting, decor, plant…).'),
+  facts: objectFacts.optional().describe(FACTS_NOTE),
   sightings: z.number().int(),
   observations: z.array(z.string()).describe('Its newest sightings\' ids (thing observations), oldest first: the evidence its figures cite.'),
   observationsOmitted: z.number().int().optional().describe('How many older sightings `observations` leaves out.'),
@@ -164,6 +171,7 @@ export const findObjectOutput = {
     label: z.string(),
     name: z.string().optional(),
     category: z.string(),
+    facts: objectFacts.optional().describe(FACTS_NOTE),
     area: objectArea,
     lastSeen: scanRef.describe('The scan that saw it last, and when.'),
     position: positionFigureSchema.describe('Where that scan saw it.'),
@@ -199,8 +207,6 @@ export const whatChangedOutput = {
   notes,
 }
 
-const fact = z.object({ value: z.string(), basis: z.enum(BASES) })
-
 export const inventoryOutput = {
   notice,
   place,
@@ -214,7 +220,7 @@ export const inventoryOutput = {
       label: z.string(),
       name: z.string().optional(),
       category: z.string(),
-      facts: z.object({ subcategory: fact.optional(), brand: fact.optional(), model: fact.optional(), condition: fact.optional() }),
+      facts: objectFacts,
       colors: z.array(z.string()),
       materials: z.array(z.string()),
       size: sizeFigureSchema.optional(),

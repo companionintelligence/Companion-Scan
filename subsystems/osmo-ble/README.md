@@ -224,12 +224,14 @@ needs none of this.
 The phone in the cradle runs `android-remote-control-mcp`, and **its bearer token is per
 device** — every phone runs its own server with its own token, which is why the repo has
 `ANDROID_MCP_TOKEN_TAB_S8_ULTRA`, `_TAB_S9_ULTRA`, `_BEAM_PRO_1`, `_BEAM_PRO` and not one
-shared value. The backend already knows where each phone lives: the repo's `.mcp.json` lists
-every device as `android-<name>` with its URL and, in its `Authorization` header, the *name* of
-the variable holding that device's token. So the whole configuration is one variable:
+shared value. The backend already knows which variables belong to each phone: the repo's
+`.mcp.json` lists every device as `android-<name>` with the *name* of the variable holding its URL
+(`${ANDROID_MCP_URL_<DEVICE>}`; the file names no host) and, in its `Authorization` header, the
+name of the variable holding its token. So the whole configuration is two variables:
 
 ```bash
 # In the shell that starts `npm run backend` (or in the repo's .env — see below).
+export ANDROID_MCP_URL_BEAM_PRO_1=http://<name>.<tailnet>.ts.net:8080/mcp
 export ANDROID_MCP_TOKEN_BEAM_PRO_1=...   # from that phone: Settings → Access
 export ANDROID_MCP_DEVICE=beam-pro-1      # only needed if several phones have tokens set
 ```
@@ -253,7 +255,7 @@ Resolution order, highest first:
 | --- | --- | --- |
 | 1 | `deviceUrl` in the request body (`--device-url`) | `deviceToken` in the body (`--device-token`) |
 | 2 | `ANDROID_MCP_URL_<DEVICE>` | `ANDROID_MCP_TOKEN_<DEVICE>` for the named device |
-| 3 | `.mcp.json`'s `android-<device>` entry | the variable that entry's `Authorization` header names |
+| 3 | `.mcp.json`'s `android-<device>` entry, its `${ANDROID_MCP_URL_<DEVICE>}` filled from the environment or `.env` (unset: refused, naming the variable) | the variable that entry's `Authorization` header names |
 | 4 | `ANDROID_MCP_URL` | `ANDROID_MCP_TOKEN` (single-phone shortcut; a per-device token always wins) |
 
 A URL set in the environment or `.mcp.json` is matched to a phone by its address, or else by the

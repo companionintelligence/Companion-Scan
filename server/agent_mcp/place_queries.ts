@@ -118,6 +118,8 @@ export interface FoundObject {
   label: string
   name?: string
   category: string
+  /** Its brand, model, subcategory and condition, as inventory gives them; absent when it has none. */
+  facts?: TextFacts
   area: AreaRef | null
   lastSeen: LastSeen
   position: PositionFigure
@@ -187,6 +189,7 @@ export function findObjects(things: readonly PlaceThing[], query: string, index:
           label: o.label,
           ...(o.name ? { name: o.name } : {}),
           category: o.category,
+          ...factsField(thing),
           area: area ? areaRef(area) : null,
           lastSeen: index.lastSeen(thing),
           position: o.position,
@@ -372,12 +375,42 @@ export interface Fact {
   basis: Basis
 }
 
+/** The facts an object states in words, each with its basis: what inventory, find_object and list_objects give. */
+export type TextFacts = Partial<Record<'subcategory' | 'brand' | 'model' | 'condition', Fact>>
+
+/** An object's text facts, on one line each, with where each came from as a basis; the ones it has none of are left out. */
+export function textFactsOf(thing: PlaceThing): TextFacts {
+  const facts = thing.facts ?? {}
+  const sources = thing.factSources ?? {}
+  const out: TextFacts = {}
+  for (const key of ['subcategory', 'brand', 'model', 'condition'] as const) {
+    const value = facts[key]
+    if (typeof value === 'string' && value.trim()) out[key] = { value: oneLine(value), basis: basisOfFactSource(sources[key]) }
+  }
+  return out
+}
+
+/** `{ facts }` for an object that has any text facts, else nothing: a list does not carry an empty `facts` for each one without. */
+export function factsField(thing: PlaceThing): { facts?: TextFacts } {
+  const facts = textFactsOf(thing)
+  return Object.keys(facts).length > 0 ? { facts } : {}
+}
+
+/** `objects` with each one's text facts from the things they were made from (`placeObjects` gives both), and no `facts` where it has none. */
+export function withTextFacts<T extends { id: string }>(objects: readonly T[], things: readonly PlaceThing[]): Array<T & { facts?: TextFacts }> {
+  const byId = new Map(things.map((thing) => [thing.object.id, thing]))
+  return objects.map((object) => {
+    const thing = byId.get(object.id)
+    return thing ? { ...object, ...factsField(thing) } : object
+  })
+}
+
 export interface InventoryItem {
   id: string
   label: string
   name?: string
   category: string
-  facts: Partial<Record<'subcategory' | 'brand' | 'model' | 'condition', Fact>>
+  facts: TextFacts
   colors: string[]
   materials: string[]
   size?: Figure<SizeValue>
@@ -412,11 +445,6 @@ function inventoryItem(thing: PlaceThing, values: boolean): InventoryItem {
   const o = thing.object
   const facts = thing.facts ?? {}
   const sources = thing.factSources ?? {}
-  const textFacts: InventoryItem['facts'] = {}
-  for (const key of ['subcategory', 'brand', 'model', 'condition'] as const) {
-    const value = facts[key]
-    if (typeof value === 'string' && value.trim()) textFacts[key] = { value: oneLine(value), basis: basisOfFactSource(sources[key]) }
-  }
   const mass = factFigure(facts.massG !== undefined ? facts.massG / 1000 : undefined, 'kg', basisOfFactSource(sources.massG), o.observations)
   const capacity = factFigure(facts.volumeMl !== undefined ? facts.volumeMl / 1000 : undefined, 'l', basisOfFactSource(sources.volumeMl), o.observations)
   // A currency is an ISO 4217 code; anything else a device wrote there is not one, and gives no figure.
@@ -427,7 +455,7 @@ function inventoryItem(thing: PlaceThing, values: boolean): InventoryItem {
     label: o.label,
     ...(o.name ? { name: o.name } : {}),
     category: o.category,
-    facts: textFacts,
+    facts: textFactsOf(thing),
     colors: o.colors,
     materials: o.materials,
     ...(o.size ? { size: o.size } : {}),

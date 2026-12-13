@@ -844,13 +844,14 @@ test('the text floor: this package\'s nine text rules are 12px, or the floor\'s 
   const rules = page.slice(page.indexOf('/* Place on map, Clear location and History'), page.indexOf('.georef-history-row button[disabled]'))
   for (const size of rules.matchAll(/font-size:\s*([^;]+);/g)) assert.equal(size[1], floor, `font-size ${size[1]}`)
   assert.match(page, /#georef-place-on-map, #georef-clear, \.georef-history-row button \{ min-height:44px; \}/)
-  // The Place on map dialog's rules and the map plane's (their own blocks of app.css) have no text under 12px either.
+  // The Place on map dialog's rules and the map plane's (their own blocks of app.css) have no text under 12px either: a size in
+  // px, or the floor's token (12px, 14px on a touch screen), which the dialog's rules read since the floor reached the map dialogs.
   for (const component of ['place-georef', 'map-plane', 'xr-map']) {
     const at = styles.indexOf(`COMPONENT: ${component}`)
     assert.ok(at >= 0, `app.css has the ${component} rules`)
     const block = styles.slice(at, styles.indexOf('\n/*', at))
-    const sizes = [...block.matchAll(/font(?:-size)?:\s*(\d+)px/g)]
+    const sizes = [...block.matchAll(/font(?:-size)?:\s*(\d+px|var\(--ci-text-min\))/g)]
     assert.ok(sizes.length > 0, `${component}: sizes read`)
-    for (const size of sizes) assert.ok(Number(size[1]) >= 12, `${component}: ${size[1]}px`)
+    for (const size of sizes) assert.ok(size[1] === 'var(--ci-text-min)' || parseInt(size[1]!, 10) >= 12, `${component}: ${size[1]}`)
   }
 })

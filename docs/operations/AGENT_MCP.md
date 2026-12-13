@@ -81,6 +81,42 @@ are `tests/unit/server/agent_mcp_keys.test.ts`.
 
 The exact snippets are built by `src/agents/agent-setup.ts` (`tests/unit/node/agent_setup.test.ts`).
 
+**Tried against a running server** (13 December 2026, `scripts/agent-mcp-check/`, a made-up Place): Hermes Agent v1.0.0 (the
+CI-Hermes image) and OpenClaw 2026.12.6 (the CI-OpenClaw image) connect with the generated setup and list the 11 tools, and
+Claude Code 2.1.329 reports the server connected; each is refused with HTTP 401 for a wrong or a revoked key. Hermes names the
+tools `mcp__companion_scan__<tool>`. A setup added to either agent's config by hand survived the config-writing steps of its
+start-up scripts, run twice offline from the image. Claude Desktop and ChatGPT have not been tried.
+
+### Certificates, when the address is HTTPS
+
+The address the setup page shows, `https://<host>:5173/api/mcp`, is Vite's dev server proxying `/api/mcp` to this server. With a
+Tailscale certificate for the host (`tailscale cert`) an agent needs nothing more. Without one, Vite serves a self-signed
+certificate (`CN=example.org`, valid for `localhost`, `::1` and `127.0.0.1` only) and an agent refuses it. Each says so plainly:
+
+| Agent | Refusal | Setting that skips the check |
+| --- | --- | --- |
+| Hermes | `CERTIFICATE_VERIFY_FAILED ... self-signed certificate` | `ssl_verify: false` under the server in `config.yaml` |
+| OpenClaw | `DEPTH_ZERO_SELF_SIGNED_CERT` | `"sslVerify": false` in the server's entry in `openclaw.json` |
+| Claude Code | `DEPTH_ZERO_SELF_SIGNED_CERT` | start it with `NODE_TLS_REJECT_UNAUTHORIZED=0` |
+
+Pointing an agent at the certificate as a trusted CA does not help for a name the certificate does not list: Hermes reports a
+host name mismatch and OpenClaw `ERR_TLS_CERT_ALTNAME_INVALID` (`NODE_EXTRA_CA_CERTS` works only for a `localhost` or
+`127.0.0.1` address). A Vite without HTTPS answers `403 Blocked request` for a host name that is not in `server.allowedHosts`,
+`host.docker.internal` included; the HTTPS Vite has no such check, and its proxy shows this server the host `127.0.0.1`, so the
+rule below does not meet it either.
+
+### The name the agent reaches the server by
+
+The server answers a request only when its `Host` is a name it knows, a guard against DNS rebinding (`server/host_check.ts`):
+an IP address, `localhost`, a name of one label, `TAILSCALE_HOSTNAME`, and the host of `ALLOWED_ORIGIN_PREFIX` or
+`APP_BASE_URL`. Any other name is answered `421 misdirected-host` before a key is looked at. An agent that reaches the
+server by its tailnet name (`TAILSCALE_HOSTNAME`) does not meet this. One in a container that reaches a server on the
+same computer as `host.docker.internal` does: Hermes reports `HTTP 421` and connects once the name is allowed. Off a
+Companion Hub, set `ALLOWED_ORIGIN_PREFIX=http://host.docker.internal:<port>`
+and restart; that setting also moves the base of share links there, so set it on a server only an agent reaches that way.
+On a Hub the name is already answered (`HUB_GATEWAY_ALLOWED_HOSTS`, from Hub v0.3.17). The server logs the refused name, and
+how to allow it, once. An IP address needs no setting.
+
 `mcp-remote` is pinned to 0.1.49, the last release built from the original `geelen/mcp-remote` repository (GitHub Actions
 trusted publishing). Releases from 0.16 on come from a different repository and maintainer: moving to one is a decision.
 
@@ -109,13 +145,13 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | --- | --- |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
-| `list_objects` | Objects after repeat sightings merged, with where each was last seen and the ids of its sightings, filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
+| `list_objects` | Objects after repeat sightings merged, with where each was last seen, the ids of its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
 | `estimate_floor_area` | m² and ft² (in [session units](#units) when no record says the capture's unit is a metre), with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
-| `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure` ([how](#seats-and-repeat-scans)). |
+| `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure`, with `shortBy` ([how](#seats-and-repeat-scans)). Only when `guests` is passed: without it the answer is the seat count alone, so an agent asked "could I seat 30?" must pass `guests: 30`. |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
-| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, and its sightings. |
+| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), so "What brand is the drill?" needs no second call. `matchedOn` names the fields the query hit, `brand` or `model` among them. |
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
-| `inventory` | Object facts by Area: category, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
+| `inventory` | The full set of object facts by Area: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
 | `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
@@ -230,7 +266,10 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   least 0.15 m apart. It is *gone* (`removed`) when a scan walked after it was last seen passed within 3 m of where it
   stood without the vision model seeing it, even if it had moved or appeared since the date first; one gone before the
   date did not change since. It is *new* when an earlier walk passed that close without seeing it. Both are
-  low-confidence guesses, since the vision model misses things. An object first seen where no earlier walk went is not called new, and the answer
+  low-confidence guesses, since the vision model misses things. The rule does not know about walls: in a flat, a walk of
+  the next room that passes within 3 m of an object on the other side of a wall calls it gone, so every walk made after
+  another room's walk can report that room's furniture removed. Read a `removed` as "not seen where it
+  was", not as proof that it is gone. An object first seen where no earlier walk went is not called new, and the answer
   counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
   `changeKind` says only what the last matching run did, so it is not used for a question about a date. A placed scan
   added since the Understand step last ran is left out of the comparison until the step runs again, and the notes name
@@ -244,7 +283,7 @@ your Hermes or OpenClaw model). The camera-frame consent words ("they go only to
 
 **Can be sent:** the Place's key and its name with any stored address cut out; when the agent's key for it expires; scan
 ids, names, dates, the device model and how many camera frames each scan keeps; the names and kinds of the Place's Areas;
-object labels, the vision model's short names, colours, materials, sizes, brands, models, condition, weight and capacity,
+object labels, the vision model's short names, colours, materials, sizes, subcategories, brands, models, condition, weight and capacity,
 and where each was last seen within a scan or the Place, which together describe what is in your rooms and how they are
 laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; floor areas and seat
 counts, each with its basis, method and confidence; the colour palette of the frames; server paths of the 3D model

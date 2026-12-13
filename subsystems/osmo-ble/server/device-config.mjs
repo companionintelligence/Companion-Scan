@@ -39,10 +39,14 @@ function readJsonFile(path) {
   }
 }
 
-/** The android-* devices declared in .mcp.json (or ANDROID_MCP_CONFIG). Never throws. */
-export function loadDeviceRegistry(root = findRepoRoot()) {
+/**
+ * The android-* devices declared in .mcp.json (or ANDROID_MCP_CONFIG). Never throws. A `${VAR}` in a
+ * device's url is expanded from `env`, the same merged environment the tokens come from, so a
+ * developer's ANDROID_MCP_URL_<DEVICE> in the shell or in .env is what the tracked file points at.
+ */
+export function loadDeviceRegistry(root = findRepoRoot(), env = loadEnv(root)) {
   const path = process.env.ANDROID_MCP_CONFIG || join(root, '.mcp.json');
-  return parseMcpDevices(readJsonFile(path));
+  return parseMcpDevices(readJsonFile(path), env);
 }
 
 /**
@@ -81,7 +85,8 @@ export function loadEnv(root = findRepoRoot()) {
  */
 export function resolveCaptureDevice(body = {}) {
   const root = findRepoRoot();
-  return resolveDevice({ request: body, env: loadEnv(root), devices: loadDeviceRegistry(root) });
+  const env = loadEnv(root);
+  return resolveDevice({ request: body, env, devices: loadDeviceRegistry(root, env) });
 }
 
 /**
