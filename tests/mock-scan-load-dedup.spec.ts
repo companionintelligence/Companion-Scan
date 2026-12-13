@@ -146,6 +146,18 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
       resolveWsReady!()
     })
 
+    // Every text the target's chip shows, in order, kept in the page so none is missed between two polls.
+    await page.addInitScript((filename) => {
+      const seen: string[] = []
+      ;(window as unknown as { __chipTexts: string[] }).__chipTexts = seen
+      document.addEventListener('DOMContentLoaded', () => {
+        new MutationObserver(() => {
+          const text = document.querySelector(`.scan-item[data-filename="${filename}"] .scan-status`)?.textContent
+          if (text && seen[seen.length - 1] !== text) seen.push(text)
+        }).observe(document.body, { subtree: true, childList: true, characterData: true })
+      })
+    }, TARGET.filename)
+
     await page.goto('/viewer.html?world=default')
 
     const statusChip = page.locator(`.scan-item[data-filename="${TARGET.filename}"] .scan-status`)
@@ -161,8 +173,22 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
 
     // The job-completion reload's own loadScanIntoWorld() call must not
     // start until the initial load's delayed full-quality request settles
-    // (2.5s above). Give both loads time to fully resolve.
-    await page.waitForTimeout(4000)
+    // (2.5s above). Both loads must have said how they went before the chip is
+    // read. How long that takes is not fixed: each answer the page.route()
+    // handlers above give costs the runner a round trip, and on a loaded machine
+    // the reload alone took 5s. So this waits for what the page showed: the
+    // chip's own history holds the initial load's failure and the reload's
+    // "Ready - optimized", whichever order they came in.
+    await expect.poll(async () => {
+      const seen = await page.evaluate(() => (window as unknown as { __chipTexts: string[] }).__chipTexts)
+      return {
+        initialLoadFailed: seen.some((text) => /^This scan could not be/.test(text)),
+        reloadReady: seen.some((text) => /^Ready - optimized/.test(text)),
+      }
+    }, {
+      timeout: 45_000,
+      message: 'the chip never showed both the initial load\'s failure and the reload\'s "Ready - optimized"',
+    }).toEqual({ initialLoadFailed: true, reloadReady: true })
 
     // With the two loads properly serialized, the job-completion reload
     // (call2's full-quality request, succeeds) always finishes after the
