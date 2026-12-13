@@ -90,6 +90,12 @@ test('a scan can be renamed and given notes, and the row says so at once', async
   assertEquals(held.world.scans[0]!.notes, undefined)
 })
 
+test('a stored save takes the world\'s next patch revision, as every stored patch does (TAM-7)', async () => {
+  const held = { world: { ...world(), patchRevision: 4 } }
+  assertEquals((await put(routes(held), { expectedRevision: 0, name: 'Pantry' })).status, 200)
+  assertEquals([held.world.editPatches.at(-1)!.revision, held.world.patchRevision], [5, 5])
+})
+
 test('a save names the revision it read: a stale one is 409 with what the scan holds, and the same save again is no conflict', async () => {
   const held = { world: world() }
   const app = routes(held)

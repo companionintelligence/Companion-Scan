@@ -44,6 +44,7 @@ import { isFrameRevision } from '../../src/world/spatial-frame.ts'
 import { checkPlacementMatrix, placementTransform } from '../../src/world/scan-placement.ts'
 import { sameMatrix } from '../../src/world/scan-hand-placement.ts'
 import { placeGeorefVersion } from '../../src/world/georef.ts'
+import { stampPatchRevision } from '../../src/world/patch-revision.ts'
 import {
   anchorHeightProblem,
   liveEarthAnchor,
@@ -220,8 +221,9 @@ export function registerScanGeoRoutes(app: Hono, deps: ScanGeoRouteDeps): void {
           geoAnchor: anchor,
           createdAt: now(),
         }
-        // W4 integration round: tag-crud's `stampPatchRevision(world, patch)` (src/world/patch-revision.ts) goes on the line
-        // above the push, so this patch carries the world's next patch revision as every stored patch does (TAM-7).
+        // The world's next patch revision, as every stored patch carries one (TAM-7): a drag made on a view from before this
+        // save is then refused.
+        stampPatchRevision(world, patch)
         world.editPatches.push(patch)
         // What the patches route's applyPatchToWorld does with a scan patch, and the scan is no longer an older registration's.
         scan.localToWorld = solved.matrix

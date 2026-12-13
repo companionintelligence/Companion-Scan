@@ -23,6 +23,7 @@
  * Node-API-free (ADR 0004): server/main.ts hands in the world store, its lock and the gate.
  */
 import type { Context, Hono } from 'hono'
+import { stampPatchRevision } from '../../src/world/patch-revision.ts'
 import { isFrameRevision } from '../../src/world/spatial-frame.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../../src/world/types.ts'
 
@@ -238,8 +239,8 @@ export function registerScanDetailsRoutes(app: Hono, deps: ScanDetailsRouteDeps)
           scanDetails,
           createdAt: now(),
         }
-        // W4 integration round: tag-crud's `stampPatchRevision(world, patch)` (src/world/patch-revision.ts) goes on the line
-        // above the push, so this patch carries the world's next patch revision as every stored patch does (TAM-7).
+        // The world's next patch revision, as every stored patch carries one (TAM-7).
+        stampPatchRevision(world, patch)
         world.editPatches.push(patch)
         settleScanDetails(world)
         return { kind: 'saved', patch, reply: detailsReply(world, scan) }

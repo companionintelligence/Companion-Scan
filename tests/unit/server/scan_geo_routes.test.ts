@@ -10,6 +10,7 @@ import { assert, assertAlmostEquals, assertEquals } from './assert.ts'
 import { test } from 'node:test'
 import { Hono, type Context } from 'hono'
 import { registerScanGeoRoutes, type ScanGeoPoseReply, type ScanGeoRouteDeps } from '../../../server/world/scan_geo_routes.ts'
+import { newerConflicts } from '../../../src/world/patch-revision.ts'
 import { applyPlaceGeoreference, GEOREFERENCE_ACTOR, type PlaceFacts, type PlacementHost } from '../../../server/world/world_origin.ts'
 import { enuToGeodetic } from '../../../src/world/enu.ts'
 import {
@@ -366,6 +367,27 @@ test('a scan put on the map stays where it is on Earth when the Place\'s locatio
   const patches = placed.editPatches.length
   assertEquals(applyPlaceGeoreference(placed, facts(second, 2), host()), false)
   assertEquals(placed.editPatches.length, patches)
+})
+
+test('the map\'s saves take the world\'s next patch revision, so a drag made on a view from before them is refused (TAM-7)', async () => {
+  const w = world(georef())
+  w.patchRevision = 4
+  const held = { world: w as WorldProject | null }
+  const anchor = { ...offset(5, 5), height: null, headingDeg: 90, accuracyM: 3.5, headingAccuracyDeg: 1, source: 'map-click' }
+  assertEquals((await put(routes(held), { expectedRevision: 0, anchor })).status, 200)
+  const saved = held.world!.editPatches.at(-1)!
+  assertEquals([saved.revision, held.world!.patchRevision], [5, 5])
+  /** The patches the editor's drag of the scan, made on revision `base`, would write over (the patches route's check). */
+  const missed = (base: number) => newerConflicts(held.world!.editPatches, { scope: 'scan', targetId: 'a.glb', transform: { matrix: IDENTITY } }, base).map((patch) => patch.patchId)
+  assertEquals(missed(4), [saved.patchId])
+  assertEquals(missed(5), [], 'a drag made after the save is not refused')
+
+  // The Place's location is saved again: the anchored scan is solved anew, and that move counts too.
+  const second = georef({ origin: { ...offset(10, 0), altitudeM: 11, accuracyM: 3.5 }, registeredAt: '2026-12-05T12:30:00.000Z' })
+  assertEquals(applyPlaceGeoreference(held.world!, facts(second, 2), host()), true)
+  const resolved = held.world!.editPatches.at(-1)!
+  assertEquals([resolved.actorId, resolved.revision, held.world!.patchRevision], [GEOREFERENCE_ACTOR, 6, 6])
+  assertEquals(missed(5), [resolved.patchId])
 })
 
 test('an anchor solved under an earlier origin, read after an undo past the re-solve, is reported as not holding the scan', () => {

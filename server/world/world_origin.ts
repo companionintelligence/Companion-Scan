@@ -32,6 +32,7 @@
  */
 import { geodeticToEnu, sceneFromEnu, sceneYawForBearingDeg } from '../../src/world/enu.ts'
 import { invertAffine } from '../../src/world/anchor-placement.ts'
+import { stampPatchRevision } from '../../src/world/patch-revision.ts'
 import { composeYUpTransform, hasGeoPose, transformPoint } from '../../src/world/geo.ts'
 import { GEO_SESSION_KEY, type GeoSession, parseGeoSession } from '../../src/world/geo-session.ts'
 import {
@@ -476,9 +477,9 @@ function supersedeMoves(world: WorldProject, scan: ScanManifest, live: readonly 
       revertsPatchId: patch.patchId,
       createdAt,
     }
-    // W4 integration round: tag-crud's `stampPatchRevision(world, record)` (src/world/patch-revision.ts) goes on the line above
-    // the push, as in `resolveEarthAnchored` below. A location saved, restored or put on the map (the Place location panel and
-    // Place on map, G29) places the scans again through here the next time the world is read.
+    // The world's next patch revision, as in `resolveEarthAnchored` below (TAM-7): a location saved, restored or put on the map
+    // (the Place location panel and Place on map, G29) places the scans again through here the next time the world is read.
+    stampPatchRevision(world, record)
     world.editPatches.push(record)
   }
 }
@@ -548,9 +549,9 @@ function resolveEarthAnchored(
       geoAnchor: held.anchor,
       createdAt,
     }
-    // W4 integration round: tag-crud's `stampPatchRevision(world, patch)` (src/world/patch-revision.ts) goes on the line above
-    // the push, so the re-solve counts as a move in TAM-7's conflict check: an editor that still shows the scan where it was
-    // gets a 409 for a drag of it, not a silent overwrite.
+    // The world's next patch revision, so the re-solve counts as a move in TAM-7's conflict check: an editor that still shows
+    // the scan where it was gets a 409 for a drag of it, not a silent overwrite.
+    stampPatchRevision(world, patch)
     world.editPatches.push(patch)
     scan.localToWorld = matrix
   }
