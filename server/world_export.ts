@@ -50,6 +50,14 @@
  *     GeoPose Basic-Quaternion, with its accuracy and provenance beside it
  *     (`toGeoPoseBasicQuaternion`). `geopose.meta.hSource` is `'ellipsoid'` only
  *     when the record has an ellipsoidal height; otherwise `h` is a nominal 0.
+ *     Each scan node with a pose on Earth carries its own `geopose` too (G4,
+ *     `toScanGeoPose` in src/world/scan-geo.ts): the scan's origin and the whole
+ *     of its rotation, its accuracy, what it was read from (`meta.source`: a
+ *     person's anchor on the map, the georeference, a phone fix and compass, or
+ *     a hand placement in a registered Place) and `meta.registered`, false when
+ *     the world's origin is a phone fix and every position is approximate. A scan
+ *     with no pose on Earth (the grid, the Place frame of an unregistered Place,
+ *     another frame, a mirrored world) carries none.
  *
  * A scan whose GLB is not supplied is never dropped silently: its scanId is
  * listed in `missingScans`, written to the scene extras, and warned about.
@@ -81,6 +89,7 @@ import { isObjectId } from '../src/shared/object-id.ts'
 import { isTriangleMode, movedTagMatrix, type TagNodeFrames } from '../src/shared/object-move.ts'
 import { type ObjectEdit, type ScanObjectEdits, scanObjectEdits } from '../src/shared/scan-object-edits.ts'
 import { applyTagFieldsPatch, readTagFields } from '../src/shared/tag-fields.ts'
+import { scanEarthPose, toScanGeoPose } from '../src/world/scan-geo.ts'
 import type { EditPatch, ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
 export interface WorldExportResult {
@@ -100,8 +109,9 @@ export interface ComposeWorldExportOptions {
   /** The one timestamp shared by the whole export. Defaults to now. */
   exportedAt?: string
   /**
-   * Also write the Place's georeference as an OGC GeoPose (Basic-Quaternion) in the scene extras. Off unless asked: an export job
-   * asks with `payload.includeGeoPose`. Ignored for a Place with no georeference, which has no pose to give.
+   * Also write the Place's georeference as an OGC GeoPose (Basic-Quaternion) in the scene extras, and each scan's pose on Earth in
+   * its node's extras. Off unless asked: an export job asks with `payload.includeGeoPose`. The scene's is left out for a Place with
+   * no georeference, and a scan's for a scan with no pose on Earth: neither has a pose to give.
    */
   includeGeoPose?: boolean
 }
@@ -118,6 +128,15 @@ function placementExtras(scan: ScanManifest, patches: readonly EditPatch[]): Rec
   if (scan.placementStale === true) extras['placementStale'] = true
   if (isHandPlaced(patches, scan)) extras['placedByHand'] = true
   return extras
+}
+
+/** A scan's pose on Earth as an OGC GeoPose (G4), when the world gives it one: what `includeGeoPose` adds to a scan node. */
+function scanGeoPoseExtras(world: WorldProject, scan: ScanManifest): Record<string, unknown> {
+  // A world with no frame on Earth (no origin, or an older mirrored one) gives no pose: scanEarthPose says so.
+  const read = scanEarthPose(world, scan)
+  if (!read.ok) return {}
+  const geopose = toScanGeoPose(scan.localToWorld, read.pose)
+  return geopose ? { geopose } : {}
 }
 
 /**
@@ -203,6 +222,7 @@ export async function composeWorldDocument(
         filename: scan.filename,
         capturedAt: scan.capturedAt,
         ...placementExtras(scan, world.editPatches ?? []),
+        ...(options.includeGeoPose ? scanGeoPoseExtras(world, scan) : {}),
       })
     scene.addChild(root)
     attachScanGeometry(doc, root, source, label, warnings)

@@ -59,6 +59,7 @@
             <label class="view-mode-row"><span>Render mode</span><select class="ci-select" id="view-mode-select" aria-label="View type"><option value="solid">Solid</option><option value="points">Points</option><option value="wireframe">Wireframe</option><option value="semantic">Semantic</option></select></label>
             <label class="view-toggle"><span>GIS map</span><input id="view-toggle-map" type="checkbox" /></label>
             <label class="view-toggle"><span>Ground grid</span><input id="view-toggle-grid" type="checkbox" checked /></label>
+            <label class="view-toggle" title="Open a Place to show the map under its scans."><span>Map under scans</span><input id="view-toggle-map-plane" type="checkbox" /></label>
             <label class="view-toggle"><span>Tags</span><input id="view-toggle-labels" type="checkbox" checked /></label>
             <label class="view-toggle" title="Where each scan's calibration origin was placed — turn on to align repeat scans of the same place"><span>Calibration anchors</span><input id="view-toggle-anchors" type="checkbox" /></label>
           </div>
@@ -259,6 +260,7 @@
                 <div class="layer-tool-body georef-body">
                   <div id="georef-status" class="layer-meta" aria-live="polite"></div>
                   <div id="georef-earlier-frame" class="layer-meta" hidden></div>
+                  <button id="georef-place-on-map" class="job-btn" type="button" hidden>Place on map</button>
                   <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -281,6 +283,14 @@
                     <button id="georef-confirm" class="job-btn" type="button">Confirm location and heading</button>
                   </div>
                   <div id="georef-message" class="layer-meta" aria-live="polite"></div>
+                  <div class="georef-actions">
+                    <button id="georef-clear" class="job-btn" type="button" disabled>Clear location</button>
+                  </div>
+                  <details id="georef-history" class="georef-history">
+                    <summary>History</summary>
+                    <p id="georef-history-note" class="georef-history-note" hidden></p>
+                    <ol id="georef-history-list" class="georef-history-list"></ol>
+                  </details>
                 </div>
               </details>
 
@@ -843,6 +853,9 @@
             <div id="coord-readout">World: --</div>
             <div id="placement-flag" hidden></div>
           </div>
+
+          <!-- The map at true scale under the scans: its opacity, basemap and credit, and a scan's nudge (src/viewer/map-plane-panel.ts) -->
+          <section id="map-plane-panel" hidden></section>
 
           <!-- Area and angle measurement (src/viewer/measure-area-tool.ts) -->
           <section id="measure-area-panel" aria-label="Area and angle measurement" hidden>

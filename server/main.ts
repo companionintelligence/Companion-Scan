@@ -103,7 +103,9 @@ import { REPO_ROOT } from './repo-root.ts'
 import { DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom, ModelServerError } from './inference.ts'
 import { type CapabilityReport, formatCapabilityReport, probeCapabilities, withoutAddress } from './capabilities.ts'
 import { hubLinkAtBoot } from './hub_link.ts'
-import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText } from '../src/geo/tile-source.ts'
+import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv } from '../src/geo/tile-source.ts'
+import { registerTileProxyRoutes } from './gis/tile_proxy.ts'
+import { fileTileCacheStore } from './gis/tile_cache_store.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
 import { optimizeScan } from './pipeline.ts'
 import {
@@ -376,6 +378,10 @@ import {
 } from './world/world_membership.ts'
 import * as worldOrigin from './world/world_origin.ts'
 import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
+import { projectLocation } from './world/project_locations.ts'
+import { registerScanGeoRoutes } from './world/scan_geo_routes.ts'
+import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_details.ts'
+import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
 import {
   deleteVpsMapsOfSession,
@@ -938,7 +944,7 @@ app.use(
 const SESSION_GUARDED_PATHS = [
   '/capabilities', '/infer', '/client-logs', '/upload-scan', '/upload-summary', '/scans',
   '/scan-locations', '/project-locations', '/sessions', '/takes', '/ingest-video', '/ingest-photos',
-  '/process-scan', '/projects', '/jobs', '/events', '/rtc-signal', '/memory/status',
+  '/process-scan', '/projects', '/jobs', '/events', '/rtc-signal', '/memory/status', '/map-tiles',
 ]
 const scanAuthCfg = portalAuthConfig()
 // The off-box 4d-capture service has no Companion Account. It fetches a take's clips and pose tracks with this token,
@@ -1075,6 +1081,21 @@ app.get('/health', (c) => c.json({
 const BASEMAP = basemapFromEnv((name) => process.env[name])
 if (BASEMAP.problem) {
   console.warn(`[server] ${BASEMAP_ENV_VAR} is set but not used, so the maps show no basemap. ${basemapProblemText(BASEMAP.problem)}`)
+}
+// With `"proxy": true` in the setting, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
+// guard once sign-in is on) and it asks the provider, keeping a small cache in TILE_CACHE_DIR: server/gis/tile_proxy.ts.
+// BASEMAP above is then this server's own tile path, and the provider's address, which may hold a key, stays here.
+const TILE_PROXY = tileProxyFromEnv((name) => process.env[name])
+const TILE_CACHE_DIR = process.env.TILE_CACHE_DIR ?? './.runtime/tile-cache'
+if (TILE_PROXY) {
+  registerTileProxyRoutes(app, {
+    upstream: TILE_PROXY,
+    fetch: (url, init) => fetch(url, init),
+    store: fileTileCacheStore(TILE_CACHE_DIR),
+    log: (line) => console.warn(`[server] ${line}`),
+  })
+  // The provider is not named: like the setting, its host could carry an account name.
+  console.log(`[server] Map tiles are fetched through this server and kept in ${TILE_CACHE_DIR}`)
 }
 const CAPABILITY_TTL_MS = 30_000
 type CapabilityCacheEntry = { at: number; report: CapabilityReport }
@@ -3576,73 +3597,32 @@ app.post('/takes/:takeId/sync', async (c) => {
 
 // ── Upload session summary (.md) ──────────────────────────────────────────────
 
-// ── GET /scan-locations — geo metadata for all scans ─────────────────────────
-// Reads the companion .json files saved alongside each .glb
-app.get('/scan-locations', async (c) => {
-  try {
-    const locations: Record<string, unknown>[] = []
-    for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
-      if (isDerivedScanFile(entry.name)) continue // .opt/.lodN artifacts have no companion .json
-      // A scan whose deletion has been asked for is not listed, also while it waits for a job to stop (C-01).
-      if (scanIsBeingDeleted(entry.name)) continue
-      const metaPath = `${SCANS_DIR}/${entry.name.replace(/\.glb$/, '.json')}`
-      let meta: Record<string, unknown> = {}
-      try {
-        meta = JSON.parse(await fs.readFile(metaPath, 'utf8')) as Record<string, unknown>
-      } catch { /* no companion metadata */ }
-
-      // Only include scans that have GPS data
-      if (typeof meta['geoLat'] !== 'number' || typeof meta['geoLng'] !== 'number') continue
-      if (meta['geoLat'] === 0 && meta['geoLng'] === 0) continue
-
-      locations.push({
-        filename:       entry.name,
-        lat:            meta['geoLat'],
-        lng:            meta['geoLng'],
-        bearing:        meta['geoBearing']  ?? null,
-        address:        meta['geoAddress']  ?? null,
-        capturedAt:     meta['capturedAt']  ?? null,
-        pointCount:     meta['pointCount']  ?? null,
-        detectionCount: meta['detectionCount'] ?? null,
-        scanName:       meta['scanName']    ?? null,
-      })
-    }
-    locations.sort((a, b) =>
-      ((b['capturedAt'] as string) ?? '').localeCompare((a['capturedAt'] as string) ?? ''))
-    return c.json(locations)
-  } catch (err) {
-    console.error('[scan-locations error]', err)
-    return c.json([], 200)
-  }
+// ── GET /scan-locations — every scan on the phone's history map ──────────────
+// Read from the world rows, so a location or heading corrected on the map reaches the phone, with the sidecar's capture fix for
+// a scan no world places on Earth (G28, server/world/scan_locations.ts). The scans listed are the ones it always listed. A read
+// only: it writes no world (worldsForScanLocations).
+registerScanLocationsRoute(app, {
+  scanFiles: async () => (await fs.readdir(SCANS_DIR, { withFileTypes: true }))
+    // A derived file is no scan, and a scan whose deletion has been asked for is not listed, also while it waits for a job (C-01).
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.glb') && !isDerivedScanFile(entry.name) && !scanIsBeingDeleted(entry.name))
+    .map((entry) => entry.name),
+  readSidecar: readScanSidecar,
+  worlds: () => worldsForScanLocations(),
 })
 
 // ── GET /project-locations — one map marker per saved project ───────────────
-// A project keeps its confirmed geoPose. Older projects can inherit the newest
-// geotagged scan assigned to them, so the desktop map remains useful while
-// existing data migrates to project-level locations.
+// A Place registered on the map is drawn at its georeference, with its heading. Otherwise a project keeps its confirmed
+// geoPose, and older projects can inherit the newest geotagged scan assigned to them, so the desktop map remains useful
+// while existing data migrates to project-level locations (server/world/project_locations.ts, G7).
 app.get('/project-locations', async (c) => {
   try {
     const [projects, scans] = await Promise.all([loadProjects(), listedStoredScans()])
     return c.json(projects.map((project) => {
       const projectScans = scans.filter((scan) => (scanProjectId(scan.meta) ?? 'proj-default') === project.projectId)
-      const newestLocatedScan = projectScans.find((scan) => hasGeoPose(geoPoseFromMeta(scan.meta)))
-      const geo = hasGeoPose(project.geoPose)
-        ? project.geoPose
-        : newestLocatedScan ? geoPoseFromMeta(newestLocatedScan.meta) : null
-      const capturedAt = projectScans
-        .map((scan) => asString(scan.meta['capturedAt']) ?? asString(scan.meta['exportedAt']) ?? scan.uploadedAt)
-        .sort()
-        .at(-1) ?? null
-      return {
-        projectId: project.projectId,
-        name: project.name,
-        address: project.address ?? geo?.address ?? null,
-        lat: geo?.lat ?? null,
-        lng: geo?.lng ?? null,
-        scanCount: projectScans.length,
-        capturedAt,
-      }
+      return projectLocation(project, projectScans.map((scan) => ({
+        geoPose: geoPoseFromMeta(scan.meta),
+        capturedAt: asString(scan.meta['capturedAt']) ?? asString(scan.meta['exportedAt']) ?? scan.uploadedAt,
+      })))
     }))
   } catch (err) {
     console.error('[project-locations error]', err)
@@ -4372,6 +4352,45 @@ async function findWorld(slug: string): Promise<WorldProject | null> {
   return place ? await loadProjectWorld(place.projectId) : null
 }
 
+/**
+ * Every world on disk as GET /scan-locations lists it, by slug: read, and never written. Not through `findWorld`, the read of
+ * GET /worlds/:slug: its refresh (`refreshWorldScans`) writes the world back whenever anything in it changed, and hands rows over
+ * to other worlds, so a phone opening its history map would rewrite every world. Each file is read as it is stored, as GET /worlds
+ * reads them, and what the listing reads that the refresh would bring up to date is worked out on that copy, in memory: the rows
+ * placed again under the Place's georeference when the Place has another version (`applyPlaceGeoreference`), and the names people
+ * gave the scans folded (`settleScanDetails`). No lock is taken: a world file is replaced whole, by a rename
+ * (`writeWorldUnlocked`), so a read sees one version or the next. What else a refresh does waits for the world's next
+ * GET /worlds/:slug: a scan a world has not taken in yet is shown from its sidecar's capture fix until then. A world that cannot
+ * be read is left out and said so.
+ */
+async function worldsForScanLocations(): Promise<WorldProject[]> {
+  const slugs: string[] = []
+  try {
+    for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.json')) slugs.push(entry.name.replace(/\.json$/, ''))
+    }
+  } catch { /* no worlds folder yet: no worlds */ }
+  if (slugs.length === 0) return []
+  const metaByFilename = new Map((await listStoredScans()).map((scan) => [scan.filename, scan.meta]))
+  const placement = worldPlacing.host((filename) => metaByFilename.get(filename))
+  const worlds: WorldProject[] = []
+  for (const slug of slugs.sort()) {
+    try {
+      const world = JSON.parse(await fs.readFile(worldPath(slug), 'utf8')) as WorldProject
+      ensureWorldProjectCollections(world)
+      // With the Places registry unread this moment, the world's own copy stands, as in a refresh.
+      const place = await worldPlacing.factsOfWorld(world)
+      if (place) worldOrigin.applyPlaceGeoreference(world, place, placement)
+      settleScanDetails(world)
+      worlds.push(world)
+    } catch (err) {
+      // A world deleted since the folder was listed is no world.
+      if (!isNotFound(err)) console.warn(`[worlds] ${slug} could not be read for the scan locations:`, err)
+    }
+  }
+  return worlds
+}
+
 /** What a `/worlds/:slug` route answers for a world that does not exist. */
 const WORLD_NOT_FOUND = { error: 'World not found. POST /worlds creates one.' }
 
@@ -4618,6 +4637,9 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
   if (dropWhatResavesDropped(world, (filename) => storedByFilename.get(filename)?.meta)) changed = true
 
   warnOnScanIdCollision(world)
+
+  // The name and notes a person gave a scan are its details patches folded (TAM-9): a row built again from its sidecar takes them.
+  if (settleScanDetails(world)) changed = true
 
   if (changed || additions.length > 0) await writeWorldUnlocked(world)
 }
@@ -8256,6 +8278,33 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
     if (error instanceof PlacementRefused) return c.json({ error: error.message }, error.status)
     throw error
   }
+})
+
+// A scan's pose on Earth, read and saved by the editor's map placement editor (TAM-8, server/world/scan_geo_routes.ts), and its
+// name and notes (TAM-9, server/world/scan_details.ts). Both write the patch log under the world's lock, as the patches route does,
+// and neither finds a scan whose deletion has been asked for (C-01), as GET /worlds/:slug no longer lists one.
+// W4 integration round: pass tag-crud's `announcePatch` to both (`announcePatch,` beside `scanIsBeingDeleted`), so a save is
+// told to the world's open editors as WORLD_PATCHED (TAM-7). This tree has no such event yet.
+const scanRouteAccess = async (c: Context, world: WorldProject, role: 'viewer' | 'editor') => {
+  const { caller, denied } = await worldAccess(c, world, role, role === 'viewer' ? { allowAnonymous: true } : {})
+  return { denied, actorId: caller.member?.memberId ?? 'local-editor' }
+}
+registerScanGeoRoutes(app, {
+  findWorld,
+  access: scanRouteAccess,
+  updateWorld: (slug, mutate) => updateWorld(slug, mutate, { create: false }),
+  readTextCapped,
+  maxBodyBytes: PLACE_JSON_MAX_BYTES,
+  maxRadiusM: WORLD_SCAN_MAX_RADIUS_M,
+  scanIsBeingDeleted,
+})
+registerScanDetailsRoutes(app, {
+  findWorld,
+  access: scanRouteAccess,
+  updateWorld: (slug, mutate) => updateWorld(slug, mutate, { create: false }),
+  readTextCapped,
+  maxBodyBytes: PLACE_JSON_MAX_BYTES,
+  scanIsBeingDeleted,
 })
 
 // ── Place review comments ───────────────────────────────────────────────────

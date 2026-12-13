@@ -16,7 +16,7 @@ import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-
 import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
 import { LidarCloud } from './scene/lidar-cloud.ts'
 import { roomPlanSurfaceCount } from './world/room-plan.ts'
-import { probeNativeAR } from './ar/native-bridge'
+import { probeNativeAR, scanARPlugin } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
@@ -122,9 +122,12 @@ import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
 import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } from './shared/capture-index.ts'
 import { exportSessionSummary } from './export/summary'
-import { GeoTracker, type GeoFix } from './geo/geo-tracker'
+import { GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
 import { GeoSessionSampler } from './geo/session-seed.ts'
 import { compassRuleFromSearch } from './geo/compass-heading'
+import { bearingReferenceOf, bearingWithNorth, type NorthReference } from './geo/compass-heading.ts'
+import { startNativeHeadingPoll } from './geo/native-heading'
+import { scanLocationMarker, type ScanLocationEntry } from './geo/scan-location-marker'
 import { bearingConventionFromSearch, compassSpinTerms, distanceM, formatCompassSpin } from './world/geo'
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
@@ -679,6 +682,8 @@ async function main() {
   // and every caller shares its first answer.
   let geoStart: Promise<GeoFix | null> | null = null
   const startGeoTracking = (): Promise<GeoFix | null> => {
+    // In the iOS shell, Core Location's heading (from true north once it has a location) stands in for the page's magnetic one (G31).
+    if (geoStart === null) startNativeHeadingPoll({ plugin: scanARPlugin(), note: (sample) => geoTracker.noteNativeHeading(sample) })
     geoStart ??= geoTracker.start().then((fix) => {
       if (fix) updateGeoIndicator(fix)
       if (fix?.address) overlay.setStatus(fix.address)
@@ -3798,6 +3803,10 @@ function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
     lng: fix?.lng ?? null,
     altitudeM: fix?.altitudeM ?? null,
     bearing: fix?.bearing ?? null,
+    // The north that bearing counts from, by the sidecar's rule (G31): 'true' only when the fix says so (Core Location's
+    // heading in the iOS shell), 'magnetic' for any other compass, and null with no bearing. A Place keeps the pose it is
+    // made with, so its bearing is stored with its north.
+    bearingReference: bearingReferenceOf(fix),
     accuracyM: fix?.accuracy ?? null,
     fixedAt: fix?.fixedAt ?? null,
     address: fix?.address ?? null,
@@ -5779,6 +5788,11 @@ main().catch((e: unknown) => {
 
 // ─── Geo indicator (inside the unified top-left HUD) ─────────────────────────
 
+/** What the device needle was last turned by (`updateGeoIndicator`): its bearing, its north and where: the frame heading is drawn from that north. */
+let deviceNeedleFix: Pick<GeoFix, 'lat' | 'lng' | 'bearing' | 'bearingReference'> | null = null
+/** The frame heading the HUD shows (`setFrameHeadingNeedle`), as the calibration measured it, from magnetic north; null when none is shown. */
+let frameHeadingMagneticDeg: number | null = null
+
 function updateGeoIndicator(fix: GeoFix): void {
   const chip    = document.getElementById('geo-chip') as HTMLElement | null
   const address = document.getElementById('geo-address')
@@ -5799,7 +5813,15 @@ function updateGeoIndicator(fix: GeoFix): void {
 
   if (needle && fix.bearing !== null) {
     needle.style.setProperty('--needle-rotate', `${fix.bearing}deg`)
+    // A copy: the tracker hands over the same fix every time, changed. The frame-heading needle beside this one is drawn
+    // again from the north this one now turns from (G31).
+    deviceNeedleFix = { lat: fix.lat, lng: fix.lng, bearing: fix.bearing, bearingReference: fix.bearingReference ?? null }
+    if (frameHeadingMagneticDeg !== null) setFrameHeadingNeedle(frameHeadingMagneticDeg)
   }
+  // Read out with its north (G31): magnetic from the page's own compass, true from Core Location in the iOS shell.
+  document.querySelector('#compass-ring svg')?.setAttribute('aria-label', fix.bearing !== null
+    ? `Compass heading ${bearingWithNorth(fix.bearing, bearingReferenceOf(fix) ?? 'magnetic')}`
+    : 'Compass heading indicator')
 }
 
 /**
@@ -5808,23 +5830,36 @@ function updateGeoIndicator(fix: GeoFix): void {
  * shows only after this scan commits an origin with a compass fix, and is hidden
  * otherwise, including when the calibration it describes is dropped
  * (`dropCalibrationDrawings`). The device needle in `updateGeoIndicator` is untouched.
+ *
+ * `bearingDeg` is the page compass's (pairedCompass), so from magnetic north. It is drawn from the north the device needle
+ * turns from, so the two are read against one north (G31, `inFixNorth`): turned to true with the declination at the fix
+ * where the device needle shows Core Location's true heading (the iOS shell), and as it is where that is magnetic. It is
+ * drawn again each time the device needle turns, whose north can change. Where the model has no declination there and then
+ * it stays magnetic beside a true device needle, and its label says so.
  */
 function setFrameHeadingNeedle(bearingDeg: number | null): void {
+  frameHeadingMagneticDeg = bearingDeg
+  drawFrameHeadingNeedle(bearingDeg === null ? null : inFixNorth(bearingDeg, deviceNeedleFix, new Date()))
+}
+
+/** The frame-heading needle and its label (`setFrameHeadingNeedle`): hidden for null, else turned by `deg` and labelled with its north. */
+function drawFrameHeadingNeedle(shown: { deg: number, north: NorthReference } | null): void {
   const needle = document.getElementById('compass-frame-needle') as SVGGElement | null
   const label = document.getElementById('geo-frame')
-  if (bearingDeg === null) {
+  if (shown === null) {
     if (needle) needle.classList.add('is-hidden')
     if (label) label.classList.add('is-hidden')
     return
   }
   if (needle) {
     needle.classList.remove('is-hidden')
-    needle.style.setProperty('--needle-rotate', `${bearingDeg}deg`)
+    needle.style.setProperty('--needle-rotate', `${shown.deg}deg`)
   }
   if (label) {
     label.classList.remove('is-hidden')
-    // A bearing that rounds up to 360 reads 0, as the compass readout does (`formatCompassSpin`).
-    label.textContent = `frame heading ${Math.round(bearingDeg) % 360}°`
+    // With its north, as every heading on the phone is (G31). A bearing that rounds up to 360 reads 0, as the compass
+    // readout does (`formatCompassSpin`).
+    label.textContent = `frame heading ${bearingWithNorth(shown.deg, shown.north)}`
   }
 }
 
@@ -5889,22 +5924,27 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
 
     if (placeholder) placeholder.classList.add('is-hidden')
 
-    // Fetch + plot all stored scan locations
+    // Fetch + plot all stored scan locations: where each scan's world places it (as corrected on the map), with an arrow along
+    // its heading and the heading's north in the popup (G28, G31, src/geo/scan-location-marker.ts).
     void fetch(apiUrl('/scan-locations'), { signal: AbortSignal.timeout(5000) }).then(async (r) => {
       if (!r.ok) return
-      const locations = await r.json() as Array<{ lat: number; lng: number; filename: string; address: string | null }>
+      const locations = await r.json() as ScanLocationEntry[]
       for (const loc of locations) {
-        const scanIcon = L.divIcon({
-          className: '',
-          html: '<div class="scan-geo-marker-scan"></div>',
-          iconSize: [8, 8],
-          iconAnchor: [4, 4],
-        })
-        const marker = L.marker([loc.lat, loc.lng], { icon: scanIcon })
-        // A text node, not markup: the address is whatever a scan was labelled with.
+        const look = scanLocationMarker(loc)
+        const scanIcon = L.divIcon({ className: '', html: look.html, iconSize: [look.size, look.size], iconAnchor: [look.size / 2, look.size / 2] })
+        const marker = L.marker([loc.lat, loc.lng], { icon: scanIcon, title: look.title })
+        // Text nodes, not markup: the address and the name are whatever a scan was labelled with. The first line is the one the
+        // popup always had (popupFirstLine); the name and the heading go under it.
+        const popup = document.createElement('div')
         const popupText = document.createElement('b')
         popupText.textContent = loc.address ?? loc.filename
-        marker.bindPopup(popupText, { maxWidth: 200 })
+        popup.append(popupText)
+        for (const line of look.lines) {
+          const el = document.createElement('div')
+          el.textContent = line
+          popup.append(el)
+        }
+        marker.bindPopup(popup, { maxWidth: 220 })
         marker.addTo(map)
       }
     }).catch(() => {/* server may be off */})

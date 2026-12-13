@@ -47,6 +47,7 @@ import { isQueuedOffline } from '../shared/offline-queue.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
+import { bearingReferenceOf } from '../geo/compass-heading.ts'
 import type { ObjectBox, ObjectFactSources, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import type { GeoSession } from '../world/geo-session.ts'
@@ -377,6 +378,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     geoAccuracy:     geoFix?.accuracy     ?? null,
     geoAltitudeM:    geoFix?.altitudeM    ?? null,
     geoBearing:      geoFix?.bearing      ?? null,
+    // The north geoBearing counts from (G31): 'magnetic' from the page's compass, 'true' from Core Location in the iOS shell.
+    geoBearingReference: bearingReferenceOf(geoFix),
     geoAddress:      geoFix?.address      ?? null,
     geoDisplayAddress: geoFix?.displayAddress ?? null,
     geoFixedAt:      geoFix?.fixedAt      ?? null,
@@ -761,6 +764,8 @@ async function uploadToServer(
       geoAltitudeM: geoFix?.altitudeM  ?? null,
       geoAccuracy: geoFix?.accuracy    ?? null,
       geoBearing: geoFix?.bearing      ?? null,
+      // Which north geoBearing counts from (G31): 'magnetic' or 'true', null without a bearing. A sidecar from before it is magnetic.
+      geoBearingReference: bearingReferenceOf(geoFix),
       geoAddress: geoFix?.address      ?? null,
       geoDisplayAddress: geoFix?.displayAddress ?? null,
       geoFixedAt: geoFix?.fixedAt      ?? null,

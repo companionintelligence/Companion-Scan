@@ -33,6 +33,21 @@
  * missing one breaks every provider's terms. A setting without a credit link is refused, so no
  * tile is shown without one.
  *
+ * ## Through the Scan server (`"proxy": true`)
+ *
+ * With `"proxy": true` in the setting the pages never ask the provider: the Scan server fetches
+ * each tile and serves it on its own origin at TILE_PROXY_PATH (server/gis/tile_proxy.ts, G3 of
+ * the 2026-12-04 geo review). `GET /capabilities` then reports `urlTemplate` as that same-origin
+ * path and `proxiedFrom` as the provider's host, never the provider's address, so a key in it
+ * stays on the server (`basemapFromEnv`); the server reads the address itself with
+ * `tileProxyFromEnv`. The provider sees the server's address and the tile coordinates, and not
+ * the visitor's IP address, cookies or Referer; the pages do not ask the per-device question,
+ * because no request of theirs leaves the Scan server's origin. Whether a provider's terms allow
+ * a server to fetch and keep its tiles for others is the owner's to check. OpenStreetMap's own
+ * tile servers are refused for this (`proxy-not-allowed`): the OSMF tile policy is written for
+ * direct, attributed, light use, and the Compass GIS proxy plan rules out putting an anonymous
+ * shared proxy in front of them.
+ *
  * ## What a tile request sends, and to whom
  *
  * The check and then each tile the map draws go to the tile host as a plain GET: the tile's
@@ -143,6 +158,7 @@ export const BASEMAP_CONFIG_PROBLEMS = [
   'no-attribution',
   'bad-attribution',
   'bad-zoom',
+  'proxy-not-allowed',
 ] as const
 
 export type BasemapConfigProblem = (typeof BASEMAP_CONFIG_PROBLEMS)[number]
@@ -161,6 +177,11 @@ export interface BasemapConfig {
   maxZoom: number
   /** True when the address carries an access key, or the setting says so. Used for the words only. */
   requiresKey: boolean
+  /**
+   * The provider's host (`host` or `host:port`) when the Scan server fetches the tiles for the pages: `urlTemplate` is then
+   * a path on the Scan server (TILE_PROXY_PATH), never the provider's address. Absent when the pages fetch the tiles.
+   */
+  proxiedFrom?: string
   problem?: BasemapConfigProblem
 }
 
@@ -267,8 +288,11 @@ export function normalizeBasemap(raw: unknown): BasemapConfig {
   if (kind === 'vector') return { ...noBasemap(), kind: 'vector' }
   if (kind !== 'raster') return noBasemap('unknown-kind')
 
+  // A server that fetches the tiles itself names the provider's host and its own path, and nothing else.
+  const proxiedFrom = source.proxiedFrom
+  if (proxiedFrom !== undefined && !isHostName(proxiedFrom)) return noBasemap('invalid')
   const template = typeof source.urlTemplate === 'string' ? source.urlTemplate.trim() : ''
-  const urlProblem = templateProblem(template)
+  const urlProblem = proxiedFrom === undefined ? templateProblem(template) : TILE_PROXY_TEMPLATES.includes(template) ? null : 'bad-template'
   if (urlProblem) return noBasemap(urlProblem)
   const credits = creditsOrProblem(source.attribution)
   if (!Array.isArray(credits)) return noBasemap(credits)
@@ -277,13 +301,79 @@ export function normalizeBasemap(raw: unknown): BasemapConfig {
   if (typeof zoom !== 'number' || !Number.isInteger(zoom) || zoom < 0 || zoom > ZOOM_LIMIT) return noBasemap('bad-zoom')
   if (source.requiresKey !== undefined && typeof source.requiresKey !== 'boolean') return noBasemap('invalid')
 
-  return {
+  const config: BasemapConfig = {
     kind: 'raster',
     urlTemplate: template,
     attribution: credits,
     maxZoom: zoom,
     requiresKey: typeof source.requiresKey === 'boolean' ? source.requiresKey : KEY_PARAMETER.test(template),
   }
+  if (typeof proxiedFrom === 'string') config.proxiedFrom = proxiedFrom
+  return config
+}
+
+/** Whether `value` is a host as a URL holds it (`host` or `host:port`, lower case), with nothing else around it. */
+function isHostName(value: unknown): value is string {
+  if (typeof value !== 'string' || value === '' || value.length > 261) return false
+  try {
+    const url = new URL(`https://${value}/`)
+    return url.host === value && url.username === '' && url.password === ''
+  } catch {
+    return false
+  }
+}
+
+// ── Through the Scan server ───────────────────────────────────────────────────
+
+/**
+ * Where the Scan server serves the tiles it fetches for the pages: `/map-tiles/{z}/{x}/{y}`, with `@2x` after the row for {r}.
+ * Not `/tiles`, which stays an ordinary same-origin path (a tile host on the page's own origin, as the section on caching says).
+ */
+export const TILE_PROXY_PATH = '/map-tiles'
+
+/** The two templates a proxied basemap may name: with {r} when the provider's has it, so a retina tile is asked for only then. */
+const TILE_PROXY_TEMPLATES = [`${TILE_PROXY_PATH}/{z}/{x}/{y}`, `${TILE_PROXY_PATH}/{z}/{x}/{y}{r}`]
+
+/**
+ * Whether `host` is one of OpenStreetMap's own tile servers: tile.openstreetmap.org, its lettered names, and the same under
+ * osm.org, OpenStreetMap's short domain. The Scan server does not fetch tiles from them for others (the module comment).
+ */
+export function isCommunityOsmTileHost(host: string | null): boolean {
+  if (!host) return false
+  const name = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '')
+  return /(^|\.)tile\.(openstreetmap|osm)\.org$/.test(name)
+}
+
+/** The setting as the environment holds it: the basemap, and whether the Scan server is to fetch its tiles. */
+function settingFromEnv(env: (name: string) => string | undefined): { config: BasemapConfig; proxy: boolean } {
+  const raw = (env(BASEMAP_ENV_VAR) ?? '').trim()
+  if (raw === '') return { config: noBasemap(), proxy: false }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(unwrapQuotes(raw))
+  } catch {
+    return { config: noBasemap('not-json'), proxy: false }
+  }
+  // A set value that is not an object (`null`, a number) is a mistake, not an absent setting.
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { config: noBasemap('invalid'), proxy: false }
+  const fields = parsed as Record<string, unknown>
+  // `proxiedFrom` is what a server reports, never what it is told: a setting that names it is not one this server wrote.
+  if (fields.proxiedFrom !== undefined) return { config: noBasemap('invalid'), proxy: false }
+  if (fields.proxy !== undefined && typeof fields.proxy !== 'boolean') return { config: noBasemap('invalid'), proxy: false }
+  const config = normalizeBasemap(parsed)
+  if (fields.proxy !== true || config.kind !== 'raster') return { config, proxy: false }
+  if (isCommunityOsmTileHost(tileHost(config.urlTemplate))) return { config: noBasemap('proxy-not-allowed'), proxy: false }
+  return { config, proxy: true }
+}
+
+/**
+ * The provider setting the Scan server's tile proxy fetches from (server/gis/tile_proxy.ts): the setting as written, its
+ * https address included, when MAP_TILE_SOURCE asks for `"proxy": true` and can be used. Null otherwise. It never goes to
+ * a page: `basemapFromEnv` is what the pages are told.
+ */
+export function tileProxyFromEnv(env: (name: string) => string | undefined): BasemapConfig | null {
+  const { config, proxy } = settingFromEnv(env)
+  return proxy ? config : null
 }
 
 /** A value wrapped in one pair of quotes loses them: Docker's --env-file keeps the quotes a shell would strip. */
@@ -295,20 +385,20 @@ function unwrapQuotes(value: string): string {
 /**
  * The basemap the environment asks for, as the server reports it. `env` is a getter over the
  * server's environment, the shape memory_push.ts's `configFromEnv` already takes, so this file
- * stays free of the server runtime. Unset or blank is no basemap.
+ * stays free of the server runtime. Unset or blank is no basemap. With `"proxy": true` it is the
+ * Scan server's own tile path, with the provider's host as `proxiedFrom` and its address left out.
  */
 export function basemapFromEnv(env: (name: string) => string | undefined): BasemapConfig {
-  const raw = (env(BASEMAP_ENV_VAR) ?? '').trim()
-  if (raw === '') return noBasemap()
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(unwrapQuotes(raw))
-  } catch {
-    return noBasemap('not-json')
+  const { config, proxy } = settingFromEnv(env)
+  if (!proxy) return config
+  return {
+    kind: 'raster',
+    urlTemplate: config.urlTemplate.includes('{r}') ? TILE_PROXY_TEMPLATES[1]! : TILE_PROXY_TEMPLATES[0]!,
+    attribution: config.attribution,
+    maxZoom: config.maxZoom,
+    requiresKey: config.requiresKey,
+    proxiedFrom: tileHost(config.urlTemplate) ?? '',
   }
-  // A set value that is not an object (`null`, a number) is a mistake, not an absent setting.
-  if (typeof parsed !== 'object' || parsed === null) return noBasemap('invalid')
-  return normalizeBasemap(parsed)
 }
 
 /** One sentence per problem code, for the boot log and the map. Plain words, no value from the setting. */
@@ -322,6 +412,7 @@ export function basemapProblemText(problem: BasemapConfigProblem): string {
     case 'no-attribution': return 'The setting has no credit link.'
     case 'bad-attribution': return 'A credit needs text and an https link, and there can be four at most.'
     case 'bad-zoom': return 'The deepest zoom must be a whole number from 0 to 22.'
+    case 'proxy-not-allowed': return 'The Scan server does not fetch tiles from OpenStreetMap\'s own tile servers for others: pick another provider.'
     case 'invalid': return 'The setting is not in the expected form.'
   }
 }

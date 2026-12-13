@@ -155,6 +155,22 @@ export async function urlTokenFor(path: string, use: UrlTokenUse, fetchFn: typeo
   return (await heldOrAsked(path, use, fetchFn))?.token ?? null
 }
 
+/** A URL token, and when to ask for the next one. */
+export interface UrlTokenLease {
+  token: string
+  /** ms since the epoch: from then on less than RENEW_MARGIN_MS is left of the token, and `urlTokenFor` asks for a new one. */
+  renewAt: number
+}
+
+/**
+ * `urlTokenFor`, with when to ask again, for a page that keeps making URLs of its own with the token in them, such as the
+ * map's tile addresses (src/geo/tile-access.ts): asking again at `renewAt` keeps every URL it makes on a token with time left.
+ */
+export async function urlTokenLease(path: string, use: UrlTokenUse, fetchFn: typeof fetch = fetch): Promise<UrlTokenLease | null> {
+  const token = await heldOrAsked(path, use, fetchFn)
+  return token ? { token: token.token, renewAt: token.expiresAt - RENEW_MARGIN_MS } : null
+}
+
 /**
  * The path a URL token for the server path `url` covers. By `name`, the file's name up to its first `.`, so one token
  * opens the files of one scan: `/scans/<name>.` covers `<name>.glb`, `<name>.floor-plan.svg`, and the files a page

@@ -36,7 +36,7 @@ import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
 import { describeObject } from './object-details'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
-import { readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
+import { buildSchematicMap, readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
@@ -51,6 +51,7 @@ import { MeasureTool } from './measure'
 import { installAreaMeasure } from './measure-area-tool'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
+import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
@@ -110,7 +111,11 @@ import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } 
 import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placement'
 import { isEarlierFrame } from './georeference-form'
 import { type LocationPanel, mountLocationPanel } from './georeference-panel'
+import { createPlaceGeorefMap } from './place-georef-map'
 import { compassNeedleRad } from '../world/enu'
+import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
+import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanGeoClientEnv } from '../world/scan-geo-client'
+import { createEditorMapPlane } from './map-plane-panel'
 import {
   FLAG_LAYER,
   LAYER_LABELS,
@@ -843,6 +848,7 @@ function startRenderLoop(): void {
     controls.update()
     if (scene) {
       updatePointCloudLOD()
+      mapPlane.frame()
       renderer.render(scene, camera)
       updateLabels()
       measure.updateLabel(camera)
@@ -1858,6 +1864,7 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
     : scan.status.replace('-', ' ')
   details.innerHTML = `
     <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\.glb$/, ''))}</div>
+    <div class="scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</div>
     <div class="scan-meta-block">${scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))}</div>
     <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
   `
@@ -1874,7 +1881,21 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
     void removeScanFromServer(scan, displayName, deleteBtn)
   })
 
-  item.append(checkbox, details, deleteBtn)
+  // The selected scan's own actions (the stylesheet shows them on the active row only): its place on the map (TAM-8) and
+  // its name and notes (TAM-9). Their clicks are theirs: the row's own click would select the scan again.
+  const actions = document.createElement('div')
+  actions.className = 'scan-item-actions'
+  actions.innerHTML = '<button type="button" data-scan-action="place" title="See and set where this scan is on a map">Place on map</button>'
+    + '<button type="button" data-scan-action="details">Name and notes</button>'
+  actions.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-scan-action]')
+    if (!button) return
+    event.stopPropagation()
+    if (button.dataset['scanAction'] === 'place') void openScanPlacement(scan.scanId)
+    else void openScanDetailsForm(item, scan.scanId)
+  })
+
+  item.append(checkbox, details, deleteBtn, actions)
   item.addEventListener('click', () => {
     // Scan selection opens its identified-item inventory; object picking still
     // opens Edit for direct annotation.
@@ -1917,6 +1938,208 @@ async function removeScanFromServer(
   } finally {
     button.disabled = false
   }
+}
+
+// ─── A scan's place on the map, its name and notes (TAM-8, TAM-9) ────────────
+
+/**
+ * How the map placement editor and the details form reach the server: the page's fetch, the world routes' access token,
+ * and the header that keeps a service worker from queueing a save (src/world/scan-geo-client.ts says why).
+ */
+function scanGeoEnv(): ScanGeoClientEnv {
+  return { fetchFn: (url, init) => fetch(url, init), url: withAccessToken, noQueue: noQueueHeaders }
+}
+
+/** The box round a scan's geometry in its own frame, or null when nothing of it is drawn yet. */
+function scanLocalBounds(root: THREE.Object3D): { min: Vec3; max: Vec3 } | null {
+  root.updateMatrixWorld(true)
+  const toScan = new THREE.Matrix4().copy(root.matrixWorld).invert()
+  const box = new THREE.Box3()
+  const part = new THREE.Box3()
+  const toPart = new THREE.Matrix4()
+  root.traverse((node) => {
+    const geometry = (node as { geometry?: unknown }).geometry
+    if (!(geometry instanceof THREE.BufferGeometry) || !geometry.getAttribute('position')) return
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return
+    box.union(part.copy(geometry.boundingBox).applyMatrix4(toPart.multiplyMatrices(toScan, node.matrixWorld)))
+  })
+  if (box.isEmpty()) return null
+  return { min: { x: box.min.x, y: box.min.y, z: box.min.z }, max: { x: box.max.x, y: box.max.y, z: box.max.z } }
+}
+
+/**
+ * What the map placement editor draws of a scan, in its own frame: the floors and walls the Room map draws of it alone (its
+ * planes, else its floor-plan file when that is in the scan's frame: `buildSchematicMap` makes that call), else the rectangle
+ * of its bounds. Nothing for a scan that is not drawn: the editor then shows its origin, circle and heading only.
+ */
+function scanFootprint(scanId: string): FootprintShape[] {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded?.loaded) return []
+  const model = buildSchematicMap([{
+    scanId,
+    name: loaded.manifest.name || loaded.manifest.filename,
+    data: scanMapData(loaded.root),
+    plan: floorPlanFiles.get(scanId)?.plan ?? null,
+  }])
+  const shapes = planFootprint({
+    walls: model.walls.map((wall) => [wall.a, wall.b] as const),
+    rooms: model.floors.map((floor) => floor.points),
+  })
+  if (shapes.length > 0) return shapes
+  const box = boundsFootprint(scanLocalBounds(loaded.root))
+  return box ? [box] : []
+}
+
+/**
+ * The map placement editor saved where a scan is, or found it moved by someone else: put the scan where the server has it,
+ * and read the world again for the patch that did it (the Undo of the Edit panel and the scan's chips read the log).
+ */
+function scanPlacedOnMap(scanId: string, placement: number[]): void {
+  const loaded = loadedScans.get(scanId)
+  if (loaded) {
+    applyMatrix(loaded.root, placement)
+    // The server holds this placement: it is not a move waiting to be saved.
+    stitch?.markSaved(loaded.root, placement)
+    // A gizmo on the scan stands on where the scan is now, or its next drag would start from where it was.
+    if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)
+    updateTransformReadout()
+  }
+  // A nudge in the 3D view that the dialog's save replaced, or its own save, is in step with the server again.
+  mapPlane.scanPlaced(scanId, placement)
+  void refreshWorldScans()
+}
+
+const geoPlacement = createGeoPlacementMap({
+  worldSlug: () => world?.shareSlug ?? null,
+  env: scanGeoEnv,
+  footprintOf: scanFootprint,
+  placed: scanPlacedOnMap,
+})
+
+/** A nudge against the map plane moved a scan, not saved yet: it shows there, and a gizmo on it stands where it is now. */
+function scanNudgedOnMap(scanId: string, placement: number[]): void {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded) return
+  applyMatrix(loaded.root, placement)
+  if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)
+  updateTransformReadout()
+}
+
+/** The map at true scale under the scans, its View toggle and panel, and a scan's nudge against it (./map-plane-panel.ts). */
+const mapPlane = createEditorMapPlane({
+  scene: () => scene,
+  world: () => world,
+  camera: () => camera ?? null,
+  renderer: () => renderer ?? null,
+  selectedScanId: () => selectedScanId,
+  scanRoot: (scanId) => loadedScans.get(scanId)?.root ?? null,
+  nudged: scanNudgedOnMap,
+  placed: scanPlacedOnMap,
+  worldSlug: () => world?.shareSlug ?? null,
+  env: scanGeoEnv,
+  footprintOf: scanFootprint,
+})
+
+async function openScanPlacement(scanId: string): Promise<void> {
+  const loaded = loadedScans.get(scanId)
+  // The map starts from where the server has the scan, and a save there replaces a move in the 3D view that is not saved.
+  if (loaded?.loaded && stitch?.isUnsaved(loaded.root)
+    && !confirm('This scan has a move that is not saved. The map shows it where it was last saved, and saving on the map replaces the move. Open the map?')) return
+  // The scan's floor plan, when it has one, is its footprint on the map. A slow read does not hold the map up for long.
+  await Promise.race([ensureFloorPlanFiles([scanId]), delay(1500)])
+  await geoPlacement.open(scanId)
+}
+
+/** Puts a scan's saved name and notes on its row, and on the world the editor holds, so every list that names it agrees. */
+function showScanDetails(details: ScanDetailsAnswer): void {
+  for (const row of [world?.scans.find((scan) => scan.scanId === details.scanId), loadedScans.get(details.scanId)?.manifest]) {
+    if (!row) continue
+    row.name = details.name
+    if (details.notes) row.notes = details.notes
+    else delete row.notes
+  }
+  const item = scanItems.get(details.scanId)
+  const nameEl = item?.querySelector<HTMLElement>('.scan-name')
+  if (nameEl) nameEl.textContent = details.name
+  const notesEl = item?.querySelector<HTMLElement>('.scan-notes')
+  if (notesEl) {
+    notesEl.textContent = details.notes ?? ''
+    notesEl.hidden = !details.notes
+  }
+}
+
+/**
+ * The form under a scan's row that names it and keeps notes about it (TAM-9). It reads the name, the notes and their
+ * revision first, and a save names that revision: one made meanwhile somewhere else is shown, not overwritten unseen.
+ */
+async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<void> {
+  if (!world) return
+  const slug = world.shareSlug
+  item.querySelector('.scan-details-form')?.remove()
+  const form = document.createElement('form')
+  form.className = 'scan-details-form'
+  form.noValidate = true
+  // The lengths are the server's caps (SCAN_NAME_MAX_LENGTH and SCAN_NOTES_MAX_LENGTH, server/world/scan_details.ts).
+  form.innerHTML = `
+    <label>Name <input name="name" maxlength="120" autocomplete="off" disabled></label>
+    <label>Notes <textarea name="notes" rows="3" maxlength="4000" disabled></textarea></label>
+    <div class="scan-details-status" role="status" aria-live="polite">Reading the name and notes…</div>
+    <div class="scan-details-actions"><button type="submit" disabled>Save</button><button type="button" data-action="cancel">Cancel</button></div>`
+  // The form's clicks and keys are its own: a click on the row would select the scan again and move the camera to it.
+  form.addEventListener('click', (event) => event.stopPropagation())
+  form.addEventListener('keydown', (event) => {
+    event.stopPropagation()
+    if (event.key === 'Escape') form.remove()
+  })
+  form.querySelector('[data-action="cancel"]')?.addEventListener('click', () => form.remove())
+  item.appendChild(form)
+  const nameInput = form.querySelector<HTMLInputElement>('input[name="name"]')!
+  const notesInput = form.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!
+  const saveButton = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  const status = form.querySelector<HTMLElement>('.scan-details-status')!
+
+  const read = await fetchScanDetails(slug, scanId, scanGeoEnv())
+  if (!form.isConnected) return
+  if (!read) {
+    status.textContent = 'Could not read this scan\'s name and notes. Check the connection and try again.'
+    return
+  }
+  let revision = read.revision
+  nameInput.value = read.name
+  notesInput.value = read.notes ?? ''
+  for (const control of [nameInput, notesInput, saveButton]) control.disabled = false
+  status.textContent = ''
+  nameInput.focus()
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    void (async () => {
+      const name = nameInput.value.trim()
+      if (!name) {
+        status.textContent = 'A scan needs a name.'
+        return
+      }
+      saveButton.disabled = true
+      status.textContent = 'Saving…'
+      const notes = notesInput.value.trim() === '' ? null : notesInput.value
+      const outcome = await saveScanDetails(slug, scanId, revision, { name, notes }, scanGeoEnv())
+      saveButton.disabled = false
+      if (!form.isConnected) return
+      if (outcome.status === 'saved') {
+        showScanDetails(outcome.details)
+        form.remove()
+        void refreshWorldScans()
+      } else if (outcome.status === 'conflict') {
+        // Someone else saved meanwhile: the row shows theirs, the form keeps these, and a second Save replaces theirs.
+        revision = outcome.current.revision
+        showScanDetails(outcome.current)
+        status.textContent = `This scan was renamed or its notes changed elsewhere while this was open: it is now "${outcome.current.name}". Save again to replace that with what is here, or Cancel to keep it.`
+      } else {
+        status.textContent = outcome.status === 'invalid' ? outcome.reasons.join(' ') : outcome.reason
+      }
+    })()
+  })
 }
 
 /**
@@ -6212,6 +6435,14 @@ function updateWorldHud(): void {
 /** The Place location and heading panel (src/viewer/georeference-panel.ts): a location saved there places the world's scans again. */
 let locationPanel: LocationPanel | null | undefined
 
+/** The Place's own origin and heading on the map (G29, src/viewer/place-georef-map.ts), opened from the panel; its saves are the panel's. */
+const placeGeorefMap = createPlaceGeorefMap({
+  projectId: () => activeProjectId,
+  world: () => world,
+  footprintOf: scanFootprint,
+  changed: () => void loadWorldProject(),
+})
+
 /** The "Mirrored placement" flag of an older world, and the action that opens the Place location panel. */
 function renderPlacementFlag(): void {
   const host = document.getElementById('placement-flag')
@@ -6224,6 +6455,7 @@ function renderPlacementFlag(): void {
       projectId: () => activeProjectId,
       worldIsMirrored: () => world !== null && mirroredPlacementCount(world) > 0,
       worldChanged: () => void loadWorldProject(),
+      placeOnMap: () => void placeGeorefMap.open(),
     })
     host.addEventListener('click', (event) => {
       if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()

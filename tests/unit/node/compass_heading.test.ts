@@ -580,10 +580,14 @@ test('the raw sample keeps the numbers as delivered, and null where a field is n
 
 // ── What the app says about the compass ──────────────────────────────────────────────────────
 
-test('source shape: the export summary calls the compass bearing magnetic, not true north', () => {
-  // The line is user-visible text in a file that cannot be run here (it downloads and uploads), so it is read as source.
+test('source shape: the export summary says which north the compass bearing counts from, and never claims true north for it', () => {
+  // Since G31 the fix's bearing is from true north in the iOS shell (Core Location) and magnetic on the web, so the row says the
+  // fix's own north, magnetic when it names none; tests/unit/node/wp-geo-map-bearing-reference.test.ts runs it with both.
   const summary = read('src/export/summary.ts')
-  assert.ok(summary.includes('° (magnetic north) |`'), 'the Compass Bearing row says which north it is')
+  assert.ok(
+    summary.includes('`| Compass Bearing | ${bearingWithNorth(geoFix.bearing, bearingReferenceOf(geoFix) ?? \'magnetic\')} |`'),
+    'the Compass Bearing row says which north it is',
+  )
   assert.ok(!/true[- ]north/i.test(summary), 'and nothing in it says true north')
 })
 
