@@ -19,11 +19,25 @@
  *     z=11  +-----------+
  */
 import * as fs from 'node:fs/promises'
+import sharp from 'sharp'
 import { scanGlb } from '../../tests/unit/server/agent_mcp_glb_fixture.ts'
 
 export const PLACE_ID = 'example-flat'
 export const PLACE_NAME = 'Example Flat'
 export const PLACE_SLUG = `project-${PLACE_ID}`
+export const OFFICE_ID = 'example-office'
+export const OFFICE_NAME = 'Example Office'
+export const OFFICE_SLUG = `project-${OFFICE_ID}`
+export const STORE_ID = 'example-warehouse'
+export const STORE_NAME = 'Example Warehouse'
+export const STORE_SLUG = `project-${STORE_ID}`
+
+/**
+ * What the Place stores about where it is, and no answer may carry: a street address (in the Places registry and in each scan's
+ * sidecar) and a GPS fix. The agent server cuts the address from every answer and never reads the fix into one.
+ */
+export const ADDRESS = '14 Example Lane, Testville'
+export const GEO = { lat: 12.3456, lng: 65.4321 }
 
 const AREAS = [
   { areaId: 'area-flat', name: 'Example Flat', kind: 'site', parentAreaId: null },
@@ -117,8 +131,32 @@ const STUDY_DAY_2 = [
   d('backpack', 0.5, 10.7, { colors: ['blue'], materials: ['fabric'] }),
 ]
 
+const OFFICE_WALK: WalkSpec = {
+  base: '1793600000000_office-walk', session: 'sess-office-walk', name: 'Office walk', area: '', capturedAt: '2026-11-05T10:00:00.000Z',
+  detections: [d('monitor', 1.0, 1.0, { colors: ['black'] }), d('monitor', 2.0, 1.0, { colors: ['black'] }), d('desk', 1.5, 1.5, { colors: ['white'], materials: ['wood'] }), d('chair', 1.5, 2.2, { colors: ['grey'] })],
+}
+const OFFICE_ROOM: Rect = { x0: 0, z0: 0, x1: 3, z1: 3 }
+
+/**
+ * A warehouse of 70 boxes on a 10 x 7 grid, walked 45 times, each walk seeing 20 of them, so the Place holds more scans and
+ * more objects than one answer lists (an answer's lists stop at 40 scans and 50 objects, and say how many come after).
+ */
+export const STORE_BOXES = 70
+export const STORE_WALKS = 45
+const STORE_ROOM: Rect = { x0: 30, z0: 0, x1: 40, z1: 7 }
+function storeWalks(): WalkSpec[] {
+  return Array.from({ length: STORE_WALKS }, (_, i) => ({
+    base: `${1796000000000 + i * 1000}_store-walk-${i}`, session: `sess-store-walk-${i}`, name: `Store walk ${i + 1}`, area: '',
+    capturedAt: new Date(Date.UTC(2026, 11, 1, 8, i)).toISOString(),
+    detections: Array.from({ length: 20 }, (_, k) => {
+      const box = (i * 7 + k * 3) % STORE_BOXES
+      return d('box', 30.5 + (box % 10), 0.5 + Math.floor(box / 10))
+    }),
+  }))
+}
+
 const WALKS: WalkSpec[] = [
-  { base: '1793500000000_flat-living-nov-1', session: 'sess-flat-living-nov-1', name: 'Living room, 1 Nov', area: 'area-living', capturedAt: '2026-11-01T18:00:00.000Z', detections: LIVING_DAY_1 },
+  { base: '1793500000000_flat-living-nov-1', session: 'sess-flat-living-nov-1', name: `Living room, 1 Nov, at ${ADDRESS}`, area: 'area-living', capturedAt: '2026-11-01T18:00:00.000Z', detections: LIVING_DAY_1 },
   { base: '1793500100000_flat-kitchen-nov-1', session: 'sess-flat-kitchen-nov-1', name: 'Kitchen, 1 Nov', area: 'area-kitchen', capturedAt: '2026-11-01T18:10:00.000Z', detections: [
     d('refrigerator', 13.5, 0.5, { colors: ['white'], materials: ['metal'] }),
     d('kettle', 11.0, 0.4, { colors: ['red'] }),
@@ -180,35 +218,75 @@ export const TRUTH = {
 } as const
 
 export interface SceneDirs { scansDir: string; sessionsDir: string; projectsFile: string }
+export interface SceneOptions {
+  /** Adds the warehouse: more scans and objects than one answer lists. */
+  big?: boolean
+}
 
-/** Writes the Place, its scans, their sidecars, floor plans and camera paths where the server finds them at boot. */
-export async function writeScene(dirs: SceneDirs): Promise<void> {
-  const place = { projectId: PLACE_ID, name: PLACE_NAME, createdAt: 1793000000000, updatedAt: 1795200000000, floors: [], areas: AREAS }
-  await fs.writeFile(dirs.projectsFile, JSON.stringify([place]))
+/** A camera frame: a wall colour over a floor colour, nudged a little by `i` so the frames are not all alike. */
+async function frameJpeg(wall: [number, number, number], floor: [number, number, number], i: number): Promise<Buffer> {
+  const [w, h] = [64, 48]
+  const raw = Buffer.alloc(w * h * 3)
+  for (let y = 0; y < h; y++) {
+    const rgb = y < h / 2 ? wall : floor
+    for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) raw[(y * w + x) * 3 + c] = Math.max(0, Math.min(255, rgb[c]! + ((i * 3) % 7) - 3))
+  }
+  return sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 90 }).toBuffer()
+}
+
+const FRAMES_PER_WALK = 6
+
+async function writeWalk(
+  dirs: SceneDirs, projectId: string, walk: WalkSpec, room: Rect, glb: Uint8Array,
+  options: { geo: boolean; frames: boolean; floorPlan: boolean },
+): Promise<void> {
+  await fs.writeFile(`${dirs.scansDir}/${walk.base}.glb`, glb)
+  await fs.writeFile(`${dirs.scansDir}/${walk.base}.json`, JSON.stringify({
+    projectId,
+    scanName: walk.name,
+    ...(walk.area ? { areaId: walk.area } : {}),
+    capturedAt: walk.capturedAt,
+    sessionId: walk.session,
+    device: { model: 'Example Phone' },
+    calibrationMethod: 'two-point-ground',
+    calibrationStatus: 'verified',
+    // A phone's own AR runtime measures in metres.
+    scaleKind: 'metric',
+    // Every scan is drawn in the Place's own frame already, so its session-to-Place transform is the identity.
+    projectTransform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    // Where the phone was and what the street is called: stored with the scan, and never in an answer.
+    ...(options.geo ? { geoLat: GEO.lat, geoLng: GEO.lng, geoAccuracy: 5, geoAddress: ADDRESS, geoDisplayAddress: ADDRESS } : {}),
+    detections: walk.detections,
+  }))
+  if (options.floorPlan) await fs.writeFile(`${dirs.scansDir}/${walk.base}.floor-plan.json`, JSON.stringify(floorPlanOf(room)))
+  await fs.mkdir(`${dirs.sessionsDir}/${walk.session}`, { recursive: true })
+  await fs.writeFile(
+    `${dirs.sessionsDir}/${walk.session}/keyframes.jsonl`,
+    pathAround(room).map((p, i) => JSON.stringify({ index: i, pose: { position: { x: p.x, y: 1.4, z: p.z } } })).join('\n') + '\n',
+  )
+  if (options.frames) {
+    // Off-white walls over a brown floor, as the palette check expects to find them.
+    for (let i = 1; i <= FRAMES_PER_WALK; i++) {
+      await fs.writeFile(`${dirs.sessionsDir}/${walk.session}/kf-${String(i).padStart(6, '0')}.jpg`, await frameJpeg([232, 226, 212], [120, 80, 50], i))
+    }
+  }
+}
+
+/** Writes the Places, their scans, sidecars, floor plans, camera paths and frames where the server finds them at boot. */
+export async function writeScene(dirs: SceneDirs, options: SceneOptions = {}): Promise<void> {
+  const created = { createdAt: 1793000000000, updatedAt: 1795200000000, floors: [] }
+  const places: Array<Record<string, unknown>> = [
+    { projectId: PLACE_ID, name: PLACE_NAME, ...created, areas: AREAS, address: ADDRESS },
+    { projectId: OFFICE_ID, name: OFFICE_NAME, ...created },
+  ]
+  if (options.big) places.push({ projectId: STORE_ID, name: STORE_NAME, ...created })
+  await fs.writeFile(dirs.projectsFile, JSON.stringify(places))
   const glb = await scanGlb()
   for (const walk of WALKS) {
-    const room = ROOMS[walk.area]!
-    await fs.writeFile(`${dirs.scansDir}/${walk.base}.glb`, glb)
-    await fs.writeFile(`${dirs.scansDir}/${walk.base}.json`, JSON.stringify({
-      projectId: PLACE_ID,
-      scanName: walk.name,
-      areaId: walk.area,
-      capturedAt: walk.capturedAt,
-      sessionId: walk.session,
-      device: { model: 'Example Phone' },
-      calibrationMethod: 'two-point-ground',
-      calibrationStatus: 'verified',
-      // A phone's own AR runtime measures in metres.
-      scaleKind: 'metric',
-      // Every scan is drawn in the Place's own frame already, so its session-to-Place transform is the identity.
-      projectTransform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-      detections: walk.detections,
-    }))
-    await fs.writeFile(`${dirs.scansDir}/${walk.base}.floor-plan.json`, JSON.stringify(floorPlanOf(room)))
-    await fs.mkdir(`${dirs.sessionsDir}/${walk.session}`, { recursive: true })
-    await fs.writeFile(
-      `${dirs.sessionsDir}/${walk.session}/keyframes.jsonl`,
-      pathAround(room).map((p, i) => JSON.stringify({ index: i, pose: { position: { x: p.x, y: 1.4, z: p.z } } })).join('\n') + '\n',
-    )
+    await writeWalk(dirs, PLACE_ID, walk, ROOMS[walk.area]!, glb, { geo: true, frames: true, floorPlan: true })
+  }
+  await writeWalk(dirs, OFFICE_ID, OFFICE_WALK, OFFICE_ROOM, glb, { geo: false, frames: true, floorPlan: true })
+  if (options.big) {
+    for (const walk of storeWalks()) await writeWalk(dirs, STORE_ID, walk, STORE_ROOM, glb, { geo: false, frames: false, floorPlan: false })
   }
 }

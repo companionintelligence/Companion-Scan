@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { FIXTURE_SECRETS, glbJson } from '../../tests/unit/server/agent_mcp_glb_fixture.ts'
-import { TRUTH } from './scene.ts'
+import { ADDRESS, GEO, STORE_BOXES, STORE_WALKS, TRUTH } from './scene.ts'
 
 const outDir = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? `${tmpdir()}/agent-mcp-scene`
 const listOnly = process.argv.includes('--list')
@@ -168,7 +168,7 @@ const QUESTIONS: Question[] = [
   {
     ask: 'What colour is the furniture?',
     tool: 'room_colors', args: {},
-    expect: 'Mostly brown (wood), with black and grey pieces. (No camera frames in this scene, so no wall palette.)',
+    expect: 'Mostly brown (wood), with black and grey pieces; from the camera frames, off-white walls above and a brown floor below.',
     check: (a) => {
       const overall = ((a['objectColors'] as Answer)['overall'] as Answer[]).map((c) => c['value'] as string)
       return ['brown', 'black', 'grey'].every((c) => overall.includes(c)) ? null : `got ${overall.join(', ')}`
@@ -185,7 +185,10 @@ if (listOnly) {
   process.exit(0)
 }
 
-const conn = JSON.parse(await fs.readFile(`${outDir}/connection.json`, 'utf8')) as { localUrl: string; keys: Record<string, string>; place: string }
+const conn = JSON.parse(await fs.readFile(`${outDir}/connection.json`, 'utf8')) as {
+  localUrl: string; keys: Record<string, string>; place: string; otherPlace: string; storePlace: string | null
+  variant: { photos: boolean; values: boolean; signIn: boolean; big: boolean }; writers: Record<string, string>
+}
 const url = new URL(conn.localUrl)
 const origin = url.origin
 const key = conn.keys['ask']!
@@ -205,7 +208,11 @@ try {
   note('the server names itself companion-scan', info?.name === 'companion-scan', `got ${info?.name}`)
   const tools = (await client.listTools()).tools
   const names = tools.map((t) => t.name).sort()
-  note('the 11 tools, and no photo tool while AGENT_MCP_PHOTOS is off', names.length === 11 && !names.includes('get_scan_photo'), `got ${names.join(', ')}`)
+  note(
+    conn.variant.photos ? 'the 12 tools, the photo tool among them (AGENT_MCP_PHOTOS=1)' : 'the 11 tools, and no photo tool while AGENT_MCP_PHOTOS is off',
+    conn.variant.photos ? names.length === 12 && names.includes('get_scan_photo') : names.length === 11 && !names.includes('get_scan_photo'),
+    `got ${names.join(', ')}`,
+  )
   note('every tool is read-only and closed-world', tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations?.openWorldHint === false), 'a tool is not annotated read-only')
   note('every tool declares an output schema', tools.every((t) => t.outputSchema !== undefined), 'a tool has none')
 
@@ -232,13 +239,14 @@ try {
   const everything = JSON.stringify(transcript)
   const forbidden: Array<[string, RegExp | string]> = [
     ['an agent key', key], ['a URL', /https?:\/\//], ['this server\'s address', /127\.0\.0\.1|localhost|\.ts\.net/],
+    ['the street address the Place stores', /Example Lane|Testville/], ['the GPS fix its scans store', new RegExp(`${GEO.lat}|${GEO.lng}`)],
     ['a fixture street address', '1 Fixture Street'], ['a GPS coordinate', /37\.7749|122\.4194/], ['a member token', /viewer-[0-9a-f]{8}/],
   ]
   for (const [what, pattern] of forbidden) {
     const found = typeof pattern === 'string' ? everything.includes(pattern) : pattern.test(everything)
     note(`no answer holds ${what}`, !found, 'found in an answer')
   }
-  note('no object value is given while AGENT_MCP_VALUES is off', !/estimatedValue|"currency"/.test(everything), 'a value is in an answer')
+  if (!conn.variant.values) note('no object value is given while AGENT_MCP_VALUES is off', !/estimatedValue|"currency"/.test(everything), 'a value is in an answer')
 
   // The 3D model: its path is given, the file downloads with the agent's key, and holds nothing the answers may not.
   const model = await client.callTool({ name: 'get_3d_model', arguments: {} }) as { structuredContent?: Answer }
@@ -257,6 +265,92 @@ try {
   }
 } finally {
   await client.close().catch(() => {})
+}
+
+// More than one Place, the address and the camera frames.
+type Called = { error: string | null; data: Answer | null; content: Array<Record<string, any>> }
+async function callWith(bearer: string, name: string, args: Record<string, unknown> = {}): Promise<Called> {
+  const c = await connect(bearer)
+  try {
+    await c.listTools()
+    const res = await c.callTool({ name, arguments: args }) as { isError?: boolean; content: Array<Record<string, any>>; structuredContent?: Answer }
+    return res.isError ? { error: String(res.content[0]?.['text']), data: null, content: res.content } : { error: null, data: res.structuredContent ?? null, content: res.content }
+  } catch (error) {
+    return { error: String(error), data: null, content: [] }
+  } finally {
+    await c.close().catch(() => {})
+  }
+}
+
+const described = await callWith(key, 'describe_place')
+const scanNames = ((described.data?.['scans'] ?? []) as Answer[]).map((s) => String(s['name']))
+note('a scan named with the Place\'s street address reads [address]', scanNames.some((n) => n.includes('[address]')) && !scanNames.some((n) => n.includes('Example Lane')), `got ${scanNames.join(' | ')}`)
+
+const palette = (await callWith(key, 'room_colors')).data?.['framePalette'] as Answer | null | undefined
+const colorNames = (part: unknown) => (((part as Answer | undefined)?.['colors'] ?? []) as Answer[]).map((c) => String(c['name']))
+note('room_colors reads the camera frames: off-white walls above, brown below', (palette?.['framesSampled'] as number) > 0 && colorNames(palette?.['upperFrames']).includes('off-white') && colorNames(palette?.['lowerFrames']).includes('brown'), `got ${JSON.stringify(palette)?.slice(0, 200)}`)
+
+const both = await callWith(conn.keys['both']!, 'list_places')
+note('two keys in one header open both Places', JSON.stringify(((both.data?.['places'] ?? []) as Answer[]).map((p) => p['name']).sort()) === JSON.stringify([TRUTH.place, 'Example Office'].sort()), `got ${JSON.stringify(both.data ?? both.error)?.slice(0, 160)}`)
+const ambiguous = await callWith(conn.keys['both']!, 'describe_place')
+note('with two Places open, a tool that needs one says to name it', ambiguous.error !== null && /2 Places.*place/.test(ambiguous.error), `got ${JSON.stringify(ambiguous.data ?? ambiguous.error)?.slice(0, 160)}`)
+const other = await callWith(key, 'describe_place', { place: conn.otherPlace })
+note('a key opens its own Place only: the flat\'s key cannot read the office', other.error !== null && other.data === null, 'the flat\'s key read the office')
+const office = await callWith(conn.keys['office']!, 'describe_place')
+note('the office key reads the office, and none of the flat', JSON.stringify(office.data?.['scans'] ?? null).includes('Office walk') && !JSON.stringify(office.data ?? {}).includes('Living room'), `got ${JSON.stringify(office.data ?? office.error)?.slice(0, 160)}`)
+
+// Tokens that can write or comment (and with sign-in on, a Companion session) are refused: an agent's configuration never holds one.
+for (const [role, token] of Object.entries(conn.writers)) {
+  note(`a ${role} token is refused: an agent only reads`, (await statusOf(token)) === 401, 'it was not answered 401')
+}
+
+if (conn.variant.photos) {
+  const scan = (described.data?.['scans'] as Answer[])[0]!
+  const photo = await callWith(key, 'get_scan_photo', { scan: scan['scan'], frame: 0 })
+  const image = photo.content.find((c) => c['type'] === 'image')
+  const head = image ? Buffer.from(String(image['data']), 'base64').subarray(0, 2).toString('hex') : ''
+  note('get_scan_photo hands over one camera frame as a JPEG', image?.['mimeType'] === 'image/jpeg' && head === 'ffd8', `got ${JSON.stringify(photo.error ?? photo.content.map((c) => c['type']))}`)
+  note('a frame past the last is refused', (await callWith(key, 'get_scan_photo', { scan: scan['scan'], frame: 99 })).error !== null, 'frame 99 was answered')
+} else {
+  note('get_scan_photo is not there to call while AGENT_MCP_PHOTOS is off', (await callWith(key, 'get_scan_photo', { frame: 0 })).error !== null, 'the call was answered')
+}
+
+if (conn.variant.values) {
+  const study = (await callWith(key, 'inventory', { area: 'Study' })).data
+  const area = (study?.['areas'] as Answer[] | undefined)?.[0]
+  const drill = ((area?.['objects'] ?? []) as Answer[]).find((o) => o['label'] === 'drill')
+  const value = drill?.['value'] as Answer | undefined
+  const total = ((area?.['value'] ?? []) as Answer[])[0]
+  note(
+    'with AGENT_MCP_VALUES=1 the drill\'s value is there as a figure (120 USD, the vision model\'s estimate), and the Area adds it up',
+    study?.['values'] === true && value?.['value'] === 120 && value?.['unit'] === 'USD' && value?.['basis'] === 'estimated' && total?.['value'] === 120 && total?.['method'] === 'sum-of-values',
+    `got ${JSON.stringify({ value, total })?.slice(0, 240)}`,
+  )
+}
+
+if (conn.variant.big && conn.storePlace) {
+  const wh = conn.keys['warehouse']!
+  const listed = await callWith(wh, 'list_places')
+  note(`the warehouse has ${STORE_WALKS} scans`, ((listed.data?.['places'] as Answer[] | undefined)?.[0]?.['scans']) === STORE_WALKS, `got ${JSON.stringify(listed.data ?? listed.error)?.slice(0, 160)}`)
+  const whDescribed = await callWith(wh, 'describe_place')
+  const shown = (whDescribed.data?.['scans'] as Answer[] | undefined)?.length ?? 0
+  note('describe_place lists the 40 newest scans, and says so', shown === 40, `listed ${shown}`)
+  const counted = await callWith(wh, 'count_objects', { label: 'box' })
+  note(`every one of the ${STORE_BOXES} boxes is counted, though no answer lists them all`, (counted.data?.['total'] as Answer | undefined)?.['value'] === STORE_BOXES, `got ${(counted.data?.['total'] as Answer | undefined)?.['value']}`)
+  const ids = new Set<string>()
+  let offset = 0
+  let biggest = 0
+  let pages = 0
+  for (; pages < 10; pages++) {
+    const page = await callWith(wh, 'list_objects', { label: 'box', offset })
+    const objs = (page.data?.['objects'] ?? []) as Answer[]
+    biggest = Math.max(biggest, JSON.stringify(page.data ?? {}).length)
+    for (const o of objs) ids.add(String(o['id']))
+    const truncated = Number(page.data?.['truncated'] ?? 0)
+    if (!(truncated > 0) || objs.length === 0) break
+    offset += objs.length
+  }
+  note(`list_objects pages through all ${STORE_BOXES} boxes with offset, each page under about 40,000 characters`, ids.size === STORE_BOXES && pages >= 1 && biggest <= 42_000, `got ${ids.size} boxes in ${pages + 1} pages, the biggest page ${biggest} characters`)
 }
 
 // Who may call: no key and a wrong or revoked key are refused at the door, whatever they ask (HTTP 401, as the status is seen

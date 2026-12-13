@@ -14,13 +14,16 @@
  *   SCENE_AGENT_HOST    the host name an agent reaches the server by, in the config it writes (default 127.0.0.1;
  *                       host.docker.internal for an agent in Docker Desktop)
  *   SCENE_VALUES=1      AGENT_MCP_VALUES=1 on the server, to test that path too
+ *   SCENE_PHOTOS=1      AGENT_MCP_PHOTOS=1: the get_scan_photo tool, which hands an agent camera frames
+ *   SCENE_SIGN_IN=1     the server with Companion sign-in on (an issuer on a port that refuses, so nothing leaves the machine)
+ *   SCENE_BIG=1         adds a warehouse Place of 45 scans and 70 boxes, more than one answer lists
  */
 import * as fs from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { agentSetup } from '../../src/agents/agent-setup.ts'
-import { startServer, worldTokens } from '../../tests/unit/server/server_core_harness.ts'
-import { PLACE_SLUG, writeScene } from './scene.ts'
+import { companionSession, SIGN_IN_ON, startServer, worldTokens } from '../../tests/unit/server/server_core_harness.ts'
+import { OFFICE_SLUG, PLACE_SLUG, STORE_SLUG, writeScene } from './scene.ts'
 
 const outDir = process.argv[2] ?? `${tmpdir()}/agent-mcp-scene`
 const AGENTS = [
@@ -33,6 +36,10 @@ const env: Record<string, string> = { AGENT_MCP: '1' }
 if (process.env['SCENE_PORT']) env['PORT'] = process.env['SCENE_PORT']
 if (process.env['SCENE_LISTEN_HOST']) env['LISTEN_HOST'] = process.env['SCENE_LISTEN_HOST']
 if (process.env['SCENE_VALUES'] === '1') env['AGENT_MCP_VALUES'] = '1'
+if (process.env['SCENE_PHOTOS'] === '1') env['AGENT_MCP_PHOTOS'] = '1'
+const signIn = process.env['SCENE_SIGN_IN'] === '1'
+if (signIn) Object.assign(env, SIGN_IN_ON)
+const big = process.env['SCENE_BIG'] === '1'
 // The server answers a request only when its Host is an IP address, localhost, a one-label name or a name it is configured with
 // (server/host_check.ts, a guard against DNS rebinding). An agent that reaches it by another name, host.docker.internal from a
 // container, gets 421 until ALLOWED_ORIGIN_PREFIX names that origin, which needs the port to be fixed.
@@ -43,7 +50,7 @@ if (agentHost && !isIP(agentHost) && agentHost !== 'localhost') {
 }
 
 const server = await startServer(env, async (dirs) => {
-  await writeScene(dirs)
+  await writeScene(dirs, { big })
 })
 
 let stopping = false
@@ -57,26 +64,46 @@ process.on('SIGINT', stop)
 process.on('SIGTERM', stop)
 
 try {
-  // The Place's world is built on its first read.
-  const built = await server.get(`/worlds/${PLACE_SLUG}`)
-  if (built.status !== 200) throw new Error(`GET /worlds/${PLACE_SLUG} answered ${built.status}: ${built.text}\n${server.log()}`)
-  const owner = (await worldTokens(server, PLACE_SLUG))['owner']
+  // A Place's world is built on its first read, which stays open with sign-in on.
+  async function build(slug: string): Promise<Record<string, string>> {
+    const read = await server.get(`/worlds/${slug}`)
+    if (read.status !== 200) throw new Error(`GET /worlds/${slug} answered ${read.status}: ${read.text}\n${server.log()}`)
+    return await worldTokens(server, slug)
+  }
+  async function mint(slug: string, owner: string, label: string): Promise<{ token: string; memberId: string }> {
+    const made = await server.post(`/worlds/${slug}/members`, { days: 7, label }, { bearer: owner })
+    if (made.status !== 200 && made.status !== 201) throw new Error(`making the "${label}" key for ${slug} answered ${made.status}: ${made.text}`)
+    const { token, member } = made.json<{ token: string; member: { memberId: string } }>()
+    return { token, memberId: member.memberId }
+  }
+
+  const flat = await build(PLACE_SLUG)
+  const owner = flat['owner']
   if (!owner) throw new Error('the Place has no owner token')
 
   const host = process.env['SCENE_AGENT_HOST'] ?? '127.0.0.1'
   const url = `http://${host}:${server.port}/api/mcp`
   const keys: Record<string, string> = {}
-  for (const agent of AGENTS) {
-    const made = await server.post(`/worlds/${PLACE_SLUG}/members`, { days: 7, label: agent.label }, { bearer: owner })
-    if (made.status !== 200 && made.status !== 201) throw new Error(`making the ${agent.id} key answered ${made.status}: ${made.text}`)
-    keys[agent.id] = made.json<{ token: string }>().token
-  }
+  for (const agent of AGENTS) keys[agent.id] = (await mint(PLACE_SLUG, owner, agent.label)).token
   // A key the owner has taken back, for the check that a revoked key is refused.
-  const doomed = await server.post(`/worlds/${PLACE_SLUG}/members`, { days: 7, label: 'Revoked test' }, { bearer: owner })
-  const { token: revokedKey, member } = doomed.json<{ token: string; member: { memberId: string } }>()
-  const revoked = await server.post(`/worlds/${PLACE_SLUG}/members/${member.memberId}/revoke`, {}, { bearer: owner })
+  const doomed = await mint(PLACE_SLUG, owner, 'Revoked test')
+  const revoked = await server.post(`/worlds/${PLACE_SLUG}/members/${doomed.memberId}/revoke`, {}, { bearer: owner })
   if (revoked.status !== 200) throw new Error(`revoking the test key answered ${revoked.status}: ${revoked.text}`)
-  keys['revoked'] = revokedKey
+  keys['revoked'] = doomed.token
+
+  // A second Place, its own key, and the two keys in one header: an agent may hold several Places' keys, comma-separated.
+  const office = await build(OFFICE_SLUG)
+  keys['office'] = (await mint(OFFICE_SLUG, office['owner']!, 'Office agent')).token
+  keys['both'] = `${keys['ask']},${keys['office']}`
+  if (big) {
+    const store = await build(STORE_SLUG)
+    keys['warehouse'] = (await mint(STORE_SLUG, store['owner']!, 'Warehouse agent')).token
+  }
+
+  // Tokens that can write or comment: an agent's configuration must never hold one, so the endpoint refuses every one.
+  const writers: Record<string, string> = {}
+  for (const [role, token] of Object.entries(flat)) if (role !== 'viewer') writers[role] = token
+  if (signIn) writers['session'] = await companionSession()
 
   await fs.mkdir(outDir, { recursive: true })
   await fs.writeFile(`${outDir}/connection.json`, JSON.stringify({
@@ -84,7 +111,11 @@ try {
     localUrl: `http://127.0.0.1:${server.port}/api/mcp`,
     port: server.port,
     place: PLACE_SLUG,
+    otherPlace: OFFICE_SLUG,
+    storePlace: big ? STORE_SLUG : null,
+    variant: { photos: env['AGENT_MCP_PHOTOS'] === '1', values: env['AGENT_MCP_VALUES'] === '1', signIn, big },
     keys,
+    writers,
     startedAt: new Date().toISOString(),
     pid: process.pid,
   }, null, 2), { mode: 0o600 })
