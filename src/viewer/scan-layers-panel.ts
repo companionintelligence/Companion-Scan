@@ -53,6 +53,7 @@ import {
 } from './scan-layers.ts'
 import { detectSplatDeviceClass, type SplatDeviceClass } from './splat-budget.ts'
 import { baseMaterial } from './compare-style.ts'
+import { pointsLayerOf } from './layer-rows.ts'
 
 /** The selected scan, as far as its layers need. */
 export interface ScanLayersScan {
@@ -128,9 +129,31 @@ interface Layer {
 interface ScanState {
   list: ListState | null
   layers: Map<string, Layer>
+  /** The scan's GLB carries the LiDAR points the phone recorded ({@link superseded}). */
+  phonePoints: boolean
 }
 
 const IDLE_STATUS = 'Select a scan to see its LiDAR and splat layers.'
+
+/** What the section says of a scan whose phone recorded its own LiDAR points: where their switch is. */
+export const PHONE_POINTS_NOTE = 'The LiDAR points the phone recorded are the Depth row under Scene layers.'
+
+/** Whether a scan's GLB carries the LiDAR points the phone recorded: the Depth layer's nodes (./layer-rows.ts). */
+function hasPhonePoints(root: THREE.Object3D): boolean {
+  let found = false
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Points && pointsLayerOf(obj.userData) === 'depth') found = true
+  })
+  return found
+}
+
+/**
+ * A scan shows one set of LiDAR points: the phone's own when its GLB carries them (the Depth row), else the server's.
+ * The server still makes its file for every scan; for a scan with the phone's points it is neither listed nor drawn.
+ */
+function superseded(state: ScanState, layer: Layer): boolean {
+  return state.phonePoints && layer.type === 'lidar-points'
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -188,7 +211,7 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
   function stateOf(scanId: string): ScanState {
     let state = scans.get(scanId)
     if (!state) {
-      state = { list: null, layers: new Map() }
+      state = { list: null, layers: new Map(), phonePoints: false }
       scans.set(scanId, state)
     }
     return state
@@ -523,14 +546,16 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
     const state = stateOf(scan.scanId)
     if (!state.list) void fetchList(scan)
     const listState = state.list ?? { state: 'loading' as const }
-    const layers = [...state.layers.values()]
+    const layers = [...state.layers.values()].filter((layer) => !superseded(state, layer))
+    const phone = state.phonePoints ? PHONE_POINTS_NOTE : ''
 
     if (listState.state === 'loading' && layers.length === 0) status.textContent = 'Loading the scan\'s layers…'
     else if (listState.state === 'failed') status.textContent = `Could not read the scan's layers: ${listState.message}.`
-    else if (layers.length === 0) status.textContent = 'This scan has no LiDAR or splat layer yet.'
-    else status.textContent = layers.some((layer) => layer.origin === 'file' && layer.state === 'idle')
-      ? 'A layer loads when you switch it on.'
-      : ''
+    else if (layers.length === 0) status.textContent = phone || 'This scan has no LiDAR or splat layer yet.'
+    else {
+      const loads = layers.some((layer) => layer.origin === 'file' && layer.state === 'idle') ? 'A layer loads when you switch it on.' : ''
+      status.textContent = [phone, loads].filter(Boolean).join(' ')
+    }
 
     for (const layer of layers) {
       const row = document.createElement('label')
@@ -597,6 +622,7 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
 
     adoptRoot(scanId, root) {
       const state = stateOf(scanId)
+      state.phonePoints = hasPhonePoints(root)
       for (const layer of state.layers.values()) {
         if (layer.origin === 'file' && layer.object && layer.object.parent !== root) root.add(layer.object)
       }
@@ -634,13 +660,20 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
         state.layers.set(key, layer)
         if (layer.type === 'gaussian-splat' && layer.visible) void drawEmbeddedSplat(scanId, layer)
       }
+      // The server's LiDAR layers go, when this GLB has the phone's: off the screen, and what a file of theirs held freed.
+      for (const layer of state.layers.values()) {
+        if (!superseded(state, layer)) continue
+        layer.visible = false
+        if (layer.origin === 'file') disposeLayer(layer)
+        else if (layer.node) layer.node.visible = false
+      }
       if (host.selectedScan()?.scanId === scanId) render()
     },
 
     applyVisibility(pointsAllowed) {
       for (const state of scans.values()) {
         for (const layer of state.layers.values()) {
-          if (layer.object) layer.object.visible = layer.visible && (layer.type !== 'lidar-points' || pointsAllowed)
+          if (layer.object) layer.object.visible = layer.visible && !superseded(state, layer) && (layer.type !== 'lidar-points' || pointsAllowed)
           // A splat's fallback points are never drawn: the splat is, once its row is on.
           if (layer.type === 'gaussian-splat' && layer.node && layer.node !== layer.object) layer.node.visible = false
         }

@@ -13,12 +13,13 @@
  *    degree 3 refused as it is read, and a file whose own degree puts it over refused once read, each with its reason.
  *  - A splat layer the server placed again (a new updatedAt) is drawn again; a mirrored embedded splat is refused; a
  *    linear-colour splat's row says it is drawn approximately.
+ *  - A scan whose GLB carries the phone's LiDAR points shows those (the Depth row), not the server's LiDAR layer.
  */
 import { assert, assertAlmostEquals, assertEquals } from './assert.ts'
 import { buildGlb, loadGlb, UNSIGNED_BYTE, type AttributeSpec, type PointsNodeSpec } from './khr_glb_fixture.ts'
 import * as THREE from 'three'
 import { test } from 'node:test'
-import { createScanLayersPanel, type ScanLayersHost } from '../../../src/viewer/scan-layers-panel.ts'
+import { PHONE_POINTS_NOTE, createScanLayersPanel, type ScanLayersHost } from '../../../src/viewer/scan-layers-panel.ts'
 import { LIDAR_POINT_SIZE, confidenceColor, estimateSplatLayerBytes, type ScanLayerType } from '../../../src/viewer/scan-layers.ts'
 import { LINEAR_SPLAT_NOTE, shSemantic, threeAttributeName } from '../../../src/viewer/khr-splat.ts'
 import { SPLAT_BUDGETS } from '../../../src/viewer/splat-budget.ts'
@@ -734,4 +735,40 @@ test('a splat in the scan\'s GLB under a mirrored node is refused before anythin
   assertEquals(calls.splats, [], 'Spark is handed nothing')
   assert(rows(page)[0]!.meta.includes('mirrors or flattens'), rows(page)[0]!.meta)
   assert(fallback.parent !== null, 'the fallback points stay where they were')
+})
+
+test('a scan whose GLB carries the phone\'s LiDAR points shows those alone: the server\'s LiDAR layer is neither listed nor drawn', async () => {
+  const page = fakePage()
+  const { host, root } = fakeHost(json(LIST), layerFiles())
+  const panel = createScanLayersPanel(host)
+  panel.render()
+  await settle()
+  switchRow(page, 0, true)
+  await settle()
+  assertEquals(root.children.filter((child) => child instanceof THREE.Points).length, 1, 'the server\'s points, before the scan has loaded')
+
+  // The scan's GLB arrives with the phone's points (tagged by the exporter, src/shared/lidar-glb.ts).
+  const phone: PointsNodeSpec = { name: 'phone-depth', attributes: [{ semantic: 'POSITION', type: 'VEC3', values: [0, 0, 0] }], extras: { type: 'lidar_depth_points' } }
+  root.add(await loadGlb(buildGlb([phone])))
+  panel.adoptRoot('scan-1', root)
+  panel.applyVisibility(true)
+  assertEquals(rows(page).map((row) => row.name), ['Gaussian splat'])
+  assertEquals(page.get('scan-layers-status')!.textContent, `${PHONE_POINTS_NOTE} A layer loads when you switch it on.`)
+  assertEquals(page.get('scan-layers-lidar-style')!.hidden, true, 'no LiDAR look to set')
+  const serverPoints: THREE.Object3D[] = []
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Points && obj.userData['type'] !== 'lidar_depth_points') serverPoints.push(obj)
+  })
+  assertEquals(serverPoints, [], 'the server\'s points are off the screen and freed')
+
+  // A LiDAR node of the server's inside such a GLB is left out too.
+  const embedded = createScanLayersPanel(fakeHost(() => new Response('no', { status: 404 })).host)
+  const bundle = await loadGlb(buildGlb([lidarNode(), phone]))
+  embedded.adoptRoot('scan-1', bundle)
+  embedded.applyVisibility(true)
+  const lidar: boolean[] = []
+  bundle.traverse((obj) => {
+    if (obj instanceof THREE.Points && obj.userData['layer']) lidar.push(obj.visible)
+  })
+  assertEquals(lidar, [false])
 })

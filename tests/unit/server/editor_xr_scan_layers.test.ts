@@ -301,6 +301,7 @@ class FakeElement {
   disabled = false
   readonly dataset: Record<string, string> = {}
   children: FakeElement[] = []
+  private parent: FakeElement | null = null
   private readonly attributes = new Map<string, string>()
   private readonly listeners = new Map<string, Listener[]>()
 
@@ -310,7 +311,13 @@ class FakeElement {
   }
 
   append(...nodes: FakeElement[]): void {
+    for (const node of nodes) node.parent = this
     this.children.push(...nodes)
+  }
+
+  remove(): void {
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this)
+    this.parent = null
   }
 
   setAttribute(name: string, value: string): void {
@@ -884,6 +891,7 @@ test('xr-world.ts asks for each scan\'s layers under its root, reads the buttons
   assert(added !== -1 && asked !== -1 && glb !== -1, 'the root, the layer list and the GLB')
   assert(added < asked && asked < glb, 'the root is in the scene and its layers are asked for before the GLB is awaited')
   assertEquals(loadScan.match(/this\.scanRoots\.add\(root\)/g)?.length, 1, 'the root is added once')
+  assertMatch(loadScan, /root\.add\(gltf\.scene\)\s*(?:\/\/[^\n]*\n\s*)?this\.layers\.addPhonePoints\(scan, gltf\.scene\)/, 'the phone\'s points, once the GLB is in')
 
   // A/X and B/Y are the layers' (XR_LAYER_BUTTONS): the page itself reads the trigger and grip as events and the
   // thumbstick's axes, and no button by index. A binding added here would clash.
@@ -920,4 +928,78 @@ test('xr-world.html has the panel the module fills, with targets of 48 px and te
     const size = Number(/font-size: (\d+)px/.exec(body)?.[1])
     assert(size >= 14, `${rule} is ${size}px`)
   }
+})
+
+// ─── The phone's LiDAR points ────────────────────────────────────────────────
+
+/** A scan's GLB as the headset loads it: the phone's LiDAR points, hidden (hideDepthLayer), and another cloud. */
+function phoneGlb(): { glb: THREE.Group; depth: THREE.Points; cloud: THREE.Points } {
+  const points = (values: number[]) => new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(values), 3)))
+  const depth = points([0, 0, 0, 1, 0, 0])
+  depth.userData['type'] = 'lidar_depth_points'
+  depth.visible = false
+  const cloud = points([0, 0, 0])
+  const glb = new THREE.Group()
+  glb.add(depth, cloud)
+  return { glb, depth, cloud }
+}
+
+test('a scan whose GLB carries the phone\'s LiDAR points shows those alone: one row, off, and no server LiDAR file', async () => {
+  const page = fakePage()
+  const { host, fetched } = fakeServer(FILES)
+  let listed = 0
+  const layers = createXrScanLayers({ ...host, listed: () => { listed += 1 } })
+  const root = scanRoot()
+  await layers.addScan(SCAN, root)
+  const { glb, depth, cloud } = phoneGlb()
+  root.add(glb)
+  layers.addPhonePoints(SCAN, glb)
+
+  assertEquals(rows(page).map((row) => [row.name, row.toggle.checked]), [['Gaussian splat · Room', false], ['LiDAR points · Room', false]])
+  assertEquals(rows(page)[1]!.meta, `2 points · recorded on the phone · in the scan's GLB`)
+  assertEquals(listed, 2, 'the status line can name the buttons')
+  assertEquals(depth.visible, false, 'it starts off, as everywhere')
+
+  layers.toggleType('lidar-points')
+  assert(depth.visible, 'A or X shows the phone\'s points')
+  assert(cloud.visible, 'the point cloud is not this switch\'s')
+  assert(depth.material instanceof THREE.PointsMaterial && depth.material.size === XR_POINT_SIZE_M)
+  switchRow(page, 1, false)
+  assertEquals(depth.visible, false)
+  await layers.idle()
+  assertEquals(fetched, ['/scans/room.glb/layers'], 'no LiDAR file is asked for')
+})
+
+test('the phone\'s points take the place of a server LiDAR layer already shown, and of one listed after them', async () => {
+  const page = fakePage()
+  const { host } = fakeServer(FILES)
+  const layers = createXrScanLayers(host)
+  const root = scanRoot()
+  await layers.addScan(SCAN, root)
+  switchRow(page, 0, true)
+  await layers.idle()
+  await settle()
+  assertEquals(drawn(root).length, 1, 'the server\'s LiDAR is drawn')
+  const { glb, depth } = phoneGlb()
+  root.add(glb)
+  layers.addPhonePoints(SCAN, glb)
+  assertEquals(drawn(root).length, 0, 'and gone once the phone\'s points are there')
+  assert(depth.visible, 'which the switch now shows')
+  assertEquals(rows(page).map((row) => [row.name, row.toggle.checked]), [['Gaussian splat · Room', false], ['LiDAR points · Room', true]])
+
+  // A GLB that arrives before the list: the server's LiDAR record is never a row.
+  const other = fakePage()
+  const second = createXrScanLayers(fakeServer(FILES).host)
+  const early = phoneGlb()
+  second.addPhonePoints(SCAN, early.glb)
+  await second.addScan(SCAN, scanRoot())
+  assertEquals(rows(other).map((row) => row.name), ['LiDAR points · Room', 'Gaussian splat · Room'])
+  assertEquals(rows(other)[0]!.meta, `2 points · recorded on the phone · in the scan's GLB`)
+
+  // A GLB without them changes nothing.
+  const plain = fakePage()
+  const third = createXrScanLayers(fakeServer(FILES).host)
+  await third.addScan(SCAN, scanRoot())
+  third.addPhonePoints(SCAN, new THREE.Group())
+  assertEquals(rows(plain).map((row) => row.name), ['LiDAR points · Room', 'Gaussian splat · Room'])
 })

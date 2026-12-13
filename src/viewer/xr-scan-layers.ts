@@ -28,6 +28,9 @@
  *      it is not drawn, and its row says why; switching another layer off makes room.
  *  - A refused layer's switch stays off, and its row says why. A load that fails turns its switch off again, so switching
  *    it on (or pressing its button) tries again.
+ *  - A scan shows one set of LiDAR points: the phone's own when its GLB carries them (the Depth layer's nodes,
+ *    ./layer-rows.ts), else the server's. The phone's are a row that starts off like the others, drawn from the scan's
+ *    GLB with no fetch and outside the total below, and the server's LiDAR file for that scan is then not listed.
  *  - Only positions and colours are kept, in arrays of their own. The file's other attributes (the LiDAR confidence and
  *    keyframe, the splat's rotations, scales and SH) are freed with the file.
  *
@@ -37,6 +40,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { isKhrSplatPoints, khrSplatSourceOf, khrSplatSourcePlugin } from './khr-splat.ts'
+import { pointsLayerOf } from './layer-rows.ts'
 import {
   RefusedHere,
   SCAN_LAYER_LABELS,
@@ -383,6 +387,11 @@ export interface XrLayerRowView {
 export interface XrScanLayers {
   /** Asks for a scan's layer list and adds a row for each layer. `root` places the scan's frame in the Place. */
   addScan(scan: XrLayerScan, root: THREE.Object3D): Promise<void>
+  /**
+   * The LiDAR points the phone recorded, when the scan's loaded GLB carries them: one row that shows and hides those
+   * nodes, in place of the server's LiDAR file for this scan. A GLB without them changes nothing.
+   */
+  addPhonePoints(scan: XrLayerScan, glb: THREE.Object3D): void
   setVisible(key: string, visible: boolean): void
   /** Switches every layer of `type`: off when any is on, else every one that may be drawn. Says what it did (`host.report`). */
   toggleType(type: ScanLayerType): void
@@ -395,6 +404,9 @@ export interface XrScanLayers {
 
 interface Row {
   key: string
+  scanId: string
+  /** The nodes of the scan's GLB this row shows and hides: the phone's LiDAR points. Null for a layer file's row. */
+  nodes: THREE.Points[] | null
   scanName: string
   record: ScanLayerRecord
   root: THREE.Object3D
@@ -440,6 +452,14 @@ function keptBytes(points: THREE.Points): number {
   return bytes
 }
 
+/** The phone's LiDAR points of a scan as a row's record: no file of its own, in the scan's frame and in metres. */
+function phoneRecord(count: number): ScanLayerRecord {
+  return {
+    id: 'phone-lidar', type: 'lidar-points', file: null, node: null, encoding: null, frame: 'scan', units: 'm',
+    producer: 'recorded on the phone', count, createdAt: null, updatedAt: null, source: null,
+  }
+}
+
 /** What a drawn point with a colour keeps, 12 bytes of position and 12 of colour: a record's count is read by it. */
 const KEPT_BYTES_PER_POINT = 24
 
@@ -462,6 +482,8 @@ export function createXrScanLayers(
   const shown = new Map<string, ShownRow>()
   /** Scans whose list could not be read, by scan id: what the status line says. */
   const listFailures = new Map<string, string>()
+  /** Scans whose GLB carries the phone's LiDAR points: the server's LiDAR file for them is not listed. */
+  const phoneScans = new Set<string>()
   const held = newButtonsHeld()
   const parseGlb = host.parseGlb ?? parseLayerGlb
   let queue: Promise<void> = Promise.resolve()
@@ -481,7 +503,7 @@ export function createXrScanLayers(
       count: row.count ?? row.record.count,
       producer: row.record.producer,
       file: row.record.file,
-    })]
+    }, row.nodes !== null)]
     if (row.skipped > 0) parts.push(`${row.skipped.toLocaleString()} without a position left out`)
     if (row.record.type === 'gaussian-splat') parts.push('drawn as points at the splat centres')
     return parts.filter(Boolean).join(' · ')
@@ -525,13 +547,21 @@ export function createXrScanLayers(
     return { name, meta, toggle, row }
   }
 
-  /** Brings the panel up to date. A row's elements are made once and then changed in place; rows are never removed. */
+  /**
+   * Brings the panel up to date. A row's elements are made once and then changed in place; a row that goes (the server's
+   * LiDAR, once the phone's points are there) takes its elements with it.
+   */
   function render(): void {
     if (typeof document === 'undefined') return
     const section = document.getElementById('xr-layers')
     const list = document.getElementById('xr-layers-list')
     const status = document.getElementById('xr-layers-status')
     if (!section || !list) return
+    for (const [key, elements] of shown) {
+      if (rows.has(key)) continue
+      elements.row.remove()
+      shown.delete(key)
+    }
     const views = [...rows.values()].map(view)
     section.hidden = views.length === 0 && listFailures.size === 0
     for (const row of views) {
@@ -628,6 +658,11 @@ export function createXrScanLayers(
       } finally {
         disposeFile(file.scene)
       }
+      // The row went while its file was read: nothing of it is drawn.
+      if (rows.get(row.key) !== row) {
+        disposePoints(made.points)
+        return
+      }
       const bytes = keptBytes(made.points)
       if (!makeRoom(row, bytes)) {
         disposePoints(made.points)
@@ -662,6 +697,7 @@ export function createXrScanLayers(
     if (!visible && row.visible) row.hiddenAt = ++switches
     row.visible = visible
     if (row.points) row.points.visible = visible
+    for (const node of row.nodes ?? []) node.visible = visible
     if (visible && (row.state === 'idle' || row.state === 'failed')) {
       row.state = 'queued'
       row.failure = null
@@ -686,7 +722,7 @@ export function createXrScanLayers(
       shown: shownNow,
       listed: ofType.length,
       loading: ofType.filter((row) => row.state === 'queued' || row.state === 'loading').length,
-      drawn: ofType.filter((row) => row.state === 'ready' && row.visible && row.points !== null).length,
+      drawn: ofType.filter((row) => row.state === 'ready' && row.visible && (row.points !== null || row.nodes !== null)).length,
       refused: ofType.flatMap((row) => (row.problem ? [row.problem] : row.noRoom ? [row.noRoom] : [])),
       failed: ofType.flatMap((row) => (row.state === 'failed' ? [row.failure ?? 'it failed'] : [])),
     }
@@ -727,9 +763,11 @@ export function createXrScanLayers(
       if (list.scan !== null && list.scan !== scan.filename) throw new Error(`the list is for ${list.scan}`)
       for (const record of list.layers) {
         const key = `${scan.scanId}:${record.id}`
-        if (rows.has(key)) continue
+        if (rows.has(key) || (record.type === 'lidar-points' && phoneScans.has(scan.scanId))) continue
         rows.set(key, {
           key,
+          scanId: scan.scanId,
+          nodes: null,
           scanName: name,
           record,
           root,
@@ -754,8 +792,55 @@ export function createXrScanLayers(
     if (added > 0) host.listed?.()
   }
 
+  function addPhonePoints(scan: XrLayerScan, glb: THREE.Object3D): void {
+    const nodes: THREE.Points[] = []
+    glb.traverse((node) => {
+      if (node instanceof THREE.Points && pointsLayerOf(node.userData) === 'depth') nodes.push(node)
+    })
+    if (nodes.length === 0) return
+    phoneScans.add(scan.scanId)
+    // The server's LiDAR rows of this scan go, their points with them; one that was switched on passes its switch on.
+    let visible = false
+    for (const [key, row] of rows) {
+      if (row.scanId !== scan.scanId || row.record.type !== 'lidar-points') continue
+      visible ||= row.visible
+      row.visible = false
+      unload(row)
+      rows.delete(key)
+    }
+    let count = 0
+    for (const node of nodes) {
+      count += node.geometry.getAttribute('position')?.count ?? 0
+      // Drawn as the server's LiDAR is: GLTFLoader's points are one pixel across, too small to see in a headset.
+      node.material = new THREE.PointsMaterial({ size: XR_POINT_SIZE_M, sizeAttenuation: true, vertexColors: Boolean(node.geometry.getAttribute('color')) })
+      node.visible = visible
+    }
+    const key = `${scan.scanId}:phone-lidar`
+    rows.set(key, {
+      key,
+      scanId: scan.scanId,
+      nodes,
+      scanName: scan.name || scan.filename,
+      record: phoneRecord(count),
+      root: glb,
+      problem: null,
+      noRoom: null,
+      failure: null,
+      visible,
+      state: 'ready',
+      points: null,
+      bytes: 0,
+      hiddenAt: 0,
+      count,
+      skipped: 0,
+    })
+    render()
+    host.listed?.()
+  }
+
   return {
     addScan,
+    addPhonePoints,
     setVisible,
     toggleType,
     readButtons(sources) {

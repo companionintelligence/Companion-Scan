@@ -63,6 +63,8 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
     phone's splat limits, and the points drawn together are held to 200 MiB
     (`src/viewer/xr-scan-layers.ts`, `tests/unit/server/editor_xr_scan_layers.test.ts`). Not yet run
     on a headset.
+  - A scan whose GLB carries the LiDAR points the phone recorded has those as its LiDAR row, off at
+    first, in place of the server's LiDAR file.
 
 ## Status
 

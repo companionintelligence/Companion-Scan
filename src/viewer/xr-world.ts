@@ -462,10 +462,12 @@ class HeadsetWorldEditor {
     // requests like every other this page makes.
     const manifest = await fetchOptimizationManifest(scan.filename, (path) => fetch(addAccessToken(path, this.token)))
     const gltf = await this.loader.loadAsync(addAccessToken(fullScanGlbPath(scan, manifest), this.token))
-    // This page has no layer switches, and the scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden
-    // everywhere: so it is left out of the room here, as the editor leaves it out until someone turns it on.
+    // The scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden everywhere: so it is left out of the
+    // room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
+    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts).
+    this.layers.addPhonePoints(scan, gltf.scene)
     this.roots.set(scan.scanId, root)
     this.editBoxes(scan.scanId, root)
   }
