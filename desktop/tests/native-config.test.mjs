@@ -11,8 +11,8 @@ const config = JSON.parse(await readFile(path.join(here, '../src-tauri/tauri.con
 const pkg = JSON.parse(await readFile(path.join(here, '../package.json'), 'utf8'));
 
 test('Scan desktop is a bundled Tauri app with a local development server', () => {
-  assert.equal(config.productName, 'Scan Editor');
-  assert.equal(config.app.windows[0].title, 'Scan Editor');
+  assert.equal(config.productName, 'Companion Scan Editor');
+  assert.equal(config.app.windows[0].title, 'Companion Scan Editor');
   assert.equal(config.identifier, 'computer.ci.scan.desktop');
   // vite.config.ts serves HTTPS; vite.http.config.ts is the plain-HTTP dev server the webview can load.
   assert.equal(config.build.devUrl, 'http://localhost:5199');

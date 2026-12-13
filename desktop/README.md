@@ -1,7 +1,7 @@
 # Companion Scan desktop shell
 
-Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Scan
-Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
+Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Companion
+Scan Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
 person sets in it (the editor asks for one when none is set); it does not run the Scan
 server, and its own window cannot capture. It can serve the web scanner to a phone on the
 same network ([Scan with a phone](#scan-with-a-phone-on-this-network)). On a Mac with Apple

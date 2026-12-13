@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Scan Editor",
+  "productName": "Companion Scan Editor",
   "version": "0.2.2",
   "identifier": "computer.ci.scan.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Scan Editor",
+        "title": "Companion Scan Editor",
         "url": "viewer.html",
         "width": 1440,
         "height": 960,
