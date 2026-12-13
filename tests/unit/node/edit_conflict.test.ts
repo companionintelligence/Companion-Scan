@@ -536,3 +536,13 @@ test('the Edit panel says whose change won, and whether anything else is still u
   await quietly(() => saves.save('fields:y', async () => { throw new Error('offline') }))
   assert.equal(conflictLine(saves, note).text, `Not saved. ${note} Other changes are not saved yet.`)
 })
+
+test('a world read without a patch list has no patches: it loads, draws and counts revisions', () => {
+  const bare = { patchRevision: undefined } as unknown as Parameters<EditBases['loaded']>[0]
+  const bases = new EditBases()
+  bases.loaded(bare)
+  assert.equal(bases.revision, 0)
+  assert.deepEqual(bases.undrawnScans(bare), [])
+  bases.drew(bare)
+  assert.equal(currentPatchRevision(bare), 0)
+})

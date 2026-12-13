@@ -18,7 +18,8 @@ import type { EditPatch, WorldProject } from './types.ts'
 /** The revision a world's next patch is stored at: one past the highest it has given, or past the highest a patch holds. */
 export function nextPatchRevision(world: Pick<WorldProject, 'patchRevision' | 'editPatches'>): number {
   let highest = typeof world.patchRevision === 'number' && Number.isInteger(world.patchRevision) ? world.patchRevision : 0
-  for (const patch of world.editPatches) {
+  // A world read without a patch list has no patches, as the editor's other readers take it.
+  for (const patch of world.editPatches ?? []) {
     if (typeof patch.revision === 'number' && patch.revision > highest) highest = patch.revision
   }
   return highest + 1

@@ -64,7 +64,7 @@ export class EditBases {
     this.drawnIds.clear()
     this.own.clear()
     this.staged.clear()
-    for (const patch of world.editPatches) this.drawnIds.add(patch.patchId)
+    for (const patch of world.editPatches ?? []) this.drawnIds.add(patch.patchId)
     this.drawnRevision = currentPatchRevision(world)
   }
 
@@ -89,7 +89,7 @@ export class EditBases {
    */
   undrawnScans(world: PatchLog, own: OwnPatch | null = null): Array<string | null> {
     const scans = new Set<string | null>()
-    for (const patch of world.editPatches) {
+    for (const patch of world.editPatches ?? []) {
       if (patch.patchId === own?.patchId || this.drawnIds.has(patch.patchId)) continue
       scans.add(patch.scope === 'thing' || !patch.scanId ? null : patch.scanId)
     }
@@ -106,11 +106,11 @@ export class EditBases {
       this.drawnIds.add(own.patchId)
       if (typeof own.revision === 'number') this.own.set(own.patchId, own.revision)
     }
-    for (const patch of world.editPatches) this.drawnIds.add(patch.patchId)
+    for (const patch of world.editPatches ?? []) this.drawnIds.add(patch.patchId)
     this.drawnRevision = Math.max(this.drawnRevision, currentPatchRevision(world))
     let lowest = this.drawnRevision
     for (const entry of this.staged.values()) {
-      entry.revision = advancedBase(entry.revision, world.editPatches, this.own)
+      entry.revision = advancedBase(entry.revision, world.editPatches ?? [], this.own)
       lowest = Math.min(lowest, entry.revision)
     }
     // An own patch no staged revision lies below cannot move one: a revision staged from now on is the drawn one.
