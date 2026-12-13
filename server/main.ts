@@ -71,7 +71,8 @@
  *   GET  /authenticate/*, POST /authenticate/*  → Companion Account sign-in (portal_auth.ts)
  *
  * The /sessions/:id routes answer 404 "Session not found" only for a session that is gone, and 503 when the server
- * cannot tell: it could not read it, or its sessions folder cannot say (sessionUnread, below).
+ * cannot tell: it could not read it, or its sessions folder cannot say (sessionUnread, below). The deletions of scans
+ * answer 503 too when their folders cannot say (openScansDir).
  * On every route, a request whose Host header names no host this server answers to gets 421 (server/host_check.ts).
  * The POST and PATCH routes that read JSON answer 415 to a body that is not blank and not sent as application/json
  * (sentAsJson, below). A browser asks before it sends a PUT or DELETE to another site, so those are left as they were.
@@ -110,7 +111,7 @@ import {
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
-import { isServerSessionId, newServerSessionId, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
+import { isServerSessionId, newServerSessionId, openScansDir, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
 import { readSolvedFrames } from './solved_frames.ts'
 import {
   parseReferencePhotoMeta,
@@ -408,7 +409,7 @@ import type {
   ReviewComment,
 } from '../src/world/types.ts'
 import * as fs from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
@@ -634,7 +635,9 @@ function isAllowedOrigin(origin: string): boolean {
   return isAllowedByList(origin, ORIGIN_ALLOWLIST)
 }
 
-// Before the loop below, which would make the sessions folder unseen (sessionUnread).
+// Before the loop below, which would make these unseen (openScansDir). The scans folder first: the sessions folder is in
+// it unless SESSIONS_DIR says otherwise, and making that one would make it.
+const SCANS = await openScansDir(SCANS_DIR)
 const SESSIONS = await openSessionsDir(SESSIONS_DIR)
 for (const dir of [SCANS_DIR, SUMMARIES_DIR, SESSIONS_DIR, WORLDS_DIR]) {
   try { await fs.mkdir(dir, { recursive: true }) } catch { /* already exists */ }
@@ -1269,6 +1272,7 @@ app.post('/upload-scan', async (c) => {
       sidecar: sanitised?.metadata ?? null,
       room: room && 'text' in room ? room.text : null,
     })
+    await SCANS.made(filename)
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
@@ -1714,11 +1718,21 @@ function sessionDeletionJobs(
 }
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
-// finishes as soon as it has ended), 404 (nothing of it is here) or 500. Never 409 for a running job (C-01).
+// finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
+// cannot tell that it is gone). Never 409 for a running job (C-01).
 app.delete('/scans/:filename', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
     return c.json({ error: 'Invalid filename' }, 400)
+  }
+  // A 404, and a 200 that removed nothing of the scan itself, tell the app that it is deleted. So with neither its GLB nor
+  // its sidecar here, the folder has to be able to tell (openScansDir). Asked before anything, a world's row too, is touched.
+  const held = await Promise.all([filename, filename.replace(/\.glb$/, '.json')]
+    .map((name) => fs.lstat(`${SCANS_DIR}/${name}`).then(() => true, () => false)))
+  const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
+  if (why !== null) {
+    console.error(`[scan delete] ${filename} is answered 503, not as deleted: ${why}`)
+    return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
   }
   const reply = await deleteScan(filename, scanDeletionDeps())
   if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
@@ -1729,6 +1743,15 @@ app.delete('/scans', async (c) => {
   const confirm = c.req.query('confirm')
   if (confirm !== 'delete-all') {
     return c.json({ error: 'Add ?confirm=delete-all to clear scan storage' }, 400)
+  }
+  // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
+  // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
+  // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
+  const inScans = dirname(resolve(SESSIONS_DIR)) === resolve(SCANS_DIR)
+  const why = await SCANS.whyCannotTell() ?? await (inScans ? SESSIONS.whyNotThere() : SESSIONS.whyCannotTell())
+  if (why !== null) {
+    console.error(`[scans clear] answered 503, and nothing was deleted: ${why}`)
+    return c.json({ error: 'The server cannot read its scans and camera frames at the moment, so nothing was deleted. Try again later.' }, 503)
   }
   const reply = await deleteAllScans({
     scansDir: SCANS_DIR,
@@ -3715,7 +3738,7 @@ function registerSessionScan(
   // scanMetaPath(filename) for this session (e.g. thing-correspondence) sees
   // the Place the user actually picked instead of defaulting to none. Best
   // effort: this metadata is supplementary, not required for the response.
-  const write = writeJsonAtomic(scanMetaPath(filename), meta).catch((err) => {
+  const write = writeJsonAtomic(scanMetaPath(filename), meta).then(() => SCANS.made(filename)).catch((err) => {
     console.error(`[worlds] failed to persist ingest metadata for ${filename}:`, err)
   })
   onSidecarWrite?.(write)

@@ -6,7 +6,9 @@
  * record that cannot be read or written, a damaged record, a sessions folder that is not there or was made again while the
  * server runs, and a session not made by this run in a sessions folder that the server had to make (as one started from
  * another folder does), could not look into at start, or did not have then. A withdrawal of a session's frames and its
- * scans (?withScans=1) is not answered as done for the scans alone while the server cannot tell of the frames.
+ * scans (?withScans=1) is not answered as done for the scans alone while the server cannot tell of the frames, nor while
+ * what names a scan made from them cannot be read. A scan's deletion is not answered as done from a scans folder that
+ * cannot tell, nor delete-all from a scans or sessions folder that cannot.
  *
  * Each server is the real one on a free port, with every folder in a temp directory (server_core_harness.ts).
  */
@@ -393,4 +395,215 @@ test('an id that is no session id is answered as before, in a folder the server 
     assertGone(await server.get('/sessions/session-1787174216556/station-coverage'), 'not a session id')
     assertEquals((await server.get('/sessions/session-1787174216556')).status, 400)
   })
+})
+
+/** A scan sent through the upload route, as it was stored. */
+async function uploaded(server: RunningServer): Promise<string> {
+  const form = new FormData()
+  form.append('file', new Blob(['a model'], { type: 'model/gltf-binary' }), 'walk.glb')
+  const reply = await server.request('POST', '/upload-scan', { body: form })
+  assertEquals(reply.status, 200, reply.text)
+  return reply.json<{ filename: string }>().filename
+}
+
+/** Whether something is at `path`. */
+const there = (path: string): Promise<boolean> => fs.lstat(path).then(() => true, () => false)
+
+/** The scans a reply to ?withScans=1 lists. */
+const listedIn = (reply: Reply): unknown => reply.json<{ scans: unknown }>().scans
+
+/** The names the default Place lists. */
+const inWorld = async (server: RunningServer): Promise<string[]> =>
+  (await server.get('/worlds/default')).json<{ scans: Array<{ filename: string }> }>().scans.map((scan) => scan.filename)
+
+// The sidecar is what says which session a scan was made from. One that cannot be read may name the session withdrawn.
+test('?withScans=1 beside a scan with a sidecar that cannot be read: 503, not done, until it can be read', SKIP_AS_ROOT, async () => {
+  const server = await startServer()
+  try {
+    const id = await openSession(server)
+    const scan = await scanFrom(server, id)
+    await fs.chmod(`${server.scansDir}/walk.json`, 0o000)
+
+    assertKept(await server.request('DELETE', `/sessions/${id}?withScans=1`), 'the sidecar cannot be read')
+    // Also once the frames and the record are gone.
+    assertKept(await server.request('DELETE', `/sessions/${id}?withScans=1`), 'asked again')
+    assertEquals(await there(scan), true)
+    assertStringIncludes(server.log(), 'the sidecar of walk.glb')
+
+    await fs.chmod(`${server.scansDir}/walk.json`, 0o644)
+    const again = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+    assertEquals(again.status, 200, again.text)
+    assertEquals(listedIn(again), [{ filename: 'walk.glb', status: 200 }])
+    assertEquals(await there(scan), false)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a damaged sidecar holds no withdrawal back, as it never mends by itself; it is logged', async () => {
+  const server = await startServer()
+  try {
+    const id = await openSession(server)
+    await fs.writeFile(`${server.scansDir}/other.glb`, 'a model')
+    await fs.writeFile(`${server.scansDir}/other.json`, 'notes that are not JSON')
+
+    const reply = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(listedIn(reply), [])
+    assertStringIncludes(server.log(), 'the sidecar of other.glb is damaged')
+    assertGone(await server.request('DELETE', `/sessions/${id}?withScans=1`), 'asked again')
+    assertEquals(await there(`${server.scansDir}/other.glb`), true)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a sidecar that cannot be read, of a scan stored before the session began, holds nothing back', SKIP_AS_ROOT, async () => {
+  const server = await startServer()
+  try {
+    await fs.writeFile(`${server.scansDir}/old.glb`, 'a model')
+    await fs.writeFile(`${server.scansDir}/old.json`, '{}')
+    await fs.chmod(`${server.scansDir}/old.json`, 0o000)
+    const earlier = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    await fs.utimes(`${server.scansDir}/old.glb`, earlier, earlier)
+
+    const id = await openSession(server)
+    const reply = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+    assertEquals(reply.status, 200, reply.text)
+    assertEquals(listedIn(reply), [])
+    assertEquals(await there(`${server.scansDir}/old.glb`), true)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('?withScans=1 with the scans folder taken away and the sessions folder set apart: 503, not done', async () => {
+  const apart = await makeTempDir({ prefix: 'session-gone-apart-' })
+  await fs.mkdir(`${apart}/sessions`)
+  const server = await startServer({ SESSIONS_DIR: `${apart}/sessions` })
+  try {
+    const id = await openSession(server)
+    const scan = await scanFrom(server, id)
+    await fs.rename(server.scansDir, `${server.scansDir}.away`)
+    try {
+      assertKept(await server.request('DELETE', `/sessions/${id}?withScans=1`), 'the scans folder away')
+    } finally {
+      await fs.rm(server.scansDir, { recursive: true, force: true })
+      await fs.rename(`${server.scansDir}.away`, server.scansDir)
+    }
+    const back = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+    assertEquals(back.status, 200, back.text)
+    assertEquals(await there(scan), false)
+  } finally {
+    await server.stop()
+    await fs.rm(apart, { recursive: true })
+  }
+})
+
+test('a scans folder the server had to make: neither a scan it does not hold nor delete-all is answered as done', async () => {
+  await onANewFolder(async (start) => {
+    const server = await start()
+    assertKept(await server.request('DELETE', '/scans/walk.glb'), 'another folder may hold it')
+    assertKept(await server.request('DELETE', '/scans?confirm=delete-all'), 'another folder may hold more')
+    const restarted = await start()
+    assertKept(await restarted.request('DELETE', '/scans/walk.glb'), 'after a restart, with no scan stored since')
+    assertStringIncludes(restarted.log(), 'check SCANS_DIR, then restart')
+  })
+})
+
+test('a scan stored and deleted in a folder the server had to make is gone, also after a restart', async () => {
+  await onANewFolder(async (start) => {
+    const server = await start()
+    const filename = await uploaded(server)
+
+    const first = await server.request('DELETE', `/scans/${filename}`)
+    assertEquals(first.status, 200, first.text)
+    const again = await server.request('DELETE', `/scans/${filename}`)
+    assertEquals(again.status, 404, again.text)
+    const restarted = await start()
+    assertEquals((await restarted.request('DELETE', `/scans/${filename}`)).status, 404)
+  })
+})
+
+test('a scans folder taken away while the server runs: 503, and the scan keeps its place in the worlds', async () => {
+  const server = await startServer()
+  try {
+    const scan = await scanFrom(server, NEVER_MADE)
+    assertEquals(await inWorld(server), ['walk.glb'])
+    await fs.rename(server.scansDir, `${server.scansDir}.away`)
+    try {
+      assertKept(await server.request('DELETE', '/scans/walk.glb'), 'the folder away')
+      assertKept(await server.request('DELETE', '/scans?confirm=delete-all'), 'delete-all, the folder away')
+      // Opening a session makes a folder there again, and it is not the one that holds the scan.
+      await openSession(server)
+      assertKept(await server.request('DELETE', '/scans/walk.glb'), 'the folder made again')
+      assertKept(await server.request('DELETE', '/scans?confirm=delete-all'), 'delete-all, the folder made again')
+    } finally {
+      await fs.rm(server.scansDir, { recursive: true, force: true })
+      await fs.rename(`${server.scansDir}.away`, server.scansDir)
+    }
+    assertEquals(await there(scan), true)
+    assertEquals(await inWorld(server), ['walk.glb'])
+    assertEquals((await server.request('DELETE', '/scans/walk.glb')).status, 200)
+    assertEquals((await server.request('DELETE', '/scans/walk.glb')).status, 404)
+  } finally {
+    await server.stop()
+  }
+})
+
+// An install that only uploads: no session was ever stored, so its sessions folder is still the empty one the server made.
+test('delete-all with a scans folder that was there and no session ever stored: done, also after a restart', async () => {
+  const dir = await makeTempDir({ prefix: 'session-gone-uploads-' })
+  await fs.mkdir(`${dir}/scans`)
+  let server = await startServer({ SCANS_DIR: `${dir}/scans` })
+  try {
+    const first = await server.request('DELETE', '/scans?confirm=delete-all')
+    assertEquals(first.status, 200, first.text)
+    await server.stop()
+    server = await startServer({ SCANS_DIR: `${dir}/scans` })
+    const filename = await uploaded(server)
+    const after = await server.request('DELETE', '/scans?confirm=delete-all')
+    assertEquals(after.status, 200, after.text)
+    assertEquals(await there(`${dir}/scans/${filename}`), false)
+  } finally {
+    await server.stop()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('delete-all with a sessions folder set apart that was not there at start: 503, and nothing is deleted', async () => {
+  const apart = await makeTempDir({ prefix: 'session-gone-apart-' })
+  const server = await startServer({ SESSIONS_DIR: `${apart}/disk/sessions` })
+  try {
+    const scan = await scanFrom(server, NEVER_MADE)
+    assertKept(await server.request('DELETE', '/scans?confirm=delete-all'), 'the frames may be on a disk that was away')
+    assertEquals(await there(scan), true)
+  } finally {
+    await server.stop()
+    await fs.rm(apart, { recursive: true })
+  }
+})
+
+test('delete-all while a sessions folder set apart is not there: 503, and nothing is deleted', async () => {
+  const apart = await makeTempDir({ prefix: 'session-gone-apart-' })
+  await fs.mkdir(`${apart}/sessions`)
+  const server = await startServer({ SESSIONS_DIR: `${apart}/sessions` })
+  try {
+    const id = await openSession(server)
+    const scan = await scanFrom(server, id)
+    await fs.rename(`${apart}/sessions`, `${apart}/sessions.away`)
+    try {
+      assertKept(await server.request('DELETE', '/scans?confirm=delete-all'), 'the frames cannot be reached')
+      assertEquals(await there(scan), true)
+    } finally {
+      await fs.rename(`${apart}/sessions.away`, `${apart}/sessions`)
+    }
+    const cleared = await server.request('DELETE', '/scans?confirm=delete-all')
+    assertEquals(cleared.status, 200, cleared.text)
+    assertEquals(await fs.readdir(`${apart}/sessions`), [])
+    assertEquals(await there(scan), false)
+  } finally {
+    await server.stop()
+    await fs.rm(apart, { recursive: true })
+  }
 })
