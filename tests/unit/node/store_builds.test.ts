@@ -740,10 +740,13 @@ test('the container is pushed only with publish on, by the one job that may writ
   assert.doesNotMatch(wf, /^ {2}(push|pull_request|schedule|release):/m, 'nothing but a dispatch starts it')
   assert.match(wf, /^permissions:\n {2}contents: read\n\n/m, 'every job reads by default')
   const jobs = jobsOf(wf)
-  assert.deepEqual(Object.keys(jobs), ['build', 'publish'])
+  assert.deepEqual(Object.keys(jobs), ['build', 'arm64', 'publish'])
   assert.doesNotMatch(jobs.build ?? '', /packages: write|docker login|push: true|secrets\./, 'the build and its gates push nothing and see no token')
+  assert.doesNotMatch(jobs.arm64 ?? '', /packages: write|docker login|docker push|push: true|imagetools|secrets\.|GITHUB_TOKEN/, 'the arm64 build and its gates push nothing and see no token')
+  assert.doesNotMatch(jobs.arm64 ?? '', /^ {4}permissions:/m, 'the arm64 job has only the workflow\'s read access')
   const publish = jobs.publish ?? ''
-  assert.match(publish, /^ {4}needs: build\n {4}if: inputs\.publish\n/m, 'after the gates, and only when asked')
+  assert.match(jobs.arm64 ?? '', /^ {4}needs: build\n {4}if: inputs\.publish\n {4}runs-on: ubuntu-24\.04-arm\n/m, 'built on arm hardware, after the gates, and only when asked')
+  assert.match(publish, /^ {4}needs: \[build, arm64\]\n {4}if: inputs\.publish\n/m, 'after both gates, and only when asked')
   assert.match(publish, /^ {4}permissions:\n {6}contents: read\n {6}packages: write\n/m)
   assert.equal(wf.match(/^ +[\w-]+: write$/gm)?.length, 1, 'write is granted once')
   assert.match(publish, /\n {10}GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\n/, 'the token reaches docker login through env')
@@ -776,13 +779,13 @@ function stepsOf(job: string): Array<{ name: string; text: string }> {
 /** The lines of a build step's inputs that decide what is built: all but where the result goes and the cache. */
 const buildInputs = (step: string) => (step.match(/^ {8}with:\n((?: {10}.*\n?)+)/m)?.[1] ?? '')
   .split('\n')
-  .filter((line) => line && !/^ {10}(load|push|platforms|tags|cache-from|cache-to):/.test(line))
+  .filter((line) => line && !/^ {10}(load|push|platforms|provenance|sbom|tags|cache-from|cache-to):/.test(line))
 
 test('the publish job boots and gates the amd64 image on the builder that pushes it, before it signs in', () => {
   const jobs = jobsOf(workflow('docker-publish.yml'))
   const publish = jobs.publish ?? ''
   const steps = stepsOf(publish)
-  const order = ['Set up Docker Buildx', 'Build image (load for testing)', 'Start container', HEALTH_GATE, PAGES_GATE, 'Log in to GHCR', 'Build and push']
+  const order = ['Set up Docker Buildx', 'Build image (load for testing)', 'Start container', HEALTH_GATE, PAGES_GATE, 'Load the arm64 image that passed its gates', 'Log in to GHCR', 'Build and push the amd64 image', 'Push the arm64 image', 'Join them under the tags']
   const at = order.map((name) => steps.findIndex((step) => step.name === name))
   assert.ok(at.every((index, i) => index > (at[i - 1] ?? -1)), `the publish job has ${order.join(', ')}, in that order: ${at.join(' ')}`)
   const text = (name: string) => steps.find((step) => step.name === name)!.text
@@ -803,9 +806,41 @@ test('the publish job boots and gates the amd64 image on the builder that pushes
 
   // The same builder, from the same inputs: the push takes its amd64 layers from what was gated.
   assert.equal(publish.match(/uses: docker\/setup-buildx-action@/g)?.length, 1, 'one builder')
-  assert.deepEqual(buildInputs(load), buildInputs(text('Build and push')))
-  assert.match(text('Build and push'), /^ {10}push: true\n {10}platforms: linux\/amd64,linux\/arm64\n/m)
-  assert.equal(publish.match(/push: true/g)?.length, 1, 'nothing else pushes')
+  assert.deepEqual(buildInputs(load), buildInputs(text('Build and push the amd64 image')))
+  // One image per architecture, plain (no attestation index), pushed under its own tag; the multi-arch tags only join them.
+  assert.match(text('Build and push the amd64 image'), /^ {10}push: true\n {10}platforms: linux\/amd64\n {10}provenance: false\n {10}sbom: false\n/m)
+  assert.equal(publish.match(/push: true/g)?.length, 1, 'one build pushes')
+  assert.equal(publish.match(/docker push /g)?.length, 1, 'and one image is pushed as it is')
+  assert.equal(publish.match(/docker buildx imagetools create /g)?.length, 1, 'and one step joins them')
+  assert.doesNotMatch(publish, /setup-qemu-action|linux\/amd64,linux\/arm64/, 'nothing is emulated: Node 26 crashes under QEMU')
+})
+
+test('the arm64 image is built on arm hardware, gated as the amd64 image is, and the image that passed is the one pushed', () => {
+  const jobs = jobsOf(workflow('docker-publish.yml'))
+  const arm = jobs.arm64 ?? ''
+  const publish = jobs.publish ?? ''
+  const steps = stepsOf(arm)
+  const order = ['Set up Docker Buildx', 'Build image (load for testing)', 'Start container', HEALTH_GATE, PAGES_GATE, 'Save the gated image', 'Keep the gated image for the publish job']
+  const at = order.map((name) => steps.findIndex((step) => step.name === name))
+  assert.ok(at.every((index, i) => index > (at[i - 1] ?? -1)), `the arm64 job has ${order.join(', ')}, in that order: ${at.join(' ')}`)
+  const text = (name: string) => steps.find((step) => step.name === name)!.text
+  for (const name of order) assert.doesNotMatch(text(name), /^ {8}if:/m, `${name}: runs only after what is before it passed`)
+  assert.doesNotMatch(arm, /continue-on-error/, 'no failure is passed over')
+  for (const name of ['Start container', HEALTH_GATE, PAGES_GATE]) {
+    assert.equal(stepScript(arm, name), stepScript(jobs.build ?? '', name), `${name}: as the build job does it`)
+  }
+  const load = text('Build image (load for testing)')
+  assert.match(load, /^ {10}load: true\n {10}platforms: linux\/arm64\n/m)
+  assert.doesNotMatch(load, /push:/)
+  const tag = load.match(/^ {10}tags: (\S+)$/m)?.[1]
+  assert.ok(tag, 'the image to gate has a name')
+  assert.ok(text('Start container').includes(`\n          IMAGE: ${tag}\n`), 'what is booted is what was just built')
+  assert.match(stepScript(arm, 'Save the gated image'), new RegExp(`^docker save ${tag} -o arm64-image\\.tar$`), 'what is kept is what was booted')
+  // The publish job loads that file and pushes that image, nothing rebuilt.
+  assert.match(publish, /name: arm64-image\n/, 'the file it fetches is the one the arm64 job keeps')
+  const push = stepScript(publish, 'Push the arm64 image')
+  assert.match(push, new RegExp(`docker tag ${tag} "\\$ARM64_TAG"`))
+  assert.match(push, /^docker load -i arm64-image\.tar$/m)
 })
 
 test('each gate of the publish job fails for a container that is not healthy or a page that is missing', needsBash, () => {
