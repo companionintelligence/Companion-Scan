@@ -35,7 +35,7 @@ const qrcodegen: QrCodeGen = compiled.qrcodegen
 
 /** A realistic scanner share link: base + slug + a `scanner-<uuid>` token. */
 const SCANNER_LINK =
-  'https://beta-1.capybara-ulmer.ts.net:5173/scanner.html?world=default&token=scanner-3f2b1c9a-77de-4d21-9a6e-1b0c5d4e8f77'
+  'https://scan-box.example.ts.net:5173/scanner.html?world=default&token=scanner-3f2b1c9a-77de-4d21-9a6e-1b0c5d4e8f77'
 
 /** The quiet zone the renderer adds on every side, in modules. */
 const QUIET_ZONE = 4
