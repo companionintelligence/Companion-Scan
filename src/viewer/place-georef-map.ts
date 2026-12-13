@@ -1,5 +1,5 @@
 /**
- * The Place on map dialog (G29 of the 2026-12-04 review): the Place's own origin and heading on a north-up map at true scale, where
+ * The Place on map dialog (G29): the Place's own origin and heading on a north-up map at true scale, where
  * a person drags the origin, turns the Place about it, or types its numbers, and saves its location; with Clear location and the
  * History of its locations beside them.
  *

@@ -1,5 +1,5 @@
 /**
- * "Place on map" (G29 of the 2026-12-04 review): the Place's own location and heading, set on a north-up map at true scale. Pure,
+ * "Place on map" (G29): the Place's own location and heading, set on a north-up map at true scale. Pure,
  * so every decision is tested without a browser (tests/unit/node/wp-geo-map-place-georef.test.ts); ./place-georef-map.ts draws it
  * on a Leaflet map and hands it the person's input.
  *

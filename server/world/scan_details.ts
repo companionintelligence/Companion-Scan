@@ -15,10 +15,8 @@
  * scan already holds is not a conflict: a retry is the same save.
  *
  * A scan whose deletion has been asked for is not found here, as GET /worlds/:slug no longer lists it (C-01,
- * server/scan_job_guard.ts). A stored save is handed to `announcePatch` once, after the write, to tell every open editor of the
- * world (TAM-7; tests/unit/server/scan_details.test.ts): server/main.ts gives it one from the W4 integration round. Its patch is
- * built whole before it is stored, so the world's patch revision (tag-crud's `stampPatchRevision`) can be put on it before the
- * push.
+ * server/scan_job_guard.ts). A stored save takes the world's next patch revision (`stampPatchRevision`) and is handed to
+ * `announcePatch` once, after the write, to tell every open editor of the world (TAM-7; tests/unit/server/scan_details.test.ts).
  *
  * Node-API-free (ADR 0004): server/main.ts hands in the world store, its lock and the gate.
  */
@@ -164,10 +162,7 @@ export interface ScanDetailsRouteDeps {
   newPatchId?: () => string
   /** Whether the scan with this file name is being deleted (`scanIsBeingDeleted`, server/scan_job_guard.ts): then it is not found. */
   scanIsBeingDeleted?: (filename: string) => boolean
-  /**
-   * Tells every open editor of the world that a patch was stored in it (tag-crud's `announcePatch`, from the W4 integration
-   * round): once per stored save.
-   */
+  /** Tells every open editor of the world that a patch was stored in it (server/main.ts's `announcePatch`): once per stored save. */
   announcePatch?: (world: WorldProject, patch: EditPatch) => void
 }
 

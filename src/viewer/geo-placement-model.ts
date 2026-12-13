@@ -1,5 +1,5 @@
 /**
- * The map placement editor's state (TAM-8 and the geo-map package of the 2026-12-04 review): where a person is putting one scan
+ * The map placement editor's state (TAM-8): where a person is putting one scan
  * on Earth, before it is saved. Pure, so everything the editor decides is tested without a browser
  * (tests/unit/node/wp-geo-map-editor.test.ts); src/viewer/geo-placement-map.ts draws it on a Leaflet map and sends its input here.
  *

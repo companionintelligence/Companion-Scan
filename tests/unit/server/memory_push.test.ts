@@ -2230,7 +2230,7 @@ test('push: a change that leaves the Tags alone is a new event over an earlier p
 })
 
 test('push G23: the scan\'s pose on Earth as people placed it goes as geo_pose, heading from true north; the capture\'s fix stays as it was', async () => {
-  // A pose as the geo-map package's scanGeoPoseOf(world, scan) gives it (its src/world/scan-geo.ts).
+  // A pose as scanGeoPoseOf(world, scan) (src/world/scan-geo.ts) gives it.
   const pose = {
     lat: 35.00471, lng: -116.00163, height: { datum: 'ellipsoid', heightM: 812.4 }, headingDeg: -30, accuracyM: 0.4,
     headingAccuracyDeg: 2, source: 'earth-anchor', registered: true, distanceM: 12.5,

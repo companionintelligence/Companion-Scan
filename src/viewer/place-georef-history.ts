@@ -1,5 +1,5 @@
 /**
- * Clear location, and the History of a Place's location with a way back to an earlier one (G29 of the 2026-12-04 review), for the
+ * Clear location, and the History of a Place's location with a way back to an earlier one (G29), for the
  * Place location panel (./georeference-panel.ts) and the Place on map dialog (./place-georef-map.ts).
  *
  * The routes were there and had no caller (G6, server/world/georef_routes.ts); this is the UI over the client's

@@ -141,7 +141,7 @@ test('G23: the scan\'s own patches move the version the Memory push names, and l
   const MOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]
   const tag = patch({ label: 'Couch' })
   const move = patch({ scope: 'scan', targetId: SCAN.filename, transform: { matrix: MOVED } })
-  // The geo-map package's scan details patch: scope 'scan', no matrix, `scanDetails` (not in this tree's EditPatch yet).
+  // A scan details patch (server/world/scan_details.ts): scope 'scan', no matrix, `scanDetails`.
   const details = { ...patch({ scope: 'scan', targetId: SCAN.filename }), scanDetails: { name: 'Front room' } } as EditPatch
   const elsewhere = patch({ scope: 'scan', scanId: 'scan-b', targetId: 'scan-b.glb', transform: { matrix: MOVED } })
   let edits = scanObjectEdits(world([tag, move, details, elsewhere]), SCAN)

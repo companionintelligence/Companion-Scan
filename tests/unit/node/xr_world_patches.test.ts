@@ -3,7 +3,7 @@
  * each save carries the revision the page had drawn when the change was made, an answer that brings another editor's
  * patch draws it, a save someone else's change beat draws their change and says so, and a patch stored elsewhere is
  * read and drawn. No DOM, no WebGL: the page's scene and controllers are covered end to end by
- * tests/mock-xr-world.spec.ts. The tag-crud review's H1 and H2, against a server that refuses as the patches route
+ * tests/mock-xr-world.spec.ts. Two headset inputs, H1 and H2, against a server that refuses as the patches route
  * does, are at the end.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/xr_world_patches.test.ts
@@ -427,7 +427,7 @@ test('the headset page saves through HeadsetPatches and follows its world', () =
   assert.doesNotMatch(source, /saveQueue/, 'the page keeps no queue of its own beside it')
 })
 
-// ── the tag-crud review's headset inputs, against a server that refuses as the patches route does ────────────────────
+// ── two headset inputs, against a server that refuses as the patches route does ────────────────────
 
 /** POST /worlds/:slug/patches as far as the revision check goes (server/main.ts): patchIds p1, p2, ... */
 function makeServer() {

@@ -20,11 +20,9 @@
  *    reply that never arrived is the same save.
  *  - A scan whose deletion has been asked for is not found by either route, also while its deletion waits for a job (C-01,
  *    server/scan_job_guard.ts): GET /worlds/:slug no longer lists it, so nothing of it is served or written here either.
- *  - A stored save is handed to `announcePatch` once, after the write (tests/unit/server/scan_geo_routes.test.ts), to tell every
- *    open editor of the world, as the patches route tells them of a move, so an editor that still shows the old placement reads
- *    the world again before it drags the scan back (TAM-7). server/main.ts gives it one from the W4 integration round, with
- *    tag-crud's event; this tree has none. The patch is built whole before it is stored, so the world's patch revision
- *    (tag-crud's `stampPatchRevision`) can be put on it just before the push.
+ *  - A stored save takes the world's next patch revision (`stampPatchRevision`) and is handed to `announcePatch` once, after the
+ *    write (tests/unit/server/scan_geo_routes.test.ts), to tell every open editor of the world, as the patches route tells them of
+ *    a move, so an editor that still shows the old placement reads the world again before it drags the scan back (TAM-7).
  *
  * The answers of the PUT:
  *
@@ -84,9 +82,9 @@ export interface ScanGeoRouteDeps {
    */
   scanIsBeingDeleted?: (filename: string) => boolean
   /**
-   * Tells every open editor of the world that a patch was stored in it, once the world is written (tag-crud's `announcePatch`
-   * in server/main.ts from the W4 integration round, TAM-7: the WORLD_PATCHED event). Called once for each save that stored a
-   * patch; never for a save that changed nothing, was refused or lost a conflict.
+   * Tells every open editor of the world that a patch was stored in it, once the world is written (`announcePatch` in
+   * server/main.ts, TAM-7: the WORLD_PATCHED event). Called once for each save that stored a patch; never for a save that
+   * changed nothing, was refused or lost a conflict.
    */
   announcePatch?: (world: WorldProject, patch: EditPatch) => void
 }

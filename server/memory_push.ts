@@ -206,7 +206,7 @@ export interface PushDeps {
    */
   edits?: ScanObjectEdits
   /**
-   * Where the scan is on Earth now that people placed it (G23): the geo-map package's `scanGeoPoseOf(world, scan)`, or the
+   * Where the scan is on Earth now that people placed it (G23): `scanGeoPoseOf(world, scan)` (src/world/scan-geo.ts), or the
    * geo-pose route's reply, read by ./memory_geo_pose.ts and sent as `geo_pose`, heading from true north. Absent or with no
    * pose, the event has no `geo_pose`: the capture's own fix still goes as `location`.
    */
@@ -1101,12 +1101,9 @@ function extentProvenance(manifest: SplatDetectManifest | null, fit: MetricFit |
   }
 }
 
-/**
- * What a person wrote about the scan, or null: the row's `notes` (the geo-map package's ScanManifest.notes, its scan details
- * patches folded), read without its type, which this tree's ScanManifest does not have yet.
- */
+/** What a person wrote about the scan, or null: the row's `notes`, its scan details patches folded (server/world/scan_details.ts). */
 function scanNotesOf(scan: ScanManifest): string | null {
-  const notes: unknown = (scan as { notes?: unknown }).notes
+  const notes = scan.notes
   return typeof notes === 'string' && notes.trim() !== '' ? notes : null
 }
 
@@ -1248,7 +1245,7 @@ export async function pushScanToMemory(
     ...edits.added.map(addedObjectWire),
   ]
   // Where the scan is now, as people placed it (G23), and what they wrote about it: the name is the title's, read off the
-  // row as the notes are (the geo-map package folds a scan's details patches onto its row).
+  // row as the notes are (a scan's details patches are folded onto its row).
   const geoPose = memoryGeoPose(deps.geoPose)
   const scanNotes = scanNotesOf(scan)
 

@@ -11,7 +11,7 @@
  * What the editor has drawn, and the revision each save is made against, are EditBases' (src/viewer/edit-bases.ts),
  * used here as viewer.ts uses it: every world the editor takes draws the scans of the patches it has not drawn
  * (drawTakenWorld), the world-patched event reads the world only for a patch not drawn, and a staged edit is sent against
- * the revision drawn when it was staged. The tag-crud review's inputs 1 to 3 are replayed below.
+ * the revision drawn when it was staged. Three inputs that lost an edit (1 to 3) are replayed below.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/edit_conflict.test.ts
  */
@@ -370,7 +370,7 @@ test('the refusal is read for its conflicts and world, and the copy names whose 
   assert.equal(conflictCopy([], [], SERVER_SENTENCE), SERVER_SENTENCE)
 })
 
-// ─── The revision a save is made against (tag-crud review, inputs 1 to 3) ──────────────────────────────────────────────
+// ─── The revision a save is made against (inputs 1 to 3) ──────────────────────────────────────────────
 
 test('input 1: an answer that brings another editor\'s rename draws it, before the person edits that object', async () => {
   const route = new PatchesRoute()

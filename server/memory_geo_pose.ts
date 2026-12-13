@@ -19,12 +19,12 @@
  */
 import type { GeoPoseBasicQuaternion } from '../src/world/georef.ts'
 
-/** A height on Earth and what it is above (the geo-map package's ScanEarthHeight). */
+/** A height on Earth and what it is above (ScanEarthHeight, src/world/scan-geo.ts). */
 export type EarthHeight =
   | { datum: 'ellipsoid'; heightM: number }
   | { datum: 'orthometric'; heightM: number; geoidModel: string }
 
-/** A scan's pose on Earth, as far as the push reads it (the geo-map package's ScanEarthPose). */
+/** A scan's pose on Earth, as far as the push reads it (ScanEarthPose, src/world/scan-geo.ts). */
 export interface ScanEarthPoseLike {
   lat: number
   lng: number

@@ -695,9 +695,8 @@ export function toScanGeoPose(matrix: readonly number[], pose: ScanEarthPose): S
 /**
  * A scan's pose on Earth with its OGC GeoPose, read from one world row, or why there is none (G28): the one call for a reader
  * that sends a scan's pose on, so the pose a person corrected on the map is the one that goes. GET /scan-locations reads it
- * (server/world/scan_locations.ts), and the push to Memory is to read it too, in place of the phone's capture fix (tag-crud,
- * G23). The heading is the TRUE bearing of the scan's forward axis (`northReference` says so), never the phone's magnetic
- * compass.
+ * (server/world/scan_locations.ts), and the push to Memory sends it too, as `geo_pose` beside the capture's own fix (G23).
+ * The heading is the TRUE bearing of the scan's forward axis (`northReference` says so), never the phone's magnetic compass.
  */
 export type ScanGeoPoseOfResult =
   | { ok: true; pose: ScanEarthPose; geopose: ScanGeoPoseExport; northReference: 'true' }

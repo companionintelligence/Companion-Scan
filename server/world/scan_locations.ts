@@ -72,7 +72,7 @@ const asString = (value: unknown): string | null => (typeof value === 'string' &
 /**
  * The north a sidecar's `geoBearing` counts from (G31): `'true'` only when the sidecar says so (Core Location in the iOS
  * shell), `'magnetic'` for any other bearing, which every sidecar written before the field is, and null without a bearing.
- * The push to Memory labels the capture heading it sends with this (tag-crud, G23).
+ * The push to Memory labels the capture heading it sends with this (G23).
  */
 export function captureBearingReference(meta: Record<string, unknown>): NorthReference | null {
   if (asNumber(meta['geoBearing']) === null) return null

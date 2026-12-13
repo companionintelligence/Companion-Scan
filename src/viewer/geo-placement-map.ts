@@ -1,5 +1,5 @@
 /**
- * The map placement editor (TAM-8 and the geo-map package of the 2026-12-04 review): one scan on a north-up map, at true scale,
+ * The map placement editor (TAM-8): one scan on a north-up map, at true scale,
  * where a person drags it into place, turns it to face the right way, or types its numbers, and saves.
  *
  * Everything it decides is src/viewer/geo-placement-model.ts's, which is tested without a browser; this module only draws that

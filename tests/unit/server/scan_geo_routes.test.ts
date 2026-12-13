@@ -246,7 +246,7 @@ test('a stored save is announced once, with the world as written and the patch i
   const saved = await put(app, { expectedRevision: 0, anchor })
   assertEquals(saved.status, 200)
   assertEquals(announced.length, 1)
-  // The very patch stored in the world handed over: what tag-crud's stampPatchRevision puts on it before the push is announced.
+  // The very patch stored in the world handed over: what stampPatchRevision puts on it before the push is announced.
   assert(announced[0]!.world.editPatches.includes(announced[0]!.patch), 'the announced patch is the one stored in the world')
   assertEquals(announced[0]!.patch.patchId, ((await saved.json()) as { patch: EditPatch }).patch.patchId)
   assertEquals(announced[0]!.world.editPatches.length, 1)
