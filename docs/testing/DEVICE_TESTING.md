@@ -643,6 +643,80 @@ needs `adb reverse tcp:5199 tcp:5199`. Taps and drags were real: `axe tap` and `
 The Android emulator draws the 3D canvas dark under software rendering, and Playwright's own `page.goBack()` hangs on a
 page restored from the page cache: a test reads that from another tab (`tests/mock-held-frames.spec.ts`).
 
+## Simulator and emulator run, 2026-12-13: the native shells
+
+The launch rule (`src/shared/app-launch.ts`, `docs/operations/PRIVACY.md` sections 2, 3 and 8) had run in Safari and
+Chrome and never in the apps. This is what "opening the app" turned out to mean inside a WKWebView and an Android
+WebView. Nothing here fills a row of the checklists or the results matrix, which are for hardware. No camera, ARKit or
+ARCore was used.
+
+**What ran.** The Capacitor 8.6.0 shells of this branch (`mobile/`, `npm ci` there, `npm run build`, then the Debug builds):
+
+- *iOS*: `xcodebuild -scheme App -configuration Debug` for the Simulator with `CODE_SIGNING_ALLOWED=NO`, Xcode 27.2
+  (27B52), SDK 27.2, a derived-data folder outside the repository. It built, packages (mlx-swift, spz-swift, swift-numerics,
+  capacitor-swift-pm) included; the machine was at a load average of 300 to 800 and it took about 17 minutes. Run on the
+  iPhone 17 simulator, iOS 27.0 runtime.
+- *Android*: `./gradlew assembleDebug` in `mobile/android` (JDK 21, Gradle 8.14.3, Android Gradle plugin 8.13.0): built in
+  1 min 48 s. Run on the AVD `Medium_Phone_API_36.1` (Android 16, API 36, emulator 37.4.3.0), started with `-port 5570
+  -no-snapshot-save`. Its WebView was Chrome 134.0.6998.135, and **the emulator's Play Store updated it to 158.0.8127.92
+  while the run was under way**, which stopped the app (`am_kill: stop com.google.android.webview due to installPackageLI`).
+  The Store was disabled after that. The first pass (home, back) was seen on 134 and on 158 with the same result; every
+  other row was seen on 158.
+- *Server*: `INFERENCE_MODE=mock`, sign-in on (`PORTAL_OIDC_ENABLED=1`, an issuer address nothing answers on, one allowed
+  `example.com` account, a random `SESSION_SECRET`), so that the app's frame uploads are refused. From the page of each
+  shell `GET /authenticate/status` answered 200 and `POST /sessions` answered 401 `needs-session`.
+- *Reaching it*: the shells take https only, so a throwaway CA and a certificate for `localhost` stood in front of the
+  server's port in a small forwarder. iOS: `xcrun simctl keychain <udid> add-root-cert`. Android: a debug-only network
+  security config that trusts the CA (`mobile/android/app/src/debug`, not committed) and `adb reverse`. The server address
+  was saved on the device by script (`localStorage` key `companion-scan-server`). The first-run screen then read
+  "Server localhost:8181" and "Model mock/color-blob-v1 loaded" on both.
+- *Reading the store*: iOS, the Web Inspector protocol over the Simulator's `webinspectord` socket, from a small script.
+  Android, the DevTools protocol over `adb forward tcp:9444 localabstract:webview_devtools_remote_<pid>` (Capacitor's
+  debug build makes the WebView debuggable). Neither script is committed. Each read the run's name (`localStorage`
+  `companion-scan-app-run-id`), the keys of `sessionStorage`, `navigator.locks.query()`, the ids in the held-frames
+  database, and the notice on the start screen. A read straight after a page loads can list a frame the page is about to
+  delete: read the ids after the notice is up.
+- *The held frame* was written by hand, as `tests/mock-held-frames.spec.ts` writes one (`keepFrameOfThisRun`): the app took
+  none. The XR8 mock is left out of the shell bundle by design (`scripts/native/build-web.mjs`), and a simulator has no
+  camera. So the refusal itself was reached, but the streamer never ran, and what was tested is the rule, not the path
+  that keeps a frame.
+
+Both shells: `navigator.locks` and `window.navigation` exist, the page is a secure context, and the rule sees no arrival
+(`isNativeShell()`), so the tab's mark in `sessionStorage` and the lock decide.
+
+| What was done to the app | iOS Simulator (WKWebView) | Android emulator (WebView) |
+|---|---|---|
+| Installed, opened, first-run screens | Yes | Yes |
+| To the background with the home button, then back | The app is not listed by the inspector while suspended, so nothing was read there. Back: the same page (a marker set from the console was still there), the same run, the frame kept, both locks held, the same process | 5 s in: the page answers, `companion-scan-app-open` is still held. About 60 s in: **the page does not answer until the app is back**: `dumpsys activity processes` says the process is cached and `isFrozen=true`. Back: the same page, run and frame, the lock held. The page was never replaced, so the lock was never let go |
+| `location.reload()` | Same run, frame kept, navigation type `reload` | The same |
+| A step to `/viewer.html` and back | Same run, frame kept; the editor holds `companion-scan-app-open` | The same |
+| Swiped away. A real swipe did not register under automation on either, so: | `simctl terminate`, then open: a new process, **a new run, the frame deleted unsent**, "Deleted 1 camera frame not sent before the app closed." | `am force-stop`, then open: the same |
+| The process killed while in the background | `kill -9` of the app: a new run, the frame deleted, the notice | `am kill` after the home button: a new process, a new run, the frame deleted, the notice |
+| The web view's own process ended by the system, app still alive | `kill -9` of the WebContent process, with the app in front and again in the background: the app **reloaded its page by itself** (a new WebContent process), the same run, the frame kept, the locks taken again, `sessionStorage` kept | A renderer crash (`Page.crash`): **the app's process died with it** (the shell registers no handler for it, so Android's WebView ends the app). Opened again: a new run, the frame deleted |
+| The activity rebuilt, with a new web view, in the same process | Not applicable | The font size changed (`settings put system font_scale 1.3`, a change `MainActivity` does not handle itself in `configChanges`): the same process, **a new page, `sessionStorage` gone, a new run, the frame deleted**. "Don't keep activities" did not rebuild it, so this is the one way seen |
+| The sign-in return `com.companionintelligence.scan://auth` while in the background | Not run | The same page, run and frame |
+
+So the rule holds inside both shells. A reload, the app going to the background and back, and a step between the app's own
+pages do not open the app; ending the process does. Two results are not in `PRIVACY.md` section 3, which says only that a
+native app's new process opens the app:
+
+- **On Android a rebuilt activity opens the app, in the same process.** The new web view has no `sessionStorage`, and no
+  page holds the lock, so a font-size change, and so presumably the system destroying a backgrounded activity under memory
+  pressure (not tried), deletes the frames kept, unsent, with the notice "not sent before the app closed". That is the
+  safe direction for a photograph of a home, and the notice is true, but it is a loss the person did not ask for. Keeping
+  the run across a rebuilt activity needs the shell to carry it (`MainActivity`, a saved instance state), which is a
+  design question, so nothing was changed.
+- **On iOS a web view the system ended and the app reloaded does not.** The page comes back by itself, with its
+  `sessionStorage`, so the run is the same.
+
+Not checked: a frame the app took itself, and the held frames' sending, retry and 30-day limits in a shell; a swipe in the
+app switcher or in Android's recents, which did not register under automation, so `terminate`, `force-stop` and `kill`
+stand for them; the Android Back key, which did nothing on the first screen; the system ending a backgrounded app or its
+activity under real memory pressure (jetsam, the low-memory killer) and Android's own restore after it; a device of either
+kind, and iOS before 27; a long stay in the background; the iOS browser-sheet sign-in return and the Portal code sign-in;
+the release builds; the desktop app. Under the host's load the emulator's System UI stopped responding for minutes and lost
+taps, so the steps ran slowly, with settle times of 30 to 60 s.
+
 ## The editor's menus on the iOS Simulator, run by a script
 
 The check that found the clipped menus in the run above can be repeated by anyone with a Mac, with no phone:

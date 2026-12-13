@@ -249,7 +249,10 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   a link in the app or on another site does not. So a reload (End scan reloads the page), a step between the app's own
   pages, a sign-in that leaves the page and comes back within an hour, a sign-in opened in a new tab and a second tab do not (the tab a sign-in was opened from is not marked as signing in, and neither
   is one whose link was clicked with Ctrl, Cmd, Shift or Alt held, which the browser opens in another tab or window). A native
-  app's new process does. **A browser with no
+  app's new process does. So does the Android app's activity when the system rebuilds it with a new web view in the same
+  process, as a change of font size does, since the new web view has no mark; the iOS app's web view that the system ended
+  and the app reloaded does not, since the page comes back with its mark (the Simulator and the emulator,
+  `docs/testing/DEVICE_TESTING.md`, "the native shells"). **A browser with no
   Navigation API (Safari before 26.2)** cannot say that an address typed or a bookmark was a step from another page of the
   app rather than a return to the tab, so there it counts as opening the app, and what is kept of the run it left is
   deleted, unsent. **A browser that restores its tabs after being quit counts as the same run**, and
