@@ -21,7 +21,7 @@
  * Hostname resolution mirrors qr.mjs / vite.config.ts (first hit wins):
  *   1. TAILSCALE_HOSTNAME / VITE_HOSTNAME env var
  *   2. `tailscale status --json` → Self.DNSName
- *   3. beta-1.capybara-ulmer.ts.net (the box's own tailnet name)
+ *   3. localhost (this machine only: set TAILSCALE_HOSTNAME for a link another machine can open)
  *
  * Usage:
  *   node scripts/house-links.mjs [world-file]      # markdown tables
@@ -36,7 +36,7 @@ import path from 'node:path'
 import qrcode from 'qrcode-terminal'
 
 const VITE_PORT = process.env.VITE_PORT ?? 5173
-const DEFAULT_HOSTNAME = 'beta-1.capybara-ulmer.ts.net'
+const DEFAULT_HOSTNAME = 'localhost'
 const ROOT = path.resolve(import.meta.dirname, '..')
 const DEFAULT_WORLD_FILE = path.join(ROOT, 'worlds', 'default.json')
 

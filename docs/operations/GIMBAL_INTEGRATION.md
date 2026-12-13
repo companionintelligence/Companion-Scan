@@ -630,13 +630,15 @@ project/session can reach it, not just this one):
 ```json
 "android-beam-pro-1": {
   "type": "http",
-  "url": "http://beam-pro-1.<tailnet>.ts.net:8080/mcp",
+  "url": "${ANDROID_MCP_URL_BEAM_PRO_1}",
   "headers": { "Authorization": "Bearer ${ANDROID_MCP_TOKEN_BEAM_PRO_1}" }
 }
 ```
-The bearer token comes from `${ANDROID_MCP_TOKEN_BEAM_PRO_1}`, an env var sourced from
+The address comes from `${ANDROID_MCP_URL_BEAM_PRO_1}` (`http://beam-pro-1.<tailnet>.ts.net:8080/mcp`)
+and the bearer token from `${ANDROID_MCP_TOKEN_BEAM_PRO_1}`, env vars sourced from
 `~/.claude/settings.json`'s `env` block — **not** a project `.env` file, which Claude Code does
-not auto-load for this purpose.
+not auto-load for this purpose. (The gimbal backend does read both from `.env`.) The entry in the
+global `~/.claude.json` is yours alone and may hold the literal address.
 
 **When a device's MCP connection is down** (confirmed to happen mid-session — the exact failure
 this section exists to cover): reconnecting the on-device app is necessary but not always

@@ -32,8 +32,8 @@ Improve the Web3D Scene Editor to support Level of Detail (LOD) and asynchronous
 ## Follow-up — 2026-06-11T01:20:38Z
 
 Review and implement this plan and test over tailscale so I can test on my iPhone.
-Ensure that the implementation and deployment (including the Docker container and Hono server configuration) work over the Tailscale tailnet domain (e.g. `https://liambook.capybara-ulmer.ts.net`) so they can test it on their iPhone. Confirm that the Docker container allows access from Tailscale subnets and that env vars are configured correctly.
+Ensure that the implementation and deployment (including the Docker container and Hono server configuration) work over the Tailscale tailnet domain (e.g. `https://<machine>.<tailnet>.ts.net`) so they can test it on their iPhone. Confirm that the Docker container allows access from Tailscale subnets and that env vars are configured correctly.
 
 ## Follow-up — 2026-06-11T01:20:28Z
 
-Review and implement this plan and test over tailscale so I can test on my iPhone. Make sure the implementation and deployment (including the Docker container and Hono server configuration) work over the Tailscale tailnet domain (e.g. `https://liambook.capybara-ulmer.ts.net`) so they can test it on their iPhone. Confirm that the Docker container allows access from Tailscale subnets and that env vars are configured correctly.
+Review and implement this plan and test over tailscale so I can test on my iPhone. Make sure the implementation and deployment (including the Docker container and Hono server configuration) work over the Tailscale tailnet domain (e.g. `https://<machine>.<tailnet>.ts.net`) so they can test it on their iPhone. Confirm that the Docker container allows access from Tailscale subnets and that env vars are configured correctly.

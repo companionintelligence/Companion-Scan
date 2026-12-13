@@ -786,22 +786,28 @@ file's header and separate from this repo's licence.
 ## Android MCP Testing (Claude Code)
 
 The four Android remote-control MCP servers are defined in the tracked
-`.mcp.json`. It uses `${ANDROID_MCP_TOKEN_*}` expansion, so keep bearer tokens
-out of `.mcp.json`, `README.md`, and source control — set persistent
-environment variables instead (a `.mcp.local.json` file is gitignored, but
-Claude Code does not automatically merge it with `.mcp.json`, so it is not a
-working alternative today). On Windows, set the four user environment
-variables:
+`.mcp.json`. It uses `${ANDROID_MCP_URL_*}` and `${ANDROID_MCP_TOKEN_*}`
+expansion, so neither a device's tailnet address nor its bearer token is in
+`.mcp.json`, `README.md`, or source control — set persistent environment
+variables instead (a `.mcp.local.json` file is gitignored, but Claude Code does
+not read it, so it is not a working alternative). On Windows, set the eight
+user environment variables (the `ANDROID_MCP_URL_*` values are each phone's
+`http://<host>.<tailnet>.ts.net:8080/mcp`, listed in
+[docs/testing/DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md)):
 
 ```powershell
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_TAB_S8_ULTRA", "http://<tab-s8-host>.<tailnet>.ts.net:8080/mcp", "User")
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_TAB_S9_ULTRA", "http://<tab-s9-host>.<tailnet>.ts.net:8080/mcp", "User")
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_BEAM_PRO_1", "http://<beam-pro-1-host>.<tailnet>.ts.net:8080/mcp", "User")
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_BEAM_PRO", "http://<beam-pro-host>.<tailnet>.ts.net:8080/mcp", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_TAB_S8_ULTRA", "<tab-s8 token>", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_TAB_S9_ULTRA", "<tab-s9 token>", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_BEAM_PRO_1", "<beam-pro-1 token>", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_BEAM_PRO", "<beam-pro token>", "User")
 ```
 
-Close and reopen the terminal after setting them. The URLs must remain the
-plain HTTP endpoints ending in `/mcp`.
+Close and reopen the terminal after setting them. Each `ANDROID_MCP_URL_*` must
+be the plain HTTP endpoint ending in `/mcp`.
 
 Then start Claude Code from this repository, accept the workspace trust prompt,
 and approve the project MCP servers when prompted:

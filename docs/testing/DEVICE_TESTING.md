@@ -2157,12 +2157,18 @@ the matching environment variable below.
 
 ### Connecting Claude Code (tailnet — preferred)
 
-`.mcp.json` points each server at `http://<host>.<tailnet>.ts.net:8080/mcp`,
-with every token left as a `${...}` placeholder. Claude Code expands those
-placeholders from its process environment. On Windows, persist the four values
-for your user account:
+`.mcp.json` names no machine: each server's `url` is a
+`${ANDROID_MCP_URL_<DEVICE>}` placeholder and every token a
+`${ANDROID_MCP_TOKEN_<DEVICE>}` one. Claude Code expands those placeholders from
+its process environment, so each address is the `http://<host>.<tailnet>.ts.net:8080/mcp`
+of the "Tailnet host" column above, set on your machine. On Windows, persist the
+eight values for your user account:
 
 ```powershell
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_TAB_S8_ULTRA", "http://<tab-s8-host>.<tailnet>.ts.net:8080/mcp", "User")
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_TAB_S9_ULTRA", "http://<tab-s9-host>.<tailnet>.ts.net:8080/mcp", "User")
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_BEAM_PRO_1", "http://<beam-pro-1-host>.<tailnet>.ts.net:8080/mcp", "User")
+[Environment]::SetEnvironmentVariable("ANDROID_MCP_URL_BEAM_PRO", "http://<beam-pro-host>.<tailnet>.ts.net:8080/mcp", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_TAB_S8_ULTRA", "<tab-s8 token>", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_TAB_S9_ULTRA", "<tab-s9 token>", "User")
 [Environment]::SetEnvironmentVariable("ANDROID_MCP_TOKEN_BEAM_PRO_1", "<beam-pro-1 token>", "User")
@@ -2170,9 +2176,10 @@ for your user account:
 ```
 
 Close and reopen the terminal after setting them. A `.mcp.local.json` file is
-git-ignored (safe to keep tokens in), but Claude Code does not automatically
-merge it with `.mcp.json` — the env-var placeholders above are the mechanism
-that actually works today.
+git-ignored (safe to keep tokens in), but Claude Code does not read it at all —
+the env-var placeholders above are the mechanism that works. A server whose
+`ANDROID_MCP_URL_*` is unset shows as missing that variable and does not
+connect; the others are unaffected.
 
 ### The scripted path
 
@@ -2201,9 +2208,13 @@ It reads tokens from the environment first, falling back to a gitignored `.env`
 "Too many active sessions" means the token was accepted and the server is
 healthy — usually your own Claude Code session already holding the connection.
 
-For a temporary Bash session, export only the devices you need:
+For a temporary Bash session, export only the devices you need, each with its address and its token:
 
 ```bash
+export ANDROID_MCP_URL_TAB_S8_ULTRA=http://<tab-s8-host>.<tailnet>.ts.net:8080/mcp
+export ANDROID_MCP_URL_TAB_S9_ULTRA=http://<tab-s9-host>.<tailnet>.ts.net:8080/mcp
+export ANDROID_MCP_URL_BEAM_PRO_1=http://<beam-pro-1-host>.<tailnet>.ts.net:8080/mcp
+export ANDROID_MCP_URL_BEAM_PRO=http://<beam-pro-host>.<tailnet>.ts.net:8080/mcp
 export ANDROID_MCP_TOKEN_TAB_S8_ULTRA=<token from that device's Settings → Access>
 export ANDROID_MCP_TOKEN_TAB_S9_ULTRA=<token from that device's Settings → Access>
 export ANDROID_MCP_TOKEN_BEAM_PRO_1=<token from that device's Settings → Access>
@@ -2241,26 +2252,16 @@ device, since several devices cannot share one:
 adb -s <serial> forward tcp:8081 tcp:8080
 ```
 
-The tracked `.mcp.json` points that server at its tailnet hostname, so the
-forward alone is not enough — override the URL for this machine in
-`.mcp.local.json`, which takes precedence:
+The tracked `.mcp.json` takes that server's address from
+`ANDROID_MCP_URL_TAB_S9_ULTRA`, so the forward alone is not enough — point the
+variable at the forward for this machine:
 
 ```bash
-cat > .mcp.local.json <<'JSON'
-{
-  "mcpServers": {
-    "android-tab-s9-ultra": {
-      "type": "http",
-      "url": "http://127.0.0.1:8081/mcp",
-      "headers": { "Authorization": "Bearer <tab-s9 token>" }
-    }
-  }
-}
-JSON
+export ANDROID_MCP_URL_TAB_S9_ULTRA=http://127.0.0.1:8081/mcp
 ```
 
-Restart Claude Code afterward — MCP config is read at session start. Delete the
-override to go back to the tailnet path.
+Restart Claude Code afterward — MCP config is read at session start. Set the
+variable back to the tailnet address to return to the tailnet path.
 
 Use the literal `127.0.0.1`, not `localhost`, and choose the host port
 deliberately rather than defaulting to 8080. On a machine that also runs Docker

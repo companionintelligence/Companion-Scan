@@ -1,39 +1,39 @@
 #!/usr/bin/env bash
 # Android device MCP fleet — token plumbing and health checks.
 #
-# The problem this solves: `.mcp.json` is tracked, so every device token in it is
-# a `${...}` placeholder, and Claude Code expands those from its **process
-# environment** only. `.env` is not read by anything — not by Claude Code, not by
+# The problem this solves: `.mcp.json` is tracked, so every device token and every
+# device address in it is a `${...}` placeholder, and Claude Code expands those from its
+# **process environment** only. `.env` is not read by anything — not by Claude Code, not by
 # the server (which reads process.env directly). So putting tokens in
 # `.env` and starting Claude Code does nothing on its own. This script is the
-# bridge: it keeps the secrets in one gitignored place and gets them into the
-# environment Claude Code actually inherits.
+# bridge: it keeps the secrets and the tailnet addresses in one gitignored place and gets
+# them into the environment Claude Code actually inherits.
 #
 #   scripts/android-mcp.sh check     # probe every device (default)
 #   scripts/android-mcp.sh env       # print export lines: eval "$(… env)"
 #   scripts/android-mcp.sh persist   # add them to your shell profile, idempotently
 #   scripts/android-mcp.sh launch    # exec `claude` with the tokens loaded
 #
-# Tokens come from the environment if already set, otherwise from `.env` in the
-# repo root (gitignored; see .env.example for the variable names). Read each
-# device's value from its own Settings → Access in the android-remote-control-mcp
+# Tokens and addresses come from the environment if already set, otherwise from `.env` in
+# the repo root (gitignored; see .env.example for the variable names). Read each
+# device's token from its own Settings → Access in the android-remote-control-mcp
 # app. Never put them in `.mcp.json` — that file is tracked, and a token granting
-# tap and screen-read control of a device is permanent once committed.
+# tap and screen-read control of a device is permanent once committed. The address is
+# ANDROID_MCP_URL_<DEVICE>, the phone's full http://<name>.<tailnet>.ts.net:8080/mcp.
 #
 # Written for bash 3.2, which is what macOS ships — no associative arrays.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ANDROID_MCP_ENV_FILE:-$REPO_ROOT/.env}"
-PORT=8080
-TAILNET_SUFFIX=capybara-ulmer.ts.net
 
-# name|tailnet host|env var|description  — mirrors the fleet table in
-# docs/testing/DEVICE_TESTING.md. Keep the two in sync.
-DEVICES='android-tab-s8-ultra|liams-tab-s8-ultra|ANDROID_MCP_TOKEN_TAB_S8_ULTRA|Galaxy Tab S8 Ultra (SM-X900)
-android-tab-s9-ultra|galaxy-tab-s9-ultra|ANDROID_MCP_TOKEN_TAB_S9_ULTRA|Galaxy Tab S9 Ultra (SM-X910)
-android-beam-pro-1|beam-pro-1|ANDROID_MCP_TOKEN_BEAM_PRO_1|XREAL X4000
-android-beam-pro|beam-pro|ANDROID_MCP_TOKEN_BEAM_PRO|XREAL X4200'
+# name|address variable|token variable|description  — mirrors the fleet table in
+# docs/testing/DEVICE_TESTING.md and the url/Authorization placeholders in .mcp.json.
+# Keep the three in sync. The address itself (a tailnet name) is not tracked anywhere.
+DEVICES='android-tab-s8-ultra|ANDROID_MCP_URL_TAB_S8_ULTRA|ANDROID_MCP_TOKEN_TAB_S8_ULTRA|Galaxy Tab S8 Ultra (SM-X900)
+android-tab-s9-ultra|ANDROID_MCP_URL_TAB_S9_ULTRA|ANDROID_MCP_TOKEN_TAB_S9_ULTRA|Galaxy Tab S9 Ultra (SM-X910)
+android-beam-pro-1|ANDROID_MCP_URL_BEAM_PRO_1|ANDROID_MCP_TOKEN_BEAM_PRO_1|XREAL X4000
+android-beam-pro|ANDROID_MCP_URL_BEAM_PRO|ANDROID_MCP_TOKEN_BEAM_PRO|XREAL X4200'
 
 if [ -t 1 ]; then
   BOLD=$(printf '\033[1m'); DIM=$(printf '\033[2m'); RED=$(printf '\033[31m')
@@ -53,7 +53,7 @@ read_env_file() {
 }
 
 # Which source wins depends on the question being asked, and getting this
-# backwards is how a rotated token silently keeps failing:
+# backwards is how a rotated token silently keeps failing (the same holds for an address):
 #
 #   prefer=env   for `check` — a value already exported is the one Claude Code
 #                is actually using, so reporting the file's value instead would
@@ -101,12 +101,21 @@ peer_state() {
 }
 
 probe_one() {
-  local name="$1" host="$2" var="$3" desc="$4"
-  local fqdn="$host.$TAILNET_SUFFIX"
+  local name="$1" urlvar="$2" var="$3" desc="$4"
+  local url origin host
   local tok src state body code
   tok=$(token_for "$var"); src=$(token_source "$var")
+  url=$(token_for "$urlvar")
 
   printf '  %-22s %s%s%s\n' "$name" "$DIM" "$desc" "$OFF"
+
+  if [ -z "$url" ]; then
+    printf '      %saddress %s %s is not set in the environment or %s%s\n' "$RED" "✗" "$urlvar" "$ENV_FILE" "$OFF"
+    return
+  fi
+  # origin = scheme://host:port, for /health; host = the first label, which is how `tailscale status` names a peer.
+  origin=$(printf '%s' "$url" | sed -E 's#^(https?://[^/]+).*#\1#')
+  host=$(printf '%s' "$origin" | sed -E 's#^https?://##; s#[:/].*$##; s#\..*$##')
 
   if [ -z "$tok" ]; then
     printf '      %stoken   %s no value in environment or %s%s\n' "$RED" "✗" "$ENV_FILE" "$OFF"
@@ -125,12 +134,17 @@ probe_one() {
     printf '      %s        fix: scripts/android-mcp.sh persist && restart Claude Code%s\n' "$YEL" "$OFF"
   fi
 
-  state=$(peer_state "$host")
+  case "$origin" in
+    *://127.*|*://localhost*|*://\[::1\]*) state=local ;;   # an adb forward, not a tailnet peer
+    *) state=$(peer_state "$host") ;;
+  esac
   if [ "$state" = offline ]; then
     printf '      device  %s%s tailnet peer is OFFLINE — nothing to connect to%s\n' "$RED" "✗" "$OFF"
     return
   elif [ "$state" = not-on-tailnet ]; then
     printf '      device  %s%s not found in `tailscale status`%s\n' "$YEL" "!" "$OFF"
+  elif [ "$state" = local ]; then
+    printf '      device  %s on this machine (%s)\n' "✓" "adb forward or local"
   else
     printf '      device  %s online\n' "✓"
   fi
@@ -143,13 +157,13 @@ probe_one() {
   # socket opened. No `-f`: only curl's exit status is consulted, so an HTTP error
   # status still counts as reachable and the 503 session cap keeps reaching its
   # own branch below.
-  if ! curl -s -m 4 -o /dev/null "http://$fqdn:$PORT/health"; then
-    printf '      server  %s%s no answer on port %s (/health, 4s) — app not running, or bound to 127.0.0.1 instead of 0.0.0.0%s\n' \
-      "$RED" "✗" "$PORT" "$OFF"
+  if ! curl -s -m 4 -o /dev/null "$origin/health"; then
+    printf '      server  %s%s no answer from %s (/health, 4s) — app not running, or bound to 127.0.0.1 instead of 0.0.0.0%s\n' \
+      "$RED" "✗" "$urlvar" "$OFF"
     return
   fi
 
-  body=$(curl -s -m 12 -w '\n%{http_code}' -X POST "http://$fqdn:$PORT/mcp" \
+  body=$(curl -s -m 12 -w '\n%{http_code}' -X POST "$url" \
     -H "Authorization: Bearer $tok" \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
@@ -183,17 +197,21 @@ cmd_check() {
   command -v curl >/dev/null 2>&1 || {
     printf '`curl` is not on PATH — `check` cannot probe anything without it.\n' >&2; exit 1; }
   printf '%sAndroid MCP fleet%s  (tokens: env, then %s)\n\n' "$BOLD" "$OFF" "$ENV_FILE"
-  printf '%s\n' "$DEVICES" | while IFS='|' read -r name host var desc; do
-    probe_one "$name" "$host" "$var" "$desc"
+  printf '%s\n' "$DEVICES" | while IFS='|' read -r name urlvar var desc; do
+    probe_one "$name" "$urlvar" "$var" "$desc"
     printf '\n'
   done
   printf '%sTokens are read once at Claude Code startup — a value set now needs a restart.%s\n' "$DIM" "$OFF"
 }
 
 cmd_env() {
-  printf '%s\n' "$DEVICES" | while IFS='|' read -r name host var desc; do
+  printf '%s\n' "$DEVICES" | while IFS='|' read -r name urlvar var desc; do
+    url=$(token_for "$urlvar" file)
     tok=$(token_for "$var" file)
-    [ -n "$tok" ] && printf 'export %s=%s\n' "$var" "$tok"
+    # `if`, not `[ ] && printf`: a last device with nothing set would otherwise end the loop with
+    # status 1, and under `set -e -o pipefail` that stops `persist` and `launch` before they write.
+    if [ -n "$url" ]; then printf 'export %s=%s\n' "$urlvar" "$url"; fi
+    if [ -n "$tok" ]; then printf 'export %s=%s\n' "$var" "$tok"; fi
   done
   return 0
 }
@@ -211,7 +229,7 @@ cmd_persist() {
   local end='# <<< ci-spatial android mcp tokens <<<'
   local block; block=$(cmd_env)
   if [ -z "$block" ]; then
-    printf 'No tokens found in the environment or %s — nothing to persist.\n' "$ENV_FILE" >&2
+    printf 'No tokens or addresses found in the environment or %s — nothing to persist.\n' "$ENV_FILE" >&2
     exit 1
   fi
   if [ -f "$profile" ] && grep -qF "$begin" "$profile"; then
@@ -225,7 +243,7 @@ cmd_persist() {
     printf 'Replaced the existing block in %s\n' "$profile"
   fi
   { printf '\n%s\n' "$begin"; printf '%s\n' "$block"; printf '%s\n' "$end"; } >> "$profile"
-  printf 'Wrote %s token(s) to %s\n' "$(printf '%s\n' "$block" | grep -c .)" "$profile"
+  printf 'Wrote %s variable(s) to %s\n' "$(printf '%s\n' "$block" | grep -c .)" "$profile"
   printf 'Open a new terminal (or `source %s`) and restart Claude Code.\n' "$profile"
 }
 

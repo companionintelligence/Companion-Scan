@@ -20,6 +20,7 @@ import {
   inventoryByArea,
   placeIndex,
   scanArea,
+  type TextFacts,
 } from '../../../server/agent_mcp/place_queries.ts'
 import type { PlaceArea, ScanManifest } from '../../../src/world/types.ts'
 
@@ -121,6 +122,45 @@ test('find_object: by its label (a couch is a sofa), its brand, or every word of
   assertEquals(findObjects(things, 'kettles', index).map((o) => o.area?.name), ['Kitchen'], 'a plural finds one')
   assertEquals(findObjects(things, 'red mug', index), [])
   assertEquals(findObjects(things, '  ', index), [])
+})
+
+test('find_object: an object carries the facts inventory gives it, so its brand needs no second call, and none when it has none', () => {
+  const { things, index } = place()
+  const [drill] = findObjects(things, 'drill', index)
+  const wanted: TextFacts = {
+    brand: { value: 'DeWalt', basis: 'estimated' },
+    model: { value: 'DCD771', basis: 'user' },
+    condition: { value: 'good', basis: 'estimated' },
+  }
+  assertEquals(drill!.facts, wanted)
+  assertEquals(drill!.facts, inventoryByArea(things, index, false)[0]!.objects.find((o) => o.label === 'drill')!.facts, 'the same facts, the same code')
+  // The brand and the model are shown whichever way the object was found, and matchedOn says which field the question hit.
+  assertEquals(findObjects(things, 'DeWalt', index).map((o) => [o.matchedOn, o.facts?.brand]), [[['brand'], wanted.brand]])
+  assertEquals(findObjects(things, 'DCD771', index).map((o) => [o.matchedOn, o.facts?.model]), [[['model'], wanted.model]])
+  assertEquals(findObjects(things, 'dewalt drill', index).map((o) => o.matchedOn), [['brand', 'label']])
+  // Nothing but text facts: no value, weight or name of what it is called.
+  assert(!/estimatedValue|massG|"mass"|"value":120|USD|1800/.test(JSON.stringify(drill)), JSON.stringify(drill))
+  // An object with no such facts has no `facts` key, not an empty one.
+  const [lamp] = findObjects(things, 'lamp', index)
+  assertEquals(Object.hasOwn(lamp!, 'facts'), false)
+  const [sofa] = findObjects(things, 'sofa', index)
+  assertEquals(Object.hasOwn(sofa!, 'facts'), false, 'a sofa with a length and a value, but no text fact')
+})
+
+test('find_object: a fact that is blank is no fact, and one a person set says so', () => {
+  const scans: ScanInput[] = [{
+    scan: placedScan('b', '2026-11-22T18:00:00.000Z', 'area-living'),
+    meta: { detections: [
+      d('radio', 0, 0.4, 0, 'depth', { facts: { brand: '   ', model: '' }, factSources: { brand: 'vision', model: 'vision' } }),
+      d('kettle', 2, 0.4, 0, 'depth', { facts: { subcategory: 'electric kettle', brand: 'Russell Hobbs' }, factSources: { subcategory: 'vision', brand: 'vision' } }),
+    ] },
+    cameraPath: LIVING_WALK,
+  }]
+  const editPatches = [{ patchId: 'p1', worldId: 'world-home', scope: 'object' as const, scanId: 'b', targetId: 'b:kettle_2_0:lod', facts: { brand: 'Dualit' }, createdAt: '2026-11-23T09:00:00Z' }]
+  const { things } = placeObjects({ ...WORLD, editPatches }, scans)
+  const index = placeIndex(scans, AREAS)
+  assertEquals(Object.hasOwn(findObjects(things, 'radio', index)[0]!, 'facts'), false)
+  assertEquals(findObjects(things, 'kettle', index)[0]!.facts, { subcategory: { value: 'electric kettle', basis: 'estimated' }, brand: { value: 'Dualit', basis: 'user' } })
 })
 
 test('find_object: a renamed object is still its kind, the asked-for one comes first, and part of a word is a marked last resort (OPENREALITY-03, MCP-05)', () => {

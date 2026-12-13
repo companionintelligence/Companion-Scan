@@ -7010,37 +7010,43 @@ html:has(> body.page-viewer) {
    map dialog (place-georef-map.ts) uses the same classes. ===== */
 .page-viewer .geo-placement {position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;background:rgba(2,12,18,0.62);}
 .page-viewer .geo-placement[hidden] {display:none;}
-.page-viewer .geo-placement-card {width:min(1100px,calc(100vw - 24px));height:min(760px,calc(100vh - 24px));display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#0a222e;color:#eff0f0;border:1px solid rgba(114,221,212,0.35);font:13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
+.page-viewer .geo-placement-card {width:min(1100px,calc(100vw - 24px));height:min(760px,calc(100vh - 24px));display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#0a222e;color:#eff0f0;border:1px solid rgba(114,221,212,0.35);font:max(13px, var(--ci-text-min))/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
 .page-viewer .geo-placement-head {display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,0.1);}
 .page-viewer .geo-placement-head h2 {flex:1;margin:0;font-size:15px;font-weight:700;}
 .page-viewer .geo-placement-body {flex:1;display:flex;min-height:0;}
 .page-viewer .geo-placement-map {flex:1;min-width:0;position:relative;background:#0a222e;}
 .page-viewer .geo-placement-form {width:290px;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-left:1px solid rgba(255,255,255,0.1);}
-.page-viewer .geo-placement-form label {display:flex;flex-direction:column;gap:3px;font-size:12px;color:rgba(239,240,240,0.8);}
+.page-viewer .geo-placement-form label {display:flex;flex-direction:column;gap:3px;font-size:var(--ci-text-min);color:rgba(239,240,240,0.8);}
 .page-viewer .geo-placement-form input,.page-viewer .geo-placement-form select {min-height:32px;padding:0 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.06);color:#fff;font:inherit;}
 .page-viewer .geo-placement-row {display:flex;flex-wrap:wrap;gap:6px;}
 .page-viewer .geo-placement button {min-height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,0.26);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:600;cursor:pointer;}
 .page-viewer .geo-placement button[disabled] {opacity:0.45;cursor:default;}
 .page-viewer .geo-placement button.geo-placement-save {background:#72ddd4;color:#062029;border-color:#72ddd4;}
-.page-viewer .geo-placement-note {font-size:12px;color:rgba(239,240,240,0.72);}
-.page-viewer .geo-placement-status {min-height:18px;font-size:12px;}
+.page-viewer .geo-placement-note {font-size:var(--ci-text-min);color:rgba(239,240,240,0.72);}
+.page-viewer .geo-placement-status {min-height:18px;font-size:var(--ci-text-min);}
 .page-viewer .geo-placement-status[data-tone="ok"] {color:#8be0a4;}
 .page-viewer .geo-placement-status[data-tone="warn"] {color:#ffb74d;}
 .page-viewer .geo-placement-status[data-tone="error"] {color:#ff8a80;}
 .page-viewer .geo-placement-rose {position:absolute;left:10px;bottom:34px;z-index:900;width:64px;height:64px;pointer-events:none;}
 .page-viewer .geo-placement-handle {width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#72ddd4;border:2px solid #062029;box-shadow:0 0 0 2px rgba(114,221,212,0.5);}
 .page-viewer .geo-placement-handle.turn {background:#ffb74d;box-shadow:0 0 0 2px rgba(255,183,77,0.5);}
+/* On a touch screen no text in the dialogs is under 14px, the editor's floor there (--ci-text-min), and the text the dialogs' own
+   rules size above reads it. The map's own text does too: the basemap's question and status (11px elsewhere) and Leaflet's scale
+   and credit (12px), which keep their sizes with a mouse. tests/unit/server/editor_text_targets.test.ts holds it. */
+@media (pointer: coarse) {
+  .page-viewer .geo-placement .cs-basemap-status, .page-viewer .geo-placement .leaflet-container {font-size:var(--ci-text-min);}
+}
 
-/* ===== COMPONENT: place-georef (src/viewer/place-georef-map.ts). No text under 12px; buttons a finger can hit. ===== */
+/* ===== COMPONENT: place-georef (src/viewer/place-georef-map.ts). No text under 12px, or 14px on a touch screen; buttons a finger can hit. ===== */
 .page-viewer .place-georef-warn {color:#ffb74d;}
-.page-viewer .place-georef-legend {list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:12px;color:rgba(239,240,240,0.8);}
+.page-viewer .place-georef-legend {list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:var(--ci-text-min);color:rgba(239,240,240,0.8);}
 .page-viewer .place-georef-legend li {display:flex;align-items:center;gap:6px;}
 .page-viewer .place-georef-swatch {flex:none;width:18px;height:0;border-top:2px solid #72ddd4;}
 .page-viewer .place-georef-swatch[data-role="by-hand"] {border-top:2px dashed #eff0f0;}
 .page-viewer .place-georef-swatch[data-role="stays"] {border-top:2px dotted #9aa5ab;}
-.page-viewer .place-georef details summary {cursor:pointer;font-size:12px;font-weight:600;}
+.page-viewer .place-georef details summary {cursor:pointer;font-size:var(--ci-text-min);font-weight:600;}
 .page-viewer .place-georef .georef-history-list {list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px;}
-.page-viewer .place-georef .georef-history-row {display:grid;gap:2px;font-size:12px;}
+.page-viewer .place-georef .georef-history-row {display:grid;gap:2px;font-size:var(--ci-text-min);}
 .page-viewer .place-georef .georef-history-title {font-weight:600;}
 .page-viewer .place-georef .georef-history-ended {color:rgba(239,240,240,0.72);}
 @media (pointer: coarse){.page-viewer .place-georef button {min-height:44px;}}

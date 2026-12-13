@@ -18,13 +18,16 @@
 // .mcp.json already states that mapping exactly once, per device:
 //
 //   "android-beam-pro-1": {
-//     "url": "http://beam-pro-1.example.ts.net:8080/mcp",
+//     "url": "${ANDROID_MCP_URL_BEAM_PRO_1}",
 //     "headers": { "Authorization": "Bearer ${ANDROID_MCP_TOKEN_BEAM_PRO_1}" }
 //   }
 //
-// — the URL and the NAME OF the variable holding that device's token, side by side. Parsing it
-// out of there (rather than hardcoding a second copy of the fleet's hostnames here) is the
-// ADR 0001 reuse-don't-duplicate reading: one registry, not two that can drift.
+// — the NAME OF the variable holding that device's URL and the NAME OF the variable holding its
+// token, side by side. The tracked file names no host: a tailnet name is each developer's own,
+// set in ANDROID_MCP_URL_<DEVICE>, which Claude Code expands itself and this resolver expands
+// below with the same ${VAR} / ${VAR:-default} syntax. A literal URL in a copy of the file
+// still works. Parsing it out of there (rather than hardcoding a second copy of the fleet's
+// hostnames here) is the ADR 0001 reuse-don't-duplicate reading: one registry, not two that can drift.
 //
 // Note what is deliberately NOT read: a literal, non-placeholder Authorization value. Only a
 // `${VAR}` placeholder is honoured, and only as a variable NAME to look up. CLAUDE.md forbids
@@ -97,23 +100,49 @@ export function parseEnvFile(text) {
 }
 
 /**
+ * `${VAR}` and `${VAR:-default}` in `text`, expanded from `env` with the syntax Claude Code uses in
+ * .mcp.json. A variable with a value is used; an unset or empty one takes its default; one with no
+ * default is left as written, so the caller can tell it was not resolved. (Claude Code itself uses
+ * an empty value as it is; here an empty one counts as unset, so a blank line in .env is reported
+ * as the variable to fill in rather than as an address that is nothing.)
+ */
+export function expandEnvRefs(text, env = {}) {
+  return String(text).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (whole, name, fallback) => (
+    env[name] ? String(env[name]) : fallback !== undefined ? fallback : whole
+  ));
+}
+
+/**
  * Pull the android devices out of a parsed .mcp.json.
  *
- * @returns {{name: string, url: string, tokenEnv: string}[]}
+ * A device whose `url` still holds an unset `${VAR}` after expansion is kept, so its name is known,
+ * but with `url: ''` and `urlVar` naming the variable to set. An empty URL matches no address and
+ * receives no token (see resolveDevice), so an unresolved entry fails closed.
+ *
+ * @param {object} config  the parsed .mcp.json
+ * @param {object} [env]   what `${VAR}` in a url is expanded from (merged process.env over .env)
+ * @returns {{name: string, url: string, tokenEnv: string, urlVar?: string}[]}
  */
-export function parseMcpDevices(config) {
+export function parseMcpDevices(config, env = {}) {
   const servers = config?.mcpServers;
   if (!servers || typeof servers !== 'object') return [];
   const devices = [];
   for (const [key, entry] of Object.entries(servers)) {
     if (!/^android-/i.test(key)) continue;
-    const url = typeof entry?.url === 'string' ? entry.url : '';
-    if (!url) continue; // a stdio entry (like osmo-gimbal itself) is not a phone we can reach
+    const written = typeof entry?.url === 'string' ? entry.url : '';
+    if (!written) continue; // a stdio entry (like osmo-gimbal itself) is not a phone we can reach
+    const expanded = expandEnvRefs(written, env);
+    const unset = /\$\{([A-Za-z_][A-Za-z0-9_]*)/.exec(expanded)?.[1];
     const name = key.replace(/^android-/i, '').toLowerCase();
     const auth = entry?.headers?.Authorization ?? entry?.headers?.authorization ?? '';
     // Only a ${VAR} placeholder — never a literal token. See the header comment.
     const placeholder = String(auth).match(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/);
-    devices.push({ name, url, tokenEnv: placeholder ? placeholder[1] : `ANDROID_MCP_TOKEN_${envSlug(name)}` });
+    devices.push({
+      name,
+      url: unset ? '' : expanded,
+      tokenEnv: placeholder ? placeholder[1] : `ANDROID_MCP_TOKEN_${envSlug(name)}`,
+      ...(unset && { urlVar: unset }),
+    });
   }
   return devices;
 }
@@ -235,6 +264,16 @@ export function resolveDevice({ request = {}, env = {}, devices = [] } = {}) {
         + `.mcp.json as android-<name> and export its own ANDROID_MCP_TOKEN_<DEVICE> instead. See ${SETUP_DOC}.`,
       );
     }
+  }
+
+  if (!url) {
+    // Only a registry entry can give an empty URL: the ${VAR} in its url is unset. Name that variable.
+    const urlVar = entry?.urlVar ?? `ANDROID_MCP_URL_${envSlug(entry?.name ?? '')}`;
+    return refuse(
+      `The phone "${entry?.name}" is listed in .mcp.json, but ${urlVar}, which holds its address, is not set.`,
+      `Export ${urlVar} (the phone's http://<host>:8080/mcp address) in the shell that starts this backend, `
+      + `then restart it, or put it in the repo's .env, which this backend reads. See ${SETUP_DOC}.`,
+    );
   }
 
   const fromRequest = source === 'request';
