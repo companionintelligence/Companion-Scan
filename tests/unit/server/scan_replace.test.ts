@@ -283,6 +283,43 @@ test('replace stores the upload over the scan, never leaves it unlisted, and kee
   }
 })
 
+test('the take-back window is open before the sidecar that says the scan was sent again can be read', async () => {
+  // A world read does not wait for an upload: the optimizer's pump reads the worlds on its own. The sidecar the replace writes
+  // says `replacements` > 0, and dropWhatResavesDropped (server/main.ts) takes what Things filed from a tag the new copy no
+  // longer lists unless isKept(filename) says the copy aside can still be put back. A read that found the new sidecar before the
+  // window was registered dropped the Thing at once, though the take-back it was kept for could still ask for it. Under load the
+  // gap was wide enough to hit: tests/unit/server/scan_resave_route.test.ts failed on a CI runner and on a busy Mac.
+  const d = await dirs()
+  const replacements = new ScanReplacements({ scansDir: d.scansDir })
+  try {
+    await scan(d, '1_quest.glb', 'first', { sessionId: SESSION, detections: [{ label: 'sofa' }] })
+    const kept: Record<string, boolean> = {}
+    const sidecarSaysResent: Record<string, boolean> = {}
+    const outcome = await replacements.replace({
+      filename: '1_quest.glb',
+      bytes: new TextEncoder().encode('second'),
+      sidecar: JSON.stringify({ sessionId: SESSION, replacements: 1, detections: [{ label: 'armchair' }] }),
+      room: null,
+      stillTarget: async () => true,
+      observe: async (step) => {
+        kept[step] = replacements.isKept('1_quest.glb')
+        sidecarSaysResent[step] = Number(JSON.parse(await fs.readFile(`${d.scansDir}/1_quest.json`, 'utf8')).replacements) > 0
+      },
+    })
+    assert(outcome, 'the upload was stored over the scan')
+    // At every step from which a reader can see the new sidecar, the window is already open.
+    for (const step of Object.keys(sidecarSaysResent)) {
+      if (sidecarSaysResent[step]) assert(kept[step], `a reader at step "${step}" finds the sidecar saying the scan was sent again and the window closed`)
+    }
+    assertEquals(kept['sidecar-written'], true, 'the sidecar is written, and the window is open')
+    assertEquals(kept['published'], true)
+    assert(replacements.isKept('1_quest.glb'))
+  } finally {
+    await replacements.forgetAll()
+    await fs.rm(d.root, { recursive: true, force: true })
+  }
+})
+
 test('a room the upload carries is put back to none when the replacement is taken back', async () => {
   const d = await dirs()
   const replacements = new ScanReplacements({ scansDir: d.scansDir })

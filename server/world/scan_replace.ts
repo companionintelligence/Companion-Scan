@@ -426,7 +426,11 @@ export class ScanReplacements {
         keptUntil = Date.now() + this.keepMs
         const record: KeptRecord = { filename, replacementId, room, crops, keptUntil }
         await this.writeOver(`${REPLACED_DIR}/${this.recordName(filename)}`, JSON.stringify(record))
-        // Open from the same moment as the record: a world read while the scan changes must see the window, not a resave that is final.
+        // The window is open from here, in memory as on disk. The sidecar written next says the scan was sent again, and a world
+        // read does not wait for an upload (the optimizer's pump reads the worlds on its own): one that found that sidecar
+        // before the window was registered saw a resave that could no longer be taken back, and dropped what Things filed from
+        // a tag the copy aside still lists (dropWhatResavesDropped, which asks isKept). If a later step fails, the catch below
+        // closes it again.
         const earlier = this.kept.get(filename)
         if (earlier) clearTimeout(earlier.timer)
         // A second resave inside the window keeps aside the copy the first one stored: the state its own take-back restores.
