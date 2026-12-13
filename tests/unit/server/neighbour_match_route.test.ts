@@ -221,7 +221,7 @@ test('neighbour-match, open install: the patch route\'s checks, the body, the an
   }
 })
 
-test('neighbour-match, sign-in on: an editor\'s or owner\'s token is needed, as for a patch', async () => {
+test('neighbour-match, sign-in on: an editor\'s or owner\'s token, or a signed-in account, is needed, as for a patch', async () => {
   const server = await startServer(SIGN_IN_ON, prepareScans)
   const why = (what: string) => `${what}\n${server.log()}`
   try {
@@ -231,7 +231,7 @@ test('neighbour-match, sign-in on: an editor\'s or owner\'s token is needed, as 
     const body = { scanId: ids.hall, referenceScanId: ids.kitchen }
     const callers: Array<[string, RequestOptions, number]> = [
       ['no credential', {}, 401],
-      ['a Companion session alone', { bearer: session }, 401],
+      ['a Companion session alone: an account is an editor', { bearer: session }, 200],
       ['a token the world does not know', { token: 'not-a-member-token' }, 403],
       ['viewer', { token: tokens.viewer! }, 403],
       ['commenter', { token: tokens.commenter! }, 403],
