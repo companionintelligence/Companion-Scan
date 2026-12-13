@@ -20,6 +20,7 @@ import {
   InferenceEngine,
   inferRequestFrom,
   isQwen3Model,
+  isQwen4Model,
   MAX_INFER_LABEL_CHARS,
   ModelServerError,
   NO_THINK_PROBE_PROMPT,
@@ -163,6 +164,76 @@ test('a model whose family is Qwen3 is probed whatever its tag is called', async
   assertEquals(stub.seen[0]!.url, 'http://ollama.test:11434/api/chat')
 })
 
+const QWEN4 = 'qwen4:35b-a3b-q4_K_M'
+/** A reply fenced in markdown, as a Qwen4 build wrote the JSON in a measurement. */
+const FENCED_REPLY = `\`\`\`json\n${DETECT_REPLY}\n\`\`\``
+
+test('a Qwen4 build that honours think: false (its off level) is probed once and asked through /api/generate', async () => {
+  const stub = stubOllama([{ name: QWEN4, family: 'qwen4exp' }], () => ({ response: FENCED_REPLY, eval_count: 99, done_reason: 'stop' }), PROBE_ANSWERS)
+  const engine = await ollamaEngine(QWEN4, stub)
+  assertEquals(stub.probes.length, 1)
+  assertEquals(stub.probes[0]!.body.think, false)
+  assertEquals(stub.probes[0]!.body.model, QWEN4)
+  assertEquals(engine.noThinkMethod, 'think-false')
+  const detections = await engine.infer(IMAGE)
+  const { url, body } = stub.seen[0]!
+  assertEquals(url, 'http://ollama.test:11434/api/generate')
+  assertEquals(body.model, QWEN4)
+  assertEquals(body.think, false)
+  assertEquals(body.stream, false)
+  assertEquals(body.images, [Buffer.from(IMAGE).toString('base64')])
+  assertFalse('messages' in body)
+  assertEquals(detections.map((d) => d.label), ['sofa', 'lamp'])
+})
+
+test('a Qwen4 build that reasons despite think: false is asked with its reasoning closed, like a Qwen3 one', async () => {
+  const stub = stubOllama([{ name: QWEN4, family: 'qwen4exp' }], () => ({ message: { content: DETECT_REPLY }, done_reason: 'stop' }), PROBE_REASONS)
+  const engine = await ollamaEngine(QWEN4, stub)
+  assertEquals(engine.noThinkMethod, 'prefill')
+  assertEquals((await engine.infer(IMAGE)).length, 2)
+  assertEquals(stub.seen[0]!.url, 'http://ollama.test:11434/api/chat')
+  assertEquals(stub.seen[0]!.body.messages[1], { role: 'assistant', content: QWEN3_NO_THINK_PREFILL })
+})
+
+test('when the probe cannot be made, a Qwen4 build keeps think: false and not the Qwen3 prefill', async () => {
+  for (const failure of ['unreachable', 'http-500'] as const) {
+    const stub = stubOllama([{ name: QWEN4, family: 'qwen4exp' }], () => ({ response: DETECT_REPLY, done_reason: 'stop' }), failure)
+    const engine = await ollamaEngine(QWEN4, stub)
+    assertEquals(stub.probes.length, 1, failure)
+    assertEquals(engine.noThinkMethod, 'think-false', failure)
+    assertEquals((await engine.infer(IMAGE)).length, 2, failure)
+    assertEquals(stub.seen[0]!.url, 'http://ollama.test:11434/api/generate', failure)
+    assertEquals(stub.seen[0]!.body.think, false, failure)
+  }
+})
+
+test('a model whose family is Qwen4 is probed whatever its tag is called, and OLLAMA_NO_THINK still decides without a probe', async () => {
+  const named = stubOllama([{ name: 'room-vision:latest', family: 'qwen4exp' }], () => ({ response: DETECT_REPLY }), PROBE_ANSWERS)
+  await ollamaEngine('room-vision:latest', named)
+  assertEquals(named.probes.length, 1)
+
+  const forced = stubOllama([{ name: QWEN4 }], () => ({ message: { content: DETECT_REPLY } }), PROBE_ANSWERS)
+  const engine = await ollamaEngine(QWEN4, forced, { OLLAMA_NO_THINK: 'prefill' })
+  assertEquals(forced.probes.length, 0)
+  assertEquals(engine.noThinkMethod, 'prefill')
+})
+
+test('through a pool with a key, a Qwen4 build is asked with the key and think: false like any other', async () => {
+  const stub = stubOllama([{ name: QWEN4, family: 'qwen4exp' }], () => ({ response: DETECT_REPLY, done_reason: 'stop' }), PROBE_ANSWERS)
+  const keyed: Array<string | null> = []
+  const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => {
+    keyed.push(new Headers(init?.headers).get('authorization'))
+    return stub.fetch(input, init)
+  }) as typeof fetch
+  const env: Record<string, string> = { INFERENCE_MODE: 'ollama', OLLAMA_HOST: 'https://hub.example.com/api/inference/pool', OLLAMA_MODEL: QWEN4, OLLAMA_API_KEY: 'pool-key' }
+  const engine = new InferenceEngine({ env: (name) => env[name], fetch: fetchImpl })
+  await engine.load()
+  assertEquals((await engine.infer(IMAGE)).length, 2)
+  assertEquals(stub.probes.length, 1)
+  assertEquals(stub.seen[0]!.body.think, false)
+  assert(keyed.length >= 3 && keyed.every((auth) => auth === 'Bearer pool-key'), JSON.stringify(keyed))
+})
+
 test('OLLAMA_NO_THINK chooses the method and skips the probe', async () => {
   const forcedGenerate = stubOllama([{ name: 'qwen3-vl:4b', family: 'qwen3vl' }], () => ({ response: DETECT_REPLY }))
   const generate = await ollamaEngine('qwen3-vl:4b', forcedGenerate, { OLLAMA_NO_THINK: 'think-false' })
@@ -274,6 +345,17 @@ test('OLLAMA_NUM_PREDICT: unset is the default, a bad value is ignored, a huge o
   assertEquals(numPredictFrom('12.5'), DEFAULT_NUM_PREDICT)
   assertEquals(numPredictFrom('999999'), 16384)
   assert(DEFAULT_NUM_PREDICT >= 2048, 'room for 8 objects with attributes')
+})
+
+test('isQwen4Model: Qwen4 tags and families, and nothing else', () => {
+  for (const name of [QWEN4, 'qwen4', 'Qwen4:latest', 'qwen4:35b-a3b-nvfp4', 'library/qwen4:35b-a3b', 'hf.co/Qwen/Qwen4-35B-A3B-GGUF:Q4_K_M']) assert(isQwen4Model(name), name)
+  for (const name of ['qwen3.8:27b', 'qwen3-vl:4b', 'qwen3.5:4b', 'gemma4:e4b', 'moondream:latest', 'qwen2.5vl:7b', 'my-qwen4:latest']) assertFalse(isQwen4Model(name), name)
+  assert(isQwen4Model('custom:latest', 'qwen4exp'))
+  assertFalse(isQwen4Model('custom:latest', 'qwen35'))
+  assertFalse(isQwen4Model('custom:latest', null))
+  // The two families are told apart.
+  assertFalse(isQwen3Model(QWEN4, 'qwen4exp'))
+  assertFalse(isQwen4Model('qwen3.8:27b', 'qwen3_5'))
 })
 
 test('isQwen3Model: Qwen3 tags and families, and nothing else', () => {

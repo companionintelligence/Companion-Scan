@@ -25,7 +25,9 @@ npm run hub -- connect
    Portal for an API key of that Hub. The key opens the Hub's inference pool and nothing else, and lasts 180 days.
 4. It takes a vision model the pool lists, sends it one small test picture, and saves the link.
 
-Then restart the Scan server. Its log names the Hub and the model, and `/health` reports the model in use.
+Then restart the Scan server. A server that is running reads the link only when it starts, so it keeps using the
+earlier link, or the earlier key if you connected again, until it is restarted. Its log names the Hub and the model,
+and `/health` reports the model in use.
 
 | Option | What it does |
 |---|---|
@@ -34,7 +36,15 @@ Then restart the Scan server. Its log names the Hub and the model, and `/health`
 | `--portal <address>` | Signs in to another Portal. Without it, `CI_PORTAL_URL`, else `https://hub.ci.computer`. |
 | `--model <name>` | Takes this model of the pool instead of choosing one. |
 
-Every address must be `https` (plain `http` only to the same machine), and no redirect is followed.
+Every address must be `https` (plain `http` only to the same machine), and no redirect is followed. An address
+whose certificate is expired, made for another name, or from an authority this machine does not trust is told as a
+certificate problem, with nothing sent to it; fix the certificate, the address or this machine's trusted authorities.
+There is no way to skip the check.
+
+Which model it takes: the default (`qwen3-vl:4b`) when the pool lists it; else a Qwen4 build (`qwen4:35b-a3b-q4_K_M`
+and its other builds, 37 GB) when it lists one; else the best of the vision models it does list. `--model` takes any
+vision model of the pool. A model of 20 GB or more is given 5 minutes for the test picture, since it may have to load
+first.
 
 `npm run hub -- status` shows the link and asks whether the pool still answers. `npm run hub -- disconnect` gives the key
 back to the Hub and removes the link; restart the server after it.
@@ -56,7 +66,9 @@ token is written anywhere. The server reads the file at start and uses it as `OL
 `OLLAMA_MODEL`, over the values in its environment. It leaves the file alone when `HUB_DEVICE_ID` is set (the server
 runs on a Hub), when `INFERENCE_MODE` is not `ollama`, and with `SCAN_HUB_LINK=0`.
 
-The Hub knows the key by the name `Scan on <machine>`, so connecting again from the same machine replaces it. The Hub
+The Hub knows the key by the name `Scan on <machine>`, so connecting again from the same machine replaces it. A Scan
+server whose worlds folder is not the default `./worlds` (a `WORLDS_DIR` of its own) adds a short label made from that
+folder, `Scan on <machine> (a1b2c3)`, so two Scan servers on one machine do not replace each other's key. The Hub
 deletes it when you leave the organization. Connect again when it expires.
 
 ## Where to run the command

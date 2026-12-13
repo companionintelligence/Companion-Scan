@@ -290,8 +290,6 @@ export class ScanReplacements {
   private readonly scansDir: string
   private readonly keepMs: number
   private readonly kept = new Map<string, Kept>()
-  /** The scans an upload is being stored over: from the start of the replacement until `kept` holds its copy aside, or it failed. */
-  private readonly storing = new Set<string>()
   private readonly undone = new Set<string>()
   private readonly reoptimize = new Set<string>()
   private readonly queues = new Map<string, Promise<unknown>>()
@@ -388,7 +386,7 @@ export class ScanReplacements {
    * is no longer one to store over (the caller stores the upload as a scan of its own). The GLB is listed at every moment.
    */
   replace(request: ReplaceRequest): Promise<{ replacementId: string } | null> {
-    return this.exclusive(request.filename, () => this.whileStoring(request.filename, async () => {
+    return this.exclusive(request.filename, async () => {
       if (!(await request.stillTarget())) return null
       const { filename } = request
       const base = filename.replace(/\.glb$/, '')
@@ -428,6 +426,15 @@ export class ScanReplacements {
         keptUntil = Date.now() + this.keepMs
         const record: KeptRecord = { filename, replacementId, room, crops, keptUntil }
         await this.writeOver(`${REPLACED_DIR}/${this.recordName(filename)}`, JSON.stringify(record))
+        // The window is open from here, in memory as on disk. The sidecar written next says the scan was sent again, and a world
+        // read does not wait for an upload (the optimizer's pump reads the worlds on its own): one that found that sidecar
+        // before the window was registered saw a resave that could no longer be taken back, and dropped what Things filed from
+        // a tag the copy aside still lists (dropWhatResavesDropped, which asks isKept). If a later step fails, the catch below
+        // closes it again.
+        const earlier = this.kept.get(filename)
+        if (earlier) clearTimeout(earlier.timer)
+        // A second resave inside the window keeps aside the copy the first one stored: the state its own take-back restores.
+        this.kept.set(filename, { replacementId, room, crops, timer: this.windowTimer(filename, replacementId, keptUntil - Date.now()) })
         await request.observe?.('kept-aside')
         await this.writeOver(sidecarName, request.sidecar)
         sidecarWritten = true
@@ -461,23 +468,8 @@ export class ScanReplacements {
       }
       await this.removeOptimizerOutputs(base)
       await request.observe?.('published')
-
-      const earlier = this.kept.get(filename)
-      if (earlier) clearTimeout(earlier.timer)
-      // A second resave inside the window keeps aside the copy the first one stored: the state its own take-back restores.
-      this.kept.set(filename, { replacementId, room, crops, timer: this.windowTimer(filename, replacementId, keptUntil - Date.now()) })
       return { replacementId }
-    }))
-  }
-
-  /** Runs `work`, the storing of an upload over `filename`, with `canBeTakenBack` true for the whole of it. */
-  private async whileStoring<T>(filename: string, work: () => Promise<T>): Promise<T> {
-    this.storing.add(filename)
-    try {
-      return await work()
-    } finally {
-      this.storing.delete(filename)
-    }
+    })
   }
 
   /**
@@ -540,15 +532,6 @@ export class ScanReplacements {
   /** Whether a copy `filename` replaced is kept aside now. */
   isKept(filename: string): boolean {
     return this.kept.has(filename)
-  }
-
-  /**
-   * Whether the upload stored over `filename` can still be taken back: while it is being stored, as well as while the copy it
-   * replaced is kept aside. `kept` is filled only once the scan is published, but the sidecar with the new tags is in place
-   * before that, so a world read in between must not treat the resave as final.
-   */
-  canBeTakenBack(filename: string): boolean {
-    return this.storing.has(filename) || this.kept.has(filename)
   }
 
   /** Removes the copies kept aside for scan `base`, the record first, so a record never names a copy that went. */

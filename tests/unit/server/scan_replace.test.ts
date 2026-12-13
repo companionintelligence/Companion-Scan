@@ -3,7 +3,7 @@
  * the scan is listed at every step, keeps what was made from it, and can be put back. The route as wired is in
  * scan_resave_route.test.ts.
  */
-import { assert, assertEquals, assertRejects } from './assert.ts'
+import { assert, assertEquals } from './assert.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import {
   KEPT_RECORD_SUFFIX,
@@ -283,54 +283,37 @@ test('replace stores the upload over the scan, never leaves it unlisted, and kee
   }
 })
 
-test('a resave can be taken back from before its new sidecar is in place, so a world read in between does not make it final', async () => {
+test('the take-back window is open before the sidecar that says the scan was sent again can be read', async () => {
+  // A world read does not wait for an upload: the optimizer's pump reads the worlds on its own. The sidecar the replace writes
+  // says `replacements` > 0, and dropWhatResavesDropped (server/main.ts) takes what Things filed from a tag the new copy no
+  // longer lists unless isKept(filename) says the copy aside can still be put back. A read that found the new sidecar before the
+  // window was registered dropped the Thing at once, though the take-back it was kept for could still ask for it. Under load the
+  // gap was wide enough to hit: tests/unit/server/scan_resave_route.test.ts failed on a CI runner and on a busy Mac.
   const d = await dirs()
   const replacements = new ScanReplacements({ scansDir: d.scansDir })
   try {
-    await scan(d, '1_quest.glb', 'first', { sessionId: SESSION, detections: [{ label: 'sofa' }, { label: 'lamp' }] })
-    assertEquals(replacements.canBeTakenBack('1_quest.glb'), false, 'nothing was stored over it yet')
-
-    // What a world read sees at each step: the sidecar the new copy brings, and whether the resave may still be taken back.
-    const seen: Array<[string, number, boolean]> = []
-    const look = async (step: string): Promise<void> => {
-      const sidecar = JSON.parse(await fs.readFile(`${d.scansDir}/1_quest.json`, 'utf8')) as { detections: unknown[] }
-      seen.push([step, sidecar.detections.length, replacements.canBeTakenBack('1_quest.glb')])
-    }
+    await scan(d, '1_quest.glb', 'first', { sessionId: SESSION, detections: [{ label: 'sofa' }] })
+    const kept: Record<string, boolean> = {}
+    const sidecarSaysResent: Record<string, boolean> = {}
     const outcome = await replacements.replace({
       filename: '1_quest.glb',
       bytes: new TextEncoder().encode('second'),
-      sidecar: JSON.stringify({ sessionId: SESSION, detections: [{ label: 'sofa' }] }),
-      room: null,
-      stillTarget: async () => true,
-      observe: (step) => look(step),
-    })
-    assert(outcome, 'the upload was stored over the scan')
-    assertEquals(seen, [
-      ['bytes-written', 2, true],
-      ['kept-aside', 2, true],
-      ['sidecar-written', 1, true],
-      ['published', 1, true],
-    ])
-    assertEquals(replacements.canBeTakenBack('1_quest.glb'), true, 'the copy it replaced is kept aside now')
-    assertEquals(await replacements.restore('1_quest.glb'), 'first'.length)
-    assertEquals(replacements.canBeTakenBack('1_quest.glb'), false, 'taken back')
-
-    // One that does not land can no longer be taken back either: the earlier sidecar is as it was.
-    let whileFailing: boolean | null = null
-    await assertRejects(() => replacements.replace({
-      filename: '1_quest.glb',
-      bytes: new TextEncoder().encode('third'),
-      sidecar: JSON.stringify({ sessionId: SESSION, detections: [] }),
+      sidecar: JSON.stringify({ sessionId: SESSION, replacements: 1, detections: [{ label: 'armchair' }] }),
       room: null,
       stillTarget: async () => true,
       observe: async (step) => {
-        if (step !== 'sidecar-written') return
-        whileFailing = replacements.canBeTakenBack('1_quest.glb')
-        throw new Error('disk full')
+        kept[step] = replacements.isKept('1_quest.glb')
+        sidecarSaysResent[step] = Number(JSON.parse(await fs.readFile(`${d.scansDir}/1_quest.json`, 'utf8')).replacements) > 0
       },
-    }))
-    assertEquals(whileFailing, true)
-    assertEquals(replacements.canBeTakenBack('1_quest.glb'), false)
+    })
+    assert(outcome, 'the upload was stored over the scan')
+    // At every step from which a reader can see the new sidecar, the window is already open.
+    for (const step of Object.keys(sidecarSaysResent)) {
+      if (sidecarSaysResent[step]) assert(kept[step], `a reader at step "${step}" finds the sidecar saying the scan was sent again and the window closed`)
+    }
+    assertEquals(kept['sidecar-written'], true, 'the sidecar is written, and the window is open')
+    assertEquals(kept['published'], true)
+    assert(replacements.isKept('1_quest.glb'))
   } finally {
     await replacements.forgetAll()
     await fs.rm(d.root, { recursive: true, force: true })

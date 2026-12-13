@@ -811,6 +811,13 @@ if (HUB_LINK.note !== null) {
   else console.log(`[server] ${HUB_LINK.note}`)
 }
 
+/** What to do when a pool fails while the server uses a Hub link, for the log line that follows the failure's own. */
+const HUB_LINK_ADVICE = HUB_LINK.link === null ? null
+  : 'This server uses a Hub link: `npm run hub -- status` shows whether the Hub\'s pool answers; when it refuses the key, ' +
+    'run `npm run hub -- connect` and restart the server.'
+
+const HUB_POOL_NOT_LOADED = "The Companion Hub's model pool did not load. The server log says why; a later capture tries again."
+
 let modelLoaded = false
 const engine = new InferenceEngine({ env: HUB_LINK.env })
 if (engine.mode === 'ollama' && HUB_LINK.env('OLLAMA_MODEL') === undefined) {
@@ -833,6 +840,7 @@ function loadEngine(): Promise<void> {
   }).catch((e) => {
     engineFailedAt = Date.now()
     console.error('[server] Model load failed:', e.message)
+    if (HUB_LINK_ADVICE) console.error(`[server] ${HUB_LINK_ADVICE}`)
     // The server never falls back to WebGPU: the browser's on-device path is opt-in and separate.
     console.error('[server] Running in server-only mode: inference is unavailable, so scans get no object labels (GET /health reports engineLoadState)')
   }).finally(() => {
@@ -1190,7 +1198,7 @@ app.post('/infer', async (c) => {
   if (!modelLoaded) {
     return engineLoading
       ? c.json({ error: `Model still loading after ${ENGINE_LOAD_WAIT_MS / 1000}s — retry shortly.`, code: 'model-loading' }, 503)
-      : c.json({ error: 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
+      : c.json({ error: HUB_LINK_ADVICE ? HUB_POOL_NOT_LOADED : 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
   }
 
   try {
@@ -1230,7 +1238,11 @@ app.post('/infer', async (c) => {
       // A model server's own error text is not passed on to callers: it stays in the log.
       console.error(`[infer error] ${err.message}: ${err.detail.slice(0, 500)}`)
       if (err.refused) {
-        return c.json({ error: "The model server refused this server's key. The server log says more.", code: 'model-failed' }, 503)
+        if (HUB_LINK_ADVICE) console.error(`[infer error] ${HUB_LINK_ADVICE}`)
+        const reason = err.status >= 300 && err.status < 400
+          ? 'answered with a redirect, which is not followed with a key'
+          : "refused this server's key"
+        return c.json({ error: `The model server ${reason}. The server log says more.`, code: 'model-failed' }, 503)
       }
       return (err.status === 400 || err.status === 500) && isDecodeError(err.detail)
         ? c.json({ error: 'Image could not be decoded', code: 'bad-image' }, 400)
@@ -4351,7 +4363,7 @@ function dropWhatResavesDropped(world: WorldProject, metaOf: (filename: string) 
   for (const scan of world.scans) {
     const meta = metaOf(scan.filename)
     const detections = meta?.['detections']
-    if (!(Number(meta?.['replacements']) > 0) || !Array.isArray(detections) || scanReplacements.canBeTakenBack(scan.filename)) continue
+    if (!(Number(meta?.['replacements']) > 0) || !Array.isArray(detections) || scanReplacements.isKept(scan.filename)) continue
     for (const scanId of [scan.scanId, legacyScanId(scan)]) {
       listed.set(scanId, new Set(detections.map((detection) => `${scanId}:${(detection as { objectId?: unknown } | null)?.objectId}:lod`)))
     }
