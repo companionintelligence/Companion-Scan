@@ -87,6 +87,8 @@ jobs:
       # ubuntu:22.04 has none of git, curl, sudo or a C toolchain, and the steps below need them.
       - name: Prepare the ubuntu:22.04 container
         if: runner.os == 'Linux'
+        # A job in a container runs a step with sh, which has no pipefail; this one is written for bash.
+        shell: bash
         run: |
           set -euo pipefail
           apt-get update
