@@ -59,6 +59,7 @@
             <label class="view-mode-row"><span>Render mode</span><select class="ci-select" id="view-mode-select" aria-label="View type"><option value="solid">Solid</option><option value="points">Points</option><option value="wireframe">Wireframe</option><option value="semantic">Semantic</option></select></label>
             <label class="view-toggle"><span>GIS map</span><input id="view-toggle-map" type="checkbox" /></label>
             <label class="view-toggle"><span>Ground grid</span><input id="view-toggle-grid" type="checkbox" checked /></label>
+            <label class="view-toggle" title="Open a Place to show the map under its scans."><span>Map under scans</span><input id="view-toggle-map-plane" type="checkbox" /></label>
             <label class="view-toggle"><span>Tags</span><input id="view-toggle-labels" type="checkbox" checked /></label>
             <label class="view-toggle" title="Where each scan's calibration origin was placed — turn on to align repeat scans of the same place"><span>Calibration anchors</span><input id="view-toggle-anchors" type="checkbox" /></label>
           </div>
@@ -280,6 +281,7 @@
                 <div class="layer-tool-body georef-body">
                   <div id="georef-status" class="layer-meta" aria-live="polite"></div>
                   <div id="georef-earlier-frame" class="layer-meta" hidden></div>
+                  <button id="georef-place-on-map" class="job-btn" type="button" hidden>Place on map</button>
                   <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                   <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -302,6 +304,14 @@
                     <button id="georef-confirm" class="job-btn" type="button">Confirm location and heading</button>
                   </div>
                   <div id="georef-message" class="layer-meta" aria-live="polite"></div>
+                  <div class="georef-actions">
+                    <button id="georef-clear" class="job-btn" type="button" disabled>Clear location</button>
+                  </div>
+                  <details id="georef-history" class="georef-history">
+                    <summary>History</summary>
+                    <p id="georef-history-note" class="georef-history-note" hidden></p>
+                    <ol id="georef-history-list" class="georef-history-list"></ol>
+                  </details>
                 </div>
               </details>
 
@@ -310,8 +320,6 @@
                 <div class="layer-tool-body">
                 <select class="ci-select ci-select-block" id="job-type" aria-label="Processing job">
                   <option value="ingest">Ingest</option>
-                  <option value="extract-layers">Extract layers</option>
-                  <option value="merge-points">Merge points</option>
                   <option value="semantic-pass">Semantic pass</option>
                   <option value="depth-reconstruct">Depth reconstruct</option>
                   <option value="thing-correspondence">Thing correspondence</option>
@@ -322,6 +330,7 @@
                   <option value="sensenova-vision">SenseNova Vision</option>
                   <option value="export-world">Export world</option>
                   <option value="place-register">Alignment check (proposes a move)</option>
+                  <option value="align-scan">Alignment check, every scan (proposes moves)</option>
                 </select>
                 <div class="layer-meta" id="job-type-hint" role="status" aria-live="polite"></div>
                 <button class="job-btn vu-w-full" id="btn-queue-job">Queue Job</button>
@@ -376,6 +385,32 @@
                 <summary><span><span class="layer-tool-name">Scene layers</span><span class="layer-tool-hint">Show source geometry, points, tags, and sidecars.</span></span></summary>
                 <div class="layer-tool-body" id="layer-list">
                   <div class="layer-meta">Loading layers...</div>
+                </div>
+              </details>
+
+              <!-- Scan layers: the selected scan's LiDAR points and Gaussian splat, each a file beside its GLB that the
+                   server lists (GET /scans/<base>.glb/layers). src/viewer/scan-layers-panel.ts draws the rows. -->
+              <details class="layer-tool" id="scan-layers-section" open>
+                <summary><span><span class="layer-tool-name">Scan layers</span><span class="layer-tool-hint">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
+                <div class="layer-tool-body">
+                  <div id="scan-layers-status" class="layer-meta vu-m-12-0-6" role="status" aria-live="polite">
+                    Select a scan to see its LiDAR and splat layers.
+                  </div>
+                  <div id="scan-layers-list"></div>
+                  <div id="scan-layers-lidar-style" hidden>
+                    <label class="layer-row vu-check-row vu-mt-8">
+                      <span class="vu-shrink-0">LiDAR point size</span>
+                      <input type="range" class="vu-flex-1 vu-min-w-0" id="scan-layers-point-size" min="0.002" max="0.05" step="0.001" value="0.01" />
+                      <output id="scan-layers-point-size-value" for="scan-layers-point-size" class="layer-meta">10 mm</output>
+                    </label>
+                    <select class="ci-select ci-select-block ci-select-spaced vu-mt-6" id="scan-layers-color" aria-label="LiDAR point colour">
+                      <option value="rgb">Colour by RGB</option>
+                      <option value="confidence">Colour by confidence</option>
+                    </select>
+                  </div>
+                  <div class="vu-btn-row vu-mt-8">
+                    <a id="scan-layers-download" class="job-btn" href="#" download hidden>Download layered GLB</a>
+                  </div>
                 </div>
               </details>
 
@@ -527,6 +562,8 @@
                       <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-save-ply">Save .ply…</button>
                       <button type="button" class="job-btn" id="btn-mac-splat-discard">Discard</button>
                     </div>
+                    <!-- The splat as the scan's splat layer on the server (src/viewer/device-splat-send.ts). -->
+                    <button type="button" class="job-btn vu-w-full-mt-6" id="btn-mac-splat-send" hidden>Send to server</button>
                   </div>
                 </div>
 
@@ -560,7 +597,8 @@
                 <details class="vu-mt-12">
                   <summary class="edit-section-title vu-pointer">External splat</summary>
                   <div class="layer-meta vu-my-6">
-                    View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat) alongside your scans.
+                    View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
+                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
                   </div>
                   <div class="vu-btn-row-mb-6">
                     <input class="vu-text-input-flex" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
@@ -570,7 +608,7 @@
                   <label class="job-btn vu-label-btn" for="splat-file-input">
                     Load from file…
                   </label>
-                  <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip" />
+                  <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip,.glb" />
                   <div id="splat-status" class="layer-meta vu-mt-6"></div>
                   <div class="vu-mt-8" id="splat-list">
                     <div class="layer-meta">No splats loaded.</div>
@@ -585,6 +623,12 @@
           <div class="sidebar-panel" id="tab-edit" role="tabpanel" aria-labelledby="tab-btn-edit">
             <div id="edit-panel-content">
               <div class="vu-save-status" id="edit-save-status" role="status" aria-live="polite"></div>
+              <!-- Undo for this editor's own object edits, a Delete included (src/viewer/object-undo.ts). It sits outside the
+                   inspector, which a Delete closes. -->
+              <div class="edit-section" id="object-undo-section" hidden>
+                <button class="job-btn vu-w-full" id="edit-undo-btn" type="button" hidden>Undo</button>
+                <span class="layer-meta" id="edit-undo-status" role="status" aria-live="polite"></span>
+              </div>
               <div class="no-selection-msg" id="edit-no-selection">
                 <span class="hint-fine">Click</span><span class="hint-coarse">Tap</span> a scan or object in the viewport to move it, label it, and assign semantic categories.
               </div>
@@ -608,7 +652,7 @@
                   <label class="object-field" for="edit-obj-rename">
                     <span>Name</span>
                     <span class="object-field-row">
-                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="120" autocomplete="off" aria-label="Object name" />
+                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="80" autocomplete="off" aria-label="Object name" />
                       <button class="job-btn" id="edit-rename-btn" type="button">Rename</button>
                     </span>
                   </label>
@@ -640,6 +684,20 @@
                     <button class="job-btn details-delete" id="details-delete" type="button" title="Takes it out of the scan. It can be brought back from Hidden objects.">Delete</button>
                   </div>
                   <div class="layer-meta details-status" id="details-status" role="status" aria-live="polite"></div>
+                </div>
+
+                <!-- The object's own fields (TAM-6), the ones the headset's tag sheet adds: each edited as its type, saved at
+                     once. The rows are built by src/viewer/object-fields-panel.ts. -->
+                <div class="edit-section" id="edit-fields-section" hidden>
+                  <div class="edit-section-title">Fields</div>
+                  <p class="layer-meta" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
+                  <div class="details-fields" id="own-fields"></div>
+                  <div class="own-field-add">
+                    <input class="ci-input details-input" id="own-field-name" type="text" maxlength="40" autocomplete="off" placeholder="Field name, such as Serial number" aria-label="New field's name" />
+                    <select class="ci-select details-input" id="own-field-type" aria-label="What the new field holds"></select>
+                    <button class="job-btn" id="own-field-add" type="button">Add field</button>
+                  </div>
+                  <div class="layer-meta details-status" id="own-fields-status" role="status" aria-live="polite"></div>
                 </div>
 
                 <div class="edit-section">
@@ -731,6 +789,14 @@
                   </div>
                   <!-- Appears when a registration proposal is registered (StitchTools.setNeighbourMatch). -->
                   <button type="button" class="job-btn" id="stitch-match" hidden>Match to neighbour</button>
+                  <!-- While a match's placement is on the scan and not saved: how well the walls fit, and Accept or Discard. -->
+                  <div class="stitch-proposal" id="stitch-proposal" role="group" aria-label="Match to neighbour" hidden>
+                    <p class="layer-meta" id="stitch-proposal-fit"></p>
+                    <div class="stitch-actions">
+                      <button type="button" class="job-btn" id="stitch-proposal-accept">Accept match</button>
+                      <button type="button" class="job-btn" id="stitch-proposal-discard">Discard match</button>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- Shown for a whole scan in place of Semantic Tag and Notes: a scan holds no tag or note of its own. -->
@@ -751,6 +817,7 @@
                 <div class="edit-section" id="edit-notes-section">
                   <div class="edit-section-title">Notes</div>
                   <textarea class="vu-textarea-full" id="edit-notes"
+                    maxlength="10000"
                     placeholder="Add notes about this object…"
                    
                   ></textarea>
@@ -862,6 +929,9 @@
           <div id="banner-slot"></div>
           </div>
 
+          <!-- The map at true scale under the scans: its opacity, basemap and credit, and a scan's nudge (src/viewer/map-plane-panel.ts) -->
+          <section id="map-plane-panel" hidden></section>
+
           <!-- Area and angle measurement (src/viewer/measure-area-tool.ts) -->
           <section id="measure-area-panel" aria-label="Area and angle measurement" hidden>
             <div class="measure-area-title">Area and angles</div>
@@ -900,7 +970,7 @@
             <form id="add-object-form">
               <div class="add-object-title" id="add-object-title">New object</div>
               <div class="add-object-row">
-                <input class="details-input" id="add-object-label" type="text" maxlength="120" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
+                <input class="details-input" id="add-object-label" type="text" maxlength="80" list="add-object-labels" autocomplete="off" placeholder="What is it? chair, lamp, box…" aria-label="Label of the new object" />
                 <button class="job-btn" type="submit">Add</button>
                 <button class="job-btn" id="add-object-cancel" type="button">Cancel</button>
               </div>
@@ -927,6 +997,9 @@
             <a id="solved-splat-back" href="/">Back to Scan</a>
             <div id="solved-splat-status" role="status" aria-live="polite"></div>
             <button type="button" id="solved-splat-share" hidden>Share…</button>
+            <!-- Sends the splat to a scan on the server, as that scan's splat layer (src/viewer/device-splat-send.ts). -->
+            <select id="solved-splat-scan" aria-label="Scan to send the splat to" hidden></select>
+            <button type="button" id="solved-splat-send" hidden>Send to server</button>
           </div>
         </div>
       </div>

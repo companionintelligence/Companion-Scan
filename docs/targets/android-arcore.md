@@ -9,9 +9,11 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 - The shell bundles the web app; there is no remote page. It talks to the person's own Scan
   server, whose https address is set in the app
   ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
-- `MainActivity` registers one plugin, `ScanAR` (`ScanARPlugin.java`, with the GL frame loop in
-  `ScanARRenderer.java`). The web side is `NativeARProvider` (`src/ar/native.ts`), behind the same
-  `ARProvider` contract as the web runtimes (ADR 0009).
+- `MainActivity` registers two plugins. `ScanAR` (`ScanARPlugin.java`, with the GL frame loop in
+  `ScanARRenderer.java`) runs AR; its web side is `NativeARProvider` (`src/ar/native.ts`), behind
+  the same `ARProvider` contract as the web runtimes (ADR 0009). `ScanKeystore`
+  (`ScanKeystorePlugin.java`) keeps the Companion Portal sign-in and runs no AR
+  (`tests/unit/node/wp-docs-device-claims.test.ts`).
 - **Which runtime starts.** When the page loads, the scanner asks `ScanAR.capabilities()`. When it
   reports `supported`, the page chooses the native runtime and the status line reads "ARCore
   ready", which says only that it was chosen; the session starts when AR starts. When it does not,
@@ -50,8 +52,16 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 - Pausing the app stops the GL loop and pauses the ARCore session, which releases the camera.
   Resuming lets the next frame resume it.
 - The shell is portrait only, HTTPS only (no cleartext, no mixed content), and left out of Android
-  backup and device-to-device transfer. Companion Account sign-in runs in the browser sheet and
-  comes back on `com.companionintelligence.scan://auth`.
+  backup and device-to-device transfer. Companion Account sign-in runs at the Companion Portal
+  with a code, or at the Scan server in the browser sheet, which comes back on
+  `com.companionintelligence.scan://auth`. The Scan server's session token is kept in the
+  WebView's `localStorage`, unencrypted. The Portal sign-in's refresh token is sealed with an
+  Android Keystore key by `ScanKeystore`, in the app's no-backup folder, and its access token is
+  held in memory only, never written (the refresh token is held beside it only in a run whose
+  store refused a renewal, until the next renewal, or Look again, seals it)
+  ([mobile/README.md](../../mobile/README.md#companion-account-sign-in),
+  `tests/unit/node/portal_keystore.test.ts`). Gradle has not built `ScanKeystore`, and it has not
+  run on a phone.
 - The app carries the XR Engine unmodified and shows Niantic's notice, and it carries ARCore,
   whose terms and Google's disclosure are in its Legal notices
   ([NOTICE.md](../../NOTICE.md)).
@@ -153,12 +163,17 @@ From [mobile/README.md](../../mobile/README.md#not-done) and [Not done yet](READ
 - The identifier `com.companionintelligence.scan` is provisional, and permanent once on Google
   Play.
 - The session token is in the WebView's `localStorage`; it should move to the Keystore before a
-  store build.
+  store build. `ScanKeystore`, which seals the Portal sign-in there, has not been built by Gradle
+  or run on a phone. Capacitor's log of each plugin call's data, tokens included, is off in every
+  Android build (`android.loggingBehavior: 'none'`, `tests/unit/node/mobile_shell_config.test.ts`);
+  [mobile/README.md](../../mobile/README.md#companion-account-sign-in) says how to turn it on for
+  a build that stays on your own phone.
 - The ARCore disclosure has had no legal review and has not been seen on a device. Whether to show
   it before the first AR session is the owner's call.
 - The keyframe upload sends ARCore depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
   default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)), marked `unverified`
-  for registration. Not run on a device, and nothing reads the stored depth yet (`FrameObservation.depthUrl`).
+  for registration. Not run on a device, and nothing reads the stored depth yet (`FrameObservation.depthUrl` stays empty, and
+  the server's LiDAR layer leaves an `unverified` grid out).
 - A saved origin is not restored in a later session: the origin file is written, and nothing
   reads it back.
 - WebXR comes last in the fallback order, and the Android WebView has no WebXR AR

@@ -11,7 +11,7 @@ A Scan installed on a Hub from the Companion App Store needs none of it: it alre
 - A Companion Account with a verified email address, in the organization the Hub is paired to.
 - A Hub new enough to offer organization access, with it left on and a vision model installed (`qwen3-vl:4b`, for
   one). `connect` refuses an older Hub: see [An older Hub](#an-older-hub).
-- The Hub reachable from the Scan server at its public address, where the key is asked for (`--url` names another).
+- The Hub reachable from the Scan server at its public address or over your tailnet (`--url` names another address).
 
 ## Connect
 
@@ -30,7 +30,7 @@ Then restart the Scan server. Its log names the Hub and the model, and `/health`
 | Option | What it does |
 |---|---|
 | `--hub <name or id>` | Picks the Hub without asking. |
-| `--url <address>` | Uses this address of the Hub, for the key and for the captures: its tailnet address, for one, when the public one does not answer from here. |
+| `--url <address>` | Uses this address of the Hub, for the key and for the captures, instead of the ones Portal lists. |
 | `--portal <address>` | Signs in to another Portal. Without it, `CI_PORTAL_URL`, else `https://hub.ci.computer`. |
 | `--model <name>` | Takes this model of the pool instead of choosing one. |
 
@@ -44,9 +44,10 @@ back to the Hub and removes the link; restart the server after it.
 Each capture photo, and an object's picture when the editor asks for its details, goes to the Hub you picked. The Hub
 may run the request on another Hub of its pool.
 
-The command uses the Hub's tailnet address when that answers from this machine as the same Hub, so the pictures stay on
-your tailnet. Otherwise it uses the Hub's public address and says that camera frames will cross the internet. With
-`--url`, both the key and the captures use the address you give.
+The command asks for the key at the Hub's public address, or at its tailnet address when the public one does not answer
+as that Hub. Camera frames go to the tailnet address when that answers from this machine as the same Hub, so the
+pictures stay on your tailnet. Otherwise they go to the public address, and the command says that they will cross the
+internet. With `--url`, both the key and the captures use the address you give.
 
 ## What is kept
 

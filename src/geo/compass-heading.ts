@@ -106,11 +106,14 @@ import { cameraYawInSessionDeg, normaliseBearingDeg } from '../world/geo.ts'
 import type { Quat } from '../world/types.ts'
 
 /**
- * What a compass heading counts from. Only magnetic north exists on the web today, so the type has one member
- * and a reader can see that the field is deliberate: a platform that starts delivering true north would add
- * `'true'` here, and everything that adds a declination would then have to look at it.
+ * What a compass heading counts from. Every heading the web delivers is from magnetic north. `'true'` comes only
+ * from a platform that has worked out the declination itself: Core Location's `trueHeading` in the iOS shell
+ * ({@link compassReadingFromNativeHeading}, G31). Anything that adds a declination has to look at this first, and
+ * adds none to a `'true'` heading, which has it already (src/geo/session-seed.ts takes magnetic readings only).
+ * src/world/declination.ts has the same type for server modules, which cannot import this file (it reads DOM types);
+ * a test holds the two equal.
  */
-export type NorthReference = 'magnetic'
+export type NorthReference = 'magnetic' | 'true'
 
 /**
  * The axis of the phone a heading is the bearing of.
@@ -124,8 +127,8 @@ export type NorthReference = 'magnetic'
 export type HeadingAxis = 'camera' | 'top' | 'unknown'
 
 /**
- * Where a reading came from: `webkitCompassHeading` on iOS, the angles of an absolute orientation event
- * elsewhere. `HeadingSource` in ../capture/phone-telemetry-sender.ts names the same two sensor paths for that
+ * Where a reading came from: the iPhone's compass on iOS (`webkitCompassHeading`, or in the iOS shell Core Location's
+ * `CLHeading`, which is where WebKit takes its heading from), the angles of an absolute orientation event elsewhere. `HeadingSource` in ../capture/phone-telemetry-sender.ts names the same two sensor paths for that
  * sender's own rule, which takes `alpha` alone (`'absolute-alpha'`). The spellings differ because the rules
  * do: this module reads all three angles, and `'absolute-alpha'` would say it does not.
  */
@@ -412,6 +415,59 @@ export function compassReadingFromEvent(e: DeviceOrientationEvent, rule: Compass
     }
   }
   return undefined
+}
+
+/**
+ * One Core Location heading (`CLHeading`), as the iOS shell's ScanAR plugin answers `heading()` (G31). Core Location
+ * gives `trueHeading` below 0 while it has no location to work the declination out from, and `headingAccuracy` below 0
+ * when the heading is not valid at all.
+ */
+export interface NativeHeadingSample {
+  trueHeading: number
+  magneticHeading: number
+  headingAccuracy: number
+}
+
+/**
+ * The reading one Core Location heading gives: from true north when Core Location has worked one out (`trueHeading`
+ * of 0 or more), else from magnetic north, and null when the heading is not valid (`headingAccuracy` below 0, or a
+ * number that is not one). It is the heading `webkitCompassHeading` gives from magnetic north, so it has the same axis
+ * and the same floor on its uncertainty as {@link compassReadingFromEvent}'s iPhone reading: `axis: 'unknown'`, and a
+ * sigma of no less than {@link IOS_COMPASS_SIGMA_FLOOR_DEG}.
+ */
+export function compassReadingFromNativeHeading(sample: NativeHeadingSample | null | undefined): CompassReading | null {
+  if (!sample) return null
+  const accuracy = sample.headingAccuracy
+  if (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy < 0) return null
+  const fromTrue = typeof sample.trueHeading === 'number' && Number.isFinite(sample.trueHeading) && sample.trueHeading >= 0
+  const heading = fromTrue ? sample.trueHeading : sample.magneticHeading
+  if (typeof heading !== 'number' || !Number.isFinite(heading) || heading < 0) return null
+  return {
+    headingDeg: heading >= 360 ? heading % 360 : heading,
+    northReference: fromTrue ? 'true' : 'magnetic',
+    axis: 'unknown',
+    source: 'ios-compass',
+    accuracyDeg: accuracy,
+    sigmaDeg: Math.max(IOS_COMPASS_SIGMA_FLOOR_DEG, accuracy),
+  }
+}
+
+/**
+ * The north a bearing counts from, for a fix or a sidecar that carries one (G31): what it says, and magnetic when it says
+ * nothing, which is every bearing written before the field existed (the web compass is magnetic). Null without a bearing.
+ */
+export function bearingReferenceOf(fix: { bearing?: number | null, bearingReference?: NorthReference | null } | null | undefined): NorthReference | null {
+  if (!fix || typeof fix.bearing !== 'number' || !Number.isFinite(fix.bearing)) return null
+  return fix.bearingReference === 'true' ? 'true' : 'magnetic'
+}
+
+/**
+ * A bearing with the north it counts from, for anything a person reads: "123° true" or "123° magnetic". A bearing
+ * shown without its north cannot be compared with another (G31), so every heading on the phone goes through this.
+ * Rounded to the whole degree, and 360 reads 0, as the compass readout does.
+ */
+export function bearingWithNorth(bearingDeg: number, reference: NorthReference): string {
+  return `${Math.round(normaliseBearingDeg(bearingDeg)) % 360}° ${reference}`
 }
 
 const numberOrNull = (value: unknown): number | null => (typeof value === 'number' ? value : null)

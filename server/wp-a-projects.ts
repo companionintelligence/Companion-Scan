@@ -36,7 +36,7 @@
  *     the body is stored;
  *   - the body's `spatialFrameRevision` is never read: the server owns it.
  * The other fields only the server writes are treated the same way: a stored `frameHistory`, `georeference`,
- * `georefVersion`, `vpsMaps` and `vpsMapsVersion` are carried over, and whatever the body says about them is ignored. The
+ * `georefVersion`, `georeferenceHistory`, `vpsMaps` and `vpsMapsVersion` are carried over, and whatever the body says about them is ignored. The
  * visual map revisions are written by server/vps/vps_map_write.ts alone (ADR 0018), and the frame write marks the revisions of a
  * frame it replaces `stale` in its own step (`markStaleVpsMaps`, below).
  * The reply is the Place as stored, so a client can see that its frame was not the one kept. A
@@ -239,6 +239,11 @@ function isRegistryList(value: unknown): value is Project[] {
   return Array.isArray(value) && value.every(isRecord)
 }
 
+/** A `GeoPose.bearingReference` a Place may hold: true or magnetic north, null for no bearing, or absent (a pose from before the field). */
+function isBearingReference(value: unknown): boolean {
+  return value === undefined || value === null || value === 'true' || value === 'magnetic'
+}
+
 /**
  * Why a Place body cannot be stored, or `null` when it can.
  *
@@ -266,6 +271,11 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
   }
   if (body.geoPose !== undefined && body.geoPose !== null && !isRecord(body.geoPose)) {
     return 'geoPose must be an object'
+  }
+  // The north the pose's bearing counts from (G31, `GeoPose.bearingReference`): the Place keeps the pose as it is sent, both on
+  // create and on a whole-record PUT, so a north nothing reads is refused rather than stored. None is a pose from before the field.
+  if (isRecord(body.geoPose) && !isBearingReference(body.geoPose.bearingReference)) {
+    return 'geoPose.bearingReference must be "true", "magnetic", or null'
   }
   // Only the shape here. Whether the frame is stored at all depends on the Place it is PUT to, so
   // `adoptedFrameError` checks the frame itself, and only when it would be used.
@@ -355,12 +365,13 @@ export function placeFromBody(
   }
   if (revision > 0) place.spatialFrameRevision = revision
 
-  // The fields only the server writes (`Project.frameHistory`, `georeference`, `georefVersion`, `vpsMaps`, `vpsMapsVersion`,
+  // The fields only the server writes (`Project.frameHistory`, `georeference`, `georefVersion`, `georeferenceHistory`, `vpsMaps`, `vpsMapsVersion`,
   // documented in src/world/types.ts) come from the stored Place and never from the body, as the frame and its revision do:
   // this rebuild copies only what it names, so a field it did not name would be erased by the next rename.
   if (stored.frameHistory !== undefined) place.frameHistory = stored.frameHistory
   if (stored.georeference !== undefined) place.georeference = stored.georeference
   if (stored.georefVersion !== undefined) place.georefVersion = stored.georefVersion
+  if (stored.georeferenceHistory !== undefined) place.georeferenceHistory = stored.georeferenceHistory
   if (stored.vpsMaps !== undefined) place.vpsMaps = stored.vpsMaps
   if (stored.vpsMapsVersion !== undefined) place.vpsMapsVersion = stored.vpsMapsVersion
   return place

@@ -38,6 +38,7 @@ const API_PREFIXES = [
   '/memory',
   '/authenticate',
   '/project-locations',
+  '/map-tiles', // the server's tile proxy: the browser's HTTP cache keeps its tiles for as long as it says, and this worker keeps none
   '/infer',
   '/upload-scan',
   '/upload-summary',

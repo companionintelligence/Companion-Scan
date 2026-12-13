@@ -8,7 +8,9 @@
  *     with its residual, tolerance and time, as well as the tier, status and separation it always had. The
  *     unit tests in scan_manifest_calibration.test.ts hold the reader; this holds that the manifest builder calls
  *     it, that the world refresh keeps what it returns, and that the editor receives it as JSON.
- *  2. A job with no worker completes with a "No-op:" result and no longer stamps the scan `'aligned'`, and a
+ *  2. A job with no worker completes with a "No-op:" result and leaves the scan as it was; align-scan, which stamped
+ *     the scan `'aligned'` while it was a placeholder, now queues a place-register check for each unplaced scan (G22,
+ *     server/register/align_scan.ts) and neither moves nor stamps anything, and neither does the check it queued; and a
  *     world file that an older build left a scan marked `'aligned'` in (with no GLB on disk to back any claim
  *     about it) is corrected on the next read.
  *  3. (The second test, which boots its own server.) A sidecar that changes after the world file has stored its
@@ -22,6 +24,9 @@
  */
 import { assert, assertEquals, assertNotEquals } from './assert.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
+import { ALIGN_SCAN_PLAN_ARTIFACT, type AlignScanCheck } from '../../../server/register/align_scan.ts'
+import { arrivedBefore } from '../../../server/register/place_register.ts'
+import { PLACE_REGISTER_SKIP_ARTIFACT } from '../../../src/world/register-proposal.ts'
 import { twoPointSeparationM, twoPointToProjectTransform } from '../../../src/world/geo.ts'
 import type { ScanManifest, WorldJob, WorldProject } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
@@ -258,7 +263,7 @@ async function worldFileOnceDone(server: RunningServer, jobId: string, scanId: s
   throw new Error(`job ${jobId} was not done in the world file after ${JOB_TIMEOUT_MS} ms\n${server.log()}`)
 }
 
-test('real server: a stored sidecar reaches the editor with its residual, tolerance and time, and align-scan is a visible no-op', async () => {
+test('real server: a stored sidecar reaches the editor with its residual, tolerance and time, align-scan queues checks that move nothing, and a job with no worker is a visible no-op', async () => {
     const server = await startServer()
     try {
       // ── The scans, as the phone uploads them ────────────────────────────────────────────────
@@ -337,27 +342,64 @@ test('real server: a stored sidecar reaches the editor with its residual, tolera
       assertEquals(byName(refilled, 'two-point').calibratedAt, '2026-11-01T10:00:00.000Z')
       assertEquals(byName(refilled, 'two-point').calibrationMethod, 'two-point-ground', 'and keeps what it had')
 
-      // ── A job with no worker ────────────────────────────────────────────────────────────────
+      // ── align-scan: a check for each unplaced scan, and nothing moved ───────────────────────────
+      // The two calibrated scans share the Place (neither names an area); the one that arrived first is the one the other
+      // is checked against, and the uncalibrated one cannot be compared by its calibration at all. The uploads are a round
+      // trip apart, so the first is nearly always two-point, but the order is read from the filenames rather than assumed.
       await idle(server)
+      const [first, second] = arrivedBefore(two, one) ? [two, one] : [one, two]
       const queued = await server.post(
         '/worlds/default/jobs',
         JSON.stringify({ type: 'align-scan', scanId: two.scanId }),
         { 'Content-Type': 'application/json' },
       )
       assertEquals(queued.status, 202, queued.text)
-      // No call to the API from here until the job is done: see worldFileOnceDone.
+      // No call to the API from here until the jobs are done: see worldFileOnceDone.
       const { job, scan: afterJob } = await worldFileOnceDone(server, (JSON.parse(queued.text) as WorldJob).jobId, two.scanId)
-      assertEquals(job.status, 'completed', `the job still completes: ${job.error ?? job.result}`)
-      assert(job.result?.startsWith('No-op:'), `a placeholder says so: ${job.result}`)
-      assert(/no alignment was computed and no scan was moved/.test(job.result ?? ''), job.result)
-      assertEquals(job.artifacts?.[0]?.type, 'alignment-report')
-      assert(job.artifacts?.[0]?.label.includes('placeholder'), 'and its report is labelled a placeholder')
+      assertEquals(job.status, 'completed', `the job completes: ${job.error ?? job.result}`)
+      assertEquals(
+        job.result,
+        `Queued an alignment check for 1 scan ("${second.name}"). Each proposes a move against its best neighbour, and nothing ` +
+          'moves until you apply it in the editor. Not checked: 1 first in its area (the others are checked against it); 1 without a Place calibration.',
+      )
+      assert(!/aligned|No-op/.test(job.result ?? ''), 'it claims no alignment, and it is no longer a placeholder')
+      assertEquals(job.artifacts?.length, 1)
+      assertEquals(job.artifacts?.[0]?.type, ALIGN_SCAN_PLAN_ARTIFACT)
+      const checks = job.artifacts?.[0]?.metadata?.['checks'] as AlignScanCheck[]
+      assertEquals(checks.map((planned) => [planned.scanId, planned.referenceScanIds]), [[second.scanId, [first.scanId]]])
       assertNotEquals(afterJob.status, 'aligned', "the job aligned nothing, so it does not leave 'aligned' on the scan it ran for")
       assertEquals(afterJob.localToWorld, two.localToWorld, 'and it moved nothing')
 
+      // The check it queued is an ordinary place-register job. These scans have no points (an empty GLB), so it says there
+      // is nothing to compare; with points it would propose a move, which a person applies (place_register.test.ts).
+      const check = await worldFileOnceDone(server, checks[0]!.jobId, second.scanId)
+      assertEquals(check.job.type, 'place-register')
+      assertEquals(check.job.payload?.['source'], 'align-scan')
+      assertEquals(check.job.status, 'completed', `${check.job.error ?? check.job.result}`)
+      assertEquals(check.job.artifacts?.[0]?.type, PLACE_REGISTER_SKIP_ARTIFACT)
+      assertEquals(check.job.artifacts?.[0]?.metadata?.['reason'], 'no-geometry')
+      assertNotEquals(check.scan.status, 'aligned', 'a check stamps nothing either')
+      assertEquals(check.scan.localToWorld, second.localToWorld, 'and moves nothing')
+
       const after = await readWorld(server)
       assertEquals(byName(after, 'two-point').localToWorld, two.localToWorld, 'still nothing moved when the Place is read')
+      assertEquals(byName(after, 'one-point').localToWorld, one.localToWorld)
       assert(after.scans.every((scan) => scan.status !== 'aligned'))
+
+      // ── A job with no worker ────────────────────────────────────────────────────────────────
+      // merge-points has none: it completes, says so, and leaves the scan it ran for as it was.
+      await idle(server)
+      const noWorker = await server.post(
+        '/worlds/default/jobs',
+        JSON.stringify({ type: 'merge-points', scanId: two.scanId }),
+        { 'Content-Type': 'application/json' },
+      )
+      assertEquals(noWorker.status, 202, noWorker.text)
+      const placeholder = await worldFileOnceDone(server, (JSON.parse(noWorker.text) as WorldJob).jobId, two.scanId)
+      assertEquals(placeholder.job.status, 'completed', `the job still completes: ${placeholder.job.error ?? placeholder.job.result}`)
+      assert(placeholder.job.result?.startsWith('No-op:'), `a placeholder says so: ${placeholder.job.result}`)
+      assertNotEquals(placeholder.scan.status, 'aligned')
+      assertEquals(placeholder.scan.localToWorld, two.localToWorld, 'and it moved nothing')
 
       // ── An older build's claim, left in a world file ───────────────────────────────────────
       // A scan with no GLB on disk (a video-ingest scan) that an older build's align-scan marked 'aligned': there is
@@ -504,6 +546,8 @@ test("real server: a changed sidecar is followed on the next read, older builds'
       byName(withVerdict, 'two-point').status = 'needs-rescan'
       await fs.writeFile(file, JSON.stringify(withVerdict))
       assertEquals(byName(await readWorld(server), 'two-point').status, 'needs-rescan', 'the verdict is held by a read')
+      // align-scan has a runner now (G22): it queues checks, finds none to queue here (the only other scan is uncalibrated),
+      // and stays in the list because, as a placeholder, it stamped the scan 'aligned' over whatever verdict it held.
       for (const type of ['extract-layers', 'semantic-pass', 'merge-points', 'align-scan', 'ingest', 'depth-reconstruct'] as const) {
         await idle(server)
         const queued = await server.post(

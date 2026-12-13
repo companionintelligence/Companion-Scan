@@ -79,8 +79,12 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     if (!found) elements.set(id, found = { textContent: '', title: '', hidden: true, checked: false })
     return found
   }
+  /** Scans whose Scan layers row draws a splat (./scan-layers-panel.ts drawnSplat). */
+  const covered = new Set<string>()
   const scope = {
     splatState,
+    scanLayers: { drawnSplat: (scanId: string) => (covered.has(scanId) ? {} : null) },
+    selectedScanId: 'a',
     describeSplatRefusal,
     formatAlignmentStatus,
     formatFinishStats,
@@ -120,18 +124,24 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     topLevelLine('let splatAlignmentNote'),
     topLevelFunction('renderSplatAlignmentNote'),
     topLevelFunction('renderSplatReadyStatus'),
+    topLevelFunction('trainedSplatShown'),
+    topLevelFunction('syncTrainedSplats'),
     topLevelFunction('showSplatToggleFor'),
     topLevelFunction('setScanSplatVisible'),
     topLevelFunction('refreshSplatLayerPanel'),
     topLevelFunction('resetScanOverlayPanels'),
-  ].join('\n')) + '\nreturn { choose: refreshSplatLayerPanel, showSplat: setScanSplatVisible, leavePlace: resetScanOverlayPanels }'
+  ].join('\n')) + '\nreturn { choose: refreshSplatLayerPanel, showSplat: setScanSplatVisible, leavePlace: resetScanOverlayPanels, sync: syncTrainedSplats }'
   const run = new Function(...Object.keys(scope), code)(...Object.values(scope)) as {
     choose: (scanId: string) => Promise<void>
     showSplat: (visible: boolean) => void
     leavePlace: () => void
+    sync: () => void
   }
   return {
     ...run,
+    covered,
+    toggle: () => element('splat-layer-toggle').checked,
+    status: () => element('splat-layer-status').textContent,
     /** What the warning reads, or null while it is hidden. */
     warning(): string | null {
       const note = element('splat-alignment-warning')
@@ -193,4 +203,33 @@ test('no panel that can be closed holds the warning', () => {
   const before = markup.slice(0, at)
   const openPanels = (before.match(/<details\b/g) ?? []).length - (before.match(/<\/details>/g) ?? []).length
   assert.equal(openPanels, 0, 'the warning is inside a <details>')
+})
+
+test('a Scan layers splat and the trained splat of a scan are not drawn together', async () => {
+  const layer = trainedSplat(UNMEASURED)
+  const ui = editor({}, async () => layer)
+  await ui.choose('a')
+  assert.equal(layer.loaded!.mesh.visible, true)
+  assert.equal(ui.toggle(), true)
+
+  // The row of scan a draws its splat: the trained one goes, and the panel says so.
+  ui.covered.add('a')
+  ui.sync()
+  assert.equal(layer.loaded!.mesh.visible, false)
+  assert.equal(ui.toggle(), false)
+  assert.match(ui.status(), /It is hidden/)
+  // The row is usually the same splat at the same place, so the warning stays.
+  assert.equal(ui.warning(), WARNING)
+  // The View menu's switch going on does not draw it over the row.
+  ui.showSplat(true)
+  assert.equal(layer.loaded!.mesh.visible, false)
+  assert.equal(ui.toggle(), false)
+  await ui.choose('a')
+  assert.equal(layer.loaded!.mesh.visible, false, 'nor does a refresh of the panel')
+
+  ui.covered.delete('a')
+  ui.sync()
+  assert.equal(layer.loaded!.mesh.visible, true)
+  assert.equal(ui.toggle(), true)
+  assert.doesNotMatch(ui.status(), /It is hidden/)
 })

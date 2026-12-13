@@ -49,6 +49,7 @@ import { showQueueNotice } from '../ui/queue-notice.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
+import { bearingReferenceOf } from '../geo/compass-heading.ts'
 import type { ObjectBox, ObjectFactSources, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import type { GeoSession } from '../world/geo-session.ts'
@@ -59,6 +60,7 @@ import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
 import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
+import { isObjectId } from '../shared/object-id.ts'
 import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
 import { floorYOfScene, sceneGraphForSidecar, sceneMeshesGroup, scenePlanesGroup } from './scene-gltf.ts'
 import { isSceneObjectVolume } from '../scene/scene-objects.ts'
@@ -255,6 +257,33 @@ export interface ExportResult {
   glb: ArrayBuffer
 }
 
+/** Told of a scan an export uploaded: its server filename and the objectId of each tag it holds. */
+export type ScanUploadListener = (filename: string, objectIds: readonly string[]) => void
+
+const uploadListeners = new Set<ScanUploadListener>()
+
+/**
+ * Call `listener` after each upload the server took, with the scan's server filename and its tags' objectIds. Returns the
+ * function that stops it. The scanner keeps them, so a tag edited after its scan went up is sent to that scan (TAM-5,
+ * src/scene/uploaded-tags.ts), whichever of the page's saves uploaded it.
+ */
+export function onScanUploaded(listener: ScanUploadListener): () => void {
+  uploadListeners.add(listener)
+  return () => {
+    uploadListeners.delete(listener)
+  }
+}
+
+function tellUploadListeners(filename: string, objectIds: readonly string[]): void {
+  for (const listener of [...uploadListeners]) {
+    try {
+      listener(filename, [...objectIds])
+    } catch (err) {
+      console.warn('[export] a listener failed after an upload:', err)
+    }
+  }
+}
+
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
   const { store, pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs, sceneGraph } = data
   const {
@@ -353,6 +382,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     geoAccuracy:     geoFix?.accuracy     ?? null,
     geoAltitudeM:    geoFix?.altitudeM    ?? null,
     geoBearing:      geoFix?.bearing      ?? null,
+    // The north geoBearing counts from (G31): 'magnetic' from the page's compass, 'true' from Core Location in the iOS shell.
+    geoBearingReference: bearingReferenceOf(geoFix),
     geoAddress:      geoFix?.address      ?? null,
     geoDisplayAddress: geoFix?.displayAddress ?? null,
     geoFixedAt:      geoFix?.fixedAt      ?? null,
@@ -497,16 +528,21 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       }
 
       const safeName = det.label.replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+/, '') || 'Object'
-      // The node name and objectId are the safe label, an underscore and the index. The index is
-      // the box's place among the boxes in this export, so it depends on isBoxDetection(): a
-      // detection the server drops (empty label, position not finite) gets no box and takes no
-      // number, and the boxes after it keep the numbers the server gives them. The viewer builds
-      // each LOD id from the scan id and the node name. The server builds the same id from the
-      // label and its place among the entries that survive detectionsFromMeta (server/main.ts),
-      // which uses the raw label, untrimmed. Renaming either side, or changing which boxes are
-      // numbered, orphans saved edits, hides and focus.
-      const objectId = `${safeName}_${String(objIndex).padStart(3, '0')}`
-      mesh.name = objectId
+      // The node name is the safe label, an underscore and the index. The index is the box's place
+      // among the boxes in this export, so it depends on isBoxDetection(): a detection the server
+      // drops (empty label, position not finite) gets no box and takes no number, and the boxes
+      // after it keep the numbers the server gives them.
+      // The objectId is the detection's own stable id (src/shared/object-id.ts, TAM-4), written to
+      // the node's extras and its sidecar entry: the viewer builds each LOD id from the scan id and
+      // it, and the server (thingLikesForScan, server/thing_match.ts) from the sidecar entry. A
+      // detection recorded before objectIds were stable has none, and its objectId is the node name,
+      // as every export wrote it before. For a sidecar too old to name its nodes the server rebuilds
+      // that name from the label and its place among the entries that survive detectionsFromMeta
+      // (server/main.ts), which uses the raw label, untrimmed. Renaming either side of that older
+      // key, or changing which boxes are numbered, orphans its saved edits, hides and focus.
+      const nodeName = `${safeName}_${String(objIndex).padStart(3, '0')}`
+      const objectId = isObjectId(det.objectId) ? det.objectId : nodeName
+      mesh.name = nodeName
       objectIds.push(objectId)
       const crop = det.thumbnailDataUrl ? jpegOfDataUrl(det.thumbnailDataUrl) : null
       if (crop) crops.set(objectId, crop)
@@ -615,6 +651,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
     heldForSignIn = result.heldForSignIn === true
+    if (uploadedFilename) tellUploadListeners(uploadedFilename, objectIds)
   }
   return {
     filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, glb: buffer,
@@ -736,6 +773,8 @@ async function uploadToServer(
       geoAltitudeM: geoFix?.altitudeM  ?? null,
       geoAccuracy: geoFix?.accuracy    ?? null,
       geoBearing: geoFix?.bearing      ?? null,
+      // Which north geoBearing counts from (G31): 'magnetic' or 'true', null without a bearing. A sidecar from before it is magnetic.
+      geoBearingReference: bearingReferenceOf(geoFix),
       geoAddress: geoFix?.address      ?? null,
       geoDisplayAddress: geoFix?.displayAddress ?? null,
       geoFixedAt: geoFix?.fixedAt      ?? null,

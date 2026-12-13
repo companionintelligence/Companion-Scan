@@ -318,14 +318,15 @@ export function findDuplicateWorldJob(
   type: WorldJobType,
   target: string | undefined,
   /**
-   * How a job's target is read, for comparing with `target`. Defaults to `worldJobTarget`; main.ts passes
-   * `dedupeKeyFor` (server/world/job_request.ts), which also makes the whole-world types one per world (FN-148).
+   * How a job's target is read, for comparing with `target`. Defaults to `worldJobTarget`; `dedupeKeyFor` also makes the
+   * whole-world types one per world (FN-148). main.ts's createWorldJob uses `reuseWorldJob` instead, which compares by
+   * `dedupeKeyFor` and can also ask a waiting export for its scans' layers (both server/world/job_request.ts).
    */
   targetOf: (job: WorldJob) => string | undefined = worldJobTarget,
   /**
    * Whether nothing will run `job` (`isLostWorldJob`). Such a job is not the one to hand a request back to: the request
-   * would be answered with a job that never finishes, and start nothing. main.ts passes it; the default keeps every
-   * queued or processing job a candidate.
+   * would be answered with a job that never finishes, and start nothing. main.ts passes it to `reuseWorldJob`; the
+   * default keeps every queued or processing job a candidate.
    */
   isLost: (job: WorldJob) => boolean = () => false,
 ): WorldJob | undefined {

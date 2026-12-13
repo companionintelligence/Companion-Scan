@@ -17,6 +17,9 @@
  * Every committed change is POSTed to /worlds/:slug/patches, the endpoint and body the desktop editor uses:
  * a relabel is { scope: 'thing', label }, a move is { scope: 'thing', transform: { position } }. Undo sends the patch
  * that puts the Thing back as it stood before the last change made here (`label: null` where nobody had named it).
+ * Each carries the revision of the world's patch log the page had drawn when the change was made (`baseRevision`,
+ * TAM-7): a save someone else's change beat draws theirs, and another editor's patch is drawn as it is stored
+ * or as a save's answer brings it. The saves and that following live in ./xr-world-patches.ts.
  *
  * The labels are the one tag menu's (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004). A relabel files
  * nothing: a Thing patch carries a label and a move.
@@ -27,7 +30,8 @@
  *
  * The decisions (label order, stick steps, drags, undo, the card's words and buttons) live in ./xr-world-model.ts. The
  * rules it shares with the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in
- * ./world-rules.ts. ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
+ * ./world-rules.ts. Each scan's LiDAR and splat layers are listed and drawn as points by ./xr-scan-layers.ts.
+ * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
  * tests/mock-xr-world.spec.ts drives it.
  */
 import * as THREE from 'three'
@@ -39,8 +43,8 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice'
 import { NO_QUEUE_HEADER } from '../shared/offline-queue'
 import { latestSighting, objectKey, resolveEdits, type ResolvedEdits, type ResolvedThing } from '../shared/thing_tags'
+import { createXrMapPlane } from './map-plane-panel'
 import type {
-  EditPatch,
   ScanManifest,
   ThingObservation,
   TransformPatch,
@@ -77,6 +81,9 @@ import {
 import { hideDepthLayer } from './layer-rows'
 import { applyLocalToWorld, isMissingFile, readScanSource, standAt } from './world-rules'
 import { objectNodesOf } from './object-edits'
+import { createXrScanLayers, xrLayerButtonsHint } from './xr-scan-layers'
+import { signedWsUrl } from '../shared/url-token'
+import { HeadsetPatches } from './xr-world-patches'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -120,6 +127,8 @@ interface Grab {
   moving: boolean
   /** A hold on the marker already selected: let go without moving, it is a tap. */
   tap: boolean
+  /** The revision drawn when the hold began: a redraw while it is held leaves this marker where the hand has it. */
+  base: number | null
 }
 
 /** A change made here, and the fields that take it back. */
@@ -139,10 +148,14 @@ interface ThingPatchBody {
   transform?: TransformPatch
 }
 
-interface PatchResponse {
-  ok: boolean
-  patch: EditPatch
-  world: WorldProject
+/** A change handed to the saves that has not gone out yet: found again by its body when its save is sent (post). */
+interface Outgoing {
+  /** The body as JSON, as sent but for `baseRevision`. */
+  key: string
+  marker: Marker
+  change: 'label' | 'move'
+  /** The change this one takes back, or null when it is a change itself. */
+  undoing: UndoEntry | null
 }
 
 function element(id: string): HTMLElement {
@@ -417,6 +430,13 @@ class HeadsetWorldEditor {
   private readonly scanRoots = new THREE.Group()
   private readonly markerRoot = new THREE.Group()
   private readonly preview = new THREE.PerspectiveCamera(60, 1, 0.05, 500)
+  /** The map at true scale under the scans, its switch in the panel, and the thumbstick press in a session (./map-plane-panel.ts). */
+  private readonly mapPlane = createXrMapPlane({
+    scene: this.scene,
+    renderer: this.renderer,
+    camera: this.preview,
+    container: document.getElementById('xr-map'),
+  })
   private readonly controls: OrbitControls
   private readonly loader = new GLTFLoader()
   private readonly raycaster = new THREE.Raycaster()
@@ -439,6 +459,15 @@ class HeadsetWorldEditor {
   private readonly enterButton = element('enter-vr') as HTMLButtonElement
   private readonly statusEl = element('xr-status')
   private readonly worldNameEl = element('world-name')
+  /**
+   * Each scan's LiDAR points and splat as points, a switch each, and A/X and B/Y in a session (./xr-scan-layers.ts). The
+   * panel is not seen in a session, so a press says what it did on the status line.
+   */
+  private readonly layers = createXrScanLayers({
+    fetchServer: (path) => fetch(addAccessToken(path, this.token)),
+    report: ({ text, tone }) => this.setStatus(text, tone),
+    listed: () => this.showLayerButtons(),
+  })
   private edits: ResolvedEdits = { things: new Map(), objects: new Map() }
   /** The loaded scans' roots, by scanId. */
   private readonly roots = new Map<string, THREE.Group>()
@@ -453,8 +482,25 @@ class HeadsetWorldEditor {
   private status: { text: string; tone: 'info' | 'error' } = { text: 'Loading the world…', tone: 'info' }
   private loadNote = ''
   private grab: Grab | null = null
-  private saveQueue: Promise<void> = Promise.resolve()
   private pendingSaves = 0
+  private readonly outgoing: Outgoing[] = []
+  /**
+   * Sends each change with the revision of the world drawn when it was made, and draws other editors' patches (TAM-7,
+   * ./xr-world-patches.ts).
+   */
+  private readonly patches = new HeadsetPatches({
+    world: () => this.world,
+    post: (slug, body) => this.post(slug, body),
+    load: (slug) => this.loadWorld(`/worlds/${encodeURIComponent(slug)}`),
+    connect: async (path) => new WebSocket(await signedWsUrl(path)),
+    // Held, not drawn: the markers show the change already. The scans' boxes stand where its Thing now is.
+    keep: (world) => {
+      this.world = world
+      this.showEdits()
+    },
+    redraw: (world) => this.redraw(world),
+    status: (text, tone) => this.setStatus(text, tone),
+  })
 
   constructor() {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -530,13 +576,12 @@ class HeadsetWorldEditor {
 
     const world = this.world
     this.worldNameEl.textContent = world.name
+    this.mapPlane.setWorld(world)
     this.edits = resolveEdits(world, world.scans ?? [])
-    const observations = world.thingObservations ?? []
     for (const thing of world.things ?? []) {
       const edit = this.edits.things.get(thing.thingId)!
       // A Thing whose every box a person hid or deleted has no marker.
-      if (edit.gone) continue
-      this.addMarker(edit, latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === thing.thingId))
+      if (!edit.gone) this.addThingMarker(edit, world)
     }
 
     const scans = world.scans ?? []
@@ -563,6 +608,7 @@ class HeadsetWorldEditor {
       this.enterButton.disabled = false
       this.setStatus(`${things}${noGeometry}. Enter VR to edit.`)
     }
+    this.patches.follow(world.shareSlug)
   }
 
   /** Why a headset session cannot start here, or null when it can. */
@@ -589,12 +635,27 @@ class HeadsetWorldEditor {
       session.addEventListener('end', () => this.onSessionEnd())
       await this.renderer.xr.setSession(session)
       document.body.dataset['mode'] = 'vr'
-      this.setStatus(`${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} here.`)
+      this.setStatus(this.vrIntro())
     } catch (error) {
       if (session) await session.end().catch(() => undefined)
       this.enterButton.disabled = false
       this.setStatus(`Could not start the VR session: ${errorMessage(error)}.`, 'error')
     }
+  }
+
+  private thingsHere(): string {
+    return `${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} here.`
+  }
+
+  /** The status line a session starts with: how many things there are, and A/X and B/Y once a scan lists layers. */
+  private vrIntro(): string {
+    const buttons = xrLayerButtonsHint(this.layers.rows())
+    return `${this.thingsHere()}${buttons ? ` ${buttons}` : ''}`
+  }
+
+  /** A layer list that arrives once a session has started: the opening line names the buttons, if it still shows. */
+  private showLayerButtons(): void {
+    if (this.renderer.xr.isPresenting && this.statusEl.textContent?.startsWith(this.thingsHere())) this.setStatus(this.vrIntro())
   }
 
   private onSessionEnd(): void {
@@ -616,11 +677,13 @@ class HeadsetWorldEditor {
     if (this.renderer.xr.isPresenting) {
       if (frame) this.followViewer(frame)
       for (let hand = 0; hand < this.controllers.length; hand++) this.readThumbstick(hand)
+      this.layers.readButtons(this.inputSources)
       this.trackGrab()
       this.point()
     } else {
       this.controls.update()
     }
+    this.mapPlane.frame(this.inputSources)
     this.renderer.render(this.scene, this.preview)
   }
 
@@ -812,7 +875,7 @@ class HeadsetWorldEditor {
     const marker = this.selectedMarker()
     if (!marker) return
     const point = this.inputSources[hand]?.gripSpace && this.grips[hand].visible ? 'grip' : 'ray'
-    this.grab = { hand, marker, via: 'select', point, start: { ...marker.position }, anchor: null, moving: false, tap }
+    this.grab = { hand, marker, via: 'select', point, start: { ...marker.position }, anchor: null, moving: false, tap, base: this.patches.revision() }
   }
 
   private beginGrab(hand: number): void {
@@ -824,7 +887,7 @@ class HeadsetWorldEditor {
     }
     if (this.grab?.moving) return
     const anchor = this.handPosition(hand, 'ray')
-    this.grab = { hand, marker, via: 'grip', point: 'ray', start: { ...marker.position }, anchor, moving: true, tap: false }
+    this.grab = { hand, marker, via: 'grip', point: 'ray', start: { ...marker.position }, anchor, moving: true, tap: false, base: this.patches.revision() }
     document.body.dataset['drag'] = 'active'
     this.setStatus(`Moving ${marker.label}. Release grip to save.`)
   }
@@ -858,7 +921,7 @@ class HeadsetWorldEditor {
     if (sample) this.trackGrab()
     this.grab = null
     delete document.body.dataset['drag']
-    const { marker, start } = grab
+    const { marker, start, base } = grab
     if (!grab.moving || distance(start, marker.position) < MIN_MOVE_M) {
       this.placeMarker(marker, start)
       // A save that failed while this marker was held could not draw it then.
@@ -866,7 +929,11 @@ class HeadsetWorldEditor {
       if (sample && grab.tap && !grab.moving) this.tapSelected(hand)
       return
     }
-    this.commit(marker, 'move', { transform: { position: { ...marker.position } } }, `Saved position of ${marker.label}.`)
+    this.commit(
+      marker, 'move', { transform: { position: { ...marker.position } } },
+      `Saved position of ${marker.label}.`,
+      base,
+    )
     this.setStatus(`Saving the position of ${marker.label}…`)
   }
 
@@ -879,20 +946,13 @@ class HeadsetWorldEditor {
     else this.openNames(marker)
   }
 
-  /** Sends one change already drawn on its marker. A refused one is taken back when the saves settle (send). */
-  private commit(marker: Marker, change: 'label' | 'move', fields: Pick<ThingPatchBody, 'label' | 'transform'>, doneText: string): void {
-    this.send(
-      async () => {
-        // Read before this patch goes out: what the thing comes to now is what Undo puts back.
-        const edit = this.edits.things.get(marker.thingId)
-        const before = { label: edit?.tag.label, position: edit?.position ?? edit?.thing.position ?? marker.position }
-        await this.post({ ...this.patchBase(marker), ...fields })
-        this.history.push({ marker, change, fields: undoFields(change, before) })
-        if (this.history.length > HISTORY_LIMIT) this.history.shift()
-        this.setStatus(doneText)
-      },
-      (error) => this.setStatus(`Not saved, so the change was reverted: ${errorMessage(error)}.`, 'error'),
-    )
+  /**
+   * Sends one change already drawn on its marker. Changes go out one at a time, in order, each with the revision of the
+   * world this page had drawn when it was made (./xr-world-patches.ts): `base` for a hold, the revision drawn when it
+   * began. One someone else's change beat draws their change; any other refused one is taken back (takeBack).
+   */
+  private commit(marker: Marker, change: 'label' | 'move', fields: Pick<ThingPatchBody, 'label' | 'transform'>, doneText: string, base?: number | null): void {
+    this.send({ marker, change, undoing: null }, fields, doneText, base)
   }
 
   /** Takes back the newest change made here. It waits for the saves before it, so it takes back a change that was made. */
@@ -900,51 +960,104 @@ class HeadsetWorldEditor {
     const entry = this.history.at(-1)
     if (!entry || this.pendingSaves > 0) return
     const { marker, change, fields } = entry
+    // A cleared name (`label: null`) shows the Thing's own.
+    const name = 'label' in fields ? fields.label ?? this.edits.things.get(marker.thingId)?.thing.canonicalLabel ?? marker.label : marker.label
     this.setStatus('Undoing…')
     this.send(
-      async () => {
-        await this.post({ ...this.patchBase(marker), ...fields })
-        this.history.pop()
-        const label = this.asSaved(marker)?.label ?? marker.label
-        this.setStatus(change === 'label' ? `Undone: the name is ${label} again.` : `Undone: ${label} is back where it was.`)
-      },
-      (error) => this.setStatus(`Could not undo: ${errorMessage(error)}.`, 'error'),
+      { marker, change, undoing: entry },
+      fields,
+      change === 'label' ? `Undone: the name is ${name} again.` : `Undone: ${marker.label} is back where it was.`,
     )
   }
 
   /**
-   * Patches go out one at a time, in order, so each response's world is the state after every earlier edit. Once all are
-   * answered the markers are drawn as that world has them, which shows an undo and takes back what was refused.
+   * Hands one patch to the saves, which send them one at a time, in order, so each response's world is the state after
+   * every earlier edit. Once all are answered the markers are drawn as that world has them (settled), which shows an undo
+   * and takes back what was refused.
    */
-  private send(task: () => Promise<void>, failed: (error: unknown) => void): void {
+  private send(sent: Omit<Outgoing, 'key'>, fields: Pick<ThingPatchBody, 'label' | 'transform'>, doneText: string, base?: number | null): void {
+    const body: ThingPatchBody = { ...this.patchBase(sent.marker), ...fields }
+    const revert = () => this.takeBack(sent.marker)
+    this.outgoing.push({ ...sent, key: JSON.stringify(body) })
     this.pendingSaves += 1
-    this.saveQueue = this.saveQueue
-      .then(task)
-      .catch(failed)
-      .finally(() => {
-        this.pendingSaves -= 1
-        if (this.pendingSaves === 0) this.syncMarkers()
-      })
+    this.patches.save({ body, revert, doneText, base })
+    void this.patches.idle().then(() => this.settled())
+  }
+
+  private settled(): void {
+    this.pendingSaves -= 1
+    if (this.pendingSaves > 0) return
+    this.outgoing.length = 0
+    this.syncMarkers()
   }
 
   /**
-   * One patch to the world, whose answer is the world as it then is. Never queued while offline: the markers are drawn
-   * from that answer, and a queued write has none, so it is said not to be saved and is taken back.
+   * Holds and draws `world`: another editor's patch, or the change a refused save lost to (TAM-7). The boxes are drawn as
+   * showEdits draws them, and each marker takes its Thing's label and position from the world's patches, as addMarker
+   * does, but for what this page's saves change and have not had answered, and the marker a grip is moving. A Thing whose
+   * every box a person hid or deleted loses its marker, and one shown again gets it back.
    */
-  private async post(body: ThingPatchBody): Promise<void> {
-    const slug = this.world?.shareSlug ?? ''
+  private redraw(world: WorldProject): void {
+    this.world = world
+    // The map under the scans follows a world whose Place was placed or moved; it does nothing when neither changed.
+    this.mapPlane.setWorld(world)
+    this.showEdits()
+    for (const thing of world.things ?? []) {
+      const marker = this.markers.get(thing.thingId)
+      const edit = this.edits.things.get(thing.thingId)!
+      if (edit.gone) {
+        if (marker && this.grab?.marker !== marker) this.removeMarker(marker)
+        continue
+      }
+      if (!marker) {
+        this.addThingMarker(edit, world)
+        continue
+      }
+      const unsaved = this.patches.unsaved(thing.thingId)
+      const label = edit.tag.label ?? thing.canonicalLabel
+      if (!unsaved.has('label') && label !== marker.label) this.paintLabel(marker, label)
+      if (!unsaved.has('transform') && this.grab?.marker !== marker) this.placeMarker(marker, edit.position ?? thing.position)
+    }
+  }
+
+  /**
+   * One patch to the world, as the saves send it, whose answer is the world as it then is. Never queued while offline: the
+   * markers are drawn from that answer, and a queued write has none, so it is said not to be saved and is taken back. What
+   * Undo would put back is read here, before the patch goes out.
+   */
+  private async post(slug: string, body: string): Promise<Response> {
+    const sent = this.takeOutgoing(body)
+    const edit = sent && this.edits.things.get(sent.marker.thingId)
+    const before = sent && { label: edit?.tag.label, position: edit?.position ?? edit?.thing.position ?? sent.marker.position }
     const response = await fetch(addAccessToken(`/worlds/${encodeURIComponent(slug)}/patches`, this.token), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', [NO_QUEUE_HEADER]: '1' },
-      body: JSON.stringify(body),
+      body,
     })
-    if (!response.ok) {
-      const barred = response.status === 401 || response.status === 403
-      throw new Error(`the Scan server answered ${response.status}${barred ? ' (this link may not edit)' : ''}`)
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(`the Scan server answered ${response.status} (this link may not edit)`)
     }
-    const payload = await response.json() as PatchResponse
-    this.world = payload.world
-    this.showEdits()
+    if (sent && before && response.ok) this.saved(sent, before)
+    return response
+  }
+
+  /** The change a patch being sent is, found by its content: a save dropped for a conflict never goes out. */
+  private takeOutgoing(text: string): Outgoing | null {
+    const fields = JSON.parse(text) as Record<string, unknown>
+    delete fields['baseRevision']
+    const key = JSON.stringify(fields)
+    const at = this.outgoing.findIndex((candidate) => candidate.key === key)
+    return at === -1 ? null : this.outgoing.splice(at, 1)[0]!
+  }
+
+  /** A patch the server stored: a change joins the history, and an undo takes the change it undid out of it. */
+  private saved(sent: Outgoing, before: { label: string | undefined; position: Vec3 }): void {
+    if (sent.undoing) {
+      if (this.history.at(-1) === sent.undoing) this.history.pop()
+      return
+    }
+    this.history.push({ marker: sent.marker, change: sent.change, fields: undoFields(sent.change, before) })
+    if (this.history.length > HISTORY_LIMIT) this.history.shift()
   }
 
   private patchBase(marker: Marker): Pick<ThingPatchBody, 'scope' | 'scanId' | 'targetId' | 'originTargetId'> {
@@ -976,6 +1089,9 @@ class HeadsetWorldEditor {
     const root = new THREE.Group()
     root.name = scan.name || scan.filename
     applyLocalToWorld(root, scan.localToWorld)
+    // In the scene before its GLB arrives: the scan's layers hang under the same root, and are drawn without the GLB.
+    this.scanRoots.add(root)
+    void this.layers.addScan(scan, root)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
     // A link holder with no session is refused by /scans/*: the link's token reads the GLB through the Place instead.
@@ -985,11 +1101,12 @@ class HeadsetWorldEditor {
       () => ({ worldSlug: this.world?.shareSlug ?? '', linkToken: this.token !== '', scansRefused: false }),
     )
     const gltf = await this.loader.loadAsync(addAccessToken(source.glbPath, this.token))
-    // This page has no layer switches, and the scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden
-    // everywhere: so it is left out of the room here, as the editor leaves it out until someone turns it on.
+    // The scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden everywhere: so it is left out of the
+    // room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
-    this.scanRoots.add(root)
+    // Its switch, when the scan has one, is among the scan layers' (./xr-scan-layers.ts).
+    this.layers.addPhonePoints(scan, gltf.scene)
     this.roots.set(scan.scanId, root)
     this.editBoxes(scan.scanId, root)
   }
@@ -1016,14 +1133,22 @@ class HeadsetWorldEditor {
     return edit ? { label: edit.tag.label ?? edit.thing.canonicalLabel, position: edit.position ?? edit.thing.position } : null
   }
 
+  /** One marker as saved, unless a hand holds it. */
+  private syncMarker(marker: Marker): void {
+    const saved = this.asSaved(marker)
+    if (!saved || this.grab?.marker === marker) return
+    this.placeMarker(marker, saved.position)
+    if (saved.label !== marker.label) this.paintLabel(marker, saved.label)
+  }
+
   /** Every marker as saved, but the one in a hand. */
   private syncMarkers(): void {
-    for (const marker of this.markers.values()) {
-      const saved = this.asSaved(marker)
-      if (!saved || this.grab?.marker === marker) continue
-      this.placeMarker(marker, saved.position)
-      if (saved.label !== marker.label) this.paintLabel(marker, saved.label)
-    }
+    for (const marker of this.markers.values()) this.syncMarker(marker)
+  }
+
+  /** A change the server refused comes off its marker; while later changes wait, that is left to settled, which keeps one that did save. */
+  private takeBack(marker: Marker): void {
+    if (this.pendingSaves <= 1) this.syncMarker(marker)
   }
 
   private cardState(): EditorCardState {
@@ -1068,6 +1193,25 @@ class HeadsetWorldEditor {
         }
       },
     }
+  }
+
+  /** A Thing's marker, written against its latest sighting's scan. */
+  private addThingMarker(edit: ResolvedThing, world: WorldProject): void {
+    const observations = world.thingObservations ?? []
+    this.addMarker(edit, latestSighting(edit.sightings) ?? observations.find((observation) => observation.thingId === edit.thing.thingId))
+  }
+
+  private removeMarker(marker: Marker): void {
+    this.markerRoot.remove(marker.group)
+    marker.sphere.geometry.dispose()
+    marker.sphere.material.dispose()
+    marker.sprite.material.dispose()
+    marker.labelTexture.dispose()
+    this.markers.delete(marker.thingId)
+    this.pickables.splice(0, this.pickables.length, ...this.pickables.filter((object) => object !== marker.sphere && object !== marker.sprite))
+    this.history.splice(0, this.history.length, ...this.history.filter((entry) => entry.marker !== marker))
+    if (this.hoveredId === marker.thingId) this.hoveredId = null
+    if (this.selectedId === marker.thingId) this.select(null)
   }
 
   private addMarker(edit: ResolvedThing, observation: ThingObservation | undefined): void {

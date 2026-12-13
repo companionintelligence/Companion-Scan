@@ -150,11 +150,14 @@ export class GeoSessionSampler {
 
     const paired = this.sources.pairedCompass(pose.rotation)
     if (!paired) return
+    const reading = this.sources.compassReading()
+    // The export turns these bearings from magnetic to true north (declinationRecord). A reading from true north has its
+    // declination already and would be turned twice, so it is not taken (G31): magnetic and true are never mixed here.
+    if (reading && reading.northReference !== 'magnetic') return
     const bearing = sessionFrameBearingDeg(paired.bearingDeg, pose.rotation)
     if (bearing === null) return
     const dt = previous ? (nowMs - previous.tMs) / 1000 : 0
     const rateDegS = previous && dt > 0 ? rotationAngleDeg(previous.rotation, pose.rotation) / dt : null
-    const reading = this.sources.compassReading()
     // The platform's own uncertainty rides with every sample, and the largest wins: an iPhone is never claimed better than 25 degrees.
     if (reading?.sigmaDeg != null) this.sigmaFloorDeg = Math.max(this.sigmaFloorDeg, reading.sigmaDeg)
     if (reading) this.source = reading.source

@@ -16,8 +16,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { twoPointToProjectTransform, composeYUpTransform } from '../../../src/world/geo.ts'
-import { PLACEMENT_SCALE_MAX, PLACEMENT_SCALE_MIN, buildRevertPatch, checkPlacementMatrix, normaliseZeros, planRevert, stampFirstSightPlacements } from '../../../src/world/scan-placement.ts'
-import { createStitchTools, type StitchHost, type StitchTools } from '../../../src/viewer/stitch-tools.ts'
+import { PLACEMENT_SCALE_MAX, PLACEMENT_SCALE_MIN, buildRevertPatch, checkPlacementMatrix, normaliseZeros, placementTransform, planRevert, stampFirstSightPlacements } from '../../../src/world/scan-placement.ts'
+import { createStitchTools, type NeighbourMatchRefused, type NeighbourProposal, type StitchHost, type StitchTools } from '../../../src/viewer/stitch-tools.ts'
+import { createServerNeighbourMatch } from '../../../src/viewer/neighbour-match.ts'
+import type { NeighbourMatchAnswer, NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import { matrixOf, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
 import { PendingSaves, SceneEditor, unsavedChanges, type ViewMode } from '../../../src/viewer/editor.ts'
 import { GHOST_OPACITY_FACTOR, TINT_PALETTE, baseMaterial } from '../../../src/viewer/compare-style.ts'
@@ -112,6 +114,7 @@ const IDS = [
   'stitch-section', 'stitch-compare', 'stitch-pivot-note', 'stitch-status', 'stitch-snap', 'stitch-discard', 'stitch-reset',
   'stitch-undo', 'stitch-size-apply', 'stitch-size-field', 'stitch-match', 'stitch-swatches', 'stitch-ghost', 'stitch-tint-all',
   'stitch-tint-clear', 'stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw', 'transform-scale', 'edit-save-transform',
+  'stitch-proposal', 'stitch-proposal-fit', 'stitch-proposal-accept', 'stitch-proposal-discard',
 ]
 
 function installDom(): Dom {
@@ -129,6 +132,7 @@ function installDom(): Dom {
   dom.byId.get('stitch-section')!.hidden = true
   dom.byId.get('stitch-compare')!.hidden = true
   dom.byId.get('stitch-match')!.hidden = true
+  dom.byId.get('stitch-proposal')!.hidden = true
   dom.byId.get('stitch-size-field')!.value = '1'
   const document = {
     activeElement: null as StubElement | null,
@@ -365,7 +369,7 @@ test('the words on the Edit tab say what the code does: the see-through share, t
   // The numbers are measured from what the server holds, which is what the fields do.
   assert.match(html, /Numbers are how far the scan has moved since it was last saved\./)
   // The snap menu and the buttons say what they are.
-  for (const words of ['Discard changes', 'Reset to calibrated', 'Undo last save', 'Apply size', 'Tint every scan apart', 'Clear tints', 'Match to neighbour']) {
+  for (const words of ['Discard changes', 'Reset to calibrated', 'Undo last save', 'Apply size', 'Tint every scan apart', 'Clear tints', 'Match to neighbour', 'Accept match', 'Discard match']) {
     assert.ok(html.includes(`>${words}</button>`), words)
   }
 })
@@ -1359,4 +1363,322 @@ test('Match to neighbour appears only when a proposal source is registered, and 
 
   r.tools.setNeighbourMatch(null)
   assert.equal(el(r, 'stitch-match').hidden, true)
+})
+
+// ─── Match to neighbour: the match on the scan, Accept and Discard (G22) ─────
+
+const KITCHEN_FIT = '412 of 520 wall cells line up (79%), 2.1 cm apart (RMS).'
+
+/** A provider that answers with `answer` and keeps the placement each request started from. */
+function provider(answer: () => Promise<NeighbourProposal | NeighbourMatchRefused | null>) {
+  const asked: Array<{ scanId: string; placement: number[] }> = []
+  return {
+    asked,
+    source: { propose: async (scanId: string, context: { placement: number[] }) => { asked.push({ scanId, placement: context.placement }); return answer() } },
+  }
+}
+
+test('a match is shown as an unsaved move with its fit, from where the scan is shown, and Accept match saves it as Save Transform would', async () => {
+  const r = rig()
+  r.select('scan-a')
+  nudgeButton(r, 'x', 5).click()
+  const shown = rootMatrix(r)
+  const proposed = composeYUpTransform({ x: 1, y: 0, z: 2 }, 14)
+  const { asked, source } = provider(async () => ({ matrix: proposed, label: 'a match to "Kitchen"', fit: KITCHEN_FIT }))
+  r.tools.setNeighbourMatch(source)
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'nothing to accept before a match')
+
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0]!.scanId, 'scan-a')
+  sameMatrix(asked[0]!.placement, shown, 'the match starts from the placement on screen, the 5 cm nudge included')
+  sameMatrix(rootMatrix(r), proposed, 'the match is on the scan')
+  assert.equal(el(r, 'stitch-proposal').hidden, false)
+  assert.equal(el(r, 'stitch-proposal-fit').textContent, KITCHEN_FIT, 'with how well the walls fit')
+  assert.equal(el(r, 'stitch-status').textContent, 'Placed by a match to "Kitchen". Not saved yet.')
+  assert.equal(r.tools.unsavedCount(), 1, 'an unsaved move')
+  assert.equal(r.calls.post.length, 0, 'and nothing was sent to the server')
+
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  const root = r.roots.get('scan-a')!
+  assert.deepEqual(r.calls.save, [`transform:${root.uuid}`], "under Save Transform's key, so it replaces a save of this scan still waiting")
+  assert.equal(r.calls.post.length, 1)
+  const body = r.calls.post[0]!
+  assert.equal(body.scope, 'scan')
+  assert.equal(body.scanId, 'scan-a')
+  assert.equal(body.targetId, 'scan-a.glb', 'the file name, as Save Transform names a scan')
+  assert.deepEqual(body.transform, placementTransform(proposed), 'the proposed matrix itself, in the shape a move by hand is saved in')
+  assert.equal(r.tools.unsavedCount(), 0, 'saved')
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'nothing left to accept')
+  assert.equal(el(r, 'stitch-status').textContent, 'Match saved.')
+  assert.deepEqual(r.world.scans[0]!.localToWorld, proposed, 'the server holds the proposed placement')
+})
+
+test('Discard match puts the scan back where it was when the match was asked for, an unsaved nudge included, and saves nothing', async () => {
+  const r = rig()
+  r.select('scan-a')
+  const saved = rootMatrix(r)
+  nudgeButton(r, 'z', 5).click()
+  const nudged = rootMatrix(r)
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: composeYUpTransform({ x: 1, y: 0, z: 2 }, 14), label: 'a match to "Kitchen"', fit: KITCHEN_FIT })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  el(r, 'stitch-proposal-discard').click()
+  sameMatrix(rootMatrix(r), nudged, 'back to the nudged placement, not the saved one')
+  assert.equal(r.tools.unsavedCount(), 1, 'which is still a move not saved')
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.')
+  assert.equal(r.calls.post.length, 0)
+  el(r, 'stitch-discard').click()
+  sameMatrix(rootMatrix(r), saved, 'and Discard changes still goes back to the saved placement')
+})
+
+test('a nudge after a match makes the placement the person\'s: Accept and Discard go, and Save Transform is how it is saved', async () => {
+  const r = rig()
+  r.select('scan-a')
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: composeYUpTransform({ x: 1, y: 0, z: 2 }, 14), label: 'a match to "Kitchen"', fit: KITCHEN_FIT })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-proposal').hidden, false)
+  nudgeButton(r, 'x', 1).click()
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+  assert.equal(el(r, 'stitch-proposal-accept').disabled, true)
+  const moved = rootMatrix(r)
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  assert.equal(r.calls.post.length, 0, 'a hidden Accept saves nothing')
+  sameMatrix(rootMatrix(r), moved, 'and a hidden Discard moves nothing')
+})
+
+test('a refusal is said with its reason and moves nothing; there is nothing to accept', async () => {
+  const r = rig()
+  r.select('scan-a')
+  const before = rootMatrix(r)
+  const reason = 'Too little overlap: 48% of the smaller scan lines up with "Kitchen", and a match needs 60%.'
+  r.tools.setNeighbourMatch(provider(async () => ({ refused: reason })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, reason)
+  sameMatrix(rootMatrix(r), before, 'nothing moved')
+  assert.equal(r.tools.unsavedCount(), 0)
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+  assert.equal(r.calls.post.length, 0)
+})
+
+test('a match that arrives after the scan was moved is not put on it: the move made meanwhile is the person\'s', async () => {
+  const r = rig()
+  r.select('scan-a')
+  let arrive!: (proposal: { matrix: number[]; label: string; fit: string }) => void
+  r.tools.setNeighbourMatch({ propose: () => new Promise((resolve) => { arrive = resolve }) })
+  el(r, 'stitch-match').click()
+  nudgeButton(r, 'x', 5).click()
+  const moved = rootMatrix(r)
+  arrive({ matrix: composeYUpTransform({ x: 9, y: 0, z: 9 }, 40), label: 'a match to "Kitchen"', fit: KITCHEN_FIT })
+  await settle()
+  sameMatrix(rootMatrix(r), moved, 'the nudge stands')
+  assert.equal(el(r, 'stitch-status').textContent, 'Not placed: the scan was moved while the match was found. Match again from here.')
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+})
+
+test('a match whose save fails stays on the scan, unsaved, and Accept is offered again', async () => {
+  const r = rig()
+  r.select('scan-a')
+  const proposed = composeYUpTransform({ x: 1, y: 0, z: 2 }, 14)
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: proposed, label: 'a match to "Kitchen"', fit: KITCHEN_FIT })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  r.fail.post = true
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  await settle()
+  assert.equal(r.calls.post.length, 1)
+  sameMatrix(rootMatrix(r), proposed, 'the match is still on the scan')
+  assert.equal(r.tools.unsavedCount(), 1, 'not saved')
+  assert.equal(el(r, 'stitch-proposal').hidden, false, 'Accept is there to try again')
+  r.fail.post = false
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  assert.equal(r.tools.unsavedCount(), 0)
+  assert.deepEqual(r.world.scans[0]!.localToWorld, proposed)
+})
+
+test('a match on one scan is not offered for another, and comes back with its scan; a Place switch forgets it', async () => {
+  const r = rig(['scan-a', 'scan-b'])
+  r.select('scan-a')
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: composeYUpTransform({ x: 1, y: 0, z: 2 }, 14), label: 'a match to "Kitchen"', fit: KITCHEN_FIT })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  r.select('scan-b')
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'not under scan-b')
+  r.select('scan-a')
+  assert.equal(el(r, 'stitch-proposal').hidden, false, 'still on scan-a, still unsaved')
+  r.tools.reset()
+  r.select('scan-a')
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+})
+
+// ─── Match to neighbour: the scan it lines up with (G22, the W4 repair) ──────
+
+/**
+ * The editor's own provider (src/viewer/neighbour-match.ts) over the rig's scans, as viewer.ts builds it, with the
+ * server's answers written by the test. Both scans of a two-scan rig stand in the same place, so each is the other's
+ * neighbour.
+ */
+function serverMatch(r: Rig, answer: (body: NeighbourMatchRequest) => Response | Promise<Response>) {
+  const sent: NeighbourMatchRequest[] = []
+  const source = createServerNeighbourMatch({
+    world: () => r.world,
+    loadedScan: (scanId) => {
+      const root = r.roots.get(scanId)
+      return root ? { root, points: [r.clouds.get(scanId)!], loaded: true } : undefined
+    },
+    loadedScanIds: () => [...r.roots.keys()],
+    post: async (_path, body) => {
+      sent.push(body)
+      return answer(body)
+    },
+  })
+  return { sent, source }
+}
+
+/** The server's proposal of `matrix` for the request's scan, with the move and the fit it measured. */
+function proposedAnswer(r: Rig, body: NeighbourMatchRequest, matrix: number[]): Response {
+  const answer: NeighbourMatchAnswer = {
+    status: 'proposed', scanId: body.scanId, referenceScanId: body.referenceScanId,
+    referenceName: r.world.scans.find((scan) => scan.scanId === body.referenceScanId)!.name, from: body.placement ?? [], matrix,
+    move: { translationM: 0.5446, yawDeg: -3.009, dyM: 0, sizeRatio: 1 },
+    fit: { inliers: 412, cells: 520, overlapFraction: 412 / 520, rmsM: 0.021, score: 0.86 }, reason: null, message: '',
+  }
+  return Response.json(answer)
+}
+
+const MATCHED = composeYUpTransform({ x: 1, y: 0, z: 2 }, 14)
+
+test('no match is asked for while the scan it would line up with has a move not saved: nothing is sent, the reason names that scan, and there is no Accept', async () => {
+  const r = rig(['scan-a', 'scan-b'])
+  const { sent, source } = serverMatch(r, (body) => proposedAnswer(r, body, MATCHED))
+  r.tools.setNeighbourMatch(source)
+  // scan-a is drawn 5 cm from where it is saved, which is where the server would read it.
+  r.select('scan-a')
+  nudgeButton(r, 'x', 5).click()
+  r.select('scan-b')
+  const before = rootMatrix(r, 'scan-b')
+  el(r, 'stitch-match').click()
+  await settle()
+  await settle()
+  assert.equal(sent.length, 0, 'no request went out')
+  assert.equal(el(r, 'stitch-status').textContent,
+    '"scan-a" has a move that is not saved. Save it or discard it, then match: a match lines up with where a scan is saved.')
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'there is no Accept')
+  assert.equal(el(r, 'stitch-proposal-accept').disabled, true)
+  sameMatrix(rootMatrix(r, 'scan-b'), before, 'nothing moved')
+  assert.equal(r.tools.unsavedCount(), 1, "scan-a's move, still not saved")
+
+  // With that move discarded, the request goes out and the match is offered.
+  r.select('scan-a')
+  el(r, 'stitch-discard').click()
+  r.select('scan-b')
+  el(r, 'stitch-match').click()
+  await settle()
+  await settle()
+  assert.deepEqual(sent.map((body) => [body.scanId, body.referenceScanId]), [['scan-b', 'scan-a']])
+  assert.equal(el(r, 'stitch-proposal').hidden, false)
+  assert.equal(el(r, 'stitch-proposal-fit').textContent,
+    'Moves it 54 cm and turns it 3.0°. 412 of 520 wall cells line up (79%), 2.1 cm apart (RMS).', 'the move, then the fit')
+})
+
+test('a match whose reference has moved since, saved or not, is no longer offered: the note names that scan, and Accept saves nothing', async () => {
+  for (const save of [true, false]) {
+    const r = rig(['scan-a', 'scan-b'])
+    r.tools.setNeighbourMatch(serverMatch(r, (body) => proposedAnswer(r, body, MATCHED)).source)
+    r.select('scan-b')
+    el(r, 'stitch-match').click()
+    await settle()
+    await settle()
+    assert.equal(el(r, 'stitch-proposal').hidden, false, 'matched to scan-a, and Accept is offered')
+
+    // The person moves scan-a, and saves the move or not.
+    r.select('scan-a')
+    nudgeButton(r, 'x', 5).click()
+    if (save) saveFirstMove(r)
+    r.select('scan-b')
+    const said = save ? 'saved' : 'not saved'
+    assert.equal(el(r, 'stitch-proposal').hidden, true, `no Accept (${said})`)
+    assert.equal(el(r, 'stitch-proposal-fit').textContent, '', `and no fit line from the old match (${said})`)
+    assert.equal(el(r, 'stitch-status').textContent,
+      'The match is out of date: "scan-a" has moved since it was found. Match again from here, or discard the move.', said)
+    sameMatrix(rootMatrix(r, 'scan-b'), MATCHED, `the placement stays on scan-b as a move not saved (${said})`)
+    assert.equal(r.tools.isUnsaved(r.roots.get('scan-b')!), true)
+    el(r, 'stitch-proposal-accept').click()
+    await settle()
+    assert.equal(r.calls.post.filter((body) => body.scanId === 'scan-b').length, 0, `Accept saved nothing (${said})`)
+  }
+})
+
+test('Accept itself checks the reference: moved under a panel nothing has redrawn, the match is dropped and nothing is saved', async () => {
+  const r = rig(['scan-a', 'scan-b'])
+  r.tools.setNeighbourMatch(serverMatch(r, (body) => proposedAnswer(r, body, MATCHED)).source)
+  r.select('scan-b')
+  el(r, 'stitch-match').click()
+  await settle()
+  await settle()
+  // scan-a is posed somewhere else and nothing redraws the Edit tab: a pose the tools are not told of.
+  const elsewhere = [...rootMatrix(r, 'scan-a')]
+  elsewhere[12] += 0.2
+  poseRoot(r.roots.get('scan-a')!, elsewhere)
+  assert.equal(el(r, 'stitch-proposal-accept').disabled, false, 'the button still shows')
+  el(r, 'stitch-proposal-accept').click()
+  await settle()
+  assert.equal(r.calls.post.length, 0, 'nothing saved')
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+  assert.equal(el(r, 'stitch-status').textContent,
+    'The match is out of date: "scan-a" has moved since it was found. Match again from here, or discard the move.')
+})
+
+test('a match whose reference moved while it was found is not put on the scan, and the note names the reference', async () => {
+  const r = rig(['scan-a', 'scan-b'])
+  let reply!: () => void
+  const { sent, source } = serverMatch(r, (body) => new Promise<Response>((resolve) => { reply = () => resolve(proposedAnswer(r, body, MATCHED)) }))
+  r.tools.setNeighbourMatch(source)
+  r.select('scan-b')
+  const before = rootMatrix(r, 'scan-b')
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(sent.length, 1, 'the request is out')
+  const elsewhere = [...rootMatrix(r, 'scan-a')]
+  elsewhere[14] -= 0.3
+  poseRoot(r.roots.get('scan-a')!, elsewhere)
+  reply()
+  await settle()
+  await settle()
+  sameMatrix(rootMatrix(r, 'scan-b'), before, 'not placed')
+  assert.equal(el(r, 'stitch-status').textContent, 'Not placed: "scan-a" was moved while the match was found. Match again from here.')
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+  assert.equal(r.tools.isUnsaved(r.roots.get('scan-b')!), false, 'scan-b has no move to save')
+})
+
+test('a match that would leave the scan where it is says it already lines up, with the fit, and offers nothing to accept', async () => {
+  const r = rig()
+  r.select('scan-a')
+  const here = rootMatrix(r)
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: [...here], label: 'a match to "Kitchen"', move: 'Moves it 0 cm and turns it 0.0°.', fit: KITCHEN_FIT })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, `Already lines up: a match to "Kitchen" leaves it where it is. ${KITCHEN_FIT}`)
+  assert.equal(el(r, 'stitch-proposal').hidden, true, 'nothing to accept')
+  assert.equal(r.tools.unsavedCount(), 0, 'and nothing to save')
+  assert.equal(r.calls.post.length, 0)
+
+  // Nudged first, a match that keeps it there leaves the nudge the person's own, for Save Transform.
+  nudgeButton(r, 'x', 5).click()
+  const nudged = rootMatrix(r)
+  r.tools.setNeighbourMatch(provider(async () => ({ matrix: [...nudged], label: 'a match to "Kitchen"', fit: KITCHEN_FIT })).source)
+  el(r, 'stitch-match').click()
+  await settle()
+  assert.equal(el(r, 'stitch-status').textContent, `Already lines up: a match to "Kitchen" leaves it where it is. ${KITCHEN_FIT}`)
+  assert.equal(el(r, 'stitch-proposal').hidden, true)
+  assert.equal(r.tools.unsavedCount(), 1, 'the nudge is still not saved')
+  sameMatrix(rootMatrix(r), nudged, 'and the scan has not moved')
 })

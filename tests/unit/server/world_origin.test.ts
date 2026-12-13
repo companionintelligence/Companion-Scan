@@ -1049,6 +1049,8 @@ test('applyPlaceGeoreference: a scan reset to its calibration follows the next g
   assertEquals(liveScanPlacementPatches(world.editPatches, a), [], 'no move counts any more')
   const written = world.editPatches.filter((patch) => patch.actorId === GEOREFERENCE_ACTOR)
   assertEquals(written.map((patch) => patch.revertsPatchId).sort(), ['p-move', 'p-reset'])
+  // Each takes the world's next patch revision, so an editor's drag made before them is refused (TAM-7).
+  assertEquals([written.map((patch) => patch.revision), world.patchRevision], [[1, 2], 2])
   assertEquals(new Set(world.editPatches.map((patch) => patch.patchId)).size, world.editPatches.length, 'every patch id is its own')
   for (const patch of written) {
     assertEquals(patch.transform!.matrix, target)

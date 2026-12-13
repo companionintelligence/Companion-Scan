@@ -78,19 +78,26 @@ is [mobile/README.md](../../mobile/README.md).
   the app universal is the owner's call: it adds iPad screenshots and review to the store listing.
 - The app is for iPhone only (`TARGETED_DEVICE_FAMILY = 1`), iOS 18 or later (16.4 until the splat
   solve was added), portrait only, and its `Info.plist` requires `arkit`, so a phone without ARKit
-  cannot install it. Sign-in runs in the system browser sheet and comes back on
-  `com.companionintelligence.scan://auth`, with a state of the app's own that a return must carry
-  (`tests/unit/node/shell_sign_in.test.ts`). The session token is kept in the Keychain, on this
-  phone only (`AfterFirstUnlockThisDeviceOnly`), so a backup restored to another phone holds none
-  and the app there asks to sign in again (`tests/unit/node/shell_session_keychain.test.ts`,
-  `tests/unit/node/mobile_shell_config.test.ts`). The token goes in the Authorization header only:
+  cannot install it. Sign-in runs at the Companion Portal with a code
+  (`tests/unit/node/portal_device_sign_in.test.ts`), or at the Scan server in the system browser
+  sheet, which comes back on `com.companionintelligence.scan://auth` with a state of the app's own
+  that a return must carry (`tests/unit/node/shell_sign_in.test.ts`). The tokens of either are kept
+  in the Keychain, on this phone only (`AfterFirstUnlockThisDeviceOnly`), so a backup restored to
+  another phone holds none and the app there asks to sign in again
+  (`tests/unit/node/shell_session_keychain.test.ts`, `tests/unit/node/portal_device_sign_in.test.ts`,
+  `tests/unit/node/mobile_shell_config.test.ts`). Capacitor's log of each plugin answer, which in a
+  debug build would print the start of these tokens to Xcode's console, is off in every iOS build
+  (`ios.loggingBehavior: 'none'`). The token goes in the Authorization header only:
   a picture, a download link or a socket carries a URL token of five minutes, for that path or
   that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
   "Make a splat on this iPhone" on the start screen captures with ARKit and trains a 3D Gaussian
-  splat on the phone's GPU (iPhone 12 or later), with nothing uploaded. The editor shows it, and the
-  share sheet takes the PLY and SPZ out. The capture and trainer are Splatelier's, vendored.
-  Compiled; not run on a device.
+  splat on the phone's GPU (iPhone 12 or later), with nothing uploaded unless the person sends it.
+  The editor shows it, the share sheet takes the PLY and SPZ out, and, signed in to a server that
+  has sign-in on, **Send to server** sends the PLY to one of the server's scans as that scan's splat
+  layer (`tests/unit/node/splat_solve.test.ts`). A server with sign-in off is not offered it.
+  The capture and trainer are Splatelier's, vendored. The solve has run on an iPhone 17 Pro Max; the send has not run on a
+  phone.
 - **RealityKit: compiled, not run on a device.** Since 2026-11-23 the native view is RealityKit's
   `ARView` in camera mode `.ar`, and the plugin still configures and runs the session itself. Hit
   samples are ARKit raycasts: `hitTest` through the view, and the hit grid from the camera through
@@ -247,15 +254,18 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   A distribution build for TestFlight has not been made.
 - The splat solve has run only on an iPhone 17 Pro Max, in development builds; *View* and *Share*
   are not recorded, and no distribution build with its memory entitlement has been signed.
-  No server route stores a splat, so it stays on the phone unless the person shares it.
+  A finished splat stays on the phone unless the person shares it, or sends it to one of the server's scans as that scan's
+  splat layer (**Send to server**; `tests/unit/node/splat_solve.test.ts`). That send has not run on a phone, and the
+  layer is unaligned: nothing registers a phone's splat to the scan it is sent to.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
 - Room, the RoomPlan prototype, has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to
   build a room and how its walls compare with a tape measure are Checklist D row 23's. Nothing reads the stored room
   yet, and its default (off) and whether it replaces plane detection for rooms are the owners' to decide.
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
-  default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device, and
-  nothing reads the stored depth yet (`FrameObservation.depthUrl`).
+  default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device. The
+  server's `depth-reconstruct` job fuses a registered grid into the scan's LiDAR layer (`server/layers/lidar_layer.ts`,
+  `tests/unit/server/lidar_layer.test.ts`); no route serves the grid, and `FrameObservation.depthUrl` stays empty.
 - The Keychain store of the session (`ScanKeychainPlugin.swift`) has not been built by Xcode, nor run on a device or
   the Simulator: a sign-in there, an update from a build that kept the token in `localStorage`, and a backup restored
   to another iPhone, which should ask for sign-in again, are still to be tried (Checklist D, rows S1 to S3).

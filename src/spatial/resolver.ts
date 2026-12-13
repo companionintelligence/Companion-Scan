@@ -34,6 +34,7 @@ import type { FactsWithSources } from '../shared/object-facts.ts'
 import { MAX_DEPTH_M, MIN_DEPTH_M } from '../shared/panoptic_lift.ts'
 import { factsFromBox, isFactsEmpty, mergeFacts, normalizeFacts, sourcesFor } from '../shared/object-facts.ts'
 import { defaultCategoryForTag } from '../shared/scene-labels.ts'
+import { newObjectId } from '../shared/object-id.ts'
 import { placeDetectionOnScene } from './scene-raycast.ts'
 import type { SceneCaptureCamera, ScenePlacement } from './scene-raycast.ts'
 
@@ -88,6 +89,11 @@ export interface ViewSize {
 
 export interface WorldDetection extends RawDetection {
   detectionId: string
+  /**
+   * The object's stable id across exports and uploads (src/shared/object-id.ts): minted when it is first seen and kept by
+   * every merge. Absent on a detection recorded before it existed; the store gives it one when it is next saved.
+   */
+  objectId?: string
   observations: DetectionObservation[]
   lastSeenAt: number
   worldPos: { x: number; y: number; z: number }
@@ -760,6 +766,7 @@ export async function resolveDetections(
     results.push({
       ...raw,
       detectionId: `det-${timestamp}-${crypto.randomUUID().slice(0, 8)}`,
+      objectId: newObjectId(),
       observations: [observation],
       lastSeenAt: timestamp,
       label: det.label,

@@ -17,7 +17,7 @@ import type { FrameSyncEnv } from '../project/frame-sync.ts'
 import { browserFrameSyncEnv, FRAME_REQUEST_TIMEOUT_MS } from '../project/frame-sync.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { placeGeorefVersion } from './georef.ts'
-import type { Project, ProjectGeoreference } from './types.ts'
+import type { GeoreferenceHistoryEntry, Project, ProjectGeoreference } from './types.ts'
 
 /** What the panel says when the save could not reach the server. */
 export const GEOREFERENCE_NEEDS_CONNECTION = 'Saving a location needs a connection'
@@ -164,4 +164,78 @@ export async function fetchGeoreferenceSeed(projectId: string, env: Georeference
 /** The version a Place copy holds, which a save names. */
 export function savedVersionOf(project: Pick<Project, 'georefVersion'> | null | undefined): number {
   return placeGeorefVersion(project)
+}
+
+/** What happened to one clear of a Place's location (G6). */
+export type GeoreferenceClearOutcome =
+  | { status: 'cleared'; georefVersion: number; unchanged: boolean }
+  | { status: 'conflict'; current: { georeference: ProjectGeoreference | null; georefVersion: number } }
+  | { status: 'failed'; reason: string; offline: boolean }
+
+/**
+ * Clears a Place's location, naming the version the writer last read, as a save does (`DELETE /projects/:id/georeference`,
+ * server/world/georef_routes.ts). The record goes to the Place's history, and the version moves on. The version is sent in
+ * the query, since not every client can send a DELETE with a body. Never throws, and never queues.
+ */
+export async function clearGeoreference(
+  projectId: string,
+  expectedVersion: number,
+  env: GeoreferenceClientEnv = browserGeoreferenceEnv(),
+): Promise<GeoreferenceClearOutcome> {
+  let response: Response
+  try {
+    response = await fetchWithin(env, env.url(`/projects/${encodeURIComponent(projectId)}/georeference?expectedVersion=${expectedVersion}`), {
+      method: 'DELETE',
+      headers: { ...env.noQueue?.() },
+    })
+  } catch {
+    return { status: 'failed', reason: GEOREFERENCE_NEEDS_CONNECTION, offline: true }
+  }
+  if (isQueuedOffline(response)) return { status: 'failed', reason: GEOREFERENCE_NEEDS_CONNECTION, offline: true }
+  const body = await readJson(response)
+  if (response.status === 200 && typeof body?.['georefVersion'] === 'number') {
+    return { status: 'cleared', georefVersion: body['georefVersion'], unchanged: body['unchanged'] === true }
+  }
+  if (response.status === 409) {
+    const current = body?.['current'] as { georeference?: unknown; georefVersion?: unknown } | undefined
+    if (current && typeof current.georefVersion === 'number') {
+      return {
+        status: 'conflict',
+        current: {
+          georeference: typeof current.georeference === 'object' && current.georeference !== null ? current.georeference as ProjectGeoreference : null,
+          georefVersion: current.georefVersion,
+        },
+      }
+    }
+  }
+  const reason = response.status === 404 ? 'This Place was not found. It may have been deleted.' : typeof body?.['error'] === 'string' ? body['error'] : `HTTP ${response.status}`
+  return { status: 'failed', reason, offline: false }
+}
+
+/** A Place's location now and the records it held before, oldest first: `GET /projects/:id/georeference/history`. */
+export interface GeoreferenceHistoryReply {
+  projectId: string
+  georefVersion: number
+  georeference: ProjectGeoreference | null
+  history: GeoreferenceHistoryEntry[]
+}
+
+/** The Place's location history, or null when it could not be read (no connection, or a server from before it). */
+export async function fetchGeoreferenceHistory(projectId: string, env: GeoreferenceClientEnv = browserGeoreferenceEnv()): Promise<GeoreferenceHistoryReply | null> {
+  try {
+    const response = await fetchWithin(env, env.url(`/projects/${encodeURIComponent(projectId)}/georeference/history`), {})
+    if (!response.ok || isQueuedOffline(response)) return null
+    const body = await readJson(response)
+    if (!body || typeof body['georefVersion'] !== 'number' || !Array.isArray(body['history'])) return null
+    return {
+      projectId: typeof body['projectId'] === 'string' ? body['projectId'] : projectId,
+      georefVersion: body['georefVersion'],
+      georeference: typeof body['georeference'] === 'object' && body['georeference'] !== null ? body['georeference'] as ProjectGeoreference : null,
+      history: (body['history'] as unknown[]).filter((entry): entry is GeoreferenceHistoryEntry =>
+        typeof entry === 'object' && entry !== null && typeof (entry as GeoreferenceHistoryEntry).georefVersion === 'number'
+          && typeof (entry as GeoreferenceHistoryEntry).georeference === 'object' && (entry as GeoreferenceHistoryEntry).georeference !== null),
+    }
+  } catch {
+    return null
+  }
 }

@@ -1,12 +1,16 @@
 /**
- * The six `WorldJobType`s that have no worker, and what a completed one honestly says.
+ * The four `WorldJobType`s that have no worker, and what a completed one honestly says.
  *
- * `ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass` and
- * `depth-reconstruct` complete through the pump's shared placeholder path
- * (`_dispatchWorldJob` in server/main.ts, ADR 0003 "Placeholder WorldJobTypes"): a 650 ms
- * sleep, an input check, a result sentence and a report artifact. Nothing is computed and no
- * scan is changed: `applyCompletedJobToWorld` writes no status for any of the six. Until this
- * module those sentences said otherwise ("Alignment recorded from current world transform",
+ * `ingest`, `extract-layers`, `merge-points` and `semantic-pass` complete through the pump's shared
+ * placeholder path (`_dispatchWorldJob` in server/main.ts, ADR 0003 "Placeholder WorldJobTypes"): a
+ * 650 ms sleep, an input check, a result sentence and a report artifact. Nothing is computed and no
+ * scan is changed: `applyCompletedJobToWorld` writes no status for any of the four.
+ * `depth-reconstruct` and `align-scan` were placeholders until they got runners
+ * (server/layers/lidar_layer.ts; server/register/align_scan.ts, which queues an alignment check per
+ * unplaced scan); what a build before that left in a world is still corrected (see
+ * {@link honestPlaceholderText}).
+ *
+ * Until this module those sentences said otherwise ("Alignment recorded from current world transform",
  * "Layer index is available from ..."), the editor's job list showed only `completed`, and
  * `align-scan` also stamped the scan `'aligned'`, so a user who pressed Prepare saw a green
  * outcome for a step that did nothing. See docs/product/UX_FLOW.md, "Planned-vs-real".
@@ -37,10 +41,8 @@ import type { WorldJob, WorldJobType } from '../world/types.ts'
 export type PlaceholderJobType =
   | 'ingest'
   | 'extract-layers'
-  | 'align-scan'
   | 'merge-points'
   | 'semantic-pass'
-  | 'depth-reconstruct'
 
 /** The prefix every placeholder result carries. */
 export const NO_OP_PREFIX = 'No-op:'
@@ -50,13 +52,27 @@ const PLACEHOLDER_JOB_RESULTS: Record<PlaceholderJobType, string> = {
     `${NO_OP_PREFIX} nothing was ingested. A scan is listed and its layers are read from its files when the Place loads.`,
   'extract-layers':
     `${NO_OP_PREFIX} no layers were extracted. The layer list is read from the scan's own files when the Place loads.`,
-  'align-scan':
-    `${NO_OP_PREFIX} no alignment was computed and no scan was moved. A calibrated scan keeps the place its calibration gave it. To move a scan, drag it in the editor and save.`,
   'merge-points': `${NO_OP_PREFIX} no points were merged. This job has no worker yet.`,
   'semantic-pass': `${NO_OP_PREFIX} no semantic pass ran. This job has no worker yet.`,
-  'depth-reconstruct':
-    `${NO_OP_PREFIX} no depth was reconstructed. It only checked that the scan has a keyframe session.`,
 }
+
+/**
+ * What a `depth-reconstruct` said when it had no worker, and the claim a build before that gave it. A world on disk
+ * still holds jobs with either; the claim is corrected, and a run of the worker writes its own result.
+ */
+export const DEPTH_RECONSTRUCT_BEFORE_WORKER =
+  `${NO_OP_PREFIX} no depth was reconstructed. It only checked that the scan has a keyframe session.`
+const LEGACY_DEPTH_RECONSTRUCT_CLAIM =
+  'Depth reconstruction inputs validated. Depth Anything or WebXR depth artifacts can attach here.'
+
+/**
+ * What an `align-scan` said when it had no worker, and the claim a build before that gave it. A world on disk still
+ * holds jobs with either; the claim is corrected, and a run of its runner writes its own result.
+ */
+export const ALIGN_SCAN_BEFORE_WORKER =
+  `${NO_OP_PREFIX} no alignment was computed and no scan was moved. A calibrated scan keeps the place its calibration gave it. To move a scan, drag it in the editor and save.`
+const LEGACY_ALIGN_SCAN_CLAIM =
+  'Alignment recorded from current world transform. A GPU/Open3D worker can refine this with registration artifacts.'
 
 /** The job types with no worker, in the order the editor lists them. */
 export const PLACEHOLDER_JOB_TYPES = Object.keys(PLACEHOLDER_JOB_RESULTS) as PlaceholderJobType[]
@@ -70,7 +86,7 @@ export function placeholderJobResult(type: PlaceholderJobType): string {
   return PLACEHOLDER_JOB_RESULTS[type]
 }
 
-/** What an `align-scan` fails with when the Place has fewer than two scans (`jobFailureReason`, server/main.ts). */
+/** What an `align-scan` fails with when the Place has fewer than two scans (`runAlignScanJob`, server/register/align_scan.ts). */
 export const ALIGN_SCAN_NEEDS_TWO_SCANS = 'align-scan needs at least two scans in the world.'
 
 /**
@@ -94,22 +110,33 @@ export interface PlaceholderTextFix {
  *  - Completed: its result is the `No-op:` sentence for its type, unless it already starts with the prefix. Whatever
  *    else a completed placeholder holds was written by an older build, which claimed an outcome the job never had.
  *    A completed job with no result at all gets the sentence too: it did nothing, and says so.
+ *  - Completed `align-scan` holding the claim a build from before its worker wrote: the `No-op:` sentence that
+ *    build's successor gave it. Any other result, or none, is the runner's or a true account, and is left alone, as
+ *    for every job with a worker.
  *  - Failed `align-scan`: the older failure text is replaced by the current one. Every other failure of these types
  *    ("requires a selected scan", "requires RGB keyframe observations") was and is true, and is left alone.
+ *  - Completed `depth-reconstruct` holding the claim a build from before its worker wrote: the `No-op:` sentence that
+ *    build's successor gave it. Any other result, or none, is the worker's or a true account, and is left alone, as
+ *    for every job with a worker.
  *  - A job of any other type, and a job that is queued or running: `null`.
  */
 export function honestPlaceholderText(job: PlaceholderJobFields): PlaceholderTextFix | null {
+  if (job.type === 'depth-reconstruct') {
+    return job.status === 'completed' && job.result === LEGACY_DEPTH_RECONSTRUCT_CLAIM ? { result: DEPTH_RECONSTRUCT_BEFORE_WORKER } : null
+  }
+  if (job.type === 'align-scan') {
+    if (job.status === 'completed') return job.result === LEGACY_ALIGN_SCAN_CLAIM ? { result: ALIGN_SCAN_BEFORE_WORKER } : null
+    if (job.status !== 'failed') return null
+    const fix: PlaceholderTextFix = {}
+    if (job.result === LEGACY_ALIGN_SCAN_FAILURE) fix.result = ALIGN_SCAN_NEEDS_TWO_SCANS
+    if (job.error === LEGACY_ALIGN_SCAN_FAILURE) fix.error = ALIGN_SCAN_NEEDS_TWO_SCANS
+    return fix.result !== undefined || fix.error !== undefined ? fix : null
+  }
   if (!isPlaceholderJobType(job.type)) return null
   if (job.status === 'completed') {
     return typeof job.result === 'string' && job.result.startsWith(NO_OP_PREFIX)
       ? null
       : { result: placeholderJobResult(job.type) }
-  }
-  if (job.status === 'failed' && job.type === 'align-scan') {
-    const fix: PlaceholderTextFix = {}
-    if (job.result === LEGACY_ALIGN_SCAN_FAILURE) fix.result = ALIGN_SCAN_NEEDS_TWO_SCANS
-    if (job.error === LEGACY_ALIGN_SCAN_FAILURE) fix.error = ALIGN_SCAN_NEEDS_TWO_SCANS
-    return fix.result !== undefined || fix.error !== undefined ? fix : null
   }
   return null
 }

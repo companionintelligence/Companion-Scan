@@ -27,6 +27,7 @@ import {
   verifySession,
   type PortalAuthConfig,
 } from '../../../server/portal_auth.ts'
+import { forgetSessionRevocations } from '../../../server/session_revocations.ts'
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assertion failed: ${msg}`)
@@ -405,6 +406,29 @@ test('approve: the device’s next poll gets a session token, the same kind a sh
 
   t.clock.ms += 5_000
   assertEquals(await pollError(t, code.device_code), 'invalid_grant', 'single use')
+})
+
+test("approve: the device's session has an id of its own, and the device signing out ends that session alone (LOGIN-06)", async () => {
+  try {
+    const t = makeApp()
+    const code = await newCode(t)
+    await approve(t, code)
+    t.clock.ms += 5_000
+    const token = (await (await poll(t, code.device_code)).json() as { access_token: string }).access_token
+    const deviceSid = (await verifySession(token, SECRET))?.sid
+    assert(deviceSid && /^[0-9a-f]{32}$/.test(deviceSid), `the device's own id: ${deviceSid}`)
+
+    // The approving browser's session, with an id of its own as a web sign-in now makes one.
+    const browser = await signSession({ sub: 'portal-user-1', email: OWNER, exp: Math.floor(Date.now() / 1000) + 3600, sid: 'browser-sid' }, SECRET)
+    const out = await t.app.request(`${BASE}/authenticate/logout`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })
+    assertEquals((await out.json() as { revoked: boolean }).revoked, true)
+    const deviceWho = await t.app.request(`${BASE}/authenticate/whoami`, { headers: { authorization: `Bearer ${token}` } })
+    assertEquals(deviceWho.status, 401, 'the device is signed out on this server')
+    const browserWho = await t.app.request(`${BASE}/authenticate/whoami`, { headers: { cookie: `${SESSION_COOKIE}=${browser}` } })
+    assertEquals(browserWho.status, 200, 'the browser that approved it is not')
+  } finally {
+    forgetSessionRevocations()
+  }
 })
 
 test('approve: nothing is connected until both boxes are ticked', async () => {

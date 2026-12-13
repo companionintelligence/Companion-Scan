@@ -10,13 +10,18 @@
  *  - `PUT`: the body is `{ georeference, expectedVersion }`, accepted only when `expectedVersion` is the version the Place holds
  *    (200 `{ georefVersion, georeference }`), else 409 `{ current }` and nothing changes, and 400 carries the validator's reasons
  *    (`applyGeoreferenceWrite`, ./georef_write.ts). The scans of the Place's world are placed again the next time it is read.
+ *  - `DELETE`: takes the record away, `{ expectedVersion }` in the body or `?expectedVersion=` in the query, under the same rule
+ *    (`applyGeoreferenceClear`): 200 `{ georefVersion, georeference: null }`, 409 `{ current }`. The record is kept in the Place's
+ *    history, and the world keeps its placements and stops saying its scans are on the map.
+ *  - `GET .../georeference/history`: what the Place holds now and the records it held before, oldest first (G6).
  *  - `GET .../georeference-seed`: what the Place's scans say together about where it is and which way it faces, the compass
  *    estimate the Place location panel offers. Read-only and approximate (./georef_seed.ts): it writes nothing, and a record made
  *    from it is not confirmed.
  */
 import type { Hono } from 'hono'
 import type { Project } from '../../src/world/types.ts'
-import { applyGeoreferenceWrite } from './georef_write.ts'
+import { placeGeorefVersion } from '../../src/world/georef.ts'
+import { applyGeoreferenceClear, applyGeoreferenceWrite, georeferenceHistoryOf } from './georef_write.ts'
 import { georeferenceSeedFromScans, type SeedHost, type SeedScan } from './georef_seed.ts'
 
 export interface GeoreferenceRouteDeps {
@@ -43,6 +48,36 @@ export function registerGeoreferenceRoutes(app: Hono, deps: GeoreferenceRouteDep
     if (!parsed) return c.json({ error: 'Invalid JSON' }, 400)
     const reply = await deps.mutateProjects((projects) => applyGeoreferenceWrite(projects, c.req.param('id'), parsed, Date.now()))
     return c.json(reply.body, reply.status)
+  })
+
+  app.delete('/projects/:id/georeference', async (c) => {
+    const raw = await deps.readTextCapped(c.req.raw, deps.maxBodyBytes)
+    if (raw === null) return c.json({ error: 'Place is too large' }, 413)
+    let parsed: unknown = null
+    if (raw.trim().length > 0) {
+      try {
+        parsed = JSON.parse(raw)
+      } catch { /* handled below */ }
+      if (!parsed) return c.json({ error: 'Invalid JSON' }, 400)
+    } else {
+      // A client that cannot send a body with a DELETE names the version in the query. Anything that is not digits is not one.
+      const query = c.req.query('expectedVersion')
+      parsed = { expectedVersion: query !== undefined && /^\d+$/.test(query) ? Number(query) : query }
+    }
+    const reply = await deps.mutateProjects((projects) => applyGeoreferenceClear(projects, c.req.param('id'), parsed, Date.now()))
+    return c.json(reply.body, reply.status)
+  })
+
+  app.get('/projects/:id/georeference/history', async (c) => {
+    const projectId = c.req.param('id')
+    const project = (await deps.loadProjects()).find((item) => item.projectId === projectId)
+    if (!project) return c.json({ error: 'Not found' }, 404)
+    return c.json({
+      projectId,
+      georefVersion: placeGeorefVersion(project),
+      georeference: project.georeference ?? null,
+      history: georeferenceHistoryOf(project),
+    })
   })
 
   app.get('/projects/:id/georeference-seed', async (c) => {

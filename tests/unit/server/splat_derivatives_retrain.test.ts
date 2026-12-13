@@ -72,6 +72,22 @@ test('a scan with nothing finished yet is not an error', async () => {
   }
 })
 
+test('a retrain removes the splat layer the earlier finish made, and keeps one a device sent', async () => {
+  for (const [job, kept] of [['splat-finish', false], ['device-upload', true]] as const) {
+    const dir = await scansWith(['room.splat.ply', 'room.splat.glb'])
+    try {
+      const record = {
+        id: 'gaussian-splat', type: 'gaussian-splat', file: 'room.splat.glb', node: 'gaussian-splat', frame: 'scan', count: 1, source: { job },
+      }
+      await fs.writeFile(path.join(dir, 'room.layers.json'), JSON.stringify({ scan: 'room.glb', layers: [record] }))
+      await removeSplatDerivativesOfPreviousRun({ scansDir: dir, base: 'room', trainWroteCompressed: true })
+      assert.equal((await present(dir)).includes('room.splat.glb'), kept, job)
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }
+})
+
 test('the train job removes the earlier run\'s outputs after writing the new splat, before it commits', async () => {
   const mainSource = await fs.readFile(fileURLToPath(new URL('../../../server/main.ts', import.meta.url)), 'utf8')
   const start = mainSource.indexOf('async function _runSplatTrainJob(')

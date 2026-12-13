@@ -361,6 +361,11 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - `src/world/enu.ts` sets this out. Fixing it is a pending owner decision (the right-handed, z-south scene).
 - **No-GPS scans** ("manual align") land on a fallback 3 m grid, six to a row. Video-ingest scans get the same grid placement.
 - **Manual alignment** is the gizmo and **Save Transform** (a `scope: 'scan'` `EditPatch`). A reload re-applies it, and **Undo last save** takes the last one back.
+- **Match to neighbour** (Edit → Compare, G22) asks the server to match the selected scan to the loaded scan whose footprint it overlaps most (`POST /worlds/:slug/neighbour-match`).
+  - The selected scan starts from where it is shown, a move not saved yet included. The scan it lines up with is read where it is saved, so it must have no unsaved move: while it has one, nothing is sent and the editor names it and says to save or discard that move first (`tests/unit/node/stitch_tools_dom.test.ts`).
+  - A match is put on the scan as an unsaved move, with how far it moves (and how much it resizes the scan, when the two sessions ran in different units) and how well the walls fit (cells lined up, RMS); **Accept match** saves it as the same patch Save Transform writes, and **Discard match** puts the scan back (`tests/unit/node/stitch_tools_dom.test.ts`, `tests/unit/server/neighbour_match.test.ts`).
+  - A match is offered only while the scan it lines up with stays where it was: once that scan moves, saved or not, Accept goes and the note names it. A match that would not move the scan says it already lines up, with the fit, and offers nothing to accept (`tests/unit/node/stitch_tools_dom.test.ts`).
+  - A poor fit is refused with the reason, for instance "Too little overlap", and moves nothing (`tests/unit/server/neighbour_match_route.test.ts`).
 
 **Guidance signals:**
 - the scan list's calibration, frame and coverage lines;
@@ -370,11 +375,11 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **Gaps:**
 - There is no "1. Import 2. Align 3. Reconstruct 4. Export" sequence telling a non-expert what to do next beyond the Guided Processing steps.
-- Heavy jargon remains ("ENU", "Extract layers", "Merge points", "semantic pass").
-- `align-scan` and `merge-points` *look* like automated registration but are placeholders.
+- Heavy jargon remains ("ENU", "semantic pass").
+- Placeholder jobs still run when asked for, though G22 took `merge-points` and `extract-layers` out of the Advanced queue.
   - They report `completed`, and the job list prints their `No-op:` result.
   - The guided Prepare and Understand steps say in their own copy that indexing, layer extraction and semantic analysis are not built yet.
-  - Real alignment today is the gizmo and the Alignment checks' Apply.
+  - Real alignment today is the gizmo, the Alignment checks' Apply and Match to neighbour's Accept match. `align-scan` queues an alignment check for every unplaced scan; each proposes, and nothing moves until a person applies it (`tests/unit/server/align_scan.test.ts`).
 - The timeline narrows the scans shown by capture time. There is no before/after diff of two visits.
 - The editor has no keyboard shortcuts.
 
@@ -408,7 +413,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - It is filtered *out* of the job list, so upload bursts cannot crowd out the reconstruction jobs.
 
 **World job types (24):** the `WorldJobType` union in `src/world/types.ts`; [`../architecture.md`](../architecture.md) § World Job Types & Processing describes them.
-- **The Advanced queue's `#job-type` select** offers 13 of them (`POST /worlds/:slug/jobs`): `ingest`, `extract-layers`, `merge-points`, `semantic-pass`, `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`, `export-world` and `place-register`.
+- **The Advanced queue's `#job-type` select** offers 12 of them (`POST /worlds/:slug/jobs`): `ingest`, `semantic-pass`, `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`, `export-world`, `place-register` and `align-scan`. `extract-layers` and `merge-points`, which compute nothing, are no longer offered (G22, `tests/unit/node/honest_placeholders.test.ts`).
   - A job that reads one scan needs a selected scan (`SCAN_REQUIRED_JOB_TYPES`, `src/world/job-types.ts`). The line under the select says whether the chosen job runs on the selected scan or the whole Place, and **Queue Job** refuses a scan-backed job with no scan selected.
 - **Other surfaces:**
   - Splat tools queue `splat-train` and `splat-detect` with their own payload.
@@ -429,6 +434,15 @@ The two senses of "4D" are distinguished in ADR 0006.
   - the task (`#sensenova-task`), optional labels and **Run SenseNova**;
   - the panel shows the selected scan's latest SenseNova job: queued, running, failed, skipped (with the runtime hint), or completed with its result and the names of its output files;
   - the files stay on the server, which has no route to open them from the editor yet.
+- **Scan layers** (Layers, `#scan-layers-section`): the selected scan's LiDAR points and Gaussian splat, as the server lists them (`GET /scans/<base>.glb/layers`).
+  - Each layer is a row with its own switch, and its file loads the first time the row is switched on. A layer node inside the scan's own GLB is filed here by its `extras.layer`, not under the point cloud (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_panel.test.ts`).
+  - A scan shows one set of LiDAR points. When its GLB carries the ones the phone recorded, those are its Depth row under Scene layers, and the server's LiDAR layer is neither listed nor drawn here (the section says so); the server still makes it. In the headset the phone's points are the scan's LiDAR row, off at first (`tests/unit/server/editor_scan_layers_panel.test.ts`, `tests/unit/server/editor_xr_scan_layers.test.ts`).
+  - The LiDAR controls set the point size and colour the points by RGB or by confidence. A layer not in the scan's frame and metres, or a splat the device cannot draw at any SH degree (the trained splat's limits: over its gaussian count, or over its bytes even at degree 0), is listed and cannot be switched on. Any other layer's file is read only up to the device's byte limit, and a splat's own count and SH degree are checked once its file is read; a layer refused then says why and stays off. On a phone, 500,000 gaussians at degree 2, the trainer's default, are drawn (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_panel.test.ts`).
+  - The splat's `KHR_gaussian_splatting` primitive is read into a 3DGS PLY that Spark draws, spherical harmonics included, placed by its node (`tests/unit/server/editor_khr_splat.test.ts`). A compressed splat (SPZ_2, L-GSC), one whose accessors hold no data, and one under a mirrored node are refused with the reason. A `lin_rec709_display` splat is drawn approximately, since Spark blends it as sRGB, and its row says so (`tests/unit/server/editor_khr_splat.test.ts`, `tests/unit/server/editor_scan_layers_panel.test.ts`).
+  - A splat layer the server placed again (same id and createdAt, a new updatedAt) is drawn again where it now goes (`tests/unit/server/editor_scan_layers_panel.test.ts`).
+  - A scan shows one splat. Switching this row on hides the scan's trained splat once the row's is drawn; ticking "Show trained splat" switches the row off (`tests/unit/server/editor_scan_layers_panel.test.ts`, `tests/unit/node/wp-splat-alignment-note.test.ts`).
+  - "Download layered GLB" is the server's bundle (`GET /scans/<base>.glb/bundle.glb`), saved as `<base>.bundle.glb` and shown once the list names a layer (`tests/unit/server/editor_scan_layers_panel.test.ts`).
+  - The headset editor (`xr-world.html`) lists the same layers and draws them as points, the splat as its `COLOR_0` fallback points; in VR, A or X switches every LiDAR layer and B or Y every splat. Its help names both buttons. A press buzzes the controller where the browser can, and the status line says what it did: loading, drawn, not drawn with the reason, or failed. The points drawn together are held to 200 MiB: a layer past that is not drawn and says why, and switched on again after another is switched off, it is drawn (`tests/unit/server/editor_xr_scan_layers.test.ts`).
 - **Floor plan** (Layers, `#floor-plan-section`): the selected scan's plan from its LingBot-Map points.
   - `#btn-floor-plan` "Generate floor plan", and "Download SVG" and "Download JSON" once there is a plan, with "Download DXF" when the plan has one (`tests/mock-floor-plan.spec.ts`);
   - the walls, rooms, area and ceiling height, in the point cloud's own units, and the drawing as a preview;
@@ -441,7 +455,10 @@ The two senses of "4D" are distinguished in ADR 0006.
   - "Download .ply", and "Download .sog" once splat-finish has run;
   - `#splat-layer-toggle` "Show trained splat";
   - **Detect objects**: `#splat-detect-prompt` (placeholder `sofa, chair, table, tv, lamp`), `#btn-splat-detect` "Detect" and `#splat-detect-toggle` "Show detected object boxes", which shows and hides the boxes' captions with them;
-  - **External splat**: a URL or a file (`.ply,.spz,.splat,.ksplat,.sog,.zip`).
+  - **External splat**: a URL or a file (`.ply,.spz,.splat,.ksplat,.sog,.zip`, and `.glb` with `KHR_gaussian_splatting`).
+    - A splat loaded from an address is kept in the Place as a `layer` patch, without the access token and with its name cut to 80 characters; the Place lists it when it opens, and Show loads it. One loaded from a file is shown in that window only (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
+    - A drawn splat the Place keeps has Hide, which takes it off this screen and leaves it in the Place, and ✕, which takes it out of the Place for everyone after asking (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
+    - A `.glb` from an address is read only up to the device's byte limit: refused from its Content-Length before its body is read, and otherwise (no length, or an encoded body, whose length is its compressed size) as soon as the body runs past the limit, the rest cancelled. A file over the limit is not parsed, and its splats together are checked by count and bytes before any is converted (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
 
 **What each job writes (✅ = real file when the worker is wired; ⚠ = plan/placeholder metadata only):**
 
@@ -449,15 +466,15 @@ The two senses of "4D" are distinguished in ADR 0006.
 |---|---|---|
 | `ingest` | ⚠ | `ingest-report`; job list only |
 | `extract-layers` | ⚠ | `layer-manifest`; job list only |
-| `align-scan` | ⚠ | `alignment-report` (`method: local-placeholder-open3d-ready`, labelled a placeholder); moves nothing and sets no status; the result says `No-op:`; not offered in the editor |
+| `align-scan` | ✅ | `align-scan-plan`: the `place-register` checks it queued, one for each scan with a Place calibration, no saved move and an earlier calibrated scan of its area (at most twelve a run), and the scans it left out with why; each check's proposal shows under **Project → Alignment checks**. Offered in the Advanced queue as "Alignment check, every scan". It moves nothing and sets no status (`tests/unit/server/align_scan.test.ts`) |
 | `merge-points` | ⚠ | `merge-points-report`; job list only |
 | `semantic-pass` | ⚠ | `semantic-report`; job list only |
-| `depth-reconstruct` | ⚠ | `depth-plan`; job list only |
+| `depth-reconstruct` | ✅ | `.lidar.glb` + `.layers.json` + manifest: the session's depth maps fused into a point cloud in the scan frame; queued by a finalize whose session has depth unless `LIDAR_LAYER_AUTO=0`; served at `GET /scans/:filename/layers` and in `GET /scans/:filename/bundle.glb`, job list only in the editor (`tests/unit/server/lidar_layer.test.ts`) |
 | `lingbot-map-reconstruct` | ✅ | `lingbot-map.manifest.json` + `.point-cloud.ply` + `.poses.json` + `.lingbot.glb`; **Layers → LingBot-Map** |
 | `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + `.dxf` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, three downloads) |
 | `splat-train` | ✅ | `.splat.ply` (+ `.compressed.ply` + manifest); **Splat tools**: "Trained splat ready — N gaussians", toggle, Download .ply |
 | `splat-detect` | ✅ | `.interactions.json` (+ manifest); **Splat tools → Detect objects**; 3D boxes and their captions in the viewport |
-| `splat-finish` | ✅ | `.sog` + `.compressed.ply` (+ manifest); auto-chains after `splat-train` unless `SPLAT_FINISH_AUTO=0`; Download .sog |
+| `splat-finish` | ✅ | `.sog` + `.compressed.ply` + the `.splat.glb` layer (+ manifest); auto-chains after `splat-train` unless `SPLAT_FINISH_AUTO=0`; Download .sog (`tests/unit/server/splat_layer.test.ts`) |
 | `sensenova-vision` | ✅ | output files under the server's scan store, listed by name in the **SenseNova Vision** panel; a skip names the runtime to install |
 | `memory-push` | ✅ | `memory-event` (a `capture.scan` push to CI-Server); job list only — inert until the Companion Hub connects Companion Memory (it sets `CI_SERVER_URL` and `CI_SERVER_TOKEN`), or both are set by hand. See [Companion Hub](../operations/COMPANION_HUB.md) |
 | `export-world` | ✅ | `<slug>.world.glb` (a `world-glb` artifact): every scan's GLB under its `localToWorld`, plus one node per Thing with its tag in `extras`; **Project → World export** links it |
@@ -471,7 +488,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 - A missing GPU tool writes a **`skipped` manifest with a remediation hint**, and the job still shows `completed`.
 
 **Gaps:**
-- **Planned-vs-real is half visible.** Six job types (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`, `depth-reconstruct`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
+- **Planned-vs-real is half visible.** Four job types (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
 - **When-to-run-which is only partly in the UI.** The Advanced queue says when a job needs a scan, but not its other prerequisites:
   - `splat-detect` needs a trained splat first;
   - `splat-train` needs a keyframe session.
@@ -562,7 +579,7 @@ Building on the merged accessibility/onboarding work:
 ## 7. Open questions / next design iterations
 
 1. **Guided world flow.** Should the desktop editor gain an explicit, dismissible "Import → Align → Reconstruct → Export" wizard for first-time worlds, or stay a flat expert panel with better in-context hints? What's the right default for a non-expert vs a returning power user?
-2. **Placeholder-vs-real legibility.** What's the clearest way to show that `align-scan` / `merge-points` currently record intent rather than produce artifacts — a badge, a disabled state, a "coming soon" tag — without lying about capability?
+2. **Placeholder-vs-real legibility.** What's the clearest way to show that `merge-points` / `semantic-pass` currently record intent rather than produce artifacts — a badge, a disabled state, a "coming soon" tag — without lying about capability?
 3. **Time navigation.** The data for a real 4D experience exists (`capturedAt`, per-frame timestamps, `EditPatch[]` history), and the editor's timeline (`#timeline-scrubber`) already narrows the scans by capture time. What's the next useful slice — a two-scan before/after toggle, a camera-path scrubber, or an edit-history timeline?
 4. **Verdict-gated export.** Once the verdict is on the phone, how hard should `needs-rescan` gate export — a soft confirm, or a stronger nudge? How do we avoid nagging users who legitimately want a partial scan?
 5. **Capture-mode defaults.** Should keyframe streaming be on by default (so reconstruction jobs "just work" later) or stay opt-in to save bandwidth? How do we teach the tradeoff without a wall of text?

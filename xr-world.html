@@ -18,12 +18,24 @@
     <section class="panel" aria-label="Headset session">
       <p id="xr-status" role="status" aria-live="polite">Loading the world…</p>
       <button id="enter-vr" class="btn" type="button" disabled>Enter VR</button>
+      <!-- The map at true scale under the scans: a switch, its opacity and its words (src/viewer/map-plane-panel.ts). -->
+      <div id="xr-map" hidden></div>
       <ul class="help">
         <li><span class="help-icon" data-icon="hand"></span><span><strong>Pinch or trigger</strong> selects the marker you point or look at</span></li>
         <li><span class="help-icon" data-icon="list"></span><span><strong>The card in the headset</strong> renames, moves, undoes and finishes</span></li>
         <li><span class="help-icon" data-icon="move"></span><span><strong>Hold and move</strong> your hand to move the selected marker</span></li>
         <li><span class="help-icon" data-icon="bolt"></span><span><strong>Controller shortcuts:</strong> thumbstick up or down renames, grip moves</span></li>
+        <li><strong>A or X</strong> shows or hides the scans' LiDAR layers</li>
+        <li><strong>B or Y</strong> shows or hides the scans' splats</li>
       </ul>
+      <!-- Each scan's LiDAR points and Gaussian splat, drawn as points, a switch each. Shown once a scan lists a layer;
+           src/viewer/xr-scan-layers.ts draws the rows. -->
+      <details id="xr-layers" class="layers" hidden>
+        <summary>Scan layers</summary>
+        <p id="xr-layers-status" class="layers-status" role="status" aria-live="polite"></p>
+        <div id="xr-layers-list" class="layers-list"></div>
+        <p class="layers-help"><strong>A or X</strong> in VR shows or hides every LiDAR layer, and <strong>B or Y</strong> every splat.</p>
+      </details>
       <a id="flat-editor" class="flat-link" href="/viewer.html">Edit on a flat screen instead</a>
     </section>
 

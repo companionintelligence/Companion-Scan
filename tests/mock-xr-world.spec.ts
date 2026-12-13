@@ -112,22 +112,42 @@ function worldFixture(): Record<string, unknown> {
   }
 }
 
+/** A patch another editor stored (TAM-7): it renames the chair to "desk", and is the log's first revision. */
+const RENAMED_ELSEWHERE = {
+  patchId: 'patch-elsewhere',
+  worldId: 'world-headset',
+  scanId: 'scan-a',
+  targetId: 'thing-chair',
+  scope: 'thing',
+  label: 'desk',
+  revision: 1,
+  createdAt: '2026-11-02T00:00:00.000Z',
+}
+
+/** The world with that patch stored. */
+function renamedWorldFixture(): Record<string, unknown> {
+  return { ...worldFixture(), editPatches: [RENAMED_ELSEWHERE], patchRevision: 1 }
+}
+
 /** The URLs of the scan requests the page made: its optimization-manifest and GLB fetches. */
 const scanRequests = new WeakMap<Page, string[]>()
 
 /**
  * Mocks the world API the page reads and writes. The POST answers like the server does: the saved
  * patch plus the world with it in its log. With `refuseSaves`, every POST is refused, to test the revert path;
- * with `refuseFirstAfterMs`, only the first, and that long after it was sent.
+ * with `refuseFirstAfterMs`, only the first, and that long after it was sent. With
+ * `renamedElsewhere`, another editor renamed the chair after the page read the world: the first POST
+ * is refused 409 with that patch as the conflict and the world as it is now, as the patches route
+ * answers (TAM-7), and later POSTs are saved into that world.
  */
 async function mockWorldApi(
   page: Page,
-  options: { refuseSaves?: boolean; refuseFirstAfterMs?: number; world?: () => Record<string, unknown> } = {},
+  options: { refuseSaves?: boolean; refuseFirstAfterMs?: number; renamedElsewhere?: boolean; world?: () => Record<string, unknown> } = {},
 ): Promise<CapturedPatch[]> {
   const fixture = options.world ?? worldFixture
   const saved: Array<Record<string, unknown>> = []
-  const worldOf = (): Record<string, unknown> => {
-    const world = fixture()
+  /** `world`, the fixture's unless given, with the patches saved so far in its log. */
+  const worldOf = (world: Record<string, unknown> = fixture()): Record<string, unknown> => {
     return { ...world, editPatches: [...(world['editPatches'] as unknown[]), ...saved] }
   }
   const captured: CapturedPatch[] = []
@@ -152,9 +172,23 @@ async function mockWorldApi(
         await route.fulfill({ status: 403, contentType: 'text/plain', body: 'editor role required' })
         return
       }
+      if (options.renamedElsewhere && captured.length === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: 'Someone else changed this object after you opened it. Their change is shown; make yours again if it still stands.',
+            conflicts: [RENAMED_ELSEWHERE],
+            revision: 1,
+            world: renamedWorldFixture(),
+          }),
+        })
+        return
+      }
       const patch = { ...body, patchId: `patch-saved-${captured.length}`, worldId: 'world-headset', createdAt: new Date().toISOString() }
       saved.push(patch)
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, patch, world: worldOf() }) })
+      const world = worldOf(options.renamedElsewhere ? renamedWorldFixture() : undefined)
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, patch, world }) })
       return
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(worldOf()) })
@@ -282,12 +316,14 @@ test.describe('headset world editor on the emulated Quest', () => {
     await tiltStick(page, 'right', -1)
     await expect.poll(() => captured.length).toBe(1)
     await tiltStick(page, 'right', 0)
+    // baseRevision is the revision of the patch log the page holds (TAM-7): this mock's world has no patches, so 0.
     expect(captured[0].body).toEqual({
       scope: 'thing',
       scanId: 'scan-a',
       targetId: 'thing-chair',
       originTargetId: 'scan-a/thing-chair-node',
       label: 'table',
+      baseRevision: 0,
     })
 
     // Thumbstick down: table -> chair.
@@ -371,7 +407,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     expect((await card(page)).buttons.filter((button) => button.current).map((button) => button.action)).toEqual(['label:chair'])
     await pressCard(page, 'hand', 'label:sofa')
     await expect.poll(() => captured.length).toBe(1)
-    expect(captured[0].body).toEqual({ scope: 'thing', scanId: 'scan-a', targetId: 'thing-chair', originTargetId: 'scan-a/thing-chair-node', label: 'sofa' })
+    expect(captured[0].body).toEqual({ scope: 'thing', scanId: 'scan-a', targetId: 'thing-chair', originTargetId: 'scan-a/thing-chair-node', label: 'sofa', baseRevision: 0 })
     await expect.poll(async () => (await card(page)).status).toBe('Saved label sofa.')
     expect(await card(page)).toMatchObject({ view: 'item', title: 'sofa', tone: 'info' })
 
@@ -395,7 +431,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect.poll(async () => (await markers(page))[0].position).toEqual({ x: 0, y: 1.2, z: -1.5 })
     await pressCard(page, 'hand', 'undo')
     await expect.poll(() => captured.length).toBe(4)
-    expect(captured[3].body).toEqual({ scope: 'thing', scanId: 'scan-a', targetId: 'thing-chair', originTargetId: 'scan-a/thing-chair-node', label: null })
+    expect(captured[3].body).toEqual({ scope: 'thing', scanId: 'scan-a', targetId: 'thing-chair', originTargetId: 'scan-a/thing-chair-node', label: null, baseRevision: 0 })
     await expect.poll(async () => (await markers(page))[0].label).toBe('chair')
     await expect.poll(async () => (await card(page)).status).toBe('Undone: the name is chair again.')
     expect((await card(page)).buttons.find((button) => button.action === 'undo')!.enabled).toBe(false)
@@ -545,6 +581,39 @@ test.describe('headset world editor on the emulated Quest', () => {
     await page.goto(`/xr-world.html?world=${SLUG}&token=${TOKEN}&mock=webxr`)
     await expect(page.locator('#flat-editor')).toHaveAttribute('href', `/viewer.html?world=${SLUG}&token=${TOKEN}`)
     await expect(page.locator('[data-icon] svg').first()).toBeAttached()
+  })
+
+  test('a save someone else changed first is not written over: their change is reloaded and drawn', async ({ page }) => {
+    const captured = await mockWorldApi(page, { renamedElsewhere: true })
+    await enterVr(page)
+
+    await aim(page, 'right', [0, 1.2, -0.5])
+    await pressButton(page, 'right', 'trigger', 1)
+    await expect(page.locator('body')).toHaveAttribute('data-selected', 'thing-chair')
+    await pressButton(page, 'right', 'trigger', 0)
+
+    // chair -> table, made on the world the page read (revision 0); the chair was renamed "desk" since.
+    await tiltStick(page, 'right', -1)
+    await expect.poll(() => captured.length).toBe(1)
+    await tiltStick(page, 'right', 0)
+    expect(captured[0].body).toMatchObject({ targetId: 'thing-chair', label: 'table', baseRevision: 0 })
+    await expect(page.locator('#xr-status')).toContainText('changed elsewhere, reloaded')
+    await expect(page.locator('#xr-status')).toContainText('Someone else renamed it to “desk” first.')
+    await expect(page.locator('#xr-status')).toHaveAttribute('data-tone', 'error')
+
+    // The marker shows "desk" now, so the next step is desk -> other, the next of its group, made on the world the 409 answered with.
+    await tiltStick(page, 'right', -1)
+    await expect.poll(() => captured.length).toBe(2)
+    await tiltStick(page, 'right', 0)
+    expect(captured[1].body).toEqual({
+      scope: 'thing',
+      scanId: 'scan-a',
+      targetId: 'thing-chair',
+      originTargetId: 'scan-a/thing-chair-node',
+      label: 'other',
+      baseRevision: 1,
+    })
+    await expect(page.locator('#xr-status')).toHaveText('Saved label other.')
   })
 
   test('without an immersive-vr session the page says so and stays read-only', async ({ page }) => {

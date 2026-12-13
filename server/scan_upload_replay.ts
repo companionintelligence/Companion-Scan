@@ -35,6 +35,10 @@ export interface ScanUploadReply {
   roomPlan?: string
   /** Why the room the upload carried was not kept. The scan was stored without it. */
   roomPlanRejected?: string
+  /** The upload was stored over the scan its capture session made (server/world/scan_replace.ts): `filename` is that scan's. */
+  replaced?: boolean
+  /** Which replacement it was, so a repeat is not answered as stored once a delete took it back. */
+  replacementId?: string
 }
 
 /**

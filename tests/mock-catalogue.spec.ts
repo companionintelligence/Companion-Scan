@@ -224,12 +224,14 @@ test.describe('catalogue on a mocked world', () => {
     await row('chair').locator('.catalogue-relabel-save').click()
     await expect.poll(rowLabels).toEqual(['armchair', 'floor lamp', 'table'])
     await expect(row('armchair').locator('.things-list-item span')).toContainText('AI label: chair')
+    // baseRevision is the revision of the log the editor drew (TAM-7): this mocked world gives no patch a revision, so 0.
     expect(posts[0]).toEqual({
       scope: 'thing',
       targetId: 'thing-chair',
       scanId: 'scan-a',
       originTargetId: 'scan-a/chair',
       label: 'armchair',
+      baseRevision: 0,
     })
 
     // Clear the lamp's user label. The explicit null is posted, and the row goes back to the AI label.
@@ -242,6 +244,7 @@ test.describe('catalogue on a mocked world', () => {
       scanId: 'scan-a',
       originTargetId: 'scan-a/lamp',
       label: null,
+      baseRevision: 0,
     })
     expect(posts).toHaveLength(2)
     await expect(page.locator('#items-list')).toContainText('armchair')

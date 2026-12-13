@@ -195,7 +195,8 @@ test('a failed splat load is told without the address it asked for', async () =>
   assertEquals(splatLoadFailureText(`Failed to fetch "https://bucket.example/a.spz?X-Signature=link-secret": 403 Forbidden`, 'splat'), 'Failed to load splat: the server answered 403.')
   const editor = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assertMatch(editor, /status\.textContent = splatLoadFailureText\(e instanceof Error \? e\.message : String\(e\)\)\n/)
-  assertMatch(editor, /status\.textContent = splatLoadFailureText\(e instanceof Error \? e\.message : String\(e\), 'splat'\)\n/)
+  // A refusal for this device's limits says why in full; anything else is told without the address.
+  assertMatch(editor, /const failure = refused \? message : splatLoadFailureText\(message, 'splat'\)\n/)
   const splats = await fs.readFile(new URL('../../../src/viewer/splat-viewer.ts', import.meta.url), 'utf8')
   assertMatch(splats, /const address = source\.kind === 'url' \? source\.url\.split\(\/\[\?#\]\/\)\[0\]! : ''\n\s*const label = source\.kind === 'url' \? \(address\.split\('\/'\)\.pop\(\) \|\| address\) : source\.fileName/)
 })

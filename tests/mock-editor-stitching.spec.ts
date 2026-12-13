@@ -306,8 +306,10 @@ test.describe('editor stitching tools', () => {
     await expect(page.locator(`.scan-item[data-filename="${filename}"]`)).not.toHaveClass(/scan-flagged/)
   })
 
-  test('Match to neighbour stays out of sight until a registration proposal is registered', async ({ page }) => {
+  test('Match to neighbour is offered once the editor registers its source, and Accept and Discard wait for a match', async ({ page }) => {
+    // viewer.ts registers the server's two-scan match at boot (src/viewer/neighbour-match.ts, G22).
     await openOnScan(page)
-    await expect(page.locator('#stitch-match')).toBeHidden()
+    await expect(page.locator('#stitch-match')).toBeVisible()
+    await expect(page.locator('#stitch-proposal')).toBeHidden()
   })
 })

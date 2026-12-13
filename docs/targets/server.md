@@ -20,10 +20,11 @@ their own; each is pointed at a Scan server by its https address.
 - **One job system.** Every background job is a `WorldJob`, run by the single-flight pump in
   `server/world/world_job_pump.ts`, with crash recovery, dedupe, bounded history and a check for a job
   that nothing runs ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
-  (`server/pipeline.ts`: quantization, Draco and point-cloud LODs). There are twenty-four job
-  types, and a client may queue twenty-three of them by name (all but `optimize-scan`). Eighteen
-  have a runner; six (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`,
-  `depth-reconstruct`) are No-op placeholders that complete without doing anything. They are
+  (`server/pipeline.ts`: quantization, Draco and point-cloud LODs). There are twenty-seven job
+  types, and a client may queue twenty-four of them by name (all but `optimize-scan`, `scan-delete` and
+  `session-delete`). Four (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`) are No-op
+  placeholders that complete without doing anything, and every other type has a runner
+  (`tests/unit/node/honest_placeholders.test.ts`). They are
   listed in [architecture.md](../architecture.md#world-job-types--processing-worldsslugjobs).
 - **Reconstruction.** Two pipelines run as `WorldJob`s: the fast GLB optimizer above, and the
   slower chain of poses (LingBot-Map, or COLMAP with a quality verdict), Gaussian-splat training
@@ -44,7 +45,12 @@ their own; each is pointed at a Scan server by its https address.
 - **Sign-in and origins.** "Sign in with Companion Account" (CI-Portal OIDC, `server/portal_auth.ts`)
   is off unless `PORTAL_OIDC_ENABLED` is on. With it on and `SESSION_SECRET` unset, the key that
   signs sessions is made on the first start and kept in the worlds folder (`server/session_secret.ts`),
-  so a restart signs no one out. Through Vite, or a proxy listed in `HUB_TRUSTED_PROXY_CIDRS`, the
+  so a restart signs no one out. Outside a Companion Hub, its owner pairs it with their Companion
+  Account at `/authenticate/portal-pairing`, so the apps that sign in at CI-Portal with that account
+  can use it; this needs a CI-Portal that has Companion Scan servers, and until then the apps use
+  the server's own code sign-in (`server/portal_pairing.ts`; `tests/unit/server/portal_pairing.test.ts`;
+  README "Portal device tokens"). Through Vite, or a
+  proxy listed in `HUB_TRUSTED_PROXY_CIDRS`, the
   address sign-in sends people back to, the client's address and the cookie's `Secure` flag come from
   the proxy's `X-Forwarded-*` headers, which the server believes from no other peer
   (`server/forwarded.ts`; `tests/unit/server/sign_in_vite_server.test.ts`,
@@ -116,7 +122,7 @@ someone ran it and read the output:
 | Job pump | `server/world/world_job_pump.ts`; legacy job shapes in `server/jobs.ts` |
 | Scan optimization | `server/pipeline.ts` |
 | Inference | `server/inference.ts`, `server/prompt.ts` |
-| Sign-in | `server/portal_auth.ts`; the kept session key in `server/session_secret.ts` |
+| Sign-in | `server/portal_auth.ts`; the kept session key in `server/session_secret.ts`; pairing with the Companion Account in `server/portal_pairing.ts` |
 | Companion Memory push | `server/memory_push.ts` |
 | Whole-Place export | `server/world_export.ts` |
 | Splat, COLMAP, LingBot-Map, panoptic, person 4D | `server/splat/`, `server/colmap/`, `server/lingbot-map/`, `server/panoptic/`, `server/person4d/` |
@@ -203,7 +209,7 @@ Without a device:
 ## Known gaps
 
 - The job queue is one worker, and it shares the box with the vision model.
-- Six job types have no worker. They complete with a result that starts `No-op:` and a report
+- Four job types have no worker. They complete with a result that starts `No-op:` and a report
   artifact, and change nothing. Several runners complete as `skipped`, with a hint, when their
   tool is not configured: the job's status reads `completed`, and its `outcome` reads `skipped`
   (`server/world/job_outcome.ts`, `tests/unit/server/job_outcome_route.test.ts`).
@@ -212,8 +218,14 @@ Without a device:
   the data, write and compute routes, and with sign-in off nobody can get a session, so those
   routes answer 401 to every request, the apps' included
   (`tests/unit/server/keyframe_routes.test.ts`, `tests/unit/server/data_lifecycle_route.test.ts`).
-  A server others can reach needs sign-in on. World reads are open by default, and
-  `WORLD_STRICT_AUTH=1` requires capability tokens for protected world actions.
+  A server others can reach needs sign-in on. `SCAN_REQUIRE_AUTH=public` is a backstop for a
+  server that is not meant to be reached from the internet: with sign-in off it keeps the data
+  and world routes to this machine and private networks, and answers 403 to any other address
+  and to a Cloudflare tunnel (`tests/unit/server/public_gate.test.ts`). Behind a proxy it needs
+  the proxy in `HUB_TRUSTED_PROXY_CIDRS`, or a proxy that names the client in `X-Forwarded-For`
+  or `X-Real-IP`: a relay that names none, such as a TCP port forward, makes every request look
+  private (README, `SCAN_REQUIRE_AUTH=public`). World reads are open by
+  default, and `WORLD_STRICT_AUTH=1` requires capability tokens for protected world actions.
 - On Windows the runners and the capability report build their fallback tool paths from `HOME`,
   then `USERPROFILE`, which Windows sets (`resolveHome` in `server/exec_probe.ts`,
   `tests/unit/server/capabilities.test.ts`). Nobody has run them on Windows, so the per-tool

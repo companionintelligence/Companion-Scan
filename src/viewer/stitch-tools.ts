@@ -23,14 +23,22 @@
  *   - a note on a scan whose upload's placement the server set aside (it sits by GPS or the grid), with the reason;
  *   - a tint per scan and a see-through mode to compare two scans while one is moved onto the other.
  *
- * ## Integration point: "Match to neighbour" (WP-15a)
+ * ## Integration point: "Match to neighbour" (WP-15a, G22)
  *
- * The registration proposal for a scan (server/register, src/viewer/register-proposal.ts) is not built
- * yet. When it is, it calls {@link StitchTools.setNeighbourMatch} once with a {@link NeighbourMatchProvider}.
- * That makes the "Match to neighbour" button appear. A click asks the provider for a proposal and puts it
- * on the scan as an unsaved move, with the proposal's own words saying where it came from, so a person sees
- * it, can nudge or discard it, and saves it with Save Transform. A proposal is never applied on its own and
- * never saved by a click that was not on this button. Until a provider is registered the button stays hidden.
+ * viewer.ts calls {@link StitchTools.setNeighbourMatch} once with a {@link NeighbourMatchProvider}: the server's
+ * two-scan match (src/viewer/neighbour-match.ts, POST /worlds/:slug/neighbour-match). That makes the "Match to
+ * neighbour" button appear. A click asks the provider for a placement, starting from where the scan is shown, and
+ * puts it on the scan as an unsaved move, with the proposal's own words saying where it came from and how well the
+ * walls fit, and two buttons: Accept match saves it through the patch route a move by hand is saved through, under
+ * Save Transform's key; Discard match puts the scan back where it was when the match was asked for. A person can
+ * also nudge it first, and then it is their move, saved with Save Transform. A refusal is said in the status line
+ * and moves nothing, and so is a match that would not move the scan. A proposal is never applied on its own and never
+ * saved by a click that was not on Accept or Save Transform. Until a provider is registered the button stays hidden.
+ *
+ * The server reads the scan a match lines up with (the reference) where it is saved. So the provider refuses while the
+ * reference has a move that is not saved ({@link NeighbourMatchContext.isUnsaved}), and a match is offered only while
+ * its reference is drawn where it was when the match was asked for: once the reference moves, saved or not, the match
+ * is dropped with a note that names it.
  */
 import * as THREE from 'three'
 import {
@@ -64,7 +72,7 @@ import {
   type NudgeAxis,
   type SnapMode,
 } from './transform-tools.ts'
-import { checkPlacementMatrix, liveScanPlacementPatches } from '../world/scan-placement.ts'
+import { checkPlacementMatrix, liveScanPlacementPatches, placementTransform } from '../world/scan-placement.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../world/types.ts'
 
 /** What a registration proposal hands back: a placement for the scan, and where it came from in plain words. */
@@ -72,11 +80,51 @@ export interface NeighbourProposal {
   matrix: number[]
   /** Shown beside the unsaved move, for example "the overlap with Kitchen". */
   label: string
+  /** The move in words, shown before the fit: "Moves it 54 cm and turns it 3.0°." */
+  move?: string
+  /** How well it fits, shown with Accept and Discard: "412 of 520 wall cells line up (79%), 2.1 cm apart (RMS)." */
+  fit?: string
+  /** The scan it was matched to, when there is one: the match is offered only while that scan is drawn where it was then. */
+  reference?: NeighbourReference
 }
 
-/** The integration point for WP-15a: ask for a placement that matches the scan to a neighbour. */
+/** The scan a match lines the selected scan up with, as it was when the match was asked for. */
+export interface NeighbourReference {
+  scanId: string
+  /** Its name, for the sentence that says the match is out of date. */
+  name: string
+  /** Its root's matrix when the request went out, column-major. */
+  matrix: number[]
+}
+
+/** A provider that measured the pair and has no placement to offer, with the reason in a sentence ("Too little overlap: ..."). */
+export interface NeighbourMatchRefused {
+  refused: string
+}
+
+/** What StitchTools tells a provider with each request. */
+export interface NeighbourMatchContext {
+  /** Where the editor shows the scan now, which is where the match starts from. */
+  placement: number[]
+  /** Whether a scan root has a move that is not saved (the dot in the scan list). */
+  isUnsaved(root: THREE.Object3D): boolean
+}
+
+/** The integration point for WP-15a and G22: ask for a placement that matches the scan to a neighbour. */
 export interface NeighbourMatchProvider {
-  propose(scanId: string): Promise<NeighbourProposal | null>
+  propose(scanId: string, context: NeighbourMatchContext): Promise<NeighbourProposal | NeighbourMatchRefused | null>
+}
+
+/** A match put on a scan and not saved: Accept match saves `matrix`, Discard match goes back to `before`. */
+interface PendingMatch {
+  root: THREE.Object3D
+  /** Where the scan was shown when the match was asked for. */
+  before: number[]
+  matrix: number[]
+  /** The move and the fit in words, the line shown with Accept and Discard. */
+  fit: string
+  /** The scan it lines up with, and where that one was drawn when the match was asked for. */
+  reference: NeighbourReference | null
 }
 
 /** What viewer.ts owns and the tools need. Everything is read at the moment it is used. */
@@ -169,6 +217,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
   // every reapply and given the plain style when they have none.
   const everStyled = new Set<string>()
   let neighbour: NeighbourMatchProvider | null = null
+  let pending: PendingMatch | null = null
   let busy = false
   // What the last action said, and the placement it said it about: a note is true of that placement and no other,
   // so a drag or a nudge that moves the scan again takes it off the line without anything having to clear it.
@@ -200,6 +249,35 @@ export function createStitchTools(host: StitchHost): StitchTools {
   function selectedScanId(): string | null {
     const root = session.target
     return root ? host.scanIdOf(root) : null
+  }
+
+  /**
+   * The match on the selected scan while the scan still shows it and it is not saved: what Accept match and Discard
+   * match act on. A drag or a nudge since makes the placement the person's, and Save Transform is how it is saved.
+   *
+   * A match lines the scan up with its reference where that one was drawn when the match was asked for. Once the
+   * reference is drawn anywhere else, its move saved or not, the match lines the scan up with where the reference no
+   * longer is: it is dropped here, with a note that names the reference, and the placement stays on the scan as an
+   * unsaved move.
+   */
+  function shownMatch(): PendingMatch | null {
+    const root = session.target
+    if (!pending || !root || pending.root !== root) return null
+    if (!tracker.isDirty(root) || !matricesClose(matrixOf(root), pending.matrix, 1e-9)) return null
+    if (!referenceUnmoved(pending.reference)) {
+      const name = pending.reference!.name
+      pending = null
+      setNote(`The match is out of date: "${name}" has moved since it was found. Match again from here, or discard the move.`)
+      return null
+    }
+    return pending
+  }
+
+  /** Whether the scan a match was made against is still drawn where it was then. A match with no reference has none to check. */
+  function referenceUnmoved(reference: NeighbourReference | null): boolean {
+    if (!reference) return true
+    const root = host.loadedScan(reference.scanId)?.root
+    return root !== undefined && matricesClose(matrixOf(root), reference.matrix, 1e-9)
   }
 
   // ── The Place precisely panel ─────────────────────────────────────────────
@@ -311,6 +389,15 @@ export function createStitchTools(host: StitchHost): StitchTools {
     if (match) {
       match.hidden = neighbour === null
       match.disabled = busy
+    }
+    const proposal = shownMatch()
+    const block = byId('stitch-proposal')
+    if (block) block.hidden = proposal === null
+    const fitLine = byId('stitch-proposal-fit')
+    if (fitLine) fitLine.textContent = proposal?.fit ?? ''
+    for (const id of ['stitch-proposal-accept', 'stitch-proposal-discard']) {
+      const button = byId<HTMLButtonElement>(id)
+      if (button) button.disabled = busy || proposal === null
     }
     renderCompare()
   }
@@ -473,26 +560,90 @@ export function createStitchTools(host: StitchHost): StitchTools {
     const root = session.target
     const scanId = selectedScanId()
     if (!neighbour || !root || !scanId) return
+    // Where the scan is when the request goes out: the match starts from here, and Discard match comes back here.
+    const before = matrixOf(root)
     busy = true
     renderPanel()
     try {
-      const proposal = await neighbour.propose(scanId)
-      if (!proposal) {
-        setNote('No match found.')
-      } else if (session.target !== root) {
+      const proposal = await neighbour.propose(scanId, { placement: before, isUnsaved: (object) => tracker.isDirty(object) })
+      const reference = proposal && !('refused' in proposal) && proposal.reference
+        ? { ...proposal.reference, matrix: [...proposal.reference.matrix] }
+        : null
+      if (session.target !== root) {
+        // What is said is about this scan; it is not said under another scan the person has selected since.
         setNote('')
+      } else if (!proposal) {
+        setNote('No match found.')
+      } else if ('refused' in proposal) {
+        setNote(proposal.refused)
+      } else if (!matricesClose(matrixOf(root), before)) {
+        // A move made while the match was out is the person's, and the match was measured from where the scan was.
+        setNote('Not placed: the scan was moved while the match was found. Match again from here.')
+      } else if (reference && !referenceUnmoved(reference)) {
+        // The match lines the scan up with where its reference was then, which is not where it is drawn now.
+        setNote(`Not placed: "${reference.name}" was moved while the match was found. Match again from here.`)
       } else if (!checkPlacementMatrix(proposal.matrix).ok) {
         setNote('The match was not a placement the server would take.')
+      } else if (matricesClose(proposal.matrix, before, 1e-9)) {
+        // Nothing to place and nothing to accept: the scan is where the match would put it. Only the fit is news.
+        setNote(`Already lines up: ${proposal.label} leaves it where it is.${proposal.fit ? ` ${proposal.fit}` : ''}`)
       } else {
         session.setMatrix(proposal.matrix)
+        // The matrix as proposed, which Accept saves, not the copy the root recomposed from it.
+        const fit = [proposal.move, proposal.fit].filter((part) => part !== undefined && part !== '').join(' ')
+        pending = { root, before, matrix: [...proposal.matrix], fit, reference }
         setNote(`Placed by ${proposal.label}. Not saved yet.`)
       }
     } catch (error) {
-      setNote(plainServerError(error, 'Could not find a match.'))
+      setNote(session.target === root ? plainServerError(error, 'Could not find a match.') : '')
     } finally {
       busy = false
       afterChange()
     }
+  }
+
+  /**
+   * Accept match: save the placement the match proposed, as Save Transform saves a move by hand (the patch route,
+   * under the same key, so it replaces any save of this scan that has not gone through). The patch says nothing of
+   * the match: it is the person's save of a placement they saw.
+   */
+  function acceptMatch(): void {
+    // shownMatch drops a match whose reference has moved since, and then the panel is redrawn without Accept.
+    const proposal = shownMatch()
+    const root = session.target
+    const manifest = root ? manifestOf(root) : null
+    if (!proposal || !root || !manifest) {
+      renderPanel()
+      return
+    }
+    pending = null
+    const matrix = [...proposal.matrix]
+    setNote('')
+    void host.save(`transform:${root.uuid}`, async () => {
+      await host.postPlacement({ scope: 'scan', scanId: manifest.scanId, targetId: manifest.filename, transform: placementTransform(matrix) })
+      // The server holds the proposed matrix itself, not the copy the root recomposed from it.
+      tracker.markSavedAs(root, matrix)
+      if (session.target === root && matricesClose(matrixOf(root), matrix, 1e-9)) setNote('Match saved.')
+      afterChange()
+    }).then((saved) => {
+      if (saved) return
+      // Not saved: the save line says why and keeps it to try again. While the scan still shows the match, Accept stays.
+      if (pending === null && matricesClose(matrixOf(root), matrix, 1e-9)) pending = proposal
+      afterChange()
+    })
+    renderPanel()
+  }
+
+  /** Discard match: put the scan back where it was when the match was asked for, which may be a move not saved yet. */
+  function discardMatch(): void {
+    const proposal = shownMatch()
+    if (!proposal) {
+      renderPanel()
+      return
+    }
+    pending = null
+    setNote('')
+    session.setMatrix(proposal.before)
   }
 
   // ── Compare ───────────────────────────────────────────────────────────────
@@ -553,6 +704,8 @@ export function createStitchTools(host: StitchHost): StitchTools {
   byId('stitch-undo')?.addEventListener('click', () => void undoLastSave())
   byId('stitch-size-apply')?.addEventListener('click', applySize)
   byId('stitch-match')?.addEventListener('click', () => void matchToNeighbour())
+  byId('stitch-proposal-accept')?.addEventListener('click', acceptMatch)
+  byId('stitch-proposal-discard')?.addEventListener('click', discardMatch)
 
   const swatches = byId('stitch-swatches')
   if (swatches) {
@@ -647,6 +800,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
       tracker.clear()
       styles.clear()
       everStyled.clear()
+      pending = null
       setNote('')
       renderPanel()
       renderMarkers(true)
@@ -655,6 +809,8 @@ export function createStitchTools(host: StitchHost): StitchTools {
       // Carry first: it needs the predecessor's baseline. The viewer calls this before the new root is in the scene, and
       // refreshing the markers forgets what is not in the scene, so the root is named as one that is on its way in.
       if (!tracker.carry(previous, root)) tracker.track(root)
+      // A match on the root being replaced goes with its move.
+      if (pending && previous && pending.root === previous) pending = { ...pending, root }
       // The root's own mark, not host.scanIdOf: a scan's first root is not in the viewer's loaded-scan map yet.
       const scanId = typeof root.userData['scanId'] === 'string' ? root.userData['scanId'] as string : null
       const style = scanId ? styles.get(scanId) : undefined

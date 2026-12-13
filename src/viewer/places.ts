@@ -131,11 +131,14 @@ export class PlacesPanel {
   }
 
   private async putProject(project: Project): Promise<void> {
-    await fetch(this.url(`/projects/${encodeURIComponent(project.projectId)}`), {
+    const response = await fetch(this.url(`/projects/${encodeURIComponent(project.projectId)}`), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(project),
+      // The Place as this panel read it (TAM-7): a save someone else made since is a 409, and is not overwritten. A body
+      // field, as the georeference's expectedVersion is: a shell's editor is on another origin, and CORS admits no If-Match.
+      body: JSON.stringify({ ...project, expectedUpdatedAt: project.updatedAt }),
     })
+    if (response.status === 409) alert('Someone else changed this Place after you opened it. Their version is shown: make your change again.')
     await this.refresh()
   }
 

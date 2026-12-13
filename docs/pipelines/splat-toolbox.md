@@ -291,8 +291,15 @@ CLI (an npm devDependency, run via node) on a scan's trained
   outcome (`status`, `exitCode`, `error`; for a leg that landed its file, `path`
   and `bytes`), and `clean` when the clean-up was asked for.
 
-With the [clean-up](#clean-up-opt-in) on, both are made from a copy of the splat
-with its faint blobs taken out.
+The job asks for a third output as well, the scan's splat layer
+`<base>.splat.glb`: a KHR_gaussian_splatting GLB placed in the scan's frame and
+listed in `<base>.layers.json` (`server/layers/splat_layer.ts`,
+`tests/unit/server/splat_layer.test.ts`). A layer that could not be made leaves
+the run `ok` and says why in the manifest's `splatGlbError`. A scan with no GLB
+yet (one registered from its capture session) gets no layer, which is no error.
+
+With the [clean-up](#clean-up-opt-in) on, all of them are made from a copy of the
+splat with its faint blobs taken out.
 
 The compressed PLY leg runs first. It is one pass that finishes quickly at any
 size, and each leg has a one-hour default budget. A SOG leg that fails or is
@@ -406,7 +413,7 @@ stderr tail. `GET /capabilities` reports node and the CLI as the
 ### Clean-up (opt-in)
 
 `SPLAT_FINISH_CLEAN=1` has `splat-finish`, and `scripts/scan-room.ts`, take the faint blobs out of a copy of the trained
-splat and make the `.sog` and `.compressed.ply` from that copy (`server/splat/splat_clean.ts`,
+splat and make the `.sog`, the `.compressed.ply` and the splat layer from that copy (`server/splat/splat_clean.ts`,
 `tests/unit/server/splat_clean.test.ts`). The `.splat.ply` is only read, so it keeps every blob: turn the switch off and
 run `splat-finish` again to have them back. It is off by default.
 

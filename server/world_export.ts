@@ -11,12 +11,19 @@
  *     see the thing-correspondence job), with extras
  *     `{ tagId, thingId, label, observationCount, scanIds }`.
  *   - **What a person did is applied**, to the Thing nodes and to the scans' own
- *     nodes, as `resolveEdits` (src/shared/thing_tags.ts) reads it: a hidden or
- *     deleted object is not in the file, and neither is a Thing whose every
- *     sighting is one; a name (with `labelSource: 'user'`), tag, notes,
- *     description and facts are in the extras; a moved object's box stands where
- *     it was put (`movedByHand`; a move saved before the editor recorded where it
- *     put an object only says so).
+ *     nodes, as `resolveEdits` (src/shared/thing_tags.ts) reads it (the scans'
+ *     through src/shared/scan-object-edits.ts): a hidden or deleted object is
+ *     not in the file, and neither is a Thing whose every sighting is one; a
+ *     name (with `labelSource: 'user'`), tag, notes, description, facts and the
+ *     person's own fields are in the extras; a moved object stands where it was
+ *     put, turned and sized as it was left (`movedByHand`; a move saved before
+ *     the editor recorded where it put an object only says so). A scan node a
+ *     patch reached names the last one (`editRevision`).
+ *   - with `includeLayers` (off by default, an export asks for it) each scan's
+ *     layers (`<base>.lidar.glb`, `<base>.splat.glb`, src/shared/scan-layers.ts)
+ *     under that scan's node, each layer's node as its file has it, and the
+ *     splats of the whole file within one budget; a layer left out is named in
+ *     `layersLeftOut` (server/layers/export_layers.ts).
  *   - scene extras `{ worldId, frame: 'place', exportedAt, scanCount,
  *     thingCount, missingScans, axes, georeference }`. `georeference` is where
  *     the Place is on Earth (src/world/georef.ts `georeferenceBlock`: the origin,
@@ -30,6 +37,10 @@
  *     east, up, -north), and `z: 'north'` is an older world whose GPS-placed scans
  *     are mirrored. The matrices above are in these axes, in metres from the
  *     origin, never in latitude and longitude (a glTF position is a float32).
+ *   - each scan's tags as people left them in the editor (src/shared/scan-object-edits.ts): a hidden tag is left
+ *     out, an edited one carries the person's label, category, notes, description, facts and fields in its extras, a
+ *     moved one sits where it was moved, and an object added by hand is a node of its own. The scan node's extras then
+ *     name the last patch laid over it (`editRevision`).
  *   - each scan node's extras say how the scan was placed, when the world does
  *     (`placementSource`: `'georeference'` is carried by the Place's georeference and
  *     is as sure as its `placementUncertaintyM`; `'place-frame'` has a place in the
@@ -44,6 +55,14 @@
  *     GeoPose Basic-Quaternion, with its accuracy and provenance beside it
  *     (`toGeoPoseBasicQuaternion`). `geopose.meta.hSource` is `'ellipsoid'` only
  *     when the record has an ellipsoidal height; otherwise `h` is a nominal 0.
+ *     Each scan node with a pose on Earth carries its own `geopose` too (G4,
+ *     `toScanGeoPose` in src/world/scan-geo.ts): the scan's origin and the whole
+ *     of its rotation, its accuracy, what it was read from (`meta.source`: a
+ *     person's anchor on the map, the georeference, a phone fix and compass, or
+ *     a hand placement in a registered Place) and `meta.registered`, false when
+ *     the world's origin is a phone fix and every position is approximate. A scan
+ *     with no pose on Earth (the grid, the Place frame of an unregistered Place,
+ *     another frame, a mirrored world) carries none.
  *
  * A scan whose GLB is not supplied is never dropped silently: its scanId is
  * listed in `missingScans`, written to the scene extras, and warned about.
@@ -62,15 +81,35 @@
  * here except the result shape.
  */
 import { Document, getBounds, type mat4, type Node as GltfNode, NodeIO, type Scene } from '@gltf-transform/core'
-import { ALL_EXTENSIONS, KHRDracoMeshCompression } from '@gltf-transform/extensions'
+import { KHRDracoMeshCompression } from '@gltf-transform/extensions'
 import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions'
 import { getGltfReadIO } from './pipeline.ts'
+import {
+  KHR_GAUSSIAN_SPLATTING,
+  SCAN_GLTF_EXTENSIONS,
+  documentHasSplats,
+  nestedSplatExtensions,
+  writeScanGlb,
+} from './layers/khr_gaussian_splatting.ts'
+import {
+  EXPORT_SPLAT_BUDGET,
+  attachScanLayers,
+  settleSplatExtension,
+  type ExportLayerSource,
+  type ExportSplatBudget,
+  type LayerLeftOut,
+} from './layers/export_layers.ts'
 import { georeferenceBlock, placeGeorefVersion, toGeoPoseBasicQuaternion } from '../src/world/georef.ts'
 import { applyFactsPatch } from '../src/shared/object-facts.ts'
-import { objectKey, patchesForScan, resolveEdits, userObjectsForScan, type ResolvedEdits, type ResolvedObject, type ResolvedThingTag } from '../src/shared/thing_tags.ts'
+import { resolveEdits, type ResolvedThingTag } from '../src/shared/thing_tags.ts'
 import { invertAffine } from '../src/world/anchor-placement.ts'
 import { transformPoint } from '../src/world/geo.ts'
 import { isHandPlaced } from '../src/world/scan-hand-placement.ts'
+import { isObjectId } from '../src/shared/object-id.ts'
+import { isTriangleMode, movedTagMatrix, type TagNodeFrames } from '../src/shared/object-move.ts'
+import { type ObjectEdit, type ScanObjectEdits, scanObjectEdits } from '../src/shared/scan-object-edits.ts'
+import { applyTagFieldsPatch, readTagFields } from '../src/shared/tag-fields.ts'
+import { scanEarthPose, toScanGeoPose } from '../src/world/scan-geo.ts'
 import type { EditPatch, ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
 export interface WorldExportResult {
@@ -84,16 +123,30 @@ export interface WorldExportResult {
   missingScans: string[]
   /** Human-readable notes for the job result: missing scans, empty output, unusable data. */
   warnings: string[]
+  /** Layer nodes written: 0 unless the export asked for layers (`includeLayers`). */
+  layerCount: number
+  /** Layers of exported scans that the file does not hold, with why. Empty unless the export asked for layers. */
+  layersLeftOut: LayerLeftOut[]
 }
 
 export interface ComposeWorldExportOptions {
   /** The one timestamp shared by the whole export. Defaults to now. */
   exportedAt?: string
   /**
-   * Also write the Place's georeference as an OGC GeoPose (Basic-Quaternion) in the scene extras. Off unless asked: an export job
-   * asks with `payload.includeGeoPose`. Ignored for a Place with no georeference, which has no pose to give.
+   * Also write the Place's georeference as an OGC GeoPose (Basic-Quaternion) in the scene extras, and each scan's pose on Earth in
+   * its node's extras. Off unless asked: an export job asks with `payload.includeGeoPose`. The scene's is left out for a Place with
+   * no georeference, and a scan's for a scan with no pose on Earth: neither has a pose to give.
    */
   includeGeoPose?: boolean
+  /**
+   * Also put each scan's layers under the scan's node, from `scanLayers` (server/layers/export_layers.ts). Off unless asked:
+   * an export job asks with `payload.includeLayers`.
+   */
+  includeLayers?: boolean
+  /** Each scan's layers by scanId, for `includeLayers`. A layer is read only if the export takes it. */
+  scanLayers?: ReadonlyMap<string, readonly ExportLayerSource[]>
+  /** The most splat the export holds, the scans' own splats included. `EXPORT_SPLAT_BUDGET` when left out. */
+  splatBudget?: ExportSplatBudget
 }
 
 const IDENTITY_MATRIX: mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -108,6 +161,15 @@ function placementExtras(scan: ScanManifest, patches: readonly EditPatch[]): Rec
   if (scan.placementStale === true) extras['placementStale'] = true
   if (isHandPlaced(patches, scan)) extras['placedByHand'] = true
   return extras
+}
+
+/** A scan's pose on Earth as an OGC GeoPose (G4), when the world gives it one: what `includeGeoPose` adds to a scan node. */
+function scanGeoPoseExtras(world: WorldProject, scan: ScanManifest): Record<string, unknown> {
+  // A world with no frame on Earth (no origin, or an older mirrored one) gives no pose: scanEarthPose says so.
+  const read = scanEarthPose(world, scan)
+  if (!read.ok) return {}
+  const geopose = toScanGeoPose(scan.localToWorld, read.pose)
+  return geopose ? { geopose } : {}
 }
 
 /**
@@ -152,7 +214,10 @@ export async function composeWorldExport(
   for (const extension of doc.getRoot().listExtensionsUsed()) {
     if (extension.extensionName === KHRDracoMeshCompression.EXTENSION_NAME) extension.dispose()
   }
-  const bytes = await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(doc)
+  // Used and never required, and not listed once no splat is left (server/layers/export_layers.ts).
+  settleSplatExtension(doc)
+  // SCAN_GLTF_EXTENSIONS, so a scan that carries a Gaussian splat keeps it in the export (the read IO registers it too).
+  const bytes = await writeScanGlb(new NodeIO().registerExtensions(SCAN_GLTF_EXTENSIONS), doc)
   return { bytes, ...counts }
 }
 
@@ -193,12 +258,22 @@ export async function composeWorldDocument(
         filename: scan.filename,
         capturedAt: scan.capturedAt,
         ...placementExtras(scan, world.editPatches ?? []),
+        ...(options.includeGeoPose ? scanGeoPoseExtras(world, scan) : {}),
       })
     scene.addChild(root)
     attachScanGeometry(doc, root, source, label, warnings)
-    addHandAddedObjects(doc, root, scan, world.editPatches ?? [])
-    applyObjectEdits(root, scan.scanId, edits)
+    // What people did to the scan's objects in the editor is what the file holds (TAM-2). The source document is untouched:
+    // only the copy under `root` is changed.
+    const objectEdits = scanObjectEdits(world, scan)
+    applyObjectEdits(root, objectEdits)
+    addHandAddedObjects(doc, root, objectEdits.added)
+    if (objectEdits.revision) root.setExtras({ ...root.getExtras(), editRevision: objectEdits.revision })
   }
+
+  // Each scan's layers under its node, when the export asks for them (G16). The scene holds only the scan nodes yet.
+  const layers = options.includeLayers
+    ? await attachScanLayers(doc, scene.listChildren(), options.scanLayers ?? new Map(), options.splatBudget ?? EXPORT_SPLAT_BUDGET, warnings)
+    : { layerCount: 0, layersLeftOut: [] }
 
   const observationsByThing = groupObservations(world.thingObservations)
   let thingCount = 0
@@ -253,9 +328,10 @@ export async function composeWorldDocument(
     axes: world.localFrame?.axes ?? null,
     georeference: georeferenceBlock(world.georeference, placeGeorefVersion(world)),
     ...(options.includeGeoPose && world.georeference ? { geopose: toGeoPoseBasicQuaternion(world.georeference) } : {}),
+    ...(options.includeLayers ? { layerCount: layers.layerCount, layersLeftOut: layers.layersLeftOut } : {}),
   })
 
-  return { doc, scanCount, thingCount, missingScans, warnings }
+  return { doc, scanCount, thingCount, missingScans, warnings, ...layers }
 }
 
 function scanLabel(scan: ScanManifest): string {
@@ -296,6 +372,25 @@ function attachScanGeometry(
   const sourceDefault = sourceRoot.getDefaultScene() ?? sourceScenes[0] ?? null
   const copies = mergeDocuments(doc, source)
 
+  // A splat that carries an extension of its own (SPZ compression, say) cannot be written back
+  // (server/layers/khr_gaussian_splatting.ts), and the write would refuse the whole Place for it. Its copy is left out,
+  // with a warning, and the rest of the scan is exported; prune drops the mesh it leaves empty.
+  const uncarried = new Set<string>()
+  for (const mesh of sourceRoot.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const nested = nestedSplatExtensions(prim)
+      if (nested.length === 0) continue
+      for (const name of nested) uncarried.add(name)
+      copies.get(prim)?.dispose()
+    }
+  }
+  if (uncarried.size > 0) {
+    warnings.push(`Scan "${label}" has a Gaussian splat that uses ${[...uncarried].sort().join(' and ')}, which this server cannot write back; the splat is not in this export.`)
+    // The merge listed the extension as used. With no splat left in the export it would say one is there; a later
+    // scan's merge lists it again.
+    if (!documentHasSplats(doc)) doc.disposeExtension(KHR_GAUSSIAN_SPLATTING)
+  }
+
   if (!sourceDefault) {
     warnings.push(`Scan "${label}" GLB has no scene, so its geometry is empty in this export.`)
   }
@@ -312,46 +407,72 @@ function attachScanGeometry(
   }
 }
 
-/** An object's extras with what a person set over what the scan says of it. */
+/** An object's extras with what a person set over what the scan says of it, as the editor shows it. */
 function editedExtras(scanned: Record<string, unknown>, tag: ResolvedThingTag, moved: boolean): Record<string, unknown> {
-  const { label, facts: personFacts, ...fields } = tag
-  const { facts, factSources, ...rest } = scanned
+  const { label, facts: personFacts, fields: personFields, ...texts } = tag
+  const { facts, factSources, fields: scannedFields, ...rest } = scanned
   const merged = applyFactsPatch({ facts: (facts ?? {}) as ObjectFacts, sources: (factSources ?? {}) as ObjectFactSources }, personFacts ?? {})
+  // A person's own fields go over the scan's key by key, as the editor shows them (src/viewer/object-edits.ts) and the
+  // Memory push sends them: the scan's other keys stay (TAM-6).
+  const fields = personFields ? applyTagFieldsPatch(readTagFields(scannedFields), personFields) : scannedFields
   return {
     ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
-    ...fields,
+    ...texts,
     ...(label ? { label, labelSource: 'user' } : {}),
     ...(Object.keys(merged.facts).length > 0 ? { facts: merged.facts, factSources: merged.sources } : {}),
+    ...(fields !== undefined ? { fields } : {}),
     ...(moved ? { movedByHand: true } : {}),
   }
 }
 
+/** Whether `node` holds a mesh three's GLTFLoader loads as a Mesh: one primitive, of triangles. */
+function holdsTriangleMesh(node: GltfNode): boolean {
+  const primitives = node.getMesh()?.listPrimitives() ?? []
+  return primitives.length === 1 && isTriangleMode(primitives[0]!.getMode())
+}
+
+/**
+ * The local matrices an object's move is read against (src/shared/object-move.ts): its node's own, and the child holding
+ * its mesh when it holds none (an optimized GLB), found as the editor finds it (resolveDetectionMesh, src/viewer/detections.ts).
+ */
+function tagNodeFrames(node: GltfNode): TagNodeFrames {
+  const geometry = holdsTriangleMesh(node) ? undefined : node.listChildren().find(holdsTriangleMesh)
+  return { node: [...node.getMatrix()], geometry: geometry ? [...geometry.getMatrix()] : null }
+}
+
 /** The objects a person added to this scan, as nodes under its root: the GLB holds only what the scan itself recorded. */
-function addHandAddedObjects(doc: Document, root: GltfNode, scan: ScanManifest, patches: readonly EditPatch[]): void {
-  for (const added of userObjectsForScan(patchesForScan(patches, scan), scan.scanId)) {
-    root.addChild(doc.createNode(added.label)
-      .setTranslation([added.position.x, added.position.y, added.position.z])
-      .setExtras({
-        label: added.label,
-        objectId: added.targetId,
-        objectType: 'detection',
-        origin: 'user',
-        ...(added.placedFrom ? { placedFrom: added.placedFrom } : {}),
-      }))
+function addHandAddedObjects(doc: Document, root: GltfNode, added: ScanObjectEdits['added']): void {
+  for (const object of added) {
+    const node = doc.createNode(object.label)
+    // Its own matrix keeps the turn and scale it was placed with (the editor's marker sits directly under its scan).
+    if (object.matrix) node.setMatrix(object.matrix as mat4)
+    else node.setTranslation([object.position.x, object.position.y, object.position.z])
+    const { hidden: _hidden, move, position: _position, movedByThing, label: _label, ...tag } = object.edit
+    node.setExtras(editedExtras({
+      objectId: object.targetId,
+      objectType: 'detection',
+      label: object.label,
+      origin: 'user',
+      labelSource: 'user',
+      addedByHand: true,
+      ...(object.placedFrom ? { placedFrom: object.placedFrom } : {}),
+    }, tag, Boolean(move?.matrix || move?.scanPosition || movedByThing)))
+    root.addChild(node)
   }
 }
 
 /**
- * Applies what a person did to the objects of one scan to its nodes. A node is an object's when its name, or the id in
- * its extras, is one (the scanner names a detection's node by its objectId, the optimizer keeps that name over the mesh).
+ * Applies what a person did to the objects of one scan to its nodes (src/shared/scan-object-edits.ts): a hidden one is
+ * left out, a moved one sits where they put it, and the others carry their values in their extras. A node is an object's
+ * by the id in its extras (the scanner names a detection's node by its label, the optimizer keeps that name over the
+ * mesh), or by its name when it has none.
  */
-function applyObjectEdits(root: GltfNode, scanId: string, edits: ResolvedEdits): void {
+function applyObjectEdits(root: GltfNode, edits: ScanObjectEdits): void {
+  const scanMatrix = [...root.getMatrix()]
   const visit = (node: GltfNode): void => {
     const extras = node.getExtras() as Record<string, unknown>
-    let edit: ResolvedObject | undefined
-    for (const id of [node.getName(), extras['objectId']]) {
-      if (typeof id === 'string' && id) edit ??= edits.objects.get(objectKey(scanId, id))
-    }
+    const key = isObjectId(extras['objectId']) ? extras['objectId'] : node.getName()
+    const edit: ObjectEdit | undefined = key ? edits.byKey.get(key) : undefined
     if (!edit) {
       for (const child of node.listChildren()) visit(child)
       return
@@ -362,9 +483,15 @@ function applyObjectEdits(root: GltfNode, scanId: string, edits: ResolvedEdits):
       for (const part of subtree) part.dispose()
       return
     }
+    const { hidden: _hidden, move, position, movedByThing, ...tag } = edit
+    // The whole of its own move, its turn and scale too, in the tag node's own frame (movedTagMatrix).
+    const matrix = move ? movedTagMatrix(tagNodeFrames(node), move) : null
+    if (matrix) node.setMatrix(matrix as mat4)
+    const moved = matrix !== null || movedByThing === true
     // A node nobody said anything about is left as the scan wrote it.
-    if (edit.moved || Object.keys(edit.tag).length > 0) node.setExtras(editedExtras(extras, edit.tag, edit.moved))
-    if (edit.position) moveBoxTo(node, edit.position)
+    if (moved || Object.keys(tag).length > 0) node.setExtras(editedExtras(extras, tag, moved))
+    // Where a person put its Thing, from whichever scan or editor they moved it.
+    if (position) moveBoxTo(node, transformPoint(scanMatrix, position))
   }
   for (const child of root.listChildren()) visit(child)
 }

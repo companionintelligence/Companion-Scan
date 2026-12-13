@@ -16,7 +16,7 @@ import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-
 import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
 import { LidarCloud } from './scene/lidar-cloud.ts'
 import { roomPlanSurfaceCount } from './world/room-plan.ts'
-import { probeNativeAR } from './ar/native-bridge'
+import { probeNativeAR, scanARPlugin } from './ar/native-bridge'
 import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
@@ -114,17 +114,23 @@ import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
+import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
+import { mountAccountControls, refreshAccountControls } from './ui/account-chip.ts'
+import { openHelp } from './ui/help-page.ts'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
-import { exportToGLB, type UploadOutcome } from './export/gltf'
+import { exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
 import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } from './shared/capture-index.ts'
 import { exportSessionSummary } from './export/summary'
-import { GeoTracker, type GeoFix } from './geo/geo-tracker'
+import { GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
 import { GeoSessionSampler } from './geo/session-seed.ts'
 import { compassRuleFromSearch } from './geo/compass-heading'
+import { bearingReferenceOf, bearingWithNorth, type NorthReference } from './geo/compass-heading.ts'
+import { startNativeHeadingPoll } from './geo/native-heading'
+import { scanLocationMarker, type ScanLocationEntry } from './geo/scan-location-marker'
 import { bearingConventionFromSearch, compassSpinTerms, distanceM, formatCompassSpin } from './world/geo'
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
@@ -141,7 +147,9 @@ import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine
 import { addUploadedScan, mountServerLibrary, pointSavedScanLink, type ServerLibrary } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
-import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
+import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
+import { putPlaceChange } from './project/place-write.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
@@ -430,6 +438,10 @@ async function main() {
   // and the Legal notices, and they matter most on the devices where the boot gives up.
   wireOnboarding(skipOnboarding)
   wireScanMore()
+  // The Companion Account chip on the start screen and Account in More (src/ui/account-chip.ts), and Help in More
+  // (src/ui/help-page.ts): sign-in and help without going through the overlay, wired here for the same reason.
+  mountAccountControls()
+  document.getElementById('help-rail-btn')?.addEventListener('click', () => { openHelp('scanner') })
 
   // Camera, WebXR, and IndexedDB all need a secure context; fail fast with
   // actionable guidance instead of a cascade of cryptic permission errors.
@@ -689,6 +701,8 @@ async function main() {
   // and every caller shares its first answer.
   let geoStart: Promise<GeoFix | null> | null = null
   const startGeoTracking = (): Promise<GeoFix | null> => {
+    // In the iOS shell, Core Location's heading (from true north once it has a location) stands in for the page's magnetic one (G31).
+    if (geoStart === null) startNativeHeadingPoll({ plugin: scanARPlugin(), note: (sample) => geoTracker.noteNativeHeading(sample) })
     geoStart ??= geoTracker.start().then((fix) => {
       if (fix) updateGeoIndicator(fix)
       if (fix?.address) overlay.setStatus(fix.address)
@@ -820,6 +834,52 @@ async function main() {
   let keptModelName: string | undefined
   // Whether the last save waits for a sign-in rather than the network, for what Stop says about it.
   let savedScanNeedsSignIn = false
+
+  // A tag edited or deleted after its scan went up is sent to the scans that hold it (TAM-5, src/scene/uploaded-tags.ts).
+  // Each upload records the tags it carried, whichever save made it; a person's edit or Delete in History or the panel
+  // is then sent to those scans, where it was only this phone's before.
+  const uploadedTags = new UploadedTags((() => {
+    try {
+      return localStorage
+    } catch {
+      return null
+    }
+  })(), UPLOADED_TAGS_KEY)
+  onScanUploaded((filename, objectIds) => uploadedTags.record(filename, objectIds))
+  const tagEditSender: TagEditSender = {
+    post: (filename, body) => fetch(apiUrl(`/scans/${encodeURIComponent(filename)}/tag-edits`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    }),
+  }
+  function sendUploadedTagChange(objectId: string | undefined, change: TagChange): void {
+    void sendTagEdit(tagEditSender, uploadedTags, objectId, change).then(({ sent, failed, kept }) => {
+      if (failed.length > 0) {
+        console.warn(`[tags] the change did not reach ${failed.length} uploaded scan(s): ${failed.join(', ')}`)
+        setAutosaveStatus('Tag changed on this phone only: a scan it already went up in did not take it. The next save carries it.')
+      } else if (kept.length > 0) {
+        // A cleared fact the scan went up with stays in it: not a removal saved (server/world/scan_tag_edit.ts).
+        setAutosaveStatus(keptFactsLine(kept, sent.length > 0))
+      } else if (sent.length > 0) {
+        setAutosaveStatus(`Tag change saved to the uploaded scan${sent.length === 1 ? '' : 's'}`)
+      }
+    })
+  }
+  store.onDetectionEdited((_key, before, after) => {
+    const change = tagEditOf(before, after)
+    if (change) sendUploadedTagChange(after.objectId, change)
+  })
+  // A Delete hides the tag in the scans it went up in, as the editor's Delete does.
+  store.onDetectionRemoved((_key, det) => sendUploadedTagChange(det.objectId, { visible: false }))
+  // A 2 m default duplicate the merge folded into the tag that found its surface is hidden where a scan holds both:
+  // there it would stay a second tag of one object under its old name.
+  store.onDetectionFolded((gone, into) => {
+    const scans = foldedTagScans(uploadedTags, gone.objectId, into.objectId)
+    void sendTagEdit(tagEditSender, uploadedTags, gone.objectId, { visible: false }, scans).then(({ failed }) => {
+      if (failed.length > 0) console.warn(`[tags] a folded duplicate is still in ${failed.length} uploaded scan(s): ${failed.join(', ')}`)
+    })
+  })
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
@@ -3711,10 +3771,16 @@ function mountPlacePicker(
         kind,
         parentAreaId: currentSelected.areas?.find(candidate => candidate.kind === 'site')?.areaId ?? null,
       }
-      const update = { ...currentSelected, areas: [...(currentSelected.areas ?? []), area] }
-      const response = await fetch(apiUrl(`/projects/${encodeURIComponent(currentSelected.projectId)}`), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(update),
-      }).catch(() => null)
+      // Added to the Place as the server holds it (TAM-7, src/project/place-write.ts): a change someone made to it since
+      // this phone read it is kept, not written over with this copy.
+      const url = apiUrl(`/projects/${encodeURIComponent(currentSelected.projectId)}`)
+      const response = await putPlaceChange(
+        (update) => fetch(url, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(update),
+        }).catch(() => null),
+        currentSelected,
+        (place) => ({ ...place, areas: [...(place.areas ?? []), area] }),
+      )
       const saved = response ? await readCreatedPlace(response) : { ok: false as const, reason: 'needs-connection' as const }
       if (!saved.ok) {
         setStatusMessage(saved.reason === 'needs-connection' ? AREA_NEEDS_CONNECTION : 'Could not save the Area. Try again.')
@@ -3773,6 +3839,10 @@ function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
     lng: fix?.lng ?? null,
     altitudeM: fix?.altitudeM ?? null,
     bearing: fix?.bearing ?? null,
+    // The north that bearing counts from, by the sidecar's rule (G31): 'true' only when the fix says so (Core Location's
+    // heading in the iOS shell), 'magnetic' for any other compass, and null with no bearing. A Place keeps the pose it is
+    // made with, so its bearing is stored with its north.
+    bearingReference: bearingReferenceOf(fix),
     accuracyM: fix?.accuracy ?? null,
     fixedAt: fix?.fixedAt ?? null,
     address: fix?.address ?? null,
@@ -4000,10 +4070,20 @@ function wireOnboarding(skip: boolean): void {
     if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
     serverLibrary?.refresh()
+    void refreshAccountControls()
+  })
+  // A Portal sign-in whose code was on screen when the app was reloaded (while the person approved it in the browser)
+  // is taken up again, and the rows (and the account chip) are redrawn once it has finished. Outside a shell this does nothing.
+  resumePortalSignIn({
+    onChange: () => {
+      void renderFtueStatus(document.getElementById('ftue-status'))
+      void refreshAccountControls()
+    },
   })
 
-  // The server's scans wait for a first run to finish: the overlay covers them until then.
-  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding().then(() => serverLibrary?.start())
+  // The server's scans wait for a first run to finish: the overlay covers them until then. A sign-in on the overlay's
+  // second step changes what the account chip says, so it is read again once the overlay closes.
+  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding().then(() => { void refreshAccountControls(); serverLibrary?.start() })
   else serverLibrary?.start()
 
   // The help button reopens the overlay at any time. It sits above #start-screen (index.html), so
@@ -4012,7 +4092,7 @@ function wireOnboarding(skip: boolean): void {
   if (helpBtn) {
     helpBtn.classList.add('visible')
     helpBtn.addEventListener('click', () => {
-      void runOnboarding()
+      void runOnboarding().then(() => refreshAccountControls())
     })
   }
 }
@@ -5759,6 +5839,11 @@ main().catch((e: unknown) => {
 
 // ─── Geo indicator (inside the unified top-left HUD) ─────────────────────────
 
+/** What the device needle was last turned by (`updateGeoIndicator`): its bearing, its north and where: the frame heading is drawn from that north. */
+let deviceNeedleFix: Pick<GeoFix, 'lat' | 'lng' | 'bearing' | 'bearingReference'> | null = null
+/** The frame heading the HUD shows (`setFrameHeadingNeedle`), as the calibration measured it, from magnetic north; null when none is shown. */
+let frameHeadingMagneticDeg: number | null = null
+
 function updateGeoIndicator(fix: GeoFix): void {
   const chip    = document.getElementById('geo-chip') as HTMLElement | null
   const address = document.getElementById('geo-address')
@@ -5779,7 +5864,15 @@ function updateGeoIndicator(fix: GeoFix): void {
 
   if (needle && fix.bearing !== null) {
     needle.style.setProperty('--needle-rotate', `${fix.bearing}deg`)
+    // A copy: the tracker hands over the same fix every time, changed. The frame-heading needle beside this one is drawn
+    // again from the north this one now turns from (G31).
+    deviceNeedleFix = { lat: fix.lat, lng: fix.lng, bearing: fix.bearing, bearingReference: fix.bearingReference ?? null }
+    if (frameHeadingMagneticDeg !== null) setFrameHeadingNeedle(frameHeadingMagneticDeg)
   }
+  // Read out with its north (G31): magnetic from the page's own compass, true from Core Location in the iOS shell.
+  document.querySelector('#compass-ring svg')?.setAttribute('aria-label', fix.bearing !== null
+    ? `Compass heading ${bearingWithNorth(fix.bearing, bearingReferenceOf(fix) ?? 'magnetic')}`
+    : 'Compass heading indicator')
 }
 
 /**
@@ -5788,23 +5881,36 @@ function updateGeoIndicator(fix: GeoFix): void {
  * shows only after this scan commits an origin with a compass fix, and is hidden
  * otherwise, including when the calibration it describes is dropped
  * (`dropCalibrationDrawings`). The device needle in `updateGeoIndicator` is untouched.
+ *
+ * `bearingDeg` is the page compass's (pairedCompass), so from magnetic north. It is drawn from the north the device needle
+ * turns from, so the two are read against one north (G31, `inFixNorth`): turned to true with the declination at the fix
+ * where the device needle shows Core Location's true heading (the iOS shell), and as it is where that is magnetic. It is
+ * drawn again each time the device needle turns, whose north can change. Where the model has no declination there and then
+ * it stays magnetic beside a true device needle, and its label says so.
  */
 function setFrameHeadingNeedle(bearingDeg: number | null): void {
+  frameHeadingMagneticDeg = bearingDeg
+  drawFrameHeadingNeedle(bearingDeg === null ? null : inFixNorth(bearingDeg, deviceNeedleFix, new Date()))
+}
+
+/** The frame-heading needle and its label (`setFrameHeadingNeedle`): hidden for null, else turned by `deg` and labelled with its north. */
+function drawFrameHeadingNeedle(shown: { deg: number, north: NorthReference } | null): void {
   const needle = document.getElementById('compass-frame-needle') as SVGGElement | null
   const label = document.getElementById('geo-frame')
-  if (bearingDeg === null) {
+  if (shown === null) {
     if (needle) needle.classList.add('is-hidden')
     if (label) label.classList.add('is-hidden')
     return
   }
   if (needle) {
     needle.classList.remove('is-hidden')
-    needle.style.setProperty('--needle-rotate', `${bearingDeg}deg`)
+    needle.style.setProperty('--needle-rotate', `${shown.deg}deg`)
   }
   if (label) {
     label.classList.remove('is-hidden')
-    // A bearing that rounds up to 360 reads 0, as the compass readout does (`formatCompassSpin`).
-    label.textContent = `frame heading ${Math.round(bearingDeg) % 360}°`
+    // With its north, as every heading on the phone is (G31). A bearing that rounds up to 360 reads 0, as the compass
+    // readout does (`formatCompassSpin`).
+    label.textContent = `frame heading ${bearingWithNorth(shown.deg, shown.north)}`
   }
 }
 
@@ -5869,22 +5975,27 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
 
     if (placeholder) placeholder.classList.add('is-hidden')
 
-    // Fetch + plot all stored scan locations
+    // Fetch + plot all stored scan locations: where each scan's world places it (as corrected on the map), with an arrow along
+    // its heading and the heading's north in the popup (G28, G31, src/geo/scan-location-marker.ts).
     void fetch(apiUrl('/scan-locations'), { signal: AbortSignal.timeout(5000) }).then(async (r) => {
       if (!r.ok) return
-      const locations = await r.json() as Array<{ lat: number; lng: number; filename: string; address: string | null }>
+      const locations = await r.json() as ScanLocationEntry[]
       for (const loc of locations) {
-        const scanIcon = L.divIcon({
-          className: '',
-          html: '<div class="scan-geo-marker-scan"></div>',
-          iconSize: [8, 8],
-          iconAnchor: [4, 4],
-        })
-        const marker = L.marker([loc.lat, loc.lng], { icon: scanIcon })
-        // A text node, not markup: the address is whatever a scan was labelled with.
+        const look = scanLocationMarker(loc)
+        const scanIcon = L.divIcon({ className: '', html: look.html, iconSize: [look.size, look.size], iconAnchor: [look.size / 2, look.size / 2] })
+        const marker = L.marker([loc.lat, loc.lng], { icon: scanIcon, title: look.title })
+        // Text nodes, not markup: the address and the name are whatever a scan was labelled with. The first line is the one the
+        // popup always had (popupFirstLine); the name and the heading go under it.
+        const popup = document.createElement('div')
         const popupText = document.createElement('b')
         popupText.textContent = loc.address ?? loc.filename
-        marker.bindPopup(popupText, { maxWidth: 200 })
+        popup.append(popupText)
+        for (const line of look.lines) {
+          const el = document.createElement('div')
+          el.textContent = line
+          popup.append(el)
+        }
+        marker.bindPopup(popup, { maxWidth: 220 })
         marker.addTo(map)
       }
     }).catch(() => {/* server may be off */})

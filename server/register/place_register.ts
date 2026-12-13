@@ -255,8 +255,8 @@ function arrivalOf(scan: Pick<ScanManifest, 'filename'>): [number, string] {
   return [ms ? Number(ms[1]) : 0, scan.filename]
 }
 
-/** True when `earlier` arrived before `later`. Two uploads in the same millisecond are ordered by name. */
-function arrivedBefore(earlier: Pick<ScanManifest, 'filename'>, later: Pick<ScanManifest, 'filename'>): boolean {
+/** True when `earlier` arrived before `later`. Two uploads in the same millisecond are ordered by name. align_scan.ts orders by it too. */
+export function arrivedBefore(earlier: Pick<ScanManifest, 'filename'>, later: Pick<ScanManifest, 'filename'>): boolean {
   const [a, aName] = arrivalOf(earlier)
   const [b, bName] = arrivalOf(later)
   return a !== b ? a < b : aName < bName
@@ -526,13 +526,17 @@ export function asksForSfm(payload: WorldJob['payload']): boolean {
  * `localToWorld` then carries them into the Place, exactly as the editor places
  * the root. An unreadable GLB is no cloud, not a crash: the pair is reported as
  * skipped.
+ *
+ * `options.maxPoints` reads about that many points, evenly through the cloud
+ * (`collectPointPositions`); the editor's two-scan match passes it. This job
+ * passes nothing and reads every point.
  */
-export async function readPlacedCloud(host: Pick<PlaceRegisterHost, 'readScanGlbBytes'>, scan: ScanManifest): Promise<PlacedCloud | null> {
+export async function readPlacedCloud(host: Pick<PlaceRegisterHost, 'readScanGlbBytes'>, scan: ScanManifest, options: { maxPoints?: number } = {}): Promise<PlacedCloud | null> {
   if (!isMatrix16(scan.localToWorld)) return null
   const bytes = await host.readScanGlbBytes(scan.filename)
   if (!bytes) return null
   try {
-    const { positions } = collectPointPositions(await readScanGlb(bytes))
+    const { positions } = collectPointPositions(await readScanGlb(bytes), options.maxPoints)
     if (positions.length === 0) return null
     return { scan, positions: transformPositions(positions, scan.localToWorld) }
   } catch (err) {
