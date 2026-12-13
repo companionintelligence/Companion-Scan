@@ -426,6 +426,11 @@ export class ScanReplacements {
         keptUntil = Date.now() + this.keepMs
         const record: KeptRecord = { filename, replacementId, room, crops, keptUntil }
         await this.writeOver(`${REPLACED_DIR}/${this.recordName(filename)}`, JSON.stringify(record))
+        // Open from the same moment as the record: a world read while the scan changes must see the window, not a resave that is final.
+        const earlier = this.kept.get(filename)
+        if (earlier) clearTimeout(earlier.timer)
+        // A second resave inside the window keeps aside the copy the first one stored: the state its own take-back restores.
+        this.kept.set(filename, { replacementId, room, crops, timer: this.windowTimer(filename, replacementId, keptUntil - Date.now()) })
         await request.observe?.('kept-aside')
         await this.writeOver(sidecarName, request.sidecar)
         sidecarWritten = true
@@ -459,11 +464,6 @@ export class ScanReplacements {
       }
       await this.removeOptimizerOutputs(base)
       await request.observe?.('published')
-
-      const earlier = this.kept.get(filename)
-      if (earlier) clearTimeout(earlier.timer)
-      // A second resave inside the window keeps aside the copy the first one stored: the state its own take-back restores.
-      this.kept.set(filename, { replacementId, room, crops, timer: this.windowTimer(filename, replacementId, keptUntil - Date.now()) })
       return { replacementId }
     })
   }
