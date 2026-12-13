@@ -251,7 +251,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **User goal:** open the world, see scans placed correctly, and organize/label/compose them.
 
-**Where:** the **Companion Scan Spatial Editor** at `/editor?project=<id>` (or `?world=<slug>`), implemented by `viewer.html` and `src/viewer/viewer.ts`. `?project=` opens the Place's own world (`project-<id>`), and `?token=` is the share link's role. The headset editor (`xr-world.html`) opens the same world by the same rule (`src/viewer/world-rules.ts`).
+**Where:** the **Companion Scan Spatial Editor** at `/editor?project=<id>` (or `?world=<slug>`), implemented by `viewer.html` and `src/viewer/viewer.ts`. `?project=` opens the Place's own world (`project-<id>`), and `?token=` is the share link's role. The headset editor (`xr-world.html`) opens the same world by the same rule (`src/viewer/world-rules.ts`). With sign-in on, a page opened by a view, comment or edit link has no session, so both editors read each scan's files (its 3D model and optimized copy, trained splat, layers, floor plan and detection files) through the Place's own routes, `GET /worlds/<slug>/scans/…`, with the link's token, instead of `/scans/…`; a signed-in person keeps reading `/scans/…`.
 
 **Screens/controls today:**
 - **Top toolbar.**

@@ -397,6 +397,7 @@ import * as worldOrigin from './world/world_origin.ts'
 import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
 import { projectLocation } from './world/project_locations.ts'
 import { registerScanGeoRoutes } from './world/scan_geo_routes.ts'
+import { registerPlaceScanFileRoutes } from './world/place_scan_files.ts'
 import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_details.ts'
 import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
@@ -1608,8 +1609,11 @@ app.get('/scans', async (c) => {
 // ── Scan manifest + manual re-optimize ────────────────────────────────────────
 // (Semantic edit persistence lives in the worlds patch system: /worlds/:slug/patches)
 
-app.get('/scans/:filename/manifest', async (c) => {
-  const filename = safeScanName(c.req.param('filename'))
+app.get('/scans/:filename/manifest', (c) => servedOptimizationManifest(c, c.req.param('filename')))
+
+/** The optimizer's manifest of a scan's GLB: what `GET /scans/:filename/manifest` and the Place's route for it answer. */
+async function servedOptimizationManifest(c: Context, rawName: string): Promise<Response> {
+  const filename = safeScanName(rawName)
   if (!filename || !filename.endsWith('.glb')) return c.json({ error: 'Invalid filename' }, 400)
   try {
     const raw = await fs.readFile(`${SCANS_DIR}/${filename.replace(/\.glb$/, '.manifest.json')}`, 'utf8')
@@ -1617,7 +1621,7 @@ app.get('/scans/:filename/manifest', async (c) => {
   } catch {
     return c.json({ error: 'No manifest — scan not optimized yet' }, 404)
   }
-})
+}
 
 // The scan's stored point cloud as a LAS file, made on request (server/point_cloud_las.ts). Under /scans, so behind the
 // same session guard as the scan and its artifacts. Registered before /scans/:base/:frame, which would answer 404.
@@ -1658,15 +1662,18 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
 
 // The scan's layers (src/shared/scan-layers.ts): the records of `<base>.layers.json` whose file is on disk. A scan with
 // none answers an empty list. Registered before /scans/:base/:frame, which would answer 404.
-app.get('/scans/:filename/layers', async (c) => {
-  const filename = safeScanName(c.req.param('filename'))
+app.get('/scans/:filename/layers', (c) => servedScanLayers(c, c.req.param('filename')))
+
+/** A scan's layer list: what `GET /scans/:filename/layers` and the Place's route for it answer. */
+async function servedScanLayers(c: Context, rawName: string): Promise<Response> {
+  const filename = safeScanName(rawName)
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   if (!(await fs.stat(`${SCANS_DIR}/${filename}`).then((info) => info.isFile(), () => false))) return c.json({ error: 'Scan not found' }, 404)
   return c.json(await presentScanLayers(SCANS_DIR, filename), 200, {
     ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
     'Cache-Control': 'private, no-store',
   })
-})
+}
 
 // The scan's scene and one node per layer in one GLB, made on request and never stored (server/layers/layer_bundle.ts).
 // One build per scan is shared by the requests that ask meanwhile; past BUNDLE_BUILDS_AT_ONCE builds of other scans
@@ -1951,8 +1958,13 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
-  const filename = c.req.param('filename')
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', (c) => servedScanArtifact(c, c.req.param('filename')))
+
+/**
+ * One of the files beside a scan that SPLAT_ARTIFACT_MIME lists, as `GET /scans/:filename` serves it, and as
+ * `GET /worlds/:slug/scans/:filename` does for a Place's scans (server/world/place_scan_files.ts).
+ */
+async function servedScanArtifact(c: Context, filename: string): Promise<Response> {
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)
   }
@@ -1972,7 +1984,7 @@ app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.m
   } catch {
     return c.json({ error: 'Splat artifact not found' }, 404)
   }
-})
+}
 
 app.get('/scans/:filename', async (c) => {
   const filename = c.req.param('filename')
@@ -2492,9 +2504,10 @@ const CLIP_FILE_MIME: Record<string, string> = {
 // listed as a scan. Same traversal guard as every other artifact route, applied
 // to both segments. One route for all three folders because a second one
 // registered after this would never run: this one answers 404 for any other base.
-app.get('/scans/:base/:frame', async (c) => {
-  const base = c.req.param('base')
-  const frame = c.req.param('frame')
+app.get('/scans/:base/:frame', (c) => servedScanFolderFile(c, c.req.param('base'), c.req.param('frame')))
+
+/** One file of a folder under the scans folder, as the route above serves it; the Place serves a 4D sequence's frames by it too. */
+async function servedScanFolderFile(c: Context, base: string, frame: string): Promise<Response> {
   const sequence = base.endsWith('.4d')
   const crop = base.endsWith(CROPS_DIR_SUFFIX)
   if (!sequence && !crop && !base.endsWith(INTERACTIVE_ASSET_DIR_SUFFIX)) return c.json({ error: 'Not found' }, 404)
@@ -2525,7 +2538,7 @@ app.get('/scans/:base/:frame', async (c) => {
   } catch {
     return c.json({ error: 'Not found' }, 404)
   }
-})
+}
 
 app.get('/sessions/:id/pose-track.json', async (c) => {
   const dir = sessionDir(c.req.param('id'))
@@ -8837,23 +8850,28 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   })
 })
 
-// One of the world's scan GLBs, under the export's rule above: a viewer's token wherever strict world auth is on, and no
-// token only on an install that is open by design. It is the file GET /scans/:filename serves, which needs a Companion
-// session once sign-in is on, and an agent's key is a member token of the world, never a session: get_3d_model gives this
-// path instead (server/agent_mcp/place_source.ts). Only a scan the world lists and that is filed under its Place (for a
-// world that is no Place's, under none) is served, which is the rule the agent's reads keep, so another Place's scan
-// that a world's file still lists is not.
-app.get('/worlds/:slug/scans/:filename', async (c) => {
-  const world = await findWorld(c.req.param('slug'))
-  if (!world) return c.json(WORLD_NOT_FOUND, 404)
-  const { denied } = await worldAccess(c, world, 'viewer')
-  if (denied) return denied
-  const filename = safeScanName(c.req.param('filename'))
-  if (!filename || !filename.endsWith('.glb') || !world.scans.some((scan) => scan.filename === filename)) return c.json({ error: 'Scan not found' }, 404)
-  const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
-  const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
-  if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))) return c.json({ error: 'Scan not found' }, 404)
-  return await scanGlbResponse(filename, c.req.header('origin')) ?? c.json({ error: 'Scan not found' }, 404)
+// The files of a Place's scans (server/world/place_scan_files.ts), under the export's rule above: a viewer's token wherever
+// strict world auth is on, and no token only on an install that is open by design. They are the files GET /scans/... serves,
+// which need a Companion session once sign-in is on, and an agent's key is a member token of the world, never a session:
+// get_3d_model gives the GLB's path here instead (server/agent_mcp/place_source.ts). Only a scan the world lists and that is
+// filed under its Place (for a world that is no Place's, under none) is served, which is the rule the agent's reads keep, so
+// another Place's scan that a world's file still lists is not.
+registerPlaceScanFileRoutes(app, {
+  findWorld,
+  worldNotFound: WORLD_NOT_FOUND,
+  viewerDenial: async (c, world) => (await worldAccess(c, world, 'viewer')).denied,
+  safeName: safeScanName,
+  filedUnderPlace: async (world, filename) => {
+    const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
+    const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
+    return belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))
+  },
+  scanIsBeingDeleted,
+  glb: scanGlbResponse,
+  artifact: servedScanArtifact,
+  optimizationManifest: servedOptimizationManifest,
+  layers: servedScanLayers,
+  sequenceFrame: servedScanFolderFile,
 })
 
 // A summary is kept with the capture session it describes, so it goes when that session or its scan does, and when

@@ -170,7 +170,7 @@ import { EditBases } from './edit-bases.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
-import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, scanLoadFailureText, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt } from './world-rules'
+import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, requestScanFile, scanFilePath, scanLoadFailureText, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt, type ScanAccess } from './world-rules'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import {
   FRAME_LAYER_TYPES,
@@ -325,6 +325,25 @@ let unassignedWorldSlug: string | null = query.get('world') || (query.get('proje
  */
 function withAccessToken(url: string): string {
   return addAccessToken(url, accessToken)
+}
+
+/** How this page may read scans, as it knows it: its link, its Place, and whether `/scans` has refused it (./world-rules.ts). */
+function scanAccess(): ScanAccess {
+  return { worldSlug: world?.shareSlug ?? worldSlugFrom(location.search), linkToken: Boolean(accessToken), scansRefused }
+}
+
+/**
+ * GET a scan's file (the splat and its manifests, the layers, the floor plan, the detection files): through the Place when
+ * this page holds a link's token and has no session, else from `/scans`. A refusal from `/scans` is remembered, and the file
+ * is asked for again through the Place, so no read waits for another to find out.
+ */
+function fetchScanFile(path: string, init?: RequestInit): Promise<Response> {
+  return requestScanFile(path, (through) => fetch(withAccessToken(through), init), scanAccess, () => { scansRefused = true })
+}
+
+/** The URL of a scan's file for something that loads it by itself, as {@link fetchScanFile} would ask for it: a splat, an image, a link. */
+function scanFileUrl(path: string): string {
+  return withAccessToken(scanFilePath(path, scanAccess()))
 }
 
 /** What the server said of this person's sign-in: nothing yet, 'off' where sign-in is, 'signed-out', or 'signed-in'. */
@@ -545,7 +564,7 @@ const scanLayers = createScanLayersPanel({
   selectedScan: () => (selectedScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
   scanRoot: (scanId) => scanLayerRoot(scanId),
   generation: () => worldGen,
-  fetchServer: (path) => fetch(withAccessToken(path)),
+  fetchServer: (path) => fetchScanFile(path),
   parseGlb: (bytes) => parseGlbScene(bytes),
   loadSplat: (source) => loadSplat(source),
   disposeSplat: (loaded) => disposeSplat(loaded),
@@ -657,7 +676,7 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
         root.add(mesh.mesh)
       }
     },
-  }, withAccessToken)
+  }, scanFileUrl)
   // A Place switch while the sequence loaded: it belongs to the Place that was left.
   if (gen !== worldGen) {
     layer?.dispose()
@@ -2398,7 +2417,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
     const source = await readScanSource(
       scan,
       (path) => withTransientRetry(() => fetch(withAccessToken(path))),
-      () => ({ worldSlug: world?.shareSlug ?? worldSlugFrom(location.search), linkToken: Boolean(accessToken), scansRefused }),
+      scanAccess,
     )
     // Remembered for the page: the next scan, and the events stream, which is not reopened for a refused link holder.
     if (source.scansRefused) scansRefused = true
@@ -2461,7 +2480,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
 // surfaced immediately.
 function loadGlbRoot(url: string): Promise<THREE.Group> {
   return withTransientRetry(() => new Promise<THREE.Group>((resolve, reject) => {
-    loader.load(withAccessToken(url), (gltf) => {
+    loader.load(scanFileUrl(url), (gltf) => {
       const g = gltf as { scene?: THREE.Group; scenes?: THREE.Group[] }
       const root = g.scene ?? g.scenes?.[0]
       if (root) resolve(root)
@@ -3430,7 +3449,7 @@ async function readSplatState(scan: ScanManifest): Promise<SplatState> {
   const cached = scanSplatLayers.get(scan.scanId)
   if (cached) return splatState(cached.manifest)
   try {
-    const resp = await fetch(withAccessToken(splatManifestUrl(scan)))
+    const resp = await fetchScanFile(splatManifestUrl(scan))
     if (!resp.ok) return 'none'
     return splatState(await resp.json())
   } catch {
@@ -3638,12 +3657,12 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   const readNumber = ++floorPlanReads
   // Revalidated rather than taken from the copy the route lets a browser keep for five minutes: this runs again when a
   // floor-plan job finishes, and must show that run.
-  const read = await readFloorPlanManifest(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }))
+  const read = await readFloorPlanManifest(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }))
   // A later read, or a Place switch, has superseded this one.
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   const view = floorPlanPanelView(read)
   // The drawing loads by itself, so in a shell its URL carries a URL token, asked for before any of this read is shown.
-  const svgSrc = view.planVersion !== null ? await signedMediaUrl(floorPlanSvgUrl(scan, view.planVersion), accessToken) : ''
+  const svgSrc = view.planVersion !== null ? await signedMediaUrl(scanFilePath(floorPlanSvgUrl(scan, view.planVersion), scanAccess()), accessToken) : ''
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
@@ -3665,11 +3684,11 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
   }
   if (image) image.src = plan.svgSrc
   if (svgLink) {
-    svgLink.href = signedHref(floorPlanSvgUrl(plan.scan, plan.version), accessToken)
+    svgLink.href = signedHref(scanFilePath(floorPlanSvgUrl(plan.scan, plan.version), scanAccess()), accessToken)
     svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
   }
   if (jsonLink) {
-    jsonLink.href = signedHref(floorPlanJsonUrl(plan.scan, plan.version), accessToken)
+    jsonLink.href = signedHref(scanFilePath(floorPlanJsonUrl(plan.scan, plan.version), scanAccess()), accessToken)
     jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json'))
   }
 }
@@ -3851,8 +3870,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       // once, inside five minutes of the last read, left "Trained splat ready" on screen.
       const fetched = await fetchScanSplatLayer(
         scan,
-        (url) => fetch(withAccessToken(url), { cache: 'no-cache' }),
-        withAccessToken,
+        (url) => fetchScanFile(url, { cache: 'no-cache' }),
+        scanFileUrl,
         { place: splatPlace() },
       )
       if (gen !== worldGen) {
@@ -3986,7 +4005,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
     if (!scan) {
       link.hidden = true
     } else {
-      link.href = signedHref(splatPlyUrl(scan), accessToken)
+      link.href = signedHref(scanFilePath(splatPlyUrl(scan), scanAccess()), accessToken)
       link.setAttribute('download', `${scan.name || scan.scanId}.splat.ply`)
       link.hidden = false
     }
@@ -3997,7 +4016,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
     if (!finishOk || !scan) {
       sogLink.hidden = true
     } else {
-      sogLink.href = signedHref(splatSogUrl(scan), accessToken)
+      sogLink.href = signedHref(scanFilePath(splatSogUrl(scan), scanAccess()), accessToken)
       sogLink.setAttribute('download', `${scan.name || scan.scanId}.sog`)
       sogLink.hidden = false
     }
@@ -4104,7 +4123,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
     const gen = worldGen
     try {
       // `no-cache` for the reason the splat panel gives: what just ran has to be what is read.
-      const fetched = await fetchScanDetectLayer(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }), splatPlace())
+      const fetched = await fetchScanDetectLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), splatPlace())
       // A Place switch while this loaded: its boxes and captions belong to the Place that was left.
       if (gen !== worldGen) {
         if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
@@ -4265,7 +4284,7 @@ async function ensureScanPanopticLayer(scanId: string): Promise<ScanPanopticLaye
   if (!scan) return null
 
   const gen = worldGen
-  const read = await readScanPanopticLayer(scan, (url) => fetch(withAccessToken(url)))
+  const read = await readScanPanopticLayer(scan, (url) => fetchScanFile(url))
   const layer = read.state === 'found' ? read.value : null
   // A Place switch while the probe was in flight: its answer is for the Place that was left.
   if (gen !== worldGen) {
@@ -5427,9 +5446,9 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
     const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
     let plan: PlanFileData | null = null
     if (scan) {
-      const manifest = await readFloorPlanManifest(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }))
+      const manifest = await readFloorPlanManifest(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }))
       if (manifest.state === 'found' && manifest.value.status === 'ok') {
-        const file = await readArtifact<unknown>(floorPlanJsonUrl(scan, manifest.value.createdAt || 'ok'), (url) => fetch(withAccessToken(url)))
+        const file = await readArtifact<unknown>(floorPlanJsonUrl(scan, manifest.value.createdAt || 'ok'), (url) => fetchScanFile(url))
         if (file.state === 'found') plan = readFloorPlanFile(file.value)
       }
     }

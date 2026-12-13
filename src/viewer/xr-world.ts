@@ -79,7 +79,7 @@ import {
   type UndoFields,
 } from './xr-world-model'
 import { hideDepthLayer } from './layer-rows'
-import { applyLocalToWorld, isMissingFile, readScanSource, standAt } from './world-rules'
+import { applyLocalToWorld, isMissingFile, readScanSource, requestScanFile, standAt, type ScanAccess } from './world-rules'
 import { objectNodesOf } from './object-edits'
 import { createXrScanLayers, xrLayerButtonsHint } from './xr-scan-layers'
 import { signedWsUrl } from '../shared/url-token'
@@ -464,7 +464,7 @@ class HeadsetWorldEditor {
    * panel is not seen in a session, so a press says what it did on the status line.
    */
   private readonly layers = createXrScanLayers({
-    fetchServer: (path) => fetch(addAccessToken(path, this.token)),
+    fetchServer: (path) => this.fetchScanFile(path),
     report: ({ text, tone }) => this.setStatus(text, tone),
     listed: () => this.showLayerButtons(),
   })
@@ -472,6 +472,8 @@ class HeadsetWorldEditor {
   /** The loaded scans' roots, by scanId. */
   private readonly roots = new Map<string, THREE.Group>()
   private world: WorldProject | null = null
+  /** A `/scans` request of this page answered 401: it has no session, and with a link's token reads scans through the Place. */
+  private scansRefused = false
   private selectedId: string | null = null
   private hoveredId: string | null = null
   /** What the card shows for the selected marker; `home` while nothing is selected. */
@@ -1085,6 +1087,16 @@ class HeadsetWorldEditor {
     }
   }
 
+  /** How this page may read scans, as it knows it (./world-rules.ts). */
+  private scanAccess(): ScanAccess {
+    return { worldSlug: this.world?.shareSlug ?? '', linkToken: this.token !== '', scansRefused: this.scansRefused }
+  }
+
+  /** GET a scan's file with the page's token: through the Place for a link holder that `/scans` refuses (./world-rules.ts). */
+  private fetchScanFile(path: string): Promise<Response> {
+    return requestScanFile(path, (through) => fetch(addAccessToken(through, this.token)), () => this.scanAccess(), () => { this.scansRefused = true })
+  }
+
   private async loadScan(scan: ScanManifest): Promise<void> {
     const root = new THREE.Group()
     root.name = scan.name || scan.filename
@@ -1094,12 +1106,13 @@ class HeadsetWorldEditor {
     void this.layers.addScan(scan, root)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
-    // A link holder with no session is refused by /scans/*: the link's token reads the GLB through the Place instead.
+    // A link holder with no session is refused by /scans/*: the link's token reads the scan's files through the Place instead.
     const source = await readScanSource(
       scan,
       (path) => fetch(addAccessToken(path, this.token)),
-      () => ({ worldSlug: this.world?.shareSlug ?? '', linkToken: this.token !== '', scansRefused: false }),
+      () => this.scanAccess(),
     )
+    if (source.scansRefused) this.scansRefused = true
     const gltf = await this.loader.loadAsync(addAccessToken(source.glbPath, this.token))
     // The scan's LiDAR depth layer (up to a million camera-coloured points) starts hidden everywhere: so it is left out of the
     // room here, as the editor leaves it out until someone turns it on.

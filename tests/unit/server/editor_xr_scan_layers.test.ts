@@ -868,8 +868,10 @@ function method(text: string, name: string): string {
 test('xr-world.ts asks for each scan\'s layers under its root, reads the buttons in a session, and reads no other button', () => {
   const world = source('src/viewer/xr-world.ts')
   assertMatch(world, /import \{ createXrScanLayers, xrLayerButtonsHint \} from '\.\/xr-scan-layers(\.ts)?'/)
-  // The layer files carry the page's access token, as every other request it makes.
-  assertMatch(world, /createXrScanLayers\(\{\s*fetchServer: \(path\) => fetch\(addAccessToken\(path, this\.token\)\),/)
+  // The layer files carry the page's access token, as every other request it makes, and go through the Place for a link
+  // holder that /scans refuses (editor_share_scans.test.ts).
+  assertMatch(world, /createXrScanLayers\(\{\s*fetchServer: \(path\) => this\.fetchScanFile\(path\),/)
+  assertMatch(method(world, 'fetchScanFile'), /requestScanFile\(path, \(through\) => fetch\(addAccessToken\(through, this\.token\)\), \(\) => this\.scanAccess\(\), \(\) => \{ this\.scansRefused = true \}\)/)
   // The panel is not seen in a session: a press says what it did on the status line, and a scan's layers, once listed,
   // put A/X and B/Y in the line a session starts with.
   assertMatch(world, /report: \(\{ text, tone \}\) => this\.setStatus\(text, tone\),/)

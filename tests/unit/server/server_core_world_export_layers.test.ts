@@ -116,12 +116,15 @@ test('a share link to a world whose scan records its owner: nothing it reads car
       assertEquals(reply.status, 200, `${path}: ${reply.text.slice(0, 200)}`)
       assertFalse(Buffer.from(reply.body).includes(TEST_EMAIL), `${path} carries the owner's email`)
     }
-    // The scan's own layer routes are not the share link's to read, and nor is the sidecar that records the owner:
-    // the world's scan route serves the GLB alone.
+    // The routes under /scans stay behind the session, whatever token a link carries. The sidecar that records the owner is
+    // no file of the world's scan route (which serves a scan's GLB and the files made from it: place_scan_files.test.ts), and
+    // what that route answers for the layers names no owner either.
     for (const path of [`/scans/${ROOM}/layers`, `/scans/${ROOM}/bundle.glb`, '/scans', '/scans/1700000000101_room.json']) {
       assertEquals((await server.get(path, viewer)).status, 401, path)
     }
     assertEquals((await server.get('/worlds/default/scans/1700000000101_room.json', viewer)).status, 404)
+    assertFalse((await server.get(`/worlds/default/scans/${ROOM}/layers`, viewer)).text.includes(TEST_EMAIL))
+    assertEquals((await server.get(`/worlds/default/scans/${ROOM}/bundle.glb`, viewer)).status, 404, 'the layered GLB is made on request, for a session')
     assertFalse((await server.get(`/scans/${ROOM}/layers`, { bearer: session })).text.includes(TEST_EMAIL))
     assertFalse(Buffer.from((await server.get(`/scans/${ROOM}/bundle.glb`, { bearer: session })).body).includes(TEST_EMAIL))
   } finally {

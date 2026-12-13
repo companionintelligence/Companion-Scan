@@ -1,8 +1,9 @@
 /**
  * EA-02: with sign-in on, a view, comment or edit link opened the Place and showed no 3D. The editors loaded each scan
  * from /scans/*, which asks for a Companion session, and a link holder has none. The link's token may read each scan's
- * GLB through the Place (GET /worlds/:slug/scans/:filename), so that is where the editors go when /scans refuses them
- * (src/viewer/world-rules.ts). Run against the real server, with sign-in on, as a link opens it.
+ * GLB, and the files beside it, through the Place (GET /worlds/:slug/scans/:filename, server/world/place_scan_files.ts), so
+ * that is where the editors go when /scans refuses them (src/viewer/world-rules.ts). Run against the real server, with
+ * sign-in on, as a link opens it. The other files (the splat, the floor plan) are in editor_place_scan_files.test.ts.
  *
  * Also here: that both editors take the GLB's address from that rule, read in their source because neither can be
  * imported, and what a scan that failed to load says about it.
@@ -14,18 +15,30 @@ import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import * as THREE from 'three'
 import { addAccessToken } from '../../../src/shared/access-token.ts'
-import { errorWords, fullScanGlbPath, isMissingFile, previewScanGlb, readScanSource, scanGlbPath, scanLoadFailureText, splatLoadFailureText } from '../../../src/viewer/world-rules.ts'
+import { errorWords, fullScanGlbPath, isMissingFile, previewScanGlb, readScanSource, scanFilePath, scanGlbPath, scanLoadFailureText, splatLoadFailureText } from '../../../src/viewer/world-rules.ts'
 import { companionSession, SIGN_IN_ON, startServer, worldTokens, type RunningServer } from './server_core_harness.ts'
 
 const FILE = '1800000000000_home-walk.glb'
 const GLB = new Uint8Array(2048).fill(7)
+const OPTIMIZED = new Uint8Array(512).fill(8)
+const PREVIEW = new Uint8Array(128).fill(9)
 
-/** A Place with one stored scan, as an upload leaves it: its GLB and its sidecar. */
-async function placeWithAScan(env: Record<string, string>): Promise<RunningServer> {
+/** A Place with one stored scan, as an upload leaves it: its GLB and its sidecar, and the optimizer's files when asked for. */
+async function placeWithAScan(env: Record<string, string>, optimized = false): Promise<RunningServer> {
   return startServer(env, async ({ scansDir, projectsFile }) => {
     await fs.writeFile(projectsFile, JSON.stringify([{ projectId: 'p1', name: 'Test Home', createdAt: 1, updatedAt: 1, floors: [] }]))
     await fs.writeFile(`${scansDir}/${FILE}`, GLB)
     await fs.writeFile(`${scansDir}/${FILE.replace(/\.glb$/, '.json')}`, JSON.stringify({ projectId: 'p1', scanName: 'Home walk', capturedAt: '2026-11-10T18:00:00.000Z' }))
+    if (!optimized) return
+    const base = FILE.replace(/\.glb$/, '')
+    await fs.writeFile(`${scansDir}/${base}.opt.glb`, OPTIMIZED)
+    await fs.writeFile(`${scansDir}/${base}.lod1.glb`, PREVIEW)
+    await fs.writeFile(`${scansDir}/${base}.manifest.json`, JSON.stringify({
+      artifacts: {
+        optimized: { filename: `${base}.opt.glb`, bytes: OPTIMIZED.length, draco: true, quantized: true },
+        lods: [{ filename: `${base}.lod1.glb`, bytes: PREVIEW.length, points: 10, voxelM: 0.1 }],
+      },
+    }))
   })
 }
 
@@ -66,7 +79,7 @@ test('sign-in on: a view link holder, refused by /scans, loads each scan through
     for (const role of ['viewer', 'commenter', 'editor']) {
       const loaded = await loadScan(server, tokens[role]!)
       assertEquals(loaded.oldPath.status, 401, `${role}: what the editors asked for before refuses a link holder`)
-      assertEquals(loaded.manifest, null, `${role}: the manifest is refused too`)
+      assertEquals(loaded.manifest, null, `${role}: the Place has no manifest for this scan`)
       assertEquals(previewScanGlb(loaded.manifest), null, `${role}: so no preview is asked for`)
       assertEquals(loaded.scansRefused, true, `${role}: the refusal is noted`)
       assertEquals(loaded.glbPath, `/worlds/project-p1/scans/${FILE}`)
@@ -76,6 +89,36 @@ test('sign-in on: a view link holder, refused by /scans, loads each scan through
     // No token, no session: nothing is read, through the Place or otherwise.
     assertEquals((await server.get(`/worlds/project-p1/scans/${FILE}`)).status, 401)
     assertEquals((await server.get(`/scans/${FILE}`)).status, 401)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: a link holder reads the manifest, the optimizer\'s copy and its preview through the Place, as a signed-in person reads them from /scans', async () => {
+  const server = await placeWithAScan(SIGN_IN_ON, true)
+  try {
+    await openPlace(server, null)
+    const tokens = await worldTokens(server, 'project-p1')
+    const base = FILE.replace(/\.glb$/, '')
+    const viewer = tokens['viewer']!
+    const loaded = await loadScan(server, viewer)
+    assert(loaded.manifest !== null, 'the manifest is read')
+    assertEquals(loaded.scansRefused, true, 'the refusal of /scans is noted')
+    assertEquals(loaded.glbPath, `/worlds/project-p1/scans/${base}.opt.glb`)
+    assertEquals([loaded.glb.status, [...loaded.glb.body]], [200, [...OPTIMIZED]])
+    assertEquals(loaded.oldPath.status, 401, 'the optimizer\'s copy by its own address is refused a link holder')
+    const preview = previewScanGlb(loaded.manifest)!
+    const through = scanFilePath(preview.path, { worldSlug: 'project-p1', linkToken: true, scansRefused: true })
+    assertEquals(through, `/worlds/project-p1/scans/${base}.lod1.glb`)
+    const lod = await server.get(addAccessToken(through, viewer))
+    assertEquals([lod.status, [...lod.body]], [200, [...PREVIEW]])
+    // A signed-in person is not refused, so asks /scans for all of it, with a link token or without one.
+    const cookie = `cs_session=${encodeURIComponent(await companionSession())}`
+    for (const token of [viewer, null]) {
+      const own = await loadScan(server, token, cookie)
+      assertEquals([own.scansRefused, own.glbPath], [false, `/scans/${base}.opt.glb`])
+      assertEquals([own.glb.status, [...own.glb.body]], [200, [...OPTIMIZED]])
+    }
   } finally {
     await server.stop()
   }
@@ -118,11 +161,14 @@ test('the rule: the Place\'s route only for a link token that /scans refused', (
   const scan = { filename: 'a b.glb', glbUrl: '/scans/a%20b.glb' }
   const manifest = { artifacts: { optimized: { filename: 'a b.opt.glb', bytes: 1, draco: true, quantized: true }, lods: [] } }
   const access = (linkToken: boolean, scansRefused: boolean) => ({ worldSlug: 'project-p 1', linkToken, scansRefused })
-  assertEquals(scanGlbPath(scan, manifest, access(true, true)), '/worlds/project-p%201/scans/a%20b.glb', 'encoded, and the scan\'s own GLB')
+  assertEquals(scanGlbPath(scan, manifest, access(true, true)), '/worlds/project-p%201/scans/a%20b.opt.glb', 'encoded, and the optimizer\'s copy the manifest names')
+  assertEquals(scanGlbPath(scan, null, access(true, true)), '/worlds/project-p%201/scans/a%20b.glb', 'encoded, and the scan\'s own GLB')
   for (const [linkToken, refused] of [[false, false], [false, true], [true, false]] as const) {
     assertEquals(scanGlbPath(scan, manifest, access(linkToken, refused)), '/scans/a%20b.opt.glb')
     assertEquals(scanGlbPath(scan, null, access(linkToken, refused)), '/scans/a%20b.glb')
   }
+  // With no slug there is no Place to ask: the scan's own address, which says "sign in".
+  assertEquals(scanGlbPath(scan, manifest, { worldSlug: '', linkToken: true, scansRefused: true }), '/scans/a%20b.opt.glb')
 })
 
 test('a refusal counts whether this scan met it or another did meanwhile, and nothing else counts as one', async () => {
@@ -151,9 +197,11 @@ test('both editors load the GLB from where readScanSource says, and the desktop 
   assert(start > 0 && load.length > 0, 'the desktop editor\'s scan load')
   assertMatch(load, /const source = await readScanSource\(/, 'asked through the shared rule')
   // The page's own flag goes in and comes out: the next scan and the events stream read it.
-  assertMatch(load, /linkToken: Boolean\(accessToken\), scansRefused \}\)/, 'what the page already knows')
+  assertMatch(load, /\(path\) => withTransientRetry\(\(\) => fetch\(withAccessToken\(path\)\)\),\n\s*scanAccess,\n/, 'what the page already knows')
+  const access = editor.slice(editor.indexOf('function scanAccess('), editor.indexOf('\n}\n', editor.indexOf('function scanAccess(')))
+  assertMatch(access, /linkToken: Boolean\(accessToken\), scansRefused \}/)
   // With no slug the Place's own route cannot be asked, and a link holder gets no 3D.
-  assertMatch(load, /worldSlug: world\?\.shareSlug \?\? worldSlugFrom\(location\.search\),/)
+  assertMatch(access, /worldSlug: world\?\.shareSlug \?\? worldSlugFrom\(location\.search\),/)
   assertMatch(load, /if \(source\.scansRefused\) scansRefused = true\b/, 'and what this scan found')
   assertMatch(load, /await loadGlbRoot\(source\.glbPath\)/, 'the full GLB comes from where the rule says')
   assertMatch(load, /setScanStatus\(scan\.scanId, missingGeometry \? noGeometryStatus\(scan\.scanId\) : scanLoadFailureText\(message\)\)/, 'a failure is put in our own words')
@@ -191,6 +239,13 @@ test('a failed splat load is told without the address it asked for', async () =>
     assertMatch(said, /^Failed to load trained splat: .*(\(address\)|token=…)/)
   }
   assertEquals(splatLoadFailureText('Unsupported splat format'), 'Failed to load trained splat: Unsupported splat format')
+  // Read through the Place, the address names the Place and the file as well as the link's token.
+  const place = 'https://scan.example/worlds/project-p1/scans/1800000000000_home-walk.splat.ply?token=link-secret'
+  assertEquals(splatLoadFailureText(`Failed to fetch "${place}": 403 Forbidden`), 'Failed to load trained splat: the server answered 403.')
+  for (const message of [`Could not read ${place} (truncated)`, `Bad response [url:${place}]`, 'No file at /worlds/project-p1/scans/1800000000000_home-walk.splat.ply?token=link-secret.', 'file=/worlds/project-p1/scans/a.sog is short']) {
+    const said = splatLoadFailureText(message)
+    assertFalse(/link-secret|scan\.example|project-p1|home-walk|\.sog|\.ply/.test(said), said)
+  }
   // A splat a person added by its own address is told the same way, and its name in the list drops the query.
   assertEquals(splatLoadFailureText(`Failed to fetch "https://bucket.example/a.spz?X-Signature=link-secret": 403 Forbidden`, 'splat'), 'Failed to load splat: the server answered 403.')
   const editor = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')

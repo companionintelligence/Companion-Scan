@@ -10,6 +10,7 @@
  * other requests carry it (src/shared/access-token.ts).
  */
 import * as THREE from 'three'
+import { placeScanFilePath, worldScanFilePath } from '../shared/place-scan-files.ts'
 
 /**
  * The world a page opens: `?world=` if given, else the Place's own world for `?project=`, else `default`.
@@ -119,7 +120,8 @@ export function fullScanGlbPath(scan: { glbUrl: string }, manifest: Optimization
 /**
  * How this page may read scans, as it has found out. Once sign-in is on, `/scans/*` asks for a Companion session, so
  * someone who opened a view, comment or edit link was refused there and saw no 3D (EA-02), though the link's token may
- * read each scan's GLB through the Place's own route (server/main.ts, GET /worlds/:slug/scans/:filename).
+ * read what the Place lists through the Place's own routes (server/world/place_scan_files.ts): each scan's GLB, its
+ * trained splat, layers and floor plan, and the other files the editor reads.
  */
 export interface ScanAccess {
   /** The loaded world's share slug. */
@@ -130,26 +132,60 @@ export interface ScanAccess {
   scansRefused: boolean
 }
 
-/** True when this page reads scans through the Place: it holds a link's token and `/scans/*` has refused it. */
+/**
+ * True when this page reads scans through the Place: it holds a link's token, `/scans/*` has refused it, and the Place's
+ * slug is known to ask for the files with.
+ */
 export function readsScansThroughWorld(access: ScanAccess): boolean {
-  return access.linkToken && access.scansRefused
+  return access.linkToken && access.scansRefused && access.worldSlug !== ''
 }
 
 /**
- * A scan's own GLB through the Place that lists it. That route serves the scan's GLB only: not the optimized copy, its
- * previews, splats or plans, which stay behind the session.
+ * Where this page asks for a `/scans/...` path: the Place's route for the same file when it reads scans through the Place
+ * and the Place serves that file (src/shared/place-scan-files.ts), else the path as it is. A write, a download made on
+ * request and every other path stay as they are.
  */
-export function worldScanGlbPath(worldSlug: string, filename: string): string {
-  return `/worlds/${encodeURIComponent(worldSlug)}/scans/${encodeURIComponent(filename)}`
+export function scanFilePath(path: string, access: ScanAccess): string {
+  return readsScansThroughWorld(access) ? placeScanFilePath(path, access.worldSlug) : path
 }
 
-/** The GLB to show at full quality: through the Place for a link holder with no session, else {@link fullScanGlbPath}. */
+/**
+ * GETs a scan's file for a page: through the Place when the page reads that way ({@link scanFilePath}), and, when `/scans`
+ * itself refuses it, noted and asked again through the Place once. A page opened by a link finds out it has no session from
+ * its first refusal, which may be any file's, so no file needs to wait for the scan's GLB to say so.
+ *
+ * `request` fetches a served path (the caller's, so it carries the caller's token and options). `access` is what the page
+ * knows of itself, read before each request. `noteRefused` is called when `/scans` answered 401.
+ */
+export async function requestScanFile(
+  path: string,
+  request: (path: string) => Promise<Response>,
+  access: () => ScanAccess,
+  noteRefused: () => void,
+): Promise<Response> {
+  const first = scanFilePath(path, access())
+  const response = await request(first)
+  // Only `/scans` refusing the page says it has no session: the Place's own answer is its token's.
+  if (response.status !== 401 || first !== path) return response
+  noteRefused()
+  const again = scanFilePath(path, { ...access(), scansRefused: true })
+  if (again === path) return response
+  await response.body?.cancel().catch(() => undefined)
+  return await request(again)
+}
+
+/**
+ * The GLB to show at full quality: the optimizer's copy when the manifest has one, else the scan's own. For a link holder
+ * with no session it is the Place's route for that file, else {@link fullScanGlbPath}.
+ */
 export function scanGlbPath(
   scan: { filename: string; glbUrl: string },
   manifest: OptimizationManifest | null,
   access: ScanAccess,
 ): string {
-  return readsScansThroughWorld(access) ? worldScanGlbPath(access.worldSlug, scan.filename) : fullScanGlbPath(scan, manifest)
+  return readsScansThroughWorld(access)
+    ? worldScanFilePath(access.worldSlug, manifest?.artifacts.optimized?.filename ?? scan.filename)
+    : fullScanGlbPath(scan, manifest)
 }
 
 /**
@@ -158,7 +194,9 @@ export function scanGlbPath(
  *
  * `request` fetches a served path (the caller's, so it carries the caller's token). `access` is what the page knows of
  * itself, asked after the reply, so a refusal another scan met in the meantime counts for this one too. The answer's
- * `scansRefused` is that one or this scan's own, for the page to remember.
+ * `scansRefused` is that one or this scan's own, for the page to remember. A page that holds a link's token and finds
+ * `/scans` refusing it asks the Place for the manifest too, so the optimizer's copy and the previews reach it as they
+ * reach a signed-in person.
  */
 export async function readScanSource(
   scan: { filename: string; glbUrl: string },
@@ -166,18 +204,17 @@ export async function readScanSource(
   access: () => ScanAccess,
 ): Promise<{ manifest: OptimizationManifest | null; scansRefused: boolean; readonly glbPath: string }> {
   let refused = false
-  const manifest = await fetchOptimizationManifest(scan.filename, async (path) => {
-    const response = await request(path)
-    if (response.status === 401) refused = true
-    return response
-  })
+  const known = (): ScanAccess => {
+    const now = access()
+    return { ...now, scansRefused: now.scansRefused || refused }
+  }
+  const manifest = await fetchOptimizationManifest(scan.filename, (path) => requestScanFile(path, request, known, () => { refused = true }))
   return {
     manifest,
     scansRefused: access().scansRefused || refused,
     // Read when the file is asked for, which in the desktop editor is after the preview has loaded.
     get glbPath() {
-      const now = access()
-      return scanGlbPath(scan, manifest, { ...now, scansRefused: now.scansRefused || refused })
+      return scanGlbPath(scan, manifest, known())
     },
   }
 }
