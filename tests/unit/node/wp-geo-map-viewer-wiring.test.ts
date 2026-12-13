@@ -93,20 +93,31 @@ test('every world the editor reads redraws the scan rows\' names and notes, so a
 
   // viewer.ts's own two functions, with their types erased, over stand-in rows.
   const source = stripTypeScriptTypes(`${fn(viewer, 'showScanDetails')}\n}\n${fn(viewer, 'showWorldScanDetails')}\n}\n`)
-  const element = () => ({ textContent: '', hidden: false })
+  const element = () => ({ textContent: '', hidden: false, title: '', label: '', setAttribute(_: string, value: string) { this.label = value } })
   const name = element()
   const notes = element()
-  const rows = new Map([['scan-a', { querySelector: (selector: string) => (selector === '.scan-name' ? name : selector === '.scan-notes' ? notes : null) }]])
+  const remove = element()
+  const parts: Record<string, ReturnType<typeof element>> = { '.scan-name': name, '.scan-notes': notes, '.scan-delete-btn': remove }
+  const rows = new Map([['scan-a', { querySelector: (selector: string) => parts[selector] ?? null }]])
   const manifest: { name: string; notes?: string } = { name: 'kitchen', notes: 'old' }
   const world = { scans: [{ scanId: 'scan-a', name: 'Pantry' }] as Array<{ scanId: string; name: string; notes?: string }> }
   const show = new Function('world', 'loadedScans', 'scanItems', `${source}\nreturn showWorldScanDetails`)(world, new Map([['scan-a', { manifest }]]), rows) as () => void
 
   show()
   assert.deepEqual([name.textContent, notes.textContent, notes.hidden], ['Pantry', '', true])
+  assert.deepEqual([remove.title, remove.label], ['Delete Pantry', 'Delete scan Pantry'], 'the delete button names the scan as it is now')
   assert.deepEqual(manifest, { name: 'Pantry' }, 'the loaded scan says the same, its cleared notes gone')
   world.scans[0]!.notes = 'South side'
   show()
   assert.deepEqual([notes.textContent, notes.hidden, manifest.notes], ['South side', false, 'South side'])
+})
+
+test('the delete names the scan as it is when it is pressed, not as its row was built', () => {
+  const item = fn(viewer, 'buildScanItem')
+  assert.match(item, /const displayName = \(\) => \{\s*const row = world\?\.scans\.find\(\(candidate\) => candidate\.scanId === scan\.scanId\) \?\? scan/)
+  assert.match(item, /void removeScanFromServer\(scan, displayName\(\), deleteBtn\)/)
+  assert.match(item, /item\.append\(checkbox, details, deleteBtn, actions\)/, 'the row keeps its delete button beside its actions')
+  assert.match(fn(viewer, 'removeScanFromServer'), /confirm\(`Delete "\$\{displayName\}" from your Companion Server\?/)
 })
 
 test('the footprint on the map is the Room map\'s reading of the scan alone, in its own frame, so a floor plan in another frame is not drawn', () => {

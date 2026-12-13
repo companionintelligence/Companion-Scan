@@ -1869,16 +1869,20 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
     <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
   `
 
-  const displayName = scan.name || scan.filename.replace(/\.glb$/, '')
+  // Read when it is used: the scan can be renamed after its row was built (Name and notes, or another editor).
+  const displayName = () => {
+    const row = world?.scans.find((candidate) => candidate.scanId === scan.scanId) ?? scan
+    return row.name || row.filename.replace(/\.glb$/, '')
+  }
   const deleteBtn = document.createElement('button')
   deleteBtn.type = 'button'
   deleteBtn.className = 'scan-delete-btn'
   deleteBtn.textContent = '✕'
-  deleteBtn.title = `Delete ${displayName}`
-  deleteBtn.setAttribute('aria-label', `Delete scan ${displayName}`)
+  deleteBtn.title = `Delete ${displayName()}`
+  deleteBtn.setAttribute('aria-label', `Delete scan ${displayName()}`)
   deleteBtn.addEventListener('click', (event) => {
     event.stopPropagation()
-    void removeScanFromServer(scan, displayName, deleteBtn)
+    void removeScanFromServer(scan, displayName(), deleteBtn)
   })
 
   // The selected scan's own actions (the stylesheet shows them on the active row only): its place on the map (TAM-8) and
@@ -2062,6 +2066,11 @@ function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'n
   const item = scanItems.get(details.scanId)
   const nameEl = item?.querySelector<HTMLElement>('.scan-name')
   if (nameEl) nameEl.textContent = details.name
+  const deleteEl = item?.querySelector<HTMLButtonElement>('.scan-delete-btn')
+  if (deleteEl) {
+    deleteEl.title = `Delete ${details.name}`
+    deleteEl.setAttribute('aria-label', `Delete scan ${details.name}`)
+  }
   const notesEl = item?.querySelector<HTMLElement>('.scan-notes')
   if (notesEl) {
     notesEl.textContent = details.notes ?? ''
