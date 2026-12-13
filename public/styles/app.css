@@ -6169,6 +6169,7 @@ html:has(> body.page-viewer) {
         z-index: 50;
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         padding: 8px 10px;
         border: 1px solid var(--ci-line);
@@ -6176,7 +6177,7 @@ html:has(> body.page-viewer) {
         background: rgba(4,22,32,0.88);
       }
       .page-viewer #solved-splat-bar[hidden] { display: none; }
-      .page-viewer #solved-splat-back, .page-viewer #solved-splat-share {
+      .page-viewer #solved-splat-back, .page-viewer #solved-splat-share, .page-viewer #solved-splat-send, .page-viewer #solved-splat-scan {
         flex-shrink: 0;
         display: inline-flex;
         align-items: center;
@@ -6192,7 +6193,9 @@ html:has(> body.page-viewer) {
         text-decoration: none;
         cursor: pointer;
       }
-      .page-viewer #solved-splat-share[hidden] { display: none; }
+      .page-viewer #solved-splat-share[hidden], .page-viewer #solved-splat-send[hidden], .page-viewer #solved-splat-scan[hidden] { display: none; }
+      .page-viewer #solved-splat-scan { max-width: 40%; text-overflow: ellipsis; }
+      .page-viewer #solved-splat-send:disabled { opacity: 0.45; cursor: default; }
       .page-viewer #solved-splat-status {
         flex: 1;
         min-width: 0;

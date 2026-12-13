@@ -90,9 +90,11 @@ in `tests/unit/server/keyframe_routes.test.ts`.
 ## What comes next
 
 1. **The Quest app** sends `depth` and `meta.depth` with each keyframe (companion-unity).
-2. **`depth-reconstruct`** gets a runner whose first input is this measured depth. For each keyframe it lines the depth
-   up with the keyframe's own camera and writes `kf-NNNNN.depth.png`, in the format and with the per-frame coverage its
-   ticket specifies, and `FrameObservation.depthUrl` names it. Where a session has no measured depth, its ticket's
+2. **`depth-reconstruct`** has a runner whose first input is this measured depth: it fuses it, with a phone's grid where
+   that is registered to its picture, into the scan's lidar layer `<base>.lidar.glb`, coloured from the keyframes
+   (`server/layers/lidar_layer.ts`, `tests/unit/server/lidar_layer.test.ts`). Still to come: for each keyframe, the
+   depth lined up with the keyframe's own camera as `kf-NNNNN.depth.png`, in the format and with the per-frame coverage
+   its ticket specifies, named by `FrameObservation.depthUrl`. Where a session has no measured depth, its ticket's
    point-cloud source, or a monocular fallback, can follow.
 3. **Measured boxes per object.** Each detection's pixels are lifted with that depth. Views of one object are grouped,
    and an upright box is fitted from all of them, with a new `ObjectBox` basis for a measured multi-view box. The box

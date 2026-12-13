@@ -67,6 +67,7 @@ import {
 } from './session_deletion.ts'
 import { PART_SUFFIX } from './world/scan_store.ts'
 import { ROOM_PLAN_SUFFIX } from './room_plan.ts'
+import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, LAYERS_INDEX_SUFFIX, LIDAR_LAYER_SUFFIX, SPLAT_LAYER_SUFFIX } from '../src/shared/scan-layers.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
 
@@ -89,6 +90,13 @@ const PANOPTIC_LIFT_SUFFIXES = ['.panoptic.detections.json', '.panoptic-lift.man
  * panoptic-lift's files are: it describes the scan's room. main.ts serves it too, so it is in `splatSuffixes` as well.
  */
 const ROOM_SUFFIXES = [ROOM_PLAN_SUFFIX] as const
+
+/**
+ * The scan's layers (src/shared/scan-layers.ts): the lidar and splat GLBs, their index, and the depth-reconstruct run
+ * record. A layer is in the scan's frame and means nothing without it. main.ts serves the run record too, so it is in
+ * `splatSuffixes` as well.
+ */
+const LAYER_SUFFIXES = [LIDAR_LAYER_SUFFIX, SPLAT_LAYER_SUFFIX, LAYERS_INDEX_SUFFIX, DEPTH_RECONSTRUCT_MANIFEST_SUFFIX] as const
 
 /** The folder under the scans directory that SenseNova jobs write into, one folder per job. */
 const SENSENOVA_DIR = '.sensenova'
@@ -207,6 +215,7 @@ export async function removeScanFiles(opts: {
     LINGBOT_GLB_SUFFIX,
     ...PANOPTIC_LIFT_SUFFIXES,
     ...ROOM_SUFFIXES,
+    ...LAYER_SUFFIXES,
     ...opts.splatSuffixes,
   ])].map((suffix) => `${scansDir}/${base}${suffix}`)
   for (const path of derivedFiles) count(await removeEntry(path, false), () => (result.derived += 1))
@@ -380,7 +389,7 @@ export function isServedFileOfScanBeingDeleted(name: string, splatSuffixes: read
     const base = filename.replace(/\.glb$/, '')
     if (name === filename || name === base || name === `${base}.json`) return true
     if (name === `${base}.4d` || name === `${base}${INTERACTIVE_ASSET_DIR_SUFFIX}`) return true
-    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...ROOM_SUFFIXES, ...splatSuffixes]
+    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...ROOM_SUFFIXES, ...LAYER_SUFFIXES, ...splatSuffixes]
     if (suffixes.some((suffix) => name === `${base}${suffix}`)) return true
   }
   return false

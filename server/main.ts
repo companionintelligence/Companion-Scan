@@ -8,6 +8,9 @@
  * GET  /scans/:filename    → model/gltf-binary (source or derived artifact)
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
  * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
+ * GET  /scans/:filename/layers         → { scan, layers: [records] }: the scan's layer files on disk (src/shared/scan-layers.ts)
+ * GET  /scans/:filename/bundle.glb     → the scan's scene with one node per layer, made on request (server/layers/layer_bundle.ts)
+ * POST /scans/:filename/splat-layer?trained=scan-session|own-session  application/octet-stream SplatKit PLY → 201|200 { layer, replaced, bytes }: a splat made on a device, as the scan's splat layer; owner only (server/layers/device_splat_route.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
  * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone)
  * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset)
@@ -106,7 +109,6 @@ import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText } from '../src/geo/
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
 import { optimizeScan } from './pipeline.ts'
 import {
-  findDuplicateWorldJob,
   isLostWorldJob,
   lostWorldJobs,
   recoverStuckWorldJobs,
@@ -251,12 +253,12 @@ import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, rev
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
-  waitingKeyFor,
   floorPlanFollowsReconstruct,
   jobNeedsCredential,
   jobNeedsScan,
   panopticLiftFollowsScan,
   parseJobRequest,
+  reuseWorldJob,
 } from './world/job_request.ts'
 import { runLingBotMapReconstruction } from './lingbot-map/lingbot_map.ts'
 import { runColmapPoses } from './colmap/colmap_poses.ts'
@@ -284,6 +286,14 @@ import { holdoutNote } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
 import { cleanNote } from './splat/splat_clean.ts'
 import { removeSplatDerivativesOfPreviousRun, runSplatFinish } from './splat/splat_finish.ts'
+import { runLidarLayer, sessionHasFusableDepth } from './layers/lidar_layer.ts'
+import { placeSplatLayer, splatPlacementForScan } from './layers/splat_layer.ts'
+import { presentScanLayers } from './layers/scan_layers.ts'
+import { BundleBusyError, layerBundleOnce } from './layers/layer_bundle.ts'
+import { registerDeviceSplatRoute, type DeviceSplatRouteDeps } from './layers/device_splat_route.ts'
+import type { ExportLayerSource } from './layers/export_layers.ts'
+import { UncarriedSplatExtensionError } from './layers/khr_gaussian_splatting.ts'
+import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb } from '../src/shared/scan-layers.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
@@ -300,6 +310,7 @@ import {
   registerPortalAuth,
   requireScanSession,
   scanSessionFor,
+  sessionClaimsFor,
   setFallbackSessionSecret,
   signInEnabled,
 } from './portal_auth.ts'
@@ -1394,9 +1405,22 @@ app.post('/upload-scan', async (c) => {
 })
 
 /** True for pipeline-derived artifacts that shouldn't appear in the scan list: the optimizer's `.opt.glb` and
- * `.lodN.glb`, and LingBot-Map's `.lingbot.glb` point cloud, which is a layer of its scan, not a scan (F-30). */
-function isDerivedScanFile(name: string): boolean {
-  return /\.(opt|lod\d+|lingbot)\.glb$/.test(name)
+ * `.lodN.glb`, LingBot-Map's `.lingbot.glb` point cloud, which is a layer of its scan, not a scan (F-30), and the
+ * scan's `.lidar.glb` and `.splat.glb` layers, which are layers only while their scan is beside them
+ * (src/shared/scan-layers.ts, the one rule for all of them). `files` is the scans folder as a listing just read it;
+ * without it the scan is looked for on disk, which only a layer-like name asks for. */
+function isDerivedScanFile(name: string, files?: ReadonlySet<string>): boolean {
+  return isDerivedScanGlb(name, files ? (scan) => files.has(scan) : isStoredFile)
+}
+
+/** Whether `name` is a file in the scans folder now. Synchronous, for isDerivedScanFile's callers that are. */
+function isStoredFile(name: string): boolean {
+  if (name.includes('/') || name.includes('\\')) return false
+  try {
+    return statSync(`${SCANS_DIR}/${name}`).isFile()
+  } catch {
+    return false
+  }
 }
 
 /** The Place an upload's sidecar text files the scan under, or null (not JSON, or no Place). */
@@ -1435,9 +1459,11 @@ app.get('/scans', async (c) => {
     const optimizeScanJobs = jobWorld.jobs.filter(j => j.type === 'optimize-scan')
     // Once per call, as listStoredScans does: readScanMeta finds the session a scan was made from in it.
     const sessionIndex = await loadSessionIndex(SESSIONS_DIR)
-    for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
+    const listing = await fs.readdir(SCANS_DIR, { withFileTypes: true })
+    const files = new Set(listing.filter((entry) => entry.isFile()).map((entry) => entry.name))
+    for (const entry of listing) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
-      if (isDerivedScanFile(entry.name)) continue
+      if (isDerivedScanFile(entry.name, files)) continue
       // Its deletion has been asked for, and may be waiting for a job to stop (server/scan_deletion.ts).
       if (scanIsBeingDeleted(entry.name)) continue
       const stat = await fs.stat(`${SCANS_DIR}/${entry.name}`)
@@ -1520,6 +1546,102 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
     console.error('[point-cloud las error]', err)
     return c.json({ error: 'Internal server error' }, 500)
   }
+})
+
+// The scan's layers (src/shared/scan-layers.ts): the records of `<base>.layers.json` whose file is on disk. A scan with
+// none answers an empty list. Registered before /scans/:base/:frame, which would answer 404.
+app.get('/scans/:filename/layers', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  if (!(await fs.stat(`${SCANS_DIR}/${filename}`).then((info) => info.isFile(), () => false))) return c.json({ error: 'Scan not found' }, 404)
+  return c.json(await presentScanLayers(SCANS_DIR, filename), 200, {
+    ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+    'Cache-Control': 'private, no-store',
+  })
+})
+
+// The scan's scene and one node per layer in one GLB, made on request and never stored (server/layers/layer_bundle.ts).
+// One build per scan is shared by the requests that ask meanwhile; past BUNDLE_BUILDS_AT_ONCE builds of other scans
+// the answer is 503 with Retry-After, and a scan whose splat carries an extension this server cannot write back is
+// answered 422.
+app.get('/scans/:filename/bundle.glb', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  if (!(await fs.stat(`${SCANS_DIR}/${filename}`).then((info) => info.isFile(), () => false))) return c.json({ error: 'Scan not found' }, 404)
+  const corsHeaders = originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST)
+  try {
+    const bundle = await layerBundleOnce(SCANS_DIR, filename)
+    if (bundle.skipped.length > 0) console.warn(`[bundle] ${filename}: left out ${bundle.skipped.map((s) => `${s.id} (${s.reason})`).join(', ')}`)
+    return new Response(bundle.bytes, {
+      headers: {
+        'Content-Type': 'model/gltf-binary',
+        'Content-Disposition': `attachment; filename="${filename.replace(/\.glb$/, '')}.bundle.glb"`,
+        'X-Content-Type-Options': 'nosniff',
+        ...corsHeaders,
+        // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
+        'Cache-Control': 'private, no-store',
+      },
+    })
+  } catch (err) {
+    // Both messages are sentences written for the person. They still go through errorMessage, which cuts server paths,
+    // because main.ts echoes no raw error message (tests/unit/server/server_core_paths.test.ts).
+    if (err instanceof BundleBusyError) {
+      return c.json({ error: errorMessage(err), code: 'busy', retryAfterSeconds: err.retryAfterSeconds }, 503, {
+        ...corsHeaders,
+        'Retry-After': String(err.retryAfterSeconds),
+      })
+    }
+    if (err instanceof UncarriedSplatExtensionError) {
+      return c.json({ error: errorMessage(err), code: 'splat-extension-not-carried', extensions: err.extensions }, 422, corsHeaders)
+    }
+    console.error('[bundle error]', err)
+    return c.json({ error: 'Internal server error' }, 500)
+  }
+})
+
+/**
+ * Who may send a scan its splat layer (POST /scans/:filename/splat-layer): the scan's owner, as this server knows one.
+ *
+ *  - With the session guard on, the Companion session it let in. A POST carries one in a header only (a URL token is
+ *    never one for a POST: portal_auth.ts scanSessionFor). Every allowlisted account is an owner here: a sign-in lands it
+ *    on the default world's owner link (ownerDestination, below), and nothing in this server records who made a scan.
+ *  - Otherwise, an owner token, as `?token=` or Bearer, of the scan's own world: its Place's when it is filed under one,
+ *    else `default` (worldOfStoredScan). worldAccess(…, 'owner', { requireToken: true }), as the owner's routes of a
+ *    Place's visual maps ask it of the Place's own world (server/vps/vps_map_routes.ts). Never a world the request
+ *    names: anyone may make a world (POST /worlds) and holds its owner token, and a world made for a Place lists that
+ *    Place's scans. The open install's editor, with no token, is not an owner.
+ *
+ * Where a scan comes to record the account that made it (`owner` in its sidecar), the first case is where that is
+ * compared with the session's: tests/unit/server/server_core_device_splat.test.ts holds both cases.
+ *
+ * A 401 names what is missing, so an app can say what would let the send in, true in the mode the server is in: `code:
+ * 'needs-session'` with sign-in on (the guard in front of the route answers so too: portal_auth.ts requireScanSession),
+ * where an owner's link cannot help, as a URL token never counts for a POST; `code: 'needs-owner-token'` with it off,
+ * where there is no signing in (src/viewer/device-splat-send.ts sendRefusalText).
+ */
+const deviceSplatOwnerGate: DeviceSplatRouteDeps['ownerGate'] = async (c, scanFile) => {
+  if (SESSION_GUARD_ON) {
+    if (await scanSessionFor(c, scanAuthCfg)) return null
+    return c.json({ error: 'Sign in with your Companion Account to send a splat to this scan.', code: 'needs-session' }, 401)
+  }
+  const world = await findWorld((await worldOfStoredScan(scanFile)).slug)
+  if (!world || !world.scans.some((scan) => scan.filename === scanFile)) return c.json({ error: 'Scan not found', code: 'not-found' }, 404)
+  const { denied } = await worldAccess(c, world, 'owner', { requireToken: true })
+  // worldAccess's 401 is for a request with no token at all.
+  if (denied?.status === 401) {
+    return c.json({ error: 'Only the scan\'s owner may send it a splat: send the owner token of the scan\'s own world, as ?token= or Bearer.', code: 'needs-owner-token' }, 401)
+  }
+  return denied
+}
+
+// A splat made on a device, as the scan's splat layer (server/layers/device_splat_route.ts). The `/scans/*` guards above
+// run first: the session guard, and the 404 for a scan being deleted.
+registerDeviceSplatRoute(app, {
+  scansDir: SCANS_DIR,
+  safeScanName,
+  isDerivedScanFile: (name) => isDerivedScanFile(name),
+  ownerGate: deviceSplatOwnerGate,
+  scanIsBeingDeleted,
 })
 
 // GET /scans/:filename/capture-review, read-only. Registered before /scans/:base/:frame, which would answer it with a 404.
@@ -1606,6 +1728,8 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
   { suffix: '.splat-detect.manifest.json', mime: 'application/json' },
   { suffix: '.splat-finish.manifest.json', mime: 'application/json' },
   { suffix: '.splat-align.manifest.json', mime: 'application/json' },
+  // The depth-reconstruct run record (server/layers/lidar_layer.ts); its job's artifact links here.
+  { suffix: DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, mime: 'application/json' },
   { suffix: '.floor-plan.manifest.json', mime: 'application/json' },
   { suffix: '.floor-plan.json', mime: 'application/json' },
   // Written by the upload itself, not a job (server/room_plan.ts). server/scan_deletion.ts takes it whatever is served here.
@@ -1672,7 +1796,7 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
   const filename = c.req.param('filename')
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)
@@ -2420,6 +2544,8 @@ app.post('/sessions/:id/finalize', async (c) => {
         } catch {
           await enqueueOptimizeScanJob(glbFilename)
         }
+        // The session's depth maps become the scan's lidar layer. Not awaited: a layer must never slow a finalize.
+        void queueLidarLayerOnFinalize(glbFilename, dir)
       } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
     }
     // `record` is `Record<string, unknown>` (read back from session.json), but
@@ -3427,9 +3553,11 @@ app.post('/takes/:takeId/sync', async (c) => {
 app.get('/scan-locations', async (c) => {
   try {
     const locations: Record<string, unknown>[] = []
-    for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
+    const listing = await fs.readdir(SCANS_DIR, { withFileTypes: true })
+    const files = new Set(listing.filter((entry) => entry.isFile()).map((entry) => entry.name))
+    for (const entry of listing) {
       if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
-      if (isDerivedScanFile(entry.name)) continue // .opt/.lodN artifacts have no companion .json
+      if (isDerivedScanFile(entry.name, files)) continue // .opt/.lodN artifacts have no companion .json
       // A scan whose deletion has been asked for is not listed, also while it waits for a job to stop (C-01).
       if (scanIsBeingDeleted(entry.name)) continue
       const metaPath = `${SCANS_DIR}/${entry.name.replace(/\.glb$/, '.json')}`
@@ -3662,9 +3790,11 @@ const SCAN_LIST_CONCURRENCY = 64
 
 async function listStoredScans(): Promise<StoredScanInfo[]> {
   const names: string[] = []
-  for (const entry of await fs.readdir(SCANS_DIR, { withFileTypes: true })) {
+  const listing = await fs.readdir(SCANS_DIR, { withFileTypes: true })
+  const files = new Set(listing.filter((entry) => entry.isFile()).map((entry) => entry.name))
+  for (const entry of listing) {
     if (!entry.isFile() || !entry.name.endsWith('.glb')) continue
-    if (isDerivedScanFile(entry.name)) continue // .opt/.lodN artifacts aren't standalone scans
+    if (isDerivedScanFile(entry.name, files)) continue // .opt/.lodN artifacts aren't standalone scans
     names.push(entry.name)
   }
 
@@ -4439,14 +4569,15 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
 
 /**
  * Takes out of `world` the rows of files that are not scans (isDerivedScanFile), with the patches and comments that name
- * them. Its jobs stay: they are the record of what ran. Returns whether anything went.
+ * them. Its jobs stay: they are the record of what ran. Returns whether anything went. A row with a layer-like name
+ * whose scan is not beside it is a scan uploaded under that name (`<ts>_room.splat.glb`), and it stays with all it has.
  */
 function dropDerivedFileRows(world: WorldProject): boolean {
   const derived = world.scans.filter((scan) => isDerivedScanFile(scan.filename))
   if (derived.length === 0) return false
   const ids = new Set(derived.map((scan) => scan.scanId))
   const filenames = new Set(derived.map((scan) => scan.filename))
-  world.scans = world.scans.filter((scan) => !isDerivedScanFile(scan.filename))
+  world.scans = world.scans.filter((scan) => !derived.includes(scan))
   world.editPatches = world.editPatches.filter((patch) => !(patch.scanId && ids.has(patch.scanId)) && !filenames.has(patch.targetId))
   world.comments = (world.comments ?? []).filter((comment) => !(comment.scanId && ids.has(comment.scanId)))
   console.log(`[worlds] '${world.shareSlug}': took out ${derived.length} row(s) for derived files that are not scans`)
@@ -4710,15 +4841,11 @@ function findOrCreateWorldJob(
   // the same type+target in this world instead of creating a duplicate —
   // jobs.ts:88-93's exact predicate, applied per-world.
   // The key is the scan or file, or the world for the whole-world types, and then what the request asks for: another
-  // prompt, model or keyframe is another job (server/world/job_request.ts dedupeKeyFor, FN-148).
-  // A job that nothing will run (its runner ended without recording how) is not the one to hand a request back to.
-  const existing = findDuplicateWorldJob(
-    world.jobs,
-    type,
-    dedupeKeyFor({ type, scanId, payload }),
-    waitingKeyFor({ type, payload }),
-    (job) => isLostWorldJob(job, worldJobPump),
-  )
+  // prompt, model or keyframe is another job (server/world/job_request.ts dedupeKeyFor, FN-148). An export asked for its
+  // layers is not served by one that was not: a waiting one is asked for them too, and a running one gets a new job
+  // after it (reuseWorldJob). A job that nothing will run (its runner ended without recording how) is not the one to
+  // hand a request back to.
+  const existing = reuseWorldJob(world.jobs, { type, scanId, payload }, (job) => isLostWorldJob(job, worldJobPump))
   if (existing) return { job: existing, created: false }
 
   const now = new Date().toISOString()
@@ -4925,6 +5052,30 @@ async function queueFloorPlanOnUpload(filename: string, metaText: string | null)
 }
 
 /**
+ * A session has been finalized with its scan on disk and with depth maps the lidar layer can place among its frames:
+ * queue the depth-reconstruct job that fuses them into the scan's lidar layer (server/layers/lidar_layer.ts), unless
+ * LIDAR_LAYER_AUTO=0. Filed in the scan's own world, as queueFloorPlanOnUpload files its job. A failure is logged and
+ * nothing more: the editor's job menu queues the same job, and so does a later finalize.
+ */
+async function queueLidarLayerOnFinalize(filename: string, sessionPath: string): Promise<void> {
+  if (process.env.LIDAR_LAYER_AUTO === '0') return
+  try {
+    // ARCore's unverified grids alone would only make a run that skips.
+    if (!(await sessionHasFusableDepth(sessionPath))) return
+    const place = await worldOfStoredScan(filename)
+    if (place.projectId) await loadProjectWorld(place.projectId)
+    const { world, value: job } = await updateWorld(place.slug, (world) => {
+      const scan = world.scans.find((candidate) => candidate.filename === filename)
+      return scan ? createWorldJob(world, 'depth-reconstruct', scan.scanId, { source: 'finalize' }) : null
+    })
+    if (job) await completeJobSoon(world.shareSlug, job.jobId)
+    else console.warn(`[depth-reconstruct] ${filename} is in no world yet, so its lidar layer was not queued`)
+  } catch (err) {
+    console.warn(`[depth-reconstruct] could not queue the lidar layer of ${filename}:`, err)
+  }
+}
+
+/**
  * Enqueues a WorldJob for execution and kicks the single-flight pump — does
  * not itself wait for the job to run (matches the previous behaviour: the
  * old `setTimeout(..., 25)` body also returned long before its callback
@@ -5034,6 +5185,8 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
             ? 'splat-analyzer'
             : job.type === 'splat-finish'
               ? 'splat-transform'
+              : job.type === 'depth-reconstruct'
+              ? 'depth-fusion'
               : job.type === 'person-4d-reconstruct'
                 ? '4d-capture'
                 : job.type === 'thing-interactive-asset'
@@ -5112,6 +5265,11 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
+    if (job.type === 'depth-reconstruct') {
+      await _runDepthReconstructJob(slug, jobId, signal)
+      return
+    }
+
     if (job.type === 'sensenova-vision') {
       await _runSenseNovaVisionJob(slug, jobId, signal)
       return
@@ -5167,7 +5325,7 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
-    // Generic placeholder-type completion path (the six WorldJobTypes with
+    // Generic placeholder-type completion path (the five WorldJobTypes with
     // no dedicated runner — ADR 0003 "Placeholder WorldJobTypes"). Was its
     // own detached `setTimeout(..., 650)`; now `await sleep(650)` so the pump
     // waits for it to settle before dequeuing the next entry, per ADR 0003
@@ -5326,6 +5484,31 @@ async function scanGlbBytesForExport(filename: string): Promise<Uint8Array | nul
 }
 
 /**
+ * Each scan's layers, for an export that asks for them (`payload.includeLayers`, G16): the records whose file is on disk
+ * (presentScanLayers), each with its file's size, and read only if the composer takes it (server/layers/export_layers.ts),
+ * so a splat over the export's budget is never loaded.
+ */
+async function exportLayerSources(scans: readonly ScanManifest[]): Promise<Map<string, ExportLayerSource[]>> {
+  const byScan = new Map<string, ExportLayerSource[]>()
+  for (const scan of scans) {
+    const sources: ExportLayerSource[] = []
+    for (const record of (await presentScanLayers(SCANS_DIR, scan.filename)).layers) {
+      const path = `${SCANS_DIR}/${record.file}`
+      let bytes: number
+      try {
+        bytes = (await fs.stat(path)).size
+      } catch {
+        // Gone since it was listed, and the layer with it.
+        continue
+      }
+      sources.push({ record, bytes, read: async () => readScanGlb(await readBytes(path)) })
+    }
+    if (sources.length > 0) byScan.set(scan.scanId, sources)
+  }
+  return byScan
+}
+
+/**
  * `export-world`: one tagged glTF for the whole Place (world_export.ts). Reads
  * each scan's GLB as the viewer does, composes them in the Place frame, and
  * writes `<slug>.world.glb` beside the world manifest. Any scan that could not
@@ -5351,7 +5534,10 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
 
     // A GeoPose in the export is off unless the job asks for it (payload.includeGeoPose).
     const includeGeoPose = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeGeoPose'] === true
-    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose })
+    // So are the scans' layers (payload.includeLayers), each under its scan's node, within one splat budget (G16).
+    const includeLayers = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeLayers'] === true
+    const scanLayers = includeLayers ? await exportLayerSources(world.scans.filter((scan) => scanGlbs.has(scan.scanId))) : undefined
+    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers })
     stopIfOverdue(signal)
     const path = worldExportPath(slug)
     const tmp = `${path}.${crypto.randomUUID()}.tmp`
@@ -5365,8 +5551,9 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     }
 
     const warnings = [...exported.warnings, ...unreadable]
-    const summary = `Exported ${exported.scanCount} scan${exported.scanCount === 1 ? '' : 's'} and ` +
-      `${exported.thingCount} Thing${exported.thingCount === 1 ? '' : 's'} to ${safeSlug(slug)}.world.glb.`
+    const summary = `Exported ${exported.scanCount} scan${exported.scanCount === 1 ? '' : 's'}` +
+      (includeLayers ? `, ${exported.layerCount} layer${exported.layerCount === 1 ? '' : 's'}` : '') +
+      ` and ${exported.thingCount} Thing${exported.thingCount === 1 ? '' : 's'} to ${safeSlug(slug)}.world.glb.`
     const result = [summary, ...warnings].join(' ')
 
     await commitWorldJob(slug, jobId, (currentJob) => {
@@ -5382,6 +5569,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
           thingCount: exported.thingCount,
           missingScans: exported.missingScans,
           warnings,
+          ...(includeLayers ? { layerCount: exported.layerCount, layersLeftOut: exported.layersLeftOut } : {}),
         },
       }]
       currentJob.progress = 1
@@ -5537,6 +5725,17 @@ async function _runSplatAlignJob(slug: string, jobId: string): Promise<void> {
         await writeJsonAtomic(metaPath, withReplacedCalibration(meta, result.calibration))
       } catch (err) {
         console.error(`[splat-align] failed to persist calibration for ${scan.filename}:`, err)
+      }
+    }
+
+    // A splat layer made before this fit was placed without it: move it to where the fit puts the splat. Only its node
+    // changes (server/layers/splat_layer.ts), and a layer that cannot be moved never fails the alignment.
+    if (result.status === 'ok') {
+      try {
+        const { placement } = await splatPlacementForScan(SCANS_DIR, scan.filename, scanMetaPath(scan.filename))
+        await placeSplatLayer(SCANS_DIR, scan.filename, placement)
+      } catch (err) {
+        console.error(`[splat-align] could not move the splat layer of ${scan.filename}:`, err)
       }
     }
 
@@ -6836,6 +7035,66 @@ function placeRegisterSfmHost(): PlaceRegisterSfmHost {
   }
 }
 
+/**
+ * depth-reconstruct: the session's measured depth maps fused into the scan's lidar layer, `<base>.lidar.glb`, and its
+ * record in `<base>.layers.json` (server/layers/lidar_layer.ts). Re-runnable: a run replaces the layer and its record.
+ * Queued from the editor's job menu, and by a finalize whose session has depth (queueLidarLayerOnFinalize).
+ */
+async function _runDepthReconstructJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  try {
+    const start = await claimSessionJob(slug, jobId)
+    if (!start) return
+    const { scan, sessionId, sessionPath } = start
+    const base = scan.filename.replace(/\.glb$/, '')
+    const result = await runLidarLayer({
+      sessionDir: sessionPath,
+      scansDir: SCANS_DIR,
+      scanFile: scan.filename,
+      provenance: { sessionId, scanId: scan.scanId },
+      signal,
+    })
+    const manifestUrl = `/scans/${encodeURIComponent(`${base}${DEPTH_RECONSTRUCT_MANIFEST_SUFFIX}`)}`
+    await commitWorldJob(slug, jobId, (currentJob) => {
+      currentJob.progress = 1
+      if (result.status === 'ok' && result.layerFile && result.record) {
+        const frames = result.manifest.keyframes
+        const left = frames ? frames.withDepth - frames.used : 0
+        currentJob.status = 'completed'
+        currentJob.result = `Fused ${frames?.used ?? 0} depth map(s) into ${result.record.count} LiDAR point(s), ` +
+          `${result.manifest.colouredPoints ?? 0} coloured from the keyframes.` +
+          (left > 0 ? ` ${left} depth map(s) were left out; the manifest says why.` : '')
+        currentJob.artifacts = [{
+          type: 'lidar-points',
+          label: `${scan.name} LiDAR points`,
+          url: `/scans/${encodeURIComponent(result.layerFile)}`,
+          metadata: {
+            points: result.record.count,
+            layersUrl: `/scans/${encodeURIComponent(scan.filename)}/layers`,
+            manifestUrl,
+          },
+        }]
+      } else if (result.status === 'skipped') {
+        currentJob.status = 'completed'
+        currentJob.result = `Depth reconstruct skipped: ${result.manifest.skippedReason ?? 'unknown reason'}`
+        currentJob.artifacts = [{
+          type: 'depth-reconstruct-skip',
+          label: 'Depth reconstruct skipped',
+          url: manifestUrl,
+          metadata: { skippedReason: result.manifest.skippedReason ?? null, remediation: result.manifest.remediation ?? null },
+        }]
+      } else {
+        currentJob.status = 'failed'
+        currentJob.error = result.manifest.error ?? 'depth-reconstruct failed'
+        currentJob.result = currentJob.error
+      }
+      currentJob.updatedAt = new Date().toISOString()
+    })
+  } catch (err) {
+    console.error('[depth-reconstruct job error]', err)
+    await failWorldJob(slug, jobId, errorMessage(err))
+  }
+}
+
 async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
     const claimed = await claimJobScan(slug, jobId)
@@ -6847,6 +7106,9 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
     const outputSogPath = `${SCANS_DIR}/${base}.sog`
     const outputCompressedPlyPath = `${SCANS_DIR}/${base}.compressed.ply`
     const manifestPath = `${SCANS_DIR}/${base}.splat-finish.manifest.json`
+    // The splat layer goes where the editor would draw the splat: the trainer's frame, a splat-align fit, the scan's
+    // calibration (server/layers/splat_layer.ts). A later splat-align moves it again (_runSplatAlignJob).
+    const { placement, trainTool } = await splatPlacementForScan(SCANS_DIR, scan.filename, scanMetaPath(scan.filename))
     const result = await runSplatFinish({
       splatPlyPath,
       outputSogPath,
@@ -6855,6 +7117,7 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
       signal,
       provenance: { sessionId: scan.sessionId ?? undefined, scanId: scan.scanId },
       clean: SPLAT_FINISH_CLEAN,
+      splatLayer: { scanFile: scan.filename, scansDir: SCANS_DIR, placement, source: { trainer: trainTool } },
     })
 
     await commitWorldJob(slug, jobId, (currentJob, current) => {
@@ -6866,7 +7129,7 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
         currentJob.status = 'completed'
         currentJob.result = (noSog
           ? `Splat finished with splat-transform. The .compressed.ply is ready for delivery; no .sog was written: ${noSog}`
-          : jobResultFor(currentJob)) + cleanNote(result.manifest.clean)
+          : jobResultFor(currentJob)) + cleanNote(result.manifest.clean, Boolean(result.manifest.splatGlbPath))
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         currentJob.artifacts ??= []
         currentJob.artifacts.push({
@@ -6881,6 +7144,21 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
             manifestUrl: `/scans/${encodeURIComponent(`${base}.splat-finish.manifest.json`)}`,
           },
         })
+        // The splat layer is the third output, and one that could not be made does not fail the other two.
+        if (result.manifest.splatGlbPath) {
+          currentJob.artifacts.push({
+            type: 'gaussian-splat',
+            label: `${scan.name} splat layer (.glb)`,
+            url: `/scans/${encodeURIComponent(result.manifest.splatGlbPath)}`,
+            metadata: {
+              placement: result.manifest.splatGlbPlacement ?? null,
+              bytes: result.sizes?.splatGlbBytes ?? null,
+              layersUrl: `/scans/${encodeURIComponent(scan.filename)}/layers`,
+            },
+          })
+        } else if (result.manifest.splatGlbError) {
+          currentJob.result = `${currentJob.result} The splat layer was not written: see the manifest.`
+        }
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
@@ -6946,7 +7224,7 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     // optimizeScan (server/pipeline.ts) cannot stop part way; its outputs are not written once the deadline has passed.
     stopIfOverdue(signal)
     if (result.skipped) {
-      // A file the optimizer must not touch (a Gaussian splat): it stays as it was uploaded, and nothing is written
+      // A file the optimizer must not touch (a Gaussian splat and nothing else): it stays as it was uploaded, and nothing is written
       // beside it, not even a copy of it under the optimized name. The job says so, as every runner that does nothing does.
       console.log(`[world-jobs] ${filename}: optimize skipped, ${result.skipped}`)
       await commitWorldJob(slug, jobId, (currentJob) => {
@@ -7365,7 +7643,7 @@ function readyStatusFor(scan: ScanManifest): ScanManifestStatus {
 function applyCompletedJobToWorld(job: WorldJob, world: WorldProject): void {
   const scan = scanForJob(job, world)
   if (!scan) return
-  // The six placeholder types (src/shared/placeholder-jobs.ts) are deliberately absent: they compute nothing, so
+  // The five placeholder types (src/shared/placeholder-jobs.ts) are deliberately absent: they compute nothing, so
   // they have no outcome to record on a scan. align-scan used to stamp 'aligned', and semantic-pass, extract-layers
   // and merge-points set the status again from the capture's quality, which cleared a 'needs-rescan' or
   // 'needs-review' verdict that no job had re-judged.
@@ -7411,15 +7689,18 @@ function splatTrainResult(tool: string): string {
 
 function jobResultFor(job: WorldJob): string {
   switch (job.type) {
-    // The six types with no worker. What a completed one says is src/shared/placeholder-jobs.ts's:
+    // The five types with no worker. What a completed one says is src/shared/placeholder-jobs.ts's:
     // it starts with 'No-op:', which the editor's job list prints.
     case 'ingest':
     case 'extract-layers':
     case 'align-scan':
     case 'merge-points':
     case 'semantic-pass':
-    case 'depth-reconstruct':
       return placeholderJobResult(job.type)
+    case 'depth-reconstruct':
+      // Dead branch at runtime: _runDepthReconstructJob writes the run's own sentence. Present so this switch stays
+      // exhaustive under `npm run typecheck:server`.
+      return "The session's depth maps were fused into the scan's lidar layer."
     case 'thing-correspondence':
       return 'Thing correspondence resolved scan observations into durable cross-session objects.'
     case 'lingbot-map-reconstruct':
@@ -7510,12 +7791,8 @@ function jobArtifactsFor(job: WorldJob, world: WorldProject): WorldJob['artifact
         metadata: { detections: scan.detectionCount ?? 0, ontology: 'companion-scan-v1' },
       }] : []
     case 'depth-reconstruct':
-      return scan ? [{
-        type: 'depth-plan',
-        label: `${scan.name} depth reconstruction inputs`,
-        url: scan.frameSetUrl,
-        metadata: { sessionId: scan.sessionId, keyframes: scan.qualitySummary?.keyframeCount ?? null },
-      }] : []
+      // Dead branch at runtime, like the result above: the runner lists the layer it wrote.
+      return []
     case 'keyframe-purge':
     case 'scan-delete':
     case 'session-delete':

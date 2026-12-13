@@ -407,6 +407,8 @@ fn settle(
         let _ = fs::remove_dir_all(dir.join("session"));
         return Ok(json!({
             "gaussians": done.get("gaussians"),
+            // The background shell's rows, at the end of the PLY: a splat sent to the server leaves them out.
+            "background": done.get("background"),
             "frames": done.get("frames"),
             "iterations": done.get("iterations"),
             "seconds": done.get("seconds"),

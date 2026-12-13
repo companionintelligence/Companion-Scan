@@ -452,12 +452,12 @@ The two senses of "4D" are distinguished in ADR 0006.
 | `align-scan` | ⚠ | `alignment-report` (`method: local-placeholder-open3d-ready`, labelled a placeholder); moves nothing and sets no status; the result says `No-op:`; not offered in the editor |
 | `merge-points` | ⚠ | `merge-points-report`; job list only |
 | `semantic-pass` | ⚠ | `semantic-report`; job list only |
-| `depth-reconstruct` | ⚠ | `depth-plan`; job list only |
+| `depth-reconstruct` | ✅ | `.lidar.glb` + `.layers.json` + manifest: the session's depth maps fused into a point cloud in the scan frame; queued by a finalize whose session has depth unless `LIDAR_LAYER_AUTO=0`; served at `GET /scans/:filename/layers` and in `GET /scans/:filename/bundle.glb`, job list only in the editor (`tests/unit/server/lidar_layer.test.ts`) |
 | `lingbot-map-reconstruct` | ✅ | `lingbot-map.manifest.json` + `.point-cloud.ply` + `.poses.json` + `.lingbot.glb`; **Layers → LingBot-Map** |
 | `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + `.dxf` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, three downloads) |
 | `splat-train` | ✅ | `.splat.ply` (+ `.compressed.ply` + manifest); **Splat tools**: "Trained splat ready — N gaussians", toggle, Download .ply |
 | `splat-detect` | ✅ | `.interactions.json` (+ manifest); **Splat tools → Detect objects**; 3D boxes and their captions in the viewport |
-| `splat-finish` | ✅ | `.sog` + `.compressed.ply` (+ manifest); auto-chains after `splat-train` unless `SPLAT_FINISH_AUTO=0`; Download .sog |
+| `splat-finish` | ✅ | `.sog` + `.compressed.ply` + the `.splat.glb` layer (+ manifest); auto-chains after `splat-train` unless `SPLAT_FINISH_AUTO=0`; Download .sog (`tests/unit/server/splat_layer.test.ts`) |
 | `sensenova-vision` | ✅ | output files under the server's scan store, listed by name in the **SenseNova Vision** panel; a skip names the runtime to install |
 | `memory-push` | ✅ | `memory-event` (a `capture.scan` push to CI-Server); job list only — inert until the Companion Hub connects Companion Memory (it sets `CI_SERVER_URL` and `CI_SERVER_TOKEN`), or both are set by hand. See [Companion Hub](../operations/COMPANION_HUB.md) |
 | `export-world` | ✅ | `<slug>.world.glb` (a `world-glb` artifact): every scan's GLB under its `localToWorld`, plus one node per Thing with its tag in `extras`; **Project → World export** links it |
@@ -471,7 +471,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 - A missing GPU tool writes a **`skipped` manifest with a remediation hint**, and the job still shows `completed`.
 
 **Gaps:**
-- **Planned-vs-real is half visible.** Six job types (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`, `depth-reconstruct`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
+- **Planned-vs-real is half visible.** Five job types (`ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
 - **When-to-run-which is only partly in the UI.** The Advanced queue says when a job needs a scan, but not its other prerequisites:
   - `splat-detect` needs a trained splat first;
   - `splat-train` needs a keyframe session.

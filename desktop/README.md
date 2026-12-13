@@ -129,11 +129,15 @@ camera stream on), posed by the capture.
    times, and says so.
 4. The editor draws the splat in the scan's own frame, without the far background shell, and
    **Save .spz…** and **Save .ply…** write a copy, shell included, where you choose in the
-   system's save panel. Nothing is uploaded: no server route takes a splat.
+   system's save panel. **Send to server** sends the PLY to the Scan server as the scan's
+   splat layer, which every editor of the scan then draws, and replaces the one it had
+   (`POST /scans/:filename/splat-layer`, for the scan's owner only;
+   `tests/unit/node/mac_splat_solve.test.ts`). Nothing else is uploaded.
 
 The frames are deleted as soon as the solve succeeds. The splat is deleted when you discard
 it, when another solve starts, when you leave the editor page (changing the Scan server, or
 **Scan a Place**), when the app quits, and at the next launch. Switching Places keeps it.
+A splat sent to the server is the scan's layer there, and is deleted with the scan.
 
 What it takes and refuses:
 

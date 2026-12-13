@@ -506,6 +506,8 @@
                       <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-save-ply">Save .ply…</button>
                       <button type="button" class="job-btn" id="btn-mac-splat-discard">Discard</button>
                     </div>
+                    <!-- The splat as the scan's splat layer on the server (src/viewer/device-splat-send.ts). -->
+                    <button type="button" class="job-btn vu-w-full-mt-6" id="btn-mac-splat-send" hidden>Send to server</button>
                   </div>
                 </div>
 
@@ -897,6 +899,9 @@
             <a id="solved-splat-back" href="/">Back to Scan</a>
             <div id="solved-splat-status" role="status" aria-live="polite"></div>
             <button type="button" id="solved-splat-share" hidden>Share…</button>
+            <!-- Sends the splat to a scan on the server, as that scan's splat layer (src/viewer/device-splat-send.ts). -->
+            <select id="solved-splat-scan" aria-label="Scan to send the splat to" hidden></select>
+            <button type="button" id="solved-splat-send" hidden>Send to server</button>
           </div>
         </div>
       </div>

@@ -1,11 +1,13 @@
 /**
- * The six `WorldJobType`s that have no worker, and what a completed one honestly says.
+ * The five `WorldJobType`s that have no worker, and what a completed one honestly says.
  *
- * `ingest`, `extract-layers`, `align-scan`, `merge-points`, `semantic-pass` and
- * `depth-reconstruct` complete through the pump's shared placeholder path
+ * `ingest`, `extract-layers`, `align-scan`, `merge-points` and `semantic-pass`
+ * complete through the pump's shared placeholder path
  * (`_dispatchWorldJob` in server/main.ts, ADR 0003 "Placeholder WorldJobTypes"): a 650 ms
  * sleep, an input check, a result sentence and a report artifact. Nothing is computed and no
- * scan is changed: `applyCompletedJobToWorld` writes no status for any of the six. Until this
+ * scan is changed: `applyCompletedJobToWorld` writes no status for any of the five.
+ * `depth-reconstruct` was the sixth until it got a worker (server/layers/lidar_layer.ts); what
+ * a build before that left in a world is still corrected (see {@link honestPlaceholderText}). Until this
  * module those sentences said otherwise ("Alignment recorded from current world transform",
  * "Layer index is available from ..."), the editor's job list showed only `completed`, and
  * `align-scan` also stamped the scan `'aligned'`, so a user who pressed Prepare saw a green
@@ -40,7 +42,6 @@ export type PlaceholderJobType =
   | 'align-scan'
   | 'merge-points'
   | 'semantic-pass'
-  | 'depth-reconstruct'
 
 /** The prefix every placeholder result carries. */
 export const NO_OP_PREFIX = 'No-op:'
@@ -54,9 +55,16 @@ const PLACEHOLDER_JOB_RESULTS: Record<PlaceholderJobType, string> = {
     `${NO_OP_PREFIX} no alignment was computed and no scan was moved. A calibrated scan keeps the place its calibration gave it. To move a scan, drag it in the editor and save.`,
   'merge-points': `${NO_OP_PREFIX} no points were merged. This job has no worker yet.`,
   'semantic-pass': `${NO_OP_PREFIX} no semantic pass ran. This job has no worker yet.`,
-  'depth-reconstruct':
-    `${NO_OP_PREFIX} no depth was reconstructed. It only checked that the scan has a keyframe session.`,
 }
+
+/**
+ * What a `depth-reconstruct` said when it had no worker, and the claim a build before that gave it. A world on disk
+ * still holds jobs with either; the claim is corrected, and a run of the worker writes its own result.
+ */
+export const DEPTH_RECONSTRUCT_BEFORE_WORKER =
+  `${NO_OP_PREFIX} no depth was reconstructed. It only checked that the scan has a keyframe session.`
+const LEGACY_DEPTH_RECONSTRUCT_CLAIM =
+  'Depth reconstruction inputs validated. Depth Anything or WebXR depth artifacts can attach here.'
 
 /** The job types with no worker, in the order the editor lists them. */
 export const PLACEHOLDER_JOB_TYPES = Object.keys(PLACEHOLDER_JOB_RESULTS) as PlaceholderJobType[]
@@ -96,9 +104,15 @@ export interface PlaceholderTextFix {
  *    A completed job with no result at all gets the sentence too: it did nothing, and says so.
  *  - Failed `align-scan`: the older failure text is replaced by the current one. Every other failure of these types
  *    ("requires a selected scan", "requires RGB keyframe observations") was and is true, and is left alone.
+ *  - Completed `depth-reconstruct` holding the claim a build from before its worker wrote: the `No-op:` sentence that
+ *    build's successor gave it. Any other result, or none, is the worker's or a true account, and is left alone, as
+ *    for every job with a worker.
  *  - A job of any other type, and a job that is queued or running: `null`.
  */
 export function honestPlaceholderText(job: PlaceholderJobFields): PlaceholderTextFix | null {
+  if (job.type === 'depth-reconstruct') {
+    return job.status === 'completed' && job.result === LEGACY_DEPTH_RECONSTRUCT_CLAIM ? { result: DEPTH_RECONSTRUCT_BEFORE_WORKER } : null
+  }
   if (!isPlaceholderJobType(job.type)) return null
   if (job.status === 'completed') {
     return typeof job.result === 'string' && job.result.startsWith(NO_OP_PREFIX)

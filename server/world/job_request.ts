@@ -54,13 +54,15 @@ export interface JobRule {
 }
 
 export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
-  // The six placeholders (src/shared/placeholder-jobs.ts): they compute nothing and report "No-op:".
+  // The five placeholders (src/shared/placeholder-jobs.ts): they compute nothing and report "No-op:".
   'ingest': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
   'extract-layers': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
   'align-scan': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
   'merge-points': { needsScan: false, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
   'semantic-pass': { needsScan: true, startedBy: ['jobs-api', 'process-scan'], dedupe: 'target', readsSession: false },
-  'depth-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  // The session's depth maps fused into the scan's lidar layer. A finalize whose session has depth queues it
+  // (`upload`: the session route that links the scan); the editor's job menu re-runs it.
+  'depth-reconstruct': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
   // Whole-world jobs: the editor sends its selected scan with them, which says nothing about what they work on.
   'thing-correspondence': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world', readsSession: false },
   'export-world': { needsScan: false, startedBy: ['jobs-api'], dedupe: 'world', readsSession: false },
@@ -236,6 +238,50 @@ export function dedupeKeyFor(job: Pick<WorldJob, 'type' | 'scanId' | 'payload'>)
 export function waitingKeyFor(request: Pick<WorldJob, 'type' | 'payload'>): typeof dedupeKeyFor {
   if (request.type !== 'place-register' || requestsPhotoMethod(request.payload)) return dedupeKeyFor
   return (waiting) => dedupeKeyFor({ ...waiting, payload: { ...waiting.payload, method: undefined } })
+}
+
+/**
+ * The payload flags that ask a job for more than it makes unasked, by type: an export-world's scans' layers (G16), off
+ * unless asked for. A job that was not asked for one does not make it. Its GeoPose is not here: a request for one is
+ * another job (REQUEST_FLAGS above), so that nobody who asked for a plain export is handed one with a position in it.
+ */
+const ASKS_FOR_MORE: Partial<Record<WorldJobType, readonly string[]>> = {
+  'export-world': ['includeLayers'],
+}
+
+/** The flags of ASKS_FOR_MORE that `payload` sets and `job` was not asked for. */
+function flagsNotAskedOf(job: Pick<WorldJob, 'type' | 'payload'>, payload: Record<string, unknown> | undefined): string[] {
+  return (ASKS_FOR_MORE[job.type] ?? []).filter((flag) => payload?.[flag] === true && job.payload?.[flag] !== true)
+}
+
+/**
+ * The job a request to queue one is, when one of its kind is waiting or running (ADR 0003 "Dedupe": two requests for
+ * the same work are one job), or undefined when a new one is to be queued. The waiting jobs are read by
+ * {@link waitingKeyFor}. A job that `isLost` says nothing will run is never the one handed back.
+ *
+ * A job that makes everything the request asks for is that job. One still queued that was not asked for a flag the
+ * request sets (an export's layers, say) is asked for it now: the flags only add to what it makes, so its one run gives
+ * both requests what they asked for. One already running cannot be asked for more, so a new job is queued, which the
+ * single-flight pump runs after it (server/world/world_job_pump.ts), and which a later request finds waiting.
+ */
+export function reuseWorldJob(
+  jobs: readonly WorldJob[],
+  request: Pick<WorldJob, 'type' | 'scanId' | 'payload'>,
+  isLost: (job: WorldJob) => boolean = () => false,
+): WorldJob | undefined {
+  const key = dedupeKeyFor(request)
+  if (key === undefined) return undefined
+  const keyOfWaiting = waitingKeyFor(request)
+  const same = jobs.filter((job) =>
+    job.type === request.type && (job.status === 'queued' || job.status === 'processing') && keyOfWaiting(job) === key &&
+    !isLost(job))
+  const serving = same.find((job) => flagsNotAskedOf(job, request.payload).length === 0)
+  if (serving) return serving
+  const waiting = same.find((job) => job.status === 'queued')
+  if (!waiting) return undefined
+  const added = Object.fromEntries(flagsNotAskedOf(waiting, request.payload).map((flag) => [flag, true]))
+  waiting.payload = { ...waiting.payload, ...added }
+  return waiting
 }
 
 // ── Chains ───────────────────────────────────────────────────────────────────

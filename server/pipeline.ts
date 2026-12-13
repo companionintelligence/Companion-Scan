@@ -47,7 +47,15 @@
  *    the rule `src/viewer/detections.ts` already implements for detections.
  */
 import { Document, NodeIO, Primitive, type Accessor } from '@gltf-transform/core'
-import { ALL_EXTENSIONS, KHRDracoMeshCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
+import { KHRDracoMeshCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
+import {
+  SCAN_GLTF_EXTENSIONS,
+  UncarriedSplatExtensionError,
+  isSplatPrimitive,
+  uncarriedSplatExtensions,
+  withSplatsSetAside,
+  writeScanGlb,
+} from './layers/khr_gaussian_splatting.ts'
 // @gltf-transform/functions is loaded inside optimizeScan, not here: it eagerly
 // loads sharp, and the read-only stages that import this module for
 // getGltfReadIO (panoptic_lift.ts) should not pay for, or need the permissions
@@ -75,7 +83,10 @@ export interface PipelineArtifact {
 
 export interface PipelineStats {
   sourceBytes: number
+  /** POINTS primitives that are not Gaussian splats. */
   points: number
+  /** Gaussians in KHR_gaussian_splatting primitives, which are POINTS too but never downsampled or quantized. */
+  splats: number
   triangles: number
   meshes: number
   nodes: number
@@ -89,7 +100,7 @@ export interface PipelineResult {
   stats: PipelineStats
   stages: PipelineStageLog[]
   /**
-   * Why nothing was optimized, when the file is one the optimizer must not touch (a Gaussian splat). `optimized.bytes`
+   * Why nothing was optimized, when the file is one the optimizer must not touch (a Gaussian splat and nothing else). `optimized.bytes`
    * is then the input itself, with no previews, and a caller has no output to write.
    */
   skipped?: string
@@ -121,7 +132,8 @@ let readIoPromise: Promise<NodeIO> | null = null
 
 /**
  * A read-only glTF IO for a scan as it is stored on disk: the Draco decoder and
- * every extension registered, nothing else. The optimizer's output is quantized
+ * every extension registered (SCAN_GLTF_EXTENSIONS, KHR_gaussian_splatting
+ * included), nothing else. The optimizer's output is quantized
  * and Draco-compressed, and glTF-Transform silently drops any extension the IO
  * has not registered at read time, so a reader that registered less would lose
  * KHR_mesh_quantization on the very accessor it reads.
@@ -134,7 +146,7 @@ export function getGltfReadIO(): Promise<NodeIO> {
   readIoPromise ??= (async () => {
     const decoder = await draco3d.createDecoderModule({})
     return new NodeIO()
-      .registerExtensions(ALL_EXTENSIONS)
+      .registerExtensions(SCAN_GLTF_EXTENSIONS)
       .registerDependencies({ 'draco3d.decoder': decoder })
   })()
   return readIoPromise
@@ -153,9 +165,11 @@ function getIO(): Promise<NodeIO> {
     // of 19 materials in a real capture (the floor plane and every detection
     // wireframe) and was absent from the optimized file's extensionsUsed, so
     // those surfaces silently switched from flat to lit shading. Draco and
-    // quantization are both in ALL_EXTENSIONS, so this is a superset.
+    // quantization are both in ALL_EXTENSIONS, so this is a superset. The same
+    // holds for KHR_gaussian_splatting, which glTF-Transform does not implement:
+    // SCAN_GLTF_EXTENSIONS adds a pass-through for it (server/layers/khr_gaussian_splatting.ts).
     return new NodeIO()
-      .registerExtensions(ALL_EXTENSIONS)
+      .registerExtensions(SCAN_GLTF_EXTENSIONS)
       .registerDependencies({ 'draco3d.encoder': encoder, 'draco3d.decoder': decoder })
   })()
   return ioPromise
@@ -175,10 +189,10 @@ export async function optimizeScan(
   const stats: PipelineStats = { ...collectStats(doc), sourceBytes: glb.byteLength }
 
   // A Gaussian splat stored as a GLB is points whose rotation, scale and opacity are vertex attributes of their own.
-  // quantize() throws on a semantic it does not know, and a quantized or thinned splat is a different splat, so the file
-  // is returned as it came, and the caller is told why.
+  // quantize() throws on a semantic it does not know, and a quantized or thinned splat is a different splat, so a file
+  // that is a splat and nothing else is returned as it came, and the caller is told why.
   const splat = gaussianSplatting(glb, doc)
-  if (splat) {
+  if (splat && stats.points === 0 && stats.triangles === 0) {
     stages.push({ name: 'gaussian-splat', ok: true, ms: 0, note: `skipped — ${splat} left as uploaded` })
     return {
       optimized: { bytes: glb, draco: false, quantized: false },
@@ -188,6 +202,15 @@ export async function optimizeScan(
       skipped: `this GLB is a Gaussian splat (${splat}). Optimizing it would flatten it to plain points, so it was left as uploaded. The editor draws it as points, and importing a splat GLB is not supported yet`,
     }
   }
+
+  // A scan with a splat placed in it is optimized around the splat, which is set aside unchanged (withSplatsSetAside).
+  // One whose splat carries an extension of its own (SPZ compression, say) cannot be written back
+  // (server/layers/khr_gaussian_splatting.ts): refused before any work, so the job says why, no .opt.glb or LOD
+  // is written, and the scan as it was uploaded stays the file that is served.
+  await stage(stages, 'splat-extensions', () => {
+    const uncarried = uncarriedSplatExtensions(doc)
+    if (uncarried.length > 0) throw new UncarriedSplatExtensionError(uncarried, 'The scan is not optimized, and is served as it was uploaded.')
+  })
 
   // Stamped before any transform, not after the write, so it is subject to the
   // same preservation guarantees as everything the exporter wrote — and so the
@@ -208,8 +231,9 @@ export async function optimizeScan(
         const t0 = Date.now()
         const lodDoc = cloneDocument(doc)
         const remaining = downsamplePointPrimitives(lodDoc, voxelM)
-        await lodDoc.transform(prune({ keepExtras: true }), quantize({ quantizePosition: 14, quantizeColor: 8 }))
-        const bytes = await io.writeBinary(lodDoc)
+        await lodDoc.transform(prune({ keepExtras: true }))
+        await withSplatsSetAside(lodDoc, () => lodDoc.transform(quantize({ quantizePosition: 14, quantizeColor: 8 })))
+        const bytes = await writeScanGlb(io, lodDoc)
         lods.push({ bytes, points: remaining, voxelM, draco: false, quantized: true })
         stages.push({ name: `lod@${voxelM}m`, ok: true, ms: Date.now() - t0, note: `${remaining} pts` })
       } catch (e) {
@@ -224,10 +248,13 @@ export async function optimizeScan(
   }
 
   // ── Quantize the full-quality document ─────────────────────────────────────
+  //    A Gaussian splat is set aside: quantize() throws on its attribute names,
+  //    and its position quantization would scale every gaussian through the
+  //    node it moves onto (server/layers/khr_gaussian_splatting.ts).
   await stage(stages, 'quantize', async () => {
-    await doc.transform(quantize({ quantizePosition: 14, quantizeColor: 8, quantizeNormal: 8 }))
+    await withSplatsSetAside(doc, () => doc.transform(quantize({ quantizePosition: 14, quantizeColor: 8, quantizeNormal: 8 })))
   })
-  let optimizedBytes = await io.writeBinary(doc)
+  let optimizedBytes = await writeScanGlb(io, doc)
   let usedDraco = false
 
   // ── Draco — only meaningful when triangle meshes exist.  The KHR extension
@@ -238,7 +265,7 @@ export async function optimizeScan(
       const t0 = Date.now()
       const dracoDoc = cloneDocument(doc)
       await dracoDoc.transform(draco({ method: 'edgebreaker' }))
-      const bytes = await io.writeBinary(dracoDoc)
+      const bytes = await writeScanGlb(io, dracoDoc)
       if (bytes.byteLength < optimizedBytes.byteLength) {
         optimizedBytes = bytes
         usedDraco = true
@@ -366,11 +393,14 @@ function stampScanId(doc: Document, scanId: string): void {
 function collectStats(doc: Document): Omit<PipelineStats, 'sourceBytes'> {
   const root = doc.getRoot()
   let points = 0
+  let splats = 0
   let triangles = 0
   for (const mesh of root.listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const count = prim.getAttribute('POSITION')?.getCount() ?? 0
-      if (prim.getMode() === Primitive.Mode.POINTS) {
+      if (isSplatPrimitive(prim)) {
+        splats += count
+      } else if (prim.getMode() === Primitive.Mode.POINTS) {
         points += count
       } else if (prim.getMode() === Primitive.Mode.TRIANGLES) {
         triangles += Math.floor((prim.getIndices()?.getCount() ?? count) / 3)
@@ -379,6 +409,7 @@ function collectStats(doc: Document): Omit<PipelineStats, 'sourceBytes'> {
   }
   return {
     points,
+    splats,
     triangles,
     meshes: root.listMeshes().length,
     nodes: root.listNodes().length,
@@ -393,6 +424,10 @@ function collectStats(doc: Document): Omit<PipelineStats, 'sourceBytes'> {
  * app's exporter (identity node transforms).
  *
  * Returns the total remaining point count across all POINTS primitives.
+ *
+ * A Gaussian splat is a POINTS primitive too, and is left whole: a gaussian is
+ * not a sample of a surface, and thinning one by position alone would leave
+ * holes in the picture rather than a coarser one.
  */
 function downsamplePointPrimitives(doc: Document, voxelM: number): number {
   let remaining = 0
@@ -400,7 +435,7 @@ function downsamplePointPrimitives(doc: Document, voxelM: number): number {
 
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
-      if (prim.getMode() !== Primitive.Mode.POINTS) continue
+      if (prim.getMode() !== Primitive.Mode.POINTS || isSplatPrimitive(prim)) continue
       const posAcc = prim.getAttribute('POSITION')
       if (!posAcc) continue
 

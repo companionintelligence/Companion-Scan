@@ -1,14 +1,14 @@
 /**
  * Jobs that do nothing must not look as if they did something.
  *
- * Six `WorldJobType`s have no worker (`ingest`, `extract-layers`, `align-scan`, `merge-points`,
- * `semantic-pass`, `depth-reconstruct`): the pump sleeps 650 ms, checks an input, writes a sentence and a
- * report artifact, and completes. Before this change the sentences read like outcomes ("Alignment recorded
- * from current world transform"), `align-scan` stamped the scan `'aligned'`, the editor's guided Prepare step
- * queued it under the words "check alignment", the quality panel said "Improving your scan - aligning", and the
- * job list showed only `completed`. A person who pressed Prepare saw a green result for a step that moved
- * nothing. The owner's standing problem is that scans do not line up, so a button that reads as alignment and
- * is not one is worse than no button.
+ * Five `WorldJobType`s have no worker (`ingest`, `extract-layers`, `align-scan`, `merge-points`,
+ * `semantic-pass`): the pump sleeps 650 ms, checks an input, writes a sentence and a report artifact, and
+ * completes. `depth-reconstruct` was a sixth until it got one (server/layers/lidar_layer.ts). Before this
+ * change the sentences read like outcomes ("Alignment recorded from current world transform"), `align-scan`
+ * stamped the scan `'aligned'`, the editor's guided Prepare step queued it under the words "check alignment",
+ * the quality panel said "Improving your scan - aligning", and the job list showed only `completed`. A person
+ * who pressed Prepare saw a green result for a step that moved nothing. The owner's standing problem is that
+ * scans do not line up, so a button that reads as alignment and is not one is worse than no button.
  *
  * What runs for real: the sentences and the label function are pure and are run. `server/main.ts` and
  * `src/viewer/viewer.ts` cannot be imported under node (one starts a server, the other draws a scene), so
@@ -25,6 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ALIGN_SCAN_NEEDS_TWO_SCANS,
+  DEPTH_RECONSTRUCT_BEFORE_WORKER,
   NO_OP_PREFIX,
   PLACEHOLDER_JOB_TYPES,
   healPlaceholderJobs,
@@ -64,14 +65,14 @@ function worldJobTypes(): WorldJobType[] {
   return [...types.slice(start, end).matchAll(/^\s*\| '([a-z0-9-]+)'/gm)].map((m) => m[1] as WorldJobType)
 }
 
-const SIX: WorldJobType[] = ['ingest', 'extract-layers', 'align-scan', 'merge-points', 'semantic-pass', 'depth-reconstruct']
+const FIVE: WorldJobType[] = ['ingest', 'extract-layers', 'align-scan', 'merge-points', 'semantic-pass']
 
 // ── The sentences ────────────────────────────────────────────────────────────────────────────
 
-test('the jobs with no worker are exactly these six, and no job with a worker is listed', () => {
-  assert.deepEqual([...PLACEHOLDER_JOB_TYPES].sort(), [...SIX].sort())
-  for (const type of SIX) assert.equal(isPlaceholderJobType(type), true, type)
-  for (const type of worldJobTypes().filter((t) => !SIX.includes(t))) assert.equal(isPlaceholderJobType(type), false, `${type} has a worker`)
+test('the jobs with no worker are exactly these five, and no job with a worker is listed', () => {
+  assert.deepEqual([...PLACEHOLDER_JOB_TYPES].sort(), [...FIVE].sort())
+  for (const type of FIVE) assert.equal(isPlaceholderJobType(type), true, type)
+  for (const type of worldJobTypes().filter((t) => !FIVE.includes(t))) assert.equal(isPlaceholderJobType(type), false, `${type} has a worker`)
 })
 
 test('a completed placeholder says No-op first, and then what was not done, as its first words', () => {
@@ -118,10 +119,10 @@ test('source shape: the types the pump dispatches no runner for are exactly the 
     'a type got a runner (its "No-op:" sentence is now false) or a type reached the placeholder path unlisted')
 })
 
-test('source shape: jobResultFor takes the six sentences from one place, and the placeholder path still calls it', () => {
+test('source shape: jobResultFor takes the five sentences from one place, and the placeholder path still calls it', () => {
   const main = code(read('server/main.ts'))
   const result = functionSource(main, 'function jobResultFor(')
-  assert.match(result, /case 'ingest':\s*case 'extract-layers':\s*case 'align-scan':\s*case 'merge-points':\s*case 'semantic-pass':\s*case 'depth-reconstruct':\s*return placeholderJobResult\(job\.type\)/)
+  assert.match(result, /case 'ingest':\s*case 'extract-layers':\s*case 'align-scan':\s*case 'merge-points':\s*case 'semantic-pass':\s*return placeholderJobResult\(job\.type\)/)
   assert.match(main, /import \{[^}]*\bplaceholderJobResult\b[^}]*\} from '\.\.\/src\/shared\/placeholder-jobs\.ts'/)
   const dispatcher = functionSource(main, 'async function _dispatchWorldJob(')
   assert.match(dispatcher, /currentJob\.result = jobResultFor\(currentJob\)/, 'the generic completion path writes the result jobResultFor gives')
@@ -135,7 +136,7 @@ test('source shape: jobResultFor takes the six sentences from one place, and the
 test('source shape: completing a job with no worker writes no status on the scan, and nothing writes aligned', () => {
   const apply = code(functionSource(read('server/main.ts'), 'function applyCompletedJobToWorld('))
   assert.doesNotMatch(apply, /'aligned'/, "applyCompletedJobToWorld still writes 'aligned'")
-  // The six compute nothing, so they have no outcome to record. Three of them (semantic-pass, extract-layers,
+  // The five compute nothing, so they have no outcome to record. Three of them (semantic-pass, extract-layers,
   // merge-points) used to set the status again from the capture's quality, which cleared a needs-rescan or needs-review
   // verdict that no job had re-judged. The header of src/shared/placeholder-jobs.ts says no scan is changed.
   for (const type of PLACEHOLDER_JOB_TYPES) {
@@ -286,17 +287,19 @@ test('a job row with nothing to say prints no outcome line, and a failed job pri
 
 // ── Jobs an older build already completed ────────────────────────────────────────────────────
 
-/** The sentences each of the six carried before this change, as worlds on disk still hold them. */
+/** The sentences each of the five carried before this change, as worlds on disk still hold them. */
 const OLDER_BUILD_SENTENCES: Record<string, string> = {
   ingest: 'Scan ingest indexed GLB metadata, quality summary, layers, and sidecar references.',
   'extract-layers': 'Layer index is available from GLB extras, scene graph conventions, and sidecar manifests.',
   'align-scan': 'Alignment recorded from current world transform. A GPU/Open3D worker can refine this with registration artifacts.',
   'merge-points': 'Point merge plan recorded. A worker should replace this with a merged cloud artifact.',
   'semantic-pass': 'Semantic pass queued through the local coordinator. Server masks/detections can attach to this job artifact.',
-  'depth-reconstruct': 'Depth reconstruction inputs validated. Depth Anything or WebXR depth artifacts can attach here.',
 }
 
-test('a placeholder job an older build completed with a claim is given the No-op sentence, for each of the six', () => {
+/** What depth-reconstruct carried then, before it had a worker. */
+const OLDER_DEPTH_RECONSTRUCT_SENTENCE = 'Depth reconstruction inputs validated. Depth Anything or WebXR depth artifacts can attach here.'
+
+test('a placeholder job an older build completed with a claim is given the No-op sentence, for each of the five', () => {
   assert.deepEqual(Object.keys(OLDER_BUILD_SENTENCES).sort(), [...PLACEHOLDER_JOB_TYPES].sort())
   for (const type of PLACEHOLDER_JOB_TYPES) {
     assert.deepEqual(
@@ -351,15 +354,34 @@ test('healing a stored world corrects the jobs that hold a claim, in place, says
     stored('align-scan', 'queued'),
     stored('depth-reconstruct', 'failed', { error: 'depth-reconstruct requires a selected scan.', result: 'depth-reconstruct requires a selected scan.' }),
   ]
-  const before = JSON.stringify(jobs.slice(6))
+  const before = JSON.stringify(jobs.slice(PLACEHOLDER_JOB_TYPES.length))
   assert.equal(healPlaceholderJobs(jobs), true)
   for (const type of PLACEHOLDER_JOB_TYPES) {
     assert.equal(jobs.find((job) => job.type === type && job.status === 'completed')!.result, placeholderJobResult(type), type)
   }
-  assert.equal(JSON.stringify(jobs.slice(6)), before, 'a real job, a queued one and a true failure are not touched')
+  assert.equal(JSON.stringify(jobs.slice(PLACEHOLDER_JOB_TYPES.length)), before, 'a real job, a queued one and a true failure are not touched')
   assert.ok(jobs.every((job) => job.updatedAt === at && job.createdAt === at), 'the times are facts about the run and stay')
   assert.equal(healPlaceholderJobs(jobs), false, 'nothing left to correct the second time')
   assert.equal(healPlaceholderJobs([]), false)
+})
+
+test('depth-reconstruct, which has a worker now: the claim an older build completed it with still says No-op, and nothing else it holds is touched', () => {
+  assert.deepEqual(
+    honestPlaceholderText({ type: 'depth-reconstruct', status: 'completed', result: OLDER_DEPTH_RECONSTRUCT_SENTENCE }),
+    { result: DEPTH_RECONSTRUCT_BEFORE_WORKER },
+  )
+  assert.match(DEPTH_RECONSTRUCT_BEFORE_WORKER, /^No-op: (no|nothing) /)
+  assert.equal(jobOutcomeText({ type: 'depth-reconstruct', status: 'completed', result: OLDER_DEPTH_RECONSTRUCT_SENTENCE }), DEPTH_RECONSTRUCT_BEFORE_WORKER)
+  // What the placeholder said was true of its run, and what the worker says is its own.
+  for (const result of [
+    DEPTH_RECONSTRUCT_BEFORE_WORKER,
+    'Fused 3 depth map(s) into 1200 LiDAR point(s), 900 coloured from the keyframes.',
+    'Depth reconstruct skipped: this capture session has no depth maps',
+  ]) {
+    assert.equal(honestPlaceholderText({ type: 'depth-reconstruct', status: 'completed', result }), null, result)
+  }
+  assert.equal(honestPlaceholderText({ type: 'depth-reconstruct', status: 'failed', result: OLDER_DEPTH_RECONSTRUCT_SENTENCE }), null, 'only a completed job held the claim')
+  assert.ok(!read('server/main.ts').includes(OLDER_DEPTH_RECONSTRUCT_SENTENCE), 'and nothing writes it')
 })
 
 test('the job list says the honest sentence for a stored job, whichever field holds the text', () => {

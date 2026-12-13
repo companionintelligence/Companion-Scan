@@ -164,8 +164,12 @@ import { jobRequiresScan } from '../world/job-types'
 import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { createStitchTools, type StitchTools } from './stitch-tools'
-import { scanARPlugin } from '../ar/native-bridge.ts'
-import { findSolvedSplat, readSolvedSplat, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSummary } from './solved-splat.ts'
+import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
+import {
+  findSolvedSplat, readSolvedSplat, readSolvedSplatPly, SIGN_IN_TO_SEND_TEXT, solvedSplatCamera, solvedSplatIdFrom, solvedSplatSendAccess,
+  solvedSplatSummary, solvedSplatTargets,
+} from './solved-splat.ts'
+import { sendDeviceSplat, SENDING_SPLAT_TEXT } from './device-splat-send.ts'
 import { createMacSplatPanel } from './mac-splat-panel.ts'
 import { isMacDesktopShell, tauriCore } from './mac-splat-solve.ts'
 import { createPhoneServerPanel } from './phone-server.ts'
@@ -7092,9 +7096,12 @@ function mountMacSplatPanel(): void {
         name: scan.name,
         framesPath: `/worlds/${encodeURIComponent(world.shareSlug)}/frames/${encodeURIComponent(scan.scanId)}`,
         ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),
+        // With sign-in off, the editor's token lets the send in when it is the owner's token of the scan's own world.
+        ...(scan.filename ? { layer: { scanFile: scan.filename } } : {}),
       }
     },
     serverFetch: (path, signal) => fetch(withAccessToken(path), { signal }),
+    sendSplat: (upload, ply) => sendDeviceSplat({ upload, ply, url: withAccessToken }),
     showSplat: showMacSplat,
     setSplatVisible: (scanId, visible) => {
       const loaded = macSplats.get(scanId)
@@ -7139,12 +7146,51 @@ async function showSolvedSplat(id: string): Promise<void> {
         })
       })
     }
+    void offerSolvedSplatSend(splat, status)
   } catch (error) {
     console.error('[viewer] solved splat:', error)
     status.textContent = `Could not show the splat: ${errorMessage(error)}`
   } finally {
     showLoading(false)
   }
+}
+
+/**
+ * Send to server, for the phone's splat: to a scan the person picks from the server's list, as that scan's splat layer
+ * (./device-splat-send.ts). Made from a capture of its own, so the server places it upright at the scan's origin.
+ * Offered only where it can work: signed in to a server with sign-in on (./solved-splat.ts solvedSplatSendAccess), which
+ * lists a scan. Signed out there, the page says to sign in; with sign-in off, nothing is offered.
+ */
+async function offerSolvedSplatSend(splat: NativeSplat, status: HTMLElement): Promise<void> {
+  const select = document.getElementById('solved-splat-scan') as HTMLSelectElement | null
+  const send = document.getElementById('solved-splat-send') as HTMLButtonElement | null
+  if (!select || !send) return
+  const access = await solvedSplatSendAccess(apiUrl('/authenticate/whoami'), fetch, { credentials: apiCredentials() })
+  if (access === 'sign-in-first') status.textContent = `${solvedSplatSummary(splat)}. ${SIGN_IN_TO_SEND_TEXT}`
+  if (access !== 'signed-in') return
+  const scans = await solvedSplatTargets(apiUrl('/scans'), fetch, { credentials: apiCredentials() })
+  if (scans.length === 0) return
+  select.replaceChildren(...scans.map((file) => new Option(file.replace(/\.glb$/, ''), file)))
+  select.hidden = false
+  send.hidden = false
+  send.addEventListener('click', async () => {
+    if (send.disabled) return
+    send.disabled = true
+    status.textContent = SENDING_SPLAT_TEXT
+    try {
+      const outcome = await sendDeviceSplat({
+        upload: { scanFile: select.value, trained: 'own-session', background: splat.backgroundSplatCount },
+        ply: await readSolvedSplatPly(splat),
+        url: apiUrl,
+        fetcher: (input, init) => fetch(input, { ...init, credentials: apiCredentials() }),
+      })
+      status.textContent = outcome.text
+    } catch (error) {
+      status.textContent = `Could not send the splat: ${errorMessage(error)}`
+    } finally {
+      send.disabled = false
+    }
+  })
 }
 
 // ─── Photos: the keyframes a scan was captured from, and the tags on them (wave 25) ─────────────────────

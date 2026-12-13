@@ -154,7 +154,7 @@ The shell runs AR natively, with ARKit on iOS and ARCore on Android, through the
   - For a named Place, the plugin asks ARKit to keep relocalizing into the session's map, so the scan stays in the Place's coordinates (`sessionShouldAttemptRelocalization`). If the person never goes back, tracking stays `limited.relocalizing` until they stop and start the scan.
   - Any other session restarts at once, in a new frame. The plugin sends `reset` before the new frame's first pose, and the page starts a new epoch on it (`tests/unit/node/native_ar_provider.test.ts`). That rests on ARKit asking the plugin before its first frame after the interruption, which only a phone can show (Checklist D row 4).
   - Not yet run on a device.
-- Depth is stored beside its keyframe and nothing reads it yet: no route serves it, and `FrameObservation.depthUrl` in `src/world/types.ts` stays empty. Neither plugin returns a confidence map, so none is kept.
+- Depth is stored beside its keyframe. No route serves it, and `FrameObservation.depthUrl` in `src/world/types.ts` stays empty; the server's `depth-reconstruct` job reads a `color-frame` grid into the scan's LiDAR layer (`server/layers/lidar_layer.ts`). Neither plugin returns a confidence map, so none is kept.
 
 ## Keyframes on iOS
 
@@ -193,12 +193,12 @@ Not run on a device, and so unknown: how many points a real depth map gives at t
 
 ## Splats on the iPhone
 
-The iOS app can make a 3D Gaussian splat on the phone, with nothing sent anywhere. The start screen shows "Make a splat on this iPhone" when `ScanAR.capabilities()` says `splatSolve`, which needs an A14 chip or newer (iPhone 12 or later). It opens a full-screen native flow:
+The iOS app can make a 3D Gaussian splat on the phone, with nothing sent anywhere unless the person sends the finished splat (step 4). The start screen shows "Make a splat on this iPhone" when `ScanAR.capabilities()` says `splatSolve`, which needs an A14 chip or newer (iPhone 12 or later). It opens a full-screen native flow:
 
 1. A guided ARKit capture: a live preview of what has been covered, exposure and white balance locked after a second, blurred and badly lit frames skipped.
 2. A check of the capture: how many frames, from how many places. Too few is refused.
 3. Bundle adjustment, multi-view stereo and splat training on the phone's GPU, with progress, a picture of the model, the thermal state and cancel, and the screen kept awake. A solve pauses while the app is not on screen, because iOS allows no GPU work then.
-4. A PLY and an SPZ in `Documents/splats/<id>/`. The editor shows the splat from there (`viewer.html?solvedSplat=<id>`), and the share sheet takes the files out.
+4. A PLY and an SPZ in `Documents/splats/<id>/`. The editor shows the splat from there (`viewer.html?solvedSplat=<id>`), and the share sheet takes the files out. Signed in to a Scan server that has sign-in on and lists scans, **Send to server** sends the PLY to the one the person picks, as that scan's splat layer, for the scan's owner only and unaligned (`POST /scans/:filename/splat-layer`; `src/viewer/device-splat-send.ts`, `tests/unit/node/splat_solve.test.ts`). Signed out there, the editor says to sign in instead. A server with sign-in off takes a splat only with a world's owner token, which the phone does not hold, so it is not offered one.
 
 What stays on the phone, and for how long: [PRIVACY.md](../docs/operations/PRIVACY.md), section 2.
 
@@ -252,7 +252,7 @@ The bundle is `app/build/outputs/bundle/release/app-release.aab`.
 - A 1024 px vector master for the app icon (see *Icons and launch screens*).
 - `ScanAR` on a device. An ARKit iPhone has not run it: a development-signed build is on one iPhone, untested, and the simulator job compiles the Swift, but ARKit behaviour is only verified on a phone. An ARCore Android phone has not run a session either (the build passes).
 - Room, the RoomPlan prototype, on a LiDAR iPhone: RoomPlan on the scan's own session, the room's frame and its accuracy against a tape measure (Checklist D row 23). Nothing reads the stored room yet; whether it replaces plane detection for rooms is the team's decision after that run.
-- The splat solve beyond one iPhone: *View*, the share sheet, background pauses, heat over a longer solve, phones with less memory and a distribution build signed with the memory entitlement (*Splats on the iPhone*). The editor shows a splat, but no server route stores one, so it cannot be added to a Place.
-- Depth on a phone: the opt-in upload (*Depth in keyframes*) is tested against a stand-in plugin only. Serving it, using it in a reconstruction, a confidence map, and ARCore's registration of depth to the camera image are not built.
+- The splat solve beyond one iPhone: *View*, the share sheet, background pauses, heat over a longer solve, phones with less memory and a distribution build signed with the memory entitlement (*Splats on the iPhone*). The editor shows a splat and can send it to one of the server's scans as that scan's splat layer (**Send to server**; `tests/unit/node/splat_solve.test.ts`), but unaligned: nothing registers a phone's splat to the scan it is sent to, and the send has not run on a phone.
+- Depth on a phone: the opt-in upload (*Depth in keyframes*) is tested against a stand-in plugin only. Serving it, a confidence map, and ARCore's registration of depth to the camera image are not built, and the server's LiDAR layer from a registered grid (`tests/unit/server/lidar_layer.test.ts`) has not run on depth from a phone.
 - Restoring a saved origin in a later session. v1 does not do it: ARCore's frame does not carry over between sessions, and no cloud anchor is used. A restore needs its frame verified on a device first.
 - A bundle of only what the apps load. `www/` still holds about 24 MB of the XR Engine that neither app loads: `xr-face.js` (7.7 MB) and `resources/face-model.tflite`, `face-mesh-model.tflite` and `face-ear-model.tflite` (4.1 MB), for the engine's face effects, and `resources/semantics-worker.js` and `semantics-model.tflite` (7.5 MB) and `media-worker.js` (5 MB), for its sky layers and its video recorder. The scanner asks the engine for the SLAM chunk alone and uses none of those modules (`tests/unit/node/native_build.test.ts`); no device run has yet checked that the engine never fetches the two workers. They stay until the owner's sign-off on the licence says the apps may leave them out (see *xr.js licence*): `scripts/native/check-xr-engine.mjs` stops a build that lacks any engine file.

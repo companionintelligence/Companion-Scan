@@ -1893,6 +1893,7 @@ export type {
   SplatFinishManifest,
   SplatFinishSizes,
   SplatCleanReport,
+  DepthReconstructManifest,
   FloorPlanAlignment,
   FloorPlanEstimatedOpening,
   FloorPlanFile,

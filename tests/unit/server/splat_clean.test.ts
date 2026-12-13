@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import * as fs from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { cleanNote, MIN_RAW_OPACITY } from '../../../server/splat/splat_clean.ts'
+import { splatLayerPlacement } from '../../../server/layers/splat_layer.ts'
 import { runSplatFinish } from '../../../server/splat/splat_finish.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { scanIdFor } from '../../../server/scan_id.ts'
@@ -87,7 +88,8 @@ test('faint blobs and broken values go from the small files; the trained splat i
   assert.equal(result.manifest.gaussianCount, blobs.length, 'the manifest still counts the trained splat')
   assert.deepEqual(await fs.readFile(paths.splatPlyPath), trained)
   assert.equal(JSON.parse(await fs.readFile(paths.manifestPath, 'utf8')).clean.outputCount, kept)
-  assert.match(cleanNote(result.manifest.clean), /removed 7 of 48 blobs/)
+  assert.match(cleanNote(result.manifest.clean), /removed 7 of 48 blobs from the small files;/)
+  assert.match(cleanNote(result.manifest.clean, true), /removed 7 of 48 blobs from the small files and the splat layer;/)
 })
 
 test('a splat more than a quarter faint is left whole', async (t) => {
@@ -115,6 +117,23 @@ test('both small files are made from the cleaned copy, which is gone afterwards'
   assert.deepEqual([compressed!.at(-2), sog!.at(-2)], [copy, copy])
   assert.notEqual(copy, paths.splatPlyPath)
   await assert.rejects(fs.stat(dirname(copy)), { code: 'ENOENT' })
+})
+
+test('the splat layer is made from the cleaned copy too', async (t) => {
+  const kept = solid(30)
+  const paths = await scan(t, [...kept, ...faint(3)])
+  const tool = fakeTool(ply(kept))
+
+  // The stand-in copies the PLY where a GLB is asked for, so the layer itself fails: what it read is what is checked.
+  await runSplatFinish({
+    ...paths,
+    clean: true,
+    _spawn: tool.spawn,
+    splatLayer: { scanFile: 'scan.glb', scansDir: dirname(paths.splatPlyPath), placement: splatLayerPlacement({}) },
+  })
+
+  const [clean, , , layer] = tool.calls
+  assert.equal(layer!.at(-2), clean!.at(-1))
 })
 
 test('a tool that fails costs the clean-up, not the finish: the small files are made from the trained splat', async (t) => {
