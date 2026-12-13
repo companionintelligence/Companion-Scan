@@ -208,9 +208,12 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('#quality-verdict')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('#quality-verdict-headline')).toHaveText('Whether the camera tracked through this capture is not known.')
     await expect(page.locator('#panoptic-objects-status')).toContainText('Whether things were placed in this scan is not known.', { timeout: 15_000 })
-    // Every request the editor made to the server carried the access token, once.
+    // Every request the editor made to the server carried the access token, once. The one exception is the question what a
+    // device with no key may do (fetchDeviceAccess, src/viewer/device-link.ts): it asks the Place's share route with no
+    // token, whatever key the page holds, so the answer is a keyless device's.
     const toServer = captured.urls.filter((url) => /\/(worlds|scans|sessions)\//.test(new URL(url).pathname))
     expect(toServer.length).toBeGreaterThan(3)
-    for (const url of toServer) expect(new URL(url).searchParams.getAll('token'), url).toEqual([TOKEN])
+    const keylessProbe = (url: string): boolean => new URL(url).pathname === `/worlds/${SLUG}/share` && new URL(url).searchParams.getAll('token').length === 0
+    for (const url of toServer.filter((url) => !keylessProbe(url))) expect(new URL(url).searchParams.getAll('token'), url).toEqual([TOKEN])
   })
 })
