@@ -13,41 +13,38 @@
  *  - The server lists a scan's records at GET /scans/<base>.glb/layers as { scan, layers }, serves each file like the
  *    scan's other derived files (GET /scans/<file>), and the whole scan with its layers at GET /scans/<base>.glb/bundle.glb.
  *
+ * The layer types and the records' field names are the contract's own (../shared/scan-layers.ts), which the server writes by.
+ *
  * Pure, apart from three.js's object types, so the rules are tested without a page (tests/unit/server/editor_scan_layers.test.ts).
  */
 import * as THREE from 'three'
 import { isKhrSplatPoints, khrSplatPointsIn, khrSplatShDegreeOf } from './khr-splat.ts'
 import { SPLAT_BUDGETS, type SplatDeviceClass } from './splat-budget.ts'
 import { formatBytes } from './splat-layer.ts'
+import { LAYER_NODE_NAMES, type ScanLayerRecord as ContractRecord, type ScanLayerType } from '../shared/scan-layers.ts'
 
-export type ScanLayerType = 'lidar-points' | 'gaussian-splat'
+export type { ScanLayerType }
 
-export const SCAN_LAYER_TYPES: readonly ScanLayerType[] = ['lidar-points', 'gaussian-splat']
+export const SCAN_LAYER_TYPES = Object.keys(LAYER_NODE_NAMES) as readonly ScanLayerType[]
 
 export const SCAN_LAYER_LABELS: Record<ScanLayerType, string> = {
   'lidar-points': 'LiDAR points',
   'gaussian-splat': 'Gaussian splat',
 }
 
-/** One layer record, read. Fields the record leaves out, or gives in a form this editor does not read, are null. */
-export interface ScanLayerRecord {
-  id: string
-  type: ScanLayerType
-  /** The layer's file, a bare name beside the scan's GLB. */
-  file: string | null
-  /** The name of the layer's node in that file. */
-  node: string | null
-  encoding: string | null
-  frame: string | null
-  units: string | null
-  /** Who made it, as one line: the producer's name, or the text the record gives. */
-  producer: string | null
-  count: number | null
-  createdAt: string | null
-  /** When the server last moved or placed the layer again (ISO time); null for one it has not. */
-  updatedAt: string | null
-  source: string | null
-}
+/** A field of the contract's record, by name: a renamed or removed one fails the typecheck here. */
+type ContractField<Name extends keyof ContractRecord> = Name
+
+/**
+ * One layer record, as this editor reads it: each field is null when the record leaves it out or gives it in a form
+ * this editor does not read.
+ *  - `file` is the layer's file, a bare name beside the scan's GLB, and `node` the name of its node in that file.
+ *  - `producer` and `source` are read to one line each: who made it, and what from.
+ *  - `updatedAt` is when the server last moved or placed the layer again (ISO time); null for one it has not.
+ */
+export type ScanLayerRecord = Pick<ContractRecord, 'id' | 'type'>
+  & Record<ContractField<'file' | 'node' | 'encoding' | 'frame' | 'units' | 'producer' | 'createdAt' | 'updatedAt' | 'source'>, string | null>
+  & Record<ContractField<'count'>, number | null>
 
 /** A scan's layer list, read: the records this editor knows the type of, and how many it skipped. */
 export interface ScanLayerList {
