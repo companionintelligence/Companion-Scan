@@ -354,7 +354,9 @@ test('server/main.ts serves /scan-locations from the module, behind the session 
   const main = readFileSync(new URL('../../../server/main.ts', import.meta.url), 'utf8')
   assertEquals((main.match(/app\.get\('\/scan-locations'/g) ?? []).length, 0, 'no second route of its own')
   const hook = main.slice(main.indexOf('registerScanLocationsRoute(app, {'), main.indexOf('\n})\n', main.indexOf('registerScanLocationsRoute(app, {')))
-  assert(hook.includes("entry.name.endsWith('.glb')") && hook.includes('!isDerivedScanFile(entry.name)') && hook.includes('!scanIsBeingDeleted(entry.name)'), 'the listing it always had (C-01)')
+  // The listing it always had (C-01): the files in the scans folder that are .glb and no derived file and not being deleted.
+  // A layer is derived only beside its scan, so the rule is told which files that listing holds (src/shared/scan-layers.ts).
+  assert(hook.includes('entry.isFile()') && hook.includes("name.endsWith('.glb')") && hook.includes('!isDerivedScanFile(name, files)') && hook.includes('!scanIsBeingDeleted(name)'), 'the listing it always had (C-01)')
   assert(hook.includes('readSidecar: readScanSidecar'), 'each scan\'s own sidecar')
   assert(hook.includes('worlds: () => worldsForScanLocations()'), 'the worlds as stored')
   const reader = main.slice(main.indexOf('async function worldsForScanLocations('), main.indexOf('\n}\n', main.indexOf('async function worldsForScanLocations(')))
