@@ -213,6 +213,18 @@ test('with no answer at the tailnet address the pool is reached at the public on
   assertEquals(other.calls.filter((call) => call.url.startsWith(TAILNET) && call.auth !== null), [])
 })
 
+test('a public address that does not answer as the Hub is passed over for its tailnet address', async () => {
+  for (const devices of [{ [TAILNET]: STUDIO.deviceId }, { [HUB_URL]: 'someone-else', [TAILNET]: STUDIO.deviceId }] as Array<Record<string, string>>) {
+    const done = await run(connect, { devices })
+    assertEquals(done.code, 0, done.out)
+    const link = await kept(done.worldsDir)
+    assertEquals([link.hubUrl, link.poolUrl], [TAILNET, `${TAILNET}/api/inference/pool`])
+    assertStringIncludes(done.out, `trying ${TAILNET}`)
+    assertStringIncludes(done.out, 'over your tailnet')
+    assertEquals(done.calls.filter((call) => call.url.startsWith(HUB_URL) && call.auth !== null), [])
+  }
+})
+
 test('an address that does not answer as the chosen Hub is sent nothing', async () => {
   for (const devices of [{ [HUB_URL]: 'someone-else' }, {}] as Array<Record<string, string>>) {
     const done = await run(connect, { devices })
