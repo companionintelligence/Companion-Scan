@@ -8,7 +8,7 @@
  * textContent, in the shells' dialog (./shell-dialog.ts). Where the page offers no sign-in, Help says so instead of
  * pointing at a control that is not there ({@link signInOffered}).
  */
-import { isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
+import { appHasNoServer, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The page Help is opened from. */
@@ -73,26 +73,36 @@ function signInSection(surface: HelpSurface, place: HelpPlace, offered: boolean)
   }
 }
 
-/** A control's line, and the places that show the control: every place where `places` is absent. */
+/**
+ * A control's line, and where the control shows: every place where `places` is absent. A phone app with no Scan server
+ * hides what needs one (.needs-server in index.html, src/ui/no-server.ts): `needsServer` marks such a control, and
+ * `withoutServer` is what a line says there when the control stays and only a choice of it goes.
+ */
 interface ControlLine extends HelpLine {
   places?: readonly HelpPlace[]
+  needsServer?: boolean
+  withoutServer?: string
 }
 
 /** The scanner's start screen, capture bar and More sheet (index.html). */
 const SCANNER_CONTROLS: ControlLine[] = [
-  { name: 'What are you capturing?', text: 'Pick Room, Building, Object or Person. The ways to capture it follow, the best one here first.' },
+  {
+    name: 'What are you capturing?',
+    text: 'Pick Room, Building, Object or Person. The ways to capture it follow, the best one here first.',
+    withoutServer: 'Pick Room, Building or Object. The ways to capture it follow, the best one here first.',
+  },
   { name: 'Objects', text: 'shows the objects found so far.' },
   { name: 'Tag', text: 'tags an object by hand: tap it on the camera view.' },
   { name: 'Capture', text: '(the round button) takes a photo for the scan.' },
   { name: 'Stop', text: 'ends the scan and saves it.' },
   { name: 'More', text: 'holds the rest:' },
   { name: 'Auto', text: 'takes photos by itself as you move or turn.' },
-  { name: 'Stream', text: 'sends keyframes to the server as you scan.' },
-  { name: 'Person', text: 'records a person, as a 4D clip.' },
+  { name: 'Stream', text: 'sends keyframes to the server as you scan.', needsServer: true },
+  { name: 'Person', text: 'records a person, as a 4D clip.', needsServer: true },
   // Shown only where the iOS plugin says RoomPlan runs (roomModelOffered in src/main.ts).
   { name: 'Room', text: '(an iPhone with LiDAR) also takes the room with RoomPlan when you tap Stop, while it is on.', places: ['phone'] },
   { name: 'History', text: 'shows the scans kept on this device.' },
-  { name: '3D', text: 'opens the 3D viewer.' },
+  { name: '3D', text: 'opens the 3D viewer.', needsServer: true },
   { name: 'Export', text: 'opens the Export tab, to save the scan as a 3D file.' },
   // A browser's alone: src/main.ts hides it under the apps' native runtime, and under 8th Wall wherever WebXR is
   // missing, as it is in the apps' web views (updateXrModeLink).
@@ -121,26 +131,30 @@ const EDITOR_CONTROLS: HelpLine[] = [
 
 /**
  * The page's words, in order: scanning, signing in, then the controls of `surface`. `signIn` is whether the page offers
- * sign-in ({@link signInOffered}).
+ * sign-in ({@link signInOffered}), and `server` is false in a phone app with no Scan server.
  */
-export function helpSections(surface: HelpSurface, place: HelpPlace, signIn = true): HelpSection[] {
+export function helpSections(surface: HelpSurface, place: HelpPlace, signIn = true, server = true): HelpSection[] {
   return [
     scanningSection(),
     signInSection(surface, place, signIn),
-    { heading: surface === 'scanner' ? 'The controls' : 'The editor', lines: controlLines(surface, place, signIn) },
+    { heading: surface === 'scanner' ? 'The controls' : 'The editor', lines: controlLines(surface, place, signIn, server) },
   ]
 }
 
 /**
- * The controls of `surface` that `place` shows. Without sign-in the account control is hidden or gone, so Help leaves
- * it out too.
+ * The controls of `surface` that `place` shows. Without sign-in the account control is hidden or gone, and without a
+ * Scan server so is what needs one, so Help leaves those out too.
  */
-function controlLines(surface: HelpSurface, place: HelpPlace, signIn: boolean): HelpLine[] {
+function controlLines(surface: HelpSurface, place: HelpPlace, signIn: boolean, server: boolean): HelpLine[] {
   if (surface === 'scanner') {
     return SCANNER_CONTROLS
       .filter((line) => !line.places || line.places.includes(place))
       .filter((line) => signIn || line.name !== 'Account')
-      .map(({ name, text }) => (name ? { name, text } : { text }))
+      .filter((line) => server || !line.needsServer)
+      .map(({ name, text, withoutServer }) => {
+        const words = server ? text : withoutServer ?? text
+        return name ? { name, text: words } : { text: words }
+      })
   }
   if (signIn) return EDITOR_CONTROLS
   return EDITOR_CONTROLS.map((line) => (line.name === 'Navigate' ? { ...line, text: line.text.replace(` ${NAVIGATE_ACCOUNT}`, '') } : line))
@@ -173,7 +187,7 @@ export function signInOffered(surface: HelpSurface, doc: Pick<Document, 'getElem
 /** Opens the help page over `surface`. */
 export function openHelp(surface: HelpSurface, doc: Document = document): HTMLDialogElement {
   const nodes: Node[] = []
-  for (const section of helpSections(surface, helpPlace(), signInOffered(surface, doc))) {
+  for (const section of helpSections(surface, helpPlace(), signInOffered(surface, doc), !appHasNoServer())) {
     const heading = doc.createElement('h3')
     heading.textContent = section.heading
     nodes.push(heading)

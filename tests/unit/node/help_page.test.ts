@@ -102,6 +102,40 @@ test('where the page offers no sign-in, Help says so, and points at no control t
   assert.equal(signInOffered('editor', { getElementById: (id: string) => (id === EDITOR_ACCOUNT_ID ? {} as unknown as HTMLElement : null) }), true)
 })
 
+test('in a phone app with no Scan server, Help leaves out what main hides there', () => {
+  const controls = (server: boolean) => helpSections('scanner', 'phone', true, server)[2]!.lines
+  const without = controls(false).map((line) => line.name)
+  assert.deepEqual(controls(true).map((line) => line.name).filter((name) => !without.includes(name)), ['Stream', 'Person', '3D'])
+  assert.equal(controls(false)[0]!.text, 'Pick Room, Building or Object. The ways to capture it follow, the best one here first.')
+  // The same four are what the page hides without a server (.needs-server).
+  for (const id of ['stream-btn', 'person-capture-btn', 'viewer-link']) assert.match(scanner, new RegExp(`id="${id}" class="needs-server"`))
+  assert.match(scanner, /class="capture-subject needs-server" data-subject="person"/)
+
+  // As the dialog draws it, in the app on its own bundle with no server saved.
+  const { doc, body } = editorPage()
+  const restores = [
+    ['Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {} }],
+    ['location', { protocol: 'capacitor:', hostname: 'localhost', port: '' }],
+    ['localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} }],
+  ].map(([name, value]) => {
+    const had = Object.getOwnPropertyDescriptor(globalThis, name as string)
+    Object.defineProperty(globalThis, name as string, { value, configurable: true, writable: true })
+    return () => {
+      if (had) Object.defineProperty(globalThis, name as string, had)
+      else delete (globalThis as unknown as Record<string, unknown>)[name as string]
+    }
+  })
+  try {
+    openHelp('scanner', doc as unknown as Document)
+    const bold = body.querySelector('dialog')!.all().filter((element) => element.tagName === 'STRONG').map((element) => element.textContent)
+    for (const name of ['Stream', 'Person', '3D']) assert.ok(!bold.includes(name), `${name} is not named`)
+    assert.ok(bold.includes('Capture'))
+    body.querySelector('dialog')!.close()
+  } finally {
+    restores.forEach((put) => put())
+  }
+})
+
 test("Auto's line says what starts a photo: moving or turning (src/capture/auto-capture.ts)", () => {
   const auto = helpSections('scanner', 'phone')[2]!.lines.find((line) => line.name === 'Auto')!
   assert.equal(auto.text, 'takes photos by itself as you move or turn.')
