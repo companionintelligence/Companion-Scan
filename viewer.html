@@ -357,6 +357,32 @@
                 </div>
               </details>
 
+              <!-- Scan layers: the selected scan's LiDAR points and Gaussian splat, each a file beside its GLB that the
+                   server lists (GET /scans/<base>.glb/layers). src/viewer/scan-layers-panel.ts draws the rows. -->
+              <details class="layer-tool" id="scan-layers-section" open>
+                <summary><span><span class="layer-tool-name">Scan layers</span><span class="layer-tool-hint">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
+                <div class="layer-tool-body">
+                  <div id="scan-layers-status" class="layer-meta vu-m-12-0-6" role="status" aria-live="polite">
+                    Select a scan to see its LiDAR and splat layers.
+                  </div>
+                  <div id="scan-layers-list"></div>
+                  <div id="scan-layers-lidar-style" hidden>
+                    <label class="layer-row vu-check-row vu-mt-8">
+                      <span class="vu-shrink-0">LiDAR point size</span>
+                      <input type="range" class="vu-flex-1 vu-min-w-0" id="scan-layers-point-size" min="0.002" max="0.05" step="0.001" value="0.01" />
+                      <output id="scan-layers-point-size-value" for="scan-layers-point-size" class="layer-meta">10 mm</output>
+                    </label>
+                    <select class="ci-select ci-select-block ci-select-spaced vu-mt-6" id="scan-layers-color" aria-label="LiDAR point colour">
+                      <option value="rgb">Colour by RGB</option>
+                      <option value="confidence">Colour by confidence</option>
+                    </select>
+                  </div>
+                  <div class="vu-btn-row vu-mt-8">
+                    <a id="scan-layers-download" class="job-btn" href="#" download hidden>Download layered GLB</a>
+                  </div>
+                </div>
+              </details>
+
               <details class="layer-tool" id="frame-reference-section">
                 <summary><span><span class="layer-tool-name">Previous reference</span><span class="layer-tool-hint">Scans measured against a reference other than the current one.</span></span></summary>
                 <div class="layer-tool-body">
@@ -540,7 +566,8 @@
                 <details class="vu-mt-12">
                   <summary class="edit-section-title vu-pointer">External splat</summary>
                   <div class="layer-meta vu-my-6">
-                    View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat) alongside your scans.
+                    View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
+                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
                   </div>
                   <div class="vu-btn-row-mb-6">
                     <input class="vu-text-input-flex" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
@@ -550,7 +577,7 @@
                   <label class="job-btn vu-label-btn" for="splat-file-input">
                     Load from file…
                   </label>
-                  <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip" />
+                  <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip,.glb" />
                   <div id="splat-status" class="layer-meta vu-mt-6"></div>
                   <div class="vu-mt-8" id="splat-list">
                     <div class="layer-meta">No splats loaded.</div>

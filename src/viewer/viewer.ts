@@ -50,7 +50,7 @@ import { GeoMap, type ProjectLocationEntry } from './geomap'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
-import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat } from './splat-viewer'
+import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat, type SplatSource } from './splat-viewer'
 import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
@@ -178,6 +178,11 @@ import { buildFrameLayers, frameViewpoint, type FrameLayers } from './frame-phot
 import { createPhotoInventory, type PhotoObject } from './photo-inventory.ts'
 import { framePinhole, frameRay } from '../shared/frame-projection.ts'
 import { cropPathOf } from '../shared/scan-crops.ts'
+import { LINEAR_SPLAT_NOTE, khrSplatSourcePlugin, splatsFromGltf } from './khr-splat.ts'
+import { RefusedHere, gltfSplatBudgetProblem, readBodyWithin, scanLayerOf, splatBytesProblem } from './scan-layers.ts'
+import { createScanLayersPanel } from './scan-layers-panel.ts'
+import { isGlbSource, keptSplatUrl, placeSplatLayers, placeSplatPatch, placeSplatTargetId, splatAddressSource, splatLabelOf, takeOutOfPlaceQuestion, type PlaceSplatLayer } from './place-splat-layers.ts'
+import { detectSplatDeviceClass } from './splat-budget.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -307,6 +312,9 @@ const loader = new GLTFLoader()
 const dracoLoader = new DRACOLoader()
 dracoLoader.setDecoderPath('/draco/')
 loader.setDRACOLoader(dracoLoader)
+// Notes which splat accessors a glTF leaves without data and which required extensions nothing reads, so a compressed
+// KHR_gaussian_splatting splat (SPZ_2, L-GSC) is refused, not drawn as transparent zeros (./khr-splat.ts).
+loader.register(khrSplatSourcePlugin)
 const editor = new SceneEditor()
 const measure = new MeasureTool(() => scene, document.getElementById('viewport')!)
 /** The Add object tool: while on, a click on a scanned surface places a new object there (./add-object-tool.ts). */
@@ -420,6 +428,38 @@ let lingbotShowPoints = false
 let lingbotShowPath = false
 
 const loadedSplats = new Map<string, LoadedSplat>()
+/**
+ * Where each external splat in `loadedSplats` came from, by its id. `key` is one load: a GLB can hold several
+ * KHR_gaussian_splatting primitives, each its own splat and row, and they go together. `kept` is the Place's record
+ * when the Place keeps the splat (./place-splat-layers.ts), null when it is in this window only. `note` is what its row
+ * says about how it is drawn (a linear-colour splat, ./khr-splat.ts), null when there is nothing to say.
+ */
+const externalSplatOrigins = new Map<string, { key: string; kept: PlaceSplatLayer | null; note: string | null }>()
+/**
+ * The splats the Place keeps that are not drawn in this window, by targetId: listed when the Place loads, drawn when a
+ * person asks (Show), as the trained splat is. `message` says why the last try did not draw it.
+ */
+const keptSplatRows = new Map<string, { kept: PlaceSplatLayer; loading: boolean; message: string | null }>()
+/** Loads of external splats on their way, by key: a second Load of the same address waits for the first. */
+const loadingSplatKeys = new Set<string>()
+let externalSplatLoads = 0
+
+// The selected scan's LiDAR points and Gaussian splat, each a row under Layers → Scan layers (./scan-layers-panel.ts).
+const scanLayers = createScanLayersPanel({
+  selectedScan: () => (selectedScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
+  scanRoot: (scanId) => scanLayerRoot(scanId),
+  generation: () => worldGen,
+  fetchServer: (path) => fetch(withAccessToken(path)),
+  parseGlb: (bytes) => parseGlbScene(bytes),
+  loadSplat: (source) => loadSplat(source),
+  disposeSplat: (loaded) => disposeSplat(loaded),
+  attachSpark: () => {
+    if (scene) attachSparkRenderer(renderer, scene)
+  },
+  disposeScene: (root) => disposeDetachedRoot(root),
+  downloadHref: (path) => signedHref(path, accessToken),
+  changed: () => applyLayerVisibility(),
+})
 
 // Trained-splat sidecars attached per scan (splat-train job output).
 const scanSplatLayers = new Map<string, ScanSplatLayer>()
@@ -761,12 +801,17 @@ function initWorldScene(): void {
   panopticUnreadable.clear()
   for (const loaded of loadedSplats.values()) disposeSplat(loaded)
   loadedSplats.clear()
+  externalSplatOrigins.clear()
+  keptSplatRows.clear()
+  loadingSplatKeys.clear()
   renderSplatList()
   for (const scanId of [...macSplats.keys(), ...macSplatLoads.keys()]) removeMacSplat(scanId)
   clearShareLinks()
   resetScanOverlayPanels()
   selectedTransformTarget = null
   selectedScanId = null
+  // The scan layers drawn and listed belong to the Place being replaced.
+  scanLayers.reset()
   hideInspectorOnly()
 
   scene = new THREE.Scene()
@@ -1045,6 +1090,9 @@ async function loadWorldProject(): Promise<void> {
     renderThingsPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
+    // The external splats this Place keeps, listed to be shown on request (./place-splat-layers.ts).
+    for (const kept of placeSplatLayers(scopedWorld.editPatches)) keptSplatRows.set(kept.targetId, { kept, loading: false, message: null })
+    renderSplatList()
 
     // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
     const pick = selectedScanId ?? scanToPickAgain
@@ -2069,6 +2117,8 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   buildDetectionBounds(root, scan.scanId, layerNodes)
   addAnchorMarker(root, scan, layerNodes)
   createSemanticLabels(root, scan.scanId)
+  // The scan layers drawn under the root this replaces move to this one; the layer nodes in this GLB are read from it.
+  scanLayers.adoptRoot(scan.scanId, root)
 
   worldGroup.add(root)
   const inTimeWindow = previous?.inTimeWindow ?? scanInTimeline(scan)
@@ -2362,7 +2412,9 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
       // The LiDAR depth layer is a point cloud of its own, tagged by the exporter (src/shared/lidar-glb.ts), and it is the
       // Depth layer, not the Point cloud: the feature points have their switch, and this has the Depth row's. No ray tests its
       // points, drawn or not: the picks, the measure tools and the add-object tool would each cost it a pass over up to a million.
-      addLayerNode(layers, pointsLayerOf(obj.userData), obj)
+      // A LiDAR or splat layer node (extras.layer, or a KHR_gaussian_splatting primitive) is in neither: it is its own row
+      // under Scan layers (G4, ./scan-layers.ts).
+      if (!scanLayerOf(obj, root)) addLayerNode(layers, pointsLayerOf(obj.userData), obj)
       leaveDepthOutOfRays(obj)
     } else if (obj instanceof THREE.Mesh) {
       // The runtime's room planes are the Planes layer, its meshes the Meshes layer (./scene-nodes.ts). The marker of an
@@ -2388,7 +2440,9 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
 function collectPoints(root: THREE.Object3D): THREE.Points[] {
   const points: THREE.Points[] = []
   root.traverse((obj) => {
-    if (obj instanceof THREE.Points && pointsLayerOf(obj.userData) === 'points') points.push(obj)
+    // The point cloud's points only: the Depth layer's have the Depth row's switch, and a scan layer's are sized, coloured
+    // and switched under Scan layers (G4).
+    if (obj instanceof THREE.Points && pointsLayerOf(obj.userData) === 'points' && !scanLayerOf(obj, root)) points.push(obj)
   })
   return points
 }
@@ -2784,6 +2838,7 @@ function selectScan(scanId: string, focus: boolean, openEdit = true): void {
   void refreshFloorPlanPanel(scanId)
   void refreshSplatLayerPanel(scanId)
   void refreshPanopticPanel(scanId)
+  scanLayers.render()
   renderSenseNovaPanel()
   renderJobTypeHint()
   if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
@@ -3239,6 +3294,23 @@ function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
   // and telling the user to run a reconstruct job for a scan that already has
   // one is the empty-state failure this pass exists to stop repeating.
   setScanStatus(scan.scanId, 'Photoreal splat only — no mesh geometry for this scan.')
+  return root
+}
+
+/**
+ * The root a scan layer (Layers → Scan layers) hangs under: the scan's own, or, when its GLB is not in the scene (still
+ * loading, or none to load), the one ensureScanRootInWorld makes, which a GLB arriving later replaces and hands the layer
+ * to (integrateScanRoot). That call tells the scan's row it is a splat-only scan; a LiDAR layer says no such thing, so
+ * the row keeps what it said.
+ */
+function scanLayerRoot(scanId: string): THREE.Object3D | null {
+  const loaded = loadedScans.get(scanId)
+  if (loaded?.loaded && loaded.root.parent) return loaded.root
+  const scan = world?.scans.find((entry) => entry.scanId === scanId)
+  if (!scan) return null
+  const said = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')?.textContent ?? null
+  const root = ensureScanRootInWorld(scan)
+  if (said !== null) setScanStatus(scanId, said)
   return root
 }
 
@@ -3953,35 +4025,213 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
 
 // ─── Gaussian splats (Spark) ──────────────────────────────────────────────────
 
-async function addSplat(source: Parameters<typeof loadSplat>[0]): Promise<void> {
+function setSplatStatus(text: string): void {
   const status = document.getElementById('splat-status')
-  if (status) status.textContent = 'Loading splat…'
-  const gen = worldGen
-  try {
-    const loaded = await loadSplat(source)
-    // A Place switch while the splat loaded: it belongs to the scene that was replaced. Free it.
-    if (gen !== worldGen || !scene) {
-      disposeSplat(loaded)
-      if (gen === worldGen) throw new Error('scene not ready')
-      return
+  if (status) status.textContent = text
+}
+
+/** A GLB's scene, read by the editor's one loader, which notes each splat primitive's data (khrSplatSourcePlugin). */
+function parseGlbScene(bytes: ArrayBuffer): Promise<THREE.Object3D> {
+  return new Promise<THREE.Object3D>((resolve, reject) => {
+    loader.parse(bytes, '', (gltf) => {
+      const root = gltf.scene ?? gltf.scenes?.[0]
+      if (root) resolve(root)
+      else reject(new Error('the GLB has no scene'))
+    }, reject)
+  })
+}
+
+/**
+ * The splats of a binary glTF with KHR_gaussian_splatting, one per primitive, each placed by its node (./khr-splat.ts),
+ * with what each one's row says about how it is drawn. The trained splat's limits for this device hold for the file, as
+ * they do for a scan's splat layer (./scan-layers.ts): a body is read only up to the byte limit (readBodyWithin), a file
+ * over it is not parsed, and the splats together are checked by count and bytes before any is converted for Spark. A
+ * refusal is a RefusedHere, whose message says why in full.
+ */
+async function loadGlbSplats(source: SplatSource, label: string): Promise<Array<{ splat: LoadedSplat; note: string | null }>> {
+  const deviceClass = detectSplatDeviceClass()
+  let bytes: ArrayBuffer
+  if (source.kind === 'url') {
+    // Fetched as Spark fetches any other splat address, so a .glb loads where a .ply from the same place would.
+    const response = await fetch(source.url)
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined)
+      throw new Error(`the server answered ${response.status}`)
     }
-    attachSparkRenderer(renderer, scene)
-    scene.add(loaded.mesh)
-    loadedSplats.set(loaded.id, loaded)
-    if (status) status.textContent = ''
+    // With or without a Content-Length, and encoded or not, the rest of a body over the limit is cancelled, not read.
+    bytes = await readBodyWithin(response, deviceClass)
+  } else {
+    bytes = source.fileBytes
+  }
+  // A file from this computer is measured once it is here.
+  const read = splatBytesProblem(bytes.byteLength, deviceClass)
+  if (read) throw new RefusedHere(read)
+  const root = await parseGlbScene(bytes)
+  try {
+    const over = gltfSplatBudgetProblem(root, deviceClass)
+    if (over) throw new RefusedHere(over)
+    const made = await splatsFromGltf(root, label, (file) => loadSplat(file), disposeSplat)
+    return made.map(({ splat, colorSpace }) => ({ splat, note: colorSpace === 'lin_rec709_display' ? LINEAR_SPLAT_NOTE : null }))
+  } finally {
+    // Spark holds its own copy of each splat: the points GLTFLoader made of them are never drawn.
+    disposeDetachedRoot(root)
+  }
+}
+
+/**
+ * Loads an external splat (Splat tools → External splat) beside the scans. A `.glb` is read for its
+ * KHR_gaussian_splatting primitives; any other file goes to Spark as it is. `typed` is the address a person typed: once
+ * the splat is drawn, the Place keeps it. `kept` is the Place's record of a splat it already keeps.
+ */
+async function addSplat(source: SplatSource, from: { typed?: string; kept?: PlaceSplatLayer } = {}): Promise<void> {
+  const keep = from.typed !== undefined ? keptSplatUrl(from.typed) : null
+  // An address the Place already keeps is that splat, not a second one.
+  const kept = from.kept ?? (keep?.ok ? keptSplatRows.get(placeSplatTargetId(keep.url))?.kept : undefined) ?? null
+  const key = kept?.targetId ?? (keep?.ok ? placeSplatTargetId(keep.url) : `load-${++externalSplatLoads}`)
+  const label = kept?.label ?? (source.kind === 'file' ? source.fileName : splatLabelOf(from.typed ?? source.url))
+  if (loadingSplatKeys.has(key) || [...externalSplatOrigins.values()].some((origin) => origin.key === key)) {
+    setSplatStatus(`${label} is already ${loadingSplatKeys.has(key) ? 'loading' : 'shown'}.`)
+    return
+  }
+  const row = kept ? keptSplatRows.get(kept.targetId) : undefined
+  if (row) {
+    row.loading = true
+    row.message = null
+  }
+  loadingSplatKeys.add(key)
+  setSplatStatus('Loading splat…')
+  renderSplatList()
+  const gen = worldGen
+  const glb = isGlbSource(source.kind === 'file' ? source.fileName : source.url)
+  let made: Array<{ splat: LoadedSplat; note: string | null }>
+  try {
+    made = glb ? await loadGlbSplats(source, label) : [{ splat: await loadSplat(source), note: null }]
   } catch (e) {
     if (gen !== worldGen) return
-    if (status) status.textContent = `Failed to load splat: ${e instanceof Error ? e.message : String(e)}`
-    console.error('[viewer] splat load failed:', e)
+    loadingSplatKeys.delete(key)
+    const message = e instanceof Error ? e.message : String(e)
+    // A refusal for this device's limits says why in full; anything else failed to load.
+    const refused = e instanceof RefusedHere
+    if (row) {
+      row.loading = false
+      row.message = refused ? message : `Not loaded: ${message}`
+    }
+    setSplatStatus(refused ? message : `Failed to load splat: ${message}`)
+    if (!refused) console.error('[viewer] splat load failed:', e)
+    renderSplatList()
+    return
   }
+  // A Place switch while the splat loaded: it belongs to the scene that was replaced. Free it.
+  if (gen !== worldGen || !scene) {
+    for (const { splat } of made) disposeSplat(splat)
+    if (gen !== worldGen) return
+    loadingSplatKeys.delete(key)
+    if (row) {
+      row.loading = false
+      row.message = 'Not loaded: scene not ready'
+    }
+    setSplatStatus('Failed to load splat: scene not ready')
+    renderSplatList()
+    return
+  }
+  loadingSplatKeys.delete(key)
+  attachSparkRenderer(renderer, scene)
+  for (const { splat: loaded, note } of made) {
+    // Spark names a splat by the end of its URL, query and all; the list shows the name worked out here. A GLB's
+    // splats are named by splatsFromGltf, with their node's name when it holds several.
+    if (!glb) loaded.label = label
+    scene.add(loaded.mesh)
+    loadedSplats.set(loaded.id, loaded)
+    externalSplatOrigins.set(loaded.id, { key, kept, note })
+  }
+  if (kept) keptSplatRows.delete(kept.targetId)
+  renderSplatList()
+  if (kept || !keep) {
+    setSplatStatus(source.kind === 'file'
+      ? 'Shown in this window only: a splat loaded from a file is not kept in the Place. Load it from an address to keep it.'
+      : '')
+  } else if (!keep.ok) {
+    setSplatStatus(`Shown here, not kept in the Place: ${keep.reason}`)
+  } else {
+    void keepSplatInPlace(key, keep.url, label)
+  }
+}
+
+/** Writes the Place's record of a splat drawn from an address, so the Place keeps it (./place-splat-layers.ts). */
+async function keepSplatInPlace(key: string, url: string, label: string): Promise<void> {
+  const gen = worldGen
+  setSplatStatus('Keeping it in this Place…')
+  try {
+    await postEditPatch(placeSplatPatch(url, label, true))
+  } catch (e) {
+    if (gen === worldGen) setSplatStatus(`Shown here, not kept in the Place: ${errorMessage(e)}`)
+    return
+  }
+  if (gen !== worldGen) return
+  const kept: PlaceSplatLayer = { targetId: key, url, label }
+  const origins = [...externalSplatOrigins.values()].filter((origin) => origin.key === key)
+  if (origins.length === 0) {
+    // Taken off the screen while the patch was on its way: the Place lets it go again.
+    void forgetKeptSplat(kept)
+    return
+  }
+  for (const origin of origins) origin.kept = kept
+  setSplatStatus('Kept in this Place: it is listed here when the Place opens.')
   renderSplatList()
 }
 
+/** Takes a kept splat out of the Place (`visible: false`). When that is refused it stays listed as kept, with why. */
+async function forgetKeptSplat(kept: PlaceSplatLayer): Promise<void> {
+  const gen = worldGen
+  keptSplatRows.delete(kept.targetId)
+  renderSplatList()
+  try {
+    await postEditPatch(placeSplatPatch(kept.url, kept.label, false))
+  } catch (e) {
+    if (gen !== worldGen) return
+    const drawn = [...externalSplatOrigins.values()].some((origin) => origin.key === kept.targetId)
+    if (!drawn) keptSplatRows.set(kept.targetId, { kept, loading: false, message: `Still kept in this Place: ${errorMessage(e)}` })
+    setSplatStatus(`Not taken out of the Place: ${errorMessage(e)}`)
+    renderSplatList()
+    return
+  }
+  if (gen === worldGen) setSplatStatus(`${kept.label} is no longer kept in this Place.`)
+}
+
+/** Frees the splat `id` and the others of the same load (a GLB's splats go together), and forgets where they came from. */
+function disposeSplatLoad(id: string): void {
+  const origin = externalSplatOrigins.get(id)
+  const ids = origin ? [...externalSplatOrigins].filter(([, other]) => other.key === origin.key).map(([otherId]) => otherId) : [id]
+  for (const otherId of ids) {
+    const loaded = loadedSplats.get(otherId)
+    if (loaded) disposeSplat(loaded)
+    loadedSplats.delete(otherId)
+    externalSplatOrigins.delete(otherId)
+  }
+}
+
+/**
+ * Takes a splat the Place keeps off this screen only (Hide): its row goes back to the kept row, whose Show draws it
+ * again. No patch is written, so the Place keeps it for everyone it is shared with.
+ */
+function hideSplat(id: string): void {
+  const kept = externalSplatOrigins.get(id)?.kept
+  if (!kept || !loadedSplats.has(id)) return
+  disposeSplatLoad(id)
+  keptSplatRows.set(kept.targetId, { kept, loading: false, message: null })
+  renderSplatList()
+}
+
+/**
+ * Takes a splat off the screen, with the others of the same load. One the Place keeps is taken out of the Place too,
+ * for everyone it is shared with, so the person is asked first; Hide takes it off this screen alone.
+ */
 function removeSplat(id: string): void {
-  const loaded = loadedSplats.get(id)
-  if (!loaded) return
-  disposeSplat(loaded)
-  loadedSplats.delete(id)
+  if (!loadedSplats.has(id)) return
+  const kept = externalSplatOrigins.get(id)?.kept
+  if (kept && !window.confirm(takeOutOfPlaceQuestion(kept.label, true))) return
+  disposeSplatLoad(id)
+  if (kept) void forgetKeptSplat(kept)
   renderSplatList()
 }
 
@@ -3990,12 +4240,17 @@ function renderSplatList(): void {
   if (!list) return
   list.innerHTML = ''
 
-  if (loadedSplats.size === 0) {
+  if (loadedSplats.size === 0 && keptSplatRows.size === 0) {
     list.innerHTML = '<div class="layer-meta">No splats loaded.</div>'
     return
   }
 
   for (const loaded of loadedSplats.values()) {
+    const origin = externalSplatOrigins.get(loaded.id)
+    const kept = origin?.kept ?? null
+    // Whether the Place keeps it (it is listed again when the Place opens) or it is in this window only.
+    const where = kept ? ' · kept in this Place' : origin ? ' · this window only' : ''
+    const note = origin?.note ? ` · ${origin.note}` : ''
     const row = document.createElement('div')
     row.className = 'layer-item'
 
@@ -4003,16 +4258,69 @@ function renderSplatList(): void {
     left.classList.add('vu-min-w-0')
     left.innerHTML = `
       <div class="layer-name">${escHtml(loaded.label)}</div>
-      <div class="layer-meta">${loaded.mesh.numSplats.toLocaleString()} splats</div>
+      <div class="layer-meta">${loaded.mesh.numSplats.toLocaleString()} splats${escHtml(note)}${where}</div>
     `
 
+    const actions = document.createElement('div')
+    actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;'
+    if (kept) {
+      const hide = document.createElement('button')
+      hide.className = 'job-btn'
+      hide.textContent = 'Hide'
+      hide.title = 'Take it off this screen; the Place still keeps it'
+      hide.addEventListener('click', () => hideSplat(loaded.id))
+      actions.append(hide)
+    }
     const remove = document.createElement('button')
     remove.className = 'job-btn'
     remove.textContent = '✕'
-    remove.title = 'Remove splat'
+    remove.title = kept ? 'Remove splat and take it out of this Place' : 'Remove splat'
+    remove.setAttribute('aria-label', remove.title)
     remove.addEventListener('click', () => removeSplat(loaded.id))
+    actions.append(remove)
 
-    row.append(left, remove)
+    row.append(left, actions)
+    list.appendChild(row)
+  }
+
+  // A kept splat not drawn here: its name, where it would be fetched from, and Show. Nothing is fetched until then.
+  for (const entry of keptSplatRows.values()) {
+    const { kept } = entry
+    const row = document.createElement('div')
+    row.className = 'layer-item'
+
+    const left = document.createElement('div')
+    left.style.minWidth = '0'
+    const name = document.createElement('div')
+    name.className = 'layer-name'
+    name.textContent = kept.label
+    name.title = kept.url
+    const meta = document.createElement('div')
+    meta.className = 'layer-meta'
+    meta.textContent = entry.loading
+      ? 'Loading…'
+      : entry.message ?? `Kept in this Place · from ${splatAddressSource(kept.url)} · not loaded in this window`
+    left.append(name, meta)
+
+    const actions = document.createElement('div')
+    actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;'
+    const show = document.createElement('button')
+    show.className = 'job-btn'
+    show.textContent = 'Show'
+    show.disabled = entry.loading
+    show.addEventListener('click', () => void addSplat({ kind: 'url', url: apiUrl(kept.url) }, { kept }))
+    const remove = document.createElement('button')
+    remove.className = 'job-btn'
+    remove.textContent = '✕'
+    remove.title = 'Take it out of this Place'
+    remove.setAttribute('aria-label', remove.title)
+    remove.disabled = entry.loading
+    remove.addEventListener('click', () => {
+      if (window.confirm(takeOutOfPlaceQuestion(kept.label, false))) void forgetKeptSplat(kept)
+    })
+    actions.append(show, remove)
+
+    row.append(left, actions)
     list.appendChild(row)
   }
 }
@@ -4044,6 +4352,7 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
   mapPanel.refresh()
   macSplatPanel?.render()
   renderJobTypeHint()
+  scanLayers.render()
 }
 
 /**
@@ -4083,6 +4392,7 @@ function clearSelection(): void {
   selectedScanId = null
   renderPhotosIfShown()
   macSplatPanel?.render()
+  scanLayers.render()
   editor.clearSelection()
   detachTransformTarget()
   hideInspectorOnly()
@@ -5791,6 +6101,8 @@ function applyLayerVisibility(): void {
     }
   }
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
+  // Each scan layer follows its own row; LiDAR points follow the view mode as the point cloud does.
+  scanLayers.applyVisibility(pointsAllowedByMode)
 
   // The Place's stored (white) anchor pins hang off worldGroup, not off a scan
   // root, so no scan's layerNodes holds them and the loop above never reaches
@@ -6687,7 +6999,7 @@ document.getElementById('btn-load-splat-url')?.addEventListener('click', () => {
   const input = document.getElementById('splat-url-input') as HTMLInputElement | null
   const url = input?.value.trim()
   if (!url) return
-  void addSplat({ kind: 'url', url: apiUrl(url) })
+  void addSplat({ kind: 'url', url: apiUrl(url) }, { typed: url })
   if (input) input.value = ''
 })
 document.getElementById('splat-file-input')?.addEventListener('change', (e) => {
@@ -6910,6 +7222,8 @@ async function connectServerEvents(): Promise<void> {
         if (t === 'thing-correspondence' && wj.status === 'completed') {
           scheduleWorldRefresh()
         }
+        // A finished job may have written a layer beside the scan's GLB: its list is asked for again.
+        if (wj.status === 'completed' && wj.scanId) scanLayers.invalidate(wj.scanId)
         if ((t === 'lingbot-map-reconstruct' || t === 'splat-train')
           && wj.status === 'completed' && selectedScanId
           && (!wj.scanId || wj.scanId === selectedScanId)) {

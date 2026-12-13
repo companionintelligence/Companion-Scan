@@ -19,7 +19,8 @@
  * scan's hidden boxes are not drawn while its moved ones stand where they were put.
  *
  * The decisions (label order, stick steps, the move) live in ./xr-world-model.ts. The rules it shares with
- * the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in ./world-rules.ts.
+ * the desktop editor (the world slug, the placement, the GLB lookup, standing a moved box) live in ./world-rules.ts. Each
+ * scan's LiDAR and splat layers are listed and drawn as points by ./xr-scan-layers.ts.
  * ?mock=webxr installs the iwer emulator (src/test/webxr-emulation.ts) in a dev build only;
  * tests/mock-xr-world.spec.ts drives it.
  */
@@ -42,6 +43,7 @@ import { cycleLabel, moveThing, stepTagGroup, tagGroupIndexOf, thumbstickStep, t
 import { hideDepthLayer } from './layer-rows'
 import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, standAt, worldSlugFrom } from './world-rules'
 import { objectNodesOf } from './object-edits'
+import { createXrScanLayers, xrLayerButtonsHint } from './xr-scan-layers'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -138,6 +140,15 @@ class HeadsetWorldEditor {
   private readonly enterButton = element('enter-vr') as HTMLButtonElement
   private readonly statusEl = element('xr-status')
   private readonly worldNameEl = element('world-name')
+  /**
+   * Each scan's LiDAR points and splat as points, a switch each, and A/X and B/Y in a session (./xr-scan-layers.ts). The
+   * panel is not seen in a session, so a press says what it did on the status line.
+   */
+  private readonly layers = createXrScanLayers({
+    fetchServer: (path) => fetch(addAccessToken(path, this.token)),
+    report: ({ text, tone }) => this.setStatus(text, tone),
+    listed: () => this.showLayerButtons(),
+  })
   private edits: ResolvedEdits = { things: new Map(), objects: new Map() }
   /** The loaded scans' roots, by scanId. */
   private readonly roots = new Map<string, THREE.Group>()
@@ -257,12 +268,23 @@ class HeadsetWorldEditor {
       session.addEventListener('end', () => this.onSessionEnd())
       await this.renderer.xr.setSession(session)
       document.body.dataset['mode'] = 'vr'
-      this.setStatus('In VR. Point the ray at a marker and pull the trigger to select it.')
+      this.setStatus(this.vrIntro())
     } catch (error) {
       if (session) await session.end().catch(() => undefined)
       this.enterButton.disabled = false
       this.setStatus(`Could not start the VR session: ${errorMessage(error)}.`, 'error')
     }
+  }
+
+  /** The status line a session starts with: the trigger, and A/X and B/Y once a scan lists layers. */
+  private vrIntro(): string {
+    const buttons = xrLayerButtonsHint(this.layers.rows())
+    return `In VR. Point the ray at a marker and pull the trigger to select it.${buttons ? ` ${buttons}` : ''}`
+  }
+
+  /** A layer list that arrives once a session has started: the opening line names the buttons, if it still shows. */
+  private showLayerButtons(): void {
+    if (this.renderer.xr.isPresenting && this.statusEl.textContent?.startsWith('In VR.')) this.setStatus(this.vrIntro())
   }
 
   private onSessionEnd(): void {
@@ -279,6 +301,7 @@ class HeadsetWorldEditor {
   private frame(): void {
     if (this.renderer.xr.isPresenting) {
       for (let hand = 0; hand < this.controllers.length; hand++) this.readThumbstick(hand)
+      this.layers.readButtons(this.inputSources)
       this.trackGrab()
     } else {
       this.controls.update()
@@ -432,6 +455,9 @@ class HeadsetWorldEditor {
     const root = new THREE.Group()
     root.name = scan.name || scan.filename
     applyLocalToWorld(root, scan.localToWorld)
+    // In the scene before its GLB arrives: the scan's layers hang under the same root, and are drawn without the GLB.
+    this.scanRoots.add(root)
+    void this.layers.addScan(scan, root)
     // The GLB the desktop editor shows at full quality, by the same rule (./world-rules.ts), and with the token on both
     // requests like every other this page makes.
     const manifest = await fetchOptimizationManifest(scan.filename, (path) => fetch(addAccessToken(path, this.token)))
@@ -440,7 +466,6 @@ class HeadsetWorldEditor {
     // everywhere: so it is left out of the room here, as the editor leaves it out until someone turns it on.
     hideDepthLayer(gltf.scene)
     root.add(gltf.scene)
-    this.scanRoots.add(root)
     this.roots.set(scan.scanId, root)
     this.editBoxes(scan.scanId, root)
   }

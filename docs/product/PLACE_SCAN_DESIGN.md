@@ -122,7 +122,8 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
 
 ### Top Bar
 
-- Compact two-line **Companion / Scan** wordmark.
+- Compact two-line **Companion / Scan** wordmark; on a phone, **Scan** alone, so it fits at the 14 px text floor
+  (`tests/unit/server/editor_text_targets.test.ts`).
 - Connected Companion Intelligence portal account entry point.
 - Current Place name, scan count, layer count, and a finished/total job indicator with a progress bar.
 - **Share** menu with three entries, View only, Comment and Edit, each copying the
