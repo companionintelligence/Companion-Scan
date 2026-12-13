@@ -99,7 +99,9 @@ test.describe('the Companion Account chip and Help, without onboarding', () => {
     expect(drawn!.x).toBeGreaterThanOrEqual(0)
     expect(drawn!.y).toBeGreaterThanOrEqual(0)
     expect(drawn!.right).toBeLessThanOrEqual(viewport.width)
-    for (const other of await boxes(page.locator('#start-screen > :not(#start-account-chip), #help-btn'))) {
+    // The title block is read by what it draws: its own box is as wide as the title, and reaches up beside the chip where
+    // only the centred mark is drawn.
+    for (const other of await boxes(page.locator('#start-screen > :not(#start-account-chip):not(#start-brand), #start-brand > *, #help-btn'))) {
       expect(apart(drawn!, other), `the chip and #${other.id} do not overlap`).toBeTruthy()
     }
 
