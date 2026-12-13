@@ -29,7 +29,7 @@ export interface HelpSection {
 
 /** The onboarding overlay's steps (index.html, .onboard-step): the title, then each bullet. */
 export const ONBOARDING_STEPS = [
-  { title: 'Allow camera & motion', points: ['Camera sees the room', 'Motion tracks where you stand', 'Your phone asks when you start'] },
+  { title: 'Before you scan', points: ['Camera sees the room', 'Motion tracks where you stand', 'Your phone asks when you start'] },
   { title: 'Walk slowly', points: ['Move steadily, camera up', 'Moving fast loses tracking', 'Coverage fills in as you go'] },
 ] as const
 

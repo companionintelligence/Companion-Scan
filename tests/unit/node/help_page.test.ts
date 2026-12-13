@@ -43,7 +43,7 @@ test("the scanning steps are the onboarding overlay's, word for word", () => {
   for (const place of PLACES) {
     const [scanning] = helpSections('scanner', place)
     assert.deepEqual(lineText(scanning!), [
-      'Allow camera & motion. Camera sees the room. Motion tracks where you stand. Your phone asks when you start.',
+      'Before you scan. Camera sees the room. Motion tracks where you stand. Your phone asks when you start.',
       'Walk slowly. Move steadily, camera up. Moving fast loses tracking. Coverage fills in as you go.',
     ])
   }
