@@ -326,6 +326,28 @@ async function desktopConfig(ctx: HubContext, origin: string): Promise<Record<st
   }
 }
 
+/**
+ * The address to ask for the key: `--url`, else the Hub's public one, else its tailnet one. Only an address that
+ * answers as this Hub is returned, so a token never goes anywhere else.
+ */
+async function reachHub(ctx: HubContext, hub: PortalHub, given: string | null, tailnet: string | null): Promise<string> {
+  const addresses = [...new Set(given !== null ? [given] : [hub.url ? secureOrigin(hub.url) : null, tailnet])]
+    .filter((address): address is string => address !== null)
+  if (addresses.length === 0) throw new HubLinkError(`Portal has no address for "${hub.name}". Pass its address with --url.`)
+  let older = false
+  for (const [i, address] of addresses.entries()) {
+    const config = await desktopConfig(ctx, address)
+    if (config?.deviceId === hub.deviceId) return address
+    // Hubs before 0.3.17 name no device id. Nothing is sent to one, and it is not called a wrong address.
+    older ||= config !== null && 'portalUrl' in config && !('deviceId' in config)
+    const next = addresses[i + 1]
+    if (next !== undefined) ctx.log(`${address} does not answer as "${hub.name}": trying ${next}.`)
+  }
+  throw new HubLinkError(older
+    ? OLDER_HUB
+    : `${addresses.at(-1)} does not answer as "${hub.name}". Check that the Hub is on and reachable from here, or pass its address with --url.`)
+}
+
 /** Portal's short-lived token for one Hub, which that Hub alone accepts. */
 async function hubToken(ctx: HubContext, portal: string, token: string, deviceId: string): Promise<string> {
   const res = await call(ctx, `${portal}/api/users/me/hubs/${encodeURIComponent(deviceId)}/token`, { method: 'POST', ...bearer(token) })
@@ -455,15 +477,7 @@ async function connect(ctx: HubContext, options: ConnectOptions): Promise<void> 
   const portalToken = await signIn(ctx, portal)
   const hub = await chooseHub(ctx, await listHubs(ctx, portal, portalToken), options.hub)
   const tailnet = tailnetOrigin(hub.tailnetName)
-  const hubUrl = given ?? (hub.url ? secureOrigin(hub.url) : null) ?? tailnet
-  if (!hubUrl) throw new HubLinkError(`Portal has no address for "${hub.name}". Pass its address with --url.`)
-  const config = await desktopConfig(ctx, hubUrl)
-  if (config?.deviceId !== hub.deviceId) {
-    // Hubs before 0.3.17 name no device id. Nothing is sent to one, and it is not called a wrong address.
-    throw new HubLinkError(config && 'portalUrl' in config && !('deviceId' in config)
-      ? OLDER_HUB
-      : `${hubUrl} does not answer as "${hub.name}". Check that the Hub is on and reachable from here, or pass its address with --url.`)
-  }
+  const hubUrl = await reachHub(ctx, hub, given, tailnet)
   const key = await issueKey(ctx, hubUrl, await hubToken(ctx, portal, portalToken, hub.deviceId))
 
   let link: HubLink
