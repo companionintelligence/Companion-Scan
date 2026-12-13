@@ -137,7 +137,7 @@ test('a phone that opened a Place and signs in is returned to the scanner for th
     sessionTtlSec: 3600,
   }
   const app = new Hono()
-  registerPortalAuth(app, cfg, { ownerDestination: () => Promise.resolve('/editor?world=default&token=owner-tok'), fetch: portalFetch(issuer, 'owner@example.com') })
+  registerPortalAuth(app, cfg, { fetch: portalFetch(issuer, 'owner@example.com') })
 
   // The page's own address holds a key and other parameters: only the Place's names are sent along.
   const href = signInHref(`?world=${SLUG}&project=${PLACE}&token=scanner-key&mock=1`)
