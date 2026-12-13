@@ -284,6 +284,130 @@ test('a redirect on a request with a token ends the command', async () => {
   assertFalse(done.calls.some((call) => call.url.startsWith('https://elsewhere.example')))
 })
 
+test('every answer of the exchange that is not a key ends the command in words, with no key kept or left behind', async () => {
+  const elsewhere = { location: 'https://elsewhere.example' }
+  for (const [exchange, words] of [
+    [() => Response.json({ error: { code: 'invalid_token', message: 'no' } }, { status: 401 }), 'did not accept the Portal sign-in'],
+    [() => new Response('Unauthorized', { status: 401 }), 'HTTP 401'],
+    [() => Response.json({ error: { code: 'email_not_verified', message: 'no' } }, { status: 403 }), 'Verify your email'],
+    [() => Response.json({ error: { code: 'rate_limited', message: 'no' } }, { status: 429 }), 'Too many tries'],
+    [() => new Response('Too Many Requests', { status: 429 }), 'Too many tries'],
+    [() => new Response('<html>boom</html>', { status: 500 }), 'HTTP 500'],
+    [() => Response.json({ hello: 'there' }, { status: 201 }), 'HTTP 201'],
+    [() => new Response(null, { status: 301, headers: elsewhere }), 'redirect (HTTP 301)'],
+    [() => new Response(null, { status: 302, headers: elsewhere }), 'redirect (HTTP 302)'],
+  ] as Array<[() => Response, string]>) {
+    const done = await run(connect, { exchange })
+    assertEquals(done.code, 1, words)
+    assertStringIncludes(done.out, words)
+    assert(await missing(done.worldsDir), words)
+    assertEquals(done.calls.filter((call) => call.method === 'DELETE'), [], 'no key was made, so none is given back')
+    assertFalse(done.calls.some((call) => call.url.startsWith('https://elsewhere.example')), words)
+    for (const secret of ['portal-token', 'hub-token', 'pool-key']) assertFalse(done.out.includes(secret), secret)
+  }
+})
+
+test('no answer at all, or an answer that stops half way, is told as no answer and not as a refusal', async () => {
+  const quiet = () => { throw new DOMException('timed out', 'TimeoutError') }
+  const half = () => Object.assign(new Response('{"apiKey":"x', { status: 201 }), { json: () => Promise.reject(new DOMException('timed out', 'TimeoutError')) })
+  for (const instead of [
+    (call: Call) => call.url === `${HUB_URL}/api/pool-access/key` ? quiet() : null,
+    (call: Call) => call.url === `${HUB_URL}/api/pool-access/key` ? half() : null,
+  ]) {
+    const done = await run(connect, { instead })
+    assertEquals(done.code, 1)
+    assertStringIncludes(done.out, `Could not reach ${HUB_URL} (no answer within 15 s)`)
+    assertFalse(done.out.includes('gave no key'), done.out)
+    assert(await missing(done.worldsDir))
+  }
+})
+
+test('an address that answers as another Hub, or with a redirect, is sent no Authorization header and no token', async () => {
+  const toHub = (done: Awaited<ReturnType<typeof run>>) => done.calls.filter((call) => call.url.startsWith(HUB_URL))
+  const asked = (done: Awaited<ReturnType<typeof run>>) => done.calls.some((call) => /\/hubs\/[^/]+\/token$/.test(call.url))
+  const worlds: Array<[string[], World]> = [
+    [connect, { devices: { [HUB_URL]: 'someone-else' } }],
+    [[...connect, '--url', HUB_URL], { devices: { [HUB_URL]: 'someone-else', [TAILNET]: STUDIO.deviceId } }],
+    [connect, { devices: { [HUB_URL]: STUDIO.deviceId }, instead: (call) => call.url === `${HUB_URL}/api/auth/portal/desktop-config` ? new Response(null, { status: 307, headers: { location: 'https://elsewhere.example/api/auth/portal/desktop-config' } }) : null }],
+  ]
+  for (const [argv, world] of worlds) {
+    const done = await run(argv, world)
+    assertEquals(done.code, 1, done.out)
+    assertStringIncludes(done.out, 'does not answer as "Studio"')
+    assertEquals(toHub(done).map((call) => `${call.method} ${new URL(call.url).pathname}`), ['GET /api/auth/portal/desktop-config'])
+    assertEquals(done.calls.filter((call) => !call.url.startsWith(PORTAL) && call.auth !== null), [])
+    assertEquals(done.calls.filter((call) => JSON.stringify(call).includes('portal-token') && !call.url.startsWith(PORTAL)), [])
+    assertFalse(done.calls.some((call) => call.url.startsWith('https://elsewhere.example')))
+    assertFalse(asked(done), 'no Hub token is asked for')
+  }
+})
+
+test('an address Portal gives that cannot be used is passed over, and a Hub with none says so', async () => {
+  const lan = { ...STUDIO, url: 'http://studio.lan.example' }
+  const viaTailnet = await run(connect, { hubs: [lan] })
+  assertEquals(viaTailnet.code, 0, viaTailnet.out)
+  assertEquals((await kept(viaTailnet.worldsDir)).hubUrl, TAILNET)
+  assertFalse(viaTailnet.calls.some((call) => call.url.startsWith('http://studio.lan.example')), 'plain http is not even asked')
+
+  const none = await run(connect, { hubs: [{ ...lan, tailnetName: null }] })
+  assertEquals(none.code, 1)
+  assertStringIncludes(none.out, 'Portal has no address for "Studio". Pass its address with --url.')
+  assertEquals(none.calls.filter((call) => !call.url.startsWith(PORTAL)), [])
+
+  // A tailnet name that is not a plain host name is never made into an address.
+  for (const tailnetName of [`${STUDIO.tailnetName}/elsewhere`, `user:pw@${STUDIO.tailnetName}`, '']) {
+    const odd = await run(connect, { hubs: [{ ...STUDIO, url: null, tailnetName }] })
+    assertEquals(odd.code, 1, tailnetName)
+    assertStringIncludes(odd.out, 'Portal has no address')
+    assertEquals(odd.calls.filter((call) => !call.url.startsWith(PORTAL)), [], tailnetName)
+  }
+})
+
+test('Portal answering badly ends the command in words, and a sign-in poll that does not get through is tried again', async () => {
+  for (const [instead, words] of [
+    [(call: Call) => call.url.endsWith('/api/auth/device/code') ? new Response('boom', { status: 500 }) : null, 'did not start a sign-in (HTTP 500)'],
+    [(call: Call) => call.url.endsWith('/api/users/me/hubs') ? new Response('no', { status: 401 }) : null, 'did not list your Hubs (HTTP 401)'],
+    [(call: Call) => call.url.endsWith('/api/users/me/hubs') ? new Response('gone', { status: 404 }) : null, '--portal or CI_PORTAL_URL'],
+    [(call: Call) => call.url.endsWith('/hub-studio/token') ? new Response('slow', { status: 429 }) : null, 'Portal is rate limiting'],
+    [(call: Call) => call.url.endsWith('/hub-studio/token') ? new Response('none', { status: 404 }) : null, 'gave no token for this Hub (HTTP 404)'],
+    [(call: Call) => call.url.endsWith('/api/users/me/hubs') ? new Response(null, { status: 302, headers: { location: 'https://elsewhere.example' } }) : null, 'redirect (HTTP 302)'],
+  ] as Array<[(call: Call) => Response | null, string]>) {
+    const done = await run(connect, { instead })
+    assertEquals(done.code, 1, words)
+    assertStringIncludes(done.out, words)
+    assert(await missing(done.worldsDir), words)
+    assertEquals(done.calls.filter((call) => !call.url.startsWith(PORTAL) && call.auth !== null), [], 'no Hub is sent a token')
+  }
+
+  let polls = 0
+  const flaky = await run(connect, {
+    instead: (call) => {
+      if (call.url.endsWith('/api/auth/device/token') && polls++ < 2) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } })
+      return null
+    },
+  })
+  assertEquals(flaky.code, 0, flaky.out)
+})
+
+test('a name two Hubs share needs the id, and an answer that is no Hub at the prompt chooses none', async () => {
+  const twin = { ...STUDIO, deviceId: 'hub-twin', url: 'https://twin.example.com', tailnetName: null }
+  const world: World = { hubs: [STUDIO, twin], devices: { [HUB_URL]: STUDIO.deviceId, [twin.url]: twin.deviceId, [TAILNET]: STUDIO.deviceId } }
+  const same = await run([...connect, '--hub', 'studio'], world)
+  assertEquals(same.code, 1)
+  assertStringIncludes(same.out, 'More than one Hub is named "studio": give its id.')
+  assertEquals(same.calls.filter((call) => !call.url.startsWith(PORTAL)), [])
+  const byId = await run([...connect, '--hub', 'hub-twin'], world)
+  assertEquals(byId.code, 0, byId.out)
+  assertEquals((await kept(byId.worldsDir)).deviceId, 'hub-twin')
+
+  for (const answer of ['', 'x', '0', '3']) {
+    const none = await run(connect, { hubs: [STUDIO, twin] }, { ask: () => Promise.resolve(answer) })
+    assertEquals(none.code, 1, answer)
+    assertStringIncludes(none.out, 'No Hub was chosen.')
+    assertEquals(none.calls.filter((call) => !call.url.startsWith(PORTAL)), [])
+  }
+})
+
 test('a token that cannot be sent is not printed', async () => {
   // fetch quotes a header it cannot send (standIn builds Headers from each call, as fetch does).
   for (const world of [
@@ -452,6 +576,53 @@ test('status shows the link without its key, and disconnect gives the key back a
   assertEquals((await run(['status', '--key', 'x'], {}, { worldsDir })).code, 2)
 })
 
+test('a redirect or a failure on a request that carries the key is told, never followed, and the key goes nowhere else', async () => {
+  const worldsDir = await makeTempDir({ prefix: 'hub-link-' })
+  await writeHubLink(worldsDir, LINK)
+  const elsewhere = { location: 'https://elsewhere.example/stolen' }
+  const poolTags = (call: Call) => call.url === `${TAILNET}/api/inference/pool/api/tags`
+  for (const [respond, words] of [
+    [() => new Response(null, { status: 307, headers: elsewhere }), 'answers with a redirect (HTTP 307), which is not followed'],
+    [() => new Response('no', { status: 403 }), 'refuses the key (HTTP 403)'],
+    [() => new Response('down', { status: 500 }), 'answers HTTP 500'],
+    [() => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }) }, 'Could not reach'],
+  ] as Array<[() => Response, string]>) {
+    const status = await run(['status'], { instead: (call) => poolTags(call) ? respond() : null }, { worldsDir })
+    assertEquals(status.code, 0)
+    assertStringIncludes(status.out, words)
+    assertFalse(status.out.includes('pool-key'))
+    assertEquals(status.calls.filter((call) => call.redirect !== 'manual'), [])
+    assertFalse(status.calls.some((call) => call.url.startsWith('https://elsewhere.example')))
+  }
+
+  // Giving the key back: a redirect is not an answer to follow, and the person is told the key is still good.
+  const redirected = await run(['disconnect'], { instead: (call) => call.method === 'DELETE' ? new Response(null, { status: 307, headers: elsewhere }) : null }, { worldsDir })
+  assertEquals(redirected.code, 0)
+  assertStringIncludes(redirected.out, 'did not confirm that the key is deleted, so it stays good until 2030-01-01')
+  assertFalse(redirected.calls.some((call) => call.url.startsWith('https://elsewhere.example')))
+  assert(await missing(worldsDir))
+
+  // A key the Hub no longer knows is as good as deleted.
+  await writeHubLink(worldsDir, LINK)
+  const known = await run(['disconnect'], { instead: (call) => call.method === 'DELETE' ? new Response('no', { status: 401 }) : null }, { worldsDir })
+  assertStringIncludes(known.out, 'The key is deleted on "Studio"')
+  assert(await missing(worldsDir))
+})
+
+test('connect replaces an earlier link with a file only its owner can read, whatever the earlier one allowed', { skip: process.platform === 'win32' }, async () => {
+  const worldsDir = await makeTempDir({ prefix: 'hub-link-' })
+  const file = join(worldsDir, HUB_LINK_FILE)
+  await writeHubLink(worldsDir, { ...LINK, apiKey: 'earlier-key' })
+  await fs.chmod(file, 0o666)
+  const done = await run(connect, {}, { worldsDir })
+  assertEquals(done.code, 0, done.out)
+  assertEquals((await fs.stat(file)).mode & 0o777, 0o600)
+  assertEquals((await kept(worldsDir)).apiKey, 'pool-key')
+  assertEquals(await fs.readdir(worldsDir), [HUB_LINK_FILE])
+  // The earlier key is given back, and only to the Hub it was made for.
+  assertEquals(done.calls.filter((call) => call.method === 'DELETE').map((call) => [call.url, call.auth]), [[`${HUB_URL}/api/pool-access/key`, 'Bearer earlier-key']])
+})
+
 test('at start the link stands over the environment, unless the server is on a Hub or told not to use it', async () => {
   const worldsDir = await makeTempDir({ prefix: 'hub-link-' })
   const vars: Record<string, string> = { OLLAMA_HOST: 'http://127.0.0.1:11434', OLLAMA_MODEL: 'mine', OLLAMA_NUM_CTX: '4096' }
@@ -612,6 +783,15 @@ test('the server uses the link, and tells a caller with no session neither the H
       const bad = await infer(server)
       assertEquals([bad.status, bad.json()], [400, { error: 'Image could not be decoded', code: 'bad-image' }])
       assertStringIncludes(server.log(), 'upstream-detail')
+      // A redirect is not followed with the key, and is not told as a key the pool turned away.
+      pool.answer.generate = () => new Response(null, { status: 307, headers: { location: 'https://elsewhere.example/stolen' } })
+      const redirected = await infer(server)
+      assertEquals([redirected.status, redirected.json<{ code: string }>().code], [503, 'model-failed'])
+      assertStringIncludes(redirected.text, 'redirect')
+      assertFalse(redirected.text.includes('refused'), redirected.text)
+      assertStringIncludes(server.log(), 'This server uses a Hub link')
+      assertStringIncludes(server.log(), '`npm run hub -- connect`')
+      assertFalse(server.log().includes('pool-key'))
     })
   } finally {
     await server.stop()
@@ -644,6 +824,8 @@ test('a load that failed because the Hub was not there is tried again by a later
     await until(local, 'failed')
     const early = await infer(server)
     assertEquals([early.status, early.json<{ code: string }>().code], [503, 'model-failed'])
+    assertStringIncludes(early.text, "Companion Hub's model pool")
+    assertFalse(early.text.includes('install local models'), early.text)
     const asked = pool.seen.length
     await infer(server)
     assertEquals(pool.seen.length, asked, 'not tried again at once')
@@ -656,9 +838,51 @@ test('a load that failed because the Hub was not there is tried again by a later
 
     const still = await infer(local)
     assertEquals([still.status, still.json<{ code: string }>().code], [503, 'model-failed'])
+    assertStringIncludes(still.text, 'install local models')
     assertEquals(local.log().split('Loading local ONNX model sessions').length - 1, 1, local.log())
   } finally {
     await local.stop()
+    await server.stop()
+    await pool.server.close()
+  }
+})
+
+test('a pool that turned the key away at start is told as the Hub\'s pool, not as local models that are missing', async () => {
+  const pool = await fakePool()
+  pool.answer.tags = () => new Response('no', { status: 401 })
+  const server = await linkedServer(pool.link)
+  // Without a link the usual words stay.
+  const plain = await startServer({ INFERENCE_MODE: 'ollama', OLLAMA_HOST: 'http://127.0.0.1:9', OLLAMA_MODEL: 'any-model' })
+  try {
+    await until(server, 'failed')
+    await until(plain, 'failed')
+    const reply = await infer(server)
+    assertEquals([reply.status, reply.json<{ code: string }>().code], [503, 'model-failed'])
+    assertStringIncludes(reply.text, "Companion Hub's model pool")
+    for (const named of ['install local models', 'Studio Hub', 'pool-key', `127.0.0.1:${pool.server.port}`]) assertFalse(reply.text.includes(named), named)
+    assertStringIncludes(server.log(), 'refused the request (HTTP 401)')
+    assertStringIncludes(server.log(), '`npm run hub -- connect`')
+    assertFalse(server.log().includes('pool-key'))
+
+    const without = await infer(plain)
+    assertStringIncludes(without.text, 'install local models')
+    assertFalse(plain.log().includes('Hub link'))
+  } finally {
+    await plain.stop()
+    await server.stop()
+    await pool.server.close()
+  }
+})
+
+test('on a Hub (HUB_DEVICE_ID) the server keeps to its environment and says it leaves the link alone', async () => {
+  const pool = await fakePool()
+  const server = await linkedServer(pool.link, { HUB_DEVICE_ID: 'hub-x' })
+  try {
+    await until(server, 'failed')
+    assertEquals(pool.seen, [])
+    assertStringIncludes(server.log(), 'is not used: this server runs on a Companion Hub')
+    assertFalse(server.log().includes('Studio Hub'))
+  } finally {
     await server.stop()
     await pool.server.close()
   }

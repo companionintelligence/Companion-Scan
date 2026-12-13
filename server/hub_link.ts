@@ -205,20 +205,27 @@ export function clientNameFor(host: string): string {
 /** One request. It follows no redirect: most carry a token or a key. */
 async function call(ctx: HubContext, url: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<{ status: number; body: Record<string, unknown> }> {
   const { origin } = new URL(url)
-  let res: Response
-  try {
-    res = await ctx.fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
-  } catch (error) {
+  const unreachable = (error: unknown): Unreachable => {
     // Never the error's own message: fetch quotes a header it cannot send, token and all.
     const cause = error instanceof Error && error.name === 'TimeoutError'
       ? `no answer within ${timeoutMs / 1000} s`
       : (error as { cause?: { code?: string } }).cause?.code ?? 'the request failed'
-    throw new Unreachable(`Could not reach ${origin} (${cause}).`)
+    return new Unreachable(`Could not reach ${origin} (${cause}).`)
+  }
+  let res: Response
+  try {
+    res = await ctx.fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
+  } catch (error) {
+    throw unreachable(error)
   }
   if (res.status >= 300 && res.status < 400) {
     throw new HubLinkError(`${origin} answers with a redirect (HTTP ${res.status}), which is not followed.`)
   }
-  const body: unknown = await res.json().catch(() => null)
+  // An answer that stops half way is no answer: not a body that happens to say nothing.
+  const body: unknown = await res.json().catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'TimeoutError') throw unreachable(error)
+    return null
+  })
   return { status: res.status, body: isRecord(body) ? body : {} }
 }
 
@@ -384,8 +391,8 @@ async function issueKey(ctx: HubContext, hubUrl: string, token: string): Promise
   }
   if (res.status === 404) throw new HubLinkError(OLDER_HUB)
   const error = isRecord(res.body.error) ? res.body.error : {}
-  // Through a Hub's public address Cloudflare puts its own text in place of a 503's body, so the status says it.
-  const code = text(error.code) ?? (res.status === 503 ? 'membership_unavailable' : null)
+  // Through a Hub's public address Cloudflare puts its own text in place of a 429's or a 503's body, so the status says it.
+  const code = text(error.code) ?? (res.status === 503 ? 'membership_unavailable' : res.status === 429 ? 'rate_limited' : null)
   const refusal = REFUSALS[code ?? '']
   // Portal may be away for a moment, or may be turning this Hub away: the Hub's own words say which.
   if (code === 'membership_unavailable') {
@@ -490,7 +497,7 @@ async function connect(ctx: HubContext, options: ConnectOptions): Promise<void> 
       ? `Camera frames will go to the Hub over your tailnet (${poolOrigin}).`
       : given !== null
       ? `Camera frames will go to ${poolOrigin}. Unless that is on your own network or tailnet, they cross the internet.`
-      : `Camera frames will cross the internet to ${poolOrigin}: ${tailnet ? "the Hub's tailnet address does not answer from here" : 'the Hub reports no tailnet address'}.`)
+      : `Camera frames will cross the internet to ${poolOrigin}: ${tailnet ? "the Hub's tailnet address does not answer as this Hub from here" : 'the Hub reports no tailnet address'}.`)
     const poolUrl = `${poolOrigin}${key.poolPath}`
     link = {
       version: 1,
@@ -562,7 +569,7 @@ async function disconnect(ctx: HubContext): Promise<void> {
   } else {
     const result = await deleteKey(ctx, read.link)
     ctx.log(result === 'unreached'
-      ? `"${read.link.hubName}" did not answer, so its key stays good until ${read.link.expiresAt}: delete it on the Hub.`
+      ? `"${read.link.hubName}" did not confirm that the key is deleted, so it stays good until ${read.link.expiresAt}: delete it on the Hub.`
       : `The key is deleted on "${read.link.hubName}".`)
   }
   await fs.rm(join(ctx.worldsDir, HUB_LINK_FILE), { force: true })
