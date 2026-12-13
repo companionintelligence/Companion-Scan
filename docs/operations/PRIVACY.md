@@ -388,8 +388,9 @@ Optional, and only if the owner turns them on:
 - Companion Account sign-in with the Companion Portal.
 - Pushing a finished scan to Companion Memory (`server/memory_push.ts`). It sends the GLB (its LiDAR depth points too, when the scan kept them), a splat, the detected objects and
   their positions, the scan name and ids, the capture time, the GPS position with its accuracy and compass heading, the street
-  address and display address, and the Place's georeference, with each object's description and facts. It sends no camera
-  frame.
+  address and display address, and the Place's georeference, with each object's description and facts. It also sends the
+  scan's notes, each object's notes and typed fields, and where the scan stands on the map now (its position, its height when
+  known, and its heading from true north), which a person may have set there. It sends no camera frame.
 - Off-box person reconstruction on the host named by `FDANYONE_HOST`. It receives every clip of the take, each clip's pose
   track and timing, and where its camera stood in the Place.
 - Object detection on another machine: each capture photo goes to `GDINO_URL` when `INFERENCE_MODE=grounding-dino`, and to
