@@ -205,6 +205,8 @@ test('the map under the scans (G26): each editor lays it out before it draws, th
   const frame = xr.slice(xr.indexOf('  private frame(): void {'), xr.indexOf('\n  }\n', xr.indexOf('  private frame(): void {')))
   inOrder(frame, 'this.mapPlane.frame(this.inputSources)', 'this.renderer.render(this.scene, this.preview)', 'the headset editor lays it out before it draws')
   assert.match(xr, /this\.mapPlane\.setWorld\(world\)/, 'the headset editor gives it the Place it opened')
+  const redraw = xr.slice(xr.indexOf('  private redraw(world: WorldProject): void {'), xr.indexOf('\n  }\n', xr.indexOf('  private redraw(world: WorldProject): void {')))
+  assert.match(redraw, /this\.mapPlane\.setWorld\(world\)/, 'and the world it reads again after another editor\'s save')
   assert.match(xr, /container: document\.getElementById\('xr-map'\)/)
   assert.match(read('xr-world.html'), /<div id="xr-map" hidden><\/div>/)
 })

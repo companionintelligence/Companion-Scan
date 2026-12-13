@@ -435,6 +435,8 @@ class HeadsetWorldEditor {
    */
   private redraw(world: WorldProject): void {
     this.world = world
+    // The map under the scans follows a world whose Place was placed or moved; it does nothing when neither changed.
+    this.mapPlane.setWorld(world)
     this.showEdits()
     for (const thing of world.things ?? []) {
       const marker = this.markers.get(thing.thingId)
