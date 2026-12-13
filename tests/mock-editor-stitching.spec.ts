@@ -231,20 +231,38 @@ test.describe('editor stitching tools', () => {
 
   test('the nudge buttons move by exactly 1 and 5 cm and turn by 0.5 and 2 degrees', async ({ page }) => {
     await openOnScan(page)
-    const before = (await stitchState(page))!
-    await page.locator('.stitch-nudges[data-axis="x"] button[data-step="5"]').click()
-    await page.locator('.stitch-nudges[data-axis="x"] button[data-step="-1"]').click()
-    await page.locator('.stitch-nudges[data-axis="z"] button[data-step="1"]').click()
-    const after = (await stitchState(page))!
+    // Every editor that is open reloads the Place when any scan is deleted, and drops the moves it had not saved
+    // (initWorldScene). The specs share one server, and others delete scans while this one runs, so a reload can land
+    // between two of this test's round trips to the page and take the nudges with it. The clicks and the reads of what
+    // they did therefore run in one task of the page, where no event can come between them. A page that is reloading
+    // has no scan under the gizmo yet: that run is not started, and is asked for again once the page has settled.
+    interface NudgeRun { before: StitchState; after: StitchState; yawField: string; turned: StitchState }
+    let run: NudgeRun | null = null
+    await expect.poll(async () => {
+      run = await page.evaluate(() => {
+        const hook = (window as unknown as { __stitchTest: { state: () => StitchState | null } }).__stitchTest
+        const before = hook.state()
+        const nudge = (axis: string, step: string): HTMLButtonElement | null =>
+          document.querySelector<HTMLButtonElement>(`.stitch-nudges[data-axis="${axis}"] button[data-step="${step}"]`)
+        const buttons = [nudge('x', '5'), nudge('x', '-1'), nudge('z', '1'), nudge('yaw', '0.5')]
+        if (!before?.gizmoOnProxy || buttons.some((button) => !button || button.disabled)) return null
+        for (const button of buttons.slice(0, 3)) button!.click()
+        const after = hook.state()!
+        buttons[3]!.click()
+        const yawField = document.querySelector<HTMLInputElement>('#stitch-yaw')!.value
+        const turned = hook.state()!
+        document.querySelector<HTMLButtonElement>('#stitch-discard')?.click()
+        return { before, after, yawField, turned }
+      })
+      return run !== null
+    }, { timeout: 30_000, message: 'the editor never showed the scan with its nudge buttons to click' }).toBe(true)
+    const { before, after, yawField, turned } = run!
     expect(after.pivotWorld[0] - before.pivotWorld[0]).toBeCloseTo(0.04, 9)
     expect(after.pivotWorld[2] - before.pivotWorld[2]).toBeCloseTo(0.01, 9)
-    await page.locator('.stitch-nudges[data-axis="yaw"] button[data-step="0.5"]').click()
-    await expect(page.locator('#stitch-yaw')).toHaveValue('0.5')
-    const turned = (await stitchState(page))!
+    expect(yawField).toBe('0.5')
     // Turning leaves the pivot where it was.
     expect(turned.pivotWorld[0]).toBeCloseTo(after.pivotWorld[0], 9)
     expect(turned.pivotWorld[2]).toBeCloseTo(after.pivotWorld[2], 9)
-    await page.locator('#stitch-discard').click()
   })
 
   test('a scan\'s size is locked: Scale is off, and Fix size is the one way to change it, inside 0.5 to 2', async ({ page }) => {
