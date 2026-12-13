@@ -7,10 +7,11 @@
  * secret, Authorization-Code + PKCE (S256) with a state cookie, token exchange
  * and userinfo server-side, then a locally-minted HMAC session cookie.
  *
- * What a login unlocks: this app's authorization model is per-world member
- * tokens (owner/editor/viewer/scanner share links). A Portal-authenticated,
- * allowlisted account is redirected into the world editor carrying the OWNER
- * token — so the share-link plumbing stays the single authz mechanism.
+ * What a login unlocks: a Portal-authenticated, allowlisted account holds a role on
+ * every world (server/world/world_access.ts), from its session cookie or an app's
+ * Bearer, so a sign-in that no app and no page asked for ends in the world editor
+ * with nothing in the address: no link and no token. Per-world member tokens
+ * (owner/editor/viewer/scanner share links) stay for people who are not signed in.
  * Per CI-Common's email-trust policy this uses allowlist-only gating
  * (PORTAL_OIDC_ALLOWED_EMAILS); an empty allowlist fails closed.
  *
@@ -878,9 +879,14 @@ export function safeRelativePath(p: string | undefined | null): string | null {
 
 // ── Route registration ────────────────────────────────────────────────────────
 
+/**
+ * Where a browser sign-in ends when it was started by visiting /authenticate/oidc with no return address of its own
+ * (`?redirect=`, kept in a cookie for the round trip to CI-Portal): the default world's editor. Fixed, and with no token: the
+ * session cookie the callback has just set is what the editor works from.
+ */
+export const DIRECT_SIGN_IN_PATH = '/editor?world=default'
+
 export interface PortalAuthDeps {
-  /** Returns the post-login destination (e.g. the owner share link for the default world). */
-  ownerDestination: () => Promise<string>
   /** Carries discovery and the Portal's token and userinfo calls. Tests pass a stub. */
   fetch?: typeof fetch
   /**
@@ -1259,7 +1265,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
 
     const wanted = safeRelativePath(cookie(c, REDIRECT_COOKIE))
     clearCookie(c, REDIRECT_COOKIE, '/authenticate')
-    return c.redirect(wanted ?? await deps.ownerDestination(), 302)
+    return c.redirect(wanted ?? DIRECT_SIGN_IN_PATH, 302)
   })
 
   // 2b. Shell exchange: the one-time code, plus the verifier only the shell holds, for the session token.

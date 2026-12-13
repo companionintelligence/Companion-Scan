@@ -65,7 +65,7 @@ async function stubPortal(email: string): Promise<{ url: string; close: () => Pr
 
 function app(cfg: PortalAuthConfig): Hono {
   const hono = new Hono()
-  registerPortalAuth(hono, cfg, { ownerDestination: () => Promise.resolve('/editor?world=default&token=owner-tok') })
+  registerPortalAuth(hono, cfg, {})
   return hono
 }
 

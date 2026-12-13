@@ -24,7 +24,6 @@ import {
   TEST_EMAIL,
   TEST_SESSION_SECRET,
   waitForJob,
-  worldTokens,
   writeWorldLike,
 } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
@@ -454,27 +453,85 @@ test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes, the P
   }
 })
 
-// README.md ("Strict world authorisation"): where a sign-in with no redirect of its own ends (server/main.ts, ownerDestination).
-test('a direct /authenticate/oidc sign-in ends in the editor with the default world\'s owner link', async () => {
-  const portal = await serveFetch((req) => {
+// README.md ("Strict world authorisation"): where a sign-in with no redirect of its own ends (server/portal_auth.ts, DIRECT_SIGN_IN_PATH).
+// The editor is opened from that address with nothing in it, so everything it does here is done with the session cookie the
+// callback set and no `?token=` or Bearer, as a browser that follows the redirect does.
+test('a direct /authenticate/oidc sign-in ends in the editor with no token in the address, and the editor works from the cookie alone', async (t) => {
+  const emailOfCode: Record<string, string> = { 'code-first': TEST_EMAIL, 'code-second': SECOND_EMAIL }
+  const portal = await serveFetch(async (req) => {
     const url = new URL(req.url)
-    if (url.pathname === '/api/auth/oauth2/token') return Response.json({ access_token: 'stub-access', token_type: 'Bearer' })
+    if (url.pathname === '/api/auth/oauth2/token') {
+      return Response.json({ access_token: `access-${new URLSearchParams(await req.text()).get('code')}`, token_type: 'Bearer' })
+    }
     if (url.pathname === '/api/auth/oauth2/userinfo') {
-      return Response.json({ sub: 'portal-user-1', email: TEST_EMAIL, email_verified: true, name: 'Test' })
+      const code = (req.headers.get('authorization') ?? '').replace('Bearer access-', '')
+      return Response.json({ sub: `portal-${code}`, email: emailOfCode[code], email_verified: true, name: 'Test' })
     }
     return new Response('not found', { status: 404 })
   })
   try {
-    const server = await startServer({ ...SIGN_IN_ON, OIDC_ISSUER_URL: portal.url })
-    try {
+    const server = await startServer({ ...SIGN_IN_ON, OIDC_ISSUER_URL: portal.url, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${SECOND_EMAIL}` })
+    const why = (what: string) => `${what}\n${server.log()}`
+    /** Signs in by visiting /authenticate/oidc and nothing else; what the callback answers, and the cookie it sets. */
+    const signIn = async (code: string) => {
       const start = await server.get('/authenticate/oidc')
-      assertEquals(start.status, 302, server.log())
+      assertEquals(start.status, 302, why('initiate'))
       const state = new URL(start.headers.get('location')!).searchParams.get('state')!
-      const cookie = start.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ')
-      const back = await server.get(`/authenticate/oidc/callback?code=code-1&state=${state}`, { cookie })
-      assertEquals(back.status, 302, `${back.text}\n${server.log()}`)
-      const { owner } = await worldTokens(server, 'default')
-      assertEquals(back.headers.get('location'), `/editor?world=default&token=${encodeURIComponent(owner)}`)
+      const handshake = start.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ')
+      const back = await server.get(`/authenticate/oidc/callback?code=${code}&state=${state}`, { cookie: handshake })
+      assertEquals(back.status, 302, why(back.text))
+      const session = back.headers.getSetCookie().find((line) => line.startsWith('cs_session=') && !line.includes('Max-Age=0'))
+      assert(session, why('the callback sets the session cookie'))
+      return { location: back.headers.get('location')!, cookie: session.split(';')[0]! }
+    }
+    try {
+      const tokens = await defaultWorldTokens(server)
+      const first = await signIn('code-first')
+      const second = await signIn('code-second')
+
+      await t.test('the address it ends in holds no token, and none of the Place\'s links', async () => {
+        for (const { location } of [first, second]) {
+          assertEquals(location, '/editor?world=default')
+          assertFalse(/token/i.test(location), 'no token in the address')
+          for (const token of Object.values(tokens)) assertFalse(location.includes(token), 'no link of the Place in the address')
+        }
+      })
+
+      await t.test('the owner account reads, saves a rename and reaches the owner-only areas from the cookie alone', async () => {
+        const opts = { cookie: first.cookie }
+        const record = await server.get('/worlds/default', opts)
+        assertEquals(record.status, 200, why('read'))
+        for (const [role, token] of Object.entries(tokens)) assert(record.text.includes(token), `the owner sees the ${role} token`)
+        const renamed = await server.post('/worlds/default/patches', { scope: 'object', targetId: 'scan-a:chair_1', label: 'Couch' }, opts)
+        assertEquals(renamed.status, 200, why('save a rename'))
+        assertEquals((await server.get('/worlds/default/patches')).text.includes('Couch'), true, 'the rename is stored')
+        const share = (await server.get('/worlds/default/share', opts)).json<ShareReply>()
+        assertEquals(share.role, 'owner')
+        assert('owner' in share.links, 'the owner link is offered, by the share route, to the owner account')
+        const made = await server.post('/worlds/default/members', { days: 7, label: 'an agent' }, opts)
+        assertEquals(made.status, 201, why('make an agent key'))
+        const memberId = made.json<{ member: { memberId: string } }>().member.memberId
+        assertEquals((await server.post(`/worlds/default/members/${memberId}/revoke`, {}, opts)).status, 200, why('revoke it: the owner\'s'))
+      })
+
+      await t.test('another allowlisted account reads and saves from the cookie alone, and meets the limits of an editor', async () => {
+        const opts = { cookie: second.cookie }
+        const record = await server.get('/worlds/default', opts)
+        assertEquals(record.status, 200, why('read'))
+        for (const [role, token] of Object.entries(tokens)) assertFalse(record.text.includes(token), `an editor account does not see the ${role} token`)
+        assertEquals((await server.post('/worlds/default/patches', { scope: 'object', targetId: 'scan-a:chair_1', label: 'Armchair' }, opts)).status, 200, why('save a rename'))
+        const share = (await server.get('/worlds/default/share', opts)).json<ShareReply>()
+        assertEquals(share.role, 'editor')
+        assertFalse('owner' in share.links, 'no owner link for an editor account')
+        const made = await server.post('/worlds/default/members', { days: 7, label: 'an agent' }, opts)
+        assertEquals(made.status, 201, why('make an agent key'))
+        const memberId = made.json<{ member: { memberId: string } }>().member.memberId
+        assertEquals((await server.post(`/worlds/default/members/${memberId}/revoke`, {}, opts)).status, 403, why('revoke it: not an editor\'s'))
+      })
+
+      await t.test('with no cookie the same address gets nothing: a write is refused', async () => {
+        assertEquals((await server.post('/worlds/default/patches', { scope: 'object', targetId: 'scan-a:chair_1', label: 'Nope' })).status, 401, why('no credential'))
+      })
     } finally {
       await server.stop()
     }

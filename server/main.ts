@@ -1714,8 +1714,7 @@ app.get('/scans/:filename/bundle.glb', async (c) => {
  *    never one for a POST: portal_auth.ts scanSessionFor). Where the scan records the account that made it (`owner`, in
  *    its sidecar or its capture session's record: scan_owner.ts, as GET /scans lists it), that account alone; anyone
  *    else is a 403 `not-owner`, which does not say whose it is. A scan that records none (made before owners were
- *    recorded, or by a request with no session) is every allowlisted account's: a sign-in lands each on the default
- *    world's owner link (ownerDestination, below).
+ *    recorded, or by a request with no session) is every allowlisted account's.
  *  - Otherwise, an owner token, as `?token=` or Bearer, of the scan's own world: its Place's when it is filed under one,
  *    else `default` (worldOfStoredScan). worldAccess(…, 'owner', { requireToken: true }), as the owner's routes of a
  *    Place's visual maps ask it of the Place's own world (server/vps/vps_map_routes.ts). Never a world the request
@@ -10029,15 +10028,9 @@ app.get('/rtc-signal', (c, next) => {
 
 // ── "Sign in with Companion Account" (CI-Portal OIDC) ────────────────────────
 // Inert unless PORTAL_OIDC_ENABLED=1 — see portal_auth.ts for the flow and env.
-// A successful, allowlisted sign-in lands on the default world's owner link,
-// so the existing member-token authz stays the single authorization mechanism.
+// A successful, allowlisted sign-in holds a role on every world from its session (worldAccess, accountOf), so one that
+// asked for no return address ends in the default world's editor with no token in the address.
 registerPortalAuth(app, portalAuthConfig(), {
-  ownerDestination: async () => {
-    const world = await loadWorld('default')
-    const owner = world.members.find((m) => m.role === 'owner' && !m.revokedAt)
-    if (!owner) return '/editor?world=default'
-    return `/editor?world=${world.shareSlug}&token=${encodeURIComponent(owner.token)}`
-  },
   // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
   forwarded: FORWARDED,
 })

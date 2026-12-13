@@ -284,7 +284,7 @@ function metadataOnly(origin: string): typeof fetch {
 /** The sign-in routes and a guarded data route, as main.ts puts them together. */
 function signInApp(cfg: PortalAuthConfig): Hono {
   const app = guarded(cfg)
-  registerPortalAuth(app, cfg, { ownerDestination: () => Promise.resolve('/editor'), fetch: metadataOnly(cfg.issuerUrl) })
+  registerPortalAuth(app, cfg, { fetch: metadataOnly(cfg.issuerUrl) })
   return app
 }
 
