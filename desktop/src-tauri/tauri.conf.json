@@ -64,12 +64,12 @@
     },
     "linux": {
       "deb": {
-        "conflicts": ["companion-scan"],
-        "replaces": ["companion-scan"]
+        "conflicts": ["companion-scan", "scan-editor"],
+        "replaces": ["companion-scan", "scan-editor"]
       },
       "rpm": {
-        "conflicts": ["companion-scan"],
-        "obsoletes": ["companion-scan"]
+        "conflicts": ["companion-scan", "scan-editor"],
+        "obsoletes": ["companion-scan", "scan-editor"]
       }
     },
     "icon": [
