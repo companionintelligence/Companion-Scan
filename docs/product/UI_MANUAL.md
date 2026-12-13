@@ -555,7 +555,8 @@ assign semantic categories." With a selection:
 - Progressive LOD loading plus per-scan status text keeps a 24-scan world interactive
   within seconds while being honest about what's still streaming.
 - **Text and targets.** No text the page's stylesheet sizes is under 12 px, or under 14 px on a
-  touch screen (one token, `--ci-text-min`), and on a touch screen every job button and the
+  touch screen (one token, `--ci-text-min`), the two Place on map dialogs and the text on
+  their maps included, and on a touch screen every job button and the
   Scan layers and external splat controls are at least 44 px tall. Sizes that script writes
   (the inspector's notes, the geo-map and live-feed panels, the area tool's labels) are not
   covered yet (`tests/unit/server/editor_text_targets.test.ts`).

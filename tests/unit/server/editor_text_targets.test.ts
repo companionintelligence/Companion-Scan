@@ -12,9 +12,15 @@
  *  - Layout the larger text needs: the line above the sidebar's title clears it, and on a phone the toolbar's mark
  *    keeps to the width it had.
  *
- * What this leaves out: the stylesheet's rules for what script draws (the geo map, the live feed, the measure labels,
- * and the inspector's notes are still under the floor), sizes script writes into the DOM, and whether the layout
- * fits, which needs a browser. A static read of the CSS text, in the style of tests/unit/node/viewport_zoom.test.ts.
+ * The two map dialogs (Place on map for a scan and for a Place, the `geo-placement` and `place-georef` sections) are held
+ * to the same floor, and so are the basemap's question and Leaflet's scale and credit on their map, which keep the size
+ * they have with a mouse and read the token on a touch screen. What they come to where they are drawn is read in a
+ * browser by tests/mock-editor-map-dialog-text.spec.ts and tests/editor-map-dialog-text.spec.ts (the WebKit projects).
+ *
+ * What this leaves out: the stylesheet's rules for the rest of what script draws (the Projects drawer's geo map, the
+ * live feed, the measure labels, the inspector's notes and the map plane's panel, which has its own touch rule, are still
+ * under the floor), sizes script writes into the DOM, and whether the layout fits, which needs a browser. A static read
+ * of the CSS text, in the style of tests/unit/node/viewport_zoom.test.ts.
  */
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -47,9 +53,14 @@ interface Rule {
  * and where it starts in the file.
  */
 function styleText(css: string): { css: string; offset: number } {
-  const open = css.indexOf('/* ===== TOKENS: viewer =====')
-  const close = css.indexOf('/* ===== COMPONENT: viewer-', open)
-  assert(open !== -1 && close !== -1, 'app.css has the editor\'s sections')
+  return sectionText(css, '/* ===== TOKENS: viewer =====', '/* ===== COMPONENT: viewer-')
+}
+
+/** The stretch of the stylesheet from the comment that starts with `from` to the one that starts with `to`, comments blanked as above. */
+function sectionText(css: string, from: string, to: string): { css: string; offset: number } {
+  const open = css.indexOf(from)
+  const close = css.indexOf(to, open)
+  assert(open !== -1 && close !== -1, `app.css has the sections ${from} to ${to}`)
   const raw = css.slice(open, close)
   return { css: raw.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' ')), offset: open }
 }
@@ -105,6 +116,9 @@ function rulesIn(css: string, offset: number, media: string[] = []): Rule[] {
 
 const style = styleText(sheet)
 const RULES = rulesIn(style.css, style.offset)
+/** The map dialogs' part of the stylesheet: the shared `geo-placement` rules and the `place-georef` ones, up to the map plane's panel. */
+const dialogStyle = sectionText(sheet, '/* ===== COMPONENT: geo-placement', '/* ===== COMPONENT: map-plane')
+const DIALOG_RULES = rulesIn(dialogStyle.css, dialogStyle.offset)
 
 /** A positive `(pointer: coarse)` query: the rules in it reach touch screens only. */
 const isCoarse = (media: string): boolean => /^@media\s*\(\s*pointer\s*:\s*coarse\s*\)$/i.test(media.trim())
@@ -172,6 +186,12 @@ function sizeProblem(value: string, field: boolean, touch: boolean): string | nu
   return null
 }
 
+/** Every size a rule gives its text: each `font-size`, and the size in each `font` shorthand. */
+function declaredSizes(rule: Rule): string[] {
+  const shorthands = declared(rule.body, 'font').map(shorthandSize).filter((size): size is string => size !== undefined)
+  return [...declared(rule.body, 'font-size'), ...shorthands]
+}
+
 /** The rules a coarse pointer adds, by selector, with their declarations together. */
 function coarseRule(selector: string): string {
   const bodies = RULES.filter((rule) => touchOnly(rule) && splitTopLevel(rule.selector).includes(selector)).map((rule) => rule.body)
@@ -209,8 +229,7 @@ test('G32: no text in the editor\'s rules is under 12px, nor under 14px on a tou
   const stillUnder = new Set<string>()
   let sizes = 0
   for (const rule of RULES) {
-    const shorthands = declared(rule.body, 'font').map(shorthandSize).filter((size): size is string => size !== undefined)
-    for (const value of [...declared(rule.body, 'font-size'), ...shorthands]) {
+    for (const value of declaredSizes(rule)) {
       sizes++
       const problem = sizeProblem(value, selectsFieldsOnly(rule.selector), touchOnly(rule))
       if (!problem) continue
@@ -223,6 +242,50 @@ test('G32: no text in the editor\'s rules is under 12px, nor under 14px on a tou
   assertEquals([...stillUnder].sort(), [...KNOWN_UNDER_FLOOR.keys()].sort(), 'each listed exception is still under the floor; remove the ones that are not')
   // A size in the page itself would be one this does not read: it has no style of its own.
   assert(!/<style\b|\sstyle="/.test(html), 'viewer.html has no <style> block and no style attribute')
+})
+
+test('G32: no text in the map dialogs\' rules is under 12px, nor under 14px on a touch screen', () => {
+  const problems: string[] = []
+  let sizes = 0
+  for (const rule of DIALOG_RULES) {
+    for (const value of declaredSizes(rule)) {
+      sizes++
+      const problem = sizeProblem(value, selectsFieldsOnly(rule.selector), touchOnly(rule))
+      if (problem) problems.push(`app.css:${rule.line} ${rule.selector}: ${problem}`)
+    }
+  }
+  assert(sizes >= 8, `the dialogs' rules were read (${sizes} font sizes)`)
+  assertEquals(problems, [])
+})
+
+test('G32: the map dialogs keep the sizes they have with a mouse', () => {
+  // The words of the form and the legend and History are 12px, the card and so its buttons 13px, and a title 15px.
+  const withAMouse = new Map<string, number>([
+    ['.geo-placement-card', 13],
+    ['.geo-placement-head h2', 15],
+    ['.geo-placement-form label', 12],
+    ['.geo-placement-note', 12],
+    ['.geo-placement-status', 12],
+    ['.place-georef-legend', 12],
+    ['.place-georef details summary', 12],
+    ['.place-georef .georef-history-row', 12],
+  ])
+  for (const [selector, expected] of withAMouse) {
+    const rules = DIALOG_RULES.filter((rule) => rule.selector === selector && !touchOnly(rule))
+    const given = rules.flatMap(declaredSizes)
+    assertEquals(given.length, 1, `${selector} has one size`)
+    assertEquals(sizeAt(given[0], DESKTOP_MIN_PX), expected, `${selector} with a mouse`)
+    assertEquals(sizeAt(given[0], TOUCH_MIN_PX), Math.max(expected, TOUCH_MIN_PX), `${selector} on a touch screen`)
+  }
+  // The basemap's question (11px) and Leaflet's scale and credit (12px) are not sized here with a mouse: they keep what
+  // their own stylesheets give them, and a touch screen reads the token for each.
+  const mapFurniture = ['.geo-placement .cs-basemap-status', '.geo-placement .leaflet-container']
+  assertEquals(DIALOG_RULES.filter((rule) => !touchOnly(rule) && splitTopLevel(rule.selector).some((one) => mapFurniture.includes(one))).map((rule) => rule.selector), [])
+  for (const selector of mapFurniture) {
+    const rules = DIALOG_RULES.filter((rule) => touchOnly(rule) && splitTopLevel(rule.selector).includes(selector))
+    assertEquals(rules.length, 1, `one (pointer: coarse) rule names ${selector}`)
+    assertEquals(declared(rules[0].body, 'font-size'), ['var(--ci-text-min)'], `${selector} on a touch screen`)
+  }
 })
 
 test('sizeAt works out px, the token and max(), and refuses what it cannot', () => {
